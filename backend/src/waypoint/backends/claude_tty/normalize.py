@@ -44,6 +44,7 @@ import json
 import re
 import uuid
 from collections import Counter
+from datetime import datetime
 from typing import Any
 
 from waypoint.backends.claude_code.normalize import (
@@ -646,6 +647,20 @@ class TranscriptNormalizer:
 def _is_human_prompt(record: dict[str, Any]) -> bool:
     origin = record.get("origin")
     return isinstance(origin, dict) and origin.get("kind") == "human"
+
+
+def typed_prompt(record: dict[str, Any]) -> tuple[str, datetime] | None:
+    """The text of a prompt the TUI took from its input, and when it did."""
+    if record.get("type") != "user" or not _is_human_prompt(record):
+        return None
+    content = (record.get("message") or {}).get("content")
+    stamp = record.get("timestamp")
+    if not isinstance(content, str) or not isinstance(stamp, str):
+        return None
+    try:
+        return content, datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
 
 
 def _status_only(status: SessionStatus | None) -> list[NormalizedEvent]:

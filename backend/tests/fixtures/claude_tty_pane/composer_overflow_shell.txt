@@ -1,0 +1,25 @@
+
+                                                                                                 [38;5;246mctrl+g to edit in Vim
+[38;5;244m─── [38;5;246m↑ 20 more[38;5;244m ──────────────────────────────────────────────────────────────────────────────────────────── probe-label ─
+[38;5;211m! [39mecho shell line 21         
+  echo shell line 22         
+  echo shell line 23         
+  echo shell line 24         
+  echo shell line 25         
+  echo shell line 26         
+  echo shell line 27         
+  echo shell line 28         
+  echo shell line 29         
+  echo shell line 30         
+  echo shell line 31         
+  echo shell line 32         
+  echo shell line 33         
+  echo shell line 34         
+  echo shell line 35         
+  echo shell line 36         
+  echo shell line 37         
+  echo shell line 38                                                                                                  
+  echo shell line 39                                                                                                    
+  echo shell line 40
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;211m! for shell mode[39m                  

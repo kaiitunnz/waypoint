@@ -64,6 +64,7 @@ def _make_runtime(session: SessionRecord) -> MagicMock:
     runtime.update_session_fields = AsyncMock()
     runtime.publish_token_usage_record = AsyncMock()
     runtime._record_system_event = AsyncMock()
+    runtime.held.drop_submitted = AsyncMock()
     return runtime
 
 
@@ -554,4 +555,30 @@ async def test_queued_peer_message_shows_on_enqueue_and_runs_on_delivery() -> No
     assert runtime._emit_adapter_event.await_count == 1
     runtime.update_session_fields.assert_awaited_once_with(
         "sess-1", status=SessionStatus.RUNNING
+    )
+
+
+@pytest.mark.asyncio
+async def test_drain_reports_a_prompt_the_tui_took_from_its_input() -> None:
+    runtime = _make_runtime(_make_session())
+    tailer, source = _make_tailer(runtime)
+    stamp = "2026-01-02T03:04:05.000Z"
+    typed = {
+        "type": "user",
+        "origin": {"kind": "human"},
+        "promptSource": "typed",
+        "timestamp": stamp,
+        "message": {"role": "user", "content": "start the build"},
+    }
+    others = [
+        {**typed, "origin": {"kind": "task-notification"}},
+        {**typed, "message": {"role": "user", "content": [{"type": "text"}]}},
+        {key: value for key, value in typed.items() if key != "timestamp"},
+    ]
+
+    source.feed(_jsonl(*others, typed))
+    await tailer._drain()
+
+    runtime.held.drop_submitted.assert_awaited_once_with(
+        "sess-1", "start the build", datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     )

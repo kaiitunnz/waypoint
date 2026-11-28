@@ -465,12 +465,16 @@ class BlockingTransport:
         self.blocked = False
         self.pending = False
         self.ready = True
+        self.stranded = False
 
     def has_pending_approval(self, session: SessionRecord) -> bool:
         return self.pending
 
     async def input_blocked(self, session: SessionRecord) -> bool:
         return self.blocked or self.pending
+
+    async def holds_unsubmitted_input(self, session: SessionRecord) -> bool:
+        return self.stranded
 
     async def ready_for_input(self, session: SessionRecord) -> bool:
         return self.ready

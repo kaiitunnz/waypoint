@@ -1,20 +1,21 @@
 """Held delivery for agent sends, scheduled firings, and board/inbox wakes.
 
-Each held message records what releases it: the human (Focus), the session's
-open dialog clearing, the session going idle (wakes), or its restore ending
-(sends). Focus pauses every automatic release."""
+Each held message records what releases it: the human (Focus, or a send that
+was not submitted), the session's open dialog clearing, the session going idle
+(wakes), or its restore ending (sends). Focus pauses every automatic release,
+and text a send left in the session's input pauses them until it is gone."""
 
 import asyncio
 import logging
 import uuid
 from collections import defaultdict
-from contextlib import suppress
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from fastapi import HTTPException, status
 
 from waypoint.asyncio_tasks import cancel_and_wait
+from waypoint.backends.pane_text import strip_whitespace
 from waypoint.schemas import (
     HeldMessageOrigin,
     HeldMessageRecord,
@@ -24,7 +25,7 @@ from waypoint.schemas import (
     SessionRecord,
     SessionStatus,
 )
-from waypoint.transports import InputBlockedError
+from waypoint.transports import InputBlockedError, InputNotSubmittedError
 
 if TYPE_CHECKING:
     from waypoint.runtime import SessionRuntime
@@ -37,6 +38,13 @@ DEFER_RETRY_SECONDS = 3.0
 _UNDELIVERABLE = frozenset(
     {SessionStatus.EXITED, SessionStatus.ERROR, SessionStatus.STARTING}
 )
+
+
+class UnsentMessageKeptError(InputNotSubmittedError):
+    """A scheduled message or wake was not submitted and is now held as unsent."""
+
+    def __init__(self, cause: str) -> None:
+        super().__init__(f"{cause}; it is kept in the queue as not sent")
 
 
 class HeldQueue:
@@ -95,11 +103,26 @@ class HeldQueue:
                     # An unavailable session queues no send either.
                     self._runtime.availability.require(session)
                 queued = self._queued_behind_restore(session)
-                if not queued and self._deliverable_now(session, wake):
-                    with suppress(InputBlockedError):
+                if (
+                    not queued
+                    and self._deliverable_now(session, wake)
+                    # A wake waits for the input to clear; an explicit send is
+                    # refused and says why.
+                    and not (wake and await self._holds_unsubmitted_input(session))
+                ):
+                    try:
                         delivered = await self._runtime.handle_input(
                             session_id, request
                         )
+                    except InputBlockedError:
+                        pass
+                    except InputNotSubmittedError as exc:
+                        if origin is HeldMessageOrigin.AGENT:
+                            raise
+                        # No caller keeps a scheduled message or a wake.
+                        await self._hold(session_id, request, origin, HeldReason.UNSENT)
+                        raise UnsentMessageKeptError(exc.detail) from exc
+                    else:
                         if wake and self._runtime.storage.delete_held_wake(session_id):
                             await self._publish(session_id)
                         return delivered
@@ -120,6 +143,29 @@ class HeldQueue:
         self._auto_held.add(session_id)
         self.kick(session_id)
         return record
+
+    async def _holds_unsubmitted_input(self, session: SessionRecord) -> bool:
+        return await self._runtime.transport_for(session).holds_unsubmitted_input(
+            session
+        )
+
+    async def drop_submitted(
+        self, session_id: str, prompt: str, submitted_at: datetime
+    ) -> None:
+        """Drop an unsent message the agent has since received, as when the
+        human submits the text left in its input, so Send now cannot repeat it.
+        A message with attachments reads differently once sent and is kept."""
+        wanted = strip_whitespace(prompt)
+        for record in self._runtime.storage.list_held_messages(session_id):
+            if (
+                record.hold_reason is HeldReason.UNSENT
+                and not record.attachments
+                and record.created_at <= submitted_at
+                and strip_whitespace(record.text) == wanted
+            ):
+                if self._runtime.storage.take_held_message(record.id):
+                    await self._publish(session_id)
+                return
 
     async def _reopen(self, session_id: str) -> None:
         """Reopen an exited session for a send queued behind what it still holds."""
@@ -261,7 +307,7 @@ class HeldQueue:
             return
         async with self._send_locks[session_id]:
             for held in self._runtime.storage.list_held_messages(session_id):
-                if held.hold_reason is HeldReason.FOCUS:
+                if held.hold_reason.manual:
                     continue
                 current = self._runtime.storage.get_session(session_id)
                 # A restart or close can begin while an earlier item goes out.
@@ -280,8 +326,11 @@ class HeldQueue:
                 transport = self._runtime.transport_for(session)
                 if transport.has_pending_approval(session):
                     break  # the response or invalidation is the next edge
-                if await transport.input_blocked(session):
-                    # The wait for the input box starts once the dialog is gone.
+                if await transport.input_blocked(
+                    session
+                ) or await transport.holds_unsubmitted_input(session):
+                    # Neither clears with a state change, and the wait for the
+                    # input box starts once they are gone.
                     self._unready_since.pop(session_id, None)
                     self._retry_later(session_id)
                     break
@@ -297,12 +346,19 @@ class HeldQueue:
                 except InputBlockedError:
                     self._retry_later(session_id)
                     break
+                except InputNotSubmittedError as exc:
+                    log.warning(
+                        "held message %s was not submitted: %s", record.id, exc.detail
+                    )
+                    # The items behind it wait while its text is in the input.
+                    self._retry_later(session_id)
+                    break
                 except Exception:
                     log.exception(
                         "held message delivery failed", extra={"held": record.id}
                     )
         if all(
-            held.hold_reason is HeldReason.FOCUS
+            held.hold_reason.manual
             for held in self._runtime.storage.list_held_messages(session_id)
         ):
             self._auto_held.discard(session_id)
@@ -371,6 +427,15 @@ class HeldQueue:
                 # A dialog opened first; keep the item for the next edge.
                 self._put_back(record)
                 raise
+            except InputNotSubmittedError:
+                if self._runtime.restores.pauses_delivery(record.session_id):
+                    # A restart or close took the pane and what was typed there.
+                    self._put_back(record)
+                else:
+                    self._put_back(
+                        record.model_copy(update={"hold_reason": HeldReason.UNSENT})
+                    )
+                raise
             except Exception:
                 if self._runtime.restores.pauses_delivery(record.session_id):
                     # A restart or close took the process mid-send.
@@ -393,7 +458,7 @@ class HeldQueue:
         )
         if not restored:
             self._unpin(record)
-        elif record.hold_reason is not HeldReason.FOCUS:
+        elif not record.hold_reason.manual:
             self._auto_held.add(record.session_id)
 
     def _title_of(self, session_id: str | None) -> str | None:

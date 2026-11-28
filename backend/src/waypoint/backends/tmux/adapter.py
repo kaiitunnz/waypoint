@@ -35,6 +35,14 @@ def _utf16_len(char: str) -> int:
     return 2 if ord(char) > 0xFFFF else 1
 
 
+def as_typed(text: str) -> str:
+    """``text`` as ``type_input`` types it: CR/CRLF become LF, tabs become spaces
+    (a typed tab triggers completion) and other control characters are dropped.
+    """
+    unified = text.replace("\r\n", "\n").replace("\r", "\n")
+    return _UNTYPEABLE_RE.sub("", unified.replace("\t", _TAB_AS_SPACES))
+
+
 def _split(text: str, limit: int, width: Callable[[str], int]) -> list[str]:
     pieces: list[str] = []
     start = size = 0
@@ -148,9 +156,8 @@ class TmuxAdapter:
         TUI reads each as its own key event even when tmux writes coalesce.
         ``paste`` chunks are pasted.
 
-        Typed text is normalized: CR/CRLF become LF, tabs become spaces (a typed
-        tab triggers completion), other control characters are dropped, and the
-        first chunk's leading blank lines are removed.
+        Typed text is normalized by :func:`as_typed`, and the first chunk's
+        leading blank lines are removed.
         """
         separator = ["send-keys", "-t", target, "-H"] + [
             f"{byte:02x}" for byte in typing_spec.event_separator
@@ -161,8 +168,7 @@ class TmuxAdapter:
                 name, commands = _paste_commands(target, chunk)
                 groups.append((commands, name))
                 continue
-            text = chunk.replace("\r\n", "\n").replace("\r", "\n")
-            text = _UNTYPEABLE_RE.sub("", text.replace("\t", _TAB_AS_SPACES))
+            text = as_typed(chunk)
             if index == 0:
                 text = _LEADING_BLANK_LINES_RE.sub("", text)
             groups.extend(

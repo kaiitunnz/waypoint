@@ -3285,7 +3285,8 @@ class Storage:
     def create_held_message(self, record: HeldMessageRecord) -> bool:
         """Insert ``record`` while its session exists. A session holds at most
         one wake: a later wake is dropped, except that an automatic wake turns
-        a held Focus wake automatic. Returns whether the queue changed."""
+        a held manual wake (Focus or unsent) automatic. Returns whether the
+        queue changed."""
         if self.get_session(record.session_id) is None:
             return False
         if record.origin == HeldMessageOrigin.WAKE:
@@ -3295,10 +3296,7 @@ class Storage:
             ).fetchone()
             if held is not None:
                 existing = HeldMessageRecord.model_validate_json(held["body"])
-                if (
-                    record.hold_reason is HeldReason.FOCUS
-                    or existing.hold_reason is not HeldReason.FOCUS
-                ):
+                if record.hold_reason.manual or not existing.hold_reason.manual:
                     return False
                 promoted = existing.model_copy(
                     update={"hold_reason": record.hold_reason}
@@ -3339,10 +3337,12 @@ class Storage:
 
     @_synchronized
     def auto_held_session_ids(self) -> set[str]:
+        manual = [reason for reason in HeldReason if reason.manual]
         rows = self.connection.execute(
             "SELECT DISTINCT session_id FROM held_messages "
-            "WHERE json_extract(body, '$.hold_reason') != ?",
-            (HeldReason.FOCUS,),
+            "WHERE json_extract(body, '$.hold_reason') NOT IN "
+            f"({', '.join('?' * len(manual))})",
+            manual,
         ).fetchall()
         return {row["session_id"] for row in rows}
 

@@ -1,0 +1,25 @@
+
+[39m                  [38;5;246mtmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking
+[38;5;244m───[39m [2m↑ 80 more[0m [38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  gamma epsilon epsilon epsilon zeta eta epsilon kappa theta alpha gamma gamma epsilon delta delta beta kappa iota 
+  kappa delta iota eta delta kappa gamma iota theta eta delta beta beta gamma alpha alpha eta eta eta gamma kappa   
+  kappa gamma iota iota beta delta eta gamma epsilon delta eta zeta gamma delta epsilon gamma zeta theta iota epsilon 
+  beta iota epsilon delta theta alpha epsilon kappa kappa beta kappa zeta theta epsilon kappa alpha alpha zeta gamma
+  gamma beta beta eta kappa delta delta iota iota eta beta delta eta iota gamma kappa epsilon alpha beta delta kappa
+  eta theta iota kappa delta epsilon alpha gamma iota iota delta eta epsilon eta eta epsilon theta beta gamma gamma
+  iota alpha theta alpha theta delta eta iota zeta delta beta beta alpha eta theta delta gamma kappa iota delta iota
+  eta iota zeta delta delta zeta kappa beta zeta alpha theta alpha kappa gamma gamma epsilon theta alpha kappa iota
+  beta kappa eta beta eta iota kappa epsilon eta epsilon zeta theta alpha iota theta alpha eta epsilon kappa zeta
+  gamma kappa kappa iota epsilon beta kappa zeta eta eta iota alpha kappa kappa beta alpha kappa iota alpha beta zeta
+  zeta zeta iota alpha zeta kappa beta theta beta iota theta zeta iota iota alpha gamma zeta zeta delta gamma kappa 
+  gamma kappa beta eta zeta iota eta zeta zeta epsilon kappa zeta alpha beta delta epsilon eta iota epsilon kappa   
+  kappa beta beta gamma epsilon eta beta gamma epsilon iota epsilon delta delta beta epsilon theta alpha iota epsilon
+  delta iota beta iota zeta zeta epsilon iota gamma alpha theta zeta alpha alpha zeta eta gamma iota alpha kappa iota
+  eta gamma delta delta beta kappa gamma kappa iota beta epsilon theta delta alpha zeta theta zeta kappa zeta delta
+  alpha alpha theta alpha gamma epsilon iota alpha alpha delta beta iota gamma alpha iota delta delta theta epsilon
+  delta theta iota zeta zeta eta beta delta kappa gamma delta kappa epsilon kappa eta kappa theta zeta alpha theta   
+  alpha beta kappa kappa eta kappa zeta zeta beta eta delta iota theta kappa kappa iota iota theta kappa kappa theta  
+  kappa theta gamma epsilon iota epsilon kappa eta kappa iota epsilon epsilon epsilon alpha kappa alpha theta theta     
+  zeta delta iota theta delta theta zeta gamma eta eta alpha beta zeta                                               
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;246m⏸ manual mode on[39m                                 

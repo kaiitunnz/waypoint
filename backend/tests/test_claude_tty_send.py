@@ -1,4 +1,5 @@
-"""A claude_tty session takes keystrokes only into a drawn composer."""
+"""A claude_tty session takes keystrokes only into a drawn composer, and a send
+succeeds only once its text has left it."""
 
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -12,7 +13,7 @@ from waypoint.backends.claude_tty import transport as transport_mod
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.backends.claude_tty.transport import ClaudeTtyTransport
 from waypoint.backends.tmux.adapter import TmuxError
-from waypoint.transports import InputBlockedError
+from waypoint.transports import InputBlockedError, InputNotSubmittedError
 
 RULE = "─" * 100
 # Popups nothing classifies, in place of the composer.
@@ -21,22 +22,112 @@ UNKNOWN_POPUPS = [
     f"❯ earlier prompt\n\n{RULE}\n Pick one\n\n ❯ This\n   That\n",
     "booting",
 ]
+# A panel a slash command opens in the composer's place.
+PANEL = (
+    f"❯ /status\n\n{'▔' * 100}\n  Settings  Status\n  ←/→ to switch · Esc to close\n"
+)
+PLACEHOLDER = "\x1b[2mPress up to edit queued messages\x1b[0m"
+LONG_MESSAGE = "\n".join(f"Line {number} of a long brief" for number in range(1, 201))
+# Rows the fake composer shows before it hides some.
+ROWS = 19
 
 
-def _transport(screen: str) -> tuple[ClaudeTtyTransport, MagicMock, MagicMock]:
-    tmux = MagicMock()
-    for name in ("capture_snapshot", "send_input", "type_input", "submit", "resume"):
-        setattr(tmux, name, AsyncMock())
-    tmux.capture_snapshot.return_value = screen
+class Pane:
+    """A composer that takes keystrokes the way the TUI draws them."""
+
+    def __init__(self, text: str = "") -> None:
+        self.text = text
+        self.shell = False
+        self.submitted: list[str] = []
+        # Another screen in the composer's place.
+        self.screen: str | None = None
+        # Snapshots before typed text shows.
+        self.render_delay = 0
+        self._pending = 0
+        self._shown = text
+        self.swallow_typing = False
+        self.swallow_enter = False
+        self.idle_ghost = PLACEHOLDER
+        self.enters = 0
+        self.deletions = 0
+        self.tmux = MagicMock()
+        self.tmux.capture_snapshot = AsyncMock(side_effect=self._capture)
+        self.tmux.type_input = AsyncMock(side_effect=self._type)
+        self.tmux.send_input = AsyncMock()
+        self.tmux.submit = AsyncMock(side_effect=self._enter)
+        self.tmux.send_bytes = AsyncMock(side_effect=self._keys)
+        self.tmux.resume = AsyncMock()
+
+    def draw(self) -> str:
+        if self.screen is not None:
+            return self.screen
+        prompt = "!" if self.shell else "❯"
+        rows = self._shown.split("\n") if self._shown else [self.idle_ghost]
+        if len(rows) > ROWS:
+            top = f"─── ↑ {len(rows) - ROWS} more {RULE[:60]}"
+            first = "! " if self.shell else "  "
+            box = [first + rows[-ROWS], *(f"  {row}" for row in rows[-ROWS + 1 :])]
+        else:
+            top = RULE
+            box = [f"{prompt} {rows[0]}", *(f"  {row}" for row in rows[1:])]
+        return "\n".join(["● done", "", top, *box, RULE, "  ⏸ manual mode on"])
+
+    def _capture(self, *_: Any) -> str:
+        if self._pending:
+            self._pending -= 1
+        else:
+            self._shown = self.text
+        return self.draw()
+
+    def _type(self, _target: str, segments: Any, *_: Any, **__: Any) -> None:
+        if self.swallow_typing:
+            return
+        self.text += "".join(chunk for chunk, _paste in segments)
+        self._pending = self.render_delay
+
+    def _enter(self, *_: Any) -> None:
+        self.enters += 1
+        if self.swallow_enter or not self.text or self.screen is not None:
+            return
+        self.submitted.append(self.text)
+        self.text, self.shell = "", False
+
+    def _keys(self, _target: str, data: bytes) -> None:
+        for _ in range(data.count(b"\x15")):
+            if not self.text:
+                self.shell = False
+                return
+            self.deletions += 1
+            head, newline, tail = self.text.rpartition("\n")
+            # A row's text, then the line break before it.
+            self.text = head + newline if tail else head
+
+
+def _transport(pane: Pane) -> tuple[ClaudeTtyTransport, MagicMock]:
     runtime = MagicMock()
-    runtime.tmux = tmux
-    # A claude_tty session's backend is the agent, which reads its composer.
+    runtime.tmux = pane.tmux
+    # A claude_tty session's backend is the agent, which reads its composer and
+    # says how to type.
     runtime.registry.get.return_value = ClaudeCodePlugin()
     session = MagicMock()
     session.id = "s1"
     session.backend = "claude_code"
     session.transport_state = {"tmux_pane": "%0"}
-    return ClaudeTtyTransport(runtime, ClaudeTtyPlugin()), tmux, session
+    return ClaudeTtyTransport(runtime, ClaudeTtyPlugin()), session
+
+
+def _screen_transport(screen: str) -> tuple[ClaudeTtyTransport, MagicMock, MagicMock]:
+    """A transport whose pane shows ``screen`` whatever is sent to it."""
+    pane = Pane()
+    pane.screen = screen
+    transport, session = _transport(pane)
+    return transport, pane.tmux, session
+
+
+async def _unsent(transport: ClaudeTtyTransport, session: Any, text: str) -> str:
+    with pytest.raises(InputNotSubmittedError) as error:
+        await transport.send_input(session, text)
+    return str(error.value.detail)
 
 
 @pytest.fixture(autouse=True)
@@ -45,7 +136,7 @@ def _short_wait(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _assert_untouched(tmux: MagicMock) -> None:
-    for name in ("send_input", "type_input", "submit", "resume"):
+    for name in ("send_input", "type_input", "submit", "resume", "send_bytes"):
         getattr(tmux, name).assert_not_called()
 
 
@@ -60,7 +151,7 @@ def _assert_untouched(tmux: MagicMock) -> None:
     ids=["numbered", "unnumbered", "booting", "fetch", "mcp", "plan"],
 )
 async def test_nothing_is_typed_without_the_composer(screen: str) -> None:
-    transport, tmux, session = _transport(screen)
+    transport, tmux, session = _screen_transport(screen)
     with pytest.raises(InputBlockedError):
         await transport.send_input(session, "hello")
     with pytest.raises(InputBlockedError):
@@ -68,23 +159,226 @@ async def test_nothing_is_typed_without_the_composer(screen: str) -> None:
     _assert_untouched(tmux)
 
 
+@pytest.mark.parametrize("message", ["hello", LONG_MESSAGE], ids=["short", "long"])
+async def test_a_message_is_typed_and_submitted(message: str) -> None:
+    pane = Pane()
+    transport, session = _transport(pane)
+
+    await transport.send_input(session, message)
+
+    assert pane.submitted == [message]
+    assert pane.enters == 1
+    assert pane.tmux.type_input.await_count == 1
+
+
+async def test_enter_waits_for_the_typed_text_to_show() -> None:
+    pane = Pane()
+    pane.render_delay = 3
+    transport, session = _transport(pane)
+
+    await transport.send_input(session, "hello")
+
+    assert pane.submitted == ["hello"]
+    assert pane.enters == 1
+
+
+async def test_a_queued_message_leaves_ghost_text_which_counts_as_submitted() -> None:
+    pane = Pane()
+    transport, session = _transport(pane)
+
+    await transport.send_input(session, "hello")
+
+    assert "Press up to edit" in pane.draw()
+    assert pane.enters == 1
+
+
+async def test_an_unconfirmed_submit_fails_and_clears_what_it_typed() -> None:
+    pane = Pane()
+    pane.swallow_enter = True
+    transport, session = _transport(pane)
+
+    detail = await _unsent(transport, session, LONG_MESSAGE)
+
+    assert "typed into the session's input but not submitted" in detail
+    assert "cleared" in detail
+    assert pane.text == ""
+    assert not await transport.holds_unsubmitted_input(session)
+
+    pane.swallow_enter = False
+    await transport.send_input(session, LONG_MESSAGE)
+    assert pane.submitted == [LONG_MESSAGE]
+
+
+async def test_text_that_never_shows_is_not_entered() -> None:
+    pane = Pane()
+    pane.swallow_typing = True
+    transport, session = _transport(pane)
+
+    detail = await _unsent(transport, session, "hello")
+
+    assert "did not show" in detail
+    assert pane.enters == 0
+
+
+async def test_input_the_send_did_not_type_is_left_and_the_retry_refused() -> None:
+    pane = Pane("a draft left here")
+    pane.swallow_enter = True
+    transport, session = _transport(pane)
+
+    detail = await _unsent(transport, session, "a message to send")
+
+    assert "send or clear it in the Terminal view" in detail
+    assert pane.deletions == 0
+    assert "a message to send" in pane.text
+    pane.swallow_enter = False
+
+    detail = await _unsent(transport, session, "a message to send")
+
+    assert "still holds an earlier send's text" in detail
+    assert pane.tmux.type_input.await_count == 1
+    assert await transport.holds_unsubmitted_input(session)
+
+
+async def test_a_dialog_before_the_first_enter_leaves_the_text_untouched() -> None:
+    pane = Pane()
+    dialog = (FIXTURES / "approval_mcp.txt").read_text()
+
+    def type_then_dialog(_target: str, segments: Any, *_: Any, **__: Any) -> None:
+        pane.text += segments[0][0]
+        pane.screen = dialog
+
+    pane.tmux.type_input.side_effect = type_then_dialog
+    transport, session = _transport(pane)
+
+    detail = await _unsent(transport, session, "a message to send")
+
+    assert "a dialog opened first" in detail
+    assert pane.enters == 0
+    assert pane.deletions == 0
+    pane.screen = None
+    assert await transport.holds_unsubmitted_input(session)
+
+
+@pytest.mark.parametrize(
+    "screen", [(FIXTURES / "approval_mcp.txt").read_text(), UNKNOWN_POPUPS[1], PANEL]
+)
+async def test_what_takes_the_composer_after_enter_took_the_message(
+    screen: str,
+) -> None:
+    pane = Pane()
+    transport, session = _transport(pane)
+
+    def take_over(*_: Any) -> None:
+        pane.enters += 1
+        pane.screen = screen
+
+    pane.tmux.submit.side_effect = take_over
+
+    await transport.send_input(session, "hello")
+
+    assert pane.enters == 1
+
+
+async def test_an_enter_landing_late_is_a_submission_not_a_cleared_input() -> None:
+    pane = Pane()
+    pane.swallow_enter = True
+    transport, session = _transport(pane)
+    reads = 0
+
+    def capture(*_: Any) -> str:
+        nonlocal reads
+        reads += 1
+        # The pane after the polls and their closing read: the Enter got through.
+        if reads > transport_mod._SUBMIT_ATTEMPTS + 3:
+            pane.text = ""
+        pane._shown = pane.text
+        return pane.draw()
+
+    pane.tmux.capture_snapshot.side_effect = capture
+
+    await transport.send_input(session, "hello")
+
+    assert pane.deletions == 0
+
+
+async def test_the_refusal_lifts_once_the_text_is_gone() -> None:
+    pane = Pane("someone's draft")
+    pane.swallow_enter = True
+    transport, session = _transport(pane)
+    await _unsent(transport, session, "a message to send")
+    pane.swallow_enter = False
+
+    # The stranded text was removed, and another draft typed in its place.
+    pane.text = "an unrelated new draft"
+
+    assert not await transport.holds_unsubmitted_input(session)
+    await transport.send_input(session, "a second message")
+    assert pane.submitted == ["an unrelated new drafta second message"]
+
+
+async def test_a_submitted_leftover_lifts_the_refusal() -> None:
+    pane = Pane("a draft")
+    pane.swallow_enter = True
+    transport, session = _transport(pane)
+    await _unsent(transport, session, "a message to send")
+
+    pane.swallow_enter = False
+    pane._enter()
+
+    await transport.send_input(session, "the next one")
+    assert pane.submitted[-1] == "the next one"
+
+
+async def test_an_input_already_holding_the_message_is_not_typed_into() -> None:
+    # As after a backend restart, which forgets what earlier sends left.
+    pane = Pane(LONG_MESSAGE)
+    transport, session = _transport(pane)
+
+    detail = await _unsent(transport, session, LONG_MESSAGE)
+
+    assert "still holds an earlier send's text" in detail
+    pane.tmux.type_input.assert_not_called()
+
+
+async def test_a_shell_prompt_left_behind_takes_no_message() -> None:
+    pane = Pane("a draft")
+    pane.swallow_enter = True
+    transport, session = _transport(pane)
+    await _unsent(transport, session, "!rm -r build")
+
+    pane.text, pane.shell, pane.swallow_enter = "", True, False
+
+    await _unsent(transport, session, "an ordinary message")
+    assert pane.tmux.type_input.await_count == 1
+
+
+async def test_a_tmux_failure_mid_send_leaves_the_text_known() -> None:
+    pane = Pane()
+    transport, session = _transport(pane)
+
+    def type_then_fail(_target: str, segments: Any, *_: Any, **__: Any) -> None:
+        pane.text += segments[0][0][:20]
+        raise TmuxError("command too long")
+
+    pane.tmux.type_input.side_effect = type_then_fail
+
+    detail = await _unsent(transport, session, "a message long enough to be known")
+
+    assert "command too long" in detail
+    assert await transport.holds_unsubmitted_input(session)
+
+
 async def test_no_enter_into_a_popup_that_opens_after_the_first() -> None:
-    ready = (FIXTURES / "ready.txt").read_text()
-    transport, tmux, session = _transport(ready)
+    pane = Pane()
+    transport, session = _transport(pane)
 
-    async def open_popup(*_: Any) -> None:
-        tmux.capture_snapshot.return_value = UNKNOWN_POPUPS[1]
+    def open_popup(*_: Any) -> None:
+        pane.enters += 1
+        pane.screen = UNKNOWN_POPUPS[1]
 
-    tmux.submit.side_effect = open_popup
+    pane.tmux.submit.side_effect = open_popup
     await transport.send_input(session, "hello")
-    assert tmux.submit.await_count == 1
-
-
-async def test_drawn_composer_takes_the_message() -> None:
-    ready = (FIXTURES / "ready.txt").read_text()
-    transport, tmux, session = _transport(ready)
-    await transport.send_input(session, "hello")
-    assert tmux.type_input.await_count + tmux.send_input.await_count == 1
+    assert pane.enters == 1
 
 
 def _resumable(holds_input: bool) -> tuple[ClaudeTtyTransport, MagicMock, MagicMock]:
@@ -92,7 +386,7 @@ def _resumable(holds_input: bool) -> tuple[ClaudeTtyTransport, MagicMock, MagicM
     # The prompt is followed by a no-break space.
     typed = ready.replace('❯\xa0Try "fix typecheck errors"', "❯\xa0msg")
     assert typed != ready
-    return _transport(typed if holds_input else ready)
+    return _screen_transport(typed if holds_input else ready)
 
 
 def _expect_interrupt(transport: ClaudeTtyTransport) -> ExpectedInterrupt:
@@ -125,16 +419,14 @@ async def test_a_failed_resume_leaves_the_interrupt_expected() -> None:
 
 async def test_the_submit_budget_outlasts_image_ingestion() -> None:
     # The TUI drops Enters while it turns pasted image paths into chips.
-    ready = (FIXTURES / "ready.txt").read_text()
-    # The prompt is followed by a no-break space.
-    holding = ready.replace('❯\xa0Try "fix typecheck errors"', "❯\xa0[Image #1] msg")
-    assert holding != ready
-    transport, tmux, session = _transport(holding)
+    pane = Pane()
+    transport, session = _transport(pane)
 
-    async def clear_late(*_: Any) -> None:
-        if tmux.submit.await_count == 20:
-            tmux.capture_snapshot.return_value = ready
+    def ingest(*_: Any) -> None:
+        pane.enters += 1
+        if pane.enters == 20:
+            pane.text = ""
 
-    tmux.submit.side_effect = clear_late
-    await transport.send_input(session, "msg")
-    assert tmux.submit.await_count == 20
+    pane.tmux.submit.side_effect = ingest
+    await transport.send_input(session, "[Image #1] msg")
+    assert pane.enters == 20

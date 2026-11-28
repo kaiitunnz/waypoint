@@ -1806,6 +1806,12 @@ class HeldReason(StrEnum):
     DIALOG = "dialog"  # the session's open dialog clearing
     IDLE = "idle"  # the session going idle
     RESTORE = "restore"  # the session's restore ending
+    UNSENT = "unsent"  # the human, after a send that was not submitted
+
+    @property
+    def manual(self) -> bool:
+        """Whether only the human releases it."""
+        return self in (HeldReason.FOCUS, HeldReason.UNSENT)
 
 
 class HeldMessageRecord(BaseModel):

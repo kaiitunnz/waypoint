@@ -10,6 +10,7 @@ from fastapi import HTTPException, status
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.registry import get_registry
+from waypoint.held import UnsentMessageKeptError
 from waypoint.recurrence import (
     MISSED_RUN_GRACE_SECONDS,
     RecurrenceError,
@@ -34,6 +35,7 @@ from waypoint.schemas import (
     SessionSource,
     SessionStatus,
 )
+from waypoint.transports import InputNotSubmittedError
 
 if TYPE_CHECKING:
     from waypoint.runtime import SessionRuntime
@@ -381,8 +383,8 @@ class Scheduler:
 
         A one-shot or when-idle record resolves to ``sent``; a recurring record
         delivers one occurrence and keeps its next run. A refused delivery leaves
-        the schedule pending; a deleted target session records a failure. Both
-        raise.
+        the schedule pending; a deleted target session, or a message the session
+        now holds as unsent, records a failure. All raise.
         """
         record = self._runtime.storage.get_scheduled_message(message_id)
         if record is None:
@@ -490,6 +492,12 @@ class Scheduler:
             )
         try:
             result = await self._send_input(record)
+        except UnsentMessageKeptError as exc:
+            # The session's queue holds the message now, so the schedule must not
+            # send it again.
+            self._record_delivery(record, exc.detail, now)
+            self._consume_idle_point(record, in_oldest_batch)
+            raise
         except Exception as exc:
             if claimed_next is not None:
                 # Nothing was delivered, so the occurrence is still due.
@@ -512,16 +520,22 @@ class Scheduler:
         try:
             updated = self._record_delivery(record, ran_at=now)
         finally:
-            # Emptying the oldest batch consumes this idle point, as a delivery at
-            # idle does, whether or not its outcome was saved.
-            if in_oldest_batch and all(
-                item.idle_batch != record.idle_batch
-                for item in self._batchable_idle(record.session_id)
-            ):
-                storage.arm_wait_for_oldest_idle_batch(
-                    record.session_id, self._attempted
-                )
+            # Whether or not its outcome was saved.
+            self._consume_idle_point(record, in_oldest_batch)
         return updated, isinstance(result, HeldMessageRecord)
+
+    def _consume_idle_point(
+        self, record: ScheduledMessageRecord, in_oldest_batch: bool
+    ) -> None:
+        """Emptying the oldest batch consumes this idle point, as a delivery at
+        idle does."""
+        if in_oldest_batch and all(
+            item.idle_batch != record.idle_batch
+            for item in self._batchable_idle(record.session_id)
+        ):
+            self._runtime.storage.arm_wait_for_oldest_idle_batch(
+                record.session_id, self._attempted
+            )
 
     def _batchable_idle(self, session_id: str) -> list[ScheduledMessageRecord]:
         # A record whose outcome was lost stays pending; it takes no further part
@@ -870,10 +884,16 @@ class Scheduler:
         if schedule.initial_prompt:
             # Some backends aren't idle the tick they finish boot.
             await asyncio.sleep(0.1)
-            await self._runtime.handle_input(
-                session.id,
-                SessionInputRequest(text=schedule.initial_prompt, submit=True),
-            )
+            try:
+                await self._runtime.handle_input(
+                    session.id,
+                    SessionInputRequest(text=schedule.initial_prompt, submit=True),
+                )
+            except InputNotSubmittedError as exc:
+                # The schedule records no session for a failed launch.
+                raise InputNotSubmittedError(
+                    f"session {session.id} launched, but {exc.detail}"
+                ) from exc
         return session.id
 
     async def _send_input(

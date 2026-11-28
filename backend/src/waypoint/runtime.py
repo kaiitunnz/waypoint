@@ -172,7 +172,11 @@ from waypoint.telemetry.query import (
     subtract_calendar_months,
 )
 from waypoint.telemetry.summarizer import CodingAgentSummarizer, build_nl_request
-from waypoint.transports import InputBlockedError, TransportAdapter
+from waypoint.transports import (
+    InputBlockedError,
+    InputNotSubmittedError,
+    TransportAdapter,
+)
 from waypoint.usage_providers import UsageProviderService
 from waypoint.usage_providers.registry import build_providers
 from waypoint.workspace_preview import read_text_prefix
@@ -2966,12 +2970,20 @@ class SessionRuntime:
         try:
             await transport.send_input(session, request.text, attachments or None)
         except Exception as exc:
-            self.storage.restore_status(session)
+            # A turn can end while a send that fails is still trying; only the
+            # status set above is undone.
+            current = self.storage.get_session(session.id)
+            if current is not None and current.status == next_status:
+                self.storage.restore_status(session)
+            # The message recorded above never reached the agent.
             if isinstance(exc, InputBlockedError):
-                # A dialog opened after the check above; the message recorded
-                # above never reached the agent.
+                # A dialog opened after the check above.
                 await self._record_system_event(
                     session.id, "Message not delivered: a dialog opened first"
+                )
+            elif isinstance(exc, InputNotSubmittedError):
+                await self._record_system_event(
+                    session.id, f"Message not delivered: {exc.detail}"
                 )
             raise
         return updated

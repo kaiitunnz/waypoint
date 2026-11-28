@@ -122,17 +122,26 @@ class TmuxTransport(TransportAdapter):
             # refuses to send while a modal dialog is open, so the message is
             # never sent (and Enter'd) into an approval/trust prompt.
             await self._await_pane_ready(target, confirmer)
-            # Some wrapped TUIs absorb the submit Enter while still ingesting
-            # the input (the Claude TUI does this loading an image pasted by
-            # path), leaving the message typed but unsent. Deliver without
-            # submitting, then send Enter and confirm the composer cleared,
-            # retrying the keystroke if it was swallowed.
-            await deliver(False)
-            await self._submit_confirmed(target, confirmer, payload)
+            await self._type_and_submit(target, confirmer, payload, deliver)
         except TmuxError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
             ) from exc
+
+    async def _type_and_submit(
+        self,
+        target: str,
+        confirmer: PaneSubmitConfirming,
+        payload: str,
+        deliver: Callable[[bool], Awaitable[None]],
+    ) -> None:
+        # Some wrapped TUIs absorb the submit Enter while still ingesting the
+        # input (the Claude TUI does this loading an image pasted by path),
+        # leaving the message typed but unsent. Deliver without submitting, then
+        # send Enter and confirm the composer cleared, retrying the keystroke if
+        # it was swallowed.
+        await deliver(False)
+        await self._submit_confirmed(target, confirmer, payload)
 
     async def _await_pane_ready(
         self,

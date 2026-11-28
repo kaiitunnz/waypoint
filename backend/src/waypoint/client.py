@@ -36,6 +36,10 @@ class _Unset:
 
 _UNSET: Any = _Unset()
 
+# A send to a terminal pane waits for it to boot and confirms the submit before
+# answering, which can outlast the client's usual timeout.
+_SEND_TIMEOUT_SECONDS = 120.0
+
 
 class WaypointError(RuntimeError):
     """Raised for transport failures and non-2xx API responses.
@@ -545,6 +549,7 @@ class WaypointClient:
                 "POST",
                 f"/api/sessions/{session_id}/input",
                 json=body,
+                timeout=_SEND_TIMEOUT_SECONDS,
             ).json()
             if "held_message" in payload:
                 return {

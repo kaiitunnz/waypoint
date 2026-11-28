@@ -1053,6 +1053,25 @@ def test_refresh_usage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result["total_cost_usd"] == 1.5
 
 
+def test_send_input_waits_for_a_slow_pane_and_raises_its_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WAYPOINT_TOKEN", VALID_TOKEN)
+    waits: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        waits.append(request.extensions["timeout"]["read"])
+        return httpx.Response(409, json={"detail": "typed but not submitted"})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://t")
+    with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as c:
+        with pytest.raises(WaypointError, match="typed but not submitted") as error:
+            c.send_input("s1", "hello")
+
+    assert error.value.status_code == 409
+    assert waits == [120.0]
+
+
 def test_send_input_timeout_session_running_reports_delivered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

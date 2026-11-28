@@ -18,6 +18,14 @@ class InputBlockedError(HTTPException):
         )
 
 
+class InputNotSubmittedError(HTTPException):
+    """A message was typed into the session's input and not submitted, or the
+    input still holds an earlier one, so this one was not typed."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+
 class TransportAdapter(ABC):
     """Routes runtime operations to the underlying session backend.
 
@@ -62,6 +70,11 @@ class TransportAdapter(ABC):
 
     async def input_blocked(self, session: SessionRecord) -> bool:
         """Whether a dialog on the session would capture sent input."""
+        return False
+
+    async def holds_unsubmitted_input(self, session: SessionRecord) -> bool:
+        """Whether an earlier send's text is still in the session's input, where
+        a send would be refused."""
         return False
 
     async def ready_for_input(self, session: SessionRecord) -> bool:

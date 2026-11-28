@@ -48,6 +48,12 @@ describe("holdReasonLabel", () => {
     expect(holdReasonLabel(message, true)).toEqual({ text: "Held by Focus", manual: true });
   });
 
+  it("reports a message that could not be submitted as manual whatever Focus is", () => {
+    const message = held({ hold_reason: "unsent" });
+    expect(holdReasonLabel(message, false)).toEqual({ text: "Not sent", manual: true });
+    expect(holdReasonLabel(message, true)).toEqual({ text: "Not sent", manual: true });
+  });
+
   it("reports other holds as paused while Focus is on", () => {
     expect(holdReasonLabel(held({ hold_reason: "idle" }), true)).toEqual({ text: "Paused by Focus", manual: true });
     expect(holdReasonLabel(held({ hold_reason: "dialog" }), true)).toEqual({ text: "Paused by Focus", manual: true });

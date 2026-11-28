@@ -15,12 +15,15 @@ export function heldMessageText(message: HeldMessage): string {
   return messageText(message.text, message.attachments.length);
 }
 
-// `manual` marks holds the human controls through Focus rather than the
-// session's own state.
+// `manual` marks holds only the human releases (Focus, or a send that could not
+// be submitted), not the session's own state.
 export function holdReasonLabel(
   message: HeldMessage,
   focus: boolean,
 ): { text: string; manual: boolean } {
+  if (message.hold_reason === "unsent") {
+    return { text: "Not sent", manual: true };
+  }
   if (message.hold_reason === "focus") {
     return { text: "Held by Focus", manual: true };
   }

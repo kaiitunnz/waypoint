@@ -12,6 +12,13 @@ session without a terminal pane, after a backend restart, reconnect or settings
 change). It goes out once the dialog is answered or the restore succeeds; after
 a failed restore, once the session is reconnected.
 
+A send to a `claude_tty` session succeeds only once the message leaves its input
+box. Otherwise `sessions send` exits 1 with a `409` that says the message was
+typed into the session's input but not submitted, and whether it was cleared
+from there. When it was not, or the input still holds an earlier send's text,
+have the human submit or clear that text in the Terminal view: sends that would
+repeat it are refused until it is gone.
+
 ## Held messages
 
 ```bash
@@ -19,6 +26,10 @@ waypoint sessions held list <session-id>
 waypoint sessions held cancel <held-message-id>
 waypoint sessions held release <held-message-id>
 ```
+
+A held or scheduled message that cannot be submitted stays held with
+`hold_reason: "unsent"` and goes out only on `release`. Other held messages wait
+while its text is in the input.
 
 Cancel your own held message when it has gone stale. Release delivers at once,
 overriding Focus, so release only when the human asks. `cancel-all` and

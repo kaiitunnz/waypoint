@@ -717,6 +717,26 @@ dialog. On tmux both come from the agent plugin (`pane_composer_holds_input`,
 to the transport. Claude implements both. `claude_tty` has its own resume, which
 reads the Claude pane directly and also refuses while the composer is not drawn.
 
+### Submit confirmation
+
+A `claude_tty` send presses `Enter` once the typed text shows in the composer and
+succeeds once the composer is empty, ghost text aside. Input taller than the box
+counts as the composer: its borders then count the hidden rows (`↑ N more`,
+`↓ N more`).
+
+A send that cannot be confirmed raises `InputNotSubmittedError` (409), after
+deleting what it typed if the composer was empty before it. While text from such
+a send is still in the composer, a send that would repeat or follow it is
+refused, and `TransportAdapter.holds_unsubmitted_input` keeps held messages and
+wakes waiting. A held message, scheduled message or wake that cannot be submitted
+is kept with `hold_reason: "unsent"`, which only the human releases. A transcript
+record showing the agent received an unsent message's text drops it, and a new
+wake revives an unsent one.
+
+The generic tmux transport presses `Enter` until the agent's confirmer reports
+the message gone, and reports no failure: those confirmers are heuristics on
+what the pane shows.
+
 ## Token & context usage
 
 Waypoint tracks two independent token measurements, both agent-owned at the

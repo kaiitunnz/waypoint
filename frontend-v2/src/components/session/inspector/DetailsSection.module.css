@@ -41,6 +41,13 @@
   align-self: center;
 }
 
+.control {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+}
+
 @media not all and (hover: hover) and (pointer: fine) {
   .row {
     grid-template-columns: 84px minmax(0, 1fr);

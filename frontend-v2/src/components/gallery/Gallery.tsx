@@ -42,6 +42,7 @@ const LAMPS: LampState[] = ["needs", "working", "error", "idle", "exited", "onli
 export function Gallery() {
   const { toast } = useToast();
   const [sheet, setSheet] = useState(false);
+  const [subtitleSheet, setSubtitleSheet] = useState(false);
   const [modal, setModal] = useState(false);
   const [popover, setPopover] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -324,6 +325,7 @@ export function Gallery() {
       <SectionHeading title="Overlays" />
       <div className={styles.row}>
         <Button onClick={() => setSheet(true)}>Sheet</Button>
+        <Button onClick={() => setSubtitleSheet(true)}>Sheet with subtitle</Button>
         <Button onClick={() => setModal(true)}>Modal</Button>
         <Button onClick={() => setWide(true)}>Wide modal</Button>
         <Button onClick={() => setConfirm(true)}>Confirm</Button>
@@ -373,6 +375,17 @@ export function Gallery() {
           <ListRow titleFont="sans" title="Switch session" trailing={<Icon name="chevron-right" size={14} />} />
           <ListRow titleFont="sans" title="Rename" trailing={<Icon name="chevron-right" size={14} />} />
           <ListRow titleFont="sans" title="Schedule message" trailing={<Icon name="chevron-right" size={14} />} />
+        </List>
+      </Sheet>
+      <Sheet
+        open={subtitleSheet}
+        onClose={() => setSubtitleSheet(false)}
+        title="Fix held-message race"
+        subtitle="Idle · Claude Code"
+        closeAlign="start"
+      >
+        <List>
+          <ListRow titleFont="sans" title="Rename" trailing={<Icon name="chevron-right" size={14} />} />
         </List>
       </Sheet>
       <Modal

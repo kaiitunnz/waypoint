@@ -22,11 +22,6 @@
   overflow: visible;
 }
 
-.sheet .foot {
-  padding: 10px 20px 4px;
-  border-top: 0;
-}
-
 .tiles {
   padding: 16px 20px 0;
 }
@@ -69,14 +64,15 @@
   border-top: 1px solid var(--line);
 }
 
-.density {
+.focusRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 52px;
-  margin: 0 20px;
-  border-top: 1px solid var(--line);
+  min-height: 44px;
+}
+
+.focusLabel {
   font-size: var(--f-body);
   color: var(--text);
 }

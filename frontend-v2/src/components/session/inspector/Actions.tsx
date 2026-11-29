@@ -1,4 +1,4 @@
-import type { InspectorAction, InspectorActionId, InspectorActions } from "@waypoint/web-core/session/inspectorActions";
+import type { InspectorAction, InspectorActionId, InspectorFoot } from "@waypoint/web-core/session/inspectorActions";
 
 import { Button } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
@@ -21,16 +21,13 @@ const ICON: Record<InspectorActionId, IconName> = {
   delete: "trash",
 };
 
-interface ActionsProps {
-  actions: InspectorActions;
-  onAction: (id: InspectorActionId) => void;
-}
+type OnAction = (id: InspectorActionId) => void;
 
-export function ActionTiles({ actions, onAction }: ActionsProps) {
+export function ActionTiles({ tiles, onAction }: { tiles: InspectorAction[]; onAction: OnAction }) {
   return (
     <div className={styles.tiles} role="group" aria-label="Actions">
-      {actions.main.map((action) => (
-        <button key={action.id} type="button" className={styles.tile} onClick={() => onAction(action.id)}>
+      {tiles.map((action) => (
+        <button key={action.id} type="button" className={cx(styles.tile, action.tone === "danger" && styles.danger)} onClick={() => onAction(action.id)}>
           <span className={styles.icon}>
             <Icon name={ICON[action.id]} size={21} strokeWidth={1.7} />
           </span>
@@ -41,26 +38,17 @@ export function ActionTiles({ actions, onAction }: ActionsProps) {
   );
 }
 
-function EndButton({ action, onAction, icon }: { action: InspectorAction; onAction: ActionsProps["onAction"]; icon: boolean }) {
+export function ActionsFoot({ foot: { reconnect, end }, onAction }: { foot: InspectorFoot; onAction: OnAction }) {
   return (
-    <Button variant="danger" className={styles.end} onClick={() => onAction(action.id)}>
-      {icon ? <Icon name={ICON[action.id]} size={17} strokeWidth={1.9} /> : null}
-      {action.label}
-    </Button>
-  );
-}
-
-export function ActionsFoot({ actions, onAction, surface }: ActionsProps & { surface: "pane" | "sheet" }) {
-  const sheet = surface === "sheet";
-  return (
-    <div className={cx(styles.foot, sheet && styles.sheetFoot)}>
-      {actions.reconnect ? (
-        <Button variant="text" size={sheet ? "md" : "sm"} onClick={() => onAction("reconnect")}>
-          {sheet ? <Icon name={ICON.reconnect} size={17} strokeWidth={1.8} /> : null}
-          {actions.reconnect.label}
+    <div className={styles.foot}>
+      {reconnect ? (
+        <Button variant="text" size="sm" onClick={() => onAction(reconnect.id)}>
+          {reconnect.label}
         </Button>
       ) : null}
-      <EndButton action={actions.end} onAction={onAction} icon={sheet} />
+      <Button variant="danger" className={styles.end} onClick={() => onAction(end.id)}>
+        {end.label}
+      </Button>
     </div>
   );
 }

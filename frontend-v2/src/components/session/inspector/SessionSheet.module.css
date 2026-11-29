@@ -6,7 +6,8 @@
   font-family: var(--serif);
   font-size: var(--f-title);
   font-weight: 600;
-  line-height: 1.25;
+  /* `--head-line` is set by the Dialog head. */
+  line-height: var(--head-line);
   color: var(--text-strong);
   overflow-wrap: anywhere;
 }

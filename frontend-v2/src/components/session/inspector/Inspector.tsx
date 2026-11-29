@@ -15,6 +15,7 @@ import type { EventRecord, HeldMessage, SessionRecord } from "@waypoint/web-core
 import type { SessionFocus } from "@/components/composer/useSessionFocus";
 import type { ScheduledMessages } from "@/components/session/attention/useQueueHandlers";
 import { useSessionContext } from "@/components/session/SessionContext";
+import { Toggle } from "@/components/ui/Toggle";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
@@ -22,8 +23,7 @@ import { useShellData } from "@/lib/shell-data";
 import { ActionsFoot, ActionTiles } from "./Actions";
 import { BackgroundSection } from "./BackgroundSection";
 import { ChangesSection } from "./ChangesSection";
-import { DetailsSection } from "./DetailsSection";
-import { FocusRow } from "./FocusRow";
+import { ControlRow, DetailsSection } from "./DetailsSection";
 import styles from "./Inspector.module.css";
 import { LimitsSection } from "./LimitsSection";
 import { QueueSection } from "./QueueSection";
@@ -80,6 +80,8 @@ export function Inspector({
   const changed = changes ? <ChangesSection summary={changes} /> : null;
   const running = hasBackground ? <BackgroundSection tasks={background} /> : null;
 
+  const focusToggle = <Toggle label="Focus" checked={focus.on} disabled={focus.busy} onChange={(on) => void focus.set(on)} />;
+
   // On touch the three are one row of summaries; one opens at a time below it.
   const cells: { id: Summary; label: string; value: string; section: ReactNode }[] = [
     ...(progress ? [{ id: "tasks" as const, label: "Tasks", value: todoCountText(progress), section: tasks }] : []),
@@ -87,28 +89,32 @@ export function Inspector({
     ...(hasBackground ? [{ id: "background" as const, label: "Background", value: backgroundCountText(background), section: running }] : []),
   ];
 
-  const focusRow = (
-    <FocusRow on={focus.on} busy={focus.busy} onChange={(on) => void focus.set(on)} detail={sheet ? "Hold incoming messages" : undefined} />
-  );
-
   return (
     <div className={cx(styles.root, sheet && styles.sheet)}>
       <div className={styles.body}>
         {sheet ? (
           <div className={styles.tiles}>
-            <ActionTiles actions={actions} onAction={onAction} />
+            <ActionTiles tiles={actions.tiles} onAction={onAction} />
           </div>
         ) : null}
         <LimitsSection session={session} catalog={catalog} onSession={onSession} />
         {/* Details and Focus rarely change, so they stay put above the sections that grow. */}
-        <DetailsSection rows={details} />
-        <div className={styles.focus}>{focusRow}</div>
-        {sheet && density ? (
-          <div className={styles.density}>
-            <span>Transcript</span>
-            {density}
+        <DetailsSection rows={details}>
+          {sheet ? (
+            <>
+              <ControlRow label="Focus">{focusToggle}</ControlRow>
+              {density ? <ControlRow label="Transcript">{density}</ControlRow> : null}
+            </>
+          ) : null}
+        </DetailsSection>
+        {sheet ? null : (
+          <div className={styles.focus}>
+            <div className={styles.focusRow}>
+              <span className={styles.focusLabel}>Focus</span>
+              {focusToggle}
+            </div>
           </div>
-        ) : null}
+        )}
         {sheet ? (
           cells.length > 0 ? (
             <>
@@ -138,9 +144,11 @@ export function Inspector({
         )}
         <QueueSection heldMessages={heldMessages} scheduled={scheduled} focus={focus.on} />
       </div>
-      <div className={styles.foot}>
-        <ActionsFoot actions={actions} onAction={onAction} surface={surface} />
-      </div>
+      {actions.foot ? (
+        <div className={styles.foot}>
+          <ActionsFoot foot={actions.foot} onAction={onAction} />
+        </div>
+      ) : null}
     </div>
   );
 }

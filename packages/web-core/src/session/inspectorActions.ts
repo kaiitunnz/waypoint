@@ -17,6 +17,7 @@ export type InspectorActionId =
 export interface InspectorAction {
   id: InspectorActionId;
   label: string;
+  tone?: "danger";
 }
 
 export function sessionEndAction(session: Pick<SessionRecord, "status">): "terminate" | "delete" {
@@ -34,32 +35,36 @@ export interface InspectorActionOptions {
   hasFiles: boolean;
 }
 
-export interface InspectorActions {
-  // The tiles of the sheet. The pane has none: Settings is its tab and Schedule is the
-  // composer's.
-  main: InspectorAction[];
+export interface InspectorFoot {
   reconnect: InspectorAction | null;
   end: InspectorAction;
 }
 
+export interface InspectorActions {
+  // The sheet's tiles, the end action last. The pane has none: Settings is its tab and Schedule is
+  // the composer's.
+  tiles: InspectorAction[];
+  foot: InspectorFoot | null;
+}
+
 export function inspectorActions(options: InspectorActionOptions): InspectorActions {
   const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles } = options;
-  const sheet = surface === "sheet";
-  const end = sessionEndAction(session);
-  const main: (InspectorAction | null)[] = sheet
-    ? [
-        { id: "switch", label: "Switch" },
-        hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
-        hasFiles ? { id: "files", label: "Files" } : null,
-        { id: "settings", label: "Settings" },
-        { id: "rename", label: "Rename" },
-        session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" },
-        { id: "refresh", label: "Refresh" },
-      ]
-    : [];
-  return {
-    main: main.filter((action): action is InspectorAction => action !== null),
-    reconnect: dormant ? { id: "reconnect", label: "Reconnect" } : null,
-    end: end === "delete" ? { id: "delete", label: "Delete transcript" } : { id: "terminate", label: sheet ? "Terminate session" : "Terminate" },
-  };
+  const reconnect: InspectorAction | null = dormant ? { id: "reconnect", label: "Reconnect" } : null;
+  const end: InspectorAction =
+    sessionEndAction(session) === "delete"
+      ? { id: "delete", label: "Delete", tone: "danger" }
+      : { id: "terminate", label: "Terminate", tone: "danger" };
+  if (surface === "pane") return { tiles: [], foot: { reconnect, end } };
+  const tiles: (InspectorAction | null)[] = [
+    { id: "switch", label: "Switch" },
+    hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
+    hasFiles ? { id: "files", label: "Files" } : null,
+    { id: "settings", label: "Settings" },
+    { id: "rename", label: "Rename" },
+    session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" },
+    { id: "refresh", label: "Refresh" },
+    reconnect,
+    end,
+  ];
+  return { tiles: tiles.filter((action): action is InspectorAction => action !== null), foot: null };
 }

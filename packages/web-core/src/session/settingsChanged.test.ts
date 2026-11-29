@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SessionLaunchSettings, SessionRecord } from "../types";
 import { PLUGIN_SELECTION } from "../usageLimitSource";
-import { settingsChanged, transportStaged, type SettingsDraft } from "./settingsChanged";
+import { settingsApplyDisabled, settingsChanged, transportStaged, type SettingsDraft } from "./settingsChanged";
 
 const session = (overrides: Partial<SessionRecord> = {}): SessionRecord =>
   ({
@@ -22,6 +22,7 @@ const launch = { args: ["--verbose"], config_overrides: ["a=1"] } as SessionLaun
 
 // The draft a person has not touched.
 const untouched = (current: SessionRecord = session()): SettingsDraft => ({
+  loaded: true,
   title: current.title,
   transport: current.transport,
   transportSwitchAvailable: true,
@@ -85,6 +86,13 @@ describe("settingsChanged", () => {
     expect(changedBy({ ...staged, usageSelection: { source: "usage_provider", providerId: "p", accountKey: null } })).toEqual(["title", "transport", "profile", "usage", "args", "config", "env"]);
   });
 
+  it("flags nothing while the settings have not loaded, whatever the draft holds", () => {
+    // A load that failed leaves the blank draft, which differs from the session in every field.
+    const blank: SettingsDraft = { ...untouched(), loaded: false, title: "", permissionMode: null, model: null, effort: null, args: [], config: [], usageSelection: { source: "usage_provider", providerId: "p", accountKey: null }, env: true, transport: "claude_code" };
+    expect(Object.values(settingsChanged(session(), launch, blank))).not.toContain(true);
+    expect(Object.values(settingsChanged(session(), launch, { ...blank, loaded: true }))).toContain(true);
+  });
+
   it("flags nothing without a session", () => {
     expect(Object.values(settingsChanged(null, null, { ...untouched(), title: "x", permissionMode: "plan", usageSelection: { source: "usage_provider", providerId: "p", accountKey: null } }))).not.toContain(true);
   });
@@ -98,5 +106,23 @@ describe("transportStaged", () => {
     expect(transportStaged(current, { transport: null, transportSwitchAvailable: true })).toBe(false);
     expect(transportStaged(current, { transport: "claude_code", transportSwitchAvailable: false })).toBe(false);
     expect(transportStaged(null, { transport: "claude_code", transportSwitchAvailable: true })).toBe(false);
+  });
+});
+
+describe("settingsApplyDisabled", () => {
+  const ready = { loaded: true, loading: false, applying: false, dirty: true };
+
+  it("is open for a loaded draft with a change", () => {
+    expect(settingsApplyDisabled(ready)).toBe(false);
+  });
+
+  it("is shut after a load failed, even for a draft that reads as changed", () => {
+    expect(settingsApplyDisabled({ ...ready, loaded: false })).toBe(true);
+  });
+
+  it("is shut while loading, while applying, and with nothing to apply", () => {
+    expect(settingsApplyDisabled({ ...ready, loading: true })).toBe(true);
+    expect(settingsApplyDisabled({ ...ready, applying: true })).toBe(true);
+    expect(settingsApplyDisabled({ ...ready, dirty: false })).toBe(true);
   });
 });

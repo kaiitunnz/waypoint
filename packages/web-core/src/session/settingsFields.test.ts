@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BackendCapabilities, BackendModelOption, SessionLaunchSettings, TransportSettingsOption, UsageProviderOption } from "../types";
 import { PLUGIN_SELECTION } from "../usageLimitSource";
-import { applyErrorMessage, settingsFieldGates, type SettingsFieldGateOptions, type SettingsFieldGateState } from "./settingsFields";
+import { applyErrorMessage, settingsErrorMessage, settingsFieldGates, shownApplyError, type SettingsFieldGateOptions, type SettingsFieldGateState } from "./settingsFields";
 
 type SettingsFieldGateInput = SettingsFieldGateState & SettingsFieldGateOptions;
 
@@ -191,5 +191,38 @@ describe("applyErrorMessage", () => {
   it("says so when an earlier step went through", () => {
     expect(applyErrorMessage("boom", false)).toBe("boom");
     expect(applyErrorMessage("boom", true)).toBe("Some changes were applied before this failed: boom");
+  });
+});
+
+describe("settingsErrorMessage", () => {
+  it("words a request that never reached the server plainly, not as the browser does", () => {
+    for (const browserText of ["Load failed", "Failed to fetch", "NetworkError when attempting to fetch resource."]) {
+      expect(settingsErrorMessage(new TypeError(browserText), "failed to load settings")).toBe("Can't reach the server. Check the connection and try again.");
+    }
+  });
+
+  it("keeps the text of a failure the server answered", () => {
+    expect(settingsErrorMessage(new Error("session not found"), "failed to load settings")).toBe("session not found");
+  });
+
+  it("falls back for anything that is not an error with a message", () => {
+    expect(settingsErrorMessage("nope", "failed to load settings")).toBe("failed to load settings");
+    expect(settingsErrorMessage(new Error(""), "failed to apply settings")).toBe("failed to apply settings");
+  });
+});
+
+describe("shownApplyError", () => {
+  it("shows nothing without an apply error", () => {
+    expect(shownApplyError(null, "Can't reach the server.", false)).toBeNull();
+  });
+
+  it("leaves out an apply error the load error above it repeats", () => {
+    expect(shownApplyError("Can't reach the server.", "Can't reach the server.", false)).toBeNull();
+  });
+
+  it("shows one that differs, and a repeated one that follows a partial success", () => {
+    expect(shownApplyError("model rejected", "Can't reach the server.", false)).toBe("model rejected");
+    expect(shownApplyError("Can't reach the server.", "Can't reach the server.", true)).toBe("Some changes were applied before this failed: Can't reach the server.");
+    expect(shownApplyError("boom", null, false)).toBe("boom");
   });
 });

@@ -16,6 +16,8 @@ export interface SettingsChanged {
 }
 
 export interface SettingsDraft {
+  // The draft holds the session's own values, which only a successful load puts there.
+  loaded: boolean;
   title: string;
   // The interface the draft will use: the session's own until another is picked, null before it loads.
   transport: string | null;
@@ -38,9 +40,13 @@ export function transportStaged(session: SessionRecord | null, draft: Pick<Setti
   return Boolean(draft.transportSwitchAvailable && draft.transport !== null && session !== null && draft.transport !== session.transport);
 }
 
+const NOTHING_CHANGED: SettingsChanged = { title: false, transport: false, profile: false, permission: false, model: false, effort: false, usage: false, args: false, config: false, env: false };
+
 // A staged interface switch suppresses the tuning fields (the target pair may not support
-// them, and they cannot apply in the same restart), so they read unchanged meanwhile.
+// them, and they cannot apply in the same restart), so they read unchanged meanwhile. A draft
+// that never loaded is blank, so it differs from everything and stands for no change.
 export function settingsChanged(session: SessionRecord | null, launchSettings: SessionLaunchSettings | null, draft: SettingsDraft): SettingsChanged {
+  if (!draft.loaded) return NOTHING_CHANGED;
   const transport = transportStaged(session, draft);
   const tuned = (draftValue: string | null, current: string | null | undefined) => Boolean(session && !transport && (draftValue ?? null) !== (current ?? null));
   return {
@@ -56,4 +62,17 @@ export function settingsChanged(session: SessionRecord | null, launchSettings: S
     config: Boolean(launchSettings && !sameStringList(draft.config, launchSettings.config_overrides)),
     env: draft.env,
   };
+}
+
+export interface ApplyState {
+  loaded: boolean;
+  // A load is going, or a quiet one after an apply.
+  loading: boolean;
+  applying: boolean;
+  dirty: boolean;
+}
+
+// Apply waits for the settings to load, so a draft that failed to load is never written.
+export function settingsApplyDisabled({ loaded, loading, applying, dirty }: ApplyState): boolean {
+  return !loaded || loading || applying || !dirty;
 }

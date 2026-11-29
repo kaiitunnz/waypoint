@@ -28,10 +28,12 @@ import type {
   UsageProviderOption,
 } from "../types";
 import {
+  settingsApplyDisabled,
   settingsChanged,
   transportStaged,
   type SettingsChanged,
 } from "../session/settingsChanged";
+import { settingsErrorMessage } from "../session/settingsFields";
 import {
   PLUGIN_SELECTION,
   selectionFromRecord,
@@ -182,8 +184,10 @@ export interface SessionSettingsController {
   setAssistantTransport: (transport: string) => void;
   setAssistantThreadId: (threadId: string | null) => void;
 
-  reload: () => void;
-  apply: () => Promise<boolean>;
+  // A quiet reload leaves the form on screen while the session's values are read again.
+  reload: (options?: { quiet?: boolean }) => Promise<void>;
+  // `reload` reads the session's values again once the changes are in, for an editor that stays open.
+  apply: (options?: { reload?: boolean }) => Promise<boolean>;
 }
 
 function argsToText(args: string[]): string {
@@ -213,6 +217,9 @@ export function useSessionSettings(
   } = params;
 
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  // The draft holds the session's own values: a load has succeeded since the editor opened.
+  const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
@@ -300,10 +307,11 @@ export function useSessionSettings(
   );
 
   const load = useCallback(
-    async (opts?: { keepMessages?: boolean }) => {
+    async (opts?: { keepMessages?: boolean; quiet?: boolean }) => {
     if (!sessionId || !backend) return;
     const currentToken = ++loadToken.current;
-    setLoading(true);
+    setLoading(!opts?.quiet);
+    setRefreshing(Boolean(opts?.quiet));
     setLoadError(null);
     // A post-failure refresh keeps the apply error/partial-success banner
     // visible; a normal (re)open clears it.
@@ -342,14 +350,19 @@ export function useSessionSettings(
       setEffortLevels(effortVocabulary);
       setDefaultModelLabel(defaultLabel);
       resetDraft(record, settings);
+      setLoaded(true);
     } catch (error) {
       if (currentToken !== loadToken.current) return;
-      const message =
-        error instanceof Error ? error.message : "failed to load settings";
-      setLoadError(message);
-      if (message.toLowerCase().includes("auth")) onAuthFailure?.();
+      setLoaded(false);
+      setLoadError(settingsErrorMessage(error, "failed to load settings"));
+      if (error instanceof Error && error.message.toLowerCase().includes("auth")) {
+        onAuthFailure?.();
+      }
     } finally {
-      if (currentToken === loadToken.current) setLoading(false);
+      if (currentToken === loadToken.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
     },
     [host, token, sessionId, backend, launchTargetId, resetDraft, onAuthFailure],
@@ -361,6 +374,9 @@ export function useSessionSettings(
     } else {
       // Discard staged (possibly secret) state the moment the editor closes.
       loadToken.current += 1;
+      setLoaded(false);
+      setLoading(false);
+      setRefreshing(false);
       setLaunchSettings(null);
       setModels([]);
       setEffortLevels([]);
@@ -417,10 +433,12 @@ export function useSessionSettings(
       launchSettings?.supports_transport_switch_with_restart &&
       transportOptions.length > 1,
   );
-  const transportChanged = transportStaged(session, {
-    transport: transportState,
-    transportSwitchAvailable,
-  });
+  const transportChanged =
+    loaded &&
+    transportStaged(session, {
+      transport: transportState,
+      transportSwitchAvailable,
+    });
   // While a switch is staged, advanced fields follow the *target* pair's
   // restart-scoped capability; otherwise the response's own flag.
   const selectedTransportOption = transportOptions.find(
@@ -432,7 +450,8 @@ export function useSessionSettings(
     ? Boolean(selectedTransportOption?.supports_launch_settings_with_restart)
     : Boolean(launchSettings?.supports_launch_settings_with_restart);
   const assistantReplacementStaged = Boolean(
-    isAssistant &&
+    loaded &&
+      isAssistant &&
       session &&
       ((assistantBackend !== null && assistantBackend !== session.backend) ||
         (assistantTransport !== null &&
@@ -498,6 +517,7 @@ export function useSessionSettings(
   );
 
   const changed = settingsChanged(session, launchSettings, {
+    loaded,
     title,
     transport: transportState,
     transportSwitchAvailable,
@@ -611,11 +631,16 @@ export function useSessionSettings(
     dirty,
   ]);
 
-  const applyDisabled = loading || applying || !dirty;
+  const applyDisabled = settingsApplyDisabled({
+    loaded,
+    loading: loading || refreshing,
+    applying,
+    dirty,
+  });
 
   // ── apply ─────────────────────────────────────────────────────────────────
-  const apply = useCallback(async (): Promise<boolean> => {
-    if (!session || !sessionId) return false;
+  const apply = useCallback(async (options?: { reload?: boolean }): Promise<boolean> => {
+    if (!session || !sessionId || !loaded) return false;
     setApplying(true);
     setApplyError(null);
     setPartialSuccess(false);
@@ -722,16 +747,18 @@ export function useSessionSettings(
         setSession(updated);
         onApplied?.(updated);
       }
+      if (options?.reload) await load({ quiet: true });
       return true;
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "failed to apply settings";
+      const message = settingsErrorMessage(error, "failed to apply settings");
       setApplyError(message);
       // A later independent op failed after an earlier one succeeded: surface a
       // truthful partial-success state and refresh, never roll back. The refresh
       // must keep the error banner (load() otherwise clears it synchronously).
       setPartialSuccess(anySucceeded);
-      if (message.toLowerCase().includes("auth")) onAuthFailure?.();
+      if (error instanceof Error && error.message.toLowerCase().includes("auth")) {
+        onAuthFailure?.();
+      }
       if (applyToken === loadToken.current) void load({ keepMessages: true });
       return false;
     } finally {
@@ -740,6 +767,7 @@ export function useSessionSettings(
   }, [
     session,
     sessionId,
+    loaded,
     host,
     token,
     titleChanged,

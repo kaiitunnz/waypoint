@@ -104,6 +104,19 @@ export function settingsFieldGates(state: SettingsFieldGateState, options: Setti
   return { showPermission, showModel, showEffort, showAccountProfile, usageSourceVisible, advancedVisible, effortOptions, accountProfiles };
 }
 
+// A request that never reached the server rejects with a TypeError worded by the browser ("Load
+// failed" in Safari, "Failed to fetch" in Chrome); a failure the server answered keeps its own text.
+export function settingsErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof TypeError) return "Can't reach the server. Check the connection and try again.";
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+// The footer's apply error, left out where the load error above it already says the same.
+export function shownApplyError(applyError: string | null, loadError: string | null, partialSuccess: boolean): string | null {
+  if (!applyError) return null;
+  return applyError === loadError && !partialSuccess ? null : applyErrorMessage(applyError, partialSuccess);
+}
+
 export function applyErrorMessage(error: string, partialSuccess: boolean): string {
   return `${partialSuccess ? "Some changes were applied before this failed: " : ""}${error}`;
 }

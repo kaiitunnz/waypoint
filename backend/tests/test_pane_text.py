@@ -11,6 +11,10 @@ def test_strip_dim_drops_the_cursor_drawn_over_ghost_text() -> None:
     assert strip_dim("❯ \x1b[7m\x1b[39mP\x1b[0;2mress up\x1b[0m") == "❯ "
 
 
+def test_strip_dim_keeps_an_inverse_line_break_before_ghost_text() -> None:
+    assert strip_dim("\x1b[7mbar\n\x1b[0;2mghost\x1b[0m\nrow") == "bar\n\nrow"
+
+
 def test_strip_dim_keeps_the_cursor_within_typed_text() -> None:
     assert strip_dim("hello ty\x1b[7mp\x1b[0med") == "hello typed"
 

@@ -16,7 +16,8 @@ export interface SettingsChanged {
 }
 
 export interface SettingsDraft {
-  // The latest load succeeded, so the draft holds the session's own values.
+  // The latest load succeeded, so the draft holds the session's own values; before that it is blank
+  // or stale, and would read as changed in every field.
   loaded: boolean;
   title: string;
   // The interface the draft will use: the session's own until another is picked, null before it loads.

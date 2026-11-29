@@ -93,6 +93,12 @@ describe("settingsChanged", () => {
     expect(changedBy(edits)).toEqual(["title", "transport", "profile", "usage", "args", "config", "env"]);
   });
 
+  it("reads the tuning fields as unchanged before the settings load, though a blank draft differs from them", () => {
+    const blank = { permissionMode: null, model: null, effort: null };
+    expect(changedBy({ ...blank, loaded: false })).toEqual([]);
+    expect(changedBy(blank)).toEqual(["permission", "model", "effort"]);
+  });
+
   it("flags nothing without a session", () => {
     expect(Object.values(settingsChanged(null, null, { ...untouched(), title: "x", permissionMode: "plan", usageSelection: picked }))).not.toContain(true);
   });

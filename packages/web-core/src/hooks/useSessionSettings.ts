@@ -120,10 +120,8 @@ export interface SessionSettingsController {
   loading: boolean;
   loadError: string | null;
   applying: boolean;
-  applyError: string | null;
-  // Set after a partial-success apply so the UI can show what still needs work.
-  partialSuccess: boolean;
-  // `applyError` as the form shows it, with its partial-success prefix: none where `loadError` says the same.
+  // The apply error as the form shows it, with a prefix after a partial success: none where
+  // `loadError` says the same, unless an earlier step went through.
   applyFailure: string | null;
 
   session: SessionRecord | null;
@@ -187,7 +185,7 @@ export interface SessionSettingsController {
   setAssistantThreadId: (threadId: string | null) => void;
 
   reload: () => void;
-  // `reload` re-reads the session's values before the apply settles, so `applying` covers the reload.
+  // With `reload`, the session's values are read again before the apply settles, so `applying` covers the reload.
   apply: (options?: { reload?: boolean }) => Promise<boolean>;
 }
 
@@ -799,9 +797,7 @@ export function useSessionSettings(
     loading,
     loadError,
     applying,
-    applyError,
     applyFailure,
-    partialSuccess,
     session,
     launchSettings,
     caps,

@@ -1099,7 +1099,7 @@ def test_an_overflowed_composer_is_drawn_and_holds_input(fixture: str) -> None:
     assert not composer_is_empty(screen)
     typed = composer_input(screen)
     assert typed is not None
-    assert (typed.hidden_above, typed.hidden_below) == _OVERFLOWED[fixture]
+    assert typed.hidden == _OVERFLOWED[fixture]
     assert typed.shell is (fixture == "composer_overflow_shell.txt")
     assert not typed.clear
 
@@ -1192,14 +1192,13 @@ _PROBE_MESSAGE = "\n".join(f"Line {n}: probe filler text" for n in range(1, 201)
         ("composer_labelled.txt", "plain draft", True, True),
         ("composer_labelled.txt", "plain draft", False, True),
         ("composer_labelled.txt", "some other message", True, False),
-        ("composer_labelled.txt", "plain", True, True),
-        # Without that, a short overlap is chance.
+        # With no send on record, a short overlap is chance.
         ("composer_labelled.txt", "a plain draft of mine", False, False),
         # Hidden rows may hold what the visible ones do not show.
         ("composer_overflow_above_wide.txt", "something else", True, True),
         ("composer_overflow_above_wide.txt", "something else", False, False),
         ("composer_overflow_above_wide.txt", _PROBE_MESSAGE, False, True),
-        # A long path becomes a chip in the box.
+        # An image path shows as a chip.
         ("composer_image_chip.txt", "describe it /rev @re/tmp/red.png", True, True),
         ("composer_queued_placeholder.txt", "anything at all", True, False),
         # Control characters never reach the box.

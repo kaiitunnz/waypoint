@@ -2970,14 +2970,12 @@ class SessionRuntime:
         try:
             await transport.send_input(session, request.text, attachments or None)
         except Exception as exc:
-            # A turn can end while a send that fails is still trying; only the
-            # status set above is undone.
+            # A turn can end during a failing send; undo only the status set above.
             current = self.storage.get_session(session.id)
             if current is not None and current.status == next_status:
                 self.storage.restore_status(session)
             # The message recorded above never reached the agent.
             if isinstance(exc, InputBlockedError):
-                # A dialog opened after the check above.
                 await self._record_system_event(
                     session.id, "Message not delivered: a dialog opened first"
                 )

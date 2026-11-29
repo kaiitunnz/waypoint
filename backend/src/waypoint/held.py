@@ -15,8 +15,7 @@ from typing import TYPE_CHECKING
 from fastapi import HTTPException, status
 
 from waypoint.asyncio_tasks import cancel_and_wait
-from waypoint.backends.pane_text import strip_whitespace
-from waypoint.backends.tmux.adapter import as_typed
+from waypoint.backends.pane_text import compact_as_typed, strip_whitespace
 from waypoint.schemas import (
     HeldMessageOrigin,
     HeldMessageRecord,
@@ -45,7 +44,7 @@ class UnsentMessageKeptError(InputNotSubmittedError):
     """A scheduled message or wake was not submitted and is now held as unsent."""
 
     def __init__(self, cause: str) -> None:
-        super().__init__(f"{cause}; it is kept in the queue as not sent")
+        super().__init__(f"{cause}; this message is kept in the queue as not sent")
 
 
 class HeldQueue:
@@ -104,18 +103,7 @@ class HeldQueue:
                     # An unavailable session queues no send either.
                     self._runtime.availability.require(session)
                 queued = self._queued_behind_restore(session)
-                if (
-                    not queued
-                    and self._deliverable_now(session, wake)
-                    # A wake waits for the input to clear; an explicit send is
-                    # refused and says why.
-                    and not (
-                        wake
-                        and await self._runtime.transport_for(
-                            session
-                        ).holds_unsubmitted_input(session)
-                    )
-                ):
+                if not queued and await self._deliverable_now(session, wake):
                     try:
                         delivered = await self._runtime.handle_input(
                             session_id, request
@@ -125,7 +113,7 @@ class HeldQueue:
                     except InputNotSubmittedError as exc:
                         if origin is HeldMessageOrigin.AGENT:
                             raise
-                        # No caller keeps a scheduled message or a wake.
+                        # Only an agent sender keeps its own message.
                         await self._hold(session_id, request, origin, HeldReason.UNSENT)
                         raise UnsentMessageKeptError(exc.detail) from exc
                     else:
@@ -153,16 +141,16 @@ class HeldQueue:
     async def drop_submitted(
         self, session_id: str, prompt: str, submitted_at: datetime
     ) -> None:
-        """Drop an unsent message the agent has since received, as when the
-        human submits the text left in its input, so Send now cannot repeat it.
-        A message with attachments reads differently once sent and is kept."""
+        """Drop the unsent message whose text the agent has received, so Send now
+        cannot repeat it. One with attachments reads differently once sent and is
+        kept."""
         wanted = strip_whitespace(prompt)
         for record in self._runtime.storage.list_held_messages(session_id):
             if (
                 record.hold_reason is HeldReason.UNSENT
                 and not record.attachments
                 and record.created_at <= submitted_at
-                and strip_whitespace(as_typed(record.text)) == wanted
+                and compact_as_typed(record.text) == wanted
             ):
                 if self._runtime.storage.take_held_message(record.id):
                     await self._publish(session_id)
@@ -183,11 +171,16 @@ class HeldQueue:
             self._runtime.storage.has_held_messages(session.id, HeldReason.RESTORE)
         )
 
-    def _deliverable_now(self, session: SessionRecord, wake: bool) -> bool:
+    async def _deliverable_now(self, session: SessionRecord, wake: bool) -> bool:
         # Queue behind items waiting on a dialog so delivery keeps its order.
         if self._runtime.storage.has_held_messages(session.id, HeldReason.DIALOG):
             return False
-        return not wake or self._runtime.wake_eligible(session)
+        if not wake:
+            return True
+        # A wake also waits for the input to clear.
+        return self._runtime.wake_eligible(session) and not (
+            await self._runtime.transport_for(session).holds_unsubmitted_input(session)
+        )
 
     async def _hold(
         self,

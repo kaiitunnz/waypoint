@@ -24,8 +24,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 from textwrap import dedent
 
-from waypoint.backends.pane_text import strip_ansi, strip_dim, strip_whitespace
-from waypoint.backends.tmux.adapter import as_typed
+from waypoint.backends.pane_text import (
+    compact_as_typed,
+    strip_ansi,
+    strip_dim,
+    strip_whitespace,
+)
 
 
 class PaneScreen(StrEnum):
@@ -323,10 +327,10 @@ _COMPOSER_PREFIXES = (_COMPOSER_PROMPT, "!")
 # purposes. A pending message never collides with this — an attachment turn
 # leads with the ``[Image #N]`` chip / ``Attached files:`` block.
 _COMPOSER_PLACEHOLDER_PREFIX = 'Try "'
-# The label on the composer's top border while its input is taller than the box,
-# counting the rows hidden above.
+# A top border counting the input rows hidden above. The count sits at the left;
+# a session label sits at the right.
 _HIDDEN_ABOVE_RE = re.compile(r"^─{1,4} [^─]*(↑ \d+ more) ")
-# The same on its bottom border, counting the rows hidden below.
+# The bottom border's count of rows hidden below.
 _HIDDEN_BELOW_RE = re.compile(r"^─{1,4} [^─]*(↓ \d+ more) ")
 # What the composer draws in place of an image path or a long paste.
 _CHIP_RE = re.compile(r"\[(?:Image #\d+|Pasted text #\d+[^\]]*)\]")
@@ -375,13 +379,11 @@ def _is_column0_rule(line: str) -> bool:
 def _live_composer_frame(lines: list[str]) -> tuple[int, int] | None:
     """Indices of the live composer's top and bottom borders, when it is drawn.
 
-    The composer is framed by two rules starting at column 0, which may carry a
-    label, with its prompt at column 0 directly under the top one. Input taller
-    than the box hides rows: the top rule then counts them (``↑ N more``) and
-    the row under it continues the input, with no prompt (shell mode keeps its
-    ``!``). Every typed row but the prompt's is drawn indented, so a message
-    quoting a dialog or a composer (borders, ``↑ N more`` rules, footers, ``❯``
-    rows) can never put a rule at column 0 or reproduce that frame.
+    The borders are rules at column 0, which may carry a label, with the prompt
+    directly under the top one. Input taller than the box hides rows: the top
+    rule then counts them (``↑ N more``) and the row under it has no prompt
+    (shell mode keeps ``!``). Typed rows other than the prompt's are indented, so
+    quoted text cannot reproduce the frame.
     """
     for top in range(len(lines) - 3, -1, -1):
         if not _is_border(lines[top]):
@@ -401,7 +403,7 @@ def _live_composer_frame(lines: list[str]) -> tuple[int, int] | None:
 
 
 def _is_input_row(line: str) -> bool:
-    """A composer row below the prompt's: blank, or indented."""
+    """Blank or indented: an input row that carries no prompt."""
     return not line.strip() or line[0].isspace()
 
 
@@ -413,26 +415,23 @@ class ComposerInput:
     shell: bool
     # The visible input rows, without the prompt.
     rows: tuple[str, ...]
-    # The top border's count of hidden rows, empty when none are.
-    hidden_above: str
-    # The bottom border's count of hidden rows, empty when none are.
-    hidden_below: str
+    # The borders' counts of rows hidden above and below, each empty when none are.
+    hidden: tuple[str, str]
 
     @property
     def overflows(self) -> bool:
-        return bool(self.hidden_above or self.hidden_below)
+        return any(self.hidden)
 
     @property
     def clear(self) -> bool:
         return not (self.shell or self.overflows or any(self.rows))
 
     def holds_stranded(self, text: str) -> bool:
-        """Whether ``text``, left here by a send that was not submitted, may still
-        be here. Any recognisable piece counts, as do hidden rows and shell mode,
-        neither of which shows that it is gone."""
+        """Whether ``text``, left by an unconfirmed send, may still be here. Hidden
+        rows and shell mode count, as neither shows that it is gone."""
         if self.overflows or self.shell:
             return True
-        sent = _compact(as_typed(text))
+        sent = compact_as_typed(text)
         fragments = self._fragments()
         if not (sent and fragments):
             return False
@@ -446,13 +445,13 @@ class ComposerInput:
         )
 
     def holds_message(self, text: str) -> bool:
-        """Whether the visible input is ``text``, holds all of a long one, or is a
-        long stretch of it, so typing it would leave it there twice."""
-        sent = _compact(as_typed(text))
+        """Whether the visible input is ``text``, contains all of a long ``text``,
+        or is a long stretch of it."""
+        sent = compact_as_typed(text)
         fragments = self._fragments()
         if not (sent and fragments):
             return False
-        # Rows wrap at spaces, so the joined rows read as the text did.
+        # A typed leading ``!`` switches to shell mode and is drawn as the prompt.
         visible = ("!" if self.shell else "") + "".join(fragments)
         if visible == sent or (len(sent) >= _UNRECORDED_FRAGMENT and sent in visible):
             return True
@@ -477,9 +476,8 @@ def composer_input(screen: str) -> ComposerInput | None:
         return None
     top, bottom = frame
     first = lines[top + 1]
-    prompted = first.startswith(_COMPOSER_PREFIXES)
-    typed = strip_dim(screen).replace("\xa0", " ").splitlines()[top + 1 : bottom]
-    if prompted:
+    typed = _plain_lines(strip_dim(screen))[top + 1 : bottom]
+    if first.startswith(_COMPOSER_PREFIXES):
         typed[0] = typed[0][1:]
     rows = tuple(row.strip() for row in typed)
     # A capture without escapes does not mark the placeholder as ghost text.
@@ -487,18 +485,13 @@ def composer_input(screen: str) -> ComposerInput | None:
         _COMPOSER_PLACEHOLDER_PREFIX
     ):
         rows = ()
-    hidden_above, hidden_below = _hidden_labels(lines, frame)
     return ComposerInput(
-        shell=prompted and not first.startswith(_COMPOSER_PROMPT),
-        rows=rows,
-        hidden_above=hidden_above,
-        hidden_below=hidden_below,
+        shell=first.startswith("!"), rows=rows, hidden=_hidden_labels(lines, frame)
     )
 
 
 def _hidden_labels(lines: list[str], frame: tuple[int, int]) -> tuple[str, str]:
-    """The borders' counts of input rows hidden above and below, empty when none
-    are."""
+    """The frame's ``↑ N more`` and ``↓ N more``, each empty when absent."""
     top, bottom = frame
     above = _HIDDEN_ABOVE_RE.match(lines[top])
     below = _HIDDEN_BELOW_RE.match(lines[bottom])
@@ -541,15 +534,11 @@ def composer_ready(screen: str) -> bool:
 
 
 def composer_is_empty(screen: str) -> bool:
-    """Whether the Claude TUI composer (input box) is empty.
+    """Whether the Claude TUI composer (input box) is empty, ghost text aside.
 
-    The composer holds the typed message before submission and returns to a bare
-    prompt, or to dim ghost text (a placeholder or a suggestion), after, which is
-    how the submit-confirm loop tells an absorbed ``Enter`` from a submission.
-    Without the framed composer, the bottom-most prompt line is the live input: a
-    submitted turn echoes above it with the same glyph. With no prompt line at
-    all the composer is not drawn (a booting or dead pane), so nothing has been
-    submitted: return False so the bounded confirm loop keeps retrying.
+    Without the framed composer, the bottom-most prompt line is the live input (a
+    submitted turn echoes above it with the same glyph). With no prompt line the
+    pane is booting or dead and nothing has been submitted, so return False.
     """
     if (typed := composer_input(screen)) is not None:
         return typed.clear

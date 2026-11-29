@@ -8,11 +8,13 @@ rely on. Strip them before any matching.
 
 import re
 
+_TAB_AS_SPACES = "    "
+# Control characters would be read as keys (ESC starts a sequence); LF stays.
+_UNTYPEABLE_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 _ANSI_RE = re.compile(
     r"\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))"
 )
 _WHITESPACE_RE = re.compile(r"\s+")
-# One SGR sequence, one other escape sequence, or one character.
 _TOKEN_RE = re.compile(
     r"\x1b\[(?P<sgr>[0-9;]*)m|(?P<escape>" + _ANSI_RE.pattern + r")|(?P<char>[\s\S])"
 )
@@ -31,9 +33,9 @@ def strip_ansi(text: str) -> str:
 def strip_dim(text: str) -> str:
     """``text`` without its escape sequences and its dim characters.
 
-    TUIs draw ghost text (placeholders, suggestions) dim, and a drawn cursor
-    shows as one inverse character, so an inverse character followed by dim text
-    is that ghost text's first and goes with it. Line breaks are kept.
+    TUIs draw ghost text (placeholders, suggestions) dim, with a drawn cursor as
+    one inverse character over its first letter, so an inverse character before
+    dim text goes too.
     """
     cells: list[tuple[str, bool, bool]] = []
     dim = inverse = False
@@ -72,3 +74,17 @@ def strip_dim(text: str) -> str:
 
 def strip_whitespace(text: str) -> str:
     return _WHITESPACE_RE.sub("", text)
+
+
+def as_typed(text: str) -> str:
+    """``text`` in the characters typed into a pane: CR/CRLF become LF, tabs
+    become spaces (a typed tab triggers completion) and other control characters
+    are dropped.
+    """
+    unified = text.replace("\r\n", "\n").replace("\r", "\n")
+    return _UNTYPEABLE_RE.sub("", unified.replace("\t", _TAB_AS_SPACES))
+
+
+def compact_as_typed(text: str) -> str:
+    """``text`` as typed, without whitespace, to match against what a pane shows."""
+    return strip_whitespace(as_typed(text))

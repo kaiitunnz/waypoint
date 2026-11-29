@@ -130,8 +130,7 @@ attachments_app = typer.Typer(
     no_args_is_help=True,
 )
 held_app = typer.Typer(
-    help="List, release, or cancel messages a session is holding (Focus, an open "
-    "dialog, or a send that was not submitted).",
+    help="List, release, or cancel messages a session is holding.",
     no_args_is_help=True,
 )
 board_app = typer.Typer(

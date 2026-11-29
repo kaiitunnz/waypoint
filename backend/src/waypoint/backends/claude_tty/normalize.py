@@ -650,10 +650,10 @@ def _is_human_prompt(record: dict[str, Any]) -> bool:
 
 
 def typed_prompt(record: dict[str, Any]) -> tuple[str, datetime] | None:
-    """The text of a prompt the TUI took from its input, and when it did.
+    """The text and time of a prompt the TUI took from its input, else None.
 
-    A prompt that starts a turn is a ``user`` record. One a running turn takes in
-    is a ``queued_command`` attachment, stamped when it was entered.
+    A running turn takes one in as a ``queued_command`` attachment, stamped when
+    it was entered.
     """
     match record:
         case {"type": "user", "message": {"content": content}}:
@@ -670,10 +670,7 @@ def typed_prompt(record: dict[str, Any]) -> tuple[str, datetime] | None:
     stamp = record.get("timestamp")
     if not isinstance(content, str) or not isinstance(stamp, str):
         return None
-    try:
-        return content, datetime.fromisoformat(stamp)
-    except ValueError:
-        return None
+    return (content, at) if (at := parse_iso_timestamp(stamp)) else None
 
 
 def _status_only(status: SessionStatus | None) -> list[NormalizedEvent]:

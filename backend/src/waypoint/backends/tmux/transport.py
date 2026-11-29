@@ -135,11 +135,9 @@ class TmuxTransport(TransportAdapter):
         payload: str,
         deliver: Callable[[bool], Awaitable[None]],
     ) -> None:
-        # Some wrapped TUIs absorb the submit Enter while still ingesting the
-        # input (the Claude TUI does this loading an image pasted by path),
-        # leaving the message typed but unsent. Deliver without submitting, then
-        # send Enter and confirm the composer cleared, retrying the keystroke if
-        # it was swallowed.
+        # Some TUIs drop the submit Enter while still ingesting input (the Claude
+        # TUI does while loading an image pasted by path), so submit separately
+        # and retry.
         await deliver(False)
         await self._submit_confirmed(target, confirmer, payload)
 

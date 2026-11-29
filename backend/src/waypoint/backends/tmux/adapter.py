@@ -8,12 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from waypoint.backends.base import PaneTypingSpec
+from waypoint.backends.pane_text import as_typed
 
 # tmux rejects a command over ~16 KB ("command too long").
 _COMMAND_BUDGET_BYTES = 12_000
-_TAB_AS_SPACES = "    "
-# Control characters would be read as keys (ESC starts a sequence); LF stays.
-_UNTYPEABLE_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 _LEADING_BLANK_LINES_RE = re.compile(r"\A(?:[ \t]*\n)+")
 
 
@@ -33,14 +31,6 @@ def _utf8_len(char: str) -> int:
 
 def _utf16_len(char: str) -> int:
     return 2 if ord(char) > 0xFFFF else 1
-
-
-def as_typed(text: str) -> str:
-    """``text`` as ``type_input`` types it: CR/CRLF become LF, tabs become spaces
-    (a typed tab triggers completion) and other control characters are dropped.
-    """
-    unified = text.replace("\r\n", "\n").replace("\r", "\n")
-    return _UNTYPEABLE_RE.sub("", unified.replace("\t", _TAB_AS_SPACES))
 
 
 def _split(text: str, limit: int, width: Callable[[str], int]) -> list[str]:

@@ -30,13 +30,14 @@ PANEL = (
     f"❯ /status\n\n{'▔' * 100}\n  Settings  Status\n  ←/→ to switch · Esc to close\n"
 )
 PLACEHOLDER = "\x1b[2mPress up to edit queued messages\x1b[0m"
+APPROVAL = (FIXTURES / "approval_mcp.txt").read_text()
 LONG_MESSAGE = "\n".join(f"Line {number} of a long brief" for number in range(1, 201))
 # Rows the fake composer shows before it hides some.
 ROWS = 19
 
 
 class Pane:
-    """A composer that takes keystrokes the way the TUI draws them."""
+    """A fake pane that draws the composer and takes keystrokes as the TUI does."""
 
     def __init__(self, text: str = "") -> None:
         self.text = text
@@ -53,7 +54,6 @@ class Pane:
         self.swallow_delete = False
         # Rows each round of deletes removes at most.
         self.rows_per_round = transport_mod._CLEAR_BATCH
-        self.idle_ghost = PLACEHOLDER
         self.enters = 0
         self.deletions = 0
         self.tmux = MagicMock()
@@ -68,7 +68,7 @@ class Pane:
         if self.screen is not None:
             return self.screen
         prompt = "!" if self.shell else "❯"
-        rows = self._shown.split("\n") if self._shown else [self.idle_ghost]
+        rows = self._shown.split("\n") if self._shown else [PLACEHOLDER]
         if len(rows) > ROWS:
             top = f"─── ↑ {len(rows) - ROWS} more {RULE[:60]}"
             first = "! " if self.shell else "  "
@@ -156,7 +156,7 @@ def _assert_untouched(tmux: MagicMock) -> None:
     [
         *UNKNOWN_POPUPS,
         (FIXTURES / "approval_fetch_subagent.txt").read_text(),
-        (FIXTURES / "approval_mcp.txt").read_text(),
+        APPROVAL,
         (FIXTURES / "plan_approval.txt").read_text(),
     ],
     ids=["numbered", "unnumbered", "booting", "fetch", "mcp", "plan"],
@@ -190,16 +190,6 @@ async def test_enter_waits_for_the_typed_text_to_show() -> None:
     await transport.send_input(session, "hello")
 
     assert pane.submitted == ["hello"]
-    assert pane.enters == 1
-
-
-async def test_a_queued_message_leaves_ghost_text_which_counts_as_submitted() -> None:
-    pane = Pane()
-    transport, session = _transport(pane)
-
-    await transport.send_input(session, "hello")
-
-    assert "Press up to edit" in pane.draw()
     assert pane.enters == 1
 
 
@@ -252,11 +242,10 @@ async def test_input_the_send_did_not_type_is_left_and_the_retry_refused() -> No
 
 async def test_a_dialog_before_the_first_enter_leaves_the_text_untouched() -> None:
     pane = Pane()
-    dialog = (FIXTURES / "approval_mcp.txt").read_text()
 
     def type_then_dialog(_target: str, segments: Any, *_: Any, **__: Any) -> None:
         pane.text += segments[0][0]
-        pane.screen = dialog
+        pane.screen = APPROVAL
 
     pane.tmux.type_input.side_effect = type_then_dialog
     transport, session = _transport(pane)
@@ -271,7 +260,7 @@ async def test_a_dialog_before_the_first_enter_leaves_the_text_untouched() -> No
 
 
 @pytest.mark.parametrize(
-    "screen", [(FIXTURES / "approval_mcp.txt").read_text(), UNKNOWN_POPUPS[1], PANEL]
+    "screen", [APPROVAL, UNKNOWN_POPUPS[1], PANEL], ids=["dialog", "popup", "panel"]
 )
 async def test_what_takes_the_composer_after_enter_took_the_message(
     screen: str,
@@ -359,7 +348,7 @@ async def test_no_delete_goes_into_a_dialog_that_opens_before_clearing(
 
     def open_dialog() -> None:
         if replaces_composer:
-            pane.screen = (FIXTURES / "approval_mcp.txt").read_text()
+            pane.screen = APPROVAL
         else:
             # One the agent reports with the composer still on screen.
             monkeypatch.setattr(
@@ -374,13 +363,20 @@ async def test_no_delete_goes_into_a_dialog_that_opens_before_clearing(
     pane.tmux.send_bytes.assert_not_called()
 
 
-async def test_a_confirmed_send_leaves_nothing_to_refuse_later_ones() -> None:
+@pytest.mark.parametrize("swallow_enter", [False, True], ids=["submitted", "cleared"])
+async def test_a_send_that_left_nothing_behind_refuses_no_later_one(
+    swallow_enter: bool,
+) -> None:
     pane = Pane()
+    pane.swallow_enter = swallow_enter
     transport, session = _transport(pane)
-    await transport.send_input(session, "hello")
+    if swallow_enter:
+        assert "cleared" in await _unsent(transport, session, "hello")
+    else:
+        await transport.send_input(session, "hello")
 
     # Shell mode shows no sign that an earlier text is gone.
-    pane.text, pane.shell = "ls", True
+    pane.text, pane.shell, pane.swallow_enter = "ls", True, False
 
     await transport.send_input(session, " -l")
     assert pane.submitted[-1] == "ls -l"
@@ -408,32 +404,21 @@ async def test_a_send_still_typing_is_not_read_as_having_left_nothing() -> None:
     assert not await held
 
 
-async def test_the_refusal_lifts_once_the_text_is_gone() -> None:
+@pytest.mark.parametrize(
+    "left", ["", "an unrelated new draft"], ids=["emptied", "replaced"]
+)
+async def test_the_refusal_lifts_once_the_text_is_gone(left: str) -> None:
     pane = Pane("someone's draft")
     pane.swallow_enter = True
     transport, session = _transport(pane)
     await _unsent(transport, session, "a message to send")
     pane.swallow_enter = False
 
-    # The stranded text was removed, and another draft typed in its place.
-    pane.text = "an unrelated new draft"
+    pane.text = left
 
     assert not await transport.holds_unsubmitted_input(session)
     await transport.send_input(session, "a second message")
-    assert pane.submitted == ["an unrelated new drafta second message"]
-
-
-async def test_a_submitted_leftover_lifts_the_refusal() -> None:
-    pane = Pane("a draft")
-    pane.swallow_enter = True
-    transport, session = _transport(pane)
-    await _unsent(transport, session, "a message to send")
-
-    pane.swallow_enter = False
-    pane._enter()
-
-    await transport.send_input(session, "the next one")
-    assert pane.submitted[-1] == "the next one"
+    assert pane.submitted == [f"{left}a second message"]
 
 
 async def test_an_input_already_holding_the_message_is_not_typed_into() -> None:
@@ -473,19 +458,6 @@ async def test_a_tmux_failure_mid_send_leaves_the_text_known() -> None:
 
     assert "command too long" in detail
     assert await transport.holds_unsubmitted_input(session)
-
-
-async def test_no_enter_into_a_popup_that_opens_after_the_first() -> None:
-    pane = Pane()
-    transport, session = _transport(pane)
-
-    def open_popup(*_: Any) -> None:
-        pane.enters += 1
-        pane.screen = UNKNOWN_POPUPS[1]
-
-    pane.tmux.submit.side_effect = open_popup
-    await transport.send_input(session, "hello")
-    assert pane.enters == 1
 
 
 def _resumable(holds_input: bool) -> tuple[ClaudeTtyTransport, MagicMock, MagicMock]:

@@ -9,9 +9,8 @@ Thin subclass of ``TmuxTransport`` that overrides:
 - ``send_input`` moves the session onto the conversation a ``/clear`` starts.
 - ``send_input`` and ``resume`` send keystrokes only with the composer drawn,
   since anything that replaces it, recognized or not, would take them.
-- ``send_input`` fails with ``InputNotSubmittedError`` unless it sees the typed
-  text leave the composer, clearing what it typed where it can, and refuses to
-  type while text an earlier send left there is still in it.
+- ``send_input`` raises ``InputNotSubmittedError`` when it cannot confirm the
+  submit, or while an earlier send's text is still in the composer.
 - ``has_pending_approval`` / ``respond_to_approval`` — drive tool-permission
   dialogs by pressing the option's digit in the TUI pane, after checking the
   pane still shows what the ask was raised for. Pending state is owned by the
@@ -57,21 +56,17 @@ _INTERRUPT_ESC_POLL_SECONDS = 0.3
 # Polls for the composer before a send gives up, long enough for a slow remote
 # resume to draw it.
 _COMPOSER_WAIT_ATTEMPTS = 100
-# Polls for the typed text to show and an Enter to clear it: long enough for the
-# TUI, which drops Enters while turning pasted image paths into chips.
+# Polls to confirm a submit; the TUI drops Enters while it turns pasted image
+# paths into chips.
 _SUBMIT_ATTEMPTS = 30
-# The wait for the TUI to redraw, after each poll and each round of deletes.
 _SUBMIT_POLL_SECONDS = 0.4
 # Ctrl+U, which deletes back to the start of a row, then the line break before it.
 _DELETE_ROW = b"\x15"
 # Deletes sent per round, which empties about 100 rows. Each is framed like a
 # typed piece, or the TUI reads the run of them as a paste.
 _CLEAR_BATCH = 200
-# Rounds of deletes before the composer is given up on.
 _CLEAR_ROUNDS = 20
-# The failure of a send whose text was typed and not submitted.
 _NOT_SUBMITTED = "the message was typed into the session's input but not submitted"
-# The refusal of a send while an earlier one's text is still in the input.
 _STILL_HELD = (
     "the session's input still holds an earlier send's text; "
     "send or clear it in the Terminal view"
@@ -158,8 +153,8 @@ class ClaudeTtyTransport(TmuxTransport):
             await self._confirm_submit(target, confirmer, payload, before)
         except TmuxError as exc:
             raise InputNotSubmittedError(
-                "the message may be partly typed into the session's input and was "
-                f"not submitted ({exc}); check the Terminal view"
+                "the message may not have been submitted, and may be partly typed "
+                f"into the session's input ({exc}); check the Terminal view"
             ) from exc
         self._unsubmitted.pop(target, None)
 
@@ -170,47 +165,44 @@ class ClaudeTtyTransport(TmuxTransport):
         payload: str,
         before: pane_dialog.ComposerInput,
     ) -> None:
-        """Press Enter until the typed text leaves the composer, raising
-        ``InputNotSubmittedError`` if that is never seen."""
-        entered = blocked = False
-        # Blank text shows nothing to wait for.
-        shown = not payload.strip()
+        """Press Enter until the submit is confirmed, else raise
+        ``InputNotSubmittedError``."""
+        entered = False
         for _ in range(_SUBMIT_ATTEMPTS):
             snapshot = await self.adapter.capture_snapshot(target)
             if confirmer.pane_shows_blocking_dialog(snapshot):
                 # One that follows an Enter is what the message led to.
                 if entered:
                     return
-                blocked = True
-                break
+                raise InputNotSubmittedError(
+                    f"{_NOT_SUBMITTED}; a dialog opened first, so check the "
+                    "Terminal view"
+                )
             if (typed := pane_dialog.composer_input(snapshot)) is not None:
-                shown = shown or typed != before
                 if entered and typed.clear:
                     return
-                # An Enter waits for the composer, as a popup would take it for
-                # its answer, and the first for the text, as a box not yet
-                # showing it would read as submitted.
-                if shown:
+                # A popup would take an Enter as its answer, and a box not yet
+                # showing the text would read as submitted. Blank text shows
+                # nothing to wait for.
+                if entered or typed != before or not payload.strip():
                     await self.adapter.submit(target)
                     entered = True
             await asyncio.sleep(_SUBMIT_POLL_SECONDS)
-        snapshot = await self.adapter.capture_snapshot(target)
-        typed = pane_dialog.composer_input(snapshot)
-        # After an Enter, a panel in the composer's place (/status, /help) is
-        # what took the message.
-        if entered and (typed is None or typed.clear):
-            return
-        if not shown:
-            cause = "a dialog opened first" if blocked else "it did not show there"
+        if not entered:
             raise InputNotSubmittedError(
-                f"{_NOT_SUBMITTED}; {cause}, so check the Terminal view"
+                f"{_NOT_SUBMITTED}; it did not show there, so check the Terminal view"
             )
+        typed = pane_dialog.composer_input(await self.adapter.capture_snapshot(target))
+        # A panel in the composer's place (/status, /help) took the message.
+        if typed is None or typed.clear:
+            return
         # Only input the send found empty is the send's to clear.
         if before.clear:
             cleared = await self._clear_composer(target, confirmer)
-            if cleared is None and entered:
+            if cleared is None:
                 return
             if cleared:
+                del self._unsubmitted[target]
                 raise InputNotSubmittedError(
                     f"{_NOT_SUBMITTED}; it was cleared from the input"
                 )

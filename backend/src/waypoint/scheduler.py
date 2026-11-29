@@ -520,7 +520,6 @@ class Scheduler:
         try:
             updated = self._record_delivery(record, ran_at=now)
         finally:
-            # Whether or not its outcome was saved.
             self._consume_idle_point(record, in_oldest_batch)
         return updated, isinstance(result, HeldMessageRecord)
 

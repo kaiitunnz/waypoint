@@ -36,8 +36,8 @@ class _Unset:
 
 _UNSET: Any = _Unset()
 
-# A request that types a message into a terminal pane waits for it to boot and
-# confirms the submit before answering, which can outlast the usual timeout.
+# The server waits for a booting pane and confirms the submit before answering a
+# request that types into one.
 _SEND_TIMEOUT_SECONDS = 120.0
 
 

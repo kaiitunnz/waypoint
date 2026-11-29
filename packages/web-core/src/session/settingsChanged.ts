@@ -16,12 +16,11 @@ export interface SettingsChanged {
 }
 
 export interface SettingsDraft {
-  // The draft holds the session's own values, which only a successful load puts there.
+  // The latest load succeeded, so the draft holds the session's own values.
   loaded: boolean;
   title: string;
   // The interface the draft will use: the session's own until another is picked, null before it loads.
   transport: string | null;
-  // Whether this session may switch interface at all.
   transportSwitchAvailable: boolean;
   permissionMode: string | null;
   model: string | null;
@@ -36,15 +35,14 @@ export interface SettingsDraft {
 
 const sameStringList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
 
-export function transportStaged(session: SessionRecord | null, draft: Pick<SettingsDraft, "transport" | "transportSwitchAvailable">): boolean {
-  return Boolean(draft.transportSwitchAvailable && draft.transport !== null && session !== null && draft.transport !== session.transport);
+export function transportStaged(session: SessionRecord | null, draft: Pick<SettingsDraft, "loaded" | "transport" | "transportSwitchAvailable">): boolean {
+  return Boolean(draft.loaded && draft.transportSwitchAvailable && draft.transport !== null && session !== null && draft.transport !== session.transport);
 }
 
 const NOTHING_CHANGED: SettingsChanged = { title: false, transport: false, profile: false, permission: false, model: false, effort: false, usage: false, args: false, config: false, env: false };
 
 // A staged interface switch suppresses the tuning fields (the target pair may not support
-// them, and they cannot apply in the same restart), so they read unchanged meanwhile. A draft
-// that never loaded is blank, so it differs from everything and stands for no change.
+// them, and they cannot apply in the same restart), so they read unchanged meanwhile.
 export function settingsChanged(session: SessionRecord | null, launchSettings: SessionLaunchSettings | null, draft: SettingsDraft): SettingsChanged {
   if (!draft.loaded) return NOTHING_CHANGED;
   const transport = transportStaged(session, draft);
@@ -64,9 +62,8 @@ export function settingsChanged(session: SessionRecord | null, launchSettings: S
   };
 }
 
-export interface ApplyState {
+interface ApplyState {
   loaded: boolean;
-  // A load is going, or a quiet one after an apply.
   loading: boolean;
   applying: boolean;
   dirty: boolean;

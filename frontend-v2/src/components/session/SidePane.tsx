@@ -59,9 +59,7 @@ export function SidePane({ tab, onTab, settings, onCloseSettings, settingsBusy, 
       tabs.current[tab]?.focus();
     }
     pushed.current = showingSettings;
-    // Only a change of view moves focus, not a change of tab.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showingSettings]);
+  }, [showingSettings, tab]);
   const close = onClose ? (
     <span className={styles.close}>
       <PanelButton panel="pane" size="sm" control={{ open: true, toggle: onClose }} />

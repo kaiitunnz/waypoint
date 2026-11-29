@@ -6,9 +6,9 @@ import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { backgroundCountText, backgroundStatusLine, type BackgroundTasks } from "@waypoint/web-core/session/backgroundTasks";
 import { TASK_NOTIFICATION_BADGES } from "@waypoint/web-core/session/taskNotificationView";
 
+import { Clamped } from "@/components/session/cards/Clamped";
 import { Disclosure } from "@/components/session/cards/Disclosure";
 import { ToolGlyph } from "@/components/session/cards/ToolGlyph";
-import { cx } from "@/lib/cx";
 
 import { Section } from "./Section";
 import styles from "./BackgroundSection.module.css";
@@ -31,7 +31,15 @@ export function BackgroundSection({ tasks }: { tasks: BackgroundTasks }) {
           return (
             <li key={task.id} className={styles.task}>
               <ToolGlyph glyph={badge.glyph} family={badge.family} className={styles.glyph} aria-hidden="true" />
-              <span className={cx(styles.label, task.labelKind === "command" && styles.command)}>{task.label}</span>
+              {task.labelKind === "command" ? (
+                <div className={styles.labelBox}>
+                  <Clamped lines={8} className={styles.command}>
+                    {task.label}
+                  </Clamped>
+                </div>
+              ) : (
+                <span className={styles.label}>{task.label}</span>
+              )}
               <span className={styles.status}>{backgroundStatusLine(task)}</span>
             </li>
           );

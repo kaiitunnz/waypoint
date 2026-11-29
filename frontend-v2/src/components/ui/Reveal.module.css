@@ -38,6 +38,11 @@
   pointer-events: none;
 }
 
+/* An element inside it, such as a row's path label, keeps its own handlers. */
+.text > * {
+  pointer-events: auto;
+}
+
 /* A long press reveals the value, so it must not select text or raise the system's callout. */
 @media not all and (hover: hover) and (pointer: fine) {
   .cut {

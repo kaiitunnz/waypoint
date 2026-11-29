@@ -36,8 +36,8 @@ class _Unset:
 
 _UNSET: Any = _Unset()
 
-# A send to a terminal pane waits for it to boot and confirms the submit before
-# answering, which can outlast the client's usual timeout.
+# A request that types a message into a terminal pane waits for it to boot and
+# confirms the submit before answering, which can outlast the usual timeout.
 _SEND_TIMEOUT_SECONDS = 120.0
 
 
@@ -583,7 +583,10 @@ class WaypointClient:
             "answers": answers,
         }
         data: dict[str, Any] = self._request(
-            "POST", f"/api/sessions/{session_id}/answer-question", json=body
+            "POST",
+            f"/api/sessions/{session_id}/answer-question",
+            json=body,
+            timeout=_SEND_TIMEOUT_SECONDS,
         ).json()["session"]
         return data
 
@@ -692,13 +695,17 @@ class WaypointClient:
 
     def release_held_message(self, held_id: str) -> dict[str, Any]:
         data: dict[str, Any] = self._request(
-            "POST", f"/api/held-messages/{held_id}/release"
+            "POST",
+            f"/api/held-messages/{held_id}/release",
+            timeout=_SEND_TIMEOUT_SECONDS,
         ).json()["session"]
         return data
 
     def release_held_messages(self, session_id: str) -> dict[str, Any]:
         data: dict[str, Any] = self._request(
-            "POST", f"/api/sessions/{session_id}/held-messages/release"
+            "POST",
+            f"/api/sessions/{session_id}/held-messages/release",
+            timeout=_SEND_TIMEOUT_SECONDS,
         ).json()["session"]
         return data
 
@@ -1348,7 +1355,9 @@ class WaypointClient:
         """Returns ``message_schedule`` and ``held``, true when the session held
         the message (Focus, a dialog, a restore)."""
         data: dict[str, Any] = self._request(
-            "POST", f"/api/message-schedules/{schedule_id}/send-now"
+            "POST",
+            f"/api/message-schedules/{schedule_id}/send-now",
+            timeout=_SEND_TIMEOUT_SECONDS,
         ).json()
         return data
 

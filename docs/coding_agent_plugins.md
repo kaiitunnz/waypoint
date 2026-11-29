@@ -719,19 +719,25 @@ reads the Claude pane directly and also refuses while the composer is not drawn.
 
 ### Submit confirmation
 
-A `claude_tty` send presses `Enter` once the typed text shows in the composer and
-succeeds once the composer is empty, ghost text aside. Input taller than the box
-counts as the composer: its borders then count the hidden rows (`↑ N more`,
-`↓ N more`).
+A `claude_tty` send presses `Enter` once the typed text shows in the composer. It
+succeeds once the composer is empty, ghost text aside, or once a dialog or panel
+takes its place after an `Enter`. Input taller than the box counts as the
+composer: its borders then count the hidden rows (`↑ N more`, `↓ N more`).
 
-A send that cannot be confirmed raises `InputNotSubmittedError` (409), after
-deleting what it typed if the composer was empty before it. While text from such
-a send is still in the composer, a send that would repeat or follow it is
-refused, and `TransportAdapter.holds_unsubmitted_input` keeps held messages and
-wakes waiting. A held message, scheduled message or wake that cannot be submitted
-is kept with `hold_reason: "unsent"`, which only the human releases. A transcript
-record showing the agent received an unsent message's text drops it, and a new
-wake revives an unsent one.
+A send that cannot be confirmed raises `InputNotSubmittedError` (409). It deletes
+what it typed when the composer was empty before and the text showed there;
+otherwise, or when the deletion fails, the text is left. While text from such a
+send is still in the composer, further sends are refused, and
+`TransportAdapter.holds_unsubmitted_input` keeps held messages and wakes waiting.
+
+A held message, scheduled message or wake that cannot be submitted is kept with
+`hold_reason: "unsent"`, which the human releases; a later automatic wake also
+revives an unsent one. An unsent message without attachments is dropped once the
+transcript shows the agent received its text.
+
+A transport that can leave typed input unsubmitted raises
+`InputNotSubmittedError` from `send_input` and overrides
+`holds_unsubmitted_input`.
 
 The generic tmux transport presses `Enter` until the agent's confirmer reports
 the message gone, and reports no failure: those confirmers are heuristics on
@@ -1212,7 +1218,8 @@ implementation returned from that agent's `transport_view`. It owns
 stream, a websocket, an SDK client). No registry change is needed — it ships
 inside the agent package (`backends/<id>/transport.py`). A channel that can show
 a dialog capturing input overrides `input_blocked`; agent and scheduled messages
-are held while it reports true.
+are held while it reports true. One that can leave a message typed and
+unsubmitted follows [Submit confirmation](#submit-confirmation).
 
 **A transport registered as its own plugin** — the generic `tmux` pane wrapper
 that drives any agent, or an agent-bound tail like `claude_tty` for the Claude

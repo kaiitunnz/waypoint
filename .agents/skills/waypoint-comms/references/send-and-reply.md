@@ -40,9 +40,9 @@ Focus (its human releases or cancels it), on a dialog, or restoring (delivered
 afterwards; after a failed restore, once reconnected). Expect a delayed reply,
 or none. To retract it, `waypoint sessions held cancel <held_message_id>`.
 
-A send that exits 1 with `409` and "typed into the session's input but not
-submitted", or "still holds an earlier send's text", did not reach the target.
-Read the rest of the message before sending again.
+A send that exits 1 with a `409` about the session's input did not reach the
+target: the text was typed and not submitted, or an earlier send's text is still
+there. Send again only when the error says it was cleared from the input.
 
 ## Pull: read the target's stream (you omitted `reply-to`)
 

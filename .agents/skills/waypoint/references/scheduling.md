@@ -36,7 +36,8 @@ for what they mean and how to pick a transport. `--prompt` is specific to
 `schedule create` — it sets the session's initial prompt on launch, which a
 manual `sessions start` has no flag for. A record moves `pending → launched |
 cancelled | failed`; once launched it carries the new `session_id`, and a
-`failure_reason` on failure.
+`failure_reason` on failure. A launch whose prompt cannot be submitted is
+`failed`, and its `failure_reason` names the session that did launch.
 
 `schedule create` also honors `--preset <id-or-name>` (and `--no-preset` to skip
 the default) exactly like `sessions start` — the preset supplies the launch
@@ -70,6 +71,12 @@ is true when the session held the message (Focus, an open dialog, a restore). A
 message that already ran, was cancelled or is being sent is refused (409), and a
 refused delivery leaves the message pending. A message can't be deleted while it
 is being sent (409).
+
+A message the session cannot submit, by `send-now` or by its timing, moves to the
+session's held messages as `unsent` (see `references/sessions-steer.md`). Its
+schedule records the failure: a one-time or when-idle message becomes `failed`,
+and a recurring one records a failed run. Release or cancel the held copy instead
+of scheduling the message again.
 
 ## Send at the next idle point
 

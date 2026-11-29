@@ -14,10 +14,10 @@ a failed restore, once the session is reconnected.
 
 A send to a `claude_tty` session succeeds only once the message leaves its input
 box. Otherwise `sessions send` exits 1 with a `409` that says the message was
-typed into the session's input but not submitted, and whether it was cleared
-from there. When it was not, or the input still holds an earlier send's text,
-have the human submit or clear that text in the Terminal view: sends that would
-repeat it are refused until it is gone.
+typed there, or may be partly typed there, and was not submitted. Send it again
+only when the error says it was cleared from the input. Otherwise, or when the
+input still holds an earlier send's text, have the human submit or clear that
+text in the Terminal view: sends are refused until it is gone.
 
 ## Held messages
 
@@ -27,7 +27,7 @@ waypoint sessions held cancel <held-message-id>
 waypoint sessions held release <held-message-id>
 ```
 
-A held or scheduled message that cannot be submitted stays held with
+A held or scheduled message that cannot be submitted is kept here with
 `hold_reason: "unsent"` and goes out only on `release`. Other held messages wait
 while its text is in the input.
 

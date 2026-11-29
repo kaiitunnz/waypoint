@@ -95,6 +95,15 @@ describe("task notification reports", () => {
     expect(reportsOf(events, "summary")).toEqual({ a: "final", b: "other" });
   });
 
+  it("follows a task the call's own result named to a notification that names only the task", () => {
+    const events = [
+      ev(1, "tool_call", "", { item_id: "a", tool_name: "Agent" }),
+      ev(2, "tool_result", "launched", { item_id: "a", result_deferred: true, background_task_id: "t1" }),
+      notification(3, null, "final", "t1"),
+    ];
+    expect(reportsOf(events, "summary")).toEqual({ a: "final" });
+  });
+
   it("leaves a follow-up's reports to the call that asked for them", () => {
     const events = [
       ...launch(1, "a"),

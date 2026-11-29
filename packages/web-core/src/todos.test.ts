@@ -7,6 +7,7 @@ import {
   isTodoToolEvent,
   readTodoEntries,
   summarizeTodos,
+  todoCountText,
   type TodoEntry,
   dismissedTaskSequence,
   isTaskProgressDismissed,
@@ -158,5 +159,11 @@ describe("task progress dismissal", () => {
     expect(isTaskProgressDismissed(todo, 4)).toBe(true);
     expect(isTaskProgressDismissed(todo, 3)).toBe(false);
     expect(isTaskProgressDismissed(null, null)).toBe(false);
+  });
+});
+
+describe("todoCountText", () => {
+  it("reads completed of total", () => {
+    expect(todoCountText({ completed: 2, total: 5 })).toBe("2 of 5");
   });
 });

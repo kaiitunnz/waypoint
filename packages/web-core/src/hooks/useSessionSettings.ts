@@ -16,18 +16,24 @@ import {
 } from "../api";
 import type { BackendCatalog } from "../backends";
 import type {
+  AssistantSettingsSource,
   Backend,
   BackendCapabilities,
   BackendModelOption,
   LaunchSettingsUpdate,
   SessionLaunchSettings,
   SessionRecord,
+  SessionTransport,
   TransportSettingsOption,
   UsageProviderOption,
 } from "../types";
 import {
+  settingsChanged,
+  transportStaged,
+  type SettingsChanged,
+} from "../session/settingsChanged";
+import {
   PLUGIN_SELECTION,
-  sameSelection,
   selectionFromRecord,
   type UsageLimitSourceValue,
 } from "../usageLimitSource";
@@ -82,6 +88,19 @@ export interface AssistantSettingsControls {
   ) => Promise<void>;
 }
 
+export function assistantSettingsControls(
+  source: Pick<AssistantSettingsSource, "onSwitchBackend" | "onAttachThread">,
+): AssistantSettingsControls {
+  return {
+    onSwitchBackend: async (backend, transport, accountProfileId) => {
+      await source.onSwitchBackend(backend, transport as SessionTransport, accountProfileId);
+    },
+    onAttachThread: async (backend, threadId, accountProfileId) => {
+      await source.onAttachThread(backend, threadId, accountProfileId);
+    },
+  };
+}
+
 export interface UseSessionSettingsParams {
   host: string;
   token: string;
@@ -132,6 +151,7 @@ export interface SessionSettingsController {
 
   // Derived gates.
   dirty: boolean;
+  changed: SettingsChanged;
   plan: SettingsPlan;
   applyDisabled: boolean;
   launchFieldsAvailable: boolean;
@@ -154,6 +174,8 @@ export interface SessionSettingsController {
   setConfigOverridesText: (value: string) => void;
   setExistingEnvOp: (key: string, op: EnvKeyOp) => void;
   setExistingEnvValue: (key: string, value: string) => void;
+  // Replaces every existing key's edit at once.
+  setExistingEnv: (entries: ExistingEnvEntry[]) => void;
   setNewEnv: (entries: NewEnvEntry[]) => void;
   setTransport: (value: string) => void;
   setAssistantBackend: (backend: Backend) => void;
@@ -173,11 +195,6 @@ function textToArgs(text: string): string[] {
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
-}
-
-function sameStringList(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false;
-  return a.every((value, index) => value === b[index]);
 }
 
 export function useSessionSettings(
@@ -400,12 +417,10 @@ export function useSessionSettings(
       launchSettings?.supports_transport_switch_with_restart &&
       transportOptions.length > 1,
   );
-  const transportChanged = Boolean(
-    transportSwitchAvailable &&
-      transportState !== null &&
-      session !== null &&
-      transportState !== session.transport,
-  );
+  const transportChanged = transportStaged(session, {
+    transport: transportState,
+    transportSwitchAvailable,
+  });
   // While a switch is staged, advanced fields follow the *target* pair's
   // restart-scoped capability; otherwise the response's own flag.
   const selectedTransportOption = transportOptions.find(
@@ -482,41 +497,30 @@ export function useSessionSettings(
     [configOverridesText],
   );
 
-  const titleChanged = Boolean(
-    session && title.trim() && title.trim() !== session.title,
-  );
-  // Inline tuning is suppressed while an interface switch is staged (the target
-  // pair may not support it, and it can't be applied in the same restart), so
-  // these read false during a staged switch — matching the hidden controls.
-  const permissionChanged = Boolean(
-    session &&
-      !transportChanged &&
-      (permissionMode ?? null) !== (session.permission_mode ?? null),
-  );
-  const modelChanged = Boolean(
-    session && !transportChanged && (model ?? null) !== (session.model ?? null),
-  );
-  const effortChanged = Boolean(
-    session && !transportChanged && (effort ?? null) !== (session.effort ?? null),
-  );
-  const profileChanged = Boolean(
-    session &&
-      (accountProfileId ?? null) !== (session.account_profile_id ?? null),
-  );
-  const argsChanged = Boolean(
-    launchSettings && !sameStringList(stagedArgs, launchSettings.args),
-  );
-  const configChanged = Boolean(
-    launchSettings &&
-      !sameStringList(stagedConfig, launchSettings.config_overrides),
-  );
-  const envChanged =
-    Object.keys(envPatch.envSet).length > 0 || envPatch.envUnset.length > 0;
-  // Usage-limit-source is an inline, non-restart change; it applies via its own
-  // endpoint and is independent of a staged interface switch.
-  const usageLimitSourceChanged = Boolean(
-    session && !sameSelection(usageSelection, selectionFromRecord(session)),
-  );
+  const changed = settingsChanged(session, launchSettings, {
+    title,
+    transport: transportState,
+    transportSwitchAvailable,
+    permissionMode,
+    model,
+    effort,
+    accountProfileId,
+    usageSelection,
+    args: stagedArgs,
+    config: stagedConfig,
+    env: Object.keys(envPatch.envSet).length > 0 || envPatch.envUnset.length > 0,
+  });
+  const {
+    title: titleChanged,
+    profile: profileChanged,
+    permission: permissionChanged,
+    model: modelChanged,
+    effort: effortChanged,
+    usage: usageLimitSourceChanged,
+    args: argsChanged,
+    config: configChanged,
+    env: envChanged,
+  } = changed;
 
   const launchChanged =
     launchFieldsAvailable &&
@@ -797,6 +801,7 @@ export function useSessionSettings(
     assistantThreadId,
     assistantReplacementStaged,
     dirty,
+    changed,
     plan,
     applyDisabled,
     launchFieldsAvailable,
@@ -815,6 +820,7 @@ export function useSessionSettings(
     setConfigOverridesText,
     setExistingEnvOp,
     setExistingEnvValue,
+    setExistingEnv,
     setNewEnv,
     setTransport,
     setAssistantBackend,

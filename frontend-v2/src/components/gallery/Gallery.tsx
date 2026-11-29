@@ -26,13 +26,15 @@ import { Menu, MenuItem, Popover } from "@/components/ui/Popover";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { Select } from "@/components/ui/Select";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
-import { ChoiceField } from "@/components/ui/Choice";
+import { ChoiceField, ChoiceRow } from "@/components/ui/Choice";
+import { TitleField } from "@/components/ui/TitleField";
 import { LinkRow, PickerRow, SettingsRow, SettingsSection, SwitchRow } from "@/components/ui/Settings";
 import { StatusLamp, type LampState } from "@/components/ui/StatusLamp";
 import { useToast } from "@/components/ui/Toast";
 import { Toggle } from "@/components/ui/Toggle";
 
 import { PageHeader } from "@/components/ui/PageHeader";
+import { AssistantDemo } from "./AssistantDemo";
 import styles from "./Gallery.module.css";
 
 const LAMPS: LampState[] = ["needs", "working", "error", "idle", "exited", "online", "offline", "unknown"];
@@ -54,6 +56,7 @@ export function Gallery() {
   const [folded, setFolded] = useState(true);
   const [on, setOn] = useState(true);
   const [choice, setChoice] = useState("high");
+  const [title, setTitle] = useState("Fix the retry loop");
   const [picked, setPicked] = useState("Lock around release");
 
   return (
@@ -244,7 +247,28 @@ export function Gallery() {
         <SettingsRow label="Host" detail={<span className="mono">127.0.0.1:8787</span>} />
         <LinkRow label="Appearance" detail="Dark" href="/gallery" />
         <SettingsRow label="Folder" detail="~/waypoint" mono onPress={() => {}} />
+        <SettingsRow label="Usage limits from" detail="Provider, an account with a name too long for its row" onPress={() => {}} />
+        <SettingsRow label="Search path" detail="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin:/home/dev/.local/bin:/opt/toolchain/current/bin" mono onPress={() => {}} />
       </SettingsSection>
+
+      <SectionHeading title="Choice row" dense />
+      <SettingsSection>
+        <ChoiceRow
+          label="Effort"
+          value={choice}
+          staged={choice !== "high"}
+          onChange={setChoice}
+          options={[
+            { value: "", label: "Default" },
+            { value: "high", label: "High", detail: "More thinking per turn" },
+            { value: "low", label: "Low" },
+          ]}
+        />
+        <SettingsRow label="Model" detail="Opus 5.5" staged onPress={() => {}} />
+      </SettingsSection>
+
+      <SectionHeading title="Assistant settings" dense />
+      <AssistantDemo />
 
       <SectionHeading title="Choice field" dense />
       <ChoiceField
@@ -257,6 +281,11 @@ export function Gallery() {
           { value: "low", label: "Low" },
         ]}
       />
+
+      <SectionHeading title="Title field" dense />
+      <div className={styles.fields}>
+        <TitleField value={title} onChange={setTitle} staged={title !== "Fix the retry loop"} />
+      </div>
 
       <SectionHeading title="File thumbnails" dense />
       <div className={styles.row}>

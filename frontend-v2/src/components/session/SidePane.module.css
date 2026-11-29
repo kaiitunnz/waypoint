@@ -22,8 +22,16 @@
   flex: 1 1 auto;
   align-self: stretch;
   align-items: flex-end;
-  gap: 18px;
-  padding: 0 20px;
+  gap: 14px;
+  min-width: 0;
+  padding: 0 16px;
+  /* A pane too narrow for all four tabs scrolls them. */
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .close {
@@ -33,12 +41,23 @@
 
 .tab {
   display: inline-flex;
+  flex: none;
   align-items: center;
+  gap: 6px;
   height: 40px;
-  margin-bottom: -1px;
   border-bottom: 2px solid transparent;
   font-size: var(--f-body);
   color: var(--faint);
+}
+
+/* The strip scrolls, so it would clip an outside ring. */
+.tab:focus-visible {
+  outline-offset: -2px;
+}
+
+.tab:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .on {
@@ -47,11 +66,25 @@
   color: var(--text-strong);
 }
 
+/* Overview scrolls its own sections above its foot; the other views scroll here. */
 .body {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
   overflow-y: auto;
-  padding-bottom: var(--safe-bottom);
+}
+
+/* The form scrolls its fields above its footer. */
+.settings {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.settings[hidden] {
+  display: none;
 }
 
 @media not all and (hover: hover) and (pointer: fine) {

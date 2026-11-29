@@ -2,11 +2,12 @@
 
 import type { ReactNode } from "react";
 
+import { sessionEndAction } from "@waypoint/web-core/session/inspectorActions";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { MenuButton, type MenuButtonItem, type MenuButtonProps } from "@/components/ui/MenuButton";
 
-export type SessionAction = "pin" | "unpin" | "rename" | "terminate" | "delete";
+export type SessionAction = "pin" | "unpin" | "rename" | "settings" | "terminate" | "delete";
 
 export interface ScreenAction extends MenuButtonItem {
   run: () => void;
@@ -52,7 +53,7 @@ export function SessionMenu({ session, subtitle, onAction, header, extra = [], o
   const act = (action: SessionAction): ScreenAction["run"] => () => onAction(action, session);
   const pin: SessionAction = session.pinned_at ? "unpin" : "pin";
   const end: ScreenAction =
-    session.status === "exited"
+    sessionEndAction(session) === "delete"
       ? { id: "delete", label: "Delete", tone: "danger", run: act("delete") }
       : { id: "terminate", label: "Terminate", tone: "danger", run: act("terminate") };
   return (
@@ -66,6 +67,7 @@ export function SessionMenu({ session, subtitle, onAction, header, extra = [], o
       items={[
         { id: pin, label: session.pinned_at ? "Unpin" : "Pin", run: act(pin) },
         { id: "rename", label: "Rename", run: act("rename") },
+        { id: "settings", label: "Settings…", run: act("settings") },
         ...extra,
         end,
       ]}

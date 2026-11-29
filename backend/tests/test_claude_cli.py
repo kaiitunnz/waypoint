@@ -287,6 +287,46 @@ async def test_dispatch_user_tool_result_emits_event() -> None:
 
 
 @pytest.mark.asyncio
+async def test_dispatch_user_tool_result_carries_its_background_task() -> None:
+    emitted: list = []
+    adapter = _make_adapter(emitted)
+    state, _ = _attach_state(adapter)
+    result = {
+        "type": "tool_result",
+        "tool_use_id": "toolu_bg",
+        "content": "started",
+        "is_error": False,
+    }
+    await adapter._dispatch(
+        state,
+        {
+            "type": "user",
+            "message": {"content": [result]},
+            "tool_use_result": {"backgroundTaskId": "b0000abcd", "stdout": ""},
+        },
+    )
+    await adapter._dispatch(
+        state,
+        {
+            "type": "user",
+            "message": {"content": [{**result, "tool_use_id": "toolu_stop"}]},
+            "tool_use_result": {"task_id": "b0000abcd", "task_type": "local_bash"},
+        },
+    )
+    await adapter._dispatch(
+        state,
+        {
+            "type": "user",
+            "message": {"content": [{**result, "tool_use_id": "toolu_plain"}]},
+        },
+    )
+    started, stopped, plain = (item[3] for item in emitted)
+    assert started["background_task_id"] == "b0000abcd"
+    assert stopped["stopped_task_id"] == "b0000abcd"
+    assert "background_task_id" not in plain and "stopped_task_id" not in plain
+
+
+@pytest.mark.asyncio
 async def test_can_use_tool_resolves_via_respond() -> None:
     emitted: list = []
     adapter = _make_adapter(emitted)

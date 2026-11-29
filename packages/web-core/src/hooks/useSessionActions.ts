@@ -28,6 +28,9 @@ export interface SessionActions {
   // `onRemoved` runs once the server has deleted the session.
   remove: (sessionId: string, onRemoved?: () => void) => Promise<void>;
   removeExited: () => Promise<void>;
+  // Puts a session record another change returned, such as applied settings, in the live
+  // list and the history cache.
+  recordUpdate: (session: SessionRecord) => void;
 }
 
 type FeedMutations = Pick<SessionsFeed, "upsertSession" | "removeSessions" | "patchSession">;
@@ -56,12 +59,16 @@ export function useSessionActions(
         onError(error instanceof Error ? error.message : fallback);
       }
     }
+    const recordUpdate = (updated: SessionRecord) => {
+      upsertSession(updated);
+      applySessionState(host, updated);
+    };
     return {
+      recordUpdate,
       setPinned: (sessionId, pinned, onUpdated) =>
         attempt(async () => {
           const updated = await setSessionPinned(host, token, sessionId, pinned);
-          upsertSession(updated);
-          applySessionState(host, updated);
+          recordUpdate(updated);
           onUpdated?.(updated);
         }, "failed to update pin"),
       rename: (session, title, onUpdated) => {

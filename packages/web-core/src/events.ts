@@ -468,6 +468,16 @@ export function capturedTexts(event: EventRecord): string[] {
   return raw.filter((text): text is string => typeof text === "string");
 }
 
+// The task a call's result started in the background; a task notification names it by the same id.
+export function readBackgroundTaskId(event: EventRecord): string | null {
+  return readString(event.metadata ?? {}, "background_task_id");
+}
+
+// The task a successful stop call's result ended; no notification follows.
+export function readStoppedTaskId(event: EventRecord): string | null {
+  return readString(event.metadata ?? {}, "stopped_task_id");
+}
+
 export function itemIdForEvent(event: EventRecord): string | null {
   const value = event.metadata.item_id;
   return typeof value === "string" && value ? value : null;

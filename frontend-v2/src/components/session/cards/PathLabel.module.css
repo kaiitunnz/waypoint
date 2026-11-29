@@ -25,10 +25,13 @@
   vertical-align: top;
 }
 
+/* Taking no pointer keeps Safari's own tooltip for truncated text off them; the label's span
+   is under the pointer instead and draws no ellipsis. */
 .dir,
 .head {
   overflow: clip;
   text-overflow: ellipsis;
+  pointer-events: none;
 }
 
 /* The folder takes what the name leaves. Right-to-left puts the ellipsis on the left;
@@ -41,6 +44,10 @@
 
 .head {
   max-width: calc(100% - var(--tail) * (1ch - 0.01em));
+}
+
+.folder .dir {
+  color: inherit;
 }
 
 .open {

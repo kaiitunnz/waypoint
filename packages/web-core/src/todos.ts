@@ -114,6 +114,10 @@ export function summarizeTodos(
   };
 }
 
+export function todoCountText(progress: Pick<TodoProgress, "completed" | "total">): string {
+  return `${progress.completed} of ${progress.total}`;
+}
+
 // The newest task snapshot: the latest in the loaded events, or the one the
 // server sent with the tail page when that is newer than anything loaded.
 export function currentTodoEvent(events: readonly EventRecord[], loaded: EventRecord | null): EventRecord | null {

@@ -1,0 +1,15 @@
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.advanced {
+  border-top: 1px solid var(--line);
+}
+
+.note {
+  padding: 8px 0;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}

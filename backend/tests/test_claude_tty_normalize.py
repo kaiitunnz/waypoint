@@ -856,24 +856,79 @@ def test_user_rejected_tool_resolves_session_to_idle() -> None:
     assert note.metadata["stop_reason"] == "tool_rejected"
 
 
+_BASH_RESULT = {
+    "stdout": "",
+    "stderr": "",
+    "interrupted": False,
+    "isImage": False,
+    "noOutputExpected": False,
+}
+_STOPPED_TASK = {
+    "message": "Successfully stopped task",
+    "task_id": "b0000abcd",
+    "task_type": "local_bash",
+    "command": "npm run dev",
+}
+
+
 @pytest.mark.parametrize(
-    ("tool_use_result", "deferred"),
+    ("tool_use_result", "expected"),
     [
-        ({"isAsync": True, "status": "async_launched", "agentId": "a1"}, True),
-        ({"status": "completed", "agentId": "a1"}, False),
-        ("Error: it failed", False),
-        (None, False),
+        (
+            {
+                "isAsync": True,
+                "status": "async_launched",
+                "agentId": "a0000000000000abc",
+            },
+            {"result_deferred": True, "background_task_id": "a0000000000000abc"},
+        ),
+        (
+            {**_BASH_RESULT, "backgroundTaskId": "b0000abcd"},
+            {"background_task_id": "b0000abcd"},
+        ),
+        (
+            {
+                **_BASH_RESULT,
+                "backgroundTaskId": "b0000abcd",
+                "timedOutAfterMs": 120000,
+            },
+            {"background_task_id": "b0000abcd"},
+        ),
+        (
+            {"persistent": False, "taskId": "b1111abcd", "timeoutMs": 1800000},
+            {"background_task_id": "b1111abcd"},
+        ),
+        (_STOPPED_TASK, {"stopped_task_id": "b0000abcd"}),
+        # Results that start or stop no background task.
+        (_BASH_RESULT, {}),
+        ({"status": "completed", "agentId": "a0000000000000abc"}, {}),
+        ({"success": True, "taskId": "1", "updatedFields": ["status"]}, {}),
+        ({"message": "Done", "task_id": "b0000abcd"}, {}),
+        ({"isAsync": True, "status": "async_launched"}, {"result_deferred": True}),
+        ("Error: it failed", {}),
+        (None, {}),
     ],
 )
-def test_launch_acknowledgement_is_marked_deferred(
-    tool_use_result: Any, deferred: bool
+def test_task_result_metadata_is_read_from_the_structured_result(
+    tool_use_result: Any, expected: dict[str, Any]
 ) -> None:
     record = _user_record([_tool_result_block("tu9", "launched")])
     record["toolUseResult"] = tool_use_result
     [event] = TranscriptNormalizer().process_record(record)
 
     assert event.kind == EventKind.TOOL_RESULT
-    assert event.metadata.get("result_deferred", False) is deferred
+    task_keys = {"result_deferred", "background_task_id", "stopped_task_id"}
+    assert {k: v for k, v in event.metadata.items() if k in task_keys} == expected
+
+
+def test_task_result_metadata_ignores_the_result_text() -> None:
+    record = _user_record(
+        [_tool_result_block("tu9", "running in background with ID: b0000abcd")]
+    )
+    record["toolUseResult"] = _BASH_RESULT
+    [event] = TranscriptNormalizer().process_record(record)
+
+    assert "background_task_id" not in event.metadata
 
 
 # ── AskUserQuestion surfacing ───────────────────────────────────────────────

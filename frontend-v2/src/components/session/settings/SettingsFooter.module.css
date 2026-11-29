@@ -1,0 +1,53 @@
+.footer {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.warn,
+.error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--f-meta);
+  line-height: 20px;
+}
+
+.warn {
+  color: var(--warn);
+}
+
+.warn svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.error {
+  color: var(--error);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* The sheet puts Cancel at the left and a wider Apply at the right. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .actions {
+    justify-content: space-between;
+  }
+
+  .apply {
+    min-width: 132px;
+  }
+}

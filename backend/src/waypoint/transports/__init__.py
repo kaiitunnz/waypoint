@@ -9,7 +9,13 @@ can't depend on each other.
 from waypoint.transports.base import (
     InputBlockedError,
     InputNotSubmittedError,
+    InputOccupiedError,
     TransportAdapter,
 )
 
-__all__ = ["InputBlockedError", "InputNotSubmittedError", "TransportAdapter"]
+__all__ = [
+    "InputBlockedError",
+    "InputNotSubmittedError",
+    "InputOccupiedError",
+    "TransportAdapter",
+]

@@ -237,6 +237,8 @@ class ClaudeTtyPlugin:
         self._claude = ClaudeCodePlugin()
         self._tmux = TmuxPlugin()
         self._tailers: dict[str, _TailerRun] = {}
+        # Session id -> the text of a send whose submit was not confirmed there.
+        self.unsubmitted: dict[str, str] = {}
         self._pending_approvals: dict[str, PendingTtyApproval] = {}
         # Resolver from this transport's own config, used only by the
         # backend=claude_tty rebase hook (the sole path with no runtime handle to
@@ -596,6 +598,8 @@ class ClaudeTtyPlugin:
     ) -> None:
         if session_id in self._tailers:
             return
+        # A new pane, like a cleared conversation, starts with an empty input.
+        self.unsubmitted.pop(session_id, None)
         source = self._byte_source(
             runtime, session_id, thread_id, cwd, config_dir, launch_target
         )
@@ -757,6 +761,7 @@ class ClaudeTtyPlugin:
             runtime, session.id, "Pending approval cleared by terminate"
         )
         await self._cancel_tailer(session.id)
+        self.unsubmitted.pop(session.id, None)
 
     async def create_session(
         self,

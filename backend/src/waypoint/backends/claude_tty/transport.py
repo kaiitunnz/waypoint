@@ -32,7 +32,11 @@ from waypoint.backends.claude_tty.dialog_watch import PendingTtyApproval
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.transport import TmuxTransport
 from waypoint.schemas import SessionRecord, SessionStatus
-from waypoint.transports import InputBlockedError, InputNotSubmittedError
+from waypoint.transports import (
+    InputBlockedError,
+    InputNotSubmittedError,
+    InputOccupiedError,
+)
 
 if TYPE_CHECKING:
     from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
@@ -88,8 +92,6 @@ class ClaudeTtyTransport(TmuxTransport):
         self._plugin = plugin
         # Sessions whose unreadable pane has been logged.
         self._unreadable: set[str] = set()
-        # Pane -> the text of a send whose submit was not confirmed there.
-        self._unsubmitted: dict[str, str] = {}
 
     async def send_input(
         self,
@@ -135,6 +137,7 @@ class ClaudeTtyTransport(TmuxTransport):
 
     async def _type_and_submit(
         self,
+        session: SessionRecord,
         target: str,
         confirmer: PaneSubmitConfirming,
         payload: str,
@@ -143,23 +146,31 @@ class ClaudeTtyTransport(TmuxTransport):
         snapshot = await self.adapter.capture_snapshot(target)
         if (before := pane_dialog.composer_input(snapshot)) is None:
             raise InputBlockedError()
-        if self._holds_stranded(target, before) or before.holds_message(payload):
+        unsubmitted = self._plugin.unsubmitted
+        occupied = self._holds_stranded(session.id, before)
+        if before.holds_message(payload) or (
+            occupied and unsubmitted[session.id] == payload
+        ):
             raise InputNotSubmittedError(_STILL_HELD)
+        if occupied:
+            raise InputOccupiedError(_STILL_HELD)
         # Recorded until a submit or a clear is confirmed, so any other way out
-        # leaves the pane known to hold the text.
-        self._unsubmitted[target] = payload
+        # leaves the input known to hold the text.
+        unsubmitted[session.id] = payload
         try:
             await deliver(False)
-            await self._confirm_submit(target, confirmer, payload, before)
+            await self._confirm_submit(session.id, target, confirmer, payload, before)
         except TmuxError as exc:
             raise InputNotSubmittedError(
                 "the message may not have been submitted, and may be partly typed "
-                f"into the session's input ({exc}); check the Terminal view"
+                f"into the session's input ({exc}); check the Terminal view",
+                left_in_input=True,
             ) from exc
-        self._unsubmitted.pop(target, None)
+        unsubmitted.pop(session.id, None)
 
     async def _confirm_submit(
         self,
+        session_id: str,
         target: str,
         confirmer: PaneSubmitConfirming,
         payload: str,
@@ -176,7 +187,8 @@ class ClaudeTtyTransport(TmuxTransport):
                     return
                 raise InputNotSubmittedError(
                     f"{_NOT_SUBMITTED}; a dialog opened first, so check the "
-                    "Terminal view"
+                    "Terminal view",
+                    left_in_input=True,
                 )
             if (typed := pane_dialog.composer_input(snapshot)) is not None:
                 if entered and typed.clear:
@@ -190,7 +202,8 @@ class ClaudeTtyTransport(TmuxTransport):
             await asyncio.sleep(_SUBMIT_POLL_SECONDS)
         if not entered:
             raise InputNotSubmittedError(
-                f"{_NOT_SUBMITTED}; it did not show there, so check the Terminal view"
+                f"{_NOT_SUBMITTED}; it did not show there, so check the Terminal view",
+                left_in_input=True,
             )
         typed = pane_dialog.composer_input(await self.adapter.capture_snapshot(target))
         # A panel in the composer's place (/status, /help) took the message.
@@ -202,12 +215,14 @@ class ClaudeTtyTransport(TmuxTransport):
             if cleared is None:
                 return
             if cleared:
-                del self._unsubmitted[target]
+                del self._plugin.unsubmitted[session_id]
                 raise InputNotSubmittedError(
-                    f"{_NOT_SUBMITTED}; it was cleared from the input"
+                    f"{_NOT_SUBMITTED}; it was cleared from the input",
+                    left_in_input=False,
                 )
         raise InputNotSubmittedError(
-            f"{_NOT_SUBMITTED}; send or clear it in the Terminal view"
+            f"{_NOT_SUBMITTED}; send or clear it in the Terminal view",
+            left_in_input=True,
         )
 
     async def _clear_composer(
@@ -235,28 +250,29 @@ class ClaudeTtyTransport(TmuxTransport):
             await asyncio.sleep(_SUBMIT_POLL_SECONDS)
         return False
 
-    def _holds_stranded(self, target: str, typed: pane_dialog.ComposerInput) -> bool:
+    def _holds_stranded(
+        self, session_id: str, typed: pane_dialog.ComposerInput
+    ) -> bool:
         """Whether the text of an unconfirmed send is still in the composer; it
         is forgotten once gone."""
-        if (stranded := self._unsubmitted.get(target)) is None:
+        if (stranded := self._plugin.unsubmitted.get(session_id)) is None:
             return False
         if typed.holds_stranded(stranded):
             return True
-        del self._unsubmitted[target]
+        del self._plugin.unsubmitted[session_id]
         return False
 
     async def holds_unsubmitted_input(self, session: SessionRecord) -> bool:
-        target = self._target(session)
         # Under the lock: a send still typing has not shown its text.
         async with self._input_lock(session):
-            if target not in self._unsubmitted:
+            if session.id not in self._plugin.unsubmitted:
                 return False
             try:
-                snapshot = await self.adapter.capture_snapshot(target)
+                snapshot = await self.adapter.capture_snapshot(self._target(session))
             except TmuxError:
                 return False
             typed = pane_dialog.composer_input(snapshot)
-            return typed is not None and self._holds_stranded(target, typed)
+            return typed is not None and self._holds_stranded(session.id, typed)
 
     async def resume(self, session: SessionRecord) -> bool:
         # The base's recheck lets through a popup nothing recognizes, so the

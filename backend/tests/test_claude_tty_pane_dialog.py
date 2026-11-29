@@ -1245,3 +1245,13 @@ def test_a_message_among_other_input(
     holds = typed.holds_stranded if stranded else typed.holds_message
 
     assert holds(text) is held
+
+
+def test_a_chip_alone_may_be_the_message_left_there() -> None:
+    box = [_RULE_120, "❯ [Image #1]", _RULE_120, "  hints"]
+    typed = composer_input("\n".join(box))
+    assert typed is not None
+
+    assert not typed.clear
+    assert typed.holds_stranded("/tmp/red.png")
+    assert not typed.holds_message("/tmp/red.png")

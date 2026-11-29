@@ -22,8 +22,15 @@ class InputNotSubmittedError(HTTPException):
     """A typed message was not, or may not have been, submitted, or the input still
     holds an earlier one, so this one was not typed."""
 
-    def __init__(self, detail: str) -> None:
+    def __init__(self, detail: str, left_in_input: bool | None = None) -> None:
         super().__init__(status_code=status.HTTP_409_CONFLICT, detail=detail)
+        # True when this send may have left its text in the input, False when it
+        # removed what it typed, None when it typed nothing.
+        self.left_in_input = left_in_input
+
+
+class InputOccupiedError(InputNotSubmittedError):
+    """The input holds another send's text, so this one was not typed."""
 
 
 class TransportAdapter(ABC):

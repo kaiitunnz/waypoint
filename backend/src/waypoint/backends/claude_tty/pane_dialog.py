@@ -434,7 +434,8 @@ class ComposerInput:
         sent = compact_as_typed(text)
         fragments = self._fragments()
         if not (sent and fragments):
-            return False
+            # A chip may be all that shows of it.
+            return bool(sent) and any(map(_CHIP_RE.search, self.rows))
         return (
             sent in "".join(fragments)
             or all(fragment in sent for fragment in fragments)

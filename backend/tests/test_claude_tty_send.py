@@ -3,20 +3,29 @@ succeeds only once its text has left it."""
 
 import asyncio
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from claude_tty_transcripts import FIXTURES
+from test_claude_tty_questions import ask
+from test_held import _build, _client, make_session
 from waypoint.backends.claude_code.pane_input import CLAUDE_PANE_TYPING
 from waypoint.backends.claude_code.plugin import ClaudeCodePlugin
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
+from waypoint.backends.claude_tty import plugin as plugin_mod
 from waypoint.backends.claude_tty import transport as transport_mod
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.backends.claude_tty.transport import ClaudeTtyTransport
 from waypoint.backends.tmux.adapter import TmuxError
-from waypoint.transports import InputBlockedError, InputNotSubmittedError
+from waypoint.schemas import SessionStatus
+from waypoint.transports import (
+    InputBlockedError,
+    InputNotSubmittedError,
+    InputOccupiedError,
+)
 
 RULE = "─" * 100
 # Popups nothing classifies, in place of the composer.
@@ -135,10 +144,16 @@ def _screen_transport(screen: str) -> tuple[ClaudeTtyTransport, MagicMock, Magic
     return transport, pane.tmux, session
 
 
-async def _unsent(transport: ClaudeTtyTransport, session: Any, text: str) -> str:
+async def _failure(
+    transport: ClaudeTtyTransport, session: Any, text: str
+) -> InputNotSubmittedError:
     with pytest.raises(InputNotSubmittedError) as error:
         await transport.send_input(session, text)
-    return str(error.value.detail)
+    return error.value
+
+
+async def _unsent(transport: ClaudeTtyTransport, session: Any, text: str) -> str:
+    return str((await _failure(transport, session, text)).detail)
 
 
 @pytest.fixture(autouse=True)
@@ -207,10 +222,11 @@ async def test_an_unconfirmed_submit_fails_and_clears_what_it_typed() -> None:
     pane.swallow_enter = True
     transport, session = _transport(pane)
 
-    detail = await _unsent(transport, session, LONG_MESSAGE)
+    error = await _failure(transport, session, LONG_MESSAGE)
 
-    assert "typed into the session's input but not submitted" in detail
-    assert "cleared" in detail
+    assert "typed into the session's input but not submitted" in error.detail
+    assert "cleared" in error.detail
+    assert error.left_in_input is False
     assert pane.text == ""
     assert not await transport.holds_unsubmitted_input(session)
 
@@ -224,9 +240,10 @@ async def test_text_that_never_shows_is_not_entered() -> None:
     pane.swallow_typing = True
     transport, session = _transport(pane)
 
-    detail = await _unsent(transport, session, "hello")
+    error = await _failure(transport, session, "hello")
 
-    assert "did not show" in detail
+    assert "did not show" in error.detail
+    assert error.left_in_input
     assert pane.enters == 0
 
 
@@ -235,16 +252,23 @@ async def test_input_the_send_did_not_type_is_left_and_the_retry_refused() -> No
     pane.swallow_enter = True
     transport, session = _transport(pane)
 
-    detail = await _unsent(transport, session, "a message to send")
+    error = await _failure(transport, session, "a message to send")
 
-    assert "send or clear it in the Terminal view" in detail
+    assert "send or clear it in the Terminal view" in error.detail
+    assert error.left_in_input
     assert pane.deletions == 0
     assert "a message to send" in pane.text
     pane.swallow_enter = False
 
-    detail = await _unsent(transport, session, "a message to send")
+    same = await _failure(transport, session, "a message to send")
+    other = await _failure(transport, session, "another message")
 
-    assert "still holds an earlier send's text" in detail
+    assert "still holds an earlier send's text" in same.detail
+    assert other.detail == same.detail
+    # Only another send's text makes the refused one worth sending later.
+    assert not isinstance(same, InputOccupiedError)
+    assert isinstance(other, InputOccupiedError)
+    assert same.left_in_input is other.left_in_input is None
     assert pane.tmux.type_input.await_count == 1
     assert await transport.holds_unsubmitted_input(session)
 
@@ -259,9 +283,10 @@ async def test_a_dialog_before_the_first_enter_leaves_the_text_untouched() -> No
     pane.tmux.type_input.side_effect = type_then_dialog
     transport, session = _transport(pane)
 
-    detail = await _unsent(transport, session, "a message to send")
+    error = await _failure(transport, session, "a message to send")
 
-    assert "a dialog opened first" in detail
+    assert "a dialog opened first" in error.detail
+    assert error.left_in_input
     assert pane.enters == 0
     assert pane.deletions == 0
     pane.screen = None
@@ -434,6 +459,32 @@ async def test_the_refusal_lifts_once_the_text_is_gone(left: str, probed: bool) 
     assert pane.submitted == [f"{left}a second message"]
 
 
+@pytest.mark.parametrize("replaced", [True, False], ids=["new-pane", "terminate"])
+async def test_what_a_gone_pane_held_is_forgotten(
+    monkeypatch: pytest.MonkeyPatch, replaced: bool
+) -> None:
+    pane = Pane("a draft")
+    pane.swallow_enter = True
+    transport, session = _transport(pane)
+    await _unsent(transport, session, "a message to send")
+    plugin = transport._plugin
+    runtime = MagicMock()
+
+    if replaced:
+        tailer = MagicMock(return_value=MagicMock(run=AsyncMock()))
+        monkeypatch.setattr(plugin_mod, "TranscriptTailer", tailer)
+        monkeypatch.setattr(plugin, "_byte_source", MagicMock())
+        monkeypatch.setattr(plugin, "_context_window_resolver_for", MagicMock())
+        plugin._start_tailer(runtime, session.id, "thread-1", "/tmp")
+        await plugin._cancel_tailer(session.id)
+    else:
+        monkeypatch.setattr(plugin, "_tmux", MagicMock(terminate_session=AsyncMock()))
+        monkeypatch.setattr(plugin, "drop_pending_approval", AsyncMock())
+        await plugin.terminate_session(runtime, session)
+
+    assert not await transport.holds_unsubmitted_input(session)
+
+
 async def test_an_input_already_holding_the_message_is_not_typed_into() -> None:
     # As after a backend restart, which forgets what earlier sends left.
     pane = Pane(LONG_MESSAGE)
@@ -467,10 +518,41 @@ async def test_a_tmux_failure_mid_send_leaves_the_text_known() -> None:
 
     pane.tmux.type_input.side_effect = type_then_fail
 
-    detail = await _unsent(transport, session, "a message long enough to be known")
+    error = await _failure(transport, session, "a message long enough to be known")
 
-    assert "command too long" in detail
+    assert "command too long" in error.detail
+    assert error.left_in_input
     assert await transport.holds_unsubmitted_input(session)
+
+
+async def test_an_unsubmitted_answer_is_a_409_and_the_question_stays_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, runtime, auth = _build(tmp_path)
+    record = make_session(runtime.settings, "s1").model_copy(
+        update={
+            "backend": "claude_code",
+            "transport": "claude_tty",
+            "status": SessionStatus.WAITING_INPUT,
+        }
+    )
+    runtime.storage.create_session(record)
+    await ask(runtime, "q1")
+    pane = Pane()
+    pane.swallow_enter = True
+    transport, _session = _transport(pane)
+    monkeypatch.setattr(runtime, "transport_for", lambda session: transport)
+
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/sessions/s1/answer-question",
+            json={"answer": '"Q"="A"', "tool_use_id": "q1"},
+            headers=auth,
+        )
+
+    assert response.status_code == 409
+    assert "not submitted" in response.json()["detail"]
+    assert runtime.storage.open_question_tool_use_ids("s1") == ["q1"]
 
 
 def _resumable(holds_input: bool) -> tuple[ClaudeTtyTransport, MagicMock, MagicMock]:

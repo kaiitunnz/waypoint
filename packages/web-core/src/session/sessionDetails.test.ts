@@ -123,7 +123,7 @@ describe("sessionDetails", () => {
     expect(row(rows, "source")?.value).toBe("Assistant");
   });
 
-  it("shows plain words in sans, and ids, paths and the branch as machine strings, which the inspector copies", () => {
+  it("shows plain words in sans, and ids, paths and the branch as machine strings", () => {
     const rows = sessionDetails(session({ effort: "high", branch: "main", worktree_path: "/home/me/wt", transport_state: { thread_id: "t" } }));
     for (const id of ["agent", "interface", "effort", "host", "source", "created"]) expect(row(rows, id)?.kind).toBe("text");
     for (const id of ["session", "thread", "folder", "worktree", "branch"]) expect(row(rows, id)?.kind).toBe("machine");

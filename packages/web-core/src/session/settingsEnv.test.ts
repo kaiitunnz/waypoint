@@ -91,4 +91,18 @@ describe("applyEnvEntries", () => {
     expect(edited.existing).toEqual(existing);
     expect(edited.added).toEqual([{ id: 1, key: "NEW", value: "changed" }]);
   });
+
+  it("keeps the remaining added rows and their values when an earlier added row is undone", () => {
+    let rows = settingsEnvEntries(EXISTING, []);
+    rows = addEnvEntry(rows);
+    rows = updateEnvEntry(rows, 4, { key: "ONE", value: "1" });
+    rows = addEnvEntry(rows);
+    rows = updateEnvEntry(rows, 5, { key: "TWO", value: "2" });
+    let applied = applyEnvEntries(rows, EXISTING);
+    expect(applied.added).toEqual([{ id: 1, key: "ONE", value: "1" }, { id: 2, key: "TWO", value: "2" }]);
+    // Undoing the first added row renumbers the second; its key and value stay.
+    applied = applyEnvEntries(undoEnvEntry(settingsEnvEntries(applied.existing, applied.added), 4), applied.existing);
+    expect(applied.added).toEqual([{ id: 1, key: "TWO", value: "2" }]);
+    expect(settingsEnvEntries(applied.existing, applied.added).at(-1)).toEqual({ id: 4, key: "TWO", value: "2", added: true });
+  });
 });

@@ -729,13 +729,14 @@ what it typed when the composer was empty before and the text showed there;
 otherwise, or when the deletion fails, the text is left. While text from such a
 send is still in the composer, further sends are refused, and
 `TransportAdapter.holds_unsubmitted_input` keeps held messages and wakes waiting.
+A backend restart forgets that text; then only a send repeating it is refused.
 
 A held message, scheduled message or wake that cannot be submitted is kept with
 `hold_reason: "unsent"`, which the human releases; a later automatic wake also
-revives an unsent one. An unsent message without attachments is dropped once the
+revives an unsent wake. An unsent message without attachments is dropped once the
 transcript shows the agent received its text.
 
-A transport that can leave typed input unsubmitted raises
+A transport that can tell its typed input was not submitted raises
 `InputNotSubmittedError` from `send_input` and overrides
 `holds_unsubmitted_input`.
 
@@ -1218,8 +1219,8 @@ implementation returned from that agent's `transport_view`. It owns
 stream, a websocket, an SDK client). No registry change is needed — it ships
 inside the agent package (`backends/<id>/transport.py`). A channel that can show
 a dialog capturing input overrides `input_blocked`; agent and scheduled messages
-are held while it reports true. One that can leave a message typed and
-unsubmitted follows [Submit confirmation](#submit-confirmation).
+are held while it reports true. One that can tell a message was typed and not
+submitted follows [Submit confirmation](#submit-confirmation).
 
 **A transport registered as its own plugin** — the generic `tmux` pane wrapper
 that drives any agent, or an agent-bound tail like `claude_tty` for the Claude

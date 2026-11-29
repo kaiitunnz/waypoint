@@ -31,8 +31,6 @@ export interface SettingsFieldGateOptions {
   isAssistant: boolean;
 }
 
-export type SettingsFieldGateInput = SettingsFieldGateState & SettingsFieldGateOptions;
-
 export interface SettingsFieldGates {
   showPermission: boolean;
   showModel: boolean;

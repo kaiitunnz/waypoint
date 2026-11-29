@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { BackendCapabilities, BackendModelOption, SessionLaunchSettings, TransportSettingsOption, UsageProviderOption } from "../types";
 import { PLUGIN_SELECTION } from "../usageLimitSource";
-import { applyErrorMessage, settingsFieldGates, type SettingsFieldGateInput } from "./settingsFields";
+import { applyErrorMessage, settingsFieldGates, type SettingsFieldGateOptions, type SettingsFieldGateState } from "./settingsFields";
+
+type SettingsFieldGateInput = SettingsFieldGateState & SettingsFieldGateOptions;
 
 const caps = (patch: Partial<BackendCapabilities> = {}): BackendCapabilities =>
   ({

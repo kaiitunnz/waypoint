@@ -1707,7 +1707,7 @@ type SchedulerPause = Literal["schedules", "held_messages"]
 class SchedulerState(BaseModel):
     """Whether automatic delivery is held."""
 
-    # False while the scheduler runs, when the other fields are empty.
+    # False while the scheduler runs; the other fields are then empty.
     held: bool = False
     # When the hold began.
     since: datetime | None = None

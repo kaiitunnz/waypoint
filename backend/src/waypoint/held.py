@@ -217,8 +217,8 @@ class HeldQueue:
             return False
         if not wake:
             return True
-        # A wake also waits for the input to clear. It is an automatic delivery,
-        # so it waits for a hold to end; that is read last, after the probe.
+        # A wake also waits for the input to clear and for a hold to end. The
+        # hold is read last: it can land while the probe awaits.
         return (
             self._runtime.wake_eligible(session)
             and not await self._runtime.transport_for(session).holds_unsubmitted_input(
@@ -348,10 +348,10 @@ class HeldQueue:
             self._auto_held.discard(session_id)
             return
         if (
-            self._runtime.scheduler.is_held()
-            or session.focus
+            session.focus
             or session.status in _UNDELIVERABLE
             or self._runtime.restores.pauses_delivery(session_id)
+            or self._runtime.scheduler.is_held()
         ):
             return
         async with self._send_locks[session_id]:

@@ -757,6 +757,12 @@ class Storage:
         self.connection.close()
 
     @_synchronized
+    def checkpoint(self) -> None:
+        """Force committed writes to disk, which ``synchronous=NORMAL`` leaves
+        open to loss in a power failure."""
+        self.connection.execute("PRAGMA wal_checkpoint(FULL)")
+
+    @_synchronized
     def create_session(self, session: SessionRecord) -> SessionRecord:
         self.connection.execute(
             """
@@ -2737,7 +2743,7 @@ class Storage:
 
     @_synchronized
     def hold_scheduler(
-        self, reason: SchedulerHoldReason, since: datetime, note: str | None = None
+        self, since: datetime, reason: SchedulerHoldReason, note: str | None = None
     ) -> SchedulerState:
         """Hold the scheduler. A hold already there keeps its ``since`` and
         ``reason``, and takes ``note`` when one is given."""
@@ -2753,12 +2759,6 @@ class Storage:
     def resume_scheduler(self) -> None:
         self.connection.execute("DELETE FROM scheduler_hold")
         self.connection.commit()
-
-    @_synchronized
-    def checkpoint(self) -> None:
-        """Force committed writes to disk, which ``synchronous=NORMAL`` leaves
-        open to loss in a power failure."""
-        self.connection.execute("PRAGMA wal_checkpoint(FULL)")
 
     # ── Session presets ──────────────────────────────────────────────────
     @_synchronized

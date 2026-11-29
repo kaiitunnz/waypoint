@@ -46,7 +46,7 @@ log = logging.getLogger("waypoint.scheduler")
 
 POLL_INTERVAL_SECONDS = 5.0
 # The loop's wait with nothing to fire; a new schedule or a resume wakes it.
-IDLE_WAIT_SECONDS = 60.0
+NOTHING_DUE_WAIT_SECONDS = 60.0
 
 
 def validate_timing_mode(
@@ -162,8 +162,8 @@ class Scheduler:
         return self.state().held
 
     def consume_hold_request(self) -> None:
-        """Hold when this start was asked to, and remove the request so that it
-        holds one start only."""
+        """Hold when the start request file exists, then delete the file so it
+        asks once."""
         path = self._runtime.settings.scheduler_hold_request_path
         try:
             note = path.read_text(encoding="utf-8", errors="replace").strip()
@@ -174,7 +174,7 @@ class Scheduler:
             note = ""
         # On disk before the request goes, so a crash between the two holds again.
         self._runtime.storage.hold_scheduler(
-            SchedulerHoldReason.STARTUP, datetime.now(UTC), note or None
+            datetime.now(UTC), SchedulerHoldReason.STARTUP, note or None
         )
         self._runtime.storage.checkpoint()
         log.warning("automatic delivery held at start by %s", path)
@@ -187,7 +187,7 @@ class Scheduler:
         """Hold automatic delivery until ``resume``. A delivery or launch already
         under way completes."""
         state = self._runtime.storage.hold_scheduler(
-            SchedulerHoldReason.COMMAND, datetime.now(UTC)
+            datetime.now(UTC), SchedulerHoldReason.COMMAND
         )
         asyncio.create_task(self._publish_update())
         return state
@@ -708,7 +708,7 @@ class Scheduler:
 
     def _compute_wait_seconds(self) -> float:
         if self.is_held():
-            return IDLE_WAIT_SECONDS
+            return NOTHING_DUE_WAIT_SECONDS
         pending = self._runtime.storage.list_schedules([ScheduleStatus.PENDING])
         pending_msgs = self._runtime.storage.list_scheduled_messages(
             [ScheduledMessageStatus.PENDING]
@@ -732,7 +732,7 @@ class Scheduler:
             and item.id not in self._attempted
         )
         if not all_times:
-            return POLL_INTERVAL_SECONDS if has_idle else IDLE_WAIT_SECONDS
+            return POLL_INTERVAL_SECONDS if has_idle else NOTHING_DUE_WAIT_SECONDS
         soonest = min(all_times)
         delta = (soonest - datetime.now(UTC)).total_seconds()
         if delta <= 0:

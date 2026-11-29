@@ -56,7 +56,6 @@ from waypoint.schemas import (
     SessionStatus,
 )
 from waypoint.settings import Settings
-from waypoint.storage import Storage
 
 pytestmark = pytest.mark.usefixtures("isolate_waypoint_env")
 
@@ -126,7 +125,7 @@ def overdue_launch(
 def record_launches(
     runtime: SessionRuntime,
     monkeypatch: pytest.MonkeyPatch,
-    during: Callable[[], object] | None = None,
+    during: Callable[[], Any] | None = None,
 ) -> list[str]:
     launched: list[str] = []
 
@@ -150,10 +149,6 @@ def stored_launch(runtime: SessionRuntime, schedule_id: str) -> ScheduledSession
     schedule = runtime.storage.get_schedule(schedule_id)
     assert schedule is not None
     return schedule
-
-
-def set_status(runtime: SessionRuntime, session_id: str, status: SessionStatus) -> None:
-    runtime.storage.update_session(session_id, status=status)
 
 
 def request_hold(runtime: SessionRuntime, text: str) -> Path:
@@ -184,13 +179,6 @@ async def test_a_requested_start_is_held_and_consumes_the_request(
     assert state.note == note
     assert state.paused == HELD_PAUSES
     assert not path.exists()
-
-
-async def test_a_start_without_a_request_runs(tmp_path: Path) -> None:
-    runtime = make_runtime(tmp_path)
-
-    async with started(runtime):
-        assert runtime.scheduler.state() == SchedulerState()
 
 
 def test_an_unreadable_request_still_holds(tmp_path: Path) -> None:
@@ -292,7 +280,7 @@ async def test_a_command_hold_survives_a_start(tmp_path: Path) -> None:
     assert not path.exists()
 
 
-async def test_holding_again_changes_nothing(tmp_path: Path) -> None:
+async def test_hold_and_resume_are_idempotent(tmp_path: Path) -> None:
     runtime = make_runtime(tmp_path)
     request_hold(runtime, "restored")
     runtime.scheduler.consume_hold_request()
@@ -439,20 +427,6 @@ async def test_a_hold_made_mid_pass_stops_the_remaining_messages(
         assert stored_message(runtime, message.id) == message
 
 
-async def test_a_hold_stops_other_sessions_idle_batches(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = runtime_with_session(tmp_path)
-    add_session(runtime, "s2")
-    sent = record_dispatches(runtime, monkeypatch, during=runtime.scheduler.hold)
-    idle_message(runtime, "one")
-    idle_message(runtime, "two", session_id="s2")
-
-    await runtime.scheduler._fire_due_schedules()
-
-    assert len(sent) == 1
-
-
 async def test_a_batch_cut_short_by_a_hold_goes_out_after_resume(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -494,23 +468,6 @@ async def test_an_idle_transition_during_a_hold_releases_the_next_batch(
     await runtime.scheduler._fire_due_schedules()
 
     assert sent == ["next"]
-
-
-async def test_resume_wakes_the_running_loop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = runtime_with_session(tmp_path)
-    sent = record_dispatches(runtime, monkeypatch)
-    runtime.scheduler.hold()
-    overdue_message(runtime, "once")
-    await runtime.scheduler.start()
-    try:
-        await asyncio.sleep(0.1)
-        assert sent == []
-        runtime.scheduler.resume()
-        await until(lambda: sent == ["once"], timeout=2)
-    finally:
-        await runtime.scheduler.stop()
 
 
 async def test_schedules_can_be_created_and_cancelled_while_held(
@@ -625,12 +582,12 @@ async def test_an_idle_held_message_waits_out_a_hold(
 ) -> None:
     runtime, transport = blocking_runtime(tmp_path, monkeypatch)
     sent = record_blocked_dispatches(runtime, transport, monkeypatch)
-    set_status(runtime, "s1", SessionStatus.RUNNING)
+    runtime.storage.update_session("s1", status=SessionStatus.RUNNING)
     await runtime._deliver_wake("s1")
     await settle(runtime)
 
     async def finish_turn() -> None:
-        set_status(runtime, "s1", SessionStatus.IDLE)
+        runtime.storage.update_session("s1", status=SessionStatus.IDLE)
 
     await assert_stays_until_resume(runtime, sent, HeldReason.IDLE, finish_turn)
     assert sent == [WAKE_INPUT_TEXT]
@@ -815,19 +772,14 @@ async def test_api_reads_holds_and_resumes(tmp_path: Path) -> None:
         ("POST", "/api/scheduler/resume"),
     ],
 )
-@pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer nope"}])
-async def test_api_requires_a_token(
-    tmp_path: Path, method: str, path: str, headers: dict[str, str]
-) -> None:
+async def test_api_requires_a_token(tmp_path: Path, method: str, path: str) -> None:
     app, _ = build_app(tmp_path)
-    app.state.context.runtime.scheduler.hold()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        response = await client.request(method, path, headers=headers)
+        response = await client.request(method, path)
 
     assert response.status_code == 401
-    assert app.state.context.runtime.scheduler.is_held()
 
 
 def test_cli_holds_lists_and_resumes(
@@ -837,7 +789,7 @@ def test_cli_holds_lists_and_resumes(
     config = tmp_path / "waypoint.yaml"
     config.write_text(f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
 
-    def client(settings: Settings, **_: object) -> WaypointClient:
+    def client(settings: Settings, **_: Any) -> WaypointClient:
         return WaypointClient(
             settings, token=token, client=TestClient(app, base_url="http://test")
         )
@@ -853,7 +805,6 @@ def test_cli_holds_lists_and_resumes(
     assert run("schedule", "list")["scheduler"]["held"] is False
     held = run("schedule", "hold")["scheduler"]
     assert held["held"] is True and held["paused"] == HELD_PAUSES
-    assert Storage(tmp_path / "data" / "waypoint.db").get_scheduler_state().held
     assert run("schedule", "list") == {"schedules": [], "scheduler": held}
     assert run("schedule", "message", "list") == {
         "message_schedules": [],

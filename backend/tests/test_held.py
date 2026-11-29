@@ -68,7 +68,7 @@ def focused_runtime(tmp_path: Path) -> SessionRuntime:
 def record_dispatches(
     runtime: SessionRuntime,
     monkeypatch,
-    during: Callable[[], object] | None = None,
+    during: Callable[[], Any] | None = None,
 ) -> list[str]:
     sent: list[str] = []
 

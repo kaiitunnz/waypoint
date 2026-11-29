@@ -302,9 +302,12 @@ async def test_follow_clear_rebinds_after_the_old_tailer_drains(
     built = _lookup(plugin, monkeypatch, [None, CHILD])
     runtime = _runtime(_session())
     old_task, old_tailer = _register_old_tailer(plugin)
+    # A later send's, which the pane still holds under its new conversation.
+    plugin.unsubmitted["s1"] = "a later message"
 
     assert await plugin.follow_clear(runtime, "s1") is True
 
+    assert plugin.unsubmitted == {"s1": "a later message"}
     old_tailer.stop.assert_called_once_with()
     session = runtime.storage.session
     assert session.transport_state == {"thread_id": CHILD, "tmux_pane": "%0"}

@@ -40,6 +40,10 @@ Focus (its human releases or cancels it), on a dialog, or restoring (delivered
 afterwards; after a failed restore, once reconnected). Expect a delayed reply,
 or none. To retract it, `waypoint sessions held cancel <held_message_id>`.
 
+A send that exits 1 with a `409` about the session's input may not have reached
+the target; follow the `waypoint` skill's `references/sessions-steer.md` before
+sending again.
+
 ## Pull: read the target's stream (you omitted `reply-to`)
 
 Poll the target to a settled status, then read its conversational output:

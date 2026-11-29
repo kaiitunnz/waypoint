@@ -119,10 +119,13 @@ Delivery is state-aware. A wake into `idle` or finished-turn `waiting_input` sta
 the turn immediately. A wake arriving during `running`, `starting`, `interrupted`,
 or approval-pending `waiting_input` is held in the session's held messages and fires
 on the next transition into a deliverable state, so it never interrupts an active
-turn or injects while an approval is pending. A session holds at most one wake; a
-held wake survives a backend restart, and one whose session exits fires after the
-session is resumed. A wake held while the session is in Focus waits for the human to
-release it. A wake into `exited` or `error` is dropped — a stopped session is not
+turn or injects while an approval is pending. A wake that is typed into a session
+and not submitted is held as unsent until the human releases it or a later wake
+revives it, and a wake waits while another send's text is in the input. A held wake
+the agent then receives is dropped. A session holds at most one wake; a held wake
+survives a backend restart, and an automatic one whose session exits fires after
+the session is resumed. A wake held while the session is in Focus waits for the
+human to release it. A wake into `exited` or `error` is dropped — a stopped session is not
 resurrected by a board post; an explicit resume, or a pending liveness self-wake
 (which delivers through the input path), recovers it. A self-wake queued behind
 sends held by a failed restore waits for a reconnect.

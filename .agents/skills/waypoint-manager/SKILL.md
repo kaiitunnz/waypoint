@@ -83,7 +83,8 @@ a lead that can die while you idle; it re-arms each drain and stops once the boa
 fully terminal. A merge is observed primarily when the human answers the merge gate; the
 self-wake is the backstop that re-checks it.
 
-A `409` means the picture is stale: re-anchor and reconcile, never blind-retry.
+A `409` from a `waypoint manager` or `waypoint board` command means the picture is
+stale: re-anchor and reconcile, never blind-retry.
 Trust `manager next` and the board over memory; a `waypoint` CLI connection error
 during a backend restart is transient — retry with backoff, never charge it to a
 ticket's budget.

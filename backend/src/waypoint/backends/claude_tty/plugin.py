@@ -237,6 +237,8 @@ class ClaudeTtyPlugin:
         self._claude = ClaudeCodePlugin()
         self._tmux = TmuxPlugin()
         self._tailers: dict[str, _TailerRun] = {}
+        # Session id -> the text of a send whose submit was not confirmed there.
+        self.unsubmitted: dict[str, str] = {}
         self._pending_approvals: dict[str, PendingTtyApproval] = {}
         # Resolver from this transport's own config, used only by the
         # backend=claude_tty rebase hook (the sole path with no runtime handle to
@@ -615,6 +617,8 @@ class ClaudeTtyPlugin:
         self._tailers[session_id] = _TailerRun(tailer, asyncio.create_task(run))
 
     async def _cancel_tailer(self, session_id: str) -> None:
+        # The pane goes with its tailer, and what was typed into it goes too.
+        self.unsubmitted.pop(session_id, None)
         if (run := self._tailers.pop(session_id, None)) is not None:
             with suppress(Exception):
                 await cancel_and_wait(run.task)
@@ -899,6 +903,7 @@ class ClaudeTtyPlugin:
         if old_tmux_session:
             with suppress(TmuxError):
                 await runtime.tmux.kill_session(old_tmux_session)
+        self.unsubmitted.pop(session.id, None)
 
         launch_target = runtime._find_launch_target(session.launch_target_id)
         session = await leave_removed_folder(runtime, session)

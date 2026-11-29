@@ -1374,7 +1374,7 @@ export async function deleteMessageSchedule(
 }
 
 // A recurring schedule keeps its next run. `held` means the session queued the
-// message (Focus, a dialog, a restore).
+// message (Focus, a dialog, a restore, other text in its input).
 export async function sendMessageScheduleNow(
   host: string,
   token: string,

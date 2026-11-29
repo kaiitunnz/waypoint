@@ -1,0 +1,25 @@
+
+[39m                  [38;5;246mtmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking
+[38;5;244m───[39m [2m↑ 90 more[0m [38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  Line 91: probe filler text 
+  Line 92: probe filler text 
+  Line 93: probe filler text 
+  Line 94: probe filler text 
+  Line 95: probe filler text 
+  Line 96: probe filler text 
+  Line 97: probe filler text 
+  Line 98: probe filler text 
+  Line 99: probe filler text 
+  Line 100: probe filler text
+  Line 101: probe filler text
+  Line 102: probe filler text
+  Line 103: probe filler text
+  Line 104: probe filler text
+  Line 105: probe filler text
+  Line 106: probe filler text
+  Line 107: probe filler text
+  Line 108: probe filler text                                                                                         
+  Line 109: probe filler text                                                                                           
+  Line 110: probe filler text
+[38;5;244m───[39m [2m↓ 91 more[0m [38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;246m⏸ manual mode on[39m                                 

@@ -555,3 +555,24 @@ async def test_queued_peer_message_shows_on_enqueue_and_runs_on_delivery() -> No
     runtime.update_session_fields.assert_awaited_once_with(
         "sess-1", status=SessionStatus.RUNNING
     )
+
+
+@pytest.mark.asyncio
+async def test_drain_reports_a_prompt_the_tui_took_from_its_input() -> None:
+    runtime = _make_runtime(_make_session())
+    tailer, source = _make_tailer(runtime)
+    typed = {
+        "type": "user",
+        "origin": {"kind": "human"},
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "message": {"role": "user", "content": "start the build"},
+    }
+
+    source.feed(_jsonl(typed))
+    await tailer._drain()
+
+    [report] = runtime.held.drop_submitted.call_args_list
+    session_id, submitted_at, matches = report.args
+    assert session_id == "sess-1"
+    assert submitted_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert matches("start the build")

@@ -1,0 +1,15 @@
+
+
+[38;5;244m────────────────────────────────────────────
+[39m❯ Line 1: probe filler text
+  Line 2: probe filler text
+  Line 3: probe filler text
+  Line 4: probe filler text
+  Line 5: probe filler text
+  Line 6: probe filler text
+  Line 7: probe filler text
+  Line 8: probe filler text
+  Line 9: probe filler text
+  Line 10: probe filler text
+[38;5;244m───[39m [2m↓ 191 more[0m [38;5;244m─────────────────────────────
+[39m  [38;5;246m⏸ manual mode on

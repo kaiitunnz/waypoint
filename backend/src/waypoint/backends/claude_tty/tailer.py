@@ -28,6 +28,7 @@ from waypoint.backends.claude_tty.dialog_watch import DialogWatcher, pane_target
 from waypoint.backends.claude_tty.normalize import (
     SYNTHETIC_MODEL_ID,
     TranscriptNormalizer,
+    typed_prompt,
 )
 from waypoint.backends.claude_tty.pending_calls import CallSource
 from waypoint.backends.tmux.adapter import TmuxError
@@ -221,6 +222,10 @@ class TranscriptTailer:
                 )
             if record.get("type") == "assistant":
                 await self._maybe_publish_context_usage(record)
+            if (prompt := typed_prompt(record)) is not None:
+                self._runtime.held.drop_submitted(
+                    self._session_id, prompt.submitted_at, prompt.matches
+                )
         # After the records: the offset is past them, so a restart during the
         # follow would drop any not yet emitted.
         if relocated is not None:

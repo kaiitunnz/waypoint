@@ -926,10 +926,12 @@ async def test_interrupt_verify_swallows_capture_error() -> None:
 # ── plugin: reconnect resume must not replay the transcript ──────────────────
 
 
-async def _run_exited_reconnect(resumes: bool) -> bool:
+async def _run_exited_reconnect(
+    resumes: bool, plugin: ClaudeTtyPlugin | None = None
+) -> bool:
     """Run restore_session on an EXITED session and report the tailer's
     start_at_end. resumes=True → an existing thread is reattached."""
-    plugin = ClaudeTtyPlugin()
+    plugin = plugin or ClaudeTtyPlugin()
     session = _make_session(status=SessionStatus.EXITED)
 
     target = MagicMock(session="s", window="0", pane="%9", pane_pid=123)
@@ -966,6 +968,15 @@ async def _run_exited_reconnect(resumes: bool) -> bool:
 
     await plugin.restore_session(runtime, session)
     return captured["start_at_end"]
+
+
+async def test_reconnect_forgets_what_the_old_panes_input_held() -> None:
+    plugin = ClaudeTtyPlugin()
+    plugin.unsubmitted[_make_session().id] = "a message"
+
+    await _run_exited_reconnect(resumes=True, plugin=plugin)
+
+    assert plugin.unsubmitted == {}
 
 
 async def test_reconnect_resume_tails_from_end_not_replay() -> None:

@@ -1,0 +1,25 @@
+
+                                                                                                 [38;5;246mctrl+g to edit in Vim
+[38;5;244m─── [38;5;246m↑ 181 more[38;5;244m ─────────────────────────────────────────────────────────────────────────────────────────── probe-label ─
+[39m  Line 182: probe filler text
+  Line 183: probe filler text       
+  Line 184: probe filler text                                 
+  Line 185: probe filler text                                 
+  Line 186: probe filler text       
+  Line 187: probe filler text        
+  Line 188: probe filler text       
+  Line 189: probe filler text       
+  Line 190: probe filler text       
+  Line 191: probe filler text        
+  Line 192: probe filler text        
+  Line 193: probe filler text        
+  Line 194: probe filler text        
+  Line 195: probe filler text        
+  Line 196: probe filler text        
+  Line 197: probe filler text                                                                                     
+  Line 198: probe filler text
+  Line 199: probe filler text                                                                                         
+  Line 200: probe filler text                                                                                           
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;246m⏸ manual mode on[39m                   

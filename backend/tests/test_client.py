@@ -1,5 +1,7 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -1053,6 +1055,36 @@ def test_refresh_usage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result["total_cost_usd"] == 1.5
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda c: c.answer_question("s1", "yes"),
+        lambda c: c.release_held_message("h1"),
+        lambda c: c.release_held_messages("s1"),
+        lambda c: c.send_message_schedule_now("m1"),
+        lambda c: c.send_input("s1", "hello"),
+    ],
+    ids=["answer-question", "release", "release-all", "send-now", "send"],
+)
+def test_calls_that_type_into_a_pane_wait_for_the_submit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    call: Callable[[WaypointClient], Any],
+) -> None:
+    monkeypatch.setenv("WAYPOINT_TOKEN", VALID_TOKEN)
+    waits: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        waits.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={"session": {}})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://t")
+    with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as c:
+        call(c)
+
+    assert waits == [120.0]
+
+
 def test_send_input_timeout_session_running_reports_delivered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1117,13 +1149,15 @@ def test_send_input_non_timeout_error_raises(
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/sessions/s1/input":
-            return httpx.Response(400, json={"detail": "bad input"})
+            return httpx.Response(409, json={"detail": "typed but not submitted"})
         return httpx.Response(404, json={"detail": "unexpected"})
 
     http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://t")
     with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as c:
-        with pytest.raises(WaypointError):
+        with pytest.raises(WaypointError, match="typed but not submitted") as error:
             c.send_input("s1", "hello")
+
+    assert error.value.status_code == 409
 
 
 def test_clear_board_keep_last_passes_param(

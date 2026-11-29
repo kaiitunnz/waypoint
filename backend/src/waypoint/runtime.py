@@ -654,6 +654,9 @@ class SessionRuntime:
         return session
 
     async def start(self) -> None:
+        # First, so a requested hold is stored before anything here can deliver
+        # or fail.
+        self.scheduler.consume_hold_request()
         self._broadcast_flusher = asyncio.create_task(
             self._session_broadcast_loop(), name="session-broadcast-flusher"
         )

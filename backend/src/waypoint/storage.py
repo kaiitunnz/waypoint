@@ -52,6 +52,8 @@ from waypoint.schemas import (
     ScheduledMessageRecord,
     ScheduledMessageStatus,
     ScheduledSessionRecord,
+    SchedulerHoldReason,
+    SchedulerState,
     ScheduleStatus,
     SessionCommandInvocation,
     SessionInputItem,
@@ -417,6 +419,14 @@ class Storage:
             CREATE INDEX IF NOT EXISTS idx_scheduled_messages_status
                 ON scheduled_messages(status);
 
+            -- Present while the scheduler is held.
+            CREATE TABLE IF NOT EXISTS scheduler_hold (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                since TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                note TEXT
+            );
+
             CREATE TABLE IF NOT EXISTS held_messages (
                 id TEXT PRIMARY KEY,
                 session_id TEXT NOT NULL,
@@ -745,6 +755,12 @@ class Storage:
     @_synchronized
     def close(self) -> None:
         self.connection.close()
+
+    @_synchronized
+    def checkpoint(self) -> None:
+        """Force committed writes to disk, which ``synchronous=NORMAL`` leaves
+        open to loss in a power failure."""
+        self.connection.execute("PRAGMA wal_checkpoint(FULL)")
 
     @_synchronized
     def create_session(self, session: SessionRecord) -> SessionRecord:
@@ -2710,6 +2726,39 @@ class Storage:
         )
         self.connection.commit()
         return cursor.rowcount or 0
+
+    # ── Scheduler hold ───────────────────────────────────────────────────
+    @_synchronized
+    def get_scheduler_state(self) -> SchedulerState:
+        row = self.connection.execute(
+            "SELECT since, reason, note FROM scheduler_hold"
+        ).fetchone()
+        if row is None:
+            return SchedulerState()
+        return SchedulerState.holding(
+            datetime.fromisoformat(row["since"]),
+            SchedulerHoldReason(row["reason"]),
+            row["note"],
+        )
+
+    @_synchronized
+    def hold_scheduler(
+        self, since: datetime, reason: SchedulerHoldReason, note: str | None = None
+    ) -> SchedulerState:
+        """Hold the scheduler. A hold already there keeps its ``since`` and
+        ``reason``, and takes ``note`` when one is given."""
+        self.connection.execute(
+            "INSERT INTO scheduler_hold (id, since, reason, note) VALUES (1, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET note = COALESCE(excluded.note, note)",
+            (since.isoformat(), reason.value, note),
+        )
+        self.connection.commit()
+        return self.get_scheduler_state()
+
+    @_synchronized
+    def resume_scheduler(self) -> None:
+        self.connection.execute("DELETE FROM scheduler_hold")
+        self.connection.commit()
 
     # ── Session presets ──────────────────────────────────────────────────
     @_synchronized

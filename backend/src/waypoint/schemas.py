@@ -1692,6 +1692,45 @@ class ScheduleStatus(StrEnum):
     FAILED = "failed"
 
 
+class SchedulerHoldReason(StrEnum):
+    # The backend found a start request file.
+    STARTUP = "startup"
+    # Asked for through the API or `waypoint schedule hold`.
+    COMMAND = "command"
+
+
+# A kind of delivery a hold stops: scheduled launches and messages, or the held
+# queue's releases.
+type SchedulerPause = Literal["schedules", "held_messages"]
+
+
+class SchedulerState(BaseModel):
+    """Whether automatic delivery is held."""
+
+    # False while the scheduler runs; the other fields are then empty.
+    held: bool = False
+    # When the hold began.
+    since: datetime | None = None
+    # What made the hold.
+    reason: SchedulerHoldReason | None = None
+    # The text of a start request file.
+    note: str | None = None
+    # The deliveries that do not go out on their own.
+    paused: list[SchedulerPause] = Field(default_factory=list)
+
+    @classmethod
+    def holding(
+        cls, since: datetime, reason: SchedulerHoldReason, note: str | None
+    ) -> Self:
+        return cls(
+            held=True,
+            since=since,
+            reason=reason,
+            note=note,
+            paused=["schedules", "held_messages"],
+        )
+
+
 class ScheduledSessionRecord(BaseModel):
     id: str
     backend: BackendId

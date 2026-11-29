@@ -4,7 +4,8 @@ Each held message records what releases it: the human (Focus, or a send that
 was not submitted), the session's open dialog clearing, the session going idle
 (wakes, and scheduled sends refused for another send's text), or its restore
 ending (sends). Focus pauses every automatic release, and text a send left in
-the session's input pauses them until it is gone."""
+the session's input pauses them until it is gone. A scheduler hold pauses every
+automatic release in every session, and queues each wake."""
 
 import asyncio
 import logging
@@ -216,9 +217,14 @@ class HeldQueue:
             return False
         if not wake:
             return True
-        # A wake also waits for the input to clear.
-        return self._runtime.wake_eligible(session) and not (
-            await self._runtime.transport_for(session).holds_unsubmitted_input(session)
+        # A wake also waits for the input to clear and for a hold to end. The
+        # hold is read last: it can land while the probe awaits.
+        return (
+            self._runtime.wake_eligible(session)
+            and not await self._runtime.transport_for(session).holds_unsubmitted_input(
+                session
+            )
+            and not self._runtime.scheduler.is_held()
         )
 
     async def _hold(
@@ -300,6 +306,10 @@ class HeldQueue:
         for session_id in session_ids & self._auto_held:
             self.kick(session_id)
 
+    def drain_all(self) -> None:
+        """Deliver automatic items for every session that has some."""
+        self.drain(self._auto_held)
+
     def kick(self, session_id: str) -> None:
         """Deliver automatic items after something changed for the session."""
         # Each change gives a pane that takes no input its full wait again.
@@ -341,6 +351,7 @@ class HeldQueue:
             session.focus
             or session.status in _UNDELIVERABLE
             or self._runtime.restores.pauses_delivery(session_id)
+            or self._runtime.scheduler.is_held()
         ):
             return
         async with self._send_locks[session_id]:
@@ -376,6 +387,9 @@ class HeldQueue:
                     self._await_input_box(session_id)
                     break
                 self._unready_since.pop(session_id, None)
+                # Read again: a hold can land while the transport is probed.
+                if self._runtime.scheduler.is_held():
+                    break
                 record = self._runtime.storage.take_held_message(held.id)
                 if record is None:
                     continue

@@ -874,8 +874,8 @@ def test_list_schedules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("WAYPOINT_TOKEN", VALID_TOKEN)
     state: dict = {}
     with _client(_settings(tmp_path), state) as client:
-        schedules = client.list_schedules()
-    assert schedules == [{"id": "sc1"}]
+        listed = client.list_schedules()
+    assert listed["schedules"] == [{"id": "sc1"}]
 
 
 def test_create_schedule_posts_payload(
@@ -1187,8 +1187,8 @@ def test_list_message_schedules(
     monkeypatch.setenv("WAYPOINT_TOKEN", VALID_TOKEN)
     state: dict = {}
     with _client(_settings(tmp_path), state) as client:
-        schedules = client.list_message_schedules()
-    assert schedules == [{"id": "ms1", "session_id": "s1"}]
+        listed = client.list_message_schedules()
+    assert listed["message_schedules"] == [{"id": "ms1", "session_id": "s1"}]
 
 
 def test_list_message_schedules_passes_session_id(

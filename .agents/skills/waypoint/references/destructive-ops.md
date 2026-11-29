@@ -10,6 +10,9 @@ Destructive or irreversible operations require confirmation:
   (`waypoint sessions set-permission-mode` / `mode`)
 - releasing any held message, or cancelling one you did not send
   (`waypoint sessions held ...`)
+- holding or resuming automatic delivery (`waypoint schedule hold` / `resume`);
+  `resume` fires every overdue one-time item and releases the messages waiting on
+  a dialog, a restore or an idle session
 - deleting files, overwriting user work, or discarding transcripts
 
 `waypoint reset` wipes runtime data such as sessions, events, tokens,

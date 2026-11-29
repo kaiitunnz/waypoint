@@ -37,8 +37,10 @@ waypoint sessions send <target-id> "[wp-msg from=$ME] Run the backend test suite
 
 `"send": "held"` in the result means the message is queued: the target is in
 Focus (its human releases or cancels it), on a dialog, or restoring (delivered
-afterwards; after a failed restore, once reconnected). Expect a delayed reply,
-or none. To retract it, `waypoint sessions held cancel <held_message_id>`.
+afterwards; after a failed restore, once reconnected). While the scheduler is
+held (the `waypoint` skill's `references/scheduling.md`), a queued message waits
+for a resume or a release. Expect a delayed reply, or none. To retract it,
+`waypoint sessions held cancel <held_message_id>`.
 
 A send that exits 1 with a `409` about the session's input may not have reached
 the target; follow the `waypoint` skill's `references/sessions-steer.md` before

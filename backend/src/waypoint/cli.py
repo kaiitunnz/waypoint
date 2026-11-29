@@ -158,7 +158,10 @@ _START_AT_HELP = (
 )
 
 schedule_app = typer.Typer(
-    help="Manage scheduled session launches on a running Waypoint server.",
+    help=(
+        "Manage scheduled launches and messages on a running Waypoint server, and "
+        "hold automatic delivery."
+    ),
     no_args_is_help=True,
 )
 schedule_message_app = typer.Typer(
@@ -2059,7 +2062,9 @@ def sessions_send(
 
     Exits 0 on confirmed delivery or when the server accepted the input.
     Reports ``{"session": {..., "send": "held", "held_message_id": ...}}`` when
-    the message is queued: the target is in Focus, on a dialog or being restored.
+    the message is queued: the target is in Focus, on a dialog or being restored,
+    or has earlier messages queued for a dialog or restore. While the scheduler is
+    held, a queued message waits for `waypoint schedule resume` or a release.
     On transport timeout, reports ``"send": "delivered"`` when the session
     advanced to running, or ``"send": "unknown"`` when delivery cannot be
     confirmed, and exits 1 in the unknown case.
@@ -4392,8 +4397,22 @@ def inbox_wait(
 
 @schedule_app.command("list")
 def schedule_list(ctx: typer.Context) -> None:
-    """List all scheduled sessions."""
-    _emit(_settings_from_ctx(ctx), lambda c: {"schedules": c.list_schedules()})
+    """List all scheduled sessions and whether the scheduler is held."""
+    _emit(_settings_from_ctx(ctx), lambda c: c.list_schedules())
+
+
+@schedule_app.command("hold")
+def schedule_hold(ctx: typer.Context) -> None:
+    """Hold automatic delivery: nothing scheduled fires and held messages are not
+    released on their own, until `schedule resume`. Explicit sends still work."""
+    _emit(_settings_from_ctx(ctx), lambda c: c.hold_scheduler())
+
+
+@schedule_app.command("resume")
+def schedule_resume(ctx: typer.Context) -> None:
+    """Resume automatic delivery: due scheduled items fire and held messages
+    release as usual."""
+    _emit(_settings_from_ctx(ctx), lambda c: c.resume_scheduler())
 
 
 @schedule_app.command("create")
@@ -5826,12 +5845,10 @@ def schedule_message_list(
         typer.Option(help="Filter by target session id."),
     ] = None,
 ) -> None:
-    """List all scheduled messages."""
+    """List all scheduled messages and whether the scheduler is held."""
     _emit(
         _settings_from_ctx(ctx),
-        lambda c: {
-            "message_schedules": c.list_message_schedules(session_id=session_id)
-        },
+        lambda c: c.list_message_schedules(session_id=session_id),
     )
 
 

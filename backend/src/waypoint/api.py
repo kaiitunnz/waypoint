@@ -95,6 +95,7 @@ from waypoint.schemas import (
     ScheduleLaunchRequest,
     SchedulePreviewRequest,
     SchedulePreviewResponse,
+    SchedulerState,
     SessionAnswerQuestionRequest,
     SessionApprovalRequest,
     SessionAttachRequest,
@@ -2019,13 +2020,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session = await context.runtime.attach_tmux(request)
         return {"session": session.model_dump(mode="json")}
 
+    def scheduler_state_payload(state: SchedulerState) -> dict[str, Any]:
+        return {"scheduler": state.model_dump(mode="json")}
+
+    @app.get("/api/scheduler")
+    async def get_scheduler(_: Annotated[str, Depends(token_dependency())]) -> Any:
+        return scheduler_state_payload(context.runtime.scheduler.state())
+
+    @app.post("/api/scheduler/hold")
+    async def hold_scheduler(_: Annotated[str, Depends(token_dependency())]) -> Any:
+        return scheduler_state_payload(context.runtime.scheduler.hold())
+
+    @app.post("/api/scheduler/resume")
+    async def resume_scheduler(_: Annotated[str, Depends(token_dependency())]) -> Any:
+        return scheduler_state_payload(context.runtime.scheduler.resume())
+
     @app.get("/api/schedules")
     async def list_schedules(_: Annotated[str, Depends(token_dependency())]) -> Any:
         schedules = [
             schedule.model_dump(mode="json")
             for schedule in context.runtime.scheduler.list_schedules()
         ]
-        return {"schedules": schedules}
+        return {
+            "schedules": schedules,
+            **scheduler_state_payload(context.runtime.scheduler.state()),
+        }
 
     @app.post("/api/schedules")
     async def create_schedule(
@@ -2322,7 +2341,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 session_id=session_id
             )
         ]
-        return {"message_schedules": schedules}
+        return {
+            "message_schedules": schedules,
+            **scheduler_state_payload(context.runtime.scheduler.state()),
+        }
 
     @app.post("/api/sessions/{session_id}/message-schedules")
     async def create_message_schedule(

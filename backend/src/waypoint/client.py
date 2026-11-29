@@ -1082,10 +1082,17 @@ class WaypointClient:
 
     # ── schedules ───────────────────────────────────────────────────────
 
-    def list_schedules(self) -> list[dict[str, Any]]:
-        data: list[dict[str, Any]] = self._request("GET", "/api/schedules").json()[
-            "schedules"
-        ]
+    def list_schedules(self) -> dict[str, Any]:
+        """The scheduled sessions and the scheduler's state."""
+        data: dict[str, Any] = self._request("GET", "/api/schedules").json()
+        return data
+
+    def hold_scheduler(self) -> dict[str, Any]:
+        data: dict[str, Any] = self._request("POST", "/api/scheduler/hold").json()
+        return data
+
+    def resume_scheduler(self) -> dict[str, Any]:
+        data: dict[str, Any] = self._request("POST", "/api/scheduler/resume").json()
         return data
 
     def create_schedule(
@@ -1295,15 +1302,14 @@ class WaypointClient:
 
     # ── message schedules ────────────────────────────────────────────────
 
-    def list_message_schedules(
-        self, session_id: str | None = None
-    ) -> list[dict[str, Any]]:
+    def list_message_schedules(self, session_id: str | None = None) -> dict[str, Any]:
+        """The scheduled messages and the scheduler's state."""
         params: dict[str, str] = {}
         if session_id is not None:
             params["session_id"] = session_id
-        data: list[dict[str, Any]] = self._request(
+        data: dict[str, Any] = self._request(
             "GET", "/api/message-schedules", params=params if params else None
-        ).json()["message_schedules"]
+        ).json()
         return data
 
     def create_message_schedule(

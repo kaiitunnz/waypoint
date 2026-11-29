@@ -50,13 +50,13 @@ describe("inspectorActions on the sheet", () => {
     expect(ids()).not.toContain("reconnect");
     expect(tiles({ session: exited, dormant: true }).slice(-2)).toEqual([
       { id: "reconnect", label: "Reconnect" },
-      { id: "delete", label: "Delete transcript", tone: "danger" },
+      { id: "delete", label: "Delete", tone: "danger" },
     ]);
   });
 
-  it("ends a live session by terminating it and an exited one by deleting its transcript, as the last tile", () => {
+  it("ends a live session by terminating it and an exited one by deleting it, as the last tile", () => {
     expect(tiles().at(-1)).toEqual({ id: "terminate", label: "Terminate", tone: "danger" });
-    expect(tiles({ session: exited }).at(-1)).toEqual({ id: "delete", label: "Delete transcript", tone: "danger" });
+    expect(tiles({ session: exited }).at(-1)).toEqual({ id: "delete", label: "Delete", tone: "danger" });
   });
 
   it("has no foot", () => {
@@ -74,6 +74,6 @@ describe("inspectorActions in the side pane", () => {
   it("keeps Reconnect and the end action at the foot", () => {
     expect(pane().foot).toEqual({ reconnect: null, end: { id: "terminate", label: "Terminate", tone: "danger" } });
     expect(pane({ dormant: true }).foot?.reconnect).toEqual({ id: "reconnect", label: "Reconnect" });
-    expect(pane({ session: exited }).foot?.end).toEqual({ id: "delete", label: "Delete transcript", tone: "danger" });
+    expect(pane({ session: exited }).foot?.end).toEqual({ id: "delete", label: "Delete", tone: "danger" });
   });
 });

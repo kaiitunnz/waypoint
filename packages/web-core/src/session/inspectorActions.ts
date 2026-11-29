@@ -52,7 +52,7 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
   const reconnect: InspectorAction | null = dormant ? { id: "reconnect", label: "Reconnect" } : null;
   const end: InspectorAction =
     sessionEndAction(session) === "delete"
-      ? { id: "delete", label: "Delete transcript", tone: "danger" }
+      ? { id: "delete", label: "Delete", tone: "danger" }
       : { id: "terminate", label: "Terminate", tone: "danger" };
   if (surface === "pane") return { tiles: [], foot: { reconnect, end } };
   const tiles: (InspectorAction | null)[] = [

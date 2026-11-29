@@ -88,6 +88,9 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   // The side pane's state is held here, so the pane drawn as a drawer comes back where it was left.
   const [paneTab, setPaneTab] = useState<PaneTab>("overview");
   const [paneSettings, setPaneSettings] = useState(false);
+  // A change applied from the pane is going through: the pane stays until it has been seen to end.
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const holdSettings = paneSettings && settingsBusy;
   // The session sheet, on touch.
   const [sheetOpen, setSheetOpen] = useState(false);
   const reportFailure = useFailureToast();
@@ -108,7 +111,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   // for this visit only.
   const [paneBesideTerminal, setPaneBesideTerminal] = useState(false);
   const switchView = (next: SessionView) => {
-    if (next === view) return;
+    if (next === view || holdSettings) return;
     setView(next);
     setPaneBesideTerminal(false);
   };
@@ -291,6 +294,8 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       ? { open: paneBesideTerminal, toggle: () => setPaneBesideTerminal((open) => !open) }
       : panels.pane;
   const paneColumn = columns && sidePane.open;
+  const paneControl: PanelControl = holdSettings ? { ...sidePane, toggle: () => undefined } : sidePane;
+  const closePaneDrawer = holdSettings ? () => undefined : panels.closeDrawer;
   // Settings is pushed over the pane's tabs only while the pane is open; closing the pane
   // by any way, such as its toggle, the drawer's scrim or the Terminal view, ends it.
   if (!paneColumn && panels.drawer !== "pane" && paneSettings) setPaneSettings(false);
@@ -301,11 +306,11 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   };
 
   // What the pane and the sheet list and do for the session.
-  const runAction = (surface: "pane" | "sheet") => (id: InspectorActionId) => {
+  const runAction = (surface: "pane" | "sheet") => (action: InspectorActionId) => {
     if (!session) return;
     // A dialog opens over the screen, not over the sheet it came from.
     if (surface === "sheet") setSheetOpen(false);
-    switch (id) {
+    switch (action) {
       case "switch":
         switcher.open();
         break;
@@ -336,7 +341,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       case "unpin":
       case "terminate":
       case "delete":
-        onAction(id, session);
+        onAction(action, session);
         break;
     }
   };
@@ -360,7 +365,17 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   };
   // Pushed over the pane's tabs; the pane keeps the form only while it shows.
   const paneSettingsView =
-    paneSettings && session ? <SessionSettingsPane session={session} onApplied={recordUpdate} onDone={() => setPaneSettings(false)} /> : null;
+    paneSettings && session ? (
+      <SessionSettingsPane session={session} onApplied={recordUpdate} onDone={() => setPaneSettings(false)} onBusyChange={setSettingsBusy} />
+    ) : null;
+  const paneProps = {
+    tab: paneTab,
+    onTab: setPaneTab,
+    settings: paneSettingsView,
+    onCloseSettings: () => setPaneSettings(false),
+    settingsBusy,
+    inspector: paneInspector,
+  };
   const overflow = session ? (
     pointer ? (
       // The screen's own menu opens Settings in its pane; rows elsewhere open it over the screen.
@@ -426,7 +441,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                 agent={agent}
                 onTitle={switcher.open}
                 rail={panels.rail}
-                pane={sidePane}
+                pane={paneControl}
                 view={viewSwitch}
                 density={inlineDensity}
                 overflow={overflow}
@@ -439,7 +454,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                 othersNeedYou={othersNeedYou}
                 onTitle={switcher.open}
                 rail={columns ? panels.rail : undefined}
-                pane={columns ? sidePane : undefined}
+                pane={columns ? paneControl : undefined}
                 view={viewSwitch}
                 overflow={overflow}
               />
@@ -502,13 +517,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
             />
           </section>
           {paneColumn ? (
-            <SidePane
-              tab={paneTab}
-              onTab={setPaneTab}
-              settings={paneSettingsView}
-              onCloseSettings={() => setPaneSettings(false)}
-              inspector={paneInspector}
-            />
+            <SidePane {...paneProps} />
           ) : null}
           {panels.drawer === "rail" ? (
             <SideDrawer side="left" label="Sessions" onClose={panels.closeDrawer}>
@@ -522,15 +531,8 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
             </SideDrawer>
           ) : null}
           {panels.drawer === "pane" ? (
-            <SideDrawer side="right" label="Session details" onClose={panels.closeDrawer}>
-              <SidePane
-                tab={paneTab}
-                onTab={setPaneTab}
-                settings={paneSettingsView}
-                onCloseSettings={() => setPaneSettings(false)}
-                inspector={paneInspector}
-                onClose={panels.closeDrawer}
-              />
+            <SideDrawer side="right" label="Session details" onClose={closePaneDrawer}>
+              <SidePane {...paneProps} onClose={closePaneDrawer} />
             </SideDrawer>
           ) : null}
         </div>

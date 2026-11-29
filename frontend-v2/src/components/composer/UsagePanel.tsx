@@ -11,20 +11,15 @@ import {
   formatTokens,
   rateLimitWindowPercent,
   usageTone,
-  type UsageTone,
 } from "@waypoint/web-core/usage";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
-import { Meter, type MeterTone } from "@/components/ui/Meter";
+import { Meter, meterTone } from "@/components/ui/Meter";
 import { cx } from "@/lib/cx";
 
 import styles from "./Usage.module.css";
-
-function meterTone(tone: UsageTone, calm: MeterTone): MeterTone {
-  return tone === "good" ? calm : tone;
-}
 
 function Chips({ items }: { items: TokenCount[] }) {
   return (

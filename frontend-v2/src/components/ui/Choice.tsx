@@ -81,16 +81,14 @@ interface ChoiceRowProps {
   disabled?: boolean;
   // The value is changed and not yet applied.
   staged?: boolean;
-  // The picker's subtitle on touch.
-  hint?: ReactNode;
   // The picker opens, for options loaded on demand.
   onOpen?: () => void;
 }
 
 // One choice from a short list, as a row showing the current value: a menu from the row
-// on a pointer client, and on touch a sheet of the options. Where the form is a column of
+// on a pointer client, and on touch a sheet of the options. For a form that is a column of
 // rows on every client, such as an editor beside the conversation.
-export function ChoiceRow({ label, value, options, onChange, disabled, staged, hint, onOpen }: ChoiceRowProps) {
+export function ChoiceRow({ label, value, options, onChange, disabled, staged, onOpen }: ChoiceRowProps) {
   const pointer = usePointerUI();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -123,7 +121,7 @@ export function ChoiceRow({ label, value, options, onChange, disabled, staged, h
           </Menu>
         </Flyout>
       ) : (
-        <ChoiceSheet open={open} title={label} subtitle={hint} value={value} options={options} onClose={() => setOpen(false)} onChange={choose} />
+        <ChoiceSheet open={open} title={label} value={value} options={options} onClose={() => setOpen(false)} onChange={choose} />
       )}
     </>
   );

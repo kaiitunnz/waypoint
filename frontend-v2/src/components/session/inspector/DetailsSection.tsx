@@ -36,8 +36,8 @@ export function DetailsSection({ rows, children }: { rows: DetailRow[]; children
             <dt className={styles.label}>{row.label}</dt>
             <dd className={styles.value}>
               <Value row={row} />
+              {row.copy ? <CopyButton text={row.value} label={`Copy ${row.label.toLowerCase()}`} className={styles.copy} /> : <span />}
             </dd>
-            {row.copy ? <CopyButton text={row.value} label={`Copy ${row.label.toLowerCase()}`} className={styles.copy} /> : <span />}
           </div>
         ))}
       </dl>

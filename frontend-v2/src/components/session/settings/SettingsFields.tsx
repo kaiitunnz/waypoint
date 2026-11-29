@@ -51,8 +51,9 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
     isAssistant,
   });
 
-  const withUnset = (options: ChoiceOption[], value: string | null): ChoiceOption[] =>
-    value === null ? [{ value: "", label: "Default" }, ...options] : options;
+  // A knob the session has no value for offers Default, so a pick can be taken back.
+  const withUnset = (options: ChoiceOption[], saved: string | null | undefined): ChoiceOption[] =>
+    saved == null ? [{ value: "", label: "Default" }, ...options] : options;
   const usage = usageSourceChoices(c.usageProviderOptions, c.usageSelection);
   const tuning = gates.showPermission || gates.showModel || gates.showEffort;
 
@@ -94,7 +95,7 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
                 value={c.permissionMode ?? ""}
                 options={withUnset(
                   permissionModes.map((mode) => ({ value: mode.id, label: mode.label })),
-                  c.permissionMode,
+                  current.permission_mode,
                 )}
                 onChange={(value) => c.setPermissionMode(value || null)}
                 disabled={busy}
@@ -120,7 +121,7 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
                 value={c.effort ?? ""}
                 options={withUnset(
                   effortChoices(gates.effortOptions, c.effort ?? "").map((level) => ({ value: level, label: effortLabel(level) })),
-                  c.effort,
+                  current.effort,
                 )}
                 onChange={(value) => c.setEffort(value || null)}
                 disabled={busy}

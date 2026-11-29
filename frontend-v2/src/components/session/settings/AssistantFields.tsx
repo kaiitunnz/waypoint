@@ -11,8 +11,13 @@ import { ChoiceRow, type ChoiceOption } from "@/components/ui/Choice";
 
 import styles from "./SettingsFields.module.css";
 
+type AssistantController = Pick<
+  SessionSettingsController,
+  "assistantBackend" | "assistantTransport" | "assistantThreadId" | "accountProfileId" | "setAssistantBackend" | "setAssistantTransport" | "setAssistantThreadId"
+>;
+
 interface AssistantFieldsProps {
-  controller: SessionSettingsController;
+  controller: AssistantController;
   catalog: BackendCatalog;
   assistant: AssistantSettingsSource;
   session: SessionRecord;

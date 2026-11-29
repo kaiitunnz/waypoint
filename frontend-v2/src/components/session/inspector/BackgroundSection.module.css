@@ -28,6 +28,16 @@
   color: var(--text);
 }
 
+/* A command is machine text: it wraps whole rather than being cut. */
+.command {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: var(--f-code);
+}
+
 .status {
   min-width: 0;
   font-size: var(--f-meta);

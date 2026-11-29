@@ -5,6 +5,7 @@ import { useId } from "react";
 import { usePointerUI } from "@/lib/layout";
 
 import { Field, TextInput } from "./Field";
+import { StagedDot } from "./StagedDot";
 import styles from "./TitleField.module.css";
 
 interface TitleFieldProps {
@@ -31,7 +32,7 @@ export function TitleField({ value, onChange, placeholder, disabled, staged }: T
   return (
     <label className={styles.row}>
       <span>Title</span>
-      {staged ? <i className={styles.staged} role="img" aria-label="Changed" /> : null}
+      {staged ? <StagedDot className={styles.staged} /> : null}
       <input value={value} placeholder={placeholder} disabled={disabled} onChange={(event) => onChange(event.target.value)} />
     </label>
   );

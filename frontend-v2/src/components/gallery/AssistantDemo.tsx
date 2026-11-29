@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 
-import type { SessionSettingsController } from "@waypoint/web-core/hooks/useSessionSettings";
 import type { AssistantSettingsSource, Backend, SessionRecord } from "@waypoint/web-core/types";
 
 import { AssistantFields } from "@/components/session/settings/AssistantFields";
@@ -30,7 +29,7 @@ export function AssistantDemo() {
     setAssistantBackend: (backend: Backend) => setStaged({ backend, transport: null, thread: null }),
     setAssistantTransport: (transport: string) => setStaged((current) => ({ ...current, transport })),
     setAssistantThreadId: (thread: string | null) => setStaged((current) => ({ ...current, thread })),
-  } as unknown as SessionSettingsController;
+  };
   const assistant: AssistantSettingsSource = {
     backends: catalog.all(),
     accountProfilesFor: () => [],

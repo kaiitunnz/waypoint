@@ -2,7 +2,7 @@
 
 import { useMemo, type ReactNode } from "react";
 
-import { useSessionSettings, type AssistantSettingsControls } from "@waypoint/web-core/hooks/useSessionSettings";
+import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { handleAuthFailure } from "@/lib/auth";
@@ -28,18 +28,7 @@ interface SessionSettingsProps {
 // is when it opens, so a pane that stays open does not refresh it under an edit.
 export function SessionSettings({ session, assistant, onApplied, onDone, layout }: SessionSettingsProps) {
   const { host, token, catalog } = useShellData();
-  const assistantControls = useMemo<AssistantSettingsControls | undefined>(
-    () =>
-      assistant && {
-        onSwitchBackend: async (backend, transport, profileId) => {
-          await assistant.onSwitchBackend(backend, transport, profileId);
-        },
-        onAttachThread: async (backend, threadId, profileId) => {
-          await assistant.onAttachThread(backend, threadId, profileId);
-        },
-      },
-    [assistant],
-  );
+  const assistantControls = useMemo(() => (assistant ? assistantSettingsControls(assistant) : undefined), [assistant]);
   const controller = useSessionSettings({
     host,
     token,

@@ -11,7 +11,7 @@ import { UsagePanel } from "@/components/composer/UsagePanel";
 import { useUsageRefresh } from "@/components/composer/useUsageRefresh";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Meter } from "@/components/ui/Meter";
+import { Meter, meterTone } from "@/components/ui/Meter";
 import { cx } from "@/lib/cx";
 
 import { Section } from "./Section";
@@ -52,7 +52,7 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
               </span>
               <Meter
                 value={bar.percent}
-                tone={bar.tone === "good" ? (bar.id === "context" ? "working" : "calm") : bar.tone}
+                tone={meterTone(bar.tone, bar.kind === "context" ? "working" : "calm")}
                 label={bar.label}
                 className={styles.meter}
               />

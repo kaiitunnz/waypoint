@@ -5,6 +5,7 @@ import { cx } from "@/lib/cx";
 
 import { Icon } from "./Icon";
 import { SegmentedControl, type Segment } from "./SegmentedControl";
+import { StagedDot } from "./StagedDot";
 import { Toggle } from "./Toggle";
 import styles from "./Settings.module.css";
 
@@ -39,7 +40,7 @@ export function SettingsRow({ label, detail, control, href, onNavigate, onPress,
   const content = (
     <>
       <span className={styles.label}>{label}</span>
-      {staged ? <i className={styles.staged} role="img" aria-label="Changed" /> : null}
+      {staged ? <StagedDot className={styles.staged} /> : null}
       {detail ? <span className={cx(styles.detail, mono && styles.mono)}>{detail}</span> : null}
       {control}
       {href || onPress ? (

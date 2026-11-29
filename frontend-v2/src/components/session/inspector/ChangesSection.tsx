@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import type { ChangesSummary } from "@waypoint/web-core/session/changesSummary";
+import { changesCountText, type ChangesSummary } from "@waypoint/web-core/session/changesSummary";
 import { splitPath } from "@waypoint/web-core/workspacePaths";
 
 import { Disclosure } from "@/components/session/cards/Disclosure";
@@ -13,8 +13,6 @@ import styles from "./ChangesSection.module.css";
 
 // Files shown before the rest fold behind "Show all".
 const SHOWN = 5;
-
-export const changesCountText = (count: number) => (count === 0 ? "None" : count === 1 ? "1 file" : `${count} files`);
 
 // The workspace's changed files, from git status.
 export function ChangesSection({ summary }: { summary: ChangesSummary }) {

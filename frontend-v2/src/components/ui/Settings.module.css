@@ -28,13 +28,9 @@
   min-width: 0;
 }
 
+/* The row's gap spaces it from the value; pull it back to sit beside the label. */
 .staged {
-  flex: none;
-  width: 7px;
-  height: 7px;
   margin-right: -4px;
-  border-radius: var(--r-pill);
-  background: var(--working);
 }
 
 .detail {

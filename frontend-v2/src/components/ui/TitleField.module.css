@@ -33,10 +33,5 @@
 }
 
 .staged {
-  flex: none;
-  width: 7px;
-  height: 7px;
   margin-left: -4px;
-  border-radius: var(--r-pill);
-  background: var(--working);
 }

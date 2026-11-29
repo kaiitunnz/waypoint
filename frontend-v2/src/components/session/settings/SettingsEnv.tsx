@@ -4,6 +4,7 @@ import { applyEnvEntries, settingsEnvEntries } from "@waypoint/web-core/session/
 import type { SessionSettingsController } from "@waypoint/web-core/hooks/useSessionSettings";
 
 import { EnvRows } from "@/components/launch/EnvRows";
+import { StagedDot } from "@/components/ui/StagedDot";
 
 import styles from "./SettingsFields.module.css";
 
@@ -21,7 +22,7 @@ export function SettingsEnv({ controller, disabled }: SettingsEnvProps) {
     <div className={styles.env}>
       <span className={styles.envLabel}>
         Environment variables
-        {changed.env ? <i className={styles.dot} role="img" aria-label="Changed" /> : null}
+        {changed.env ? <StagedDot className={styles.dot} /> : null}
       </span>
       <EnvRows
         entries={entries}

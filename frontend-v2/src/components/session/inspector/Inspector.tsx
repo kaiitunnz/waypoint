@@ -3,22 +3,25 @@
 import { useMemo, useState, type ReactNode } from "react";
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
+import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useWorkspaceGitStatus } from "@waypoint/web-core/hooks/useWorkspaceGitStatus";
-import { backgroundTasks } from "@waypoint/web-core/session/backgroundTasks";
+import { backgroundCountText, backgroundTasks } from "@waypoint/web-core/session/backgroundTasks";
+import { changesCountText } from "@waypoint/web-core/session/changesSummary";
 import { isExitedSession } from "@waypoint/web-core/session/send";
 import type { InspectorActionId, InspectorActions } from "@waypoint/web-core/session/inspectorActions";
 import { sessionDetails } from "@waypoint/web-core/session/sessionDetails";
-import { currentTodoEvent, readTodoEntries, summarizeTodos } from "@waypoint/web-core/todos";
+import { currentTodoEvent, readTodoEntries, summarizeTodos, todoCountText } from "@waypoint/web-core/todos";
 import type { EventRecord, HeldMessage, SessionRecord } from "@waypoint/web-core/types";
 
 import type { ScheduledMessages } from "@/components/session/attention/useQueueHandlers";
 import { useSessionContext } from "@/components/session/SessionContext";
+import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
 
 import { ActionsFoot, ActionTiles } from "./Actions";
-import { BackgroundSection, backgroundCountText } from "./BackgroundSection";
-import { ChangesSection, changesCountText } from "./ChangesSection";
+import { BackgroundSection } from "./BackgroundSection";
+import { ChangesSection } from "./ChangesSection";
 import { DetailsSection } from "./DetailsSection";
 import { FocusRow } from "./FocusRow";
 import styles from "./Inspector.module.css";
@@ -67,6 +70,7 @@ export function Inspector({
   const { host, token, sessionId } = useSessionContext();
   const { launchTargets } = useShellData();
   const sheet = surface === "sheet";
+  const { modelOptions } = useSessionModels(host, token, session, handleAuthFailure);
   const changes = useWorkspaceGitStatus(host, token, sessionId, session.status);
   const progress = useMemo(() => summarizeTodos(readTodoEntries(currentTodoEvent(events, latestTodo))), [events, latestTodo]);
   const exited = isExitedSession(session);
@@ -74,8 +78,8 @@ export function Inspector({
   const hasBackground = background.running.length + background.finished.length > 0;
   const targetName = launchTargets.targets.find((target) => target.id === session.launch_target_id)?.name ?? null;
   const details = useMemo(
-    () => sessionDetails(session, { catalog, launchTargetName: targetName, liveBranch: changes?.branch ?? null }),
-    [session, catalog, targetName, changes?.branch],
+    () => sessionDetails(session, { catalog, launchTargetName: targetName, liveBranch: changes?.branch ?? null, modelOptions }),
+    [session, catalog, targetName, changes?.branch, modelOptions],
   );
   const [open, setOpen] = useState<Summary | null>(null);
 
@@ -85,7 +89,7 @@ export function Inspector({
 
   // On touch the three are one row of summaries; one opens at a time below it.
   const cells: { id: Summary; label: string; value: string; section: ReactNode }[] = [
-    ...(progress ? [{ id: "tasks" as const, label: "Tasks", value: `${progress.completed} of ${progress.total}`, section: tasks }] : []),
+    ...(progress ? [{ id: "tasks" as const, label: "Tasks", value: todoCountText(progress), section: tasks }] : []),
     ...(changes ? [{ id: "changes" as const, label: "Changes", value: changesCountText(changes.count), section: changed }] : []),
     ...(hasBackground ? [{ id: "background" as const, label: "Background", value: backgroundCountText(background), section: running }] : []),
   ];

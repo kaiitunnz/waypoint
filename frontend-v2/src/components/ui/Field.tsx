@@ -7,6 +7,7 @@ import { useTailAnchor } from "@waypoint/web-core/hooks/useTailAnchor";
 import { cx } from "@/lib/cx";
 
 import { Icon } from "./Icon";
+import { StagedDot } from "./StagedDot";
 import styles from "./Field.module.css";
 
 interface FieldProps {
@@ -23,7 +24,7 @@ export function Field({ label, htmlFor, children, className, staged }: FieldProp
     <div className={cx(styles.field, className)}>
       <label className={styles.label} htmlFor={htmlFor}>
         {label}
-        {staged ? <i className={styles.staged} role="img" aria-label="Changed" /> : null}
+        {staged ? <StagedDot className={styles.staged} /> : null}
       </label>
       {children}
     </div>

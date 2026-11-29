@@ -19,8 +19,8 @@ class InputBlockedError(HTTPException):
 
 
 class InputNotSubmittedError(HTTPException):
-    """A message was typed into the session's input and not submitted, or the
-    input still holds an earlier one, so this one was not typed."""
+    """A typed message was not, or may not have been, submitted, or the input still
+    holds an earlier one, so this one was not typed."""
 
     def __init__(self, detail: str) -> None:
         super().__init__(status_code=status.HTTP_409_CONFLICT, detail=detail)

@@ -34,8 +34,8 @@ trusting any flag list reproduced in this skill.
   profile, launch args/config/env, usage source) with `waypoint sessions
   settings` — non-interactive, and refuses a restart-required plan without
   `--restart` (exit 4): see `references/sessions-settings.md`.
-- Schedule a session launch or a message for later (deferred, server-side): see
-  `references/scheduling.md`.
+- Schedule a session launch or a message for later (deferred, server-side), or
+  hold and resume all automatic delivery: see `references/scheduling.md`.
 - Respond to approval requests, decide a plan, or answer or cancel a session's
   question: see `references/sessions-approvals.md`.
 - Reach the **human** — post a message the user triages in the inbox UI (ask a

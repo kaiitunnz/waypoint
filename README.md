@@ -116,6 +116,8 @@ Backend config precedence:
 
 The YAML file is the canonical place for settings; env vars are an escape hatch for machine-specific overrides. See `backend/waypoint.example.yaml` for the full schema, including optional named `ssh_targets` that add remote coding backends to the frontend picker.
 
+To start the backend with automatic delivery held, for example on a database restored from a backup, write a file named `hold-scheduler-on-next-start` into its data directory before the start; `waypoint schedule resume` releases it. See [Holding automatic delivery](.agents/skills/waypoint/references/scheduling.md#holding-automatic-delivery).
+
 The frontend launch form also reads `default_backend` and `default_cwd` from backend config through `/api/me`, so switching to a different Waypoint backend updates those defaults automatically. If the selected Waypoint host exposes SSH targets, those appear in the same picker and only affect new managed launches on that host.
 
 When an SSH target is selected, the launch form uses that target's `default_cwd` as the default remote path and lets you override it per launch, suggesting directories on the target as you type. Managed sessions now use the same `cwd` value for UI display and the actual SSH-side working directory.

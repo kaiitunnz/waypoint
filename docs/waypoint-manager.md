@@ -130,6 +130,9 @@ resurrected by a board post; an explicit resume, or a pending liveness self-wake
 (which delivers through the input path), recovers it. A self-wake queued behind
 sends held by a failed restore waits for a reconnect.
 
+While automatic delivery is held (`waypoint schedule hold`), every wake is held,
+and fires after `waypoint schedule resume`.
+
 `waypoint board wait` blocks until a watched channel changes and is an interactive
 convenience for a human or a one-off script. It is not the manager's loop driver;
 the manager is driven by its registered subscription and its own drain.

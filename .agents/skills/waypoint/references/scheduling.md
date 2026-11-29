@@ -4,7 +4,8 @@ Two deferred-action command groups run against a live server. `waypoint
 schedule ...` launches a **session** later; `waypoint schedule message ...`
 sends a **message** to an existing session later. Both persist across restarts
 and fire from the server's scheduler, not the CLI process — the shell that
-created them can exit.
+created them can exit. The scheduler can be held
+(see Holding automatic delivery).
 
 ## Timing (both groups)
 
@@ -114,6 +115,52 @@ point and never receives a queued message. A message for an `exited`/`error`
 session is refused (409). Pending idle records show as **When idle** in the
 schedule dock and panel — their listed timestamp is the enqueue time, not a
 delivery estimate. Once sent or failed at delivery, one lists that time.
+
+## Holding automatic delivery
+
+```bash
+waypoint schedule hold
+waypoint schedule resume
+waypoint schedule list    # `scheduler` carries the state
+```
+
+While held, nothing is delivered automatically:
+
+- No scheduled launch or message fires: one-time, recurring or `--when-idle`.
+  No recurring occurrence is claimed or advanced.
+- No held session message goes out on its own, whatever its origin or
+  `hold_reason` (`references/sessions-steer.md`), and board and inbox wakes are
+  held too.
+
+Creating and deleting schedules works as usual, and explicit sends still go out:
+`sessions send`, `sessions held release` and `release-all`, and
+`schedule message send-now`, which also consumes a due recurring occurrence. A
+send that has to queue, or that waits behind messages already held, stays queued
+until it is released or the hold ends. A launch or delivery already under way
+when the hold is made completes.
+
+`resume` delivers by the normal rules: overdue one-time items fire, a recurring
+occurrence missed by more than 60 s is skipped, and held messages go out as they
+usually would. The hold is stored in the database and lasts across backend
+restarts until `resume`.
+
+`schedule list`, `schedule message list`, `hold` and `resume` report the state
+under `scheduler`:
+
+```json
+{"held": true, "since": "2026-07-02T09:00:00Z", "reason": "startup",
+ "note": "restored from the 08:00 copy", "paused": ["schedules", "held_messages"]}
+```
+
+`reason` is `command` (`schedule hold`) or `startup` (the backend started held).
+
+### Starting the backend held
+
+Write a file named `hold-scheduler-on-next-start` into the backend's data
+directory (`data_dir`; under `waypointctl`, `WAYPOINT_STACK_BACKEND_DATA_DIR`)
+before the start. The backend starts held, keeps the file's text as the `note`
+and deletes the file, so it holds that one start. A hold already in the database
+keeps its `since` and `reason` and takes the note.
 
 ## Notes
 

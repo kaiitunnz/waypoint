@@ -1796,8 +1796,7 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
                   const kinds = item.items
                     .map((child): TaskNotificationKind | null => {
                       const event = child.kind === "pair" ? child.pair.call ?? child.pair.result : child.event;
-                      // Count only notification cards, not absorbed lifecycle
-                      // noise; a malformed one still counts as "unknown".
+                      // A malformed card still counts as "unknown".
                       if (!event || !isTaskNotificationEvent(event)) return null;
                       return parseTaskNotification(event)?.kind ?? "unknown";
                     })

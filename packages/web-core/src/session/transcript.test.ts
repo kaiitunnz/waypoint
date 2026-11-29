@@ -178,12 +178,50 @@ describe("buildTranscriptItems", () => {
     ]);
   });
 
-  it("lets lifecycle noise join an open notification run", () => {
+  it("stands lifecycle notes alone after a task notification, as it does before one", () => {
     const items = buildTranscriptItems([
-      ev(1, "system_note", "task", { method: "claude.task_notification" }),
-      ev(2, "system_note", "resumed"),
+      ev(1, "system_note", "Restarted session to apply effort change"),
+      ev(2, "system_note", "Restarted session with --effort high"),
+      ev(3, "system_note", "2 background shell command tasks didn't finish.", {
+        method: "task_notification",
+        item_type: "task_notification",
+        task_notification: {
+          version: 1,
+          id: "orphan-1",
+          task_id: "task-a",
+          tool_use_id: null,
+          kind: "background_command",
+          status: "stopped",
+          summary: "2 background shell command tasks didn't finish.",
+        },
+      }),
+      ev(4, "system_note", "Restarted session to apply effort change"),
+      ev(5, "system_note", "Restarted session with --effort xhigh"),
     ]);
-    expect(shape(items)).toEqual([{ notification_run: ["single:1", "single:2"] }]);
+    expect(shape(items)).toEqual(["single:1", "single:2", { notification_run: ["single:3"] }, "single:4", "single:5"]);
+  });
+
+  it("splits task notifications a lifecycle note separates", () => {
+    const task = (seq: number) => ev(seq, "system_note", "task", { method: "task_notification" });
+    expect(shape(buildTranscriptItems([task(1), ev(2, "system_note", "resumed"), task(3)]))).toEqual([
+      { notification_run: ["single:1"] },
+      "single:2",
+      { notification_run: ["single:3"] },
+    ]);
+  });
+
+  it("keeps a lifecycle note out of a notification run that a tool run follows", () => {
+    const items = buildTranscriptItems([
+      ev(1, "system_note", "task", { method: "task_notification" }),
+      ev(2, "system_note", "resumed"),
+      call(3, "a"),
+      ev(4, "system_note", "attached"),
+    ]);
+    expect(shape(items)).toEqual([
+      { notification_run: ["single:1"] },
+      "single:2",
+      { tool_run: ["pair:a", "single:4"] },
+    ]);
   });
 
   it("keeps plan events as content that terminates a run", () => {

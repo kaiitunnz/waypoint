@@ -47,6 +47,22 @@ describe("groupTurns", () => {
     ).toEqual(["agent:1", "rule", "agent:1"]);
   });
 
+  it("stands every system note as a rule, whether or not a task card sits between them", () => {
+    const task = ev(3, "system_note", "2 background shell command tasks didn't finish.", {
+      method: "task_notification",
+      task_notification: { version: 1, id: "orphan-1", task_id: "task-a", tool_use_id: null, kind: "background_command", status: "stopped" },
+    });
+    const list = turns([
+      ev(1, "system_note", "Restarted session to apply effort change"),
+      ev(2, "system_note", "Restarted session with --effort high"),
+      task,
+      ev(4, "system_note", "Restarted session to apply effort change"),
+      ev(5, "system_note", "Restarted session with --effort xhigh"),
+    ]);
+    expect(shape(list)).toEqual(["rule", "rule", "agent:1", "rule", "rule"]);
+    expect(list[2]).toMatchObject({ kind: "agent", items: [{ kind: "notification_run", items: [{ event: { sequence: 3 } }] }] });
+  });
+
   it("leaves out what renders nothing", () => {
     expect(
       shape(

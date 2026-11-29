@@ -44,7 +44,6 @@ from waypoint.backends.claude_code.normalize import (
     call_summary,
     claim_peer_message,
     classify_injected_user_turn,
-    deferred_result_metadata,
     iter_content_blocks,
     parse_peer_message,
     parse_task_notification,
@@ -52,6 +51,7 @@ from waypoint.backends.claude_code.normalize import (
     starts_with_peer_element,
     stringify_tool_result,
     task_notification_dedup_key,
+    task_result_metadata,
     visible_progress_text,
 )
 from waypoint.backends.claude_code.threads import (
@@ -386,7 +386,7 @@ def _tool_result_event(
             "tool_use_id": tool_use_id,
             "is_error": bool(block.get("is_error")),
             "payload": block,
-            **deferred_result_metadata(record.get("toolUseResult")),
+            **task_result_metadata(record.get("toolUseResult")),
         },
         status,
     )

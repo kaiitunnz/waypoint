@@ -544,12 +544,30 @@ async def test_read_local_claude_token_usage_history_reads_full_file(
     assert all(r.effort is None for r in token_records)
 
 
-def test_convert_transcript_records_marks_a_launch_acknowledgement_deferred() -> None:
+def test_convert_transcript_records_marks_background_launches_and_stops() -> None:
     launched = _user_tool_result("tu1", "launched")
-    launched["toolUseResult"] = {"isAsync": True, "status": "async_launched"}
-    finished = _user_tool_result("tu2", "done")
+    launched["toolUseResult"] = {
+        "isAsync": True,
+        "status": "async_launched",
+        "agentId": "a0000000000000abc",
+    }
+    started = _user_tool_result("tu2", "started")
+    started["toolUseResult"] = {"backgroundTaskId": "b0000abcd", "stdout": ""}
+    stopped = _user_tool_result("tu3", "stopped")
+    stopped["toolUseResult"] = {"task_id": "b0000abcd", "task_type": "local_bash"}
+    finished = _user_tool_result("tu4", "done")
     finished["toolUseResult"] = {"status": "completed"}
 
-    events = convert_transcript_records("sess-1", [launched, finished])
+    events = convert_transcript_records(
+        "sess-1", [launched, started, stopped, finished]
+    )
 
-    assert [e.metadata.get("result_deferred", False) for e in events] == [True, False]
+    task_keys = ("result_deferred", "background_task_id", "stopped_task_id")
+    assert [
+        {k: e.metadata[k] for k in task_keys if k in e.metadata} for e in events
+    ] == [
+        {"result_deferred": True, "background_task_id": "a0000000000000abc"},
+        {"background_task_id": "b0000abcd"},
+        {"stopped_task_id": "b0000abcd"},
+        {},
+    ]

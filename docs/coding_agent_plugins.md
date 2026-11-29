@@ -949,6 +949,17 @@ call was launched. A plugin sets the flag from the agent's own structured record
 of the result, never from its text, and only where it also records the task
 notification that brings the outcome.
 
+A result that started a background task also carries its id as
+`metadata.background_task_id`, set the same way: a background command, a
+command the agent moved to the background after its timeout, a monitor and an
+async subagent. A successful call that stopped a task carries the id it stopped
+as `metadata.stopped_task_id`, since no notification follows. The v2 frontend
+lists a task from its launching result, ends it on a notification that names it
+or on its stop, and reads no result text. Only Claude sets both keys
+(`task_result_metadata` in `claude_code/normalize.py`, for the structured
+adapter, the `claude_tty` transcript and the history import), so a session of
+any other agent lists no background tasks.
+
 The v2 frontend gives a call the latest task notification whose `tool_use_id` is
 the call's `item_id`. A later notification that names only the same `task_id`
 belongs to the last call that named that task. The notification stands in for

@@ -140,8 +140,8 @@ Creating and deleting schedules works as usual, and explicit sends still go out:
 `schedule message send-now`, which also consumes a due recurring occurrence. A
 send that has to queue, including one behind messages queued for a dialog or
 restore, stays queued until it is released or the hold ends. A launch or delivery
-already under way when the hold is made completes, including a due message that
-is waiting for an earlier send to its session to finish.
+already under way when the hold is made completes, including a due message the
+scheduler has picked up that is waiting for an earlier send to its session.
 
 `resume` delivers by the normal rules: overdue one-time items fire, a recurring
 occurrence missed by more than 60 s is skipped, and held messages go out as they

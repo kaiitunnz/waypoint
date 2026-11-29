@@ -279,10 +279,10 @@ export function buildTranscriptItems(events: EventRecord[]): TranscriptItem[] {
   // "tool"         → ordinary tool call/result pairs and singles, todos
   //                  included: join the run.
   // "notification" → task cards: consecutive ones batch into their own run.
-  // "absorbed"     → system_note / status_update lifecycle noise: silently
-  //                  join an open tool run (rendered as quiet separators when
-  //                  expanded), or stand alone. A notification run holds only
-  //                  task cards, so it ends at one.
+  // "absorbed"     → system_note / status_update lifecycle noise: joins an
+  //                  open tool run, whose collapsed run line holds it (a quiet
+  //                  separator when expanded); otherwise ends the open run and
+  //                  stands alone.
   function classifyItem(item: LeafItem): "content" | "tool" | "notification" | "absorbed" {
     if (item.kind === "pair") {
       const { call, result } = item.pair;

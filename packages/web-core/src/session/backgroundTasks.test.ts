@@ -22,18 +22,20 @@ const note = (payload: Record<string, unknown>): EventRecord =>
 
 const bashLaunch = (toolUseId: string, taskId: string, command = "sleep 600", summary = "Wait for the next cycle") => [
   call(toolUseId, "Bash", { command, run_in_background: true }, summary),
-  result(toolUseId, `Command running in background with ID: ${taskId}. Output is being written to: /tmp/${taskId}.output`),
+  result(toolUseId, "started", { background_task_id: taskId }),
 ];
 
 const agentLaunch = (toolUseId: string, taskId: string, description = "Survey the settings modal") => [
   call(toolUseId, "Agent", { description, prompt: "..." }),
-  result(toolUseId, `Async agent launched successfully.\nagentId: ${taskId} (internal ID)`, { result_deferred: true }),
+  result(toolUseId, "launched", { result_deferred: true, background_task_id: taskId }),
 ];
 
 const monitorLaunch = (toolUseId: string, taskId: string) => [
   call(toolUseId, "Monitor", { command: "tail -f log", description: "PR checks" }),
-  result(toolUseId, `Monitor started (task ${taskId}, expires in 30m unless the source ends first).`),
+  result(toolUseId, "started", { background_task_id: taskId }),
 ];
+
+const stopped = (toolUseId: string, taskId: string): EventRecord => result(toolUseId, "stopped", { stopped_task_id: taskId });
 
 describe("backgroundTasks", () => {
   it("has none for a session that ran only foreground calls", () => {
@@ -56,7 +58,7 @@ describe("backgroundTasks", () => {
 
   it("labels a launch without a description by its command", () => {
     sequence = 0;
-    const events = [call("b1", "Bash", { command: "npm run dev\n--port 3000", run_in_background: true }), result("b1", "Command running in background with ID: x1.")];
+    const events = [call("b1", "Bash", { command: "npm run dev\n--port 3000", run_in_background: true }), result("b1", "started", { background_task_id: "x1" })];
     expect(backgroundTasks(events).running[0].label).toBe("npm run dev");
   });
 
@@ -77,6 +79,61 @@ describe("backgroundTasks", () => {
     sequence = 0;
     const events = [...bashLaunch("b1", "bcmd1"), note({ task_id: "bcmd1", kind: "background_command", status: "failed", summary: "Background command failed" })];
     expect(backgroundTasks(events).finished.map((task) => [task.id, task.status])).toEqual([["b1", "failed"]]);
+  });
+
+  it("lists a foreground Bash the CLI moved to the background after its timeout", () => {
+    sequence = 0;
+    const events = [call("b1", "Bash", { command: "npm test" }, "Run the tests"), result("b1", "moved to the background", { background_task_id: "bcmd1" })];
+    expect(backgroundTasks(events).running.map((task) => [task.id, task.kind, task.label])).toEqual([["b1", "background_command", "Run the tests"]]);
+  });
+
+  it("lists only the calls whose result names a task, whatever their text or input says", () => {
+    sequence = 0;
+    const events = [
+      call("b1", "Bash", { command: "npm run dev", run_in_background: true }),
+      result("b1", "Command running in background with ID: bcmd1. Output is being written to: /tmp/bcmd1.output"),
+      call("a1", "Agent", { description: "x" }),
+      result("a1", "Async agent launched successfully.\nagentId: agent1 (internal ID)", { result_deferred: true }),
+      call("m1", "Monitor", { command: "tail -f log", description: "x" }),
+      result("m1", "Monitor started (task mon1, expires in 30m)."),
+    ];
+    expect(backgroundTasks(events)).toEqual({ running: [], finished: [] });
+  });
+
+  it("ends a task its own stop call ended, which no notification reports", () => {
+    sequence = 0;
+    const events = [...bashLaunch("b1", "bcmd1"), ...monitorLaunch("m1", "mon1"), ...bashLaunch("b2", "bcmd2"), call("s1", "TaskStop", { task_id: "bcmd1" }), stopped("s1", "bcmd1"), stopped("s2", "mon1")];
+    const { running, finished } = backgroundTasks(events);
+    expect(running.map((task) => task.id)).toEqual(["b2"]);
+    expect(finished.map((task) => [task.id, task.status]).sort()).toEqual([
+      ["b1", "stopped"],
+      ["m1", "stopped"],
+    ]);
+  });
+
+  it("keeps the end a report gave a task that a later stop names", () => {
+    sequence = 0;
+    const events = [
+      ...bashLaunch("b1", "bcmd1"),
+      note({ task_id: "bcmd1", tool_use_id: "b1", kind: "background_command", status: "completed", summary: "done" }),
+      stopped("s1", "bcmd1"),
+    ];
+    expect(backgroundTasks(events).finished.map((task) => [task.id, task.status])).toEqual([["b1", "completed"]]);
+  });
+
+  it("ignores a stop of a task the loaded events did not launch", () => {
+    sequence = 0;
+    expect(backgroundTasks([...bashLaunch("b1", "bcmd1"), stopped("s1", "older")]).running.map((task) => task.id)).toEqual(["b1"]);
+  });
+
+  it("learns a task's id from a report that names both, so a later one naming only the task ends it", () => {
+    sequence = 0;
+    const events = [
+      ...agentLaunch("a1", "agent1"),
+      note({ task_id: "task9", tool_use_id: "a1", kind: "agent", status: "running", summary: "progress" }),
+      note({ task_id: "task9", kind: "agent", status: "completed", summary: "done" }),
+    ];
+    expect(backgroundTasks(events).finished.map((task) => [task.id, task.status])).toEqual([["a1", "completed"]]);
   });
 
   it("keeps a monitor running across its events and ends it on its terminal report", () => {
@@ -183,7 +240,7 @@ describe("backgroundTasks", () => {
     sequence = 0;
     const events = [
       call("b1", "Bash", { command: "npm run dev", run_in_background: true }),
-      result("b1", "Command running in background with ID: x1."),
+      result("b1", "started", { background_task_id: "x1" }),
       ...bashLaunch("b2", "bcmd2"),
     ];
     expect(backgroundTasks(events).running.map((task) => [task.id, task.labelKind])).toEqual([

@@ -1,7 +1,7 @@
-import { parseTaskNotification } from "../events";
 import type { EventRecord } from "../types";
 import { isImportantEvent } from "./importance";
 import { collapseRepeats } from "./repeats";
+import { taskEntries } from "./taskCalls";
 import { buildTranscriptItems, collapseSupersededPlanEvents, type LeafItem, type TranscriptItem } from "./transcript";
 import { groupTurns, type TranscriptTurn } from "./turns";
 
@@ -22,15 +22,8 @@ const isReasoningMarker = (event: EventRecord) => event.kind === "system_note" &
 // Reads every event, since Summary can hide a notification whose call it still shows.
 function withReports(items: TranscriptItem[], events: EventRecord[]): TranscriptItem[] {
   const reports = new Map<string, EventRecord>();
-  // A later notification may name only its task: it belongs to the last call that named the task.
-  const callOfTask = new Map<string, string>();
-  for (const event of events) {
-    const note = parseTaskNotification(event);
-    if (!note) continue;
-    const callId = note.toolUseId ?? (note.taskId ? callOfTask.get(note.taskId) : undefined);
-    if (!callId) continue;
-    if (note.taskId) callOfTask.set(note.taskId, callId);
-    reports.set(callId, event);
+  for (const entry of taskEntries(events)) {
+    if (entry.type === "report" && entry.callId) reports.set(entry.callId, entry.event);
   }
   const attach = (item: LeafItem): LeafItem => {
     if (item.kind !== "pair") return item;

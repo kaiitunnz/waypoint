@@ -1,8 +1,9 @@
-import { parseTaskNotification, readSummary, readToolName, type TaskNotificationKind } from "../events";
+import { readBackgroundTaskId, readSummary, readToolName, type TaskNotificationKind } from "../events";
 import type { EventRecord } from "../types";
 import { formatRelativeTime } from "../usage";
+import { taskEntries } from "./taskCalls";
 import { taskUsageParts } from "./taskNotificationView";
-import { commandForEvent, subagentDescription, toolInputForEvent } from "./toolPresentation";
+import { commandForEvent, subagentDescription } from "./toolPresentation";
 import { categoryOf } from "./toolFamily";
 import { buildTranscriptItems, type LeafItem, type ToolPair, type TranscriptItem } from "./transcript";
 
@@ -38,33 +39,17 @@ function endStatus(status: string | null): BackgroundStatus | null {
   return status === "failed" || status === "error" ? "failed" : "stopped";
 }
 
-// Claude names a launched task in the launch's result text: a background command,
-// a monitor and a subagent each use a form of their own.
-const TASK_ID_IN_RESULT = [/running in background with ID:\s*([\w-]+)/i, /Monitor started \(task\s+([\w-]+)/i, /agentId:\s*([\w-]+)/i];
-
-function taskIdFromResult(result: EventRecord): string | null {
-  const text = result.text ?? "";
-  for (const pattern of TASK_ID_IN_RESULT) {
-    const found = pattern.exec(text)?.[1];
-    if (found) return found;
-  }
-  return null;
-}
-
 function kindOf(tool: string | null): TaskNotificationKind {
   const category = categoryOf(tool);
   if (category === "monitor") return "monitor";
   return category === "agent" ? "agent" : "background_command";
 }
 
-// A call that handed its work to the background. One still waiting (for approval, say)
-// or ending in an error started nothing.
+// A call whose result started a task in the background. One still waiting (for approval,
+// say) or ending in an error started nothing.
 function isLaunch(pair: ToolPair): pair is ToolPair & { result: EventRecord } {
-  const { call, result } = pair;
-  if (!result || result.metadata?.is_error === true) return false;
-  if (categoryOf(readToolName(call ?? result)) === "monitor") return true;
-  if (result.metadata?.result_deferred === true) return true;
-  return call !== null && toolInputForEvent(call)?.run_in_background === true;
+  const { result } = pair;
+  return !!result && result.metadata?.is_error !== true && readBackgroundTaskId(result) !== null;
 }
 
 function labelOf(pair: ToolPair, kind: TaskNotificationKind): Pick<BackgroundTask, "label" | "labelKind"> {
@@ -93,12 +78,10 @@ export function backgroundTasks(events: readonly EventRecord[], options: { exite
   const ordered = [...events].sort((a, b) => a.sequence - b.sequence);
   const tasks = new Map<string, BackgroundTask>();
   const launchedAt = new Map<string, number>();
-  const byTaskId = new Map<string, string>();
   for (const pair of pairsOf(buildTranscriptItems(ordered))) {
     if (!isLaunch(pair)) continue;
     const origin = pair.call ?? pair.result;
     const kind = kindOf(readToolName(origin));
-    const taskId = taskIdFromResult(pair.result);
     tasks.set(pair.itemId, {
       id: pair.itemId,
       kind,
@@ -110,14 +93,18 @@ export function backgroundTasks(events: readonly EventRecord[], options: { exite
       lastEvent: null,
     });
     launchedAt.set(pair.itemId, origin.sequence);
-    if (taskId) byTaskId.set(taskId, pair.itemId);
   }
 
-  for (const event of ordered) {
-    const note = parseTaskNotification(event);
-    if (!note) continue;
-    const id = (note.toolUseId && tasks.has(note.toolUseId) ? note.toolUseId : null) ?? (note.taskId ? byTaskId.get(note.taskId) : undefined);
-    const task = id ? tasks.get(id) : undefined;
+  for (const entry of taskEntries(ordered)) {
+    const task = entry.callId ? tasks.get(entry.callId) : undefined;
+    if (entry.type === "stop") {
+      if (task?.status === "running") {
+        task.status = "stopped";
+        task.endedAt = entry.event.ts;
+      }
+      continue;
+    }
+    const { note, event } = entry;
     const status = note.status?.toLowerCase() ?? null;
     const ended = endStatus(status);
     if (task && task.status === "running") {

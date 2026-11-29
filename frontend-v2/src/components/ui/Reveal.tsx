@@ -11,7 +11,7 @@ import { cx } from "@/lib/cx";
 import styles from "./Reveal.module.css";
 
 const HOVER_MS = 400;
-// A touch reveal has no pointer leaving to end it.
+// A touch reveal outlives the release that ends the press.
 const TOUCH_MS = 4000;
 const MAX_WIDTH = 448;
 
@@ -31,11 +31,14 @@ interface RevealOptions {
 
 // Shows the whole of a value its element cuts: after a pause on hover with a pointer, and on a
 // long press with a touch. Nothing shows for text that fits, or for a null `text`, so a masked
-// value never reveals itself. Put the element's `ref` and `props` on it and render `tip` beside it.
+// value never reveals itself. Put `props` on the element whose `ref` is passed in and render `tip` beside it.
 export function useReveal(ref: RefObject<HTMLElement | null>, text: string | null | undefined, { mono = false, touch = true, always = false }: RevealOptions = {}) {
   const [open, setOpen] = useState(false);
+  // The side with room: it grows left from a value in the right half of the window and rises
+  // from one near the bottom.
+  const [place, setPlace] = useState<{ align: "left" | "right"; rise: boolean }>({ align: "left", rise: false });
   const timer = useRef<number | null>(null);
-  const anchor = usePopoverAnchor(ref, open, "left", { gap: 6 });
+  const anchor = usePopoverAnchor(ref, open, place.align, { gap: 6 }, place.rise ? "rise" : "dropdown");
 
   const clear = useCallback(() => {
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -45,8 +48,13 @@ export function useReveal(ref: RefObject<HTMLElement | null>, text: string | nul
     clear();
     setOpen(false);
   }, [clear]);
+  const cut = () => Boolean(text && ref.current && (always || isCut(ref.current)));
   const show = () => {
-    if (text && ref.current && (always || isCut(ref.current))) setOpen(true);
+    const element = ref.current;
+    if (!element || !cut()) return;
+    const rect = element.getBoundingClientRect();
+    setPlace({ align: rect.left + rect.width / 2 > window.innerWidth / 2 ? "right" : "left", rise: rect.bottom > window.innerHeight * 0.7 });
+    setOpen(true);
   };
   useEffect(() => clear, [clear]);
   // Any press, or a scroll, ends it.
@@ -71,7 +79,16 @@ export function useReveal(ref: RefObject<HTMLElement | null>, text: string | nul
       clear();
       timer.current = window.setTimeout(show, HOVER_MS);
     },
-    onPointerLeave: hide,
+    // A touch that lifts ends its press, not the reveal it opened. A mouse press acts on the
+    // element, so it ends a pause still running.
+    onPointerLeave: (event: PointerEvent) => {
+      if (event.pointerType !== "touch") hide();
+    },
+    // A long press that shows nothing would only swallow a slow tap, so one arms on a cut value.
+    onPointerDown: (event: PointerEvent) => {
+      if (event.pointerType !== "touch") hide();
+      else if (touch && cut()) press.onPointerDown(event);
+    },
   };
   const tip =
     open && text && anchor.style
@@ -101,7 +118,7 @@ export function Cut({ text, mono, always, title, className, children }: CutProps
   const reveal = useReveal(ref, text, { mono, always });
   return (
     <>
-      <span ref={ref} className={className} title={title} {...reveal.props}>
+      <span ref={ref} className={cx(className, styles.cut)} title={title} {...reveal.props}>
         {children ?? text}
       </span>
       {reveal.tip}

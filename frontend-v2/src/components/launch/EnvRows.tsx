@@ -75,8 +75,8 @@ export function EnvRows({ entries, onChange, disabled, valuesHidden }: EnvRowsPr
                     // A masked value never reveals itself, even whole.
                     <Cut
                       className={styles.value}
-                      text={valuesHidden || secret ? null : entry.value}
-                      always={!valuesHidden && !secret && envValueDisplay(entry.key, entry.value) !== entry.value}
+                      text={secret ? null : entry.value}
+                      always={!secret && envValueDisplay(entry.key, entry.value) !== entry.value}
                       title={valuesHidden || entry.value ? undefined : "Empty"}
                       mono
                     >

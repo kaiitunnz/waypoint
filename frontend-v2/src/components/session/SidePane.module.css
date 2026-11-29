@@ -50,6 +50,11 @@
   color: var(--faint);
 }
 
+/* The strip scrolls, so it would clip an outside ring. */
+.tab:focus-visible {
+  outline-offset: -2px;
+}
+
 .tab:disabled {
   cursor: default;
   opacity: 0.5;

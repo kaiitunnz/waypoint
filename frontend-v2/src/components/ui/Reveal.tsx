@@ -53,7 +53,7 @@ export function useReveal(ref: RefObject<HTMLElement | null>, text: string | nul
     const element = ref.current;
     if (!element || !cut()) return;
     const rect = element.getBoundingClientRect();
-    setPlace({ align: rect.left + rect.width / 2 > window.innerWidth / 2 ? "right" : "left", rise: rect.bottom > window.innerHeight * 0.7 });
+    setPlace({ align: rect.left + rect.width / 2 > window.innerWidth / 2 ? "right" : "left", rise: rect.bottom > (window.visualViewport?.height ?? window.innerHeight) * 0.7 });
     setOpen(true);
   };
   useEffect(() => clear, [clear]);

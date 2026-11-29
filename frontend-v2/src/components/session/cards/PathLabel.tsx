@@ -46,6 +46,7 @@ function CutPath({ dir, base, full, className, folder }: Omit<PathLabelProps, "w
       <span ref={ref} className={cx(styles.path, open && styles.open, folder && styles.folder, className)} style={columns}
         {...press}
         {...reveal.props}
+        // Both hooks need the press, so neither spread may supply it.
         onPointerDown={(event) => {
           reveal.props.onPointerDown(event);
           press.onPointerDown(event);

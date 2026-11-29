@@ -9,6 +9,7 @@ import { TASK_NOTIFICATION_BADGES } from "@waypoint/web-core/session/taskNotific
 import { Clamped } from "@/components/session/cards/Clamped";
 import { Disclosure } from "@/components/session/cards/Disclosure";
 import { ToolGlyph } from "@/components/session/cards/ToolGlyph";
+import { Cut } from "@/components/ui/Reveal";
 
 import { Section } from "./Section";
 import styles from "./BackgroundSection.module.css";
@@ -36,7 +37,7 @@ export function BackgroundSection({ tasks }: { tasks: BackgroundTasks }) {
                   </Clamped>
                 </div>
               ) : (
-                <span className={styles.label}>{task.label}</span>
+                <Cut className={styles.label} text={task.label} />
               )}
               <span className={styles.status}>{backgroundStatusLine(task)}</span>
             </li>

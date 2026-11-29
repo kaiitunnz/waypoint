@@ -247,6 +247,7 @@ export function Gallery() {
         <SettingsRow label="Host" detail={<span className="mono">127.0.0.1:8787</span>} />
         <LinkRow label="Appearance" detail="Dark" href="/gallery" />
         <SettingsRow label="Folder" detail="~/waypoint" mono onPress={() => {}} />
+        <SettingsRow label="Usage limits from" detail="Provider, an account with a name too long for its row" onPress={() => {}} />
       </SettingsSection>
 
       <SectionHeading title="Choice row" dense />

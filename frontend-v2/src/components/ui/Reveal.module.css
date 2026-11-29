@@ -1,0 +1,20 @@
+.tip {
+  z-index: var(--z-toast);
+  max-width: 28rem;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--f-meta);
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: var(--f-code);
+}

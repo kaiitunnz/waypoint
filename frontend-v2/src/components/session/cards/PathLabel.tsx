@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 
 import { useLongPress } from "@waypoint/web-core/hooks/useLongPress";
 import { splitFileName, textColumns } from "@waypoint/web-core/workspacePaths";
 
+import { useReveal } from "@/components/ui/Reveal";
 import { cx } from "@/lib/cx";
 
 import { useTranscriptHold } from "../SessionContext";
@@ -35,23 +36,29 @@ function CutPath({ dir, base, full, className, folder }: Omit<PathLabelProps, "w
     hold(element, open);
     setOpen(!open);
   });
+  // A long press opens the path in place, so the reveal is the pointer's only.
+  const ref = useRef<HTMLSpanElement>(null);
+  const reveal = useReveal(ref, full, { mono: true, touch: false });
   const name = splitFileName(base);
   const columns = { "--name": textColumns(base), "--tail": textColumns(name.tail) } as CSSProperties;
   return (
-    <span className={cx(styles.path, open && styles.open, folder && styles.folder, className)} style={columns} title={full} {...press}>
-      {open ? (
-        full
-      ) : (
-        <bdi dir="ltr">
-          {dir ? (
-            <span className={styles.dir}>
-              <bdi dir="ltr">{dir}</bdi>
-            </span>
-          ) : null}
-          {name.head ? <span className={styles.head}>{name.head}</span> : null}
-          <span className={styles.tail}>{name.tail}</span>
-        </bdi>
-      )}
-    </span>
+    <>
+      <span ref={ref} className={cx(styles.path, open && styles.open, folder && styles.folder, className)} style={columns} {...press} {...reveal.props}>
+        {open ? (
+          full
+        ) : (
+          <bdi dir="ltr">
+            {dir ? (
+              <span className={styles.dir}>
+                <bdi dir="ltr">{dir}</bdi>
+              </span>
+            ) : null}
+            {name.head ? <span className={styles.head}>{name.head}</span> : null}
+            <span className={styles.tail}>{name.tail}</span>
+          </bdi>
+        )}
+      </span>
+      {reveal.tip}
+    </>
   );
 }

@@ -13,9 +13,8 @@
 }
 
 .row {
-  display: grid;
-  /* A long key wraps within its share and stays whole. */
-  grid-template-columns: fit-content(45%) minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   column-gap: 12px;
   min-height: 48px;
@@ -26,16 +25,31 @@
   border-top: 1px solid var(--line);
 }
 
-/* A new row has two inputs, so the key gets its own share of the width. */
-.added {
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
-}
-
+/* The key stays whole on its line and the value and actions take what is left; with no room
+   for both they drop to a line of their own. */
 .key {
+  flex: 0 0 auto;
+  max-width: 100%;
   font-family: var(--mono);
   font-size: var(--f-code);
   color: var(--text-strong);
-  overflow-wrap: anywhere;
+}
+
+.tail {
+  display: flex;
+  flex: 1 1 7rem;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* A new row has two inputs, so each gets room to type in. */
+.added .keyInput {
+  flex: 2 1 7rem;
+}
+
+.added .tail {
+  flex: 3 1 10rem;
 }
 
 .struck {
@@ -44,6 +58,8 @@
 }
 
 .value {
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   font-family: var(--mono);
   font-size: var(--f-code);
@@ -53,6 +69,7 @@
 }
 
 .removed {
+  flex: 1 1 0;
   font-size: var(--f-meta);
   color: var(--error);
 }
@@ -62,8 +79,14 @@
   min-width: 0;
 }
 
+.valueInput {
+  flex: 1 1 0;
+}
+
 .actions {
   display: inline-flex;
+  flex: none;
+  margin-left: auto;
   align-items: center;
   justify-content: flex-end;
   gap: 2px;

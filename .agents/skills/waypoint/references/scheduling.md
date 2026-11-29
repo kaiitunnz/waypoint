@@ -67,7 +67,8 @@ session's input without auto-submitting it (the default submits). A record moves
 `send-now` delivers a pending message immediately. A one-time or when-idle
 message becomes `sent`, with the delivery time as its `scheduled_at`; a recurring
 one delivers a single occurrence and keeps its next run. The response's `held`
-is true when the session held the message (Focus, an open dialog, a restore). A
+is true when the session held the message (Focus, an open dialog, a restore,
+another message's text in its input). A
 message that already ran, was cancelled or is being sent is refused (409), and a
 refused delivery leaves the message pending. A message can't be deleted while it
 is being sent (409).
@@ -76,9 +77,11 @@ A message that fails with the unsubmitted-input `409`
 (`references/sessions-steer.md`), by `send-now` or by its timing, moves to the
 session's held messages as `unsent`. A one-time or when-idle message becomes
 `failed`; a recurring one records a failed run. Release or cancel the held copy
-instead of scheduling the message again. While the input holds another message's
-text, a due message is held instead of failed and goes out by itself once the
-input is clear and the session is idle.
+instead of scheduling the message again.
+
+While the input holds another message's text, a due message is held and its record
+reads `sent`. It goes out by itself once the input is clear and the session is
+idle.
 
 ## Send at the next idle point
 

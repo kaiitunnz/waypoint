@@ -123,9 +123,9 @@ turn or injects while an approval is pending. A wake that is typed into a sessio
 and not submitted is held as unsent until the human releases it or a later wake
 revives it, and a wake waits while another send's text is in the input. A held wake
 the agent then receives is dropped. A session holds at most one wake; a held wake
-survives a backend restart, and one whose session exits fires after the session is
-resumed. A wake held while the session is in Focus waits for the human to release
-it. A wake into `exited` or `error` is dropped — a stopped session is not
+survives a backend restart, and an automatic one whose session exits fires after
+the session is resumed. A wake held while the session is in Focus waits for the
+human to release it. A wake into `exited` or `error` is dropped — a stopped session is not
 resurrected by a board post; an explicit resume, or a pending liveness self-wake
 (which delivers through the input path), recovers it. A self-wake queued behind
 sends held by a failed restore waits for a reconnect.

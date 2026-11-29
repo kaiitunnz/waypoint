@@ -13,10 +13,10 @@ change). It goes out once the dialog is answered or the restore succeeds; after
 a failed restore, once the session is reconnected.
 
 A send to a `claude_tty` session exits 1 with a `409` when the message was not,
-or may not have been, submitted, and all or part of it may be in the input box,
-or when an earlier send's text is still there. If the error says it was cleared
-from the input, send again. Otherwise have the human submit or clear what is there
-in the Terminal view, then send again unless the agent already got this message.
+or may not have been, submitted, or when an earlier send's text is still in the
+input box. If the error says it was cleared from the input, send again. Otherwise
+text may be left in the box: have the human submit or clear it in the Terminal
+view, then send again unless the agent already got this message.
 
 ## Held messages
 
@@ -27,9 +27,10 @@ waypoint sessions held release <held-message-id>
 ```
 
 A held or scheduled message that cannot be submitted is kept here with
-`hold_reason: "unsent"` and goes out only on `release`. Other held messages wait
-while its text is in the input, and a `release` of one fails and leaves it as it
-was.
+`hold_reason: "unsent"` and goes out only on `release`; a later wake also revives
+an unsent wake. It is dropped if the human submits its text from the input box.
+While an earlier send's text is in the box, the other held messages wait, whatever
+they were held for, and a `release` of one fails and leaves it as it was.
 
 Cancel your own held message when it has gone stale. Release delivers at once,
 overriding Focus, so release only when the human asks. `cancel-all` and

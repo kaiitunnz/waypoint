@@ -35,7 +35,7 @@ from test_held import (
 from waypoint.api import create_app
 from waypoint.cli import app as cli_app
 from waypoint.client import WaypointClient
-from waypoint.runtime import WAKE_INPUT_TEXT, PreparedInput, SessionRuntime
+from waypoint.runtime import WAKE_INPUT_TEXT, SessionRuntime
 from waypoint.schemas import (
     HeldMessageOrigin,
     HeldMessageRecord,
@@ -451,41 +451,6 @@ async def test_a_hold_stops_other_sessions_idle_batches(
     await runtime.scheduler._fire_due_schedules()
 
     assert len(sent) == 1
-
-
-async def test_a_firing_waiting_behind_another_send_is_queued_by_a_hold(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = runtime_with_session(tmp_path)
-    finish = asyncio.Event()
-    sent: list[str] = []
-
-    async def slow_dispatch(prepared: PreparedInput) -> SessionRecord:
-        if prepared.request.text == "agent":
-            await finish.wait()
-        sent.append(prepared.request.text)
-        return prepared.session
-
-    monkeypatch.setattr(runtime, "dispatch_input", slow_dispatch)
-    firing = overdue_message(runtime, "scheduled")
-    ahead = asyncio.create_task(
-        runtime.held.deliver("s1", agent_send("agent"), HeldMessageOrigin.AGENT)
-    )
-    await asyncio.sleep(0)
-    tick = asyncio.create_task(runtime.scheduler._fire_due_schedules())
-    # Claimed, so it now waits for the session's send lock.
-    await until(lambda: firing.id in runtime.scheduler._sending)
-
-    runtime.scheduler.hold()
-    finish.set()
-    await ahead
-    await tick
-
-    assert sent == ["agent"]
-    assert held_texts(runtime.storage, "s1") == ["scheduled"]
-    assert stored_message(runtime, firing.id).status == ScheduledMessageStatus.SENT
-    runtime.scheduler.resume()
-    await until(lambda: sent == ["agent", "scheduled"])
 
 
 async def test_a_batch_cut_short_by_a_hold_goes_out_after_resume(

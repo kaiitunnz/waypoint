@@ -541,7 +541,7 @@ class Scheduler:
                 record.id, record.scheduled_at, claimed_next
             )
         try:
-            result = await self._send_input(record, send_now=True)
+            result = await self._send_input(record)
         except UnsentMessageKeptError as exc:
             # The session's queue holds the message now, so the schedule must not
             # send it again.
@@ -965,7 +965,7 @@ class Scheduler:
         return session.id
 
     async def _send_input(
-        self, record: ScheduledMessageRecord, *, send_now: bool = False
+        self, record: ScheduledMessageRecord
     ) -> SessionRecord | HeldMessageRecord:
         return await self._runtime.held.deliver(
             record.session_id,
@@ -977,7 +977,6 @@ class Scheduler:
                 attachments=list(record.attachments) if record.attachments else None,
             ),
             HeldMessageOrigin.SCHEDULE,
-            send_now=send_now,
         )
 
     async def _fire_message(self, record: ScheduledMessageRecord) -> None:

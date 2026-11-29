@@ -138,10 +138,10 @@ The telemetry digest and notifications run as usual.
 Creating and deleting schedules works as usual, and explicit sends still go out:
 `sessions send`, `sessions held release` and `release-all`, and
 `schedule message send-now`, which also consumes a due recurring occurrence. A
-send that has to queue, or that waits behind messages already held, stays queued
-until it is released or the hold ends. A launch or delivery already under way
-when the hold is made completes. A due scheduled message still waiting behind
-another send to its session is queued instead, and counts as sent.
+send that has to queue, including one behind messages queued for a dialog or
+restore, stays queued until it is released or the hold ends. A launch or delivery
+already under way when the hold is made completes, including a due message that
+is waiting for an earlier send to its session to finish.
 
 `resume` delivers by the normal rules: overdue one-time items fire, a recurring
 occurrence missed by more than 60 s is skipped, and held messages go out as they

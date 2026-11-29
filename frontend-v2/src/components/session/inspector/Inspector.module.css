@@ -69,10 +69,6 @@
   border-top: 1px solid var(--line);
 }
 
-.paneFocus {
-  margin-top: 4px;
-}
-
 .density {
   display: flex;
   align-items: center;

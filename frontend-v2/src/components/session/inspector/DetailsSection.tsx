@@ -1,5 +1,3 @@
-import type { ReactNode } from "react";
-
 import type { DetailRow } from "@waypoint/web-core/session/sessionDetails";
 
 import { CopyButton } from "@/components/session/cards/CopyButton";
@@ -19,7 +17,7 @@ function Value({ row }: { row: DetailRow }) {
   );
 }
 
-export function DetailsSection({ rows, children }: { rows: DetailRow[]; children?: ReactNode }) {
+export function DetailsSection({ rows }: { rows: DetailRow[] }) {
   return (
     <Section title="Details">
       <dl className={styles.list}>
@@ -33,7 +31,6 @@ export function DetailsSection({ rows, children }: { rows: DetailRow[]; children
           </div>
         ))}
       </dl>
-      {children}
     </Section>
   );
 }

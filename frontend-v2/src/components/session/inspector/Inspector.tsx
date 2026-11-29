@@ -90,8 +90,6 @@ export function Inspector({
   const focusRow = (
     <FocusRow on={focus.on} busy={focus.busy} onChange={(on) => void focus.set(on)} detail={sheet ? "Hold incoming messages" : undefined} />
   );
-  // Details rarely changes, so it sits above the sections that grow.
-  const detailsSection = <DetailsSection rows={details}>{sheet ? null : <div className={styles.paneFocus}>{focusRow}</div>}</DetailsSection>;
 
   return (
     <div className={cx(styles.root, sheet && styles.sheet)}>
@@ -102,7 +100,15 @@ export function Inspector({
           </div>
         ) : null}
         <LimitsSection session={session} catalog={catalog} onSession={onSession} />
-        {detailsSection}
+        {/* Details and Focus rarely change, so they stay put above the sections that grow. */}
+        <DetailsSection rows={details} />
+        <div className={styles.focus}>{focusRow}</div>
+        {sheet && density ? (
+          <div className={styles.density}>
+            <span>Transcript</span>
+            {density}
+          </div>
+        ) : null}
         {sheet ? (
           cells.length > 0 ? (
             <>
@@ -131,13 +137,6 @@ export function Inspector({
           </>
         )}
         <QueueSection heldMessages={heldMessages} scheduled={scheduled} focus={focus.on} />
-        {sheet ? <div className={styles.focus}>{focusRow}</div> : null}
-        {sheet && density ? (
-          <div className={styles.density}>
-            <span>Transcript</span>
-            {density}
-          </div>
-        ) : null}
       </div>
       <div className={styles.foot}>
         <ActionsFoot actions={actions} onAction={onAction} surface={surface} />

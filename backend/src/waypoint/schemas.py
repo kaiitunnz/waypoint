@@ -1692,6 +1692,27 @@ class ScheduleStatus(StrEnum):
     FAILED = "failed"
 
 
+class SchedulerHoldReason(StrEnum):
+    STARTUP = "startup"
+    COMMAND = "command"
+
+
+# What a hold keeps from going out on its own: scheduled launches and messages,
+# and the held queue's releases.
+SchedulerPause = Literal["schedules", "held_messages"]
+
+
+class SchedulerState(BaseModel):
+    """Whether automatic delivery is held. The other fields describe the hold
+    and are unset while the scheduler runs."""
+
+    held: bool = False
+    since: datetime | None = None
+    reason: SchedulerHoldReason | None = None
+    note: str | None = None
+    paused: list[SchedulerPause] = Field(default_factory=list)
+
+
 class ScheduledSessionRecord(BaseModel):
     id: str
     backend: BackendId

@@ -489,6 +489,11 @@ class Settings(BaseModel):
         return self.data_dir / self.database_name
 
     @property
+    def scheduler_hold_request_path(self) -> Path:
+        """A file here holds the scheduler at the next start, which removes it."""
+        return self.data_dir / "hold-scheduler-on-next-start"
+
+    @property
     def sessions_dir(self) -> Path:
         return self.data_dir / self.sessions_dir_name
 

@@ -4392,8 +4392,22 @@ def inbox_wait(
 
 @schedule_app.command("list")
 def schedule_list(ctx: typer.Context) -> None:
-    """List all scheduled sessions."""
-    _emit(_settings_from_ctx(ctx), lambda c: {"schedules": c.list_schedules()})
+    """List all scheduled sessions and whether the scheduler is held."""
+    _emit(_settings_from_ctx(ctx), lambda c: c.get_schedules())
+
+
+@schedule_app.command("hold")
+def schedule_hold(ctx: typer.Context) -> None:
+    """Hold automatic delivery: nothing scheduled fires and held messages are not
+    released on their own, until `schedule resume`. Explicit sends still work."""
+    _emit(_settings_from_ctx(ctx), lambda c: c.hold_scheduler())
+
+
+@schedule_app.command("resume")
+def schedule_resume(ctx: typer.Context) -> None:
+    """Resume automatic delivery: due scheduled items fire and held messages
+    release as usual."""
+    _emit(_settings_from_ctx(ctx), lambda c: c.resume_scheduler())
 
 
 @schedule_app.command("create")
@@ -5826,12 +5840,10 @@ def schedule_message_list(
         typer.Option(help="Filter by target session id."),
     ] = None,
 ) -> None:
-    """List all scheduled messages."""
+    """List all scheduled messages and whether the scheduler is held."""
     _emit(
         _settings_from_ctx(ctx),
-        lambda c: {
-            "message_schedules": c.list_message_schedules(session_id=session_id)
-        },
+        lambda c: c.get_message_schedules(session_id=session_id),
     )
 
 

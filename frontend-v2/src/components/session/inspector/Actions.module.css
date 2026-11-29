@@ -27,6 +27,11 @@
   color: var(--text-strong);
 }
 
+.danger,
+.danger .icon {
+  color: var(--danger);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .tile:hover .icon {
     background: var(--fill-raised);
@@ -42,8 +47,4 @@
 
 .end {
   margin-left: auto;
-}
-
-.sheetFoot {
-  gap: 8px;
 }

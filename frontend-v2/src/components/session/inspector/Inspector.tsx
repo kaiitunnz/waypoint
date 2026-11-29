@@ -30,7 +30,7 @@ import { QueueSection } from "./QueueSection";
 import { TasksSection } from "./TasksSection";
 
 export interface InspectorProps {
-  // The pane keeps its actions at the foot; the sheet leads with them as tiles.
+  // The pane keeps Reconnect and Terminate at the foot; the sheet leads with its actions as tiles.
   surface: "pane" | "sheet";
   session: SessionRecord;
   events: EventRecord[];
@@ -138,9 +138,11 @@ export function Inspector({
         )}
         <QueueSection heldMessages={heldMessages} scheduled={scheduled} focus={focus.on} />
       </div>
-      <div className={styles.foot}>
-        <ActionsFoot actions={actions} onAction={onAction} surface={surface} />
-      </div>
+      {actions.foot ? (
+        <div className={styles.foot}>
+          <ActionsFoot foot={actions.foot} onAction={onAction} />
+        </div>
+      ) : null}
     </div>
   );
 }

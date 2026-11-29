@@ -25,7 +25,7 @@ describe("sessionEndAction", () => {
 
 describe("inspectorActions on the sheet", () => {
   it("lists every tile for a live chat session with a terminal pane", () => {
-    expect(ids()).toEqual(["switch", "terminal", "files", "settings", "rename", "pin", "refresh"]);
+    expect(ids()).toEqual(["switch", "terminal", "files", "settings", "rename", "pin", "refresh", "terminate"]);
   });
 
   it("offers Chat in the terminal view and no switch for a terminal-only or pane-less transport", () => {
@@ -44,17 +44,23 @@ describe("inspectorActions on the sheet", () => {
     expect(ids({ hasFiles: false })).not.toContain("files");
   });
 
-  it("offers Reconnect only for a stopped session that can be brought back", () => {
-    expect(inspectorActions(options()).reconnect).toBeNull();
-    expect(inspectorActions(options({ dormant: true })).reconnect).toMatchObject({ id: "reconnect" });
+  it("puts Reconnect before the end tile, only for a stopped session that can be brought back", () => {
+    expect(ids()).not.toContain("reconnect");
+    expect(ids({ dormant: true }).slice(-2)).toEqual(["reconnect", "terminate"]);
   });
 
-  it("ends a live session by terminating it and a stopped one by deleting its transcript", () => {
-    expect(inspectorActions(options()).end).toEqual({ id: "terminate", label: "Terminate session" });
-    expect(inspectorActions(options({ session: { status: "exited", pinned_at: null } })).end).toEqual({
+  it("ends a live session by terminating it and a stopped one by deleting its transcript, as the last tile", () => {
+    const end = (overrides?: Partial<InspectorActionOptions>) => inspectorActions(options(overrides)).main.at(-1);
+    expect(end()).toEqual({ id: "terminate", label: "Terminate", danger: true });
+    expect(end({ session: { status: "exited", pinned_at: null } })).toEqual({
       id: "delete",
       label: "Delete transcript",
+      danger: true,
     });
+  });
+
+  it("has no foot", () => {
+    expect(inspectorActions(options()).foot).toBeNull();
   });
 });
 
@@ -65,11 +71,9 @@ describe("inspectorActions in the side pane", () => {
     expect(pane().main).toEqual([]);
   });
 
-  it("keeps Reconnect for a stopped session", () => {
-    expect(pane({ dormant: true }).reconnect).toMatchObject({ id: "reconnect" });
-  });
-
-  it("labels the end action for the pane", () => {
-    expect(pane().end.label).toBe("Terminate");
+  it("keeps Reconnect and the end action at the foot", () => {
+    expect(pane().foot).toEqual({ reconnect: null, end: { id: "terminate", label: "Terminate", danger: true } });
+    expect(pane({ dormant: true }).foot?.reconnect).toMatchObject({ id: "reconnect" });
+    expect(pane({ session: { status: "exited", pinned_at: null } }).foot?.end).toMatchObject({ id: "delete" });
   });
 });

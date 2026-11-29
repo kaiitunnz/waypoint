@@ -17,6 +17,8 @@ export type InspectorActionId =
 export interface InspectorAction {
   id: InspectorActionId;
   label: string;
+  // Drawn in the danger colour.
+  danger?: boolean;
 }
 
 export function sessionEndAction(session: Pick<SessionRecord, "status">): "terminate" | "delete" {
@@ -35,31 +37,31 @@ export interface InspectorActionOptions {
 }
 
 export interface InspectorActions {
-  // The tiles of the sheet. The pane has none: Settings is its tab and Schedule is the
-  // composer's.
+  // The sheet's tiles, ending with Reconnect where it applies and then the end action. The pane
+  // has none: Settings is its tab and Schedule is the composer's.
   main: InspectorAction[];
-  reconnect: InspectorAction | null;
-  end: InspectorAction;
+  // The pane's foot. The sheet has none, as its tiles carry both actions.
+  foot: { reconnect: InspectorAction | null; end: InspectorAction } | null;
 }
 
 export function inspectorActions(options: InspectorActionOptions): InspectorActions {
   const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles } = options;
-  const sheet = surface === "sheet";
-  const end = sessionEndAction(session);
-  const main: (InspectorAction | null)[] = sheet
-    ? [
-        { id: "switch", label: "Switch" },
-        hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
-        hasFiles ? { id: "files", label: "Files" } : null,
-        { id: "settings", label: "Settings" },
-        { id: "rename", label: "Rename" },
-        session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" },
-        { id: "refresh", label: "Refresh" },
-      ]
-    : [];
-  return {
-    main: main.filter((action): action is InspectorAction => action !== null),
-    reconnect: dormant ? { id: "reconnect", label: "Reconnect" } : null,
-    end: end === "delete" ? { id: "delete", label: "Delete transcript" } : { id: "terminate", label: sheet ? "Terminate session" : "Terminate" },
-  };
+  const reconnect: InspectorAction | null = dormant ? { id: "reconnect", label: "Reconnect" } : null;
+  const end: InspectorAction =
+    sessionEndAction(session) === "delete"
+      ? { id: "delete", label: "Delete transcript", danger: true }
+      : { id: "terminate", label: "Terminate", danger: true };
+  if (surface === "pane") return { main: [], foot: { reconnect, end } };
+  const main: (InspectorAction | null)[] = [
+    { id: "switch", label: "Switch" },
+    hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
+    hasFiles ? { id: "files", label: "Files" } : null,
+    { id: "settings", label: "Settings" },
+    { id: "rename", label: "Rename" },
+    session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" },
+    { id: "refresh", label: "Refresh" },
+    reconnect,
+    end,
+  ];
+  return { main: main.filter((action): action is InspectorAction => action !== null), foot: null };
 }

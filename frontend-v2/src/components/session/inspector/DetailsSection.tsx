@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import type { DetailRow } from "@waypoint/web-core/session/sessionDetails";
 
 import { CopyButton } from "@/components/session/cards/CopyButton";
@@ -17,7 +19,23 @@ function Value({ row }: { row: DetailRow }) {
   );
 }
 
-export function DetailsSection({ rows }: { rows: DetailRow[] }) {
+// A row of the list whose value is a control.
+export function ControlRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className={styles.row}>
+      <dt className={styles.label}>{label}</dt>
+      <dd className={styles.control}>{children}</dd>
+    </div>
+  );
+}
+
+interface DetailsSectionProps {
+  rows: DetailRow[];
+  // Rows after the details: the controls that belong with them.
+  children?: ReactNode;
+}
+
+export function DetailsSection({ rows, children }: DetailsSectionProps) {
   return (
     <Section title="Details">
       <dl className={styles.list}>
@@ -30,6 +48,7 @@ export function DetailsSection({ rows }: { rows: DetailRow[] }) {
             </dd>
           </div>
         ))}
+        {children}
       </dl>
     </Section>
   );

@@ -15,6 +15,7 @@ import type { EventRecord, HeldMessage, SessionRecord } from "@waypoint/web-core
 import type { SessionFocus } from "@/components/composer/useSessionFocus";
 import type { ScheduledMessages } from "@/components/session/attention/useQueueHandlers";
 import { useSessionContext } from "@/components/session/SessionContext";
+import { Toggle } from "@/components/ui/Toggle";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
@@ -22,7 +23,7 @@ import { useShellData } from "@/lib/shell-data";
 import { ActionsFoot, ActionTiles } from "./Actions";
 import { BackgroundSection } from "./BackgroundSection";
 import { ChangesSection } from "./ChangesSection";
-import { DetailsSection } from "./DetailsSection";
+import { ControlRow, DetailsSection } from "./DetailsSection";
 import { FocusRow } from "./FocusRow";
 import styles from "./Inspector.module.css";
 import { LimitsSection } from "./LimitsSection";
@@ -87,10 +88,6 @@ export function Inspector({
     ...(hasBackground ? [{ id: "background" as const, label: "Background", value: backgroundCountText(background), section: running }] : []),
   ];
 
-  const focusRow = (
-    <FocusRow on={focus.on} busy={focus.busy} onChange={(on) => void focus.set(on)} detail={sheet ? "Hold incoming messages" : undefined} />
-  );
-
   return (
     <div className={cx(styles.root, sheet && styles.sheet)}>
       <div className={styles.body}>
@@ -101,14 +98,21 @@ export function Inspector({
         ) : null}
         <LimitsSection session={session} catalog={catalog} onSession={onSession} />
         {/* Details and Focus rarely change, so they stay put above the sections that grow. */}
-        <DetailsSection rows={details} />
-        <div className={styles.focus}>{focusRow}</div>
-        {sheet && density ? (
-          <div className={styles.density}>
-            <span>Transcript</span>
-            {density}
+        <DetailsSection rows={details}>
+          {sheet ? (
+            <>
+              <ControlRow label="Focus">
+                <Toggle label="Focus" checked={focus.on} disabled={focus.busy} onChange={(on) => void focus.set(on)} />
+              </ControlRow>
+              {density ? <ControlRow label="Transcript">{density}</ControlRow> : null}
+            </>
+          ) : null}
+        </DetailsSection>
+        {sheet ? null : (
+          <div className={styles.focus}>
+            <FocusRow on={focus.on} busy={focus.busy} onChange={(on) => void focus.set(on)} />
           </div>
-        ) : null}
+        )}
         {sheet ? (
           cells.length > 0 ? (
             <>

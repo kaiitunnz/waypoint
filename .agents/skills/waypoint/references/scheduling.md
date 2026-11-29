@@ -76,7 +76,9 @@ A message that fails with the unsubmitted-input `409`
 (`references/sessions-steer.md`), by `send-now` or by its timing, moves to the
 session's held messages as `unsent`. A one-time or when-idle message becomes
 `failed`; a recurring one records a failed run. Release or cancel the held copy
-instead of scheduling the message again.
+instead of scheduling the message again. While the input holds another message's
+text, a due message is held instead of failed and goes out by itself once the
+input is clear and the session is idle.
 
 ## Send at the next idle point
 

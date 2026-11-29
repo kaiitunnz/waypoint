@@ -197,7 +197,8 @@ Maintain a `tried` set of ticket ids that failed an action this drain.
 - `intended_lead_title` unique across live tickets.
 - `attempts ≤ max_delegate_attempts`, `lead_restarts ≤ max_lead_restarts`.
 
-A `409` means your picture is stale: re-anchor and reconcile, never blind-retry.
+A `409` from a `waypoint manager` or `waypoint board` command means your picture
+is stale: re-anchor and reconcile, never blind-retry.
 
 ## Stop condition
 

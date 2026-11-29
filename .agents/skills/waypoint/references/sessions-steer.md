@@ -28,7 +28,8 @@ waypoint sessions held release <held-message-id>
 
 A held or scheduled message that cannot be submitted is kept here with
 `hold_reason: "unsent"` and goes out only on `release`. Other held messages wait
-while its text is in the input.
+while its text is in the input, and a `release` of one fails and leaves it as it
+was.
 
 Cancel your own held message when it has gone stale. Release delivers at once,
 overriding Focus, so release only when the human asks. `cancel-all` and

@@ -720,24 +720,34 @@ reads the Claude pane directly and also refuses while the composer is not drawn.
 ### Submit confirmation
 
 A transport that can tell typed input was not submitted raises
-`InputNotSubmittedError` (409) from `send_input` and overrides
-`holds_unsubmitted_input` to report text such a send left in the input. Held
-messages and wakes wait while it reports true. A held message, scheduled message
-or wake that raises the error is kept with `hold_reason: "unsent"` until the human
-releases it; a later automatic wake also revives an unsent wake. An agent's
-direct send is not held.
+`InputNotSubmittedError` (409) from `send_input`, its `left_in_input` saying
+whether the text may still be in the input. While the input holds another send's
+text it types nothing and raises the subclass `InputOccupiedError`, and its
+`holds_unsubmitted_input` reports that.
+
+An agent's direct send is never held: either error reaches the sender. A
+scheduled message or wake refused with `InputOccupiedError` is held until the
+input clears and the session is idle, and a released message refused with it
+stays as it was. A held message, scheduled message or wake that raises the base
+error is kept with `hold_reason: "unsent"` until the human releases it; a later
+automatic wake also revives an unsent wake. Held messages and wakes wait while
+`holds_unsubmitted_input` reports true.
 
 `claude_tty` presses `Enter` once the typed text shows in the composer, and
 confirms the submit when the composer is then empty (ghost text aside) or a dialog
 or panel has taken its place. Otherwise the send fails. It deletes what it typed
 if the composer was empty before and the text showed there; else, or if the
-deletion fails, the text stays and later sends are refused until it is gone. A
-backend restart forgets that text; then only a send repeating it is refused. An
-unsent message without attachments is dropped once the transcript shows the agent
-received its text.
+deletion fails, the text stays and later sends are refused until it is gone, one
+repeating it with the base error. A backend restart forgets that text; then only
+a send repeating it is refused.
+
+When the transcript shows the agent received a text, a held wake with that text is
+dropped, and so is an unsent message without attachments whose send left the text
+in the input.
 
 The generic tmux transport presses `Enter` until the agent's confirmer reports the
-message gone, a dialog opens or its attempts run out, and raises no error.
+message gone, a dialog opens or its attempts run out. It raises no error: the
+Codex and OpenCode confirmers look for only the message's first 24 characters.
 
 ## Token & context usage
 

@@ -262,6 +262,9 @@ export function useSessionSettings(
 
   // Guards a late fetch from overwriting a newer load or an in-flight apply.
   const loadToken = useRef(0);
+  // The account profile the model list was read for: a quiet reload that finds it unchanged keeps
+  // the list, so the editor does not wait on model discovery after an apply.
+  const modelsProfile = useRef<string | null | undefined>(undefined);
 
   const sessionId = candidate?.id ?? null;
   const backend = candidate?.backend;
@@ -327,33 +330,44 @@ export function useSessionSettings(
         // since page bootstrap is reflected; best-effort (empty on failure).
         fetchUsageProviderOptions(host, token).catch(() => []),
       ]);
+      const profile = record.account_profile_id ?? null;
+      const keepModels = Boolean(opts?.quiet) && modelsProfile.current === profile;
       let modelList: BackendModelOption[] = [];
       let defaultLabel: string | null = null;
       let effortVocabulary: string[] = [];
-      try {
-        const resp = await fetchBackendModels(host, token, backend, {
-          launchTargetId,
-          accountProfileId: record.account_profile_id ?? null,
-        });
-        modelList = resp.models ?? [];
-        defaultLabel = resp.default_model_label ?? null;
-        effortVocabulary = resp.effort_levels ?? [];
-      } catch {
-        // Model discovery is best-effort; the picker degrades to the current
-        // value when it fails (e.g. a backend with no live model list).
+      let modelsRead = false;
+      if (!keepModels) {
+        try {
+          const resp = await fetchBackendModels(host, token, backend, {
+            launchTargetId,
+            accountProfileId: profile,
+          });
+          modelList = resp.models ?? [];
+          defaultLabel = resp.default_model_label ?? null;
+          effortVocabulary = resp.effort_levels ?? [];
+          modelsRead = true;
+        } catch {
+          // Model discovery is best-effort; the picker degrades to the current
+          // value when it fails (e.g. a backend with no live model list).
+        }
       }
       if (currentToken !== loadToken.current) return;
       setSession(record);
       setLaunchSettings(settings);
       setUsageProviderOptions(providerOptions);
-      setModels(modelList);
-      setEffortLevels(effortVocabulary);
-      setDefaultModelLabel(defaultLabel);
+      if (!keepModels) {
+        setModels(modelList);
+        setEffortLevels(effortVocabulary);
+        setDefaultModelLabel(defaultLabel);
+        modelsProfile.current = modelsRead ? profile : undefined;
+      }
       resetDraft(record, settings);
       setLoaded(true);
     } catch (error) {
       if (currentToken !== loadToken.current) return;
       setLoaded(false);
+      // A TypeError reads as a lost connection, so one from the code above would hide here.
+      if (error instanceof TypeError) console.error(error);
       setLoadError(settingsErrorMessage(error, "failed to load settings"));
       if (error instanceof Error && error.message.toLowerCase().includes("auth")) {
         onAuthFailure?.();
@@ -377,6 +391,7 @@ export function useSessionSettings(
       setLoaded(false);
       setLoading(false);
       setRefreshing(false);
+      modelsProfile.current = undefined;
       setLaunchSettings(null);
       setModels([]);
       setEffortLevels([]);
@@ -750,6 +765,7 @@ export function useSessionSettings(
       if (options?.reload) await load({ quiet: true });
       return true;
     } catch (error) {
+      if (error instanceof TypeError) console.error(error);
       const message = settingsErrorMessage(error, "failed to apply settings");
       setApplyError(message);
       // A later independent op failed after an earlier one succeeded: surface a

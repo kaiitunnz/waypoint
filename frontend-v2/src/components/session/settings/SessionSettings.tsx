@@ -21,7 +21,8 @@ interface SessionSettingsProps {
   onApplied: (session: SessionRecord) => void;
   // The editor is finished: cancelled, or applied where it does not stay.
   onDone: () => void;
-  // An apply keeps the editor open, reloaded with the applied values, instead of finishing it.
+  // An apply keeps the editor open, reloaded with the applied values, instead of finishing it. An
+  // assistant replacement always finishes it, since the assistant is replaced under it.
   stayOpen?: boolean;
   onBusyChange?: (busy: boolean) => void;
   // The draft holds a change not yet applied.
@@ -70,7 +71,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
   );
   return layout({
     fields,
-    footer: <SettingsFooter controller={controller} onDone={onDone} stayOpen={stayOpen} />,
+    footer: <SettingsFooter controller={controller} onDone={onDone} stayOpen={stayOpen && !assistant} />,
     busy: applying,
   });
 }

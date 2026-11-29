@@ -337,13 +337,8 @@ export function buildTranscriptItems(events: EventRecord[]): TranscriptItem[] {
       if (run && run.kind !== cls) flush();
       if (!run) run = { kind: cls, items: [] };
       run.items.push(item);
-    } else if (cls === "absorbed") {
-      if (run?.kind === "tool") {
-        run.items.push(item);
-      } else {
-        flush();
-        grouped.push(item);
-      }
+    } else if (cls === "absorbed" && run?.kind === "tool") {
+      run.items.push(item);
     } else {
       flush();
       grouped.push(item);

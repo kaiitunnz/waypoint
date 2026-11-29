@@ -8,7 +8,6 @@ const options = (overrides: Partial<InspectorActionOptions> = {}): InspectorActi
   hasPane: true,
   terminalOnly: false,
   view: "chat",
-  composing: true,
   dormant: false,
   hasFiles: true,
   ...overrides,
@@ -26,7 +25,7 @@ describe("sessionEndAction", () => {
 
 describe("inspectorActions on the sheet", () => {
   it("lists every tile for a live chat session with a terminal pane", () => {
-    expect(ids()).toEqual(["switch", "terminal", "files", "schedule", "settings", "rename", "pin", "refresh"]);
+    expect(ids()).toEqual(["switch", "terminal", "files", "settings", "rename", "pin", "refresh"]);
   });
 
   it("offers Chat in the terminal view and no switch for a terminal-only or pane-less transport", () => {
@@ -41,9 +40,9 @@ describe("inspectorActions on the sheet", () => {
     expect(ids({ session: { status: "idle", pinned_at: "2026-11-28T00:00:00Z" } })).not.toContain("pin");
   });
 
-  it("offers Schedule only while a composer can host it, and files only where they exist", () => {
-    expect(ids({ composing: false })).not.toContain("schedule");
+  it("offers files only where they exist, and leaves scheduling to the composer", () => {
     expect(ids({ hasFiles: false })).not.toContain("files");
+    expect(ids()).not.toContain("schedule");
   });
 
   it("offers Reconnect only for a stopped session that can be brought back", () => {
@@ -63,9 +62,9 @@ describe("inspectorActions on the sheet", () => {
 describe("inspectorActions in the side pane", () => {
   const pane = (overrides?: Partial<InspectorActionOptions>) => inspectorActions(options({ surface: "pane", ...overrides }));
 
-  it("lists Schedule, where a composer can host it, and Settings", () => {
-    expect(pane().main.map((action) => action.id)).toEqual(["schedule", "settings"]);
-    expect(pane({ composing: false }).main.map((action) => action.id)).toEqual(["settings"]);
+  it("lists no tiles, since Settings is a tab and Schedule is the composer's", () => {
+    expect(pane().main).toEqual([]);
+    expect(pane({ dormant: true }).reconnect).toMatchObject({ id: "reconnect" });
   });
 
   it("labels the end action for the pane", () => {

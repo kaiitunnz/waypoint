@@ -5,7 +5,6 @@ export type InspectorActionId =
   | "terminal"
   | "chat"
   | "files"
-  | "schedule"
   | "settings"
   | "rename"
   | "pin"
@@ -31,29 +30,27 @@ export interface InspectorActionOptions {
   hasPane: boolean;
   terminalOnly: boolean;
   view: "chat" | "terminal";
-  // A composer is mounted, which a scheduled message needs.
-  composing: boolean;
   dormant: boolean;
   hasFiles: boolean;
 }
 
 export interface InspectorActions {
-  // The actions of the main block: tiles on the sheet, text buttons in the pane.
+  // The tiles of the sheet. The pane has none: its tabs hold Settings and Files, and the
+  // composer holds Schedule.
   main: InspectorAction[];
   reconnect: InspectorAction | null;
   end: InspectorAction;
 }
 
 export function inspectorActions(options: InspectorActionOptions): InspectorActions {
-  const { surface, session, hasPane, terminalOnly, view, composing, dormant, hasFiles } = options;
+  const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles } = options;
   const sheet = surface === "sheet";
   const end = sessionEndAction(session);
   const main: (InspectorAction | null)[] = [
     sheet ? { id: "switch", label: "Switch" } : null,
     sheet && hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
     sheet && hasFiles ? { id: "files", label: "Files" } : null,
-    composing ? { id: "schedule", label: sheet ? "Schedule" : "Schedule message" } : null,
-    { id: "settings", label: "Settings" },
+    sheet ? { id: "settings", label: "Settings" } : null,
     sheet ? { id: "rename", label: "Rename" } : null,
     sheet ? (session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" }) : null,
     sheet ? { id: "refresh", label: "Refresh" } : null,

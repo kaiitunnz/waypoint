@@ -34,6 +34,7 @@
 .tab {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   height: 40px;
   margin-bottom: -1px;
   border-bottom: 2px solid transparent;
@@ -56,17 +57,16 @@
   overflow-y: auto;
 }
 
-.back {
-  display: inline-flex;
-  margin-left: 8px;
+/* The form scrolls its fields above its footer. */
+.settings {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
 }
 
-.heading {
-  flex: 1 1 auto;
-  padding-left: 6px;
-  font-family: var(--serif);
-  font-size: var(--f-head);
-  color: var(--text-strong);
+.settings[hidden] {
+  display: none;
 }
 
 @media not all and (hover: hover) and (pointer: fine) {

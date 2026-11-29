@@ -1,31 +1,32 @@
 "use client";
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Icon } from "@/components/ui/Icon";
-import { IconButton } from "@/components/ui/IconButton";
+import { StagedDot } from "@/components/ui/StagedDot";
 import { cx } from "@/lib/cx";
 
 import { Inspector, type InspectorProps } from "./inspector/Inspector";
 import { PanelButton } from "./PanelButton";
 import styles from "./SidePane.module.css";
 
-export type PaneTab = "overview" | "changes" | "files";
+export type PaneTab = "overview" | "changes" | "files" | "settings";
 
 const TABS: { id: PaneTab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "changes", label: "Changes" },
   { id: "files", label: "Files" },
+  { id: "settings", label: "Settings" },
 ];
 
 interface SidePaneProps {
   tab: PaneTab;
   onTab: (tab: PaneTab) => void;
-  // Shown in place of the tabs while set.
+  // The settings form, once its tab has been visited. It stays mounted, hidden, while
+  // another tab shows, so its draft is not lost.
   settings: ReactNode;
-  onCloseSettings: () => void;
-  settingsBusy: boolean;
+  // The draft holds a change not yet applied.
+  settingsStaged: boolean;
   // Null until the session has loaded.
   inspector: Omit<InspectorProps, "surface"> | null;
   // For the pane drawn as a drawer.
@@ -33,8 +34,8 @@ interface SidePaneProps {
 }
 
 // The terminal is a main-pane view, never a tab here.
-export function SidePane({ tab, onTab, settings, onCloseSettings, settingsBusy, inspector, onClose }: SidePaneProps) {
-  const tabs = useRef<Record<PaneTab, HTMLButtonElement | null>>({ overview: null, changes: null, files: null });
+export function SidePane({ tab, onTab, settings, settingsStaged, inspector, onClose }: SidePaneProps) {
+  const tabs = useRef<Record<PaneTab, HTMLButtonElement | null>>({ overview: null, changes: null, files: null, settings: null });
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -46,39 +47,11 @@ export function SidePane({ tab, onTab, settings, onCloseSettings, settingsBusy, 
     onTab(target);
     tabs.current[target]?.focus();
   };
-  // Pushing the settings view moves focus to its way back; leaving it returns focus to the tabs.
-  const back = useRef<HTMLSpanElement>(null);
-  const pushed = useRef(false);
-  const showingSettings = Boolean(settings);
-  useEffect(() => {
-    if (showingSettings) {
-      back.current?.querySelector("button")?.focus();
-    } else if (pushed.current) {
-      tabs.current[tab]?.focus();
-    }
-    pushed.current = showingSettings;
-  }, [showingSettings, tab]);
   const close = onClose ? (
     <span className={styles.close}>
       <PanelButton panel="pane" size="sm" control={{ open: true, toggle: onClose }} />
     </span>
   ) : null;
-  if (settings) {
-    return (
-      <aside className={styles.pane} aria-label="Session settings">
-        <div className={styles.top}>
-          <span className={styles.back} ref={back}>
-            <IconButton label="Back to overview" size="sm" disabled={settingsBusy} onClick={onCloseSettings}>
-              <Icon name="chevron-left" size={20} />
-            </IconButton>
-          </span>
-          <h2 className={styles.heading}>Settings</h2>
-          {close}
-        </div>
-        <div className={styles.body}>{settings}</div>
-      </aside>
-    );
-  }
   return (
     <aside className={styles.pane} aria-label="Session details">
       <div className={styles.top}>
@@ -99,19 +72,31 @@ export function SidePane({ tab, onTab, settings, onCloseSettings, settingsBusy, 
               onClick={() => onTab(item.id)}
             >
               {item.label}
+              {item.id === "settings" && settingsStaged ? <StagedDot /> : null}
             </button>
           ))}
         </div>
         {close}
       </div>
-      <div role="tabpanel" id="pane-panel" tabIndex={tab === "overview" ? -1 : 0} aria-labelledby={`pane-tab-${tab}`} className={styles.body}>
+      <div
+        role="tabpanel"
+        id="pane-panel"
+        tabIndex={tab === "overview" || tab === "settings" ? -1 : 0}
+        aria-labelledby={`pane-tab-${tab}`}
+        className={styles.body}
+      >
         {tab === "overview" ? (
           inspector ? (
             <Inspector surface="pane" {...inspector} />
           ) : null
-        ) : (
+        ) : tab === "settings" ? null : (
           <EmptyState title="Not built yet" detail={TABS.find((item) => item.id === tab)?.label} />
         )}
+        {settings ? (
+          <div className={styles.settings} hidden={tab !== "settings"}>
+            {settings}
+          </div>
+        ) : null}
       </div>
     </aside>
   );

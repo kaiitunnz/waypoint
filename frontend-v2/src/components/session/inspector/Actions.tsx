@@ -11,7 +11,6 @@ const ICON: Record<InspectorActionId, IconName> = {
   terminal: "terminal",
   chat: "chat",
   files: "files",
-  schedule: "clock",
   settings: "settings",
   rename: "pencil",
   pin: "pin",

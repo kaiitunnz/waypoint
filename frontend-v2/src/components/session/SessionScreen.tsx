@@ -86,10 +86,13 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const [scheduleOpen, setScheduleOpen] = useState(false);
   // The side pane's state is held here, so the pane drawn as a drawer comes back where it was left.
   const [paneTab, setPaneTab] = useState<PaneTab>("overview");
-  const [paneSettings, setPaneSettings] = useState(false);
+  // The settings form is mounted from the first visit to its tab until it is done or the pane
+  // closes, so a draft survives a visit to another tab.
+  const [settingsMounted, setSettingsMounted] = useState(false);
+  const [settingsStaged, setSettingsStaged] = useState(false);
   // A change applied from the pane is going through: the pane stays until it has been seen to end.
   const [settingsBusy, setSettingsBusy] = useState(false);
-  const holdSettings = paneSettings && settingsBusy;
+  const holdSettings = settingsBusy;
   const [sheetOpen, setSheetOpen] = useState(false);
   const reportFailure = useFailureToast();
   // The composer portals its drop overlay here.
@@ -294,12 +297,22 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const paneColumn = columns && sidePane.open;
   const paneControl: PanelControl = holdSettings ? { ...sidePane, toggle: () => undefined } : sidePane;
   const closePaneDrawer = holdSettings ? () => undefined : panels.closeDrawer;
-  // Settings is pushed over the pane's tabs only while the pane is open; closing the pane
-  // by any way, such as its toggle, the drawer's scrim or the Terminal view, ends it.
-  if (!paneColumn && panels.drawer !== "pane" && paneSettings) setPaneSettings(false);
+  const selectPaneTab = (tab: PaneTab) => {
+    setPaneTab(tab);
+    if (tab === "settings") setSettingsMounted(true);
+  };
+  const finishPaneSettings = () => {
+    setSettingsMounted(false);
+    setPaneTab((tab) => (tab === "settings" ? "overview" : tab));
+  };
+  // Closing the pane by any way, such as its toggle, the drawer's scrim or the Terminal view,
+  // ends the settings draft.
+  if (!paneColumn && panels.drawer !== "pane" && settingsMounted) {
+    setSettingsMounted(false);
+    if (paneTab === "settings") setPaneTab("overview");
+  }
   const openPaneSettings = () => {
-    setPaneTab("overview");
-    setPaneSettings(true);
+    selectPaneTab("settings");
     if (!sidePane.open) sidePane.toggle();
   };
 
@@ -320,19 +333,13 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       case "files":
         openFiles?.();
         break;
-      case "schedule":
-        setScheduleOpen(true);
-        break;
-      case "settings":
-        if (surface === "pane") openPaneSettings();
-        else onAction(action, session);
-        break;
       case "refresh":
         window.location.reload();
         break;
       case "reconnect":
         void reconnect();
         break;
+      case "settings":
       case "rename":
       case "pin":
       case "unpin":
@@ -355,23 +362,27 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
           onSession: stream.setSession,
         };
   const actionsFor = (surface: "pane" | "sheet", target: SessionRecord) =>
-    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, composing, dormant, hasFiles: openFiles !== null });
+    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null });
   const paneInspector = inspector && {
     ...inspector,
     actions: actionsFor("pane", inspector.session),
     onAction: runAction("pane"),
   };
-  const closePaneSettings = () => setPaneSettings(false);
   const paneSettingsView =
-    paneSettings && session ? (
-      <SessionSettingsPane session={session} onApplied={recordUpdate} onDone={closePaneSettings} onBusyChange={setSettingsBusy} />
+    settingsMounted && session ? (
+      <SessionSettingsPane
+        session={session}
+        onApplied={recordUpdate}
+        onDone={finishPaneSettings}
+        onBusyChange={setSettingsBusy}
+        onStagedChange={setSettingsStaged}
+      />
     ) : null;
   const paneProps = {
     tab: paneTab,
-    onTab: setPaneTab,
+    onTab: selectPaneTab,
     settings: paneSettingsView,
-    onCloseSettings: closePaneSettings,
-    settingsBusy,
+    settingsStaged,
     inspector: paneInspector,
   };
   const overflow = session ? (

@@ -21,13 +21,15 @@ interface SessionSettingsProps {
   // The editor is finished, applied or not.
   onDone: () => void;
   onBusyChange?: (busy: boolean) => void;
+  // The draft holds a change not yet applied.
+  onStagedChange?: (staged: boolean) => void;
   // Places the form's parts: the side pane, or a dialog with its own footer.
   layout: (parts: { fields: ReactNode; footer: ReactNode; busy: boolean }) => ReactNode;
 }
 
 // Reads the session as it is when it opens, so a pane that stays open does not refresh it
 // under an edit.
-export function SessionSettings({ session, assistant, onApplied, onDone, onBusyChange, layout }: SessionSettingsProps) {
+export function SessionSettings({ session, assistant, onApplied, onDone, onBusyChange, onStagedChange, layout }: SessionSettingsProps) {
   const { host, token, catalog } = useShellData();
   const assistantControls = useMemo(() => (assistant ? assistantSettingsControls(assistant) : undefined), [assistant]);
   const controller = useSessionSettings({
@@ -41,11 +43,15 @@ export function SessionSettings({ session, assistant, onApplied, onDone, onBusyC
     isAssistant: Boolean(assistant),
     assistantControls,
   });
-  const { loading, loadError, applying } = controller;
+  const { loading, loadError, applying, dirty } = controller;
   useEffect(() => {
     onBusyChange?.(applying);
     return () => onBusyChange?.(false);
   }, [applying, onBusyChange]);
+  useEffect(() => {
+    onStagedChange?.(dirty);
+    return () => onStagedChange?.(false);
+  }, [dirty, onStagedChange]);
 
   const fields = loading ? (
     <p className={styles.note}>Loading settings…</p>

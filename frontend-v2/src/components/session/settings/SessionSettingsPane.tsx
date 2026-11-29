@@ -11,9 +11,10 @@ interface SessionSettingsPaneProps {
   onApplied: (session: SessionRecord) => void;
   onDone: () => void;
   onBusyChange: (busy: boolean) => void;
+  onStagedChange: (staged: boolean) => void;
 }
 
-export function SessionSettingsPane({ session, assistant, onApplied, onDone, onBusyChange }: SessionSettingsPaneProps) {
+export function SessionSettingsPane({ session, assistant, onApplied, onDone, onBusyChange, onStagedChange }: SessionSettingsPaneProps) {
   return (
     <SessionSettings
       session={session}
@@ -21,6 +22,7 @@ export function SessionSettingsPane({ session, assistant, onApplied, onDone, onB
       onApplied={onApplied}
       onDone={onDone}
       onBusyChange={onBusyChange}
+      onStagedChange={onStagedChange}
       layout={({ fields, footer }) => (
         <div className={styles.pane}>
           <div className={styles.fields}>{fields}</div>

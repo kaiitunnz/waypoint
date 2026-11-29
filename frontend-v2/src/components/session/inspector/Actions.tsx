@@ -1,4 +1,4 @@
-import type { InspectorActionId, InspectorActions } from "@waypoint/web-core/session/inspectorActions";
+import type { InspectorActionId, InspectorActions, InspectorFoot } from "@waypoint/web-core/session/inspectorActions";
 
 import { Button } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
@@ -41,16 +41,16 @@ export function ActionTiles({ actions, onAction }: ActionsProps) {
   );
 }
 
-export function ActionsFoot({ foot, onAction }: { foot: NonNullable<InspectorActions["foot"]>; onAction: ActionsProps["onAction"] }) {
+export function ActionsFoot({ foot: { reconnect, end }, onAction }: { foot: InspectorFoot; onAction: (id: InspectorActionId) => void }) {
   return (
     <div className={styles.foot}>
-      {foot.reconnect ? (
-        <Button variant="text" size="sm" onClick={() => onAction("reconnect")}>
-          {foot.reconnect.label}
+      {reconnect ? (
+        <Button variant="text" size="sm" onClick={() => onAction(reconnect.id)}>
+          {reconnect.label}
         </Button>
       ) : null}
-      <Button variant="danger" className={styles.end} onClick={() => onAction(foot.end.id)}>
-        {foot.end.label}
+      <Button variant="danger" className={styles.end} onClick={() => onAction(end.id)}>
+        {end.label}
       </Button>
     </div>
   );

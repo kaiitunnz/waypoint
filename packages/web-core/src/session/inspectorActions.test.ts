@@ -45,8 +45,10 @@ describe("inspectorActions on the sheet", () => {
   });
 
   it("puts Reconnect before the end tile, only for a stopped session that can be brought back", () => {
+    const exited = { status: "exited", pinned_at: null } as const;
     expect(ids()).not.toContain("reconnect");
-    expect(ids({ dormant: true }).slice(-2)).toEqual(["reconnect", "terminate"]);
+    expect(ids({ session: exited, dormant: true }).slice(-2)).toEqual(["reconnect", "delete"]);
+    expect(inspectorActions(options({ session: exited, dormant: true })).main.at(-2)).toEqual({ id: "reconnect", label: "Reconnect" });
   });
 
   it("ends a live session by terminating it and a stopped one by deleting its transcript, as the last tile", () => {
@@ -73,7 +75,11 @@ describe("inspectorActions in the side pane", () => {
 
   it("keeps Reconnect and the end action at the foot", () => {
     expect(pane().foot).toEqual({ reconnect: null, end: { id: "terminate", label: "Terminate", danger: true } });
-    expect(pane({ dormant: true }).foot?.reconnect).toMatchObject({ id: "reconnect" });
-    expect(pane({ session: { status: "exited", pinned_at: null } }).foot?.end).toMatchObject({ id: "delete" });
+    expect(pane({ dormant: true }).foot?.reconnect).toEqual({ id: "reconnect", label: "Reconnect" });
+    expect(pane({ session: { status: "exited", pinned_at: null } }).foot?.end).toEqual({
+      id: "delete",
+      label: "Delete transcript",
+      danger: true,
+    });
   });
 });

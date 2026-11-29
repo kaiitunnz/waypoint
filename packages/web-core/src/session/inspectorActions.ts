@@ -17,7 +17,7 @@ export type InspectorActionId =
 export interface InspectorAction {
   id: InspectorActionId;
   label: string;
-  // Drawn in the danger colour.
+  // Destructive: ends the session or deletes its transcript.
   danger?: boolean;
 }
 
@@ -36,12 +36,17 @@ export interface InspectorActionOptions {
   hasFiles: boolean;
 }
 
+export interface InspectorFoot {
+  reconnect: InspectorAction | null;
+  end: InspectorAction;
+}
+
 export interface InspectorActions {
   // The sheet's tiles, ending with Reconnect where it applies and then the end action. The pane
   // has none: Settings is its tab and Schedule is the composer's.
   main: InspectorAction[];
   // The pane's foot. The sheet has none, as its tiles carry both actions.
-  foot: { reconnect: InspectorAction | null; end: InspectorAction } | null;
+  foot: InspectorFoot | null;
 }
 
 export function inspectorActions(options: InspectorActionOptions): InspectorActions {

@@ -19,7 +19,6 @@ function Value({ row }: { row: DetailRow }) {
   );
 }
 
-// A row of the list whose value is a control.
 export function ControlRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className={styles.row}>
@@ -31,7 +30,6 @@ export function ControlRow({ label, children }: { label: string; children: React
 
 interface DetailsSectionProps {
   rows: DetailRow[];
-  // Rows after the details: the controls that belong with them.
   children?: ReactNode;
 }
 

@@ -98,9 +98,13 @@
   padding: 16px 12px 8px 24px;
 }
 
-/* The close's glyph centres over the content's right-hand icons, which sit in a 20px gutter. */
 .headStart {
   align-items: flex-start;
+}
+
+/* On a sheet the 44px target puts the 18px glyph's centre 27px from the edge, which is where the
+   content's 14px icons sit in a 20px gutter. */
+.sheet .headStart {
   padding-right: 5px;
 }
 
@@ -110,6 +114,7 @@
   flex: none;
   align-items: center;
   height: var(--head-line);
+  margin-left: auto;
 }
 
 .heading {

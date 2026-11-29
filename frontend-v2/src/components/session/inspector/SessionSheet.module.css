@@ -1,5 +1,4 @@
 .identity {
-  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -7,6 +6,7 @@
   font-family: var(--serif);
   font-size: var(--f-title);
   font-weight: 600;
+  /* The sheet's head defines the line the close is level with. */
   line-height: var(--head-line);
   color: var(--text-strong);
   overflow-wrap: anywhere;

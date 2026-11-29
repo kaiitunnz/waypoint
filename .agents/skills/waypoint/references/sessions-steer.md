@@ -12,13 +12,11 @@ session without a terminal pane, after a backend restart, reconnect or settings
 change). It goes out once the dialog is answered or the restore succeeds; after
 a failed restore, once the session is reconnected.
 
-A send to a `claude_tty` session succeeds only once the message leaves its input
-box. Otherwise `sessions send` exits 1 with a `409`: the message was typed there,
-or may be partly typed there, and was not submitted, or an earlier send's text is
-still there. When the error says it was cleared from the input, send it again.
-Otherwise have the human submit or clear what is there in the Terminal view, and
-send again unless they submitted this message. Sends are refused while that text
-is there; after a backend restart, only a send of the same text is.
+A send to a `claude_tty` session exits 1 with a `409` when the message was not
+submitted, though all or part of it may be in the input box, or when an earlier
+send's text is still there. If the error says it was cleared from the input, send
+again. Otherwise have the human submit or clear what is there in the Terminal
+view, then send again unless they submitted this message.
 
 ## Held messages
 

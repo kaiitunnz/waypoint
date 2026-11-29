@@ -719,30 +719,25 @@ reads the Claude pane directly and also refuses while the composer is not drawn.
 
 ### Submit confirmation
 
-A `claude_tty` send presses `Enter` once the typed text shows in the composer. It
-succeeds once the composer is empty, ghost text aside, or once a dialog or panel
-takes its place after an `Enter`. Input taller than the box counts as the
-composer: its borders then count the hidden rows (`↑ N more`, `↓ N more`).
+A transport that can tell typed input was not submitted raises
+`InputNotSubmittedError` (409) from `send_input` and overrides
+`holds_unsubmitted_input` to report text such a send left in the input. Held
+messages and wakes wait while it reports true. A held message, scheduled message
+or wake that raises the error is kept with `hold_reason: "unsent"` until the human
+releases it; a later automatic wake also revives an unsent wake. An agent's
+direct send is not held.
 
-A send that cannot be confirmed raises `InputNotSubmittedError` (409). It deletes
-what it typed when the composer was empty before and the text showed there;
-otherwise, or when the deletion fails, the text is left. While text from such a
-send is still in the composer, further sends are refused, and
-`TransportAdapter.holds_unsubmitted_input` keeps held messages and wakes waiting.
-A backend restart forgets that text; then only a send repeating it is refused.
+`claude_tty` presses `Enter` once the typed text shows in the composer, and
+confirms the submit when the composer is empty (ghost text aside) or a dialog or
+panel takes its place. When it cannot confirm, it deletes what it typed if the
+composer was empty before and the text showed there; otherwise, or if the
+deletion fails, the text stays and later sends are refused until it is gone. A
+backend restart forgets that text; then only a send repeating it is refused. An
+unsent message without attachments is dropped once the transcript shows the agent
+received its text.
 
-A held message, scheduled message or wake that cannot be submitted is kept with
-`hold_reason: "unsent"`, which the human releases; a later automatic wake also
-revives an unsent wake. An unsent message without attachments is dropped once the
-transcript shows the agent received its text.
-
-A transport that can tell its typed input was not submitted raises
-`InputNotSubmittedError` from `send_input` and overrides
-`holds_unsubmitted_input`.
-
-The generic tmux transport presses `Enter` until the agent's confirmer reports
-the message gone, and reports no failure: those confirmers are heuristics on
-what the pane shows.
+The generic tmux transport presses `Enter` until the agent's confirmer reports the
+message gone, a dialog opens or its attempts run out, and raises no error.
 
 ## Token & context usage
 

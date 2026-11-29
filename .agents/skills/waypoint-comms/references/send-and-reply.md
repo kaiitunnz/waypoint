@@ -41,10 +41,7 @@ afterwards; after a failed restore, once reconnected). Expect a delayed reply,
 or none. To retract it, `waypoint sessions held cancel <held_message_id>`.
 
 A send that exits 1 with a `409` about the session's input did not reach the
-target: the text was typed and not submitted, or an earlier send's text is still
-there. When the error says it was cleared from the input, send again. Otherwise
-ask the human to submit or clear what is there in the Terminal view, and send
-again unless they submitted this message.
+target; follow the `waypoint` skill's `references/sessions-steer.md`.
 
 ## Pull: read the target's stream (you omitted `reply-to`)
 

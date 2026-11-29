@@ -48,6 +48,8 @@ waypoint sessions answer-question <session-id> --answers-json '[{"question": "..
 `sessions send` injects a normal message and will **not** satisfy the blocking
 question; only `answer-question` does. Without `--tool-use-id` it answers the
 newest pending question.
+On `claude_tty`, `answer-question` can fail like a send
+(`references/sessions-steer.md`); the question stays open.
 
 To dismiss a question without answering it, cancel it (the newest, without
 `--tool-use-id`). The agent sees it declined and may end its turn (Claude does),

@@ -15,8 +15,7 @@ export function heldMessageText(message: HeldMessage): string {
   return messageText(message.text, message.attachments.length);
 }
 
-// `manual` marks holds only the human releases (Focus, or a send that could not
-// be submitted), not the session's own state.
+// `manual`: only the human releases the hold.
 export function holdReasonLabel(
   message: HeldMessage,
   focus: boolean,

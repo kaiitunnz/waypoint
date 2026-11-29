@@ -39,7 +39,7 @@ export interface QueueItemView {
   cadence: string | null;
   // Why a held message has not gone out yet; a schedule's `when` says it.
   reason: string | null;
-  // Only the human releases it (Focus, or a send that was not submitted).
+  // Only the human releases it.
   manual: boolean;
   text: string;
   actions: QueueAction[];

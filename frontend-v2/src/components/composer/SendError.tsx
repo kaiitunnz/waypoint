@@ -13,8 +13,7 @@ interface SendErrorProps {
   onDismiss: () => void;
 }
 
-// A 409 is a passing state (a session still being restored), so it reads as a
-// warning.
+// A 409 is about the session's state, not the message, so it reads as a warning.
 export function SendError({ failure, onRetry, onOpenSession, onDismiss }: SendErrorProps) {
   const opened = failure.openSessionId;
   return (

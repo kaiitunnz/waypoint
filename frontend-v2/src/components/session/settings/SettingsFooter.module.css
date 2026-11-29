@@ -40,3 +40,15 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* The sheet puts Cancel at the left and a wider Apply at the right. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .actions {
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .apply {
+    min-width: 132px;
+  }
+}

@@ -23,15 +23,10 @@ const ids = (rows: ReturnType<typeof sessionDetails>) => rows.map((row) => row.i
 const row = (rows: ReturnType<typeof sessionDetails>, id: string) => rows.find((entry) => entry.id === id);
 
 describe("sessionDetails", () => {
-  it("lists the session id first, copyable, and the folder as a copyable path", () => {
+  it("lists the session id first, and the folder, as machine strings", () => {
     const rows = sessionDetails(session());
-    expect(rows[0]).toMatchObject({ id: "session", value: "claude_code-0000abcd", kind: "id", copy: true });
-    expect(row(rows, "folder")).toMatchObject({ value: "/home/me/waypoint", kind: "path", copy: true });
-  });
-
-  it("makes every machine string copyable, the branch among them", () => {
-    const rows = sessionDetails(session({ transport_state: { thread_id: "thr-1" }, branch: "fix/retry-loop", worktree_path: "/home/me/wt" }));
-    for (const entry of rows) expect(entry.copy).toBe(entry.kind !== "text");
+    expect(rows[0]).toMatchObject({ id: "session", value: "claude_code-0000abcd", kind: "machine" });
+    expect(row(rows, "folder")).toMatchObject({ value: "/home/me/waypoint", kind: "machine" });
   });
 
   it("orders the facts as the inspector shows them", () => {
@@ -76,7 +71,7 @@ describe("sessionDetails", () => {
   it("shows a worktree launch's one folder as the Worktree, and a separate worktree as its own row", () => {
     const same = sessionDetails(session({ cwd: "/home/me/wt", worktree_path: "/home/me/wt" }));
     expect(ids(same)).not.toContain("worktree");
-    expect(row(same, "folder")).toMatchObject({ label: "Worktree", value: "/home/me/wt", kind: "path", copy: true });
+    expect(row(same, "folder")).toMatchObject({ label: "Worktree", value: "/home/me/wt", kind: "machine" });
 
     const apart = sessionDetails(session({ cwd: "/home/me/waypoint/src", worktree_path: "/home/me/waypoint" }));
     expect(row(apart, "folder")).toMatchObject({ label: "Folder", value: "/home/me/waypoint/src" });
@@ -128,10 +123,10 @@ describe("sessionDetails", () => {
     expect(row(rows, "source")?.value).toBe("Assistant");
   });
 
-  it("shows plain words in sans and machine strings as ids", () => {
-    const rows = sessionDetails(session({ effort: "high", branch: "main", transport_state: { thread_id: "t" } }));
+  it("shows plain words in sans, and ids, paths and the branch as machine strings, which the inspector copies", () => {
+    const rows = sessionDetails(session({ effort: "high", branch: "main", worktree_path: "/home/me/wt", transport_state: { thread_id: "t" } }));
     for (const id of ["agent", "interface", "effort", "host", "source", "created"]) expect(row(rows, id)?.kind).toBe("text");
-    for (const id of ["session", "thread", "branch"]) expect(row(rows, id)?.kind).toBe("id");
+    for (const id of ["session", "thread", "folder", "worktree", "branch"]) expect(row(rows, id)?.kind).toBe("machine");
   });
 
   describe("creation time", () => {

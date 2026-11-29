@@ -81,12 +81,8 @@ describe("settingsChanged", () => {
   });
 
   it("reads the tuning fields as unchanged while an interface switch is staged, and the rest as they are", () => {
-    expect(changedBy({ transport: "claude_code", permissionMode: "plan", model: "sonnet", effort: "low", title: "New", accountProfileId: "work", env: true })).toEqual([
-      "title",
-      "transport",
-      "profile",
-      "env",
-    ]);
+    const staged = { transport: "claude_code", permissionMode: "plan", model: "sonnet", effort: "low", title: "New", accountProfileId: "work", env: true, args: [], config: [] };
+    expect(changedBy({ ...staged, usageSelection: { source: "usage_provider", providerId: "p", accountKey: null } })).toEqual(["title", "transport", "profile", "usage", "args", "config", "env"]);
   });
 
   it("flags nothing without a session", () => {

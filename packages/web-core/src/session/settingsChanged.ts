@@ -17,7 +17,7 @@ export interface SettingsChanged {
 
 export interface SettingsDraft {
   title: string;
-  // The interface staged for an in-place switch; null until one is picked.
+  // The interface the draft will use: the session's own until another is picked, null before it loads.
   transport: string | null;
   // Whether this session may switch interface at all.
   transportSwitchAvailable: boolean;

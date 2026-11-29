@@ -19,16 +19,15 @@ export type DetailId =
   | "worktree"
   | "branch";
 
-// A machine string (an id, a branch) is mono and cut from the left when long; a path is
-// cut from the left at a folder; a word or a date is plain.
-export type DetailKind = "id" | "path" | "text";
+// A machine string (an id, a path, a branch) is mono, cut from the left when long, and
+// copyable; a word or a date is plain.
+export type DetailKind = "machine" | "text";
 
 export interface DetailRow {
   id: DetailId;
   label: string;
   value: string;
   kind: DetailKind;
-  copy: boolean;
   // The model was chosen but the agent has not replied under it yet.
   note?: "unconfirmed";
   // The full value, where the shown one is a label for it.
@@ -68,10 +67,10 @@ function modelRow(session: SessionRecord, modelOptions: BackendModelOption[]): D
   const { resolved_model: resolved, model } = session;
   if (resolved) {
     const value = formatResolvedModelLabel(resolved, model, modelOptions);
-    return value ? { id: "model", label: "Model", value, kind: "text", copy: false, title: resolved } : null;
+    return value ? { id: "model", label: "Model", value, kind: "text", title: resolved } : null;
   }
   const value = shortModelLabel(session);
-  return value ? { id: "model", label: "Model", value, kind: "text", copy: false, note: "unconfirmed", title: model ?? undefined } : null;
+  return value ? { id: "model", label: "Model", value, kind: "text", note: "unconfirmed", title: model ?? undefined } : null;
 }
 
 // A fact the session lacks has no row.
@@ -85,19 +84,19 @@ export function sessionDetails(session: SessionRecord, options: SessionDetailsOp
   // A worktree launch runs in its worktree, so one row says both.
   const inWorktree = !!session.worktree_path && session.worktree_path === session.cwd;
   const rows: (DetailRow | null)[] = [
-    { id: "session", label: "Session", value: session.id, kind: "id", copy: true },
-    thread ? { id: "thread", label: "Thread", value: thread, kind: "id", copy: true } : null,
-    !assistant && session.cwd ? { id: "folder", label: inWorktree ? "Worktree" : "Folder", value: session.cwd, kind: "path", copy: true } : null,
-    { id: "agent", label: "Agent", value: humaniseBackend(displayAgentFor(session.backend, session.transport, catalog), catalog), kind: "text", copy: false },
-    assistant ? null : { id: "interface", label: "Interface", value: transportLabel(session.transport, catalog), kind: "text", copy: false },
+    { id: "session", label: "Session", value: session.id, kind: "machine" },
+    thread ? { id: "thread", label: "Thread", value: thread, kind: "machine" } : null,
+    !assistant && session.cwd ? { id: "folder", label: inWorktree ? "Worktree" : "Folder", value: session.cwd, kind: "machine" } : null,
+    { id: "agent", label: "Agent", value: humaniseBackend(displayAgentFor(session.backend, session.transport, catalog), catalog), kind: "text" },
+    assistant ? null : { id: "interface", label: "Interface", value: transportLabel(session.transport, catalog), kind: "text" },
     modelRow(session, modelOptions),
-    session.effort ? { id: "effort", label: "Effort", value: effortLabel(session.effort), kind: "text", copy: false } : null,
-    profile ? { id: "profile", label: "Profile", value: profile, kind: "text", copy: false } : null,
-    { id: "host", label: "Host", value: launchTargetName || session.launch_target_id || "Local", kind: "text", copy: false },
-    { id: "source", label: "Source", value: SOURCE_LABEL[session.source], kind: "text", copy: false },
-    created ? { id: "created", label: "Created", value: created, kind: "text", copy: false } : null,
-    session.worktree_path && !inWorktree ? { id: "worktree", label: "Worktree", value: session.worktree_path, kind: "path", copy: true } : null,
-    branch ? { id: "branch", label: "Branch", value: branch, kind: "id", copy: true } : null,
+    session.effort ? { id: "effort", label: "Effort", value: effortLabel(session.effort), kind: "text" } : null,
+    profile ? { id: "profile", label: "Profile", value: profile, kind: "text" } : null,
+    { id: "host", label: "Host", value: launchTargetName || session.launch_target_id || "Local", kind: "text" },
+    { id: "source", label: "Source", value: SOURCE_LABEL[session.source], kind: "text" },
+    created ? { id: "created", label: "Created", value: created, kind: "text" } : null,
+    session.worktree_path && !inWorktree ? { id: "worktree", label: "Worktree", value: session.worktree_path, kind: "machine" } : null,
+    branch ? { id: "branch", label: "Branch", value: branch, kind: "machine" } : null,
   ];
   return rows.filter((row): row is DetailRow => row !== null);
 }

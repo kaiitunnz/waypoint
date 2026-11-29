@@ -36,6 +36,7 @@ export function SettingsFooter({ controller, onDone }: SettingsFooterProps) {
         </Button>
         <Button
           variant="primary"
+          className={styles.apply}
           disabled={applyDisabled}
           busy={applying}
           onClick={() => {

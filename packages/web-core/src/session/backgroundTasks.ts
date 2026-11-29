@@ -72,7 +72,7 @@ function* pairsOf(items: TranscriptItem[]): Generator<ToolPair> {
 }
 
 // Only the loaded events are read, so a task launched before them is missed. A `stopped`
-// report that names no launching call is the sweep after a resume: it ends every task of
+// report with no `tool_use_id` is the sweep after a resume: it ends every task of
 // its kind launched before it, since their processes went with the session.
 export function backgroundTasks(events: readonly EventRecord[], options: { exited?: boolean } = {}): BackgroundTasks {
   const ordered = [...events].sort((a, b) => a.sequence - b.sequence);

@@ -10,7 +10,7 @@ import styles from "./DetailsSection.module.css";
 
 function Value({ row }: { row: DetailRow }) {
   // A machine string or path has no file name, so the whole value is cut from its left.
-  if (row.kind !== "text") return <PathLabel dir={row.value} base="" full={row.value} folder />;
+  if (row.kind === "machine") return <PathLabel dir={row.value} base="" full={row.value} folder />;
   return (
     <span className={styles.text} title={row.title}>
       {row.value}
@@ -28,7 +28,7 @@ export function DetailsSection({ rows, children }: { rows: DetailRow[]; children
             <dt className={styles.label}>{row.label}</dt>
             <dd className={styles.value}>
               <Value row={row} />
-              {row.copy ? <CopyButton text={row.value} label={`Copy ${row.label.toLowerCase()}`} className={styles.copy} /> : null}
+              {row.kind === "machine" ? <CopyButton text={row.value} label={`Copy ${row.label.toLowerCase()}`} className={styles.copy} /> : null}
             </dd>
           </div>
         ))}

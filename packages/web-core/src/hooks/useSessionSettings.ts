@@ -612,6 +612,7 @@ export function useSessionSettings(
   ]);
 
   const applyDisabled = loading || applying || !dirty;
+
   // ── apply ─────────────────────────────────────────────────────────────────
   const apply = useCallback(async (): Promise<boolean> => {
     if (!session || !sessionId) return false;

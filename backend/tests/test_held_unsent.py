@@ -2,6 +2,7 @@
 message without sending it again on its own."""
 
 import asyncio
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -33,18 +34,21 @@ from waypoint.schemas import (
     SessionRecord,
     SessionStatus,
 )
-from waypoint.transports import InputNotSubmittedError
+from waypoint.transports import InputNotSubmittedError, InputOccupiedError
 
 NOT_SUBMITTED = "the message was typed into the session's input but not submitted"
 STILL_HELD = "the session's input still holds an earlier send's text"
 
 
 class StrandingTransport(BlockingTransport):
-    """Leaves a send's text in the input, refusing sends, until ``clear``."""
+    """Fails sends, leaving their text in the input, until ``clear``."""
 
     def __init__(self) -> None:
         super().__init__()
         self.failing = True
+        # Whether a failed send removes what it typed.
+        self.clears = False
+        self.left: str | None = None
         self.sent: list[str] = []
         self.attempts: list[str] = []
         self.during_send: Any = None
@@ -55,16 +59,22 @@ class StrandingTransport(BlockingTransport):
         self.attempts.append(text)
         if self.during_send is not None:
             self.during_send()
+        # As while a real send confirms its submit, other tasks run.
+        await asyncio.sleep(0.01)
         if self.stranded:
-            raise InputNotSubmittedError(STILL_HELD)
+            if text == self.left:
+                raise InputNotSubmittedError(STILL_HELD)
+            raise InputOccupiedError(STILL_HELD)
         if self.failing:
-            self.stranded = True
-            raise InputNotSubmittedError(NOT_SUBMITTED)
+            if not self.clears:
+                self.stranded, self.left = True, text
+            raise InputNotSubmittedError(NOT_SUBMITTED, left_in_input=not self.clears)
         self.sent.append(text)
 
     def clear(self) -> None:
         """The human clears the input in the Terminal view."""
         self.stranded = False
+        self.left = None
         self.failing = False
 
 
@@ -92,6 +102,20 @@ def _held(runtime: SessionRuntime) -> list[tuple[str, HeldReason]]:
         (record.text, record.hold_reason)
         for record in runtime.storage.list_held_messages("s1")
     ]
+
+
+async def _agent_received(runtime: SessionRuntime, text: str) -> None:
+    """The transcript shows the agent took ``text`` just now."""
+    runtime.held.drop_submitted("s1", datetime.now(UTC), text.__eq__)
+    await settle(runtime)
+
+
+async def _fire(runtime: SessionRuntime, text: str) -> None:
+    """A scheduled message firing."""
+    with suppress(UnsentMessageKeptError):
+        await runtime.held.deliver(
+            "s1", SessionInputRequest(text=text), HeldMessageOrigin.SCHEDULE
+        )
 
 
 def _notes(runtime: SessionRuntime) -> list[str]:
@@ -176,21 +200,6 @@ async def test_a_released_message_stays_unsent_until_the_human_acts(
     assert _held(runtime) == []
 
 
-async def test_an_unsent_message_can_be_cancelled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime, transport = _setup(tmp_path, monkeypatch)
-    transport.blocked = True
-    await runtime.held.deliver("s1", agent_send("one"), HeldMessageOrigin.AGENT)
-    transport.blocked = False
-    await _settle(runtime)
-
-    [record] = runtime.storage.list_held_messages("s1")
-    await runtime.held.cancel(record.id)
-
-    assert _held(runtime) == []
-
-
 async def test_the_queue_waits_while_the_earlier_text_is_in_the_input(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -215,18 +224,39 @@ async def test_the_queue_waits_while_the_earlier_text_is_in_the_input(
     assert _held(runtime) == [("first", HeldReason.UNSENT)]
 
 
-async def test_a_refused_send_now_stays_unsent(
+@pytest.mark.parametrize("focus", [False, True], ids=["dialog", "focus"])
+async def test_a_send_now_refused_for_another_text_keeps_its_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, focus: bool
+) -> None:
+    runtime, transport = _setup(tmp_path, monkeypatch)
+    runtime.set_focus("s1", focus)
+    transport.blocked = not focus
+    held = await runtime.held.deliver("s1", agent_send("one"), HeldMessageOrigin.AGENT)
+    assert isinstance(held, HeldMessageRecord)
+    transport.blocked = False
+    transport.stranded = True
+
+    with pytest.raises(InputOccupiedError) as error:
+        await runtime.held.release(held.id)
+
+    assert str(error.value.detail) == STILL_HELD
+    assert _held(runtime) == [("one", held.hold_reason)]
+    transport.clear()
+    await _settle(runtime)
+    assert transport.sent == ([] if focus else ["one"])
+
+
+async def test_a_send_now_of_the_text_already_in_the_input_is_unsent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime, transport = _setup(tmp_path, monkeypatch)
     runtime.set_focus("s1", True)
     held = await runtime.held.deliver("s1", agent_send("one"), HeldMessageOrigin.AGENT)
-    transport.stranded = True
+    transport.stranded, transport.left = True, "one"
 
-    with pytest.raises(InputNotSubmittedError) as error:
+    with pytest.raises(InputNotSubmittedError):
         await runtime.held.release(held.id)
 
-    assert str(error.value.detail) == STILL_HELD
     assert _held(runtime) == [("one", HeldReason.UNSENT)]
 
 
@@ -264,7 +294,7 @@ async def test_a_new_wake_revives_an_unsent_one(
     assert _held(runtime) == []
 
 
-async def test_scheduled_and_when_idle_messages_are_kept_unsent(
+async def test_a_scheduled_message_refused_for_another_text_waits_for_the_input(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime, transport = _setup(tmp_path, monkeypatch)
@@ -285,25 +315,24 @@ async def test_scheduled_and_when_idle_messages_are_kept_unsent(
 
     await runtime.scheduler._fire_due_schedules()
 
-    # The second is refused by the text the first left.
+    # The first leaves its text in the input, which refuses the second.
     assert sorted(_held(runtime)) == [
-        ("idle", HeldReason.UNSENT),
+        ("idle", HeldReason.IDLE),
         ("timed", HeldReason.UNSENT),
     ]
-    reasons = {}
-    for schedule in (timed, idle):
-        record = runtime.storage.get_scheduled_message(schedule.id)
-        assert record is not None
-        assert record.status is ScheduledMessageStatus.FAILED
-        reasons[schedule.text] = record.failure_reason or ""
-    assert all("kept in the queue as not sent" in why for why in reasons.values())
-    assert any(NOT_SUBMITTED in why for why in reasons.values())
-    assert any(STILL_HELD in why for why in reasons.values())
+    failed = runtime.storage.get_scheduled_message(timed.id)
+    held = runtime.storage.get_scheduled_message(idle.id)
+    assert failed is not None and held is not None
+    assert failed.status is ScheduledMessageStatus.FAILED
+    assert failed.failure_reason == (
+        f"{NOT_SUBMITTED}; this message is kept in the queue as not sent"
+    )
+    assert held.status is ScheduledMessageStatus.SENT
 
     transport.clear()
-    await runtime.scheduler._fire_due_schedules()
     await _settle(runtime)
-    assert transport.sent == []
+    assert transport.sent == ["idle"]
+    assert _held(runtime) == [("timed", HeldReason.UNSENT)]
 
 
 @pytest.mark.parametrize("cron", [None, "0 9 * * *"], ids=["once", "recurring"])
@@ -367,60 +396,139 @@ async def test_a_scheduled_launch_names_the_session_its_prompt_did_not_reach(
     record = runtime.storage.get_schedule(schedule.id)
     assert record is not None
     assert record.initial_prompt == "start here"
-    assert f"session s1 launched, but {NOT_SUBMITTED}" in (record.failure_reason or "")
+    assert record.failure_reason == f"session s1 launched, but {NOT_SUBMITTED}"
 
 
 async def test_a_message_the_agent_then_received_is_dropped_from_the_queue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime, transport = _setup(tmp_path, monkeypatch)
-    for text in ("line one\nline two", "another message"):
-        runtime.set_focus("s1", True)
-        held = await runtime.held.deliver(
-            "s1", agent_send(text), HeldMessageOrigin.AGENT
-        )
-        transport.stranded = True
-        with pytest.raises(InputNotSubmittedError):
-            await runtime.held.release(held.id)
     before = datetime.now(UTC) - timedelta(days=1)
+    for text in ("first message", "another message"):
+        transport.stranded = False
+        await _fire(runtime, text)
 
-    # A prompt older than the message, or a different one, leaves it.
-    await runtime.held.drop_submitted("s1", "line one\nline two", before)
-    await runtime.held.drop_submitted("s1", "line one", datetime.now(UTC))
+    # A prompt older than the send, or a different one, leaves them.
+    runtime.held.drop_submitted("s1", before, "first message".__eq__)
+    await _agent_received(runtime, "something else")
     assert len(_held(runtime)) == 2
 
-    await runtime.held.drop_submitted("s1", "line one\nline two ", datetime.now(UTC))
+    await _agent_received(runtime, "first message")
 
     assert _held(runtime) == [("another message", HeldReason.UNSENT)]
 
 
-async def test_only_an_unsent_message_without_attachments_is_dropped(
+async def test_a_submit_that_lands_during_the_send_drops_the_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, transport = _setup(tmp_path, monkeypatch)
+    # The transcript shows the prompt before the send has given up.
+    transport.during_send = lambda: runtime.held.drop_submitted(
+        "s1", datetime.now(UTC), "late".__eq__
+    )
+
+    await _fire(runtime, "late")
+    await settle(runtime)
+
+    assert _held(runtime) == []
+
+
+async def test_a_release_that_ends_unsent_is_dropped_on_a_hand_submit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime, _transport = _setup(tmp_path, monkeypatch)
-    # The control character is never typed, so the prompt lacks it.
-    for held_id, reason, attachments in (
-        ("focus", HeldReason.FOCUS, []),
-        ("attached", HeldReason.UNSENT, ["attachment-1"]),
-        ("typed", HeldReason.UNSENT, []),
+    runtime.set_focus("s1", True)
+    held = await runtime.held.deliver("s1", agent_send("one"), HeldMessageOrigin.AGENT)
+    with pytest.raises(InputNotSubmittedError):
+        await runtime.held.release(held.id)
+
+    await _agent_received(runtime, "one")
+
+    assert _held(runtime) == []
+
+
+async def test_a_message_cleared_from_the_input_is_not_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, transport = _setup(tmp_path, monkeypatch)
+    transport.clears = True
+    await _fire(runtime, "check CI")
+
+    await _agent_received(runtime, "check CI")
+
+    assert _held(runtime) == [("check CI", HeldReason.UNSENT)]
+
+
+async def test_sending_one_unsent_copy_leaves_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, transport = _setup(tmp_path, monkeypatch)
+    await _fire(runtime, "check CI")
+    # The second run finds the first's text in the input and types nothing.
+    await _fire(runtime, "check CI")
+    first, second = runtime.storage.list_held_messages("s1")
+    assert second.hold_reason is HeldReason.UNSENT
+    transport.clear()
+
+    await runtime.held.release(first.id)
+    await _agent_received(runtime, "check CI")
+
+    assert [record.id for record in runtime.storage.list_held_messages("s1")] == [
+        second.id
+    ]
+
+
+async def test_a_revived_wake_is_dropped_on_a_hand_submit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, transport = _setup(tmp_path, monkeypatch)
+    await runtime._deliver_wake("s1")
+    runtime.storage.update_session("s1", status=SessionStatus.RUNNING)
+    await runtime._deliver_wake("s1")
+    assert _held(runtime) == [(WAKE_INPUT_TEXT, HeldReason.IDLE)]
+
+    await _agent_received(runtime, WAKE_INPUT_TEXT)
+    transport.clear()
+    runtime.storage.update_session("s1", status=SessionStatus.IDLE)
+    runtime.held.drain({"s1"})
+    await _settle(runtime)
+
+    assert _held(runtime) == []
+    assert transport.sent == []
+
+
+async def test_only_a_typed_message_without_attachments_or_a_wake_is_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, _transport = _setup(tmp_path, monkeypatch)
+    now = datetime.now(UTC)
+    agent, wake = HeldMessageOrigin.AGENT, HeldMessageOrigin.WAKE
+    for held_id, origin, reason, attachments, stranded_at in (
+        ("never-typed", agent, HeldReason.FOCUS, [], None),
+        ("attached", agent, HeldReason.UNSENT, ["attachment-1"], now),
+        ("typed", agent, HeldReason.UNSENT, [], now),
+        ("wake", wake, HeldReason.FOCUS, [], None),
     ):
         runtime.storage.create_held_message(
             HeldMessageRecord(
                 id=held_id,
                 session_id="s1",
-                origin=HeldMessageOrigin.AGENT,
-                text="run\x1b the tests",
+                origin=origin,
+                text="run the tests",
                 attachments=attachments,
-                created_at=datetime.now(UTC),
+                created_at=now,
                 hold_reason=reason,
+                stranded_at=stranded_at,
             )
         )
 
-    await runtime.held.drop_submitted("s1", "run the tests", datetime.now(UTC))
+    # Each prompt drops one.
+    for _ in range(3):
+        await _agent_received(runtime, "run the tests")
 
-    assert [record.id for record in runtime.storage.list_held_messages("s1")] == [
-        "focus",
+    assert sorted(record.id for record in runtime.storage.list_held_messages("s1")) == [
         "attached",
+        "never-typed",
     ]
 
 

@@ -11,6 +11,8 @@ from waypoint.backends.claude_code.normalize import is_injected_user_turn
 from waypoint.backends.claude_tty.normalize import (
     NormalizedEvent,
     TranscriptNormalizer,
+    TypedPrompt,
+    typed_prompt,
 )
 from waypoint.runtime import _assemble_agent_reply
 from waypoint.schemas import EventKind, EventRecord, SessionStatus
@@ -1678,3 +1680,81 @@ def test_send_user_file_without_files_omits_capture_key() -> None:
     calls = [e for e in events if e.kind == EventKind.TOOL_CALL]
     assert len(calls) == 1
     assert "capture_host_files" not in calls[0].metadata
+
+
+# ── typed prompts ─────────────────────────────────────────────────────────────
+
+_STAMP = "2026-01-02T03:04:05.000Z"
+_HUMAN = {"kind": "human"}
+
+
+def _typed_record(content: Any, **fields: Any) -> dict[str, Any]:
+    message = {"role": "user", "content": content}
+    return {"type": "user", "timestamp": _STAMP, "message": message, **fields}
+
+
+def _command_record(name: str, args: str = "", **fields: Any) -> dict[str, Any]:
+    content = (
+        f"<command-name>/{name}</command-name>\n"
+        f"            <command-message>{name}</command-message>\n"
+        f"            <command-args>{args}</command-args>"
+    )
+    return _typed_record(content, **fields)
+
+
+def _queued(origin: str, kind: str = "queued_command") -> dict[str, Any]:
+    attachment = {"type": kind, "origin": {"kind": origin}, "prompt": "and test"}
+    return {"type": "attachment", "timestamp": _STAMP, "attachment": attachment}
+
+
+@pytest.mark.parametrize(
+    "record, typed",
+    [
+        (_typed_record("start the build", origin=_HUMAN), "start the build"),
+        # Entered while a turn ran, and taken into it.
+        (_queued("human"), "and test"),
+        # A custom command or skill, which names its message first.
+        (
+            _typed_record(
+                "<command-message>loop-revise</command-message>\n"
+                "<command-name>/loop-revise</command-name>\n"
+                "<command-args>the whole branch\nand docs</command-args>",
+                origin=_HUMAN,
+            ),
+            "/loop-revise the whole branch\nand docs",
+        ),
+        # A built-in command records no origin.
+        (_command_record("compact"), "/compact"),
+        (
+            {
+                "type": "system",
+                "subtype": "local_command",
+                "timestamp": _STAMP,
+                "content": _command_record("context")["message"]["content"],
+            },
+            "/context",
+        ),
+        (_typed_record("<bash-input>ls -l</bash-input>"), "!ls -l"),
+        (
+            _typed_record("<bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>"),
+            None,
+        ),
+        (_typed_record("start the build", origin={"kind": "task-notification"}), None),
+        (_typed_record([{"type": "text"}], origin=_HUMAN), None),
+        ({"type": "user", "origin": _HUMAN, "message": {"content": "no time"}}, None),
+        (_queued("task-notification"), None),
+        (_queued("human", kind="file"), None),
+    ],
+)
+def test_typed_prompt(record: dict[str, Any], typed: str | None) -> None:
+    at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+    assert typed_prompt(record) == (None if typed is None else TypedPrompt(typed, at))
+
+
+def test_a_typed_prompt_matches_the_message_that_types_it() -> None:
+    prompt = TypedPrompt("run the tests\nnow ", datetime.now(UTC))
+
+    # Control characters are never typed.
+    assert prompt.matches("run\x1b the tests\r\nnow")
+    assert not prompt.matches("run the tests")

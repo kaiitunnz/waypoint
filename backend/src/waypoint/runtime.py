@@ -78,7 +78,7 @@ from waypoint.backends.transcripts import (
 )
 from waypoint.builtin_completions import waypoint_builtin_completions
 from waypoint.git_meta import resolve_git_meta
-from waypoint.held import HeldQueue
+from waypoint.held import HeldQueue, UnsentMessageKeptError
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.manager import ManagerRegistry
 from waypoint.notifications import (
@@ -4807,6 +4807,8 @@ class SessionRuntime:
                 SessionInputRequest(text=WAKE_INPUT_TEXT),
                 HeldMessageOrigin.WAKE,
             )
+        except UnsentMessageKeptError as exc:
+            log.warning("wake for session %s: %s", session_id, exc.detail)
         except Exception:
             log.exception("wake delivery failed", extra={"session": session_id})
 

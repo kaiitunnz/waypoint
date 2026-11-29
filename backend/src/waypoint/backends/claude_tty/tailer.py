@@ -223,7 +223,9 @@ class TranscriptTailer:
             if record.get("type") == "assistant":
                 await self._maybe_publish_context_usage(record)
             if (prompt := typed_prompt(record)) is not None:
-                await self._runtime.held.drop_submitted(self._session_id, *prompt)
+                self._runtime.held.drop_submitted(
+                    self._session_id, prompt.submitted_at, prompt.matches
+                )
         # After the records: the offset is past them, so a restart during the
         # follow would drop any not yet emitted.
         if relocated is not None:

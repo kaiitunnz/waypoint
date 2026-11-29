@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -64,7 +64,6 @@ def _make_runtime(session: SessionRecord) -> MagicMock:
     runtime.update_session_fields = AsyncMock()
     runtime.publish_token_usage_record = AsyncMock()
     runtime._record_system_event = AsyncMock()
-    runtime.held.drop_submitted = AsyncMock()
     return runtime
 
 
@@ -562,35 +561,18 @@ async def test_queued_peer_message_shows_on_enqueue_and_runs_on_delivery() -> No
 async def test_drain_reports_a_prompt_the_tui_took_from_its_input() -> None:
     runtime = _make_runtime(_make_session())
     tailer, source = _make_tailer(runtime)
-    stamp = "2026-01-02T03:04:05.000Z"
     typed = {
         "type": "user",
         "origin": {"kind": "human"},
-        "promptSource": "typed",
-        "timestamp": stamp,
+        "timestamp": "2026-01-02T03:04:05.000Z",
         "message": {"role": "user", "content": "start the build"},
     }
-    # A prompt entered while a turn runs, and taken into it.
-    command = {
-        "type": "queued_command",
-        "commandMode": "prompt",
-        "origin": {"kind": "human"},
-        "prompt": "and run the tests",
-    }
-    queued = {"type": "attachment", "timestamp": stamp, "attachment": command}
-    others = [
-        {**typed, "origin": {"kind": "task-notification"}},
-        {**typed, "message": {"role": "user", "content": [{"type": "text"}]}},
-        {key: value for key, value in typed.items() if key != "timestamp"},
-        {**queued, "attachment": {**command, "origin": {"kind": "task-notification"}}},
-        {**queued, "attachment": {**command, "type": "file"}},
-    ]
 
-    source.feed(_jsonl(*others, typed, queued))
+    source.feed(_jsonl(typed))
     await tailer._drain()
 
-    at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
-    assert runtime.held.drop_submitted.await_args_list == [
-        call("sess-1", "start the build", at),
-        call("sess-1", "and run the tests", at),
-    ]
+    [report] = runtime.held.drop_submitted.call_args_list
+    session_id, submitted_at, matches = report.args
+    assert session_id == "sess-1"
+    assert submitted_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert matches("start the build")

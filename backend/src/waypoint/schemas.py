@@ -1827,6 +1827,9 @@ class HeldMessageRecord(BaseModel):
     attachments: list[str] = Field(default_factory=list)
     created_at: datetime
     hold_reason: HeldReason
+    # When the send that may have left this text in the session's input began: the
+    # agent receiving it from then on means this message was submitted.
+    stranded_at: datetime | None = None
 
 
 class ScheduledMessageStatus(StrEnum):

@@ -798,6 +798,9 @@ class Scheduler:
                 )
                 return "session not found"
             await self._send_input(record)
+        except UnsentMessageKeptError as exc:
+            log.warning("scheduled message %s: %s", record.id, exc.detail)
+            return exc.detail
         except Exception as exc:  # noqa: BLE001
             log.exception("scheduled message send failed", extra={"msg_id": record.id})
             return str(exc)
@@ -890,7 +893,7 @@ class Scheduler:
                 )
             except InputNotSubmittedError as exc:
                 # The schedule records no session for a failed launch.
-                raise InputNotSubmittedError(
+                raise RuntimeError(
                     f"session {session.id} launched, but {exc.detail}"
                 ) from exc
         return session.id

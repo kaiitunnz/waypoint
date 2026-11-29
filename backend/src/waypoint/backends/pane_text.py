@@ -39,8 +39,9 @@ def strip_dim(text: str) -> str:
     dim = inverse = False
     for token in _TOKEN_RE.finditer(text):
         if (char := token["char"]) is not None:
-            # A line break carries neither attribute, so none is ever dropped.
-            printed = char != "\n"
+            # A line break (any that ``splitlines`` honours) carries neither
+            # attribute, so none is ever dropped.
+            printed = char.splitlines() == [char]
             cells.append((char, dim and printed, inverse and printed))
         elif (sgr := token["sgr"]) is not None:
             codes = [int(code or 0) for code in sgr.split(";")]

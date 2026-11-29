@@ -41,4 +41,4 @@ export function ChangesSection({ summary }: { summary: ChangesSummary }) {
   );
 }
 
-const LETTER_LABEL = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", U: "Untracked" } as const;
+const LETTER_LABEL = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", C: "Copied", U: "Untracked" } as const;

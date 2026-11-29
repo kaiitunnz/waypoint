@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceGitFileStatus, WorkspaceGitStatus } from "../api";
-import { changesCountText, summarizeChanges } from "./changesSummary";
+import { changeLetter, changesCountText, summarizeChanges } from "./changesSummary";
 
 const file = (path: string, indexStatus = " ", worktreeStatus = " ", untracked = false): WorkspaceGitFileStatus => ({
   path,
@@ -13,7 +13,7 @@ const file = (path: string, indexStatus = " ", worktreeStatus = " ", untracked =
 
 const status = (files: WorkspaceGitFileStatus[], patch: Partial<WorkspaceGitStatus> = {}): WorkspaceGitStatus => ({
   enabled: true,
-  branch: "fix/held-race",
+  branch: "fix/retry-loop",
   detached: false,
   files,
   ...patch,
@@ -32,9 +32,14 @@ describe("summarizeChanges", () => {
     expect(letters(file("a", "A", "M"))).toEqual(["A"]);
     expect(letters(file("a", " ", "D"))).toEqual(["D"]);
     expect(letters(file("a", "R", " "))).toEqual(["R"]);
-    expect(letters(file("a", "C", " "))).toEqual(["A"]);
+    expect(letters(file("a", "C", " "))).toEqual(["C"]);
     expect(letters(file("a", " ", "M"))).toEqual(["M"]);
     expect(letters(file("a", "T", " "))).toEqual(["M"]);
+  });
+
+  it("reads a copy as its own letter, so v1's explorer and the inspector agree", () => {
+    expect(changeLetter(file("a", "C", " "))).toBe("C");
+    expect(changeLetter(file("a", " ", "C"))).toBe("C");
   });
 
   it("counts a file once however many columns it changed in", () => {
@@ -47,7 +52,7 @@ describe("summarizeChanges", () => {
   });
 
   it("carries the branch", () => {
-    expect(summarizeChanges(status([]))).toMatchObject({ count: 0, branch: "fix/held-race" });
+    expect(summarizeChanges(status([]))).toMatchObject({ count: 0, branch: "fix/retry-loop" });
     expect(summarizeChanges(status([], { branch: null, detached: true }))).toMatchObject({ branch: null });
   });
 });

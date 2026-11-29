@@ -1,6 +1,6 @@
 import type { WorkspaceGitFileStatus, WorkspaceGitStatus } from "../api";
 
-export type ChangeLetter = "M" | "A" | "D" | "R" | "U";
+export type ChangeLetter = "M" | "A" | "D" | "R" | "C" | "U";
 
 export interface ChangedFile {
   path: string;
@@ -14,17 +14,16 @@ export interface ChangesSummary {
   files: ChangedFile[];
 }
 
-function changeLetter(file: WorkspaceGitFileStatus): ChangeLetter {
+// A file's letter from untracked first, then the staged column, then the working tree.
+export function changeLetter(file: WorkspaceGitFileStatus): ChangeLetter {
   if (file.untracked) return "U";
   const code = file.indexStatus !== " " ? file.indexStatus : file.worktreeStatus;
   switch (code) {
     case "A":
-    case "C":
-      return "A";
     case "D":
-      return "D";
     case "R":
-      return "R";
+    case "C":
+      return code;
     default:
       return "M";
   }

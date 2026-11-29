@@ -27,6 +27,17 @@
   word-break: break-all;
 }
 
+/* Safari shows a tooltip of its own over a block whose `text-overflow: ellipsis` has cut a line,
+   taking the block from what is under the pointer. The box that draws the ellipsis takes no
+   pointer, so the pointer is over its parent, which draws none. */
+.text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 /* A long press reveals the value, so it must not select text or raise the system's callout. */
 @media not all and (hover: hover) and (pointer: fine) {
   .cut {

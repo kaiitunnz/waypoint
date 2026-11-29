@@ -138,14 +138,15 @@ interface CutProps {
   children?: ReactNode;
 }
 
-// A span of text its stylesheet cuts, with the reveal.
+// A span of text that is cut to one line with an ellipsis, with the reveal. `className` places
+// the span (its width and colour); the cut is drawn by the box inside it.
 export function Cut({ text, mono, always, title, className, children }: CutProps) {
   const ref = useRef<HTMLSpanElement>(null);
   const reveal = useReveal(ref, text, { mono, always });
   return (
     <>
       <span ref={ref} className={cx(className, styles.cut)} title={title} {...reveal.props}>
-        {children ?? text}
+        <span className={styles.text}>{children ?? text}</span>
       </span>
       {reveal.tip}
     </>

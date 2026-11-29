@@ -60,12 +60,9 @@
 .value {
   flex: 1 1 0;
   min-width: 0;
-  overflow: hidden;
   font-family: var(--mono);
   font-size: var(--f-code);
   color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .removed {

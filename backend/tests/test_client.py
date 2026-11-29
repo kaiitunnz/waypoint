@@ -1149,13 +1149,15 @@ def test_send_input_non_timeout_error_raises(
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/sessions/s1/input":
-            return httpx.Response(400, json={"detail": "bad input"})
+            return httpx.Response(409, json={"detail": "typed but not submitted"})
         return httpx.Response(404, json={"detail": "unexpected"})
 
     http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://t")
     with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as c:
-        with pytest.raises(WaypointError):
+        with pytest.raises(WaypointError, match="typed but not submitted") as error:
             c.send_input("s1", "hello")
+
+    assert error.value.status_code == 409
 
 
 def test_clear_board_keep_last_passes_param(

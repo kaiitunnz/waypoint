@@ -1192,6 +1192,8 @@ _PROBE_MESSAGE = "\n".join(f"Line {n}: probe filler text" for n in range(1, 201)
         ("composer_labelled.txt", "plain draft", True, True),
         ("composer_labelled.txt", "plain draft", False, True),
         ("composer_labelled.txt", "some other message", True, False),
+        # A short message counts when the box holds all of it.
+        ("composer_labelled.txt", "plain", True, True),
         # With no send on record, a short overlap is chance.
         ("composer_labelled.txt", "a plain draft of mine", False, False),
         # Hidden rows may hold what the visible ones do not show.

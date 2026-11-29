@@ -182,6 +182,15 @@ async def test_a_message_is_typed_and_submitted(message: str) -> None:
     assert pane.tmux.type_input.await_count == 1
 
 
+async def test_a_blank_message_has_nothing_to_wait_for_before_enter() -> None:
+    pane = Pane()
+    transport, session = _transport(pane)
+
+    await transport.send_input(session, " ")
+
+    assert pane.enters == 1
+
+
 async def test_enter_waits_for_the_typed_text_to_show() -> None:
     pane = Pane()
     pane.render_delay = 3
@@ -405,9 +414,11 @@ async def test_a_send_still_typing_is_not_read_as_having_left_nothing() -> None:
 
 
 @pytest.mark.parametrize(
-    "left", ["", "an unrelated new draft"], ids=["emptied", "replaced"]
+    "left, probed",
+    [("", True), ("an unrelated new draft", False)],
+    ids=["emptied-probed", "replaced-sent"],
 )
-async def test_the_refusal_lifts_once_the_text_is_gone(left: str) -> None:
+async def test_the_refusal_lifts_once_the_text_is_gone(left: str, probed: bool) -> None:
     pane = Pane("someone's draft")
     pane.swallow_enter = True
     transport, session = _transport(pane)
@@ -416,7 +427,9 @@ async def test_the_refusal_lifts_once_the_text_is_gone(left: str) -> None:
 
     pane.text = left
 
-    assert not await transport.holds_unsubmitted_input(session)
+    # A held message probes first; a direct send reads the pane itself.
+    if probed:
+        assert not await transport.holds_unsubmitted_input(session)
     await transport.send_input(session, "a second message")
     assert pane.submitted == [f"{left}a second message"]
 

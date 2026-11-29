@@ -12,11 +12,11 @@ session without a terminal pane, after a backend restart, reconnect or settings
 change). It goes out once the dialog is answered or the restore succeeds; after
 a failed restore, once the session is reconnected.
 
-A send to a `claude_tty` session exits 1 with a `409` when the message was not
-submitted, though all or part of it may be in the input box, or when an earlier
-send's text is still there. If the error says it was cleared from the input, send
-again. Otherwise have the human submit or clear what is there in the Terminal
-view, then send again unless they submitted this message.
+A send to a `claude_tty` session exits 1 with a `409` when the message was not,
+or may not have been, submitted, and all or part of it may be in the input box,
+or when an earlier send's text is still there. If the error says it was cleared
+from the input, send again. Otherwise have the human submit or clear what is there
+in the Terminal view, then send again unless the agent already got this message.
 
 ## Held messages
 

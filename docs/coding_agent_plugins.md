@@ -728,9 +728,9 @@ releases it; a later automatic wake also revives an unsent wake. An agent's
 direct send is not held.
 
 `claude_tty` presses `Enter` once the typed text shows in the composer, and
-confirms the submit when the composer is empty (ghost text aside) or a dialog or
-panel takes its place. When it cannot confirm, it deletes what it typed if the
-composer was empty before and the text showed there; otherwise, or if the
+confirms the submit when the composer is then empty (ghost text aside) or a dialog
+or panel has taken its place. Otherwise the send fails. It deletes what it typed
+if the composer was empty before and the text showed there; else, or if the
 deletion fails, the text stays and later sends are refused until it is gone. A
 backend restart forgets that text; then only a send repeating it is refused. An
 unsent message without attachments is dropped once the transcript shows the agent

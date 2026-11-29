@@ -1,4 +1,4 @@
-"""Shared text helpers for parsing captured tmux pane snapshots.
+"""Shared helpers for the text typed into and captured from tmux panes.
 
 A pane captured with ``tmux capture-pane -e`` carries CSI / OSC / two-byte
 escape sequences interleaved with the text, and wraps or pads composer lines —

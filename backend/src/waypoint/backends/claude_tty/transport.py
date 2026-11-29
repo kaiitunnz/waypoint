@@ -145,8 +145,8 @@ class ClaudeTtyTransport(TmuxTransport):
             raise InputBlockedError()
         if self._holds_stranded(target, before) or before.holds_message(payload):
             raise InputNotSubmittedError(_STILL_HELD)
-        # Recorded until the submit is confirmed, so any other way out leaves the
-        # pane known to hold the text.
+        # Recorded until a submit or a clear is confirmed, so any other way out
+        # leaves the pane known to hold the text.
         self._unsubmitted[target] = payload
         try:
             await deliver(False)

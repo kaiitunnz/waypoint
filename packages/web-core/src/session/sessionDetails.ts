@@ -30,8 +30,6 @@ export interface DetailRow {
   kind: DetailKind;
   // The model was chosen but the agent has not replied under it yet.
   note?: "unconfirmed";
-  // The full value, where the shown one is a label for it.
-  title?: string;
 }
 
 export interface SessionDetailsOptions {
@@ -67,10 +65,10 @@ function modelRow(session: SessionRecord, modelOptions: BackendModelOption[]): D
   const { resolved_model: resolved, model } = session;
   if (resolved) {
     const value = formatResolvedModelLabel(resolved, model, modelOptions);
-    return value ? { id: "model", label: "Model", value, kind: "text", title: resolved } : null;
+    return value ? { id: "model", label: "Model", value, kind: "text" } : null;
   }
   const value = shortModelLabel(session);
-  return value ? { id: "model", label: "Model", value, kind: "text", note: "unconfirmed", title: model ?? undefined } : null;
+  return value ? { id: "model", label: "Model", value, kind: "text", note: "unconfirmed" } : null;
 }
 
 // A fact the session lacks has no row.

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent, type React
 import { createPortal } from "react-dom";
 
 import { useLongPress } from "@waypoint/web-core/hooks/useLongPress";
-import { usePopoverAnchor } from "@waypoint/web-core/hooks/use-popover-anchor";
+import { placeTooltip } from "@waypoint/web-core/tooltipPlacement";
 
 import { cx } from "@/lib/cx";
 
@@ -14,6 +14,7 @@ const HOVER_MS = 400;
 // A touch reveal outlives the release that ends the press.
 const TOUCH_MS = 4000;
 const MAX_WIDTH = 448;
+const MARGIN = 8;
 
 // Whether the element, or anything inside it, is wider than the room it was given.
 function isCut(root: HTMLElement): boolean {
@@ -34,11 +35,9 @@ interface RevealOptions {
 // value never reveals itself. Put `props` on the element whose `ref` is passed in and render `tip` beside it.
 export function useReveal(ref: RefObject<HTMLElement | null>, text: string | null | undefined, { mono = false, touch = true, always = false }: RevealOptions = {}) {
   const [open, setOpen] = useState(false);
-  // The side with room: it grows left from a value in the right half of the window and rises
-  // from one near the bottom.
-  const [place, setPlace] = useState<{ align: "left" | "right"; rise: boolean }>({ align: "left", rise: false });
   const timer = useRef<number | null>(null);
-  const anchor = usePopoverAnchor(ref, open, place.align, { gap: 6 }, place.rise ? "rise" : "dropdown");
+  // A finger covers what is below the value it presses.
+  const above = useRef(false);
 
   const clear = useCallback(() => {
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -49,27 +48,51 @@ export function useReveal(ref: RefObject<HTMLElement | null>, text: string | nul
     setOpen(false);
   }, [clear]);
   const cut = () => Boolean(text && ref.current && (always || isCut(ref.current)));
-  const show = () => {
-    const element = ref.current;
-    if (!element || !cut()) return;
-    const rect = element.getBoundingClientRect();
-    setPlace({ align: rect.left + rect.width / 2 > window.innerWidth / 2 ? "right" : "left", rise: rect.bottom > (window.visualViewport?.height ?? window.innerHeight) * 0.7 });
+  const show = (touching: boolean) => {
+    if (!cut()) return;
+    above.current = touching;
     setOpen(true);
   };
   useEffect(() => clear, [clear]);
-  // Any press, or a scroll, ends it.
+  // Any press, a scroll or a resize ends it.
   useEffect(() => {
     if (!open) return;
+    const viewport = window.visualViewport;
     document.addEventListener("pointerdown", hide, true);
     window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    viewport?.addEventListener("resize", hide);
     return () => {
       document.removeEventListener("pointerdown", hide, true);
       window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+      viewport?.removeEventListener("resize", hide);
     };
   }, [open, hide]);
 
+  // Placed as it mounts, before it paints: below the value, or above where there is no room
+  // below, kept inside the visible window and wrapped to its width.
+  const place = useCallback(
+    (tip: HTMLDivElement | null) => {
+      const element = ref.current;
+      if (!tip || !element) return;
+      const viewport = window.visualViewport;
+      const left = viewport?.offsetLeft ?? 0;
+      const top = viewport?.offsetTop ?? 0;
+      const region = { left, top, right: left + (viewport?.width ?? window.innerWidth), bottom: top + (viewport?.height ?? window.innerHeight) };
+      Object.assign(tip.style, { left: "0px", top: "0px", width: "", maxHeight: "", maxWidth: `${Math.min(MAX_WIDTH, region.right - region.left - 2 * MARGIN)}px` });
+      const placed = placeTooltip(element.getBoundingClientRect(), { width: tip.offsetWidth, height: tip.offsetHeight }, region, {
+        margin: MARGIN,
+        gap: 6,
+        prefer: above.current ? "above" : "below",
+      });
+      Object.assign(tip.style, { left: `${placed.left}px`, top: `${placed.top}px`, width: `${placed.width}px`, maxHeight: `${placed.maxHeight}px`, visibility: "visible" });
+    },
+    [ref],
+  );
+
   const press = useLongPress(() => {
-    show();
+    show(true);
     timer.current = window.setTimeout(hide, TOUCH_MS);
   });
   const props = {
@@ -77,7 +100,7 @@ export function useReveal(ref: RefObject<HTMLElement | null>, text: string | nul
     onPointerEnter: (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
       clear();
-      timer.current = window.setTimeout(show, HOVER_MS);
+      timer.current = window.setTimeout(() => show(false), HOVER_MS);
     },
     // A touch that lifts ends its press, not the reveal it opened. A mouse press acts on the
     // element, so it ends a pause still running.
@@ -91,9 +114,9 @@ export function useReveal(ref: RefObject<HTMLElement | null>, text: string | nul
     },
   };
   const tip =
-    open && text && anchor.style
+    open && text
       ? createPortal(
-          <div role="tooltip" className={cx(styles.tip, mono && styles.mono)} style={{ ...anchor.style, maxWidth: Math.min(MAX_WIDTH, anchor.bounds?.maxWidth ?? MAX_WIDTH), maxHeight: anchor.bounds?.maxHeight }}>
+          <div ref={place} role="tooltip" className={cx(styles.tip, mono && styles.mono)}>
             {text}
           </div>,
           document.body,

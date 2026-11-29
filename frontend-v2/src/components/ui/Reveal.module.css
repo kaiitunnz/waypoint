@@ -1,4 +1,10 @@
+/* Hidden until Reveal.tsx has measured and placed it. */
 .tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  box-sizing: border-box;
   z-index: var(--z-toast);
   padding: 6px 10px;
   border: 1px solid var(--line-strong);
@@ -14,9 +20,11 @@
   pointer-events: none;
 }
 
+/* A machine string has no word breaks to wrap at: it fills each line. */
 .mono {
   font-family: var(--mono);
   font-size: var(--f-code);
+  word-break: break-all;
 }
 
 /* A long press reveals the value, so it must not select text or raise the system's callout. */

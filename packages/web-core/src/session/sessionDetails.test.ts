@@ -91,7 +91,6 @@ describe("sessionDetails", () => {
   it("labels a confirmed model by the one that ran, and an unconfirmed one as such", () => {
     const confirmed = row(sessionDetails(session({ resolved_model: "claude-opus-4-8", model: "opus" })), "model");
     expect(confirmed?.note).toBeUndefined();
-    expect(confirmed?.title).toBe("claude-opus-4-8");
     expect(confirmed?.value).toMatch(/Opus/);
 
     const selected = row(sessionDetails(session({ model: "opus", resolved_model: null })), "model");

@@ -10,7 +10,7 @@ function Value({ row }: { row: DetailRow }) {
   // A machine string or path has no file name, so the whole value is cut from its left.
   if (row.kind === "machine") return <PathLabel dir={row.value} base="" full={row.value} folder />;
   return (
-    <span className={styles.text} title={row.title}>
+    <span className={styles.text}>
       {row.value}
       {row.note ? <span className={styles.note}>{row.note}</span> : null}
     </span>

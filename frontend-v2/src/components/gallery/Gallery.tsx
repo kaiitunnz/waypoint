@@ -248,6 +248,7 @@ export function Gallery() {
         <LinkRow label="Appearance" detail="Dark" href="/gallery" />
         <SettingsRow label="Folder" detail="~/waypoint" mono onPress={() => {}} />
         <SettingsRow label="Usage limits from" detail="Provider, an account with a name too long for its row" onPress={() => {}} />
+        <SettingsRow label="Search path" detail="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin:/home/dev/.local/bin:/opt/toolchain/current/bin" mono onPress={() => {}} />
       </SettingsSection>
 
       <SectionHeading title="Choice row" dense />

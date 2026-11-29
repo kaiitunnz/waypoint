@@ -33,8 +33,8 @@ function clamp(value: number, low: number, high: number): number {
 }
 
 // Where a tooltip of `size` goes beside `anchor` inside `region` (the visible part of the page):
-// below or above it, with its edge on the anchor's nearer-to-centre side and shifted back inside
-// the region where that side would run past an edge.
+// below or above it, flush with the anchor's edge that is nearer the region's edge so that it grows
+// toward the centre, and shifted back inside the region where it would still run past an edge.
 export function placeTooltip(anchor: Box, size: TooltipSize, region: Box, { margin = 8, gap = 6, prefer = "below" }: PlacementOptions = {}): TooltipPlacement {
   const low = region.left + margin;
   const high = region.right - margin;

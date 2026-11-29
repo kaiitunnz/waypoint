@@ -80,13 +80,16 @@ export function useReveal(ref: RefObject<HTMLElement | null>, text: string | nul
       const left = viewport?.offsetLeft ?? 0;
       const top = viewport?.offsetTop ?? 0;
       const region = { left, top, right: left + (viewport?.width ?? window.innerWidth), bottom: top + (viewport?.height ?? window.innerHeight) };
-      Object.assign(tip.style, { left: "0px", top: "0px", width: "", maxHeight: "", maxWidth: `${Math.min(MAX_WIDTH, region.right - region.left - 2 * MARGIN)}px` });
-      const placed = placeTooltip(element.getBoundingClientRect(), { width: tip.offsetWidth, height: tip.offsetHeight }, region, {
+      Object.assign(tip.style, { left: "0px", top: "0px", maxHeight: "", maxWidth: `${Math.min(MAX_WIDTH, region.right - region.left - 2 * MARGIN)}px` });
+      // The measured size is fractional, and `placeTooltip` leaves it the room it was measured in, so
+      // the width is not set: a rounded one would wrap the last word.
+      const size = tip.getBoundingClientRect();
+      const placed = placeTooltip(element.getBoundingClientRect(), { width: size.width, height: size.height }, region, {
         margin: MARGIN,
         gap: 6,
         prefer: above.current ? "above" : "below",
       });
-      Object.assign(tip.style, { left: `${placed.left}px`, top: `${placed.top}px`, width: `${placed.width}px`, maxHeight: `${placed.maxHeight}px`, visibility: "visible" });
+      Object.assign(tip.style, { left: `${placed.left}px`, top: `${placed.top}px`, maxHeight: `${placed.maxHeight}px`, visibility: "visible" });
     },
     [ref],
   );

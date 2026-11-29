@@ -15,7 +15,7 @@ import { ChoiceField } from "@/components/ui/Choice";
 import { TitleField } from "@/components/ui/TitleField";
 import { usePointerUI } from "@/lib/layout";
 
-import { Disclosure, EnvField, LinesField } from "./AdvancedFields";
+import { ARGS_FORMAT, CONFIG_FORMAT, Disclosure, EnvField, LinesField } from "./AdvancedFields";
 import { FolderField } from "./FolderField";
 import { agentOptions, transportOptions } from "./options";
 import styles from "./LaunchFields.module.css";
@@ -184,11 +184,12 @@ function Advanced({ form, busy }: { form: LaunchForm; busy: boolean }) {
             <EnvField entries={form.envEntries} onChange={form.setEnvEntries} disabled={busy} />
           </div>
           {caps.supportsCustomArgs ? (
-            <LinesField label="CLI arguments" value={form.customArgsText} onChange={form.setCustomArgsText} disabled={busy} />
+            <LinesField label="CLI arguments" format={ARGS_FORMAT} value={form.customArgsText} onChange={form.setCustomArgsText} disabled={busy} />
           ) : null}
           {caps.supportsConfigOverrides ? (
             <LinesField
               label="Config overrides"
+              format={CONFIG_FORMAT}
               value={form.configOverridesText}
               onChange={form.setConfigOverridesText}
               disabled={busy}

@@ -8,7 +8,7 @@ import { settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 import { selectUsageSource, usageSourceChoices } from "@waypoint/web-core/usageLimitSource";
 
-import { Disclosure, LinesField } from "@/components/launch/AdvancedFields";
+import { ARGS_FORMAT, CONFIG_FORMAT, Disclosure, LinesField } from "@/components/launch/AdvancedFields";
 import { ChoiceRow, type ChoiceOption } from "@/components/ui/Choice";
 import { SettingsSection } from "@/components/ui/Settings";
 import { TitleField } from "@/components/ui/TitleField";
@@ -144,10 +144,10 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
               ) : (
                 <>
                   {c.launchSettings?.supports_custom_args ? (
-                    <LinesField label="CLI arguments" value={c.argsText} onChange={c.setArgsText} disabled={busy} staged={c.changed.args} />
+                    <LinesField label="CLI arguments" format={ARGS_FORMAT} value={c.argsText} onChange={c.setArgsText} disabled={busy} staged={c.changed.args} />
                   ) : null}
                   {c.launchSettings?.supports_config_overrides ? (
-                    <LinesField label="Config overrides" value={c.configOverridesText} onChange={c.setConfigOverridesText} disabled={busy} staged={c.changed.config} />
+                    <LinesField label="Config overrides" format={CONFIG_FORMAT} value={c.configOverridesText} onChange={c.setConfigOverridesText} disabled={busy} staged={c.changed.config} />
                   ) : null}
                   <SettingsEnv controller={c} disabled={busy} />
                 </>

@@ -83,8 +83,14 @@ export function EnvField({ entries, onChange, disabled }: EnvFieldProps) {
 
 const firstLine = (text: string) => text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
 
+// The accepted format of each lines field, as v1's settings modal words it.
+export const ARGS_FORMAT = "One argument per line";
+export const CONFIG_FORMAT = 'key="value" per line';
+
 interface LinesFieldProps {
   label: string;
+  // The format hint, shown while the field is empty.
+  format: string;
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
@@ -92,11 +98,11 @@ interface LinesFieldProps {
 }
 
 // One machine string per line, such as CLI arguments.
-export function LinesField({ label, value, onChange, disabled, staged }: LinesFieldProps) {
+export function LinesField({ label, format, value, onChange, disabled, staged }: LinesFieldProps) {
   const pointer = usePointerUI();
   const id = useId();
   const area = (
-    <TextArea id={id} rows={3} mono value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} />
+    <TextArea id={id} rows={3} mono placeholder={format} value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} />
   );
   if (!pointer) {
     return (

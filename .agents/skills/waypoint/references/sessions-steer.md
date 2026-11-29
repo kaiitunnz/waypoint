@@ -12,7 +12,7 @@ session without a terminal pane, after a backend restart, reconnect or settings
 change). It goes out once the dialog is answered or the restore succeeds; after
 a failed restore, once the session is reconnected. While the scheduler is held
 (`references/scheduling.md`), no held message goes out on its own; `release`
-still delivers.
+and `release-all` still deliver.
 
 A send to a `claude_tty` session exits 1 with a `409` when the message was not,
 or may not have been, submitted, or when an earlier send's text is still in the

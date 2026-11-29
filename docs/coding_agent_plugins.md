@@ -349,7 +349,8 @@ A restore that raises or times out records "Could not restore this session:
 messages held for it go out in order after a successful reconnect. An agent or
 scheduled send to an exited session that still holds messages reopens it and
 goes after them. A held message whose send fails as a restart begins is sent
-again, so the agent can receive it twice.
+again, so the agent can receive it twice. While the scheduler is held, held
+messages stay queued through a restore.
 
 A plugin that raises in `setup`, `transport_view` or `register_routes` is
 unavailable, as is a backend or transport no plugin provides. It is logged by

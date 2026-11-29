@@ -124,20 +124,24 @@ waypoint schedule resume
 waypoint schedule list    # `scheduler` carries the state
 ```
 
-While held, nothing is delivered automatically:
+While held, the scheduler and the held message queue deliver nothing on their
+own:
 
 - No scheduled launch or message fires: one-time, recurring or `--when-idle`.
   No recurring occurrence is claimed or advanced.
 - No held session message goes out on its own, whatever its origin or
   `hold_reason` (`references/sessions-steer.md`), and board and inbox wakes are
-  held too.
+  queued with them.
+
+The telemetry digest and notifications run as usual.
 
 Creating and deleting schedules works as usual, and explicit sends still go out:
 `sessions send`, `sessions held release` and `release-all`, and
 `schedule message send-now`, which also consumes a due recurring occurrence. A
 send that has to queue, or that waits behind messages already held, stays queued
 until it is released or the hold ends. A launch or delivery already under way
-when the hold is made completes.
+when the hold is made completes. A due scheduled message still waiting behind
+another send to its session is queued instead, and counts as sent.
 
 `resume` delivers by the normal rules: overdue one-time items fire, a recurring
 occurrence missed by more than 60 s is skipped, and held messages go out as they
@@ -152,15 +156,18 @@ under `scheduler`:
  "note": "restored from the 08:00 copy", "paused": ["schedules", "held_messages"]}
 ```
 
-`reason` is `command` (`schedule hold`) or `startup` (the backend started held).
+`reason` is `command` (`schedule hold`) or `startup` (a start request file).
 
 ### Starting the backend held
 
 Write a file named `hold-scheduler-on-next-start` into the backend's data
-directory (`data_dir`; under `waypointctl`, `WAYPOINT_STACK_BACKEND_DATA_DIR`)
-before the start. The backend starts held, keeps the file's text as the `note`
-and deletes the file, so it holds that one start. A hold already in the database
-keeps its `since` and `reason` and takes the note.
+directory before the start. That directory is `data_dir`; under `waypointctl` it
+is `WAYPOINT_STACK_BACKEND_DATA_DIR`, by default `~/.waypoint/backend-data`,
+whatever `data_dir` the YAML names.
+
+The backend starts held, keeps the file's text as the `note` and deletes the
+file. The file asks for a hold once, and the hold lasts until `resume`. A hold
+already in the database keeps its `since` and `reason` and takes the note.
 
 ## Notes
 

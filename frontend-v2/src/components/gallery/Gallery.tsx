@@ -27,6 +27,7 @@ import { SectionHeading } from "@/components/ui/SectionHeading";
 import { Select } from "@/components/ui/Select";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { ChoiceField, ChoiceRow } from "@/components/ui/Choice";
+import { TitleField } from "@/components/ui/TitleField";
 import { LinkRow, PickerRow, SettingsRow, SettingsSection, SwitchRow } from "@/components/ui/Settings";
 import { StatusLamp, type LampState } from "@/components/ui/StatusLamp";
 import { useToast } from "@/components/ui/Toast";
@@ -55,6 +56,7 @@ export function Gallery() {
   const [folded, setFolded] = useState(true);
   const [on, setOn] = useState(true);
   const [choice, setChoice] = useState("high");
+  const [title, setTitle] = useState("Fix the retry loop");
   const [picked, setPicked] = useState("Lock around release");
 
   return (
@@ -277,6 +279,11 @@ export function Gallery() {
           { value: "low", label: "Low" },
         ]}
       />
+
+      <SectionHeading title="Title field" dense />
+      <div className={styles.fields}>
+        <TitleField value={title} onChange={setTitle} staged={title !== "Fix the retry loop"} />
+      </div>
 
       <SectionHeading title="File thumbnails" dense />
       <div className={styles.row}>

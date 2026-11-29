@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { EmptyState } from "@/components/ui/EmptyState";
 import { StagedDot } from "@/components/ui/StagedDot";
@@ -14,14 +14,16 @@ export type PaneTab = "overview" | "changes" | "files" | "settings";
 
 const TABS: { id: PaneTab; label: string }[] = [
   { id: "overview", label: "Overview" },
+  { id: "settings", label: "Settings" },
   { id: "changes", label: "Changes" },
   { id: "files", label: "Files" },
-  { id: "settings", label: "Settings" },
 ];
 
 interface SidePaneProps {
   tab: PaneTab;
   onTab: (tab: PaneTab) => void;
+  // A change is applying: the tabs wait until its outcome has been seen.
+  tabsLocked: boolean;
   // The settings form, once its tab has been visited. It stays mounted, hidden, while
   // another tab shows, so its draft is not lost.
   settings: ReactNode;
@@ -34,11 +36,11 @@ interface SidePaneProps {
 }
 
 // The terminal is a main-pane view, never a tab here.
-export function SidePane({ tab, onTab, settings, settingsStaged, inspector, onClose }: SidePaneProps) {
+export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, inspector, onClose }: SidePaneProps) {
   const tabs = useRef<Record<PaneTab, HTMLButtonElement | null>>({ overview: null, changes: null, files: null, settings: null });
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (tabsLocked || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const index = TABS.findIndex((item) => item.id === tab);
     const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: TABS.length - 1 }[event.key];
     if (next === undefined) return;
@@ -47,6 +49,24 @@ export function SidePane({ tab, onTab, settings, settingsStaged, inspector, onCl
     onTab(target);
     tabs.current[target]?.focus();
   };
+  const tablist = useRef<HTMLDivElement>(null);
+  // Focus follows the form off the screen: when it unmounts under a focused button, or the pane
+  // is sent to the Settings tab from elsewhere, the tab takes it.
+  const showingSettings = Boolean(settings);
+  const wasShowing = useRef(false);
+  useEffect(() => {
+    const active = document.activeElement;
+    const lost = wasShowing.current && !showingSettings && (!active || active === document.body);
+    wasShowing.current = showingSettings;
+    if (lost) tabs.current[tab]?.focus();
+  }, [showingSettings, tab]);
+  useEffect(() => {
+    if (tab !== "settings") return;
+    const timer = window.setTimeout(() => {
+      if (!tablist.current?.contains(document.activeElement)) tabs.current.settings?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [tab]);
   const close = onClose ? (
     <span className={styles.close}>
       <PanelButton panel="pane" size="sm" control={{ open: true, toggle: onClose }} />
@@ -55,7 +75,7 @@ export function SidePane({ tab, onTab, settings, settingsStaged, inspector, onCl
   return (
     <aside className={styles.pane} aria-label="Session details">
       <div className={styles.top}>
-        <div role="tablist" aria-label="Side pane" className={styles.tabs} onKeyDown={onKeyDown}>
+        <div ref={tablist} role="tablist" aria-label="Side pane" className={styles.tabs} onKeyDown={onKeyDown}>
           {TABS.map((item) => (
             <button
               key={item.id}
@@ -68,6 +88,7 @@ export function SidePane({ tab, onTab, settings, settingsStaged, inspector, onCl
               aria-selected={item.id === tab}
               aria-controls={item.id === tab ? "pane-panel" : undefined}
               tabIndex={item.id === tab ? 0 : -1}
+              disabled={tabsLocked && item.id !== tab}
               className={cx(styles.tab, item.id === tab && styles.on)}
               onClick={() => onTab(item.id)}
             >

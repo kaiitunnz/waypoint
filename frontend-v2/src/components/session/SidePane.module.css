@@ -22,8 +22,9 @@
   flex: 1 1 auto;
   align-self: stretch;
   align-items: flex-end;
-  gap: 18px;
-  padding: 0 20px;
+  gap: 14px;
+  min-width: 0;
+  padding: 0 16px;
 }
 
 .close {
@@ -40,6 +41,11 @@
   border-bottom: 2px solid transparent;
   font-size: var(--f-body);
   color: var(--faint);
+}
+
+.tab:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .on {

@@ -48,10 +48,12 @@ export function SessionSettings({ session, assistant, onApplied, onDone, onBusyC
     onBusyChange?.(applying);
     return () => onBusyChange?.(false);
   }, [applying, onBusyChange]);
+  // Until the session's values are in, the blank draft differs from them.
+  const staged = dirty && !loading && !loadError;
   useEffect(() => {
-    onStagedChange?.(dirty);
+    onStagedChange?.(staged);
     return () => onStagedChange?.(false);
-  }, [dirty, onStagedChange]);
+  }, [staged, onStagedChange]);
 
   const fields = loading ? (
     <p className={styles.note}>Loading settings…</p>

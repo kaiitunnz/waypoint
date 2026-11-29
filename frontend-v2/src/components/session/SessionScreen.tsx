@@ -90,9 +90,9 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   // closes, so a draft survives a visit to another tab.
   const [settingsMounted, setSettingsMounted] = useState(false);
   const [settingsStaged, setSettingsStaged] = useState(false);
-  // A change applied from the pane is going through: the pane stays until it has been seen to end.
+  // A change applied from the pane is going through: the pane and its tabs stay until it has been
+  // seen to end, so a failure is always seen.
   const [settingsBusy, setSettingsBusy] = useState(false);
-  const holdSettings = settingsBusy;
   const [sheetOpen, setSheetOpen] = useState(false);
   const reportFailure = useFailureToast();
   // The composer portals its drop overlay here.
@@ -112,7 +112,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   // for this visit only.
   const [paneBesideTerminal, setPaneBesideTerminal] = useState(false);
   const switchView = (next: SessionView) => {
-    if (next === view || holdSettings) return;
+    if (next === view || settingsBusy) return;
     setView(next);
     setPaneBesideTerminal(false);
   };
@@ -295,9 +295,13 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       ? { open: paneBesideTerminal, toggle: () => setPaneBesideTerminal((open) => !open) }
       : panels.pane;
   const paneColumn = columns && sidePane.open;
-  const paneControl: PanelControl = holdSettings ? { ...sidePane, toggle: () => undefined } : sidePane;
-  const closePaneDrawer = holdSettings ? () => undefined : panels.closeDrawer;
+  const paneControl: PanelControl = settingsBusy ? { ...sidePane, toggle: () => undefined } : sidePane;
+  const closePaneDrawer = settingsBusy ? () => undefined : panels.closeDrawer;
+  // Leaving the Settings tab keeps the form only while it holds a draft; a clean one reloads the
+  // session's values on the next visit.
   const selectPaneTab = (tab: PaneTab) => {
+    if (settingsBusy) return;
+    if (paneTab === "settings" && tab !== "settings" && !settingsStaged) setSettingsMounted(false);
     setPaneTab(tab);
     if (tab === "settings") setSettingsMounted(true);
   };
@@ -381,6 +385,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const paneProps = {
     tab: paneTab,
     onTab: selectPaneTab,
+    tabsLocked: settingsBusy,
     settings: paneSettingsView,
     settingsStaged,
     inspector: paneInspector,

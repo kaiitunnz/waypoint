@@ -28,7 +28,8 @@ waypoint sessions held release <held-message-id>
 
 A held or scheduled message that cannot be submitted is kept here with
 `hold_reason: "unsent"` and goes out only on `release`; a later wake also revives
-an unsent wake. It is dropped if the human submits its text from the input box.
+an unsent wake. One without attachments is dropped if the human submits its text
+from the input box.
 While an earlier send's text is in the box, the other held messages wait, whatever
 they were held for, and a `release` of one fails and leaves it as it was.
 

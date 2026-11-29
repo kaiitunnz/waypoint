@@ -72,6 +72,7 @@ _DELETE_ROW = b"\x15"
 # Deletes sent per round, which empties about 100 rows. Each is framed like a
 # typed piece, or the TUI reads the run of them as a paste.
 _CLEAR_BATCH = 200
+# Rounds before giving up on emptying the composer.
 _CLEAR_ROUNDS = 20
 _NOT_SUBMITTED = "the message was typed into the session's input but not submitted"
 _STILL_HELD = (

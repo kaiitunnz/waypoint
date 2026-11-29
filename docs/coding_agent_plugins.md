@@ -742,9 +742,10 @@ confirms the submit when the composer is then empty (ghost text aside) or a dial
 or panel has taken its place. Otherwise the send fails. It deletes what it typed
 if the composer was empty before and the text showed there; else, or if the
 deletion fails, the text stays and later sends are refused until it is gone, one
-repeating it with the base error. A backend restart forgets that text; then only
-a send repeating it is refused. It reads the lines the agent takes from the
-transcript.
+repeating it with the base error. Text still in the composer once a dialog or
+panel closes refuses later sends too. A backend restart forgets that text; then
+only a send repeating it is refused. `claude_tty` reads the lines the agent takes
+from the transcript.
 
 The generic tmux transport presses `Enter` until the agent's confirmer reports the
 message gone, a dialog opens or its attempts run out. It raises no error: the

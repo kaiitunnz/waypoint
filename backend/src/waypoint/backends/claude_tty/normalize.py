@@ -665,6 +665,7 @@ class TypedPrompt:
 
     # The line as it was typed.
     text: str
+    # The transcript record's timestamp.
     submitted_at: datetime
 
     def matches(self, message: str) -> bool:

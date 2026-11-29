@@ -183,11 +183,13 @@ export function usagePanelModel(session: SessionRecord | null, catalog?: Backend
 // One bar of the inspector's Context and limits: the context window, then each rate-limit window.
 export interface UsageBar {
   id: string;
+  // The context window, or a rate-limit window.
+  kind: "context" | "window";
   label: string;
   // Null where the fill is unknown.
   percent: number | null;
   tone: UsageTone;
-  // "620k of 1M", "resets in 1h 12m".
+  // "620K of 1M", "resets in 1h 12m".
   detail: string | null;
 }
 
@@ -199,6 +201,7 @@ export function usageBars(model: UsagePanelModel, now: number = serverNow()): Us
     const window = contextWindowTokens !== null ? formatCompactNumber(contextWindowTokens) : null;
     bars.push({
       id: "context",
+      kind: "context",
       label: "Context",
       percent: model.contextPercent,
       tone: model.contextTone,
@@ -216,6 +219,7 @@ export function usageBars(model: UsagePanelModel, now: number = serverNow()): Us
     const resets = formatResetsIn(window.resets_at, now);
     bars.push({
       id: `window-${window.id}`,
+      kind: "window",
       label: window.label,
       percent,
       tone: usageTone(percent),

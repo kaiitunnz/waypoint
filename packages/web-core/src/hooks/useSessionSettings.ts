@@ -16,12 +16,14 @@ import {
 } from "../api";
 import type { BackendCatalog } from "../backends";
 import type {
+  AssistantSettingsSource,
   Backend,
   BackendCapabilities,
   BackendModelOption,
   LaunchSettingsUpdate,
   SessionLaunchSettings,
   SessionRecord,
+  SessionTransport,
   TransportSettingsOption,
   UsageProviderOption,
 } from "../types";
@@ -94,6 +96,20 @@ export interface AssistantSettingsControls {
     threadId: string,
     accountProfileId: string | null,
   ) => Promise<void>;
+}
+
+// The controller's controls over an assistant page's lifecycle callbacks.
+export function assistantSettingsControls(
+  source: Pick<AssistantSettingsSource, "onSwitchBackend" | "onAttachThread">,
+): AssistantSettingsControls {
+  return {
+    onSwitchBackend: async (backend, transport, accountProfileId) => {
+      await source.onSwitchBackend(backend, transport as SessionTransport, accountProfileId);
+    },
+    onAttachThread: async (backend, threadId, accountProfileId) => {
+      await source.onAttachThread(backend, threadId, accountProfileId);
+    },
+  };
 }
 
 export interface UseSessionSettingsParams {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceGitFileStatus, WorkspaceGitStatus } from "../api";
-import { changeLetter, summarizeChanges } from "./changesSummary";
+import { changeLetter, changesCountText, summarizeChanges } from "./changesSummary";
 
 const file = (path: string, indexStatus = " ", worktreeStatus = " ", untracked = false): WorkspaceGitFileStatus => ({
   path,
@@ -49,5 +49,11 @@ describe("summarizeChanges", () => {
   it("carries the branch and whether HEAD is detached", () => {
     expect(summarizeChanges(status([]))).toMatchObject({ count: 0, branch: "fix/held-race", detached: false });
     expect(summarizeChanges(status([], { branch: null, detached: true }))).toMatchObject({ branch: null, detached: true });
+  });
+});
+
+describe("changesCountText", () => {
+  it("says none, one file, or how many", () => {
+    expect([0, 1, 3].map(changesCountText)).toEqual(["None", "1 file", "3 files"]);
   });
 });

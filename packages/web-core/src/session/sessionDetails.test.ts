@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SessionRecord } from "../types";
-import { isManaged, sessionDetails, threadIdOf } from "./sessionDetails";
+import { sessionDetails, threadIdOf } from "./sessionDetails";
 
 const session = (overrides: Partial<SessionRecord> = {}): SessionRecord =>
   ({
@@ -101,8 +101,6 @@ describe("sessionDetails", () => {
   it("calls attached and managed sessions by how they are held", () => {
     expect(row(sessionDetails(session({ source: "managed" })), "source")?.value).toBe("Managed");
     expect(row(sessionDetails(session({ source: "attached_tmux" })), "source")?.value).toBe("Attached");
-    expect(isManaged(session({ source: "managed" }))).toBe(true);
-    expect(isManaged(session({ source: "attached_tmux" }))).toBe(false);
   });
 
   it("gives the assistant no folder or interface", () => {
@@ -118,8 +116,19 @@ describe("sessionDetails", () => {
     for (const id of ["session", "thread", "branch"]) expect(row(rows, id)?.kind).toBe("id");
   });
 
-  it("formats the creation time without a year in the current year", () => {
-    const created = row(sessionDetails(session({ created_at: "2020-01-02T03:04:00" })), "created")?.value;
-    expect(created).toBe("Jan 2, 2020, 03:04");
+  describe("creation time", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("names the year when it is not the current one", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 5, 1));
+      expect(row(sessionDetails(session({ created_at: "2020-01-02T03:04:00" })), "created")?.value).toBe("Jan 2, 2020, 03:04");
+    });
+
+    it("leaves the year out in the current one", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 5, 1));
+      expect(row(sessionDetails(session({ created_at: "2026-01-02T03:04:00" })), "created")?.value).toBe("Jan 2, 03:04");
+    });
   });
 });

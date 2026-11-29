@@ -140,6 +140,7 @@ describe("usageBars", () => {
       }),
     });
     expect(shown.map((bar) => bar.id)).toEqual(["context", "window-5h", "window-wk"]);
+    expect(shown.map((bar) => bar.kind)).toEqual(["context", "window", "window"]);
     expect(shown[0]).toMatchObject({ label: "Context", percent: 62, tone: "good", detail: "620K of 1M" });
     expect(shown[1]).toMatchObject({ percent: 77, tone: "warn", detail: "resets in 1h 12m" });
     expect(shown[2]).toMatchObject({ percent: 16, tone: "good", detail: null });

@@ -32,10 +32,13 @@ describe("settingsEnvEntries", () => {
     ]);
   });
 
-  it("lists added rows after the existing ones with their own ids", () => {
-    const added: NewEnvEntry[] = [{ id: 4, key: "NEW", value: "v" }];
-    const rows = settingsEnvEntries(EXISTING, added);
-    expect(rows.at(-1)).toEqual({ id: 4, key: "NEW", value: "v", added: true });
+  it("numbers added rows after the whole existing list", () => {
+    const added: NewEnvEntry[] = [{ id: 7, key: "NEW", value: "v" }, { id: 9, key: "TWO", value: "w" }];
+    expect(settingsEnvEntries(EXISTING, added).slice(3)).toEqual([
+      { id: 4, key: "NEW", value: "v", added: true },
+      { id: 5, key: "TWO", value: "w", added: true },
+    ]);
+    expect(settingsEnvEntries(EXISTING, added, ["DEBUG"]).slice(2).map((row) => row.id)).toEqual([4, 5]);
   });
 });
 
@@ -45,7 +48,7 @@ describe("applyEnvEntries", () => {
 
   it("round-trips untouched, replaced, removed and added rows", () => {
     const existing: ExistingEnvEntry[] = [keep("A"), { key: "B", op: "replace", value: "new" }, { key: "C", op: "remove", value: "" }];
-    const added: NewEnvEntry[] = [{ id: 4, key: "D", value: "d" }];
+    const added: NewEnvEntry[] = [{ id: 1, key: "D", value: "d" }];
     expect(round(existing, added)).toEqual({ existing, added });
   });
 
@@ -68,16 +71,24 @@ describe("applyEnvEntries", () => {
     expect(applyEnvEntries(rows, EXISTING).existing[0]).toEqual({ key: "GH_TOKEN", op: "replace", value: "" });
   });
 
-  it("keeps an added row's id as the editor numbers it, even where it equals a hidden key's", () => {
-    // The last key is hidden, so the first added row takes id 2 — the hidden key's own id.
+  it("keeps every row's id unique when a hidden key comes back after a row was added", () => {
+    // The last key is hidden, so the editor numbers the first added row 2: the hidden key's own id.
     const existing = [keep("A"), keep("HIDDEN")];
     let rows = settingsEnvEntries(existing, [], ["HIDDEN"]);
     rows = addEnvEntry(rows);
     rows = updateEnvEntry(rows, 2, { key: "NEW", value: "v" });
     const applied = applyEnvEntries(rows, existing);
-    expect(applied.added).toEqual([{ id: 2, key: "NEW", value: "v" }]);
+    expect(applied.added).toEqual([{ id: 1, key: "NEW", value: "v" }]);
     expect(applied.existing).toEqual(existing);
-    // And back: the added row survives with the same id.
-    expect(settingsEnvEntries(applied.existing, applied.added, ["HIDDEN"]).map((row) => row.id)).toEqual([1, 2]);
+    const shown = settingsEnvEntries(applied.existing, applied.added);
+    expect(shown.map((row) => [row.id, row.key])).toEqual([
+      [1, "A"],
+      [2, "HIDDEN"],
+      [3, "NEW"],
+    ]);
+    // Editing the added row leaves the key that came back alone.
+    const edited = applyEnvEntries(updateEnvEntry(shown, 3, { value: "changed" }), existing);
+    expect(edited.existing).toEqual(existing);
+    expect(edited.added).toEqual([{ id: 1, key: "NEW", value: "changed" }]);
   });
 });

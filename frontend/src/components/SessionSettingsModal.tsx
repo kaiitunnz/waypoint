@@ -16,9 +16,10 @@ import {
   useBackendCatalog,
 } from "@waypoint/web-core/backends";
 import { trapTabFocus } from "@waypoint/web-core/keyboard";
-import type { AssistantThreadOption, Backend, SessionRecord, SessionTransport } from "@waypoint/web-core/types";
+import type { AssistantThreadOption, Backend, SessionRecord } from "@waypoint/web-core/types";
 import { applyErrorMessage, settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
 import {
+  assistantSettingsControls,
   useSessionSettings,
   type AssistantSettingsControls,
 } from "@waypoint/web-core/hooks/useSessionSettings";
@@ -66,21 +67,10 @@ export function SessionSettingsModal({
   const [threads, setThreads] = useState<AssistantThreadOption[]>([]);
   const [threadsLoaded, setThreadsLoaded] = useState(false);
 
-  const assistantControls = useMemo<AssistantSettingsControls | undefined>(() => {
-    if (!isAssistant || !assistant) return undefined;
-    return {
-      onSwitchBackend: async (backend, transport, profileId) => {
-        await assistant.onSwitchBackend(
-          backend,
-          transport as SessionTransport,
-          profileId,
-        );
-      },
-      onAttachThread: async (backend, threadId, profileId) => {
-        await assistant.onAttachThread(backend, threadId, profileId);
-      },
-    };
-  }, [isAssistant, assistant]);
+  const assistantControls = useMemo<AssistantSettingsControls | undefined>(
+    () => (isAssistant && assistant ? assistantSettingsControls(assistant) : undefined),
+    [isAssistant, assistant],
+  );
 
   const controller = useSessionSettings({
     host,

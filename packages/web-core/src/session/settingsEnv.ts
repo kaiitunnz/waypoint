@@ -7,8 +7,8 @@ import { envRowState, type EnvEntry } from "../launch/env";
 // the staged profile owns are left out of the rows and left as they are.
 
 // Existing rows take their place in the whole list as an id, so a staged profile that
-// hides a key does not renumber the rest; an added row keeps its own id, which the editor
-// makes unique among the rows it shows.
+// hides a key does not renumber the rest. Added rows are numbered after the whole list,
+// so a hidden key that comes back never shares an id with one.
 export function settingsEnvEntries(existing: readonly ExistingEnvEntry[], added: readonly NewEnvEntry[], hiddenKeys: readonly string[] = []): EnvEntry[] {
   const hidden = new Set(hiddenKeys);
   const rows: EnvEntry[] = [];
@@ -19,7 +19,7 @@ export function settingsEnvEntries(existing: readonly ExistingEnvEntry[], added:
     else if (entry.op === "replace") rows.push({ id, key: entry.key, value: entry.value, original: "" });
     else rows.push({ id, key: entry.key, value: "" });
   });
-  for (const entry of added) rows.push({ id: entry.id, key: entry.key, value: entry.value, added: true });
+  added.forEach((entry, position) => rows.push({ id: existing.length + position + 1, key: entry.key, value: entry.value, added: true }));
   return rows;
 }
 
@@ -37,6 +37,6 @@ export function applyEnvEntries(entries: readonly EnvEntry[], existing: readonly
         return { key: entry.key, op: "keep", value: "" };
     }
   });
-  const added = entries.filter((row) => row.added).map((row): NewEnvEntry => ({ id: row.id, key: row.key, value: row.value }));
+  const added = entries.filter((row) => row.added).map((row, position): NewEnvEntry => ({ id: position + 1, key: row.key, value: row.value }));
   return { existing: nextExisting, added };
 }

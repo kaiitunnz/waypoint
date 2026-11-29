@@ -46,3 +46,7 @@ export function summarizeChanges(status: WorkspaceGitStatus | null): ChangesSumm
   }
   return { count: files.length, branch: status.branch, detached: status.detached, files };
 }
+
+export function changesCountText(count: number): string {
+  return count === 0 ? "None" : count === 1 ? "1 file" : `${count} files`;
+}

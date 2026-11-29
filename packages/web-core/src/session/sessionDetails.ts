@@ -51,10 +51,6 @@ export function threadIdOf(session: SessionRecord): string | null {
   return typeof thread === "string" && thread ? thread : null;
 }
 
-export function isManaged(session: SessionRecord): boolean {
-  return session.source === "managed";
-}
-
 const SOURCE_LABEL: Record<SessionRecord["source"], string> = {
   managed: "Managed",
   attached_tmux: "Attached",

@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EventRecord } from "../types";
 import { ev } from "../test-helpers";
-import { backgroundTasks } from "./backgroundTasks";
+import { backgroundCountText, backgroundStatusLine, backgroundTasks } from "./backgroundTasks";
 
 let sequence = 0;
 const next = () => (sequence += 1);
@@ -128,15 +128,107 @@ describe("backgroundTasks", () => {
     const events = [
       ...bashLaunch("b1", "bcmd1"),
       ...bashLaunch("b2", "bcmd2"),
-      note({ task_id: "bcmd2", tool_use_id: "b2", kind: "background_command", status: "completed", summary: "two" }),
       note({ task_id: "bcmd1", tool_use_id: "b1", kind: "background_command", status: "completed", summary: "one" }),
+      note({ task_id: "bcmd2", tool_use_id: "b2", kind: "background_command", status: "completed", summary: "two" }),
     ];
-    expect(backgroundTasks(events).finished.map((task) => task.id)).toEqual(["b1", "b2"]);
+    expect(backgroundTasks(events).finished.map((task) => task.id)).toEqual(["b2", "b1"]);
+  });
+
+  it("ends a task on a report whose status is killed, or any other that is not in progress", () => {
+    sequence = 0;
+    const events = [
+      ...bashLaunch("b1", "bcmd1"),
+      ...monitorLaunch("m1", "mon1"),
+      ...agentLaunch("a1", "agent1"),
+      note({ task_id: "bcmd1", tool_use_id: "b1", kind: "background_command", status: "killed", summary: "Background command was stopped" }),
+      note({ task_id: "mon1", tool_use_id: "m1", kind: "monitor", status: "timed_out", summary: "Monitor expired" }),
+      note({ task_id: "agent1", tool_use_id: "a1", kind: "agent", status: "error", summary: "Agent errored" }),
+    ];
+    const { running, finished } = backgroundTasks(events);
+    expect(running).toEqual([]);
+    expect(finished.map((task) => [task.id, task.status]).sort()).toEqual([
+      ["a1", "failed"],
+      ["b1", "stopped"],
+      ["m1", "stopped"],
+    ]);
+  });
+
+  it("keeps a task running on a report that says it is in progress", () => {
+    sequence = 0;
+    const events = [...bashLaunch("b1", "bcmd1"), note({ task_id: "bcmd1", tool_use_id: "b1", kind: "background_command", status: "running", summary: "still going" })];
+    expect(backgroundTasks(events).running.map((task) => task.id)).toEqual(["b1"]);
+  });
+
+  it("ends only its own task on a stop that names its launching call", () => {
+    sequence = 0;
+    const events = [
+      ...bashLaunch("b1", "bcmd1"),
+      ...bashLaunch("b2", "bcmd2"),
+      note({ task_id: "bcmd1", tool_use_id: "b1", kind: "background_command", status: "stopped", summary: "Background command was stopped" }),
+    ];
+    const { running, finished } = backgroundTasks(events);
+    expect(running.map((task) => task.id)).toEqual(["b2"]);
+    expect(finished.map((task) => task.id)).toEqual(["b1"]);
+  });
+
+  it("does not list a launch that errored or has no result yet", () => {
+    sequence = 0;
+    const denied = [call("d1", "Bash", { command: "npm run dev", run_in_background: true }), result("d1", "The user doesn't want to proceed with this tool use.", { is_error: true })];
+    const waiting = [call("w1", "Bash", { command: "npm run dev", run_in_background: true })];
+    const failedMonitor = [call("m9", "Monitor", { command: "tail -f log", description: "x" }), result("m9", "Monitor failed to start", { is_error: true })];
+    expect(backgroundTasks([...denied, ...waiting, ...failedMonitor])).toEqual({ running: [], finished: [] });
+  });
+
+  it("marks a label that comes from the command, not from a description", () => {
+    sequence = 0;
+    const events = [
+      call("b1", "Bash", { command: "npm run dev", run_in_background: true }),
+      result("b1", "Command running in background with ID: x1."),
+      ...bashLaunch("b2", "bcmd2"),
+    ];
+    expect(backgroundTasks(events).running.map((task) => [task.id, task.labelKind])).toEqual([
+      ["b1", "command"],
+      ["b2", "summary"],
+    ]);
   });
 
   it("reads events given out of order", () => {
     sequence = 0;
     const events = [...bashLaunch("b1", "bcmd1"), note({ task_id: "bcmd1", tool_use_id: "b1", kind: "background_command", status: "completed", summary: "done" })];
     expect(backgroundTasks([...events].reverse()).finished.map((task) => task.id)).toEqual(["b1"]);
+  });
+});
+
+describe("backgroundCountText", () => {
+  it("counts the running tasks, else the finished, else says none", () => {
+    sequence = 0;
+    const events = [...bashLaunch("b1", "bcmd1"), ...bashLaunch("b2", "bcmd2"), note({ task_id: "bcmd1", tool_use_id: "b1", kind: "background_command", status: "completed", summary: "done" })];
+    expect(backgroundCountText(backgroundTasks(events))).toBe("1 running");
+    expect(backgroundCountText(backgroundTasks(events, { exited: true }))).toBe("1 done");
+    expect(backgroundCountText(backgroundTasks([]))).toBe("None");
+  });
+});
+
+describe("backgroundStatusLine", () => {
+  afterEach(() => vi.useRealTimers());
+  const at = (iso: string) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(iso));
+  };
+
+  it("says how long ago a running task started, and its latest monitor event", () => {
+    sequence = 0;
+    const launch = monitorLaunch("m1", "mon1").map((event) => ({ ...event, ts: "2026-01-01T00:00:00Z" }));
+    const events = [...launch, note({ task_id: "mon1", kind: "monitor", summary: "event", event: "PASS" })];
+    at("2026-01-01T00:05:00Z");
+    expect(backgroundStatusLine(backgroundTasks(events).running[0])).toBe("Running, started 5 minutes ago, PASS");
+  });
+
+  it("names how a finished task ended, when, and what it used", () => {
+    sequence = 0;
+    const done = { ...note({ task_id: "agent1", tool_use_id: "a1", kind: "agent", status: "completed", summary: "x", usage: { tool_uses: 18, duration_ms: 120000 } }), ts: "2026-01-01T00:03:00Z" };
+    const events = [...agentLaunch("a1", "agent1"), done];
+    at("2026-01-01T00:05:00Z");
+    expect(backgroundStatusLine(backgroundTasks(events).finished[0])).toBe("Completed 2 minutes ago, 18 tool uses, 2m");
   });
 });

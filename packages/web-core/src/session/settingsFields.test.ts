@@ -74,6 +74,23 @@ describe("tuning fields", () => {
     expect(gates({ caps: restartOnly })).toMatchObject({ showPermission: true, showModel: true, showEffort: true });
   });
 
+  it.each([
+    ["permission", "supports_set_permission_mode", { showPermission: true, showModel: false, showEffort: false }],
+    ["model", "supports_set_model", { showPermission: false, showModel: true, showEffort: false }],
+    ["effort", "supports_set_effort", { showPermission: false, showModel: false, showEffort: true }],
+  ] as const)("shows only the %s knob when only its capability is set", (_name, prefix, expected) => {
+    const off = caps({ supports_set_permission_mode_inline: false, supports_set_model_inline: false, supports_set_effort_inline: false });
+    for (const suffix of ["_inline", "_with_restart"]) {
+      const only = { ...off, [`${prefix}${suffix}`]: true } as BackendCapabilities;
+      expect(gates({ caps: only })).toMatchObject(expected);
+    }
+  });
+
+  it("shows model and effort for a session on the default model, which has no selection", () => {
+    expect(gates({ model: null, effort: null }).showModel).toBe(true);
+    expect(gates({ model: null, effort: null }).showEffort).toBe(true);
+  });
+
   it("hides a knob the transport cannot apply, and all while the capabilities are unknown", () => {
     const none = caps({ supports_set_model_inline: false, supports_set_effort_inline: false, supports_set_permission_mode_inline: false });
     expect(gates({ caps: none })).toMatchObject({ showPermission: false, showModel: false, showEffort: false });

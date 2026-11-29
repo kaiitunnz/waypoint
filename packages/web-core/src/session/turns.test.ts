@@ -47,6 +47,20 @@ describe("groupTurns", () => {
     ).toEqual(["agent:1", "rule", "agent:1"]);
   });
 
+  it("stands every system note as a rule, whether or not a task card sits between them", () => {
+    expect(
+      shape(
+        turns([
+          ev(1, "system_note", "Restarted session to apply effort change"),
+          ev(2, "system_note", "Restarted session with --effort high"),
+          ev(3, "system_note", "2 background shell command tasks didn't finish.", { method: "task_notification" }),
+          ev(4, "system_note", "Restarted session to apply effort change"),
+          ev(5, "system_note", "Restarted session with --effort xhigh"),
+        ]),
+      ),
+    ).toEqual(["rule", "rule", "agent:1", "rule", "rule"]);
+  });
+
   it("leaves out what renders nothing", () => {
     expect(
       shape(

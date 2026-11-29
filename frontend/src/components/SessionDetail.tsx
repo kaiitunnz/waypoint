@@ -83,12 +83,7 @@ import {
 } from "@waypoint/web-core/session/tuning";
 import { useFileMentions } from "@waypoint/web-core/hooks/use-file-mentions";
 import { useCopied } from "@waypoint/web-core/hooks/use-copied";
-import {
-  isTaskNotificationEvent,
-  parseTaskNotification,
-  type PlanDecision,
-  type TaskNotificationKind,
-} from "@waypoint/web-core/events";
+import { parseTaskNotification, type PlanDecision } from "@waypoint/web-core/events";
 import { findPendingApprovals, pendingPlanApproval } from "@waypoint/web-core/session/approvals";
 import { pageOf, stepPage } from "@waypoint/web-core/session/paging";
 import {
@@ -110,6 +105,7 @@ import {
   foldOlderEvents,
   mergeEvents,
   minRawSequence,
+  primaryEvent,
   removeConfirmedOptimisticMessages,
   sanitizeEvent,
 } from "@waypoint/web-core/session/transcript";
@@ -1793,15 +1789,7 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
                   );
                 }
                 if (item.kind === "notification_run") {
-                  const kinds = item.items
-                    .map((child): TaskNotificationKind | null => {
-                      const event = child.kind === "pair" ? child.pair.call ?? child.pair.result : child.event;
-                      // Count only notification cards, not absorbed lifecycle
-                      // noise; a malformed one still counts as "unknown".
-                      if (!event || !isTaskNotificationEvent(event)) return null;
-                      return parseTaskNotification(event)?.kind ?? "unknown";
-                    })
-                    .filter((kind): kind is TaskNotificationKind => kind !== null);
+                  const kinds = item.items.map((child) => parseTaskNotification(primaryEvent(child))?.kind ?? "unknown");
                   return (
                     <TaskNotificationRunGroup
                       key={`notification-run-${index}`}

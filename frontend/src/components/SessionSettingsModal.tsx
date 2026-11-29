@@ -17,7 +17,7 @@ import {
 } from "@waypoint/web-core/backends";
 import { trapTabFocus } from "@waypoint/web-core/keyboard";
 import type { AssistantThreadOption, Backend, SessionRecord } from "@waypoint/web-core/types";
-import { settingsFieldGates, shownApplyError } from "@waypoint/web-core/session/settingsFields";
+import { settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
 import {
   assistantSettingsControls,
   useSessionSettings,
@@ -88,8 +88,7 @@ export function SessionSettingsModal({
     loading,
     loadError,
     applying,
-    applyError,
-    partialSuccess,
+    applyFailure,
     session: current,
     launchSettings,
     models,
@@ -277,8 +276,6 @@ export function SessionSettingsModal({
   const visibleExistingEnv = existingEnv.filter(
     (e) => !hiddenEnvKeys.includes(e.key),
   );
-
-  const applyFailure = shownApplyError(applyError, loadError, partialSuccess);
 
   const content = (
     <div

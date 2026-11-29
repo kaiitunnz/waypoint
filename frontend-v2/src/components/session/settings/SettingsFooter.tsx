@@ -1,5 +1,4 @@
 import type { SessionSettingsController } from "@waypoint/web-core/hooks/useSessionSettings";
-import { shownApplyError } from "@waypoint/web-core/session/settingsFields";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
@@ -9,13 +8,13 @@ import styles from "./SettingsFooter.module.css";
 interface SettingsFooterProps {
   controller: SessionSettingsController;
   onDone: () => void;
-  // Apply keeps the editor open and reloads it instead of calling `onDone`.
   stayOpen?: boolean;
 }
 
 export function SettingsFooter({ controller, onDone, stayOpen }: SettingsFooterProps) {
-  const { loading, loadError, applying, applyError, partialSuccess, plan, applyDisabled } = controller;
-  const failure = shownApplyError(applyError, loadError, partialSuccess);
+  const { loading, applying, applyFailure, plan, applyDisabled } = controller;
+  // An assistant replacement swaps the assistant under the editor, so it always finishes.
+  const staysOpen = stayOpen && !controller.assistantReplacementStaged;
   return (
     <div className={styles.footer}>
       {plan.warnings.length > 0 && !loading ? (
@@ -28,9 +27,9 @@ export function SettingsFooter({ controller, onDone, stayOpen }: SettingsFooterP
           ))}
         </div>
       ) : null}
-      {failure ? (
+      {applyFailure ? (
         <p className={styles.error} role="alert">
-          {failure}
+          {applyFailure}
         </p>
       ) : null}
       <div className={styles.actions}>
@@ -43,8 +42,8 @@ export function SettingsFooter({ controller, onDone, stayOpen }: SettingsFooterP
           disabled={applyDisabled}
           busy={applying}
           onClick={() => {
-            void controller.apply({ reload: stayOpen }).then((ok) => {
-              if (ok && !stayOpen) onDone();
+            void controller.apply({ reload: staysOpen }).then((ok) => {
+              if (ok && !staysOpen) onDone();
             });
           }}
         >

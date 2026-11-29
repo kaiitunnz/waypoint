@@ -19,13 +19,11 @@ interface SessionSettingsProps {
   assistant?: AssistantSettingsSource;
   // Each step that went through, with the session record it returned.
   onApplied: (session: SessionRecord) => void;
-  // The editor is finished: cancelled, or applied where it does not stay.
+  // The editor is finished: cancelled, or applied where it does not stay open.
   onDone: () => void;
-  // An apply keeps the editor open, reloaded with the applied values, instead of finishing it. An
-  // assistant replacement always finishes it, since the assistant is replaced under it.
+  // An apply reloads the form with the applied values and keeps it open.
   stayOpen?: boolean;
   onBusyChange?: (busy: boolean) => void;
-  // The draft holds a change not yet applied.
   onStagedChange?: (staged: boolean) => void;
   // Places the form's parts: the side pane, or a dialog with its own footer.
   layout: (parts: { fields: ReactNode; footer: ReactNode; busy: boolean }) => ReactNode;
@@ -61,7 +59,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
     <p className={styles.note}>Loading settings…</p>
   ) : loadError ? (
     <div className={styles.failure} role="alert">
-      <p className={styles.error}>{loadError}</p>
+      <p>{loadError}</p>
       <ActionChip icon="refresh" onClick={() => void controller.reload()}>
         Retry
       </ActionChip>
@@ -71,7 +69,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
   );
   return layout({
     fields,
-    footer: <SettingsFooter controller={controller} onDone={onDone} stayOpen={stayOpen && !assistant} />,
+    footer: <SettingsFooter controller={controller} onDone={onDone} stayOpen={stayOpen} />,
     busy: applying,
   });
 }

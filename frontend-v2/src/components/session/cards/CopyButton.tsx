@@ -1,6 +1,6 @@
 "use client";
 
-import { copyText } from "@waypoint/web-core/clipboard";
+import { copyText, copyTextSync } from "@waypoint/web-core/clipboard";
 import { useCopied } from "@waypoint/web-core/hooks/use-copied";
 
 import { Icon } from "@/components/ui/Icon";
@@ -22,6 +22,11 @@ export function CopyButton({ text, label = "Copy", className }: CopyButtonProps)
       className={cx(styles.copy, className)}
       aria-label={copied ? "Copied" : label}
       onClick={() => {
+        // The sync copy runs inside the tap; the async one is refused outside it on iOS.
+        if (copyTextSync(text)) {
+          markCopied();
+          return;
+        }
         void copyText(text).then((ok) => {
           if (ok) markCopied();
         });

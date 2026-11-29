@@ -8,7 +8,15 @@ from typing import Any
 
 import pytest
 
-from test_held import _build, _client, agent_send, make_runtime, make_session
+from test_held import (
+    BlockingTransport,
+    _build,
+    _client,
+    agent_send,
+    make_runtime,
+    make_session,
+    settle,
+)
 from waypoint.held import UnsentMessageKeptError
 from waypoint.runtime import WAKE_INPUT_TEXT, SessionRuntime
 from waypoint.schemas import (
@@ -19,7 +27,6 @@ from waypoint.schemas import (
     IdleMessageBatchMode,
     ScheduleCreateRequest,
     ScheduledMessageCreateRequest,
-    ScheduledMessageRecord,
     ScheduledMessageStatus,
     ScheduledMessageTrigger,
     SessionInputRequest,
@@ -32,31 +39,15 @@ NOT_SUBMITTED = "the message was typed into the session's input but not submitte
 STILL_HELD = "the session's input still holds an earlier send's text"
 
 
-class StrandingTransport:
-    """A pane whose next send is typed and not submitted, leaving its text in
-    the input until something clears it."""
-
-    is_structured = False
+class StrandingTransport(BlockingTransport):
+    """Leaves a send's text in the input, refusing sends, until ``clear``."""
 
     def __init__(self) -> None:
+        super().__init__()
         self.failing = True
-        self.stranded = False
-        self.blocked = False
         self.sent: list[str] = []
         self.attempts: list[str] = []
         self.during_send: Any = None
-
-    def has_pending_approval(self, session: SessionRecord) -> bool:
-        return False
-
-    async def input_blocked(self, session: SessionRecord) -> bool:
-        return self.blocked
-
-    async def ready_for_input(self, session: SessionRecord) -> bool:
-        return True
-
-    async def holds_unsubmitted_input(self, session: SessionRecord) -> bool:
-        return self.stranded
 
     async def send_input(
         self, session: SessionRecord, text: str, attachments: Any = None
@@ -91,9 +82,9 @@ def _setup(
 
 
 async def _settle(runtime: SessionRuntime) -> None:
+    # Long enough for a deferred retry to run first.
     await asyncio.sleep(0.05)
-    while runtime.held._tasks:
-        await asyncio.gather(*list(runtime.held._tasks))
+    await settle(runtime)
 
 
 def _held(runtime: SessionRuntime) -> list[tuple[str, HeldReason]]:
@@ -273,9 +264,10 @@ async def test_a_new_wake_revives_an_unsent_one(
     assert _held(runtime) == []
 
 
-def _due_schedules(
-    runtime: SessionRuntime,
-) -> tuple[ScheduledMessageRecord, ScheduledMessageRecord]:
+async def test_scheduled_and_when_idle_messages_are_kept_unsent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, transport = _setup(tmp_path, monkeypatch)
     timed = runtime.scheduler.create_message_schedule(
         "s1", ScheduledMessageCreateRequest(text="timed", delay_seconds=0)
     )
@@ -290,14 +282,6 @@ def _due_schedules(
             idle_batch_mode=IdleMessageBatchMode.WITH_PREVIOUS,
         ),
     )
-    return timed, idle
-
-
-async def test_scheduled_and_when_idle_messages_are_kept_unsent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime, transport = _setup(tmp_path, monkeypatch)
-    timed, idle = _due_schedules(runtime)
 
     await runtime.scheduler._fire_due_schedules()
 

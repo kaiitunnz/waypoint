@@ -1055,25 +1055,6 @@ def test_refresh_usage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result["total_cost_usd"] == 1.5
 
 
-def test_send_input_waits_for_a_slow_pane_and_raises_its_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("WAYPOINT_TOKEN", VALID_TOKEN)
-    waits: list[float] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        waits.append(request.extensions["timeout"]["read"])
-        return httpx.Response(409, json={"detail": "typed but not submitted"})
-
-    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://t")
-    with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as c:
-        with pytest.raises(WaypointError, match="typed but not submitted") as error:
-            c.send_input("s1", "hello")
-
-    assert error.value.status_code == 409
-    assert waits == [120.0]
-
-
 @pytest.mark.parametrize(
     "call",
     [
@@ -1081,10 +1062,11 @@ def test_send_input_waits_for_a_slow_pane_and_raises_its_failure(
         lambda c: c.release_held_message("h1"),
         lambda c: c.release_held_messages("s1"),
         lambda c: c.send_message_schedule_now("m1"),
+        lambda c: c.send_input("s1", "hello"),
     ],
-    ids=["answer-question", "release", "release-all", "send-now"],
+    ids=["answer-question", "release", "release-all", "send-now", "send"],
 )
-def test_calls_that_type_into_a_pane_wait_as_long_as_a_send(
+def test_calls_that_type_into_a_pane_wait_for_the_submit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     call: Callable[[WaypointClient], Any],

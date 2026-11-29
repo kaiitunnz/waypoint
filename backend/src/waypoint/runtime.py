@@ -78,7 +78,7 @@ from waypoint.backends.transcripts import (
 )
 from waypoint.builtin_completions import waypoint_builtin_completions
 from waypoint.git_meta import resolve_git_meta
-from waypoint.held import HeldQueue
+from waypoint.held import HeldQueue, UnsentMessageKeptError
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.manager import ManagerRegistry
 from waypoint.notifications import (
@@ -172,7 +172,11 @@ from waypoint.telemetry.query import (
     subtract_calendar_months,
 )
 from waypoint.telemetry.summarizer import CodingAgentSummarizer, build_nl_request
-from waypoint.transports import InputBlockedError, TransportAdapter
+from waypoint.transports import (
+    InputBlockedError,
+    InputNotSubmittedError,
+    TransportAdapter,
+)
 from waypoint.usage_providers import UsageProviderService
 from waypoint.usage_providers.registry import build_providers
 from waypoint.workspace_preview import read_text_prefix
@@ -2966,12 +2970,18 @@ class SessionRuntime:
         try:
             await transport.send_input(session, request.text, attachments or None)
         except Exception as exc:
-            self.storage.restore_status(session)
+            # A turn can end during a failing send; undo only the status set above.
+            current = self.storage.get_session(session.id)
+            if current is not None and current.status == next_status:
+                self.storage.restore_status(session)
+            # The message recorded above did not, or may not have, reached the agent.
             if isinstance(exc, InputBlockedError):
-                # A dialog opened after the check above; the message recorded
-                # above never reached the agent.
                 await self._record_system_event(
                     session.id, "Message not delivered: a dialog opened first"
+                )
+            elif isinstance(exc, InputNotSubmittedError):
+                await self._record_system_event(
+                    session.id, f"Message not delivered: {exc.detail}"
                 )
             raise
         return updated
@@ -4797,6 +4807,8 @@ class SessionRuntime:
                 SessionInputRequest(text=WAKE_INPUT_TEXT),
                 HeldMessageOrigin.WAKE,
             )
+        except UnsentMessageKeptError as exc:
+            log.warning("wake for session %s: %s", session_id, exc.detail)
         except Exception:
             log.exception("wake delivery failed", extra={"session": session_id})
 

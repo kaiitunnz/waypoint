@@ -36,6 +36,10 @@ class _Unset:
 
 _UNSET: Any = _Unset()
 
+# The server waits for a booting pane and confirms the submit before answering a
+# request that types into one.
+_SEND_TIMEOUT_SECONDS = 120.0
+
 
 class WaypointError(RuntimeError):
     """Raised for transport failures and non-2xx API responses.
@@ -545,6 +549,7 @@ class WaypointClient:
                 "POST",
                 f"/api/sessions/{session_id}/input",
                 json=body,
+                timeout=_SEND_TIMEOUT_SECONDS,
             ).json()
             if "held_message" in payload:
                 return {
@@ -578,7 +583,10 @@ class WaypointClient:
             "answers": answers,
         }
         data: dict[str, Any] = self._request(
-            "POST", f"/api/sessions/{session_id}/answer-question", json=body
+            "POST",
+            f"/api/sessions/{session_id}/answer-question",
+            json=body,
+            timeout=_SEND_TIMEOUT_SECONDS,
         ).json()["session"]
         return data
 
@@ -687,13 +695,17 @@ class WaypointClient:
 
     def release_held_message(self, held_id: str) -> dict[str, Any]:
         data: dict[str, Any] = self._request(
-            "POST", f"/api/held-messages/{held_id}/release"
+            "POST",
+            f"/api/held-messages/{held_id}/release",
+            timeout=_SEND_TIMEOUT_SECONDS,
         ).json()["session"]
         return data
 
     def release_held_messages(self, session_id: str) -> dict[str, Any]:
         data: dict[str, Any] = self._request(
-            "POST", f"/api/sessions/{session_id}/held-messages/release"
+            "POST",
+            f"/api/sessions/{session_id}/held-messages/release",
+            timeout=_SEND_TIMEOUT_SECONDS,
         ).json()["session"]
         return data
 
@@ -1341,9 +1353,11 @@ class WaypointClient:
 
     def send_message_schedule_now(self, schedule_id: str) -> dict[str, Any]:
         """Returns ``message_schedule`` and ``held``, true when the session held
-        the message (Focus, a dialog, a restore)."""
+        the message (Focus, a dialog, a restore, other text in its input)."""
         data: dict[str, Any] = self._request(
-            "POST", f"/api/message-schedules/{schedule_id}/send-now"
+            "POST",
+            f"/api/message-schedules/{schedule_id}/send-now",
+            timeout=_SEND_TIMEOUT_SECONDS,
         ).json()
         return data
 

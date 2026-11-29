@@ -44,6 +44,8 @@ import json
 import re
 import uuid
 from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from waypoint.backends.claude_code.normalize import (
@@ -83,6 +85,7 @@ from waypoint.backends.diff_preview import (
     files_from_claude_tool_result,
 )
 from waypoint.backends.events import set_summary
+from waypoint.backends.pane_text import compact_as_typed, strip_whitespace
 from waypoint.schemas import EventKind, SessionStatus
 
 FILE_EDIT_TOOL_NAMES: frozenset[str] = frozenset({"Edit", "Write", "MultiEdit"})
@@ -646,6 +649,69 @@ class TranscriptNormalizer:
 def _is_human_prompt(record: dict[str, Any]) -> bool:
     origin = record.get("origin")
     return isinstance(origin, dict) and origin.get("kind") == "human"
+
+
+# How a transcript records a ``!`` command.
+_BASH_INPUT_RE = re.compile(r"<bash-input>(.*)</bash-input>", re.DOTALL)
+# The tag naming a slash command in its record.
+_COMMAND_NAME_RE = re.compile(r"<command-name>(/[^<]+)</command-name>")
+# The tag holding a slash command's arguments.
+_COMMAND_ARGS_RE = re.compile(r"<command-args>(.*)</command-args>", re.DOTALL)
+
+
+@dataclass(frozen=True)
+class TypedPrompt:
+    """A line the TUI took from its input."""
+
+    # The line as it was typed.
+    text: str
+    # The transcript record's timestamp.
+    submitted_at: datetime
+
+    def matches(self, message: str) -> bool:
+        """Whether typing ``message`` into the pane gives this line."""
+        return compact_as_typed(message) == strip_whitespace(self.text)
+
+
+def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
+    """The input line a transcript record shows the TUI took, else None.
+
+    A running turn takes a prompt in as a ``queued_command`` attachment, stamped
+    when it was entered. Slash and ``!`` commands are recorded as tags, mostly
+    without an origin.
+    """
+    match record:
+        case {"type": "user", "message": {"content": str(content)}}:
+            text = _typed_command(content)
+            if text is None and _is_human_prompt(record):
+                text = content
+        case {"type": "system", "subtype": "local_command", "content": str(content)}:
+            text = _typed_command(content)
+        case {
+            "type": "attachment",
+            "attachment": {"type": "queued_command", "prompt": str(content)} as queued,
+        }:
+            text = content if _is_human_prompt(queued) else None
+        case _:
+            return None
+    stamp = record.get("timestamp")
+    if text is None or not isinstance(stamp, str):
+        return None
+    if (submitted_at := parse_iso_timestamp(stamp)) is None:
+        return None
+    return TypedPrompt(text, submitted_at)
+
+
+def _typed_command(content: str) -> str | None:
+    """The ``!`` or slash command line a command record stands for."""
+    if (shell := _BASH_INPUT_RE.fullmatch(content)) is not None:
+        return f"!{shell[1]}"
+    if not content.startswith(("<command-name>", "<command-message>")):
+        return None
+    if (name := _COMMAND_NAME_RE.search(content)) is None:
+        return None
+    args = _COMMAND_ARGS_RE.search(content)
+    return f"{name[1]} {args[1]}" if args and args[1] else name[1]
 
 
 def _status_only(status: SessionStatus | None) -> list[NormalizedEvent]:

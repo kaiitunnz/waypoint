@@ -8,12 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from waypoint.backends.base import PaneTypingSpec
+from waypoint.backends.pane_text import as_typed
 
 # tmux rejects a command over ~16 KB ("command too long").
 _COMMAND_BUDGET_BYTES = 12_000
-_TAB_AS_SPACES = "    "
-# Control characters would be read as keys (ESC starts a sequence); LF stays.
-_UNTYPEABLE_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 _LEADING_BLANK_LINES_RE = re.compile(r"\A(?:[ \t]*\n)+")
 
 
@@ -148,9 +146,8 @@ class TmuxAdapter:
         TUI reads each as its own key event even when tmux writes coalesce.
         ``paste`` chunks are pasted.
 
-        Typed text is normalized: CR/CRLF become LF, tabs become spaces (a typed
-        tab triggers completion), other control characters are dropped, and the
-        first chunk's leading blank lines are removed.
+        Typed text is normalized by :func:`as_typed`, and the first chunk's
+        leading blank lines are removed.
         """
         separator = ["send-keys", "-t", target, "-H"] + [
             f"{byte:02x}" for byte in typing_spec.event_separator
@@ -161,8 +158,7 @@ class TmuxAdapter:
                 name, commands = _paste_commands(target, chunk)
                 groups.append((commands, name))
                 continue
-            text = chunk.replace("\r\n", "\n").replace("\r", "\n")
-            text = _UNTYPEABLE_RE.sub("", text.replace("\t", _TAB_AS_SPACES))
+            text = as_typed(chunk)
             if index == 0:
                 text = _LEADING_BLANK_LINES_RE.sub("", text)
             groups.extend(

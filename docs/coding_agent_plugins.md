@@ -717,6 +717,40 @@ dialog. On tmux both come from the agent plugin (`pane_composer_holds_input`,
 to the transport. Claude implements both. `claude_tty` has its own resume, which
 reads the Claude pane directly and also refuses while the composer is not drawn.
 
+### Submit confirmation
+
+A transport that can tell typed input was not submitted raises
+`InputNotSubmittedError` (409) from `send_input`, with a `Leftover` saying what
+the send left of its message: `LEFT` (typed, and maybe still in the input),
+`REMOVED` (typed, then deleted) or `ALREADY_THERE` (not typed, as the input holds
+it). While the input holds another send's text it types nothing and raises the
+subclass `InputOccupiedError`. Its `holds_unsubmitted_input` reports text an
+earlier send left, and it passes each line the agent takes from its input to
+`runtime.held.drop_submitted`, which drops a held wake with that text, or an
+unsent message without attachments whose text a send left in the input.
+
+An agent send that raises either error is not held; the error reaches the sender.
+A scheduled message or wake refused with `InputOccupiedError` is held until the
+input clears and the session is idle, and a released message refused with it stays
+as it was. A held message, scheduled message or wake that raises the base error is
+kept with `hold_reason: "unsent"` until the human releases it; a later automatic
+wake also revives an unsent wake. Held messages and wakes wait while
+`holds_unsubmitted_input` reports true.
+
+`claude_tty` presses `Enter` once the typed text shows in the composer, and
+confirms the submit when the composer is then empty (ghost text aside) or a dialog
+or panel has taken its place. Otherwise the send fails. It deletes what it typed
+if the composer was empty before and the text showed there; else, or if the
+deletion fails, the text stays and later sends are refused until it is gone, one
+repeating it with the base error. Text still in the composer once a dialog or
+panel closes refuses later sends too. A backend restart forgets that text; then
+only a send repeating it is refused. `claude_tty` reads the lines the agent takes
+from the transcript.
+
+The generic tmux transport presses `Enter` until the agent's confirmer reports the
+message gone, a dialog opens or its attempts run out. It raises no error: the
+Codex and OpenCode confirmers look for only the message's first 24 characters.
+
 ## Token & context usage
 
 Waypoint tracks two independent token measurements, both agent-owned at the
@@ -1204,7 +1238,8 @@ implementation returned from that agent's `transport_view`. It owns
 stream, a websocket, an SDK client). No registry change is needed — it ships
 inside the agent package (`backends/<id>/transport.py`). A channel that can show
 a dialog capturing input overrides `input_blocked`; agent and scheduled messages
-are held while it reports true.
+are held while it reports true. One that can tell a message was typed and not
+submitted follows [Submit confirmation](#submit-confirmation).
 
 **A transport registered as its own plugin** — the generic `tmux` pane wrapper
 that drives any agent, or an agent-bound tail like `claude_tty` for the Claude

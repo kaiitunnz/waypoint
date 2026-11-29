@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from enum import Enum, auto
 
 from fastapi import HTTPException, status
 
@@ -16,6 +17,35 @@ class InputBlockedError(HTTPException):
             status_code=status.HTTP_409_CONFLICT,
             detail="the session is waiting on a dialog; respond to it first",
         )
+
+
+class Leftover(Enum):
+    """What a send that raised ``InputNotSubmittedError`` left of its message."""
+
+    # It typed the message, which may still be in the input.
+    LEFT = auto()
+    # It deleted what it typed.
+    REMOVED = auto()
+    # It typed nothing, as the input already held the message.
+    ALREADY_THERE = auto()
+    # It typed nothing, as the input held another send's text.
+    UNTYPED = auto()
+
+
+class InputNotSubmittedError(HTTPException):
+    """A typed message was not, or may not have been, submitted, or the input
+    already held text, so this one was not typed."""
+
+    def __init__(self, detail: str, leftover: Leftover) -> None:
+        super().__init__(status_code=status.HTTP_409_CONFLICT, detail=detail)
+        self.leftover = leftover
+
+
+class InputOccupiedError(InputNotSubmittedError):
+    """The input holds another send's text, so this one was not typed."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail, Leftover.UNTYPED)
 
 
 class TransportAdapter(ABC):
@@ -62,6 +92,11 @@ class TransportAdapter(ABC):
 
     async def input_blocked(self, session: SessionRecord) -> bool:
         """Whether a dialog on the session would capture sent input."""
+        return False
+
+    async def holds_unsubmitted_input(self, session: SessionRecord) -> bool:
+        """Whether an earlier send's text is still in the session's input, where
+        a send would be refused."""
         return False
 
     async def ready_for_input(self, session: SessionRecord) -> bool:

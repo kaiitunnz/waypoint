@@ -1,0 +1,25 @@
+
+[39m                                                                                                 [38;5;246mctrl+g to edit in Vim
+[38;5;244m───[39m [2m↑ 63 more[0m [38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  ─── ↑ 12 more ────────────────────────────────────────
+    quoted continuation      
+  ────────────────────────────────────────────────────────────
+  ────────────────────────────────────────────────────────────
+     Bash command            
+       rm -rf /home/ada/project/build
+     Do you want to proceed? 
+     ❯ 1. Yes                
+       2. No                 
+                             
+     Esc to cancel · Tab to amend
+  Enter to select · Esc to cancel
+  Would you like to proceed? 
+  ready to execute           
+                             
+  a long line that has to wrap because it is much wider than the pane word word word word word word word word word
+  word word word word word word word word word word word word word word word word word word word word word word word
+  word word word word word word word word                                                                             
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  
+  ────────────────────────────────────────────────────────────────────────────────────
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;246m⏸ manual mode on[39m                  

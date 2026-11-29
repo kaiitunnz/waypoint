@@ -10,10 +10,12 @@ import pytest
 
 from waypoint.backends.claude_tty.pane_dialog import (
     ApprovalDialog,
+    ComposerInput,
     PaneScreen,
     classify,
     composer_drawn,
     composer_holds_input,
+    composer_input,
     composer_is_empty,
     composer_ready,
     parse_approval,
@@ -22,6 +24,7 @@ from waypoint.backends.claude_tty.pane_dialog import (
     shows_blocking_dialog,
     trust_option_offset,
 )
+from waypoint.backends.pane_text import strip_ansi
 
 FIXTURES = Path(__file__).parent / "fixtures" / "claude_tty_pane"
 
@@ -730,6 +733,10 @@ _SHELL_MODE = "\n".join(
 )
 
 
+def test_a_composer_in_shell_mode_is_not_empty() -> None:
+    assert not composer_is_empty(_SHELL_MODE)
+
+
 def test_composer_holds_input_for_unsent_message() -> None:
     assert composer_holds_input(_PENDING_MESSAGE) is True
 
@@ -1067,3 +1074,192 @@ def test_captured_narrow_subagent_headings(
     dialog = parse_approval(_load(fixture))
     assert dialog is not None
     assert (dialog.agent, dialog.matchable) == (agent, matchable)
+
+
+# Captured from Claude Code 2.1.332 with input taller than the box, at 120 and 44
+# columns: rows hidden above the visible ones, below them, or both.
+_OVERFLOWED = {
+    "composer_overflow_above_wide.txt": ("↑ 181 more", ""),
+    "composer_overflow_below_wide.txt": ("", "↓ 181 more"),
+    "composer_overflow_both_wide.txt": ("↑ 90 more", "↓ 91 more"),
+    "composer_overflow_above_narrow.txt": ("↑ 191 more", ""),
+    "composer_overflow_below_narrow.txt": ("", "↓ 191 more"),
+    "composer_overflow_both_narrow.txt": ("↑ 95 more", "↓ 96 more"),
+    "composer_overflow_labelled.txt": ("↑ 181 more", ""),
+    "composer_overflow_shell.txt": ("↑ 20 more", ""),
+    "composer_overflow_one_line.txt": ("↑ 80 more", ""),
+    # The typed text quotes composer frames and approval, question and plan
+    # dialogs.
+    "composer_overflow_quoting.txt": ("↑ 63 more", ""),
+}
+
+
+@pytest.mark.parametrize("fixture", _OVERFLOWED)
+def test_an_overflowed_composer_is_drawn_and_holds_input(fixture: str) -> None:
+    screen = _load(fixture)
+
+    assert composer_drawn(screen)
+    assert composer_holds_input(screen)
+    assert not composer_is_empty(screen)
+    typed = composer_input(screen)
+    assert typed is not None
+    assert typed.hidden == _OVERFLOWED[fixture]
+    assert typed.shell is (fixture == "composer_overflow_shell.txt")
+    assert not typed.clear
+
+
+@pytest.mark.parametrize("fixture", _OVERFLOWED)
+def test_an_overflowed_composer_scopes_dialog_reading_below_it(fixture: str) -> None:
+    lines = _load(fixture).splitlines()
+    top, bottom = [
+        index for index, line in enumerate(lines) if strip_ansi(line).startswith("─")
+    ][-2:]
+    dialog = _load("approval_mcp.txt").splitlines()
+
+    # A dialog quoted in the typed text is no live dialog.
+    typed = [f"  {row}" for row in dialog]
+    quoting = "\n".join([*lines[:bottom], *typed, *lines[bottom:]])
+    assert composer_drawn(quoting)
+    assert classify(quoting) is PaneScreen.OTHER
+    assert not shows_blocking_dialog(quoting)
+    # One that takes the box's place is read.
+    live = "\n".join([*lines[:top], *dialog])
+    assert classify(live) is PaneScreen.APPROVAL
+
+
+_RULE_120 = "─" * 120
+
+
+@pytest.mark.parametrize(
+    "screen",
+    [
+        # Typed or transcript text is indented, so its rules are no border.
+        f"  ─── ↑ 3 more {'─' * 40}\n  row\n  {'─' * 40}\n",
+        # A dialog's rule has indented rows below it, but counts nothing hidden.
+        f"{_RULE_120}\n   Bash command\n     rm -rf build\n{_RULE_120}\n",
+        # A session named like the count sits at the rule's right end.
+        f"{'─' * 100} ↑ 3 more ─\n  indented\n{_RULE_120}\n",
+    ],
+    ids=["typed-rule", "dialog-rule", "right-label"],
+)
+def test_only_the_hidden_row_count_frames_a_composer_without_a_prompt(
+    screen: str,
+) -> None:
+    assert not composer_drawn(screen)
+
+
+def test_a_right_label_like_the_count_leaves_a_prompted_composer_empty() -> None:
+    screen = f"{'─' * 100} ↑ 3 more ─\n❯ \n{_RULE_120}\n  hints"
+
+    assert composer_is_empty(screen)
+    assert not composer_holds_input(screen)
+
+
+def test_an_overflow_of_blank_rows_is_input() -> None:
+    screen = f"─── ↑ 40 more {'─' * 100}\n\n\n{_RULE_120}\n  hints"
+
+    assert composer_holds_input(screen)
+    assert not composer_is_empty(screen)
+
+
+def test_a_bare_prompt_quoted_in_an_overflowed_message_is_not_empty() -> None:
+    screen = f"─── ↑ 4 more {'─' * 100}\n  ❯\n{_RULE_120}\n  hints"
+
+    assert not composer_is_empty(screen)
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    # The second draws the cursor itself, over the ghost text's first letter.
+    ["composer_queued_placeholder.txt", "composer_queued_placeholder_cursor.txt"],
+)
+def test_ghost_text_leaves_the_composer_empty(fixture: str) -> None:
+    screen = _load(fixture)
+
+    assert "Press up to edit queued messages" in strip_ansi(screen)
+    assert composer_is_empty(screen)
+
+
+def _typed(fixture: str) -> ComposerInput:
+    typed = composer_input(_load(fixture))
+    assert typed is not None
+    return typed
+
+
+_PROBE_MESSAGE = "\n".join(f"Line {n}: probe filler text" for n in range(1, 201))
+
+
+@pytest.mark.parametrize(
+    "fixture, text, stranded, held",
+    [
+        # Any visible piece of a message left there counts.
+        ("composer_labelled.txt", "plain draft", True, True),
+        ("composer_labelled.txt", "plain draft", False, True),
+        ("composer_labelled.txt", "some other message", True, False),
+        # A short message counts when the box holds all of it.
+        ("composer_labelled.txt", "plain", True, True),
+        # With no send on record, a short overlap is chance.
+        ("composer_labelled.txt", "a plain draft of mine", False, False),
+        # Hidden rows may hold what the visible ones do not show.
+        ("composer_overflow_above_wide.txt", "something else", True, True),
+        ("composer_overflow_above_wide.txt", "something else", False, False),
+        ("composer_overflow_above_wide.txt", _PROBE_MESSAGE, False, True),
+        # An image path shows as a chip.
+        ("composer_image_chip.txt", "describe it /rev @re/tmp/red.png", True, True),
+        ("composer_queued_placeholder.txt", "anything at all", True, False),
+        # Control characters never reach the box.
+        ("composer_labelled.txt", "plain\x1b draft", False, True),
+        # A typed leading "!" is drawn as the prompt.
+        ("composer_shell.txt", "!echo shell-mode", False, True),
+    ],
+)
+def test_whether_the_composer_holds_a_message(
+    fixture: str, text: str, stranded: bool, held: bool
+) -> None:
+    typed = _typed(fixture)
+    holds = typed.holds_stranded if stranded else typed.holds_message
+
+    assert holds(text) is held
+
+
+_LONG_LINE = "this message is certainly long enough to be recognised whole"
+
+
+@pytest.mark.parametrize(
+    "rows, text, stranded, held",
+    [
+        # A long enough piece of a message left there, among other input.
+        (
+            ("the first line left behind", "typed since"),
+            "the first line left behind, and more",
+            True,
+            True,
+        ),
+        # A short piece among other input is chance.
+        (("go on", "typed since"), "go on with the rest", True, False),
+        # A long message the box holds whole, with more after it.
+        ((_LONG_LINE, "typed since"), _LONG_LINE, False, True),
+        (("fix it", "typed since"), "fix it", False, False),
+        # A short message split by a chip.
+        (("see [Image #1] ok", ""), "see /tmp/a.png ok", True, True),
+    ],
+)
+def test_a_message_among_other_input(
+    rows: tuple[str, str], text: str, stranded: bool, held: bool
+) -> None:
+    box = [f"❯ {rows[0]}", *(f"  {row}" for row in rows[1:])]
+    typed = composer_input("\n".join([_RULE_120, *box, _RULE_120, "  hints"]))
+    assert typed is not None
+    holds = typed.holds_stranded if stranded else typed.holds_message
+
+    assert holds(text) is held
+
+
+def test_a_chip_alone_may_be_the_message_left_there() -> None:
+    box = [_RULE_120, "❯ [Image #1]", _RULE_120, "  hints"]
+    typed = composer_input("\n".join(box))
+    assert typed is not None
+
+    assert not typed.clear
+    assert typed.holds_stranded("/tmp/red.png")
+    assert not typed.holds_message("/tmp/red.png")

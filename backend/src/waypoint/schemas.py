@@ -1806,6 +1806,12 @@ class HeldReason(StrEnum):
     DIALOG = "dialog"  # the session's open dialog clearing
     IDLE = "idle"  # the session going idle
     RESTORE = "restore"  # the session's restore ending
+    UNSENT = "unsent"  # the human, after a send that was not submitted
+
+    @property
+    def manual(self) -> bool:
+        """Whether only the human releases it."""
+        return self in (HeldReason.FOCUS, HeldReason.UNSENT)
 
 
 class HeldMessageRecord(BaseModel):
@@ -1821,6 +1827,9 @@ class HeldMessageRecord(BaseModel):
     attachments: list[str] = Field(default_factory=list)
     created_at: datetime
     hold_reason: HeldReason
+    # When the send that left this text in the session's input, or found it there,
+    # began: the agent receiving it from then on means this message was submitted.
+    stranded_at: datetime | None = None
 
 
 class ScheduledMessageStatus(StrEnum):

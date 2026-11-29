@@ -344,6 +344,10 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
         void reconnect();
         break;
       case "settings":
+        // One editor and one draft: wherever a pane can open, Settings is its tab.
+        if (panels.mode === "none") onAction(action, session);
+        else openPaneSettings();
+        break;
       case "rename":
       case "pin":
       case "unpin":

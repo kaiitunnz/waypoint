@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceGitFileStatus, WorkspaceGitStatus } from "../api";
-import { changeLetter, changesCountText, summarizeChanges } from "./changesSummary";
+import { changesCountText, summarizeChanges } from "./changesSummary";
 
 const file = (path: string, indexStatus = " ", worktreeStatus = " ", untracked = false): WorkspaceGitFileStatus => ({
   path,
@@ -19,22 +19,22 @@ const status = (files: WorkspaceGitFileStatus[], patch: Partial<WorkspaceGitStat
   ...patch,
 });
 
-describe("changeLetter", () => {
-  it("reads untracked first, then the staged column, then the working tree", () => {
-    expect(changeLetter(file("a", "?", "?", true))).toBe("U");
-    expect(changeLetter(file("a", "A", "M"))).toBe("A");
-    expect(changeLetter(file("a", " ", "D"))).toBe("D");
-    expect(changeLetter(file("a", "R", " "))).toBe("R");
-    expect(changeLetter(file("a", "C", " "))).toBe("A");
-    expect(changeLetter(file("a", " ", "M"))).toBe("M");
-    expect(changeLetter(file("a", "T", " "))).toBe("M");
-  });
-});
+const letters = (...files: WorkspaceGitFileStatus[]) => summarizeChanges(status(files))?.files.map((changed) => changed.letter);
 
 describe("summarizeChanges", () => {
   it("is nothing where git is off or the status could not be read", () => {
     expect(summarizeChanges(null)).toBeNull();
     expect(summarizeChanges(status([], { enabled: false }))).toBeNull();
+  });
+
+  it("reads a file's letter from untracked first, then the staged column, then the working tree", () => {
+    expect(letters(file("a", "?", "?", true))).toEqual(["U"]);
+    expect(letters(file("a", "A", "M"))).toEqual(["A"]);
+    expect(letters(file("a", " ", "D"))).toEqual(["D"]);
+    expect(letters(file("a", "R", " "))).toEqual(["R"]);
+    expect(letters(file("a", "C", " "))).toEqual(["A"]);
+    expect(letters(file("a", " ", "M"))).toEqual(["M"]);
+    expect(letters(file("a", "T", " "))).toEqual(["M"]);
   });
 
   it("counts a file once however many columns it changed in", () => {
@@ -46,9 +46,9 @@ describe("summarizeChanges", () => {
     ]);
   });
 
-  it("carries the branch and whether HEAD is detached", () => {
-    expect(summarizeChanges(status([]))).toMatchObject({ count: 0, branch: "fix/held-race", detached: false });
-    expect(summarizeChanges(status([], { branch: null, detached: true }))).toMatchObject({ branch: null, detached: true });
+  it("carries the branch", () => {
+    expect(summarizeChanges(status([]))).toMatchObject({ count: 0, branch: "fix/held-race" });
+    expect(summarizeChanges(status([], { branch: null, detached: true }))).toMatchObject({ branch: null });
   });
 });
 

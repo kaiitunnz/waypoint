@@ -6,11 +6,10 @@ interface FocusRowProps {
   on: boolean;
   busy: boolean;
   onChange: (on: boolean) => void;
-  // A line under the label, on the sheet where the row has room for it.
+  // A line under the label, where the row has room.
   detail?: string;
 }
 
-// Focus holds incoming messages until the human turns it off.
 export function FocusRow({ on, busy, onChange, detail }: FocusRowProps) {
   return (
     <div className={styles.row}>

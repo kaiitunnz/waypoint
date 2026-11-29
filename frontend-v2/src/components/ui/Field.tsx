@@ -15,7 +15,6 @@ interface FieldProps {
   htmlFor: string;
   children: ReactNode;
   className?: string;
-  // The value is changed and not yet applied.
   staged?: boolean;
 }
 

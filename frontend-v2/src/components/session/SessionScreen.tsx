@@ -25,7 +25,6 @@ import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/ses
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deriveTranscript, TRANSCRIPT_DENSITIES, type TranscriptDensity } from "@waypoint/web-core/session/transcriptView";
 import { workingStep } from "@waypoint/web-core/session/workingRow";
-import { effortLabel } from "@waypoint/web-core/modelDisplay";
 import { agentLabel, agentModelLabel, sessionStanding } from "@waypoint/web-core/sessionPresentation";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
@@ -91,7 +90,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   // A change applied from the pane is going through: the pane stays until it has been seen to end.
   const [settingsBusy, setSettingsBusy] = useState(false);
   const holdSettings = paneSettings && settingsBusy;
-  // The session sheet, on touch.
   const [sheetOpen, setSheetOpen] = useState(false);
   const reportFailure = useFailureToast();
   // The composer portals its drop overlay here.
@@ -125,7 +123,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     },
     [id, setSession],
   );
-  const { onAction, openDialog, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated });
+  const { onAction, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated });
   // A second reattach, from the menu or the question form, would restart the session the
   // first one restored; the ref stops a second tap before the next render.
   const [reconnecting, setReconnecting] = useState(false);
@@ -305,7 +303,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     if (!sidePane.open) sidePane.toggle();
   };
 
-  // What the pane and the sheet list and do for the session.
   const runAction = (surface: "pane" | "sheet") => (action: InspectorActionId) => {
     if (!session) return;
     // A dialog opens over the screen, not over the sheet it came from.
@@ -328,7 +325,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
         break;
       case "settings":
         if (surface === "pane") openPaneSettings();
-        else openDialog({ kind: "settings", session });
+        else onAction(action, session);
         break;
       case "refresh":
         window.location.reload();
@@ -350,29 +347,30 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       ? null
       : {
           session,
-          catalog,
           events,
           latestTodo: stream.latestTodo,
           heldMessages: stream.heldMessages,
           scheduled,
-          focus: { on: focus.on, busy: focus.busy, set: focus.set },
+          focus,
           onSession: stream.setSession,
         };
+  const actionsFor = (surface: "pane" | "sheet", target: SessionRecord) =>
+    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, composing, dormant, hasFiles: openFiles !== null });
   const paneInspector = inspector && {
     ...inspector,
-    actions: inspectorActions({ surface: "pane", session: inspector.session, hasPane, terminalOnly, view: activeView, composing, dormant, hasFiles: openFiles !== null }),
+    actions: actionsFor("pane", inspector.session),
     onAction: runAction("pane"),
   };
-  // Pushed over the pane's tabs; the pane keeps the form only while it shows.
+  const closePaneSettings = () => setPaneSettings(false);
   const paneSettingsView =
     paneSettings && session ? (
-      <SessionSettingsPane session={session} onApplied={recordUpdate} onDone={() => setPaneSettings(false)} onBusyChange={setSettingsBusy} />
+      <SessionSettingsPane session={session} onApplied={recordUpdate} onDone={closePaneSettings} onBusyChange={setSettingsBusy} />
     ) : null;
   const paneProps = {
     tab: paneTab,
     onTab: setPaneTab,
     settings: paneSettingsView,
-    onCloseSettings: () => setPaneSettings(false),
+    onCloseSettings: closePaneSettings,
     settingsBusy,
     inspector: paneInspector,
   };
@@ -536,14 +534,14 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
             </SideDrawer>
           ) : null}
         </div>
-        {!pointer && inspector ? (
+        {!pointer && inspector && standing ? (
           <SessionSheet
             {...inspector}
             open={sheetOpen}
             onClose={() => setSheetOpen(false)}
             standing={standing}
-            agent={session?.effort ? `${agent}, ${effortLabel(session.effort)}` : agent}
-            actions={inspectorActions({ surface: "sheet", session: inspector.session, hasPane, terminalOnly, view: activeView, composing, dormant, hasFiles: openFiles !== null })}
+            agent={agent}
+            actions={actionsFor("sheet", inspector.session)}
             onAction={runAction("sheet")}
             density={activeView === "chat" ? <DensityToggle variant="inline" value={density} onChange={setDensity} /> : null}
           />

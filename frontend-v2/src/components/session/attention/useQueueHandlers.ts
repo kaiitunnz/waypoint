@@ -17,7 +17,6 @@ export interface ScheduledMessages {
   sendNow: (id: string) => Promise<boolean>;
 }
 
-// What the message queue does with a held or scheduled message, for every place that lists it.
 export function useQueueHandlers(scheduled: ScheduledMessages): QueueHandlers {
   const { host, token, sessionId } = useSessionContext();
   const report = useFailureToast();

@@ -18,7 +18,7 @@ interface PathLabelProps {
   className?: string;
   // All of `full`, wrapped, where nothing may be cut.
   whole?: boolean;
-  // The path is a folder, shown whole at full brightness: its end is the part to read.
+  // A folder alone: its end is the part to read, so it takes the text colour.
   folder?: boolean;
 }
 

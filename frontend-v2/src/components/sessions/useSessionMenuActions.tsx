@@ -17,7 +17,6 @@ interface SessionMenuActions {
   onAction: (action: SessionAction, session: SessionRecord) => void;
   openDialog: (dialog: HomeDialog) => void;
   reattach: (sessionId: string) => Promise<void>;
-  // Records a session another change returned, such as applied settings.
   recordUpdate: (session: SessionRecord) => void;
   // Render once, beside the menus.
   dialogs: ReactNode;

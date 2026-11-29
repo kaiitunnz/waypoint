@@ -2,7 +2,6 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 
-import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useWorkspaceGitStatus } from "@waypoint/web-core/hooks/useWorkspaceGitStatus";
 import { backgroundCountText, backgroundTasks } from "@waypoint/web-core/session/backgroundTasks";
@@ -13,6 +12,7 @@ import { sessionDetails } from "@waypoint/web-core/session/sessionDetails";
 import { currentTodoEvent, readTodoEntries, summarizeTodos, todoCountText } from "@waypoint/web-core/todos";
 import type { EventRecord, HeldMessage, SessionRecord } from "@waypoint/web-core/types";
 
+import type { SessionFocus } from "@/components/composer/useSessionFocus";
 import type { ScheduledMessages } from "@/components/session/attention/useQueueHandlers";
 import { useSessionContext } from "@/components/session/SessionContext";
 import { handleAuthFailure } from "@/lib/auth";
@@ -33,29 +33,23 @@ export interface InspectorProps {
   // The pane keeps its actions at the foot; the sheet leads with them as tiles.
   surface: "pane" | "sheet";
   session: SessionRecord;
-  catalog: BackendCatalog;
   events: EventRecord[];
   latestTodo: EventRecord | null;
   heldMessages: HeldMessage[];
   scheduled: ScheduledMessages;
-  focus: { on: boolean; busy: boolean; set: (on: boolean) => Promise<boolean> };
+  focus: SessionFocus;
   actions: InspectorActions;
   onAction: (id: InspectorActionId) => void;
   onSession: (session: SessionRecord) => void;
-  // The sheet's lead: who the session is.
-  identity?: ReactNode;
   // The sheet's transcript density control, where the conversation has one.
   density?: ReactNode;
 }
 
 type Summary = "tasks" | "changes" | "background";
 
-// A session's Overview: what it is doing, what it has used, what waits for it, and what it
-// is. The side pane and the touch sheet show the same sections.
 export function Inspector({
   surface,
   session,
-  catalog,
   events,
   latestTodo,
   heldMessages,
@@ -64,11 +58,10 @@ export function Inspector({
   actions,
   onAction,
   onSession,
-  identity,
   density,
 }: InspectorProps) {
   const { host, token, sessionId } = useSessionContext();
-  const { launchTargets } = useShellData();
+  const { launchTargets, catalog } = useShellData();
   const sheet = surface === "sheet";
   const { modelOptions } = useSessionModels(host, token, session, handleAuthFailure);
   const changes = useWorkspaceGitStatus(host, token, sessionId, session.status);
@@ -101,7 +94,6 @@ export function Inspector({
   return (
     <div className={cx(styles.root, sheet && styles.sheet)}>
       <div className={styles.body}>
-        {identity}
         {sheet ? (
           <div className={styles.tiles}>
             <ActionTiles actions={actions} onAction={onAction} />
@@ -110,7 +102,7 @@ export function Inspector({
         <LimitsSection session={session} catalog={catalog} onSession={onSession} />
         {sheet ? (
           cells.length > 0 ? (
-            <div className={styles.summary}>
+            <>
               <div className={styles.cells} role="group" aria-label="Tasks, changes and background">
                 {cells.map((cell) => (
                   <button
@@ -126,7 +118,7 @@ export function Inspector({
                 ))}
               </div>
               {cells.find((cell) => cell.id === open)?.section}
-            </div>
+            </>
           ) : null
         ) : (
           <>
@@ -135,7 +127,7 @@ export function Inspector({
             {running}
           </>
         )}
-        <QueueSection heldMessages={heldMessages} scheduled={scheduled} focus={Boolean(session.focus)} />
+        <QueueSection heldMessages={heldMessages} scheduled={scheduled} focus={focus.on} />
         {sheet ? <div className={styles.focus}>{focusRow}</div> : null}
         {sheet && density ? (
           <div className={styles.density}>

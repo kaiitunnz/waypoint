@@ -23,7 +23,6 @@ interface LimitsSectionProps {
   onSession: (session: SessionRecord) => void;
 }
 
-// The context window and each rate limit as a bar; the full usage opens from the heading.
 export function LimitsSection({ session, catalog, onSession }: LimitsSectionProps) {
   const now = useServerNow(60_000);
   const [open, setOpen] = useState(false);

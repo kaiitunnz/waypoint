@@ -1,5 +1,6 @@
 "use client";
 
+import { effortLabel } from "@waypoint/web-core/modelDisplay";
 import type { SessionStanding } from "@waypoint/web-core/sessionPresentation";
 
 import { Sheet } from "@/components/ui/Dialog";
@@ -8,21 +9,21 @@ import { SessionStatusLine } from "../SessionStatusLine";
 import { Inspector, type InspectorProps } from "./Inspector";
 import styles from "./SessionSheet.module.css";
 
-interface SessionSheetProps extends Omit<InspectorProps, "surface" | "identity"> {
+interface SessionSheetProps extends Omit<InspectorProps, "surface"> {
   open: boolean;
   onClose: () => void;
-  standing: SessionStanding | null;
-  // "Claude Code, Opus 5.5, High".
+  standing: SessionStanding;
+  // "Claude Code, Opus 5.5".
   agent: string;
 }
 
-// The touch screen's session menu: who the session is, what it is doing and what can be done.
+// The session menu on touch.
 export function SessionSheet({ open, onClose, standing, agent, ...inspector }: SessionSheetProps) {
   const { session } = inspector;
   const identity = (
     <div className={styles.identity}>
       <h2 className={styles.title}>{session.title || "Session"}</h2>
-      {standing ? <SessionStatusLine standing={standing} agent={agent} className={styles.status} /> : <span className={styles.status}>{agent}</span>}
+      <SessionStatusLine standing={standing} agent={session.effort ? `${agent}, ${effortLabel(session.effort)}` : agent} className={styles.status} />
     </div>
   );
   return (

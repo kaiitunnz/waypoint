@@ -8,7 +8,6 @@ import type { SessionRecord } from "@waypoint/web-core/types";
 import { useShellData } from "@/lib/shell-data";
 import { useFailureToast } from "@/lib/useFailureToast";
 
-// Re-reads the session's rate limits from the provider and hands the updated record on.
 export function useUsageRefresh(session: SessionRecord | null, onSession: (session: SessionRecord) => void) {
   const { host, token } = useShellData();
   const reportFailure = useFailureToast();

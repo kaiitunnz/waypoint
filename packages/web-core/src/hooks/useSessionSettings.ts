@@ -58,7 +58,7 @@ export type SettingsPlanKind =
   | "restart-resume"
   | "assistant-replace";
 
-// Which fields the human has changed from the session's own, for the editor to mark.
+// Fields that differ from the session's own.
 export interface SettingsChanged {
   title: boolean;
   transport: boolean;
@@ -98,7 +98,6 @@ export interface AssistantSettingsControls {
   ) => Promise<void>;
 }
 
-// The controller's controls over an assistant page's lifecycle callbacks.
 export function assistantSettingsControls(
   source: Pick<AssistantSettingsSource, "onSwitchBackend" | "onAttachThread">,
 ): AssistantSettingsControls {
@@ -185,7 +184,7 @@ export interface SessionSettingsController {
   setConfigOverridesText: (value: string) => void;
   setExistingEnvOp: (key: string, op: EnvKeyOp) => void;
   setExistingEnvValue: (key: string, value: string) => void;
-  // Replaces every existing key's edit at once, for an editor that works on whole rows.
+  // Replaces every existing key's edit at once.
   setExistingEnv: (entries: ExistingEnvEntry[]) => void;
   setNewEnv: (entries: NewEnvEntry[]) => void;
   setTransport: (value: string) => void;

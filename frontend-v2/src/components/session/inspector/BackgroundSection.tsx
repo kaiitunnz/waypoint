@@ -13,12 +13,10 @@ import { ToolGlyph } from "@/components/session/cards/ToolGlyph";
 import { Section } from "./Section";
 import styles from "./BackgroundSection.module.css";
 
-// Rows shown before the rest fold behind "Show all".
 const SHOWN = 3;
 
-// The tasks the agent started in the background and watches: commands, subagents, monitors.
 export function BackgroundSection({ tasks }: { tasks: BackgroundTasks }) {
-  // Ages move on.
+  // Ticks the relative ages.
   useServerNow(30_000);
   const [all, setAll] = useState(false);
   const rows = [...tasks.running, ...tasks.finished];

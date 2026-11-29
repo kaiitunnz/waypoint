@@ -79,15 +79,13 @@ interface ChoiceRowProps {
   options: ChoiceOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
-  // The value is changed and not yet applied.
   staged?: boolean;
-  // The picker opens, for options loaded on demand.
+  // Called as the picker opens, for options loaded on demand.
   onOpen?: () => void;
 }
 
-// One choice from a short list, as a row showing the current value: a menu from the row
-// on a pointer client, and on touch a sheet of the options. For a form that is a column of
-// rows on every client, such as an editor beside the conversation.
+// A choice as a row showing its current value: a menu on a pointer client, a sheet of the
+// options on touch. For forms that are rows on every client.
 export function ChoiceRow({ label, value, options, onChange, disabled, staged, onOpen }: ChoiceRowProps) {
   const pointer = usePointerUI();
   const [open, setOpen] = useState(false);

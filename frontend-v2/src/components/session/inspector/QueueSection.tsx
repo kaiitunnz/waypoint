@@ -16,7 +16,6 @@ interface QueueSectionProps {
   focus: boolean;
 }
 
-// What the session will receive later: held and scheduled messages, with the dock's actions.
 export function QueueSection({ heldMessages, scheduled, focus }: QueueSectionProps) {
   const handlers = useQueueHandlers(scheduled);
   const items = useMemo(() => buildMessageQueue(heldMessages, scheduled.messages), [heldMessages, scheduled.messages]);

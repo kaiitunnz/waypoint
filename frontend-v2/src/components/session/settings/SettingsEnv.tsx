@@ -6,21 +6,20 @@ import type { SessionSettingsController } from "@waypoint/web-core/hooks/useSess
 import { EnvRows } from "@/components/launch/EnvRows";
 import { StagedDot } from "@/components/ui/StagedDot";
 
-import styles from "./SettingsFields.module.css";
+import styles from "./SettingsEnv.module.css";
 
 interface SettingsEnvProps {
   controller: SessionSettingsController;
   disabled: boolean;
 }
 
-// The session's environment: its keys, each kept, replaced or removed, and new ones. A
-// stored value is never fetched, so every value shows masked and every one typed is masked.
+// A stored value is never fetched, so an existing row shows a mask and every value typed is masked.
 export function SettingsEnv({ controller, disabled }: SettingsEnvProps) {
   const { existingEnv, newEnv, hiddenEnvKeys, changed } = controller;
   const entries = settingsEnvEntries(existingEnv, newEnv, hiddenEnvKeys);
   return (
     <div className={styles.env}>
-      <span className={styles.envLabel}>
+      <span className={styles.label}>
         Environment variables
         {changed.env ? <StagedDot className={styles.dot} /> : null}
       </span>

@@ -92,9 +92,7 @@ export function SessionSettingsModal({
     partialSuccess,
     session: current,
     launchSettings,
-    caps,
     models,
-    effortLevels,
     defaultModelLabel,
     title,
     permissionMode,
@@ -114,11 +112,9 @@ export function SessionSettingsModal({
     assistantReplacementStaged,
     plan,
     applyDisabled,
-    launchFieldsAvailable,
     launchFieldsDisabledReason,
     transportOptions,
     transportSwitchAvailable,
-    transportChanged,
     hiddenEnvKeys,
     setTitle,
     setPermissionMode,
@@ -226,21 +222,7 @@ export function SessionSettingsModal({
     advancedVisible,
     effortOptions,
     accountProfiles,
-  } = settingsFieldGates({
-    caps,
-    launchSettings,
-    transportOptions,
-    transport,
-    transportChanged,
-    models,
-    effortLevels,
-    model,
-    effort,
-    usageProviderOptions,
-    usageSelection,
-    launchFieldsAvailable,
-    launchFieldsDisabledReason,
-    session: current,
+  } = settingsFieldGates(controller, {
     openedTransport: session.transport,
     permissionModes,
     isAssistant: Boolean(isAssistant),
@@ -268,7 +250,7 @@ export function SessionSettingsModal({
         assistantBackend,
         accountProfileId,
       );
-      setThreads(list as AssistantThreadOption[]);
+      setThreads(list);
     } catch {
       setThreads([]);
     }

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import type { AssistantSettingsSource, Backend, SessionRecord } from "@waypoint/web-core/types";
+import type { AssistantSettingsSource, Backend } from "@waypoint/web-core/types";
 
 import { AssistantFields } from "@/components/session/settings/AssistantFields";
 import { useShellData } from "@/lib/shell-data";
@@ -12,8 +12,7 @@ const THREADS = [
   { id: "thread-2", title: "Personal Assistant", updatedAt: "2026-11-20T18:40:00Z", preview: null },
 ];
 
-// The Assistant section of the session settings on stand-in state: the real page supplies
-// the live assistant's lifecycle, which no other session has.
+// Stand-in state for the Assistant section, which only the assistant page can supply live.
 export function AssistantDemo() {
   const { catalog } = useShellData();
   const [staged, setStaged] = useState<{ backend: Backend; transport: string | null; thread: string | null }>({
@@ -37,6 +36,6 @@ export function AssistantDemo() {
     onAttachThread: async () => undefined,
     listThreads: async () => THREADS,
   };
-  const session = { backend: "claude_code", transport: "claude_tty" } as SessionRecord;
+  const session = { backend: "claude_code" as Backend, transport: "claude_tty" };
   return <AssistantFields controller={controller} catalog={catalog} assistant={assistant} session={session} disabled={false} />;
 }

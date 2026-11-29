@@ -51,12 +51,11 @@ describe("inspectorActions on the sheet", () => {
     expect(inspectorActions(options({ dormant: true })).reconnect).toMatchObject({ id: "reconnect" });
   });
 
-  it("sets Terminate apart, and Delete transcript for a stopped session", () => {
-    expect(inspectorActions(options()).end).toEqual({ id: "terminate", label: "Terminate session", danger: true });
+  it("ends a live session by terminating it and a stopped one by deleting its transcript", () => {
+    expect(inspectorActions(options()).end).toEqual({ id: "terminate", label: "Terminate session" });
     expect(inspectorActions(options({ session: { status: "exited", pinned_at: null } })).end).toEqual({
       id: "delete",
       label: "Delete transcript",
-      danger: true,
     });
   });
 });
@@ -64,7 +63,7 @@ describe("inspectorActions on the sheet", () => {
 describe("inspectorActions in the side pane", () => {
   const pane = (overrides?: Partial<InspectorActionOptions>) => inspectorActions(options({ surface: "pane", ...overrides }));
 
-  it("keeps only what its header menu lacks", () => {
+  it("lists Schedule, where a composer can host it, and Settings", () => {
     expect(pane().main.map((action) => action.id)).toEqual(["schedule", "settings"]);
     expect(pane({ composing: false }).main.map((action) => action.id)).toEqual(["settings"]);
   });

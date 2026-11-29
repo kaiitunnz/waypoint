@@ -9,7 +9,7 @@ const EXISTING = [keep("GH_TOKEN"), keep("UV_CACHE_DIR"), keep("DEBUG")];
 
 describe("settingsEnvEntries", () => {
   it("shows each existing key as an unedited row with no value", () => {
-    expect(settingsEnvEntries(EXISTING, [])).toEqual([
+    expect(settingsEnvEntries(EXISTING, [], [])).toEqual([
       { id: 1, key: "GH_TOKEN", value: "" },
       { id: 2, key: "UV_CACHE_DIR", value: "" },
       { id: 3, key: "DEBUG", value: "" },
@@ -17,7 +17,7 @@ describe("settingsEnvEntries", () => {
   });
 
   it("shows a replace as an edit and a remove as a removal", () => {
-    const rows = settingsEnvEntries([{ key: "A", op: "replace", value: "x" }, { key: "B", op: "remove", value: "" }], []);
+    const rows = settingsEnvEntries([{ key: "A", op: "replace", value: "x" }, { key: "B", op: "remove", value: "" }], [], []);
     expect(rows).toEqual([
       { id: 1, key: "A", value: "x", original: "" },
       { id: 2, key: "B", value: "", removed: true },
@@ -34,7 +34,7 @@ describe("settingsEnvEntries", () => {
 
   it("numbers added rows after the whole existing list", () => {
     const added: NewEnvEntry[] = [{ id: 7, key: "NEW", value: "v" }, { id: 9, key: "TWO", value: "w" }];
-    expect(settingsEnvEntries(EXISTING, added).slice(3)).toEqual([
+    expect(settingsEnvEntries(EXISTING, added, []).slice(3)).toEqual([
       { id: 4, key: "NEW", value: "v", added: true },
       { id: 5, key: "TWO", value: "w", added: true },
     ]);
@@ -58,7 +58,7 @@ describe("applyEnvEntries", () => {
   });
 
   it("applies the launch editor's operations to the existing keys", () => {
-    let rows = settingsEnvEntries(EXISTING, []);
+    let rows = settingsEnvEntries(EXISTING, [], []);
     rows = editEnvValue(rows, 2, "/mnt/cache");
     rows = stageEnvRemoval(rows, 3);
     expect(applyEnvEntries(rows, EXISTING).existing).toEqual([keep("GH_TOKEN"), { key: "UV_CACHE_DIR", op: "replace", value: "/mnt/cache" }, { key: "DEBUG", op: "remove", value: "" }]);
@@ -67,7 +67,7 @@ describe("applyEnvEntries", () => {
   });
 
   it("starts a replace from an empty value, so an unfilled replace is a no-op for the hook", () => {
-    const rows = editEnvValue(settingsEnvEntries(EXISTING, []), 1, "");
+    const rows = editEnvValue(settingsEnvEntries(EXISTING, [], []), 1, "");
     expect(applyEnvEntries(rows, EXISTING).existing[0]).toEqual({ key: "GH_TOKEN", op: "replace", value: "" });
   });
 
@@ -80,29 +80,27 @@ describe("applyEnvEntries", () => {
     const applied = applyEnvEntries(rows, existing);
     expect(applied.added).toEqual([{ id: 1, key: "NEW", value: "v" }]);
     expect(applied.existing).toEqual(existing);
-    const shown = settingsEnvEntries(applied.existing, applied.added);
+    const shown = settingsEnvEntries(applied.existing, applied.added, []);
     expect(shown.map((row) => [row.id, row.key])).toEqual([
       [1, "A"],
       [2, "HIDDEN"],
       [3, "NEW"],
     ]);
-    // Editing the added row leaves the key that came back alone.
     const edited = applyEnvEntries(updateEnvEntry(shown, 3, { value: "changed" }), existing);
     expect(edited.existing).toEqual(existing);
     expect(edited.added).toEqual([{ id: 1, key: "NEW", value: "changed" }]);
   });
 
   it("keeps the remaining added rows and their values when an earlier added row is undone", () => {
-    let rows = settingsEnvEntries(EXISTING, []);
+    let rows = settingsEnvEntries(EXISTING, [], []);
     rows = addEnvEntry(rows);
     rows = updateEnvEntry(rows, 4, { key: "ONE", value: "1" });
     rows = addEnvEntry(rows);
     rows = updateEnvEntry(rows, 5, { key: "TWO", value: "2" });
     let applied = applyEnvEntries(rows, EXISTING);
     expect(applied.added).toEqual([{ id: 1, key: "ONE", value: "1" }, { id: 2, key: "TWO", value: "2" }]);
-    // Undoing the first added row renumbers the second; its key and value stay.
-    applied = applyEnvEntries(undoEnvEntry(settingsEnvEntries(applied.existing, applied.added), 4), applied.existing);
+    applied = applyEnvEntries(undoEnvEntry(settingsEnvEntries(applied.existing, applied.added, []), 4), applied.existing);
     expect(applied.added).toEqual([{ id: 1, key: "TWO", value: "2" }]);
-    expect(settingsEnvEntries(applied.existing, applied.added).at(-1)).toEqual({ id: 4, key: "TWO", value: "2", added: true });
+    expect(settingsEnvEntries(applied.existing, applied.added, []).at(-1)).toEqual({ id: 4, key: "TWO", value: "2", added: true });
   });
 });

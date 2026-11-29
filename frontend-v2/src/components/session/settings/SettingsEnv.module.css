@@ -1,0 +1,15 @@
+.env {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+}
+
+.label {
+  font-size: var(--f-meta);
+  color: var(--muted);
+}
+
+.dot {
+  margin-left: 8px;
+}

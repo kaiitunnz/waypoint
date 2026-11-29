@@ -28,7 +28,6 @@
   color: var(--text);
 }
 
-/* A command is machine text: it wraps, and folds to its first lines. */
 .labelBox {
   min-width: 0;
 }

@@ -1,8 +1,7 @@
 import type { SessionSettingsController } from "../hooks/useSessionSettings";
 import type { AccountProfile, BackendPermissionMode, SessionRecord } from "../types";
 
-// The controller's state the gates read.
-type GateState = Pick<
+type GateController = Pick<
   SessionSettingsController,
   | "caps"
   | "launchSettings"
@@ -19,14 +18,20 @@ type GateState = Pick<
   | "launchFieldsDisabledReason"
 >;
 
-export interface SettingsFieldGateInput extends GateState {
+// A controller satisfies this as it is.
+export interface SettingsFieldGateState extends GateController {
   // The session as the controller last loaded it.
   session: Pick<SessionRecord, "transport"> | null;
+}
+
+export interface SettingsFieldGateOptions {
   // The transport the session had when the editor opened.
   openedTransport: string;
   permissionModes: readonly BackendPermissionMode[];
   isAssistant: boolean;
 }
+
+export type SettingsFieldGateInput = SettingsFieldGateState & SettingsFieldGateOptions;
 
 export interface SettingsFieldGates {
   showPermission: boolean;
@@ -36,15 +41,13 @@ export interface SettingsFieldGates {
   // Usage limits from: also where the session has no editable launch fields.
   usageSourceVisible: boolean;
   advancedVisible: boolean;
-  // The efforts to offer for the chosen model, else every model's.
   effortOptions: string[];
   accountProfiles: AccountProfile[];
 }
 
-// Which session-settings fields a session offers. Tuning is hidden, not disabled, where
-// its transport cannot apply it, and while an interface switch is staged, which cannot
-// ride the same restart.
-export function settingsFieldGates(input: SettingsFieldGateInput): SettingsFieldGates {
+// Tuning is hidden, not disabled, where its transport cannot apply it, and while an
+// interface switch is staged, which cannot ride the same restart.
+export function settingsFieldGates(state: SettingsFieldGateState, options: SettingsFieldGateOptions): SettingsFieldGates {
   const {
     caps,
     launchSettings,
@@ -60,10 +63,8 @@ export function settingsFieldGates(input: SettingsFieldGateInput): SettingsField
     launchFieldsAvailable,
     launchFieldsDisabledReason,
     session,
-    openedTransport,
-    permissionModes,
-    isAssistant,
-  } = input;
+  } = state;
+  const { openedTransport, permissionModes, isAssistant } = options;
 
   const selectedModel = models.find((option) => option.id === (model ?? ""));
   const effortOptions = selectedModel
@@ -105,8 +106,6 @@ export function settingsFieldGates(input: SettingsFieldGateInput): SettingsField
   return { showPermission, showModel, showEffort, showAccountProfile, usageSourceVisible, advancedVisible, effortOptions, accountProfiles };
 }
 
-// What the editor says when applying fails: after a step has gone through, the failure
-// is not the whole story.
 export function applyErrorMessage(error: string, partialSuccess: boolean): string {
   return `${partialSuccess ? "Some changes were applied before this failed: " : ""}${error}`;
 }

@@ -188,9 +188,8 @@ export interface AssistantThreadOption {
   preview: string | null;
 }
 
-// What the session settings need of the owner of the Personal Assistant: the agents it
-// can run on, and the lifecycle actions the Assistant section stages. The assistant
-// page supplies it; no other session has one.
+// The Personal Assistant owner's side of the session settings: its agents and the
+// lifecycle actions the Assistant section stages. No other session has one.
 export interface AssistantSettingsSource {
   backends: BackendDescriptor[];
   accountProfilesFor: (backend: Backend) => AccountProfile[];
@@ -213,7 +212,6 @@ export interface SessionRecord {
   launch_mode?: LaunchMode;
   repo_name?: string | null;
   branch?: string | null;
-  // The git worktree the session was launched into, when it was.
   worktree_path?: string | null;
   status: SessionStatus;
   created_at: string;

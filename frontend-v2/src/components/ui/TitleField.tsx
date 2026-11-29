@@ -13,12 +13,9 @@ interface TitleFieldProps {
   onChange: (value: string) => void;
   placeholder?: string;
   disabled?: boolean;
-  // The value is changed and not yet applied.
   staged?: boolean;
 }
 
-// A session's title: a labelled field on a pointer client, and on touch a row whose value
-// is edited in place.
 export function TitleField({ value, onChange, placeholder, disabled, staged }: TitleFieldProps) {
   const pointer = usePointerUI();
   const id = useId();

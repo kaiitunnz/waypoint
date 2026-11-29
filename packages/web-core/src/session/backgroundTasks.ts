@@ -4,7 +4,7 @@ import { formatRelativeTime } from "../usage";
 import { taskUsageParts } from "./taskNotificationView";
 import { commandForEvent, subagentDescription, toolInputForEvent } from "./toolPresentation";
 import { categoryOf } from "./toolFamily";
-import { buildTranscriptItems, type LeafItem, type ToolPair } from "./transcript";
+import { buildTranscriptItems, type LeafItem, type ToolPair, type TranscriptItem } from "./transcript";
 
 export type BackgroundStatus = "running" | "completed" | "failed" | "stopped";
 
@@ -13,15 +13,12 @@ export interface BackgroundTask {
   id: string;
   kind: TaskNotificationKind;
   label: string;
-  // A command is machine text; a summary is prose.
   labelKind: "summary" | "command";
   status: BackgroundStatus;
   startedAt: string;
-  // When the task's end was reported.
   endedAt: string | null;
   // "18 tool uses", "2m"; empty while it runs.
   usage: string[];
-  // The latest event a monitor reported.
   lastEvent: string | null;
 }
 
@@ -45,8 +42,8 @@ function endStatus(status: string | null): BackgroundStatus | null {
 // a monitor and a subagent each use a form of their own.
 const TASK_ID_IN_RESULT = [/running in background with ID:\s*([\w-]+)/i, /Monitor started \(task\s+([\w-]+)/i, /agentId:\s*([\w-]+)/i];
 
-function taskIdFromResult(result: EventRecord | null): string | null {
-  const text = result?.text ?? "";
+function taskIdFromResult(result: EventRecord): string | null {
+  const text = result.text ?? "";
   for (const pattern of TASK_ID_IN_RESULT) {
     const found = pattern.exec(text)?.[1];
     if (found) return found;
@@ -60,10 +57,9 @@ function kindOf(tool: string | null): TaskNotificationKind {
   return category === "agent" ? "agent" : "background_command";
 }
 
-// A call that handed its work to the background: its result only acknowledges the
-// launch, or it asked to run in the background, or it is a monitor. A call still
-// waiting (for approval, say) or whose result is an error started nothing.
-function isLaunch(pair: ToolPair): boolean {
+// A call that handed its work to the background. One still waiting (for approval, say)
+// or ending in an error started nothing.
+function isLaunch(pair: ToolPair): pair is ToolPair & { result: EventRecord } {
   const { call, result } = pair;
   if (!result || result.metadata?.is_error === true) return false;
   if (categoryOf(readToolName(call ?? result)) === "monitor") return true;
@@ -82,7 +78,7 @@ function labelOf(pair: ToolPair, kind: TaskNotificationKind): Pick<BackgroundTas
   return { label: kind === "agent" ? "Subagent" : kind === "monitor" ? "Monitor" : "Background command", labelKind: "summary" };
 }
 
-function* pairsOf(items: ReturnType<typeof buildTranscriptItems>): Generator<ToolPair> {
+function* pairsOf(items: TranscriptItem[]): Generator<ToolPair> {
   const leaves = (list: LeafItem[]) => list.flatMap((leaf) => (leaf.kind === "pair" ? [leaf.pair] : []));
   for (const item of items) {
     if (item.kind === "pair") yield item.pair;
@@ -90,12 +86,9 @@ function* pairsOf(items: ReturnType<typeof buildTranscriptItems>): Generator<Too
   }
 }
 
-// The background tasks the loaded events show: those launched in the background and
-// not yet reported finished. Only the loaded window is seen, so a task launched
-// before it is missed. A report that finishes a task names its launching call or the
-// task. The sweep that follows a resume is a `stopped` report that names no launching
-// call, and ends every task of its kind launched before it, since their processes went
-// with the session.
+// Only the loaded events are read, so a task launched before them is missed. A `stopped`
+// report that names no launching call is the sweep after a resume: it ends every task of
+// its kind launched before it, since their processes went with the session.
 export function backgroundTasks(events: readonly EventRecord[], options: { exited?: boolean } = {}): BackgroundTasks {
   const ordered = [...events].sort((a, b) => a.sequence - b.sequence);
   const tasks = new Map<string, BackgroundTask>();
@@ -103,19 +96,20 @@ export function backgroundTasks(events: readonly EventRecord[], options: { exite
   const byTaskId = new Map<string, string>();
   for (const pair of pairsOf(buildTranscriptItems(ordered))) {
     if (!isLaunch(pair)) continue;
-    const kind = kindOf(readToolName((pair.call ?? pair.result) as EventRecord));
+    const origin = pair.call ?? pair.result;
+    const kind = kindOf(readToolName(origin));
     const taskId = taskIdFromResult(pair.result);
     tasks.set(pair.itemId, {
       id: pair.itemId,
       kind,
       ...labelOf(pair, kind),
       status: "running",
-      startedAt: (pair.call ?? pair.result)?.ts ?? "",
+      startedAt: origin.ts,
       endedAt: null,
       usage: [],
       lastEvent: null,
     });
-    launchedAt.set(pair.itemId, (pair.call ?? pair.result)?.sequence ?? 0);
+    launchedAt.set(pair.itemId, origin.sequence);
     if (taskId) byTaskId.set(taskId, pair.itemId);
   }
 

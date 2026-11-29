@@ -59,16 +59,16 @@ export function useSessionActions(
         onError(error instanceof Error ? error.message : fallback);
       }
     }
+    const recordUpdate = (updated: SessionRecord) => {
+      upsertSession(updated);
+      applySessionState(host, updated);
+    };
     return {
-      recordUpdate: (updated) => {
-        upsertSession(updated);
-        applySessionState(host, updated);
-      },
+      recordUpdate,
       setPinned: (sessionId, pinned, onUpdated) =>
         attempt(async () => {
           const updated = await setSessionPinned(host, token, sessionId, pinned);
-          upsertSession(updated);
-          applySessionState(host, updated);
+          recordUpdate(updated);
           onUpdated?.(updated);
         }, "failed to update pin"),
       rename: (session, title, onUpdated) => {

@@ -1,15 +1,11 @@
 import type { ExistingEnvEntry, NewEnvEntry } from "../hooks/useSessionSettings";
 import { envRowState, type EnvEntry } from "../launch/env";
 
-// The environment a session's settings edit, as the rows of the launch form's editor.
-// A stored value is never fetched, so an existing key's value is empty: a row is kept,
-// replaced by what is typed (`original` is then set), or removed. Keys the runtime or
-// the staged profile owns are left out of the rows and left as they are.
-
-// Existing rows take their place in the whole list as an id, so a staged profile that
-// hides a key does not renumber the rest. Added rows are numbered after the whole list,
-// so a hidden key that comes back never shares an id with one.
-export function settingsEnvEntries(existing: readonly ExistingEnvEntry[], added: readonly NewEnvEntry[], hiddenKeys: readonly string[] = []): EnvEntry[] {
+// A stored value is never fetched, so an existing row's value is empty and `original` is
+// set once a replacement is typed. An existing row's id is its index in the whole list,
+// so a staged profile that hides a key does not renumber the rest; added rows are numbered
+// after the whole list, so a hidden key that comes back never shares an id with one.
+export function settingsEnvEntries(existing: readonly ExistingEnvEntry[], added: readonly NewEnvEntry[], hiddenKeys: readonly string[]): EnvEntry[] {
   const hidden = new Set(hiddenKeys);
   const rows: EnvEntry[] = [];
   existing.forEach((entry, index) => {

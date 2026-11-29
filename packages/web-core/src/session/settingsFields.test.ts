@@ -58,7 +58,10 @@ const input = (patch: Partial<SettingsFieldGateInput> = {}): SettingsFieldGateIn
   ...patch,
 });
 
-const gates = (patch?: Partial<SettingsFieldGateInput>) => settingsFieldGates(input(patch));
+const gates = (patch?: Partial<SettingsFieldGateInput>) => {
+  const all = input(patch);
+  return settingsFieldGates(all, all);
+};
 
 describe("tuning fields", () => {
   it("shows each knob its transport can apply, inline or with a restart", () => {

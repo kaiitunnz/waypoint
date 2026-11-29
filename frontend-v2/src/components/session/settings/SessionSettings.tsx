@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 
 import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
@@ -20,13 +20,14 @@ interface SessionSettingsProps {
   onApplied: (session: SessionRecord) => void;
   // The editor is finished, applied or not.
   onDone: () => void;
+  onBusyChange?: (busy: boolean) => void;
   // Places the form's parts: the side pane, or a dialog with its own footer.
   layout: (parts: { fields: ReactNode; footer: ReactNode; busy: boolean }) => ReactNode;
 }
 
-// The settings of one session, drafted in a form until applied. It reads the session as it
-// is when it opens, so a pane that stays open does not refresh it under an edit.
-export function SessionSettings({ session, assistant, onApplied, onDone, layout }: SessionSettingsProps) {
+// Reads the session as it is when it opens, so a pane that stays open does not refresh it
+// under an edit.
+export function SessionSettings({ session, assistant, onApplied, onDone, onBusyChange, layout }: SessionSettingsProps) {
   const { host, token, catalog } = useShellData();
   const assistantControls = useMemo(() => (assistant ? assistantSettingsControls(assistant) : undefined), [assistant]);
   const controller = useSessionSettings({
@@ -40,7 +41,11 @@ export function SessionSettings({ session, assistant, onApplied, onDone, layout 
     isAssistant: Boolean(assistant),
     assistantControls,
   });
-  const { loading, loadError } = controller;
+  const { loading, loadError, applying } = controller;
+  useEffect(() => {
+    onBusyChange?.(applying);
+    return () => onBusyChange?.(false);
+  }, [applying, onBusyChange]);
 
   const fields = loading ? (
     <p className={styles.note}>Loading settings…</p>
@@ -53,7 +58,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, layout 
   );
   return layout({
     fields,
-    footer: <SettingsFooter controller={controller} onCancel={onDone} onApplied={onDone} />,
-    busy: controller.applying,
+    footer: <SettingsFooter controller={controller} onDone={onDone} />,
+    busy: applying,
   });
 }

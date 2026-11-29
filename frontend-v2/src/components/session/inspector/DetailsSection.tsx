@@ -9,7 +9,7 @@ import { Section } from "./Section";
 import styles from "./DetailsSection.module.css";
 
 function Value({ row }: { row: DetailRow }) {
-  // A folder is cut from its left whole; it has no file name whose end must stay.
+  // A folder has no file name, so the whole path is cut from its left.
   if (row.kind === "path") return <PathLabel dir={row.value} base="" full={row.value} folder />;
   if (row.kind === "id") {
     return (
@@ -26,7 +26,6 @@ function Value({ row }: { row: DetailRow }) {
   );
 }
 
-// The session's facts, one per line; a machine string keeps its end when it is long.
 export function DetailsSection({ rows, children }: { rows: DetailRow[]; children?: ReactNode }) {
   return (
     <Section title="Details">
@@ -36,7 +35,7 @@ export function DetailsSection({ rows, children }: { rows: DetailRow[]; children
             <dt className={styles.label}>{row.label}</dt>
             <dd className={styles.value}>
               <Value row={row} />
-              {row.copy ? <CopyButton text={row.value} label={`Copy ${row.label.toLowerCase()}`} className={styles.copy} /> : <span />}
+              {row.copy ? <CopyButton text={row.value} label={`Copy ${row.label.toLowerCase()}`} className={styles.copy} /> : null}
             </dd>
           </div>
         ))}

@@ -11,10 +11,8 @@ import { PathLabel } from "@/components/session/cards/PathLabel";
 import { Section } from "./Section";
 import styles from "./ChangesSection.module.css";
 
-// Files shown before the rest fold behind "Show all".
 const SHOWN = 5;
 
-// The workspace's changed files, from git status.
 export function ChangesSection({ summary }: { summary: ChangesSummary }) {
   const [all, setAll] = useState(false);
   const files = all ? summary.files : summary.files.slice(0, SHOWN);

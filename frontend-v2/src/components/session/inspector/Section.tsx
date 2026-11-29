@@ -4,14 +4,11 @@ import styles from "./Section.module.css";
 
 interface SectionProps {
   title: string;
-  // Beside the title, muted: a count or a progress.
   count?: string;
-  // A control at the end of the heading.
   action?: ReactNode;
   children: ReactNode;
 }
 
-// One block of the inspector: a heading, then its content.
 export function Section({ title, count, action, children }: SectionProps) {
   return (
     <section className={styles.section} aria-label={title}>

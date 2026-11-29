@@ -88,7 +88,6 @@ interface LinesFieldProps {
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
-  // The value is changed and not yet applied.
   staged?: boolean;
 }
 

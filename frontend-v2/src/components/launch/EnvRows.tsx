@@ -25,8 +25,8 @@ interface EnvRowsProps {
   entries: EnvEntry[];
   onChange: (entries: EnvEntry[]) => void;
   disabled?: boolean;
-  // The values are not known, as for a running session's variables: an untouched row shows
-  // a mask, and every value typed is masked, whatever its key.
+  // Values are unknown (a running session's): an untouched row shows a mask, and every value
+  // typed is masked, whatever its key.
   valuesHidden?: boolean;
 }
 

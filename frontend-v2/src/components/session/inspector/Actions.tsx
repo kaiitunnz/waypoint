@@ -27,7 +27,6 @@ interface ActionsProps {
   onAction: (id: InspectorActionId) => void;
 }
 
-// The sheet's actions as quiet icon-and-label tiles.
 export function ActionTiles({ actions, onAction }: ActionsProps) {
   return (
     <div className={styles.tiles} role="group" aria-label="Actions">
@@ -52,23 +51,19 @@ function EndButton({ action, onAction, icon }: { action: InspectorAction; onActi
   );
 }
 
-// Reconnect, then the action that ends the session, set apart in red.
 export function ActionsFoot({ actions, onAction, surface }: ActionsProps & { surface: "pane" | "sheet" }) {
   const sheet = surface === "sheet";
   return (
     <div className={cx(styles.foot, sheet && styles.sheetFoot)}>
-      {sheet ? null : (
-        <>
-          {actions.main.map((action) => (
-            <Button key={action.id} variant="text" size="sm" onClick={() => onAction(action.id)}>
-              {action.label}
-            </Button>
-          ))}
-        </>
-      )}
+      {!sheet &&
+        actions.main.map((action) => (
+          <Button key={action.id} variant="text" size="sm" onClick={() => onAction(action.id)}>
+            {action.label}
+          </Button>
+        ))}
       {actions.reconnect ? (
         <Button variant="text" size={sheet ? "md" : "sm"} onClick={() => onAction("reconnect")}>
-          {sheet ? <Icon name="reset" size={17} strokeWidth={1.8} /> : null}
+          {sheet ? <Icon name={ICON.reconnect} size={17} strokeWidth={1.8} /> : null}
           {actions.reconnect.label}
         </Button>
       ) : null}

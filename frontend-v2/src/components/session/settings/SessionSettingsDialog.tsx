@@ -14,7 +14,6 @@ interface SessionSettingsDialogProps {
   onClose: () => void;
 }
 
-// A session's settings over the screen: a modal on a pointer client, a sheet on touch.
 export function SessionSettingsDialog({ session, assistant, onApplied, onClose }: SessionSettingsDialogProps) {
   return (
     <SessionSettings

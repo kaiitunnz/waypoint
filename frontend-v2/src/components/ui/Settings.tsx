@@ -30,7 +30,6 @@ interface SettingsRowProps {
   // The detail is a machine string, such as a path.
   mono?: boolean;
   disabled?: boolean;
-  // The row's value is changed and not yet applied.
   staged?: boolean;
   // The button of a pressable row, for a popover that anchors to it.
   buttonRef?: Ref<HTMLButtonElement>;

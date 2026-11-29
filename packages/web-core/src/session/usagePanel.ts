@@ -1,6 +1,5 @@
 import { humaniseBackend, type BackendCatalog } from "../backends";
 import { UNIFIED_TOKEN_LABELS, unifyTokens } from "../tokens";
-import { serverNow } from "../serverClock";
 import { formatCompactNumber } from "../telemetry";
 import type { SessionContextUsage, SessionRecord, SessionTokenUsage } from "../types";
 import {
@@ -180,10 +179,9 @@ export function usagePanelModel(session: SessionRecord | null, catalog?: Backend
   };
 }
 
-// One bar of the inspector's Context and limits: the context window, then each rate-limit window.
+// One bar: the context window, or a rate-limit window.
 export interface UsageBar {
   id: string;
-  // The context window, or a rate-limit window.
   kind: "context" | "window";
   label: string;
   // Null where the fill is unknown.
@@ -193,7 +191,7 @@ export interface UsageBar {
   detail: string | null;
 }
 
-export function usageBars(model: UsagePanelModel, now: number = serverNow()): UsageBar[] {
+export function usageBars(model: UsagePanelModel, now: number): UsageBar[] {
   const bars: UsageBar[] = [];
   const { contextUsage, contextWindowTokens } = model;
   if (contextUsage) {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SessionRecord } from "../types";
-import { sessionDetails, threadIdOf } from "./sessionDetails";
+import { sessionDetails } from "./sessionDetails";
 
 const session = (overrides: Partial<SessionRecord> = {}): SessionRecord =>
   ({
@@ -69,10 +69,11 @@ describe("sessionDetails", () => {
   });
 
   it("reads the thread id from the transport state only when it is text", () => {
-    expect(threadIdOf(session({ transport_state: { thread_id: "t-9" } }))).toBe("t-9");
-    expect(threadIdOf(session({ transport_state: { thread_id: 7 } }))).toBeNull();
-    expect(threadIdOf(session({ transport_state: { thread_id: "" } }))).toBeNull();
-    expect(threadIdOf(session())).toBeNull();
+    const thread = (transportState: SessionRecord["transport_state"]) => row(sessionDetails(session({ transport_state: transportState })), "thread")?.value;
+    expect(thread({ thread_id: "t-9" })).toBe("t-9");
+    expect(thread({ thread_id: 7 })).toBeUndefined();
+    expect(thread({ thread_id: "" })).toBeUndefined();
+    expect(thread({})).toBeUndefined();
   });
 
   it("labels a confirmed model by the one that ran, and an unconfirmed one as such", () => {

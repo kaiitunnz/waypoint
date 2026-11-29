@@ -20,16 +20,14 @@ const TABS: { id: PaneTab; label: string }[] = [
 ];
 
 interface SidePaneProps {
-  // Held by the screen, so the pane drawn as a drawer comes back where it was left.
   tab: PaneTab;
   onTab: (tab: PaneTab) => void;
-  // Settings is pushed over the tabs, with a way back to Overview.
-  settings: ReactNode | null;
+  // Shown in place of the tabs while set.
+  settings: ReactNode;
   onCloseSettings: () => void;
-  // A change is going through: the way back waits for it.
-  settingsBusy?: boolean;
+  settingsBusy: boolean;
   // Null until the session has loaded.
-  inspector: Omit<InspectorProps, "surface" | "identity"> | null;
+  inspector: Omit<InspectorProps, "surface"> | null;
   // For the pane drawn as a drawer.
   onClose?: () => void;
 }

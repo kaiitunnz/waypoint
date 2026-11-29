@@ -8,13 +8,10 @@ import styles from "./SettingsFooter.module.css";
 
 interface SettingsFooterProps {
   controller: SessionSettingsController;
-  onCancel: () => void;
-  // Applying went through.
-  onApplied: () => void;
+  onDone: () => void;
 }
 
-// What applying will do, a failure if one stopped it, then Cancel and Apply.
-export function SettingsFooter({ controller, onCancel, onApplied }: SettingsFooterProps) {
+export function SettingsFooter({ controller, onDone }: SettingsFooterProps) {
   const { loading, applying, applyError, partialSuccess, plan, applyDisabled } = controller;
   return (
     <div className={styles.footer}>
@@ -34,7 +31,7 @@ export function SettingsFooter({ controller, onCancel, onApplied }: SettingsFoot
         </p>
       ) : null}
       <div className={styles.actions}>
-        <Button variant="text" disabled={applying} onClick={onCancel}>
+        <Button variant="text" disabled={applying} onClick={onDone}>
           Cancel
         </Button>
         <Button
@@ -43,7 +40,7 @@ export function SettingsFooter({ controller, onCancel, onApplied }: SettingsFoot
           busy={applying}
           onClick={() => {
             void controller.apply().then((ok) => {
-              if (ok) onApplied();
+              if (ok) onDone();
             });
           }}
         >

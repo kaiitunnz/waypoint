@@ -84,8 +84,8 @@ export function EnvField({ entries, onChange, disabled }: EnvFieldProps) {
 const firstLine = (text: string) => text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
 
 // The accepted format of each lines field, with a harmless example on the line under it.
-export const ARGS_FORMAT = "One argument per line, e.g.\n--verbose";
-export const CONFIG_FORMAT = 'One key="value" per line, e.g.\nmodel_reasoning_effort="high"';
+export const ARGS_FORMAT = "One argument per line, e.g.,\n--verbose";
+export const CONFIG_FORMAT = 'One key="value" per line, e.g.,\nmodel_reasoning_effort="high"';
 
 interface LinesFieldProps {
   label: string;

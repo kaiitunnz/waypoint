@@ -316,13 +316,16 @@ async def test_what_takes_the_composer_after_enter_took_the_message(
     assert pane.enters == 1
 
 
-async def test_text_left_under_what_took_the_composer_refuses_the_next_send() -> None:
+@pytest.mark.parametrize("screen", [APPROVAL, PANEL], ids=["dialog", "panel"])
+async def test_text_left_under_what_took_the_composer_refuses_the_next_send(
+    screen: str,
+) -> None:
     pane = Pane()
 
-    def dialog_over_it(*_: Any) -> None:
-        pane.screen = APPROVAL
+    def take_over(*_: Any) -> None:
+        pane.screen = screen
 
-    pane.tmux.submit.side_effect = dialog_over_it
+    pane.tmux.submit.side_effect = take_over
     transport, session = _transport(pane)
     await transport.send_input(session, "first message")
     pane.screen = None

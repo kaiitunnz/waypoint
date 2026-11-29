@@ -17,8 +17,7 @@ export type InspectorActionId =
 export interface InspectorAction {
   id: InspectorActionId;
   label: string;
-  // Destructive: ends the session or deletes its transcript.
-  danger?: boolean;
+  tone?: "danger";
 }
 
 export function sessionEndAction(session: Pick<SessionRecord, "status">): "terminate" | "delete" {
@@ -42,10 +41,9 @@ export interface InspectorFoot {
 }
 
 export interface InspectorActions {
-  // The sheet's tiles, ending with Reconnect where it applies and then the end action. The pane
-  // has none: Settings is its tab and Schedule is the composer's.
-  main: InspectorAction[];
-  // The pane's foot. The sheet has none, as its tiles carry both actions.
+  // The sheet's tiles, the end action last. The pane has none: Settings is its tab and Schedule is
+  // the composer's.
+  tiles: InspectorAction[];
   foot: InspectorFoot | null;
 }
 
@@ -54,10 +52,10 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
   const reconnect: InspectorAction | null = dormant ? { id: "reconnect", label: "Reconnect" } : null;
   const end: InspectorAction =
     sessionEndAction(session) === "delete"
-      ? { id: "delete", label: "Delete transcript", danger: true }
-      : { id: "terminate", label: "Terminate", danger: true };
-  if (surface === "pane") return { main: [], foot: { reconnect, end } };
-  const main: (InspectorAction | null)[] = [
+      ? { id: "delete", label: "Delete transcript", tone: "danger" }
+      : { id: "terminate", label: "Terminate", tone: "danger" };
+  if (surface === "pane") return { tiles: [], foot: { reconnect, end } };
+  const tiles: (InspectorAction | null)[] = [
     { id: "switch", label: "Switch" },
     hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
     hasFiles ? { id: "files", label: "Files" } : null,
@@ -68,5 +66,5 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
     reconnect,
     end,
   ];
-  return { main: main.filter((action): action is InspectorAction => action !== null), foot: null };
+  return { tiles: tiles.filter((action): action is InspectorAction => action !== null), foot: null };
 }

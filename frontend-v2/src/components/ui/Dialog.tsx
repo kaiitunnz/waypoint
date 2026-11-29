@@ -26,8 +26,8 @@ interface DialogProps {
   size?: "md" | "lg" | "xl";
   // Replaces the title block, for a heading with its own controls; `title` still names the dialog.
   header?: ReactNode;
-  // Where the close sits against a `header` taller than the title's line: centred, or at the right
-  // edge level with the header's first line, which is `--head-line` tall.
+  // Where the close sits against a heading taller than one line: `center`, or `start` for the
+  // top-right corner, level with the heading's first line.
   closeAlign?: "center" | "start";
 }
 

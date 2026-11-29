@@ -1,4 +1,4 @@
-import type { InspectorActionId, InspectorActions, InspectorFoot } from "@waypoint/web-core/session/inspectorActions";
+import type { InspectorAction, InspectorActionId, InspectorFoot } from "@waypoint/web-core/session/inspectorActions";
 
 import { Button } from "@/components/ui/Button";
 import { Icon, type IconName } from "@/components/ui/Icon";
@@ -21,16 +21,13 @@ const ICON: Record<InspectorActionId, IconName> = {
   delete: "trash",
 };
 
-interface ActionsProps {
-  actions: InspectorActions;
-  onAction: (id: InspectorActionId) => void;
-}
+type OnAction = (id: InspectorActionId) => void;
 
-export function ActionTiles({ actions, onAction }: ActionsProps) {
+export function ActionTiles({ tiles, onAction }: { tiles: InspectorAction[]; onAction: OnAction }) {
   return (
     <div className={styles.tiles} role="group" aria-label="Actions">
-      {actions.main.map((action) => (
-        <button key={action.id} type="button" className={cx(styles.tile, action.danger && styles.danger)} onClick={() => onAction(action.id)}>
+      {tiles.map((action) => (
+        <button key={action.id} type="button" className={cx(styles.tile, action.tone === "danger" && styles.danger)} onClick={() => onAction(action.id)}>
           <span className={styles.icon}>
             <Icon name={ICON[action.id]} size={21} strokeWidth={1.7} />
           </span>
@@ -41,7 +38,7 @@ export function ActionTiles({ actions, onAction }: ActionsProps) {
   );
 }
 
-export function ActionsFoot({ foot: { reconnect, end }, onAction }: { foot: InspectorFoot; onAction: (id: InspectorActionId) => void }) {
+export function ActionsFoot({ foot: { reconnect, end }, onAction }: { foot: InspectorFoot; onAction: OnAction }) {
   return (
     <div className={styles.foot}>
       {reconnect ? (

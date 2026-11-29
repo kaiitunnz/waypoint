@@ -63,3 +63,16 @@
   margin: 8px 20px 0;
   border-top: 1px solid var(--line);
 }
+
+.focusRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+}
+
+.focusLabel {
+  font-size: var(--f-body);
+  color: var(--text);
+}

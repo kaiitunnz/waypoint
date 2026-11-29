@@ -102,8 +102,7 @@
   align-items: flex-start;
 }
 
-/* On a sheet the 44px target puts the 18px glyph's centre 27px from the edge, which is where the
-   content's 14px icons sit in a 20px gutter. */
+/* The 44px target puts the glyph's centre 27px from the edge, over a 14px icon in a 20px gutter. */
 .sheet .headStart {
   padding-right: 5px;
 }

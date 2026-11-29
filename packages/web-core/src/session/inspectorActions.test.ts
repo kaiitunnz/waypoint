@@ -13,7 +13,9 @@ const options = (overrides: Partial<InspectorActionOptions> = {}): InspectorActi
   ...overrides,
 });
 
-const ids = (overrides?: Partial<InspectorActionOptions>) => inspectorActions(options(overrides)).main.map((action) => action.id);
+const exited = { status: "exited", pinned_at: null } as const;
+const tiles = (overrides?: Partial<InspectorActionOptions>) => inspectorActions(options(overrides)).tiles;
+const ids = (overrides?: Partial<InspectorActionOptions>) => tiles(overrides).map((action) => action.id);
 
 describe("sessionEndAction", () => {
   it("terminates a live session and deletes a stopped one", () => {
@@ -44,21 +46,17 @@ describe("inspectorActions on the sheet", () => {
     expect(ids({ hasFiles: false })).not.toContain("files");
   });
 
-  it("puts Reconnect before the end tile, only for a stopped session that can be brought back", () => {
-    const exited = { status: "exited", pinned_at: null } as const;
+  it("puts Reconnect before the end tile when the session is dormant", () => {
     expect(ids()).not.toContain("reconnect");
-    expect(ids({ session: exited, dormant: true }).slice(-2)).toEqual(["reconnect", "delete"]);
-    expect(inspectorActions(options({ session: exited, dormant: true })).main.at(-2)).toEqual({ id: "reconnect", label: "Reconnect" });
+    expect(tiles({ session: exited, dormant: true }).slice(-2)).toEqual([
+      { id: "reconnect", label: "Reconnect" },
+      { id: "delete", label: "Delete transcript", tone: "danger" },
+    ]);
   });
 
-  it("ends a live session by terminating it and a stopped one by deleting its transcript, as the last tile", () => {
-    const end = (overrides?: Partial<InspectorActionOptions>) => inspectorActions(options(overrides)).main.at(-1);
-    expect(end()).toEqual({ id: "terminate", label: "Terminate", danger: true });
-    expect(end({ session: { status: "exited", pinned_at: null } })).toEqual({
-      id: "delete",
-      label: "Delete transcript",
-      danger: true,
-    });
+  it("ends a live session by terminating it and an exited one by deleting its transcript, as the last tile", () => {
+    expect(tiles().at(-1)).toEqual({ id: "terminate", label: "Terminate", tone: "danger" });
+    expect(tiles({ session: exited }).at(-1)).toEqual({ id: "delete", label: "Delete transcript", tone: "danger" });
   });
 
   it("has no foot", () => {
@@ -70,16 +68,12 @@ describe("inspectorActions in the side pane", () => {
   const pane = (overrides?: Partial<InspectorActionOptions>) => inspectorActions(options({ surface: "pane", ...overrides }));
 
   it("lists no tiles, since Settings is a tab and Schedule is the composer's", () => {
-    expect(pane().main).toEqual([]);
+    expect(pane().tiles).toEqual([]);
   });
 
   it("keeps Reconnect and the end action at the foot", () => {
-    expect(pane().foot).toEqual({ reconnect: null, end: { id: "terminate", label: "Terminate", danger: true } });
+    expect(pane().foot).toEqual({ reconnect: null, end: { id: "terminate", label: "Terminate", tone: "danger" } });
     expect(pane({ dormant: true }).foot?.reconnect).toEqual({ id: "reconnect", label: "Reconnect" });
-    expect(pane({ session: { status: "exited", pinned_at: null } }).foot?.end).toEqual({
-      id: "delete",
-      label: "Delete transcript",
-      danger: true,
-    });
+    expect(pane({ session: exited }).foot?.end).toEqual({ id: "delete", label: "Delete transcript", tone: "danger" });
   });
 });

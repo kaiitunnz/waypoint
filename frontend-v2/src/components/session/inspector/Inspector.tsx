@@ -24,14 +24,13 @@ import { ActionsFoot, ActionTiles } from "./Actions";
 import { BackgroundSection } from "./BackgroundSection";
 import { ChangesSection } from "./ChangesSection";
 import { ControlRow, DetailsSection } from "./DetailsSection";
-import { FocusRow } from "./FocusRow";
 import styles from "./Inspector.module.css";
 import { LimitsSection } from "./LimitsSection";
 import { QueueSection } from "./QueueSection";
 import { TasksSection } from "./TasksSection";
 
 export interface InspectorProps {
-  // The pane keeps Reconnect and Terminate at the foot; the sheet leads with its actions as tiles.
+  // The pane keeps its actions at the foot; the sheet leads with them as tiles.
   surface: "pane" | "sheet";
   session: SessionRecord;
   events: EventRecord[];
@@ -81,6 +80,8 @@ export function Inspector({
   const changed = changes ? <ChangesSection summary={changes} /> : null;
   const running = hasBackground ? <BackgroundSection tasks={background} /> : null;
 
+  const focusToggle = <Toggle label="Focus" checked={focus.on} disabled={focus.busy} onChange={(on) => void focus.set(on)} />;
+
   // On touch the three are one row of summaries; one opens at a time below it.
   const cells: { id: Summary; label: string; value: string; section: ReactNode }[] = [
     ...(progress ? [{ id: "tasks" as const, label: "Tasks", value: todoCountText(progress), section: tasks }] : []),
@@ -93,7 +94,7 @@ export function Inspector({
       <div className={styles.body}>
         {sheet ? (
           <div className={styles.tiles}>
-            <ActionTiles actions={actions} onAction={onAction} />
+            <ActionTiles tiles={actions.tiles} onAction={onAction} />
           </div>
         ) : null}
         <LimitsSection session={session} catalog={catalog} onSession={onSession} />
@@ -101,16 +102,17 @@ export function Inspector({
         <DetailsSection rows={details}>
           {sheet ? (
             <>
-              <ControlRow label="Focus">
-                <Toggle label="Focus" checked={focus.on} disabled={focus.busy} onChange={(on) => void focus.set(on)} />
-              </ControlRow>
+              <ControlRow label="Focus">{focusToggle}</ControlRow>
               {density ? <ControlRow label="Transcript">{density}</ControlRow> : null}
             </>
           ) : null}
         </DetailsSection>
         {sheet ? null : (
           <div className={styles.focus}>
-            <FocusRow on={focus.on} busy={focus.busy} onChange={(on) => void focus.set(on)} />
+            <div className={styles.focusRow}>
+              <span className={styles.focusLabel}>Focus</span>
+              {focusToggle}
+            </div>
           </div>
         )}
         {sheet ? (

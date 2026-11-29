@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from enum import Enum, auto
 
 from fastapi import HTTPException, status
 
@@ -18,19 +19,33 @@ class InputBlockedError(HTTPException):
         )
 
 
-class InputNotSubmittedError(HTTPException):
-    """A typed message was not, or may not have been, submitted, or the input still
-    holds an earlier one, so this one was not typed."""
+class Leftover(Enum):
+    """What a send that raised ``InputNotSubmittedError`` left of its message."""
 
-    def __init__(self, detail: str, left_in_input: bool | None = None) -> None:
+    # It typed the message, which may still be in the input.
+    LEFT = auto()
+    # It deleted what it typed.
+    REMOVED = auto()
+    # It typed nothing, as the input already held the message.
+    ALREADY_THERE = auto()
+    # It typed nothing, as the input held another send's text.
+    UNTYPED = auto()
+
+
+class InputNotSubmittedError(HTTPException):
+    """A typed message was not, or may not have been, submitted, or the input
+    already held text, so this one was not typed."""
+
+    def __init__(self, detail: str, leftover: Leftover) -> None:
         super().__init__(status_code=status.HTTP_409_CONFLICT, detail=detail)
-        # True when this send may have left its text in the input, False when it
-        # removed what it typed, None when it typed nothing.
-        self.left_in_input = left_in_input
+        self.leftover = leftover
 
 
 class InputOccupiedError(InputNotSubmittedError):
     """The input holds another send's text, so this one was not typed."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail, Leftover.UNTYPED)
 
 
 class TransportAdapter(ABC):

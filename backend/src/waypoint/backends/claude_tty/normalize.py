@@ -651,9 +651,11 @@ def _is_human_prompt(record: dict[str, Any]) -> bool:
     return isinstance(origin, dict) and origin.get("kind") == "human"
 
 
-# The tags a transcript records a ``!`` command and a slash command as.
+# How a transcript records a ``!`` command.
 _BASH_INPUT_RE = re.compile(r"<bash-input>(.*)</bash-input>", re.DOTALL)
+# The tag naming a slash command in its record.
 _COMMAND_NAME_RE = re.compile(r"<command-name>(/[^<]+)</command-name>")
+# The tag holding a slash command's arguments.
 _COMMAND_ARGS_RE = re.compile(r"<command-args>(.*)</command-args>", re.DOTALL)
 
 

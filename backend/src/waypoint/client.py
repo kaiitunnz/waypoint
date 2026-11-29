@@ -1353,7 +1353,7 @@ class WaypointClient:
 
     def send_message_schedule_now(self, schedule_id: str) -> dict[str, Any]:
         """Returns ``message_schedule`` and ``held``, true when the session held
-        the message (Focus, a dialog, a restore)."""
+        the message (Focus, a dialog, a restore, other text in its input)."""
         data: dict[str, Any] = self._request(
             "POST",
             f"/api/message-schedules/{schedule_id}/send-now",

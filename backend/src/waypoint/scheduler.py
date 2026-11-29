@@ -382,9 +382,9 @@ class Scheduler:
         the session held the message instead of sending it.
 
         A one-shot or when-idle record resolves to ``sent``; a recurring record
-        delivers one occurrence and keeps its next run. A refused delivery leaves
-        the schedule pending; a deleted target session, or a message the session
-        now holds as unsent, records a failure. All raise.
+        delivers one occurrence and keeps its next run. A delivery that raises
+        leaves the schedule pending, except that a deleted target session, or a
+        message the session now holds as unsent, records a failure.
         """
         record = self._runtime.storage.get_scheduled_message(message_id)
         if record is None:

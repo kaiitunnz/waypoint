@@ -34,7 +34,7 @@ from waypoint.schemas import (
     SessionRecord,
     SessionStatus,
 )
-from waypoint.transports import InputNotSubmittedError, InputOccupiedError
+from waypoint.transports import InputNotSubmittedError, InputOccupiedError, Leftover
 
 NOT_SUBMITTED = "the message was typed into the session's input but not submitted"
 STILL_HELD = "the session's input still holds an earlier send's text"
@@ -63,12 +63,13 @@ class StrandingTransport(BlockingTransport):
         await asyncio.sleep(0.01)
         if self.stranded:
             if text == self.left:
-                raise InputNotSubmittedError(STILL_HELD)
+                raise InputNotSubmittedError(STILL_HELD, Leftover.ALREADY_THERE)
             raise InputOccupiedError(STILL_HELD)
         if self.failing:
             if not self.clears:
                 self.stranded, self.left = True, text
-            raise InputNotSubmittedError(NOT_SUBMITTED, left_in_input=not self.clears)
+            leftover = Leftover.REMOVED if self.clears else Leftover.LEFT
+            raise InputNotSubmittedError(NOT_SUBMITTED, leftover)
         self.sent.append(text)
 
     def clear(self) -> None:
@@ -173,6 +174,18 @@ async def test_an_agent_send_fails_to_its_sender_and_is_not_held(
     assert _held(runtime) == []
 
 
+async def test_an_agent_send_is_refused_for_another_text_and_is_not_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, transport = _setup(tmp_path, monkeypatch)
+    transport.stranded = True
+
+    with pytest.raises(InputOccupiedError):
+        await runtime.held.deliver("s1", agent_send("hi"), HeldMessageOrigin.AGENT)
+
+    assert _held(runtime) == []
+
+
 async def test_a_released_message_stays_unsent_until_the_human_acts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -258,6 +271,21 @@ async def test_a_send_now_of_the_text_already_in_the_input_is_unsent(
         await runtime.held.release(held.id)
 
     assert _held(runtime) == [("one", HeldReason.UNSENT)]
+    await _agent_received(runtime, "one")
+    assert _held(runtime) == []
+
+
+async def test_a_message_found_already_in_the_input_is_dropped_on_a_hand_submit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As after a restart mid-send, which leaves a schedule to fire again.
+    runtime, transport = _setup(tmp_path, monkeypatch)
+    transport.stranded, transport.left = True, "check CI"
+    await _fire(runtime, "check CI")
+
+    await _agent_received(runtime, "check CI")
+
+    assert _held(runtime) == []
 
 
 async def test_a_wake_waits_while_the_earlier_text_is_in_the_input(
@@ -447,6 +475,58 @@ async def test_a_release_that_ends_unsent_is_dropped_on_a_hand_submit(
     assert _held(runtime) == []
 
 
+async def _release_fails(runtime: SessionRuntime, held_id: str) -> None:
+    with pytest.raises(InputNotSubmittedError):
+        await runtime.held.release(held_id)
+
+
+async def test_a_release_that_typed_nothing_keeps_what_the_input_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, _transport = _setup(tmp_path, monkeypatch)
+    await _fire(runtime, "check CI")
+    [record] = runtime.storage.list_held_messages("s1")
+    before = datetime.now(UTC)
+
+    await _release_fails(runtime, record.id)
+
+    [after] = runtime.storage.list_held_messages("s1")
+    assert after.stranded_at == record.stranded_at
+    assert record.stranded_at is not None and record.stranded_at < before
+
+
+async def test_a_release_that_cleared_its_text_forgets_the_earlier_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, transport = _setup(tmp_path, monkeypatch)
+    await _fire(runtime, "check CI")
+    [record] = runtime.storage.list_held_messages("s1")
+    transport.clear()
+    transport.failing, transport.clears = True, True
+
+    await _release_fails(runtime, record.id)
+    await _agent_received(runtime, "check CI")
+
+    assert _held(runtime) == [("check CI", HeldReason.UNSENT)]
+
+
+async def test_a_submit_that_lands_during_a_release_drops_the_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, transport = _setup(tmp_path, monkeypatch)
+    runtime.set_focus("s1", True)
+    held = await runtime.held.deliver("s1", agent_send("late"), HeldMessageOrigin.AGENT)
+    assert isinstance(held, HeldMessageRecord)
+    transport.during_send = lambda: runtime.held.drop_submitted(
+        "s1", datetime.now(UTC), "late".__eq__
+    )
+
+    await _release_fails(runtime, held.id)
+    await settle(runtime)
+
+    assert _held(runtime) == []
+
+
 async def test_a_message_cleared_from_the_input_is_not_dropped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -523,7 +603,9 @@ async def test_only_a_typed_message_without_attachments_or_a_wake_is_dropped(
         )
 
     # Each prompt drops one.
-    for _ in range(3):
+    await _agent_received(runtime, "run the tests")
+    assert len(_held(runtime)) == 3
+    for _ in range(2):
         await _agent_received(runtime, "run the tests")
 
     assert sorted(record.id for record in runtime.storage.list_held_messages("s1")) == [

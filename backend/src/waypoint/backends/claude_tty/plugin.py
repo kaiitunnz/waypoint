@@ -598,8 +598,6 @@ class ClaudeTtyPlugin:
     ) -> None:
         if session_id in self._tailers:
             return
-        # A new pane, like a cleared conversation, starts with an empty input.
-        self.unsubmitted.pop(session_id, None)
         source = self._byte_source(
             runtime, session_id, thread_id, cwd, config_dir, launch_target
         )
@@ -619,6 +617,8 @@ class ClaudeTtyPlugin:
         self._tailers[session_id] = _TailerRun(tailer, asyncio.create_task(run))
 
     async def _cancel_tailer(self, session_id: str) -> None:
+        # The pane goes with its tailer, and what was typed into it goes too.
+        self.unsubmitted.pop(session_id, None)
         if (run := self._tailers.pop(session_id, None)) is not None:
             with suppress(Exception):
                 await cancel_and_wait(run.task)
@@ -761,7 +761,6 @@ class ClaudeTtyPlugin:
             runtime, session.id, "Pending approval cleared by terminate"
         )
         await self._cancel_tailer(session.id)
-        self.unsubmitted.pop(session.id, None)
 
     async def create_session(
         self,
@@ -904,6 +903,7 @@ class ClaudeTtyPlugin:
         if old_tmux_session:
             with suppress(TmuxError):
                 await runtime.tmux.kill_session(old_tmux_session)
+        self.unsubmitted.pop(session.id, None)
 
         launch_target = runtime._find_launch_target(session.launch_target_id)
         session = await leave_removed_folder(runtime, session)

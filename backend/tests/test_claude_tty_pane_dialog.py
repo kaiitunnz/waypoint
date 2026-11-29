@@ -733,6 +733,10 @@ _SHELL_MODE = "\n".join(
 )
 
 
+def test_a_composer_in_shell_mode_is_not_empty() -> None:
+    assert not composer_is_empty(_SHELL_MODE)
+
+
 def test_composer_holds_input_for_unsent_message() -> None:
     assert composer_holds_input(_PENDING_MESSAGE) is True
 
@@ -1205,6 +1209,8 @@ _PROBE_MESSAGE = "\n".join(f"Line {n}: probe filler text" for n in range(1, 201)
         ("composer_queued_placeholder.txt", "anything at all", True, False),
         # Control characters never reach the box.
         ("composer_labelled.txt", "plain\x1b draft", False, True),
+        # A typed leading "!" is drawn as the prompt.
+        ("composer_shell.txt", "!echo shell-mode", False, True),
     ],
 )
 def test_whether_the_composer_holds_a_message(
@@ -1234,6 +1240,8 @@ _LONG_LINE = "this message is certainly long enough to be recognised whole"
         # A long message the box holds whole, with more after it.
         ((_LONG_LINE, "typed since"), _LONG_LINE, False, True),
         (("fix it", "typed since"), "fix it", False, False),
+        # A short message split by a chip.
+        (("see [Image #1] ok", ""), "see /tmp/a.png ok", True, True),
     ],
 )
 def test_a_message_among_other_input(

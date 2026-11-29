@@ -30,6 +30,7 @@ from waypoint.transports import (
     InputBlockedError,
     InputNotSubmittedError,
     InputOccupiedError,
+    Leftover,
 )
 
 if TYPE_CHECKING:
@@ -48,8 +49,10 @@ _UNDELIVERABLE = frozenset(
 class UnsentMessageKeptError(InputNotSubmittedError):
     """A scheduled message or wake was not submitted and is now held as unsent."""
 
-    def __init__(self, cause: str) -> None:
-        super().__init__(f"{cause}; this message is kept in the queue as not sent")
+    def __init__(self, cause: str, leftover: Leftover) -> None:
+        super().__init__(
+            f"{cause}; this message is kept in the queue as not sent", leftover
+        )
 
 
 class HeldQueue:
@@ -130,9 +133,11 @@ class HeldQueue:
                             request,
                             origin,
                             HeldReason.UNSENT,
-                            stranded_at=started if exc.left_in_input else None,
+                            stranded_at=self._stranded_at(
+                                session_id, request.text, exc.leftover, started, None
+                            ),
                         )
-                        raise UnsentMessageKeptError(exc.detail) from exc
+                        raise UnsentMessageKeptError(exc.detail, exc.leftover) from exc
                     else:
                         if wake and self._runtime.storage.delete_held_wake(session_id):
                             await self._publish(session_id)
@@ -467,10 +472,17 @@ class HeldQueue:
                     # into it, mid-send.
                     self._put_back(record)
                 elif isinstance(exc, InputNotSubmittedError):
-                    update: dict[str, Any] = {"hold_reason": HeldReason.UNSENT}
-                    # A send that typed nothing says nothing of an earlier one.
-                    if exc.left_in_input is not None:
-                        update["stranded_at"] = started if exc.left_in_input else None
+                    stranded_at = self._stranded_at(
+                        record.session_id,
+                        record.text,
+                        exc.leftover,
+                        started,
+                        record.stranded_at,
+                    )
+                    update = {
+                        "hold_reason": HeldReason.UNSENT,
+                        "stranded_at": stranded_at,
+                    }
                     self._put_back(record.model_copy(update=update))
                 else:
                     self._unpin(record)
@@ -481,6 +493,31 @@ class HeldQueue:
             self._cancelled.discard(record.id)
             self._dispatching.discard(record.id)
             await self._publish(record.session_id)
+
+    def _stranded_at(
+        self,
+        session_id: str,
+        text: str,
+        leftover: Leftover,
+        started: datetime,
+        previous: datetime | None,
+    ) -> datetime | None:
+        """``stranded_at`` for a message that a send left unsent."""
+        match leftover:
+            case Leftover.LEFT:
+                return started
+            case Leftover.REMOVED:
+                return None
+            case Leftover.ALREADY_THERE:
+                # The copy in the input is this message's, unless another held one
+                # accounts for it.
+                accounted = any(
+                    other.stranded_at is not None and other.text == text
+                    for other in self._runtime.storage.list_held_messages(session_id)
+                )
+                return previous or (None if accounted else started)
+            case Leftover.UNTYPED:
+                return previous
 
     def _put_back(self, record: HeldMessageRecord) -> None:
         """Re-hold a claimed item unless it was cancelled meanwhile."""

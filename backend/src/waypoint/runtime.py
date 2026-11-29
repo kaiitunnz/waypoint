@@ -2974,7 +2974,7 @@ class SessionRuntime:
             current = self.storage.get_session(session.id)
             if current is not None and current.status == next_status:
                 self.storage.restore_status(session)
-            # The message recorded above never reached the agent.
+            # The message recorded above did not, or may not have, reached the agent.
             if isinstance(exc, InputBlockedError):
                 await self._record_system_event(
                     session.id, "Message not delivered: a dialog opened first"

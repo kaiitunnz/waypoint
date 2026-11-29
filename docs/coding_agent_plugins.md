@@ -951,18 +951,19 @@ notification that brings the outcome.
 
 A result that started a background task also carries its id as
 `metadata.background_task_id`, set the same way: a background command, a
-command the agent moved to the background after its timeout, a monitor and an
+command the CLI moved to the background after its timeout, a monitor and an
 async subagent. A successful call that stopped a task carries the id it stopped
 as `metadata.stopped_task_id`, since no notification follows. The v2 frontend
-lists a task from its launching result, ends it on a notification that names it
-or on its stop, and reads no result text. Only Claude sets both keys
+lists a task from its launching result and ends it on a notification that names
+it or on its stop. Only Claude sets both keys
 (`task_result_metadata` in `claude_code/normalize.py`, for the structured
 adapter, the `claude_tty` transcript and the history import), so a session of
 any other agent lists no background tasks.
 
 The v2 frontend gives a call the latest task notification whose `tool_use_id` is
 the call's `item_id`. A later notification that names only the same `task_id`
-belongs to the last call that named that task. The notification stands in for
+belongs to the last call that named that task, by its launch result's
+`background_task_id` or a notification's `task_id`. The notification stands in for
 the call's result when its `kind` is `agent`, when the result is deferred, and
 for any subagent call: its report preview is the call's result, with the
 report's attachments where the preview is cut, and a `status` other than

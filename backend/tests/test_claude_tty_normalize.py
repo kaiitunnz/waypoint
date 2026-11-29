@@ -901,6 +901,7 @@ _STOPPED_TASK = {
         (_BASH_RESULT, {}),
         ({"status": "completed", "agentId": "a0000000000000abc"}, {}),
         ({"success": True, "taskId": "1", "updatedFields": ["status"]}, {}),
+        ({"message": "Done", "task_id": "b0000abcd"}, {}),
         ({"isAsync": True, "status": "async_launched"}, {"result_deferred": True}),
         ("Error: it failed", {}),
         (None, {}),

@@ -37,6 +37,7 @@ from waypoint.backends.claude_code.normalize import (
     iter_content_blocks,
     sent_user_file_paths,
     stringify_tool_result,
+    task_result_metadata,
 )
 
 # Re-exported from the backend plugin so legacy imports keep resolving;
@@ -1977,6 +1978,7 @@ class ClaudeCliAdapter:
                 "is_error": is_error,
                 "payload": block,
                 "status": status,
+                **task_result_metadata(event.get("tool_use_result")),
             }
             if tool_use_id:
                 preview_metadata = state.file_edit_preview_metadata.pop(

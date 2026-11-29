@@ -36,11 +36,11 @@ export function Disclosure({ title, summary, children }: DisclosureProps) {
 }
 
 // On touch a row showing the current value, whose editor opens in a sheet.
-function EditorRow({ label, summary, children }: { label: string; summary: string; children: ReactNode }) {
+function EditorRow({ label, summary, staged, children }: { label: string; summary: string; staged?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <SettingsRow label={label} detail={summary || "None"} mono={Boolean(summary)} onPress={() => setOpen(true)} />
+      <SettingsRow label={label} detail={summary || "None"} mono={Boolean(summary)} staged={staged} onPress={() => setOpen(true)} />
       <Sheet
         open={open}
         onClose={() => setOpen(false)}
@@ -83,29 +83,36 @@ export function EnvField({ entries, onChange, disabled }: EnvFieldProps) {
 
 const firstLine = (text: string) => text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
 
+// The accepted format of each lines field, with a harmless example on the line under it.
+export const ARGS_FORMAT = "One argument per line, e.g.,\n--verbose";
+export const CONFIG_FORMAT = 'One key="value" per line, e.g.,\nmodel_reasoning_effort="high"';
+
 interface LinesFieldProps {
   label: string;
+  // The format hint, shown while the field is empty.
+  format: string;
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
+  staged?: boolean;
 }
 
 // One machine string per line, such as CLI arguments.
-export function LinesField({ label, value, onChange, disabled }: LinesFieldProps) {
+export function LinesField({ label, format, value, onChange, disabled, staged }: LinesFieldProps) {
   const pointer = usePointerUI();
   const id = useId();
   const area = (
-    <TextArea id={id} rows={3} mono value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} />
+    <TextArea id={id} rows={3} mono placeholder={format} value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} />
   );
   if (!pointer) {
     return (
-      <EditorRow label={label} summary={firstLine(value)}>
+      <EditorRow label={label} summary={firstLine(value)} staged={staged}>
         {area}
       </EditorRow>
     );
   }
   return (
-    <Field label={label} htmlFor={id}>
+    <Field label={label} htmlFor={id} staged={staged}>
       {area}
     </Field>
   );

@@ -132,3 +132,7 @@
   color: var(--muted);
   pointer-events: none;
 }
+
+.staged {
+  margin-left: 8px;
+}

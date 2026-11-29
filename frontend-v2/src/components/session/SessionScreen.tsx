@@ -21,6 +21,7 @@ import { useTurnStart } from "@waypoint/web-core/hooks/useTurnStart";
 import { COMPACT_HEADER_WIDTH } from "@waypoint/web-core/layoutRules";
 import { findPendingApprovals, pendingPlanApproval } from "@waypoint/web-core/session/approvals";
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
+import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deriveTranscript, TRANSCRIPT_DENSITIES, type TranscriptDensity } from "@waypoint/web-core/session/transcriptView";
 import { workingStep } from "@waypoint/web-core/session/workingRow";
@@ -35,6 +36,8 @@ import { ActionMenu, SessionMenu } from "@/components/sessions/SessionMenu";
 import { useSessionMenuActions } from "@/components/sessions/useSessionMenuActions";
 import { useSwitcher } from "@/components/sessions/SwitcherProvider";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Icon } from "@/components/ui/Icon";
+import { IconButton } from "@/components/ui/IconButton";
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
@@ -54,8 +57,10 @@ import { SessionFooter } from "./SessionFooter";
 import { SessionHeader } from "./SessionHeader";
 import { SessionRail } from "./SessionRail";
 import styles from "./SessionScreen.module.css";
+import { SessionSheet } from "./inspector/SessionSheet";
+import { SessionSettingsPane } from "./settings/SessionSettingsPane";
 import { SideDrawer } from "./SideDrawer";
-import { SidePane } from "./SidePane";
+import { SidePane, type PaneTab } from "./SidePane";
 import { TerminalKeys } from "./terminal/TerminalKeys";
 import { TerminalView } from "./terminal/TerminalView";
 import { Transcript } from "./Transcript";
@@ -79,6 +84,16 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const scheduled = useSessionScheduledMessages(host, token, id);
   const [filesOpen, setFilesOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  // The side pane's state is held here, so the pane drawn as a drawer comes back where it was left.
+  const [paneTab, setPaneTab] = useState<PaneTab>("overview");
+  // The settings form is mounted from the first visit to its tab until it is done or the pane
+  // closes, so a draft survives a visit to another tab.
+  const [settingsMounted, setSettingsMounted] = useState(false);
+  const [settingsStaged, setSettingsStaged] = useState(false);
+  // A change applied from the pane is going through: the pane and its tabs stay until it has been
+  // seen to end, so a failure is always seen.
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const reportFailure = useFailureToast();
   // The composer portals its drop overlay here.
   const [conversationNode, setConversationNode] = useState<HTMLElement | null>(null);
@@ -97,7 +112,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   // for this visit only.
   const [paneBesideTerminal, setPaneBesideTerminal] = useState(false);
   const switchView = (next: SessionView) => {
-    if (next === view) return;
+    if (next === view || settingsBusy) return;
     setView(next);
     setPaneBesideTerminal(false);
   };
@@ -111,7 +126,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     },
     [id, setSession],
   );
-  const { onAction, reattach, dialogs } = useSessionMenuActions({ onRemoved, onUpdated });
+  const { onAction, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated });
   // A second reattach, from the menu or the question form, would restart the session the
   // first one restored; the ref stops a second tap before the next render.
   const [reconnecting, setReconnecting] = useState(false);
@@ -244,7 +259,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const fullHeader = pointer && !narrowHeader;
   const viewSwitch = hasPane || terminalOnly ? <ViewSwitch value={activeView} onChange={switchView} variant={fullHeader ? "text" : "icon"} terminalOnly={terminalOnly} /> : null;
   const inlineDensity = fullHeader && activeView === "chat" ? <DensityToggle variant="inline" value={density} onChange={setDensity} /> : null;
-  const menuDensity = !pointer || (narrowHeader && activeView === "chat") ? <DensityToggle variant="menu" value={density} onChange={setDensity} /> : null;
+  const menuDensity = pointer && narrowHeader && activeView === "chat" ? <DensityToggle variant="menu" value={density} onChange={setDensity} /> : null;
   const focus = useSessionFocus({ host, token, sessionId: id, session, onSession: stream.setSession });
   const reconnectAction = dormant ? { busy: reconnecting, run: () => void reconnect() } : null;
   const resumeTerminal = async () => {
@@ -270,15 +285,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
         }
       : null,
   });
-  const overflow = session ? (
-    <SessionMenu
-      session={session}
-      subtitle={agent}
-      header={menuDensity}
-      onAction={onAction}
-      extra={menus.session}
-    />
-  ) : null;
   const terminalMenu = <ActionMenu label="Terminal actions" title="Terminal" subtitle={agent} items={menus.terminal} />;
   const terminalViewRef = useRef<HTMLElement>(null);
   const title = session?.title || "Session";
@@ -289,6 +295,121 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       ? { open: paneBesideTerminal, toggle: () => setPaneBesideTerminal((open) => !open) }
       : panels.pane;
   const paneColumn = columns && sidePane.open;
+  const paneControl: PanelControl = settingsBusy ? { ...sidePane, toggle: () => undefined } : sidePane;
+  const closePaneDrawer = settingsBusy ? () => undefined : panels.closeDrawer;
+  // Leaving the Settings tab keeps the form only while it holds a draft; a clean one reloads the
+  // session's values on the next visit.
+  const selectPaneTab = (tab: PaneTab) => {
+    if (settingsBusy) return;
+    if (paneTab === "settings" && tab !== "settings" && !settingsStaged) setSettingsMounted(false);
+    setPaneTab(tab);
+    if (tab === "settings") setSettingsMounted(true);
+  };
+  const finishPaneSettings = () => {
+    setSettingsMounted(false);
+    setPaneTab((tab) => (tab === "settings" ? "overview" : tab));
+  };
+  // Closing the pane by any way, such as its toggle, the drawer's scrim or the Terminal view,
+  // ends the settings draft.
+  if (!paneColumn && panels.drawer !== "pane" && settingsMounted) {
+    setSettingsMounted(false);
+    if (paneTab === "settings") setPaneTab("overview");
+  }
+  const openPaneSettings = () => {
+    selectPaneTab("settings");
+    if (!sidePane.open) sidePane.toggle();
+  };
+
+  const runAction = (surface: "pane" | "sheet") => (action: InspectorActionId) => {
+    if (!session) return;
+    // A dialog opens over the screen, not over the sheet it came from.
+    if (surface === "sheet") setSheetOpen(false);
+    switch (action) {
+      case "switch":
+        switcher.open();
+        break;
+      case "terminal":
+        switchView("terminal");
+        break;
+      case "chat":
+        switchView("chat");
+        break;
+      case "files":
+        openFiles?.();
+        break;
+      case "refresh":
+        window.location.reload();
+        break;
+      case "reconnect":
+        void reconnect();
+        break;
+      case "settings":
+        // One editor and one draft: wherever a pane can open, Settings is its tab.
+        if (panels.mode === "none") onAction(action, session);
+        else openPaneSettings();
+        break;
+      case "rename":
+      case "pin":
+      case "unpin":
+      case "terminate":
+      case "delete":
+        onAction(action, session);
+        break;
+    }
+  };
+  const inspector =
+    session === null
+      ? null
+      : {
+          session,
+          events,
+          latestTodo: stream.latestTodo,
+          heldMessages: stream.heldMessages,
+          scheduled,
+          focus,
+          onSession: stream.setSession,
+        };
+  const actionsFor = (surface: "pane" | "sheet", target: SessionRecord) =>
+    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null });
+  const paneInspector = inspector && {
+    ...inspector,
+    actions: actionsFor("pane", inspector.session),
+    onAction: runAction("pane"),
+  };
+  const paneSettingsView =
+    settingsMounted && session ? (
+      <SessionSettingsPane
+        session={session}
+        onApplied={recordUpdate}
+        onDone={finishPaneSettings}
+        onBusyChange={setSettingsBusy}
+        onStagedChange={setSettingsStaged}
+      />
+    ) : null;
+  const paneProps = {
+    tab: paneTab,
+    onTab: selectPaneTab,
+    tabsLocked: settingsBusy,
+    settings: paneSettingsView,
+    settingsStaged,
+    inspector: paneInspector,
+  };
+  const overflow = session ? (
+    pointer ? (
+      // The screen's own menu opens Settings in its pane; rows elsewhere open it over the screen.
+      <SessionMenu
+        session={session}
+        subtitle={agent}
+        header={menuDensity}
+        onAction={(action, target) => (action === "settings" ? openPaneSettings() : onAction(action, target))}
+        extra={menus.session}
+      />
+    ) : (
+      <IconButton label="Session details" size="sm" aria-haspopup="dialog" aria-expanded={sheetOpen} onClick={() => setSheetOpen(true)}>
+        <Icon name="more" size={20} />
+      </IconButton>
+    )
+  ) : null;
 
   const body = loadFailed ? (
     <EmptyState
@@ -338,7 +459,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                 agent={agent}
                 onTitle={switcher.open}
                 rail={panels.rail}
-                pane={sidePane}
+                pane={paneControl}
                 view={viewSwitch}
                 density={inlineDensity}
                 overflow={overflow}
@@ -351,7 +472,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                 othersNeedYou={othersNeedYou}
                 onTitle={switcher.open}
                 rail={columns ? panels.rail : undefined}
-                pane={columns ? sidePane : undefined}
+                pane={columns ? paneControl : undefined}
                 view={viewSwitch}
                 overflow={overflow}
               />
@@ -413,7 +534,9 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
               }
             />
           </section>
-          {paneColumn ? <SidePane /> : null}
+          {paneColumn ? (
+            <SidePane {...paneProps} onClose={paneControl.toggle} />
+          ) : null}
           {panels.drawer === "rail" ? (
             <SideDrawer side="left" label="Sessions" onClose={panels.closeDrawer}>
               <SessionRail
@@ -426,11 +549,23 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
             </SideDrawer>
           ) : null}
           {panels.drawer === "pane" ? (
-            <SideDrawer side="right" label="Session details" onClose={panels.closeDrawer}>
-              <SidePane onClose={panels.closeDrawer} />
+            <SideDrawer side="right" label="Session details" onClose={closePaneDrawer}>
+              <SidePane {...paneProps} onClose={closePaneDrawer} />
             </SideDrawer>
           ) : null}
         </div>
+        {!pointer && inspector && standing ? (
+          <SessionSheet
+            {...inspector}
+            open={sheetOpen}
+            onClose={() => setSheetOpen(false)}
+            standing={standing}
+            agent={agent}
+            actions={actionsFor("sheet", inspector.session)}
+            onAction={runAction("sheet")}
+            density={activeView === "chat" ? <DensityToggle variant="inline" value={density} onChange={setDensity} /> : null}
+          />
+        ) : null}
         {dialogs}
       </AskControllerProvider>
     </SessionContextProvider>

@@ -55,6 +55,7 @@
     "./telemetry": "./src/telemetry.ts",
     "./todos": "./src/todos.ts",
     "./tokens": "./src/tokens.ts",
+    "./tooltipPlacement": "./src/tooltipPlacement.ts",
     "./types": "./src/types.ts",
     "./usage": "./src/usage.ts",
     "./usageLimitSource": "./src/usageLimitSource.ts",

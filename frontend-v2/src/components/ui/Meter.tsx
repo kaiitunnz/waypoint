@@ -1,8 +1,15 @@
+import type { UsageTone } from "@waypoint/web-core/usage";
+
 import { cx } from "@/lib/cx";
 
 import styles from "./Meter.module.css";
 
 export type MeterTone = "working" | "calm" | "warn" | "danger";
+
+// Limit pressure keeps its tone; a healthy bar takes the caller's calm one.
+export function meterTone(tone: UsageTone, calm: MeterTone): MeterTone {
+  return tone === "good" ? calm : tone;
+}
 
 interface MeterProps {
   // 0 to 100, or null when unknown.

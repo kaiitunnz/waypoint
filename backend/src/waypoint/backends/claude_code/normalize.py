@@ -544,16 +544,35 @@ def stringify_tool_result(content: Any) -> str:
     return json.dumps(content)
 
 
-def deferred_result_metadata(tool_use_result: Any) -> dict[str, bool]:
-    """``result_deferred`` for a launch acknowledgement, whose outcome follows as a
-    task notification.
+def task_result_metadata(tool_use_result: Any) -> dict[str, Any]:
+    """Background-task metadata of a ``tool_result``, from the agent's structured
+    ``toolUseResult`` and never its text.
+
+    A launch acknowledgement is ``result_deferred``, since its outcome follows as a
+    task notification, and carries the id of the task it started as
+    ``background_task_id``: a background or timed-out-into-the-background ``Bash``
+    (``backgroundTaskId``), an async ``Agent`` (``agentId``) and a ``Monitor``
+    (``taskId``, with its ``persistent`` and ``timeoutMs``). A successful ``TaskStop``
+    carries the id it stopped as ``stopped_task_id``, since no notification follows.
     """
-    if (
-        isinstance(tool_use_result, dict)
-        and tool_use_result.get("status") == "async_launched"
-    ):
-        return {"result_deferred": True}
-    return {}
+    if not isinstance(tool_use_result, dict):
+        return {}
+    metadata: dict[str, Any] = {}
+    async_launch = tool_use_result.get("status") == "async_launched"
+    if async_launch:
+        metadata["result_deferred"] = True
+    is_monitor = "persistent" in tool_use_result and "timeoutMs" in tool_use_result
+    started = (
+        tool_use_result.get("backgroundTaskId")
+        or (tool_use_result.get("agentId") if async_launch else None)
+        or (tool_use_result.get("taskId") if is_monitor else None)
+    )
+    if isinstance(started, str) and started:
+        metadata["background_task_id"] = started
+    stopped = tool_use_result.get("task_id") if "task_type" in tool_use_result else None
+    if isinstance(stopped, str) and stopped:
+        metadata["stopped_task_id"] = stopped
+    return metadata
 
 
 # ─── Task tools (Claude Code >= v2.1.142) ───────────────────────────────────

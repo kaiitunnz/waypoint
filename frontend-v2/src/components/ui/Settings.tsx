@@ -1,10 +1,12 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 import { cx } from "@/lib/cx";
 
 import { Icon } from "./Icon";
+import { Cut } from "./Reveal";
 import { SegmentedControl, type Segment } from "./SegmentedControl";
+import { StagedDot } from "./StagedDot";
 import { Toggle } from "./Toggle";
 import styles from "./Settings.module.css";
 
@@ -29,13 +31,22 @@ interface SettingsRowProps {
   // The detail is a machine string, such as a path.
   mono?: boolean;
   disabled?: boolean;
+  staged?: boolean;
+  // The button of a pressable row, for a popover that anchors to it.
+  buttonRef?: Ref<HTMLButtonElement>;
 }
 
-export function SettingsRow({ label, detail, control, href, onNavigate, onPress, mono, disabled }: SettingsRowProps) {
+export function SettingsRow({ label, detail, control, href, onNavigate, onPress, mono, disabled, staged, buttonRef }: SettingsRowProps) {
+  const valued = detail ? styles.valued : undefined;
   const content = (
     <>
       <span className={styles.label}>{label}</span>
-      {detail ? <span className={cx(styles.detail, mono && styles.mono)}>{detail}</span> : null}
+      {staged ? <StagedDot className={styles.staged} /> : null}
+      {detail ? (
+        <Cut className={cx(styles.detail, mono && styles.mono)} text={typeof detail === "string" ? detail : null} mono={mono}>
+          {detail}
+        </Cut>
+      ) : null}
       {control}
       {href || onPress ? (
         <span className={styles.chev} aria-hidden="true">
@@ -46,17 +57,17 @@ export function SettingsRow({ label, detail, control, href, onNavigate, onPress,
   );
   if (onPress) {
     return (
-      <button type="button" className={cx(styles.row, styles.pressable, styles.button)} onClick={onPress} disabled={disabled}>
+      <button ref={buttonRef} type="button" className={cx(styles.row, styles.pressable, styles.button, valued)} onClick={onPress} disabled={disabled}>
         {content}
       </button>
     );
   }
   return href ? (
-    <Link href={href} className={cx(styles.row, styles.pressable)} onNavigate={onNavigate}>
+    <Link href={href} className={cx(styles.row, styles.pressable, valued)} onNavigate={onNavigate}>
       {content}
     </Link>
   ) : (
-    <div className={styles.row}>{content}</div>
+    <div className={cx(styles.row, valued)}>{content}</div>
   );
 }
 

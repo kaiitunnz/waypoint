@@ -28,13 +28,20 @@
   min-width: 0;
 }
 
+/* A row with a value keeps its label on one line; the value gives way. */
+.valued .label {
+  flex: 1 0 auto;
+}
+
+/* The row's gap spaces it from the value; pull it back to sit beside the value. */
+.staged {
+  margin-right: -4px;
+}
+
 .detail {
+  flex: 0 1 auto;
   min-width: 0;
-  max-width: 62%;
-  overflow: hidden;
   color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .button {

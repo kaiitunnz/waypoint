@@ -1,0 +1,52 @@
+/* Hidden until Reveal.tsx has measured and placed it. */
+.tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  box-sizing: border-box;
+  z-index: var(--z-toast);
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--f-meta);
+  color: var(--text-strong);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
+/* A machine string has no word breaks to wrap at: it fills each line. */
+.mono {
+  font-family: var(--mono);
+  font-size: var(--f-code);
+  word-break: break-all;
+}
+
+/* Safari shows a tooltip of its own over a block whose `text-overflow: ellipsis` has cut a line,
+   taking the block from what is under the pointer. The box that draws the ellipsis takes no
+   pointer, so the pointer is over its parent, which draws none. */
+.text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* An element inside it, such as a row's path label, keeps its own handlers. */
+.text > * {
+  pointer-events: auto;
+}
+
+/* A long press reveals the value, so it must not select text or raise the system's callout. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .cut {
+    -webkit-touch-callout: none;
+    user-select: none;
+  }
+}

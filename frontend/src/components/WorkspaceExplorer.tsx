@@ -29,25 +29,27 @@ import { WorkspaceDiff } from "@/components/WorkspaceDiff";
 import { WorkspaceTree } from "@/components/WorkspaceTree";
 import type { EventDiffPreview } from "@waypoint/web-core/events";
 import { copyText } from "@waypoint/web-core/clipboard";
+import {
+  changeLetter,
+  summarizeChanges,
+  type ChangeLetter,
+} from "@waypoint/web-core/session/changesSummary";
+
+const CHANGE_KIND: Record<ChangeLetter, string> = {
+  U: "untracked",
+  A: "added",
+  C: "added",
+  D: "deleted",
+  R: "renamed",
+  M: "modified",
+};
 
 function gitChangeLabel(status: WorkspaceGitFileStatus): {
-  letter: string;
+  letter: ChangeLetter;
   kind: string;
 } {
-  if (status.untracked) return { letter: "U", kind: "untracked" };
-  const code = status.indexStatus !== " " ? status.indexStatus : status.worktreeStatus;
-  switch (code) {
-    case "A":
-      return { letter: "A", kind: "added" };
-    case "D":
-      return { letter: "D", kind: "deleted" };
-    case "R":
-      return { letter: "R", kind: "renamed" };
-    case "C":
-      return { letter: "C", kind: "added" };
-    default:
-      return { letter: "M", kind: "modified" };
-  }
+  const letter = changeLetter(status);
+  return { letter, kind: CHANGE_KIND[letter] };
 }
 
 function isStaged(status: WorkspaceGitFileStatus): boolean {
@@ -363,8 +365,8 @@ export function WorkspaceExplorer({
   const stagedFiles = useMemo(() => (gitFiles ?? []).filter(isStaged), [gitFiles]);
   const unstagedFiles = useMemo(() => (gitFiles ?? []).filter(isUnstaged), [gitFiles]);
   const changedCount = useMemo(
-    () => new Set((gitFiles ?? []).map((file) => file.path)).size,
-    [gitFiles],
+    () => summarizeChanges(gitStatus)?.count ?? 0,
+    [gitStatus],
   );
 
   // Refresh git status alongside the tree (mount, refresh button, tab focus).

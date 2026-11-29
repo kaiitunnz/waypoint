@@ -1,13 +1,15 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 
 import { Sheet } from "./Dialog";
 import { Field } from "./Field";
+import { Flyout } from "./Flyout";
 import { Icon } from "./Icon";
+import { Menu, MenuItem } from "./Popover";
 import { Select } from "./Select";
 import { SettingsRow } from "./Settings";
 import styles from "./Choice.module.css";
@@ -67,6 +69,58 @@ export function ChoiceField({ label, value, options, onChange, disabled, hint }:
           onChange(next);
         }}
       />
+    </>
+  );
+}
+
+interface ChoiceRowProps {
+  label: string;
+  value: string;
+  options: ChoiceOption[];
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  staged?: boolean;
+  // Called as the picker opens, for options loaded on demand.
+  onOpen?: () => void;
+}
+
+// A choice as a row showing its current value: a menu on a pointer client, a sheet of the
+// options on touch. For forms that are rows on every client.
+export function ChoiceRow({ label, value, options, onChange, disabled, staged, onOpen }: ChoiceRowProps) {
+  const pointer = usePointerUI();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const current = options.find((option) => option.value === value);
+  const choose = (next: string) => {
+    setOpen(false);
+    onChange(next);
+  };
+  return (
+    <>
+      <SettingsRow
+        label={label}
+        detail={current?.label ?? value}
+        disabled={disabled}
+        staged={staged}
+        buttonRef={trigger}
+        onPress={() => {
+          if (!open) onOpen?.();
+          setOpen((shown) => !shown);
+        }}
+      />
+      {pointer ? (
+        <Flyout open={open} onClose={() => setOpen(false)} triggerRef={trigger} title={label} width={260} align="right" flush>
+          <Menu label={label}>
+            {options.map((option) => (
+              <MenuItem key={option.value} selected={option.value === value} disabled={option.disabled} onSelect={() => choose(option.value)}>
+                {option.label}
+              </MenuItem>
+            ))}
+          </Menu>
+        </Flyout>
+      ) : (
+        <ChoiceSheet open={open} title={label} value={value} options={options} onClose={() => setOpen(false)} onChange={choose} />
+      )}
     </>
   );
 }

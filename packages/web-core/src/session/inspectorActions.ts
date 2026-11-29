@@ -1,0 +1,65 @@
+import type { SessionRecord } from "../types";
+
+export type InspectorActionId =
+  | "switch"
+  | "terminal"
+  | "chat"
+  | "files"
+  | "settings"
+  | "rename"
+  | "pin"
+  | "unpin"
+  | "refresh"
+  | "reconnect"
+  | "terminate"
+  | "delete";
+
+export interface InspectorAction {
+  id: InspectorActionId;
+  label: string;
+}
+
+export function sessionEndAction(session: Pick<SessionRecord, "status">): "terminate" | "delete" {
+  return session.status === "exited" ? "delete" : "terminate";
+}
+
+export interface InspectorActionOptions {
+  surface: "pane" | "sheet";
+  session: Pick<SessionRecord, "status" | "pinned_at">;
+  // The session mirrors its terminal, so the Chat/Terminal switch is offered.
+  hasPane: boolean;
+  terminalOnly: boolean;
+  view: "chat" | "terminal";
+  dormant: boolean;
+  hasFiles: boolean;
+}
+
+export interface InspectorActions {
+  // The tiles of the sheet. The pane has none: Settings is its tab and Schedule is the
+  // composer's.
+  main: InspectorAction[];
+  reconnect: InspectorAction | null;
+  end: InspectorAction;
+}
+
+export function inspectorActions(options: InspectorActionOptions): InspectorActions {
+  const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles } = options;
+  const sheet = surface === "sheet";
+  const end = sessionEndAction(session);
+  const main: (InspectorAction | null)[] = sheet
+    ? [
+        { id: "switch", label: "Switch" },
+        hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
+        hasFiles ? { id: "files", label: "Files" } : null,
+        { id: "settings", label: "Settings" },
+        { id: "rename", label: "Rename" },
+        session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" },
+        { id: "refresh", label: "Refresh" },
+      ]
+    : [];
+  return {
+    main: main.filter((action): action is InspectorAction => action !== null),
+    reconnect: dormant ? { id: "reconnect", label: "Reconnect" } : null,
+    end: end === "delete" ? { id: "delete", label: "Delete transcript" } : { id: "terminate", label: sheet ? "Terminate session" : "Terminate" },
+  };
+}

@@ -1,0 +1,9 @@
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--working);
+  vertical-align: middle;
+}

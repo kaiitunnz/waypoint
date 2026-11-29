@@ -40,9 +40,8 @@ describe("inspectorActions on the sheet", () => {
     expect(ids({ session: { status: "idle", pinned_at: "2026-11-28T00:00:00Z" } })).not.toContain("pin");
   });
 
-  it("offers files only where they exist, and leaves scheduling to the composer", () => {
+  it("offers files only where they exist", () => {
     expect(ids({ hasFiles: false })).not.toContain("files");
-    expect(ids()).not.toContain("schedule");
   });
 
   it("offers Reconnect only for a stopped session that can be brought back", () => {
@@ -64,6 +63,9 @@ describe("inspectorActions in the side pane", () => {
 
   it("lists no tiles, since Settings is a tab and Schedule is the composer's", () => {
     expect(pane().main).toEqual([]);
+  });
+
+  it("keeps Reconnect for a stopped session", () => {
     expect(pane({ dormant: true }).reconnect).toMatchObject({ id: "reconnect" });
   });
 

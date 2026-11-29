@@ -54,12 +54,6 @@ export function ActionsFoot({ actions, onAction, surface }: ActionsProps & { sur
   const sheet = surface === "sheet";
   return (
     <div className={cx(styles.foot, sheet && styles.sheetFoot)}>
-      {!sheet &&
-        actions.main.map((action) => (
-          <Button key={action.id} variant="text" size="sm" onClick={() => onAction(action.id)}>
-            {action.label}
-          </Button>
-        ))}
       {actions.reconnect ? (
         <Button variant="text" size={sheet ? "md" : "sm"} onClick={() => onAction("reconnect")}>
           {sheet ? <Icon name={ICON.reconnect} size={17} strokeWidth={1.8} /> : null}

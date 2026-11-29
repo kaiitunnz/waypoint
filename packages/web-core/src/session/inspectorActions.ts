@@ -35,8 +35,8 @@ export interface InspectorActionOptions {
 }
 
 export interface InspectorActions {
-  // The tiles of the sheet. The pane has none: its tabs hold Settings and Files, and the
-  // composer holds Schedule.
+  // The tiles of the sheet. The pane has none: Settings is its tab and Schedule is the
+  // composer's.
   main: InspectorAction[];
   reconnect: InspectorAction | null;
   end: InspectorAction;
@@ -46,15 +46,17 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
   const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles } = options;
   const sheet = surface === "sheet";
   const end = sessionEndAction(session);
-  const main: (InspectorAction | null)[] = [
-    sheet ? { id: "switch", label: "Switch" } : null,
-    sheet && hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
-    sheet && hasFiles ? { id: "files", label: "Files" } : null,
-    sheet ? { id: "settings", label: "Settings" } : null,
-    sheet ? { id: "rename", label: "Rename" } : null,
-    sheet ? (session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" }) : null,
-    sheet ? { id: "refresh", label: "Refresh" } : null,
-  ];
+  const main: (InspectorAction | null)[] = sheet
+    ? [
+        { id: "switch", label: "Switch" },
+        hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
+        hasFiles ? { id: "files", label: "Files" } : null,
+        { id: "settings", label: "Settings" },
+        { id: "rename", label: "Rename" },
+        session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" },
+        { id: "refresh", label: "Refresh" },
+      ]
+    : [];
   return {
     main: main.filter((action): action is InspectorAction => action !== null),
     reconnect: dormant ? { id: "reconnect", label: "Reconnect" } : null,

@@ -28,7 +28,7 @@
   min-width: 0;
 }
 
-/* The row's gap spaces it from the value; pull it back to sit beside the label. */
+/* The row's gap spaces it from the value; pull it back to sit beside the value. */
 .staged {
   margin-right: -4px;
 }

@@ -51,7 +51,7 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
   const main: (InspectorAction | null)[] = [
     sheet ? { id: "switch", label: "Switch" } : null,
     sheet && hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
-    sheet && hasFiles ? { id: "files", label: "Session files" } : null,
+    sheet && hasFiles ? { id: "files", label: "Files" } : null,
     composing ? { id: "schedule", label: sheet ? "Schedule" : "Schedule message" } : null,
     { id: "settings", label: "Settings" },
     sheet ? { id: "rename", label: "Rename" } : null,

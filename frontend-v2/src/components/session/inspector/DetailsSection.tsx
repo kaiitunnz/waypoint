@@ -9,15 +9,8 @@ import { Section } from "./Section";
 import styles from "./DetailsSection.module.css";
 
 function Value({ row }: { row: DetailRow }) {
-  // A folder has no file name, so the whole path is cut from its left.
-  if (row.kind === "path") return <PathLabel dir={row.value} base="" full={row.value} folder />;
-  if (row.kind === "id") {
-    return (
-      <span className={styles.id} title={row.value}>
-        <bdi dir="ltr">{row.value}</bdi>
-      </span>
-    );
-  }
+  // A machine string or path has no file name, so the whole value is cut from its left.
+  if (row.kind !== "text") return <PathLabel dir={row.value} base="" full={row.value} folder />;
   return (
     <span className={styles.text} title={row.title}>
       {row.value}

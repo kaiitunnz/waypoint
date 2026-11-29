@@ -5,11 +5,11 @@ import { sessionDetails } from "./sessionDetails";
 
 const session = (overrides: Partial<SessionRecord> = {}): SessionRecord =>
   ({
-    id: "claude_code-aba234f3",
+    id: "claude_code-0000abcd",
     backend: "claude_code",
     source: "managed",
     transport: "claude_tty",
-    title: "Fix held-message race",
+    title: "Fix the retry loop",
     cwd: "/home/me/waypoint",
     status: "idle",
     created_at: "2026-11-28T09:11:00",
@@ -25,8 +25,13 @@ const row = (rows: ReturnType<typeof sessionDetails>, id: string) => rows.find((
 describe("sessionDetails", () => {
   it("lists the session id first, copyable, and the folder as a copyable path", () => {
     const rows = sessionDetails(session());
-    expect(rows[0]).toMatchObject({ id: "session", value: "claude_code-aba234f3", kind: "id", copy: true });
+    expect(rows[0]).toMatchObject({ id: "session", value: "claude_code-0000abcd", kind: "id", copy: true });
     expect(row(rows, "folder")).toMatchObject({ value: "/home/me/waypoint", kind: "path", copy: true });
+  });
+
+  it("makes every machine string copyable, the branch among them", () => {
+    const rows = sessionDetails(session({ transport_state: { thread_id: "thr-1" }, branch: "fix/retry-loop", worktree_path: "/home/me/wt" }));
+    for (const entry of rows) expect(entry.copy).toBe(entry.kind !== "text");
   });
 
   it("orders the facts as the inspector shows them", () => {
@@ -37,9 +42,9 @@ describe("sessionDetails", () => {
         model: "opus",
         effort: "high",
         account_profile_label: "Work",
-        launch_target_id: "studio",
+        launch_target_id: "remote-2",
         worktree_path: "/home/me/wt",
-        branch: "fix/held-race",
+        branch: "fix/retry-loop",
       }),
     );
     expect(ids(rows)).toEqual([
@@ -68,6 +73,18 @@ describe("sessionDetails", () => {
     expect(ids(rows)).not.toContain("branch");
   });
 
+  it("shows a worktree launch's one folder as the Worktree, and a separate worktree as its own row", () => {
+    const same = sessionDetails(session({ cwd: "/home/me/wt", worktree_path: "/home/me/wt" }));
+    expect(ids(same)).not.toContain("worktree");
+    expect(row(same, "folder")).toMatchObject({ label: "Worktree", value: "/home/me/wt", kind: "path", copy: true });
+
+    const apart = sessionDetails(session({ cwd: "/home/me/waypoint/src", worktree_path: "/home/me/waypoint" }));
+    expect(row(apart, "folder")).toMatchObject({ label: "Folder", value: "/home/me/waypoint/src" });
+    expect(row(apart, "worktree")).toMatchObject({ label: "Worktree", value: "/home/me/waypoint" });
+
+    expect(row(sessionDetails(session()), "folder")?.label).toBe("Folder");
+  });
+
   it("reads the thread id from the transport state only when it is text", () => {
     const thread = (transportState: SessionRecord["transport_state"]) => row(sessionDetails(session({ transport_state: transportState })), "thread")?.value;
     expect(thread({ thread_id: "t-9" })).toBe("t-9");
@@ -89,8 +106,8 @@ describe("sessionDetails", () => {
   });
 
   it("names the host by its target, else the target id, else Local", () => {
-    expect(row(sessionDetails(session({ launch_target_id: "s0" }), { launchTargetName: "Sandbox 0" }), "host")?.value).toBe("Sandbox 0");
-    expect(row(sessionDetails(session({ launch_target_id: "s0" })), "host")?.value).toBe("s0");
+    expect(row(sessionDetails(session({ launch_target_id: "remote-1" }), { launchTargetName: "Remote 1" }), "host")?.value).toBe("Remote 1");
+    expect(row(sessionDetails(session({ launch_target_id: "remote-1" })), "host")?.value).toBe("remote-1");
     expect(row(sessionDetails(session({ launch_target_id: null })), "host")?.value).toBe("Local");
   });
 

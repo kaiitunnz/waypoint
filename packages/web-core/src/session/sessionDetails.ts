@@ -82,10 +82,12 @@ export function sessionDetails(session: SessionRecord, options: SessionDetailsOp
   const profile = session.account_profile_label;
   const branch = liveBranch || session.branch;
   const created = formatCreated(session.created_at);
+  // A worktree launch runs in its worktree, so one row says both.
+  const inWorktree = !!session.worktree_path && session.worktree_path === session.cwd;
   const rows: (DetailRow | null)[] = [
     { id: "session", label: "Session", value: session.id, kind: "id", copy: true },
     thread ? { id: "thread", label: "Thread", value: thread, kind: "id", copy: true } : null,
-    !assistant && session.cwd ? { id: "folder", label: "Folder", value: session.cwd, kind: "path", copy: true } : null,
+    !assistant && session.cwd ? { id: "folder", label: inWorktree ? "Worktree" : "Folder", value: session.cwd, kind: "path", copy: true } : null,
     { id: "agent", label: "Agent", value: humaniseBackend(displayAgentFor(session.backend, session.transport, catalog), catalog), kind: "text", copy: false },
     assistant ? null : { id: "interface", label: "Interface", value: transportLabel(session.transport, catalog), kind: "text", copy: false },
     modelRow(session, modelOptions),
@@ -94,8 +96,8 @@ export function sessionDetails(session: SessionRecord, options: SessionDetailsOp
     { id: "host", label: "Host", value: launchTargetName || session.launch_target_id || "Local", kind: "text", copy: false },
     { id: "source", label: "Source", value: SOURCE_LABEL[session.source], kind: "text", copy: false },
     created ? { id: "created", label: "Created", value: created, kind: "text", copy: false } : null,
-    session.worktree_path ? { id: "worktree", label: "Worktree", value: session.worktree_path, kind: "path", copy: true } : null,
-    branch ? { id: "branch", label: "Branch", value: branch, kind: "id", copy: false } : null,
+    session.worktree_path && !inWorktree ? { id: "worktree", label: "Worktree", value: session.worktree_path, kind: "path", copy: true } : null,
+    branch ? { id: "branch", label: "Branch", value: branch, kind: "id", copy: true } : null,
   ];
   return rows.filter((row): row is DetailRow => row !== null);
 }

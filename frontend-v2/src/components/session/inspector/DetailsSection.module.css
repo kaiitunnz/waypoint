@@ -28,19 +28,6 @@
   color: var(--text);
 }
 
-/* A machine string: one line, cut from the left so its end shows. */
-.id {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  font-family: var(--mono);
-  font-size: var(--f-code);
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl;
-}
-
 .text {
   overflow-wrap: anywhere;
 }

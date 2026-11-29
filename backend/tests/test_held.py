@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -64,11 +65,17 @@ def focused_runtime(tmp_path: Path) -> SessionRuntime:
     return runtime
 
 
-def record_dispatches(runtime: SessionRuntime, monkeypatch) -> list[str]:
+def record_dispatches(
+    runtime: SessionRuntime,
+    monkeypatch,
+    during: Callable[[], Any] | None = None,
+) -> list[str]:
     sent: list[str] = []
 
     async def fake_dispatch(prepared: PreparedInput) -> SessionRecord:
         sent.append(prepared.request.text)
+        if during is not None:
+            during()
         return prepared.session
 
     monkeypatch.setattr(runtime, "dispatch_input", fake_dispatch)

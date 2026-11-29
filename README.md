@@ -198,6 +198,8 @@ WAYPOINT_STACK_CONFIG=/absolute/path/to/waypoint.yaml waypointctl restart
 WAYPOINT_STACK_BACKEND_DATA_DIR=/tmp/waypoint-data waypointctl start
 ```
 
+To start the backend with automatic delivery held, for example on a database restored from a backup, write a file named `hold-scheduler-on-next-start` into its data directory before the start; `waypoint schedule resume` ends the hold. See [Holding automatic delivery](.agents/skills/waypoint/references/scheduling.md#holding-automatic-delivery).
+
 `WAYPOINT_STACK_FRONTEND=v2` serves the v2 app (`frontend-v2/`) on the frontend port; the default is `v1`. Set `WAYPOINT_STACK_FRONTEND_PREVIEW_PORT` to also run the other app on that port as a `frontend-preview` service. See [`waypointctl/README.md`](waypointctl/README.md).
 
 By default each command runs in-process and exits when the work is done.

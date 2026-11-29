@@ -27,6 +27,8 @@ from waypoint.schemas import (
     ScheduledMessageStatus,
     ScheduledMessageTrigger,
     ScheduledSessionRecord,
+    SchedulerHoldReason,
+    SchedulerState,
     ScheduleStatus,
     SessionCreateRequest,
     SessionEnvelope,
@@ -43,6 +45,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("waypoint.scheduler")
 
 POLL_INTERVAL_SECONDS = 5.0
+# The loop's wait with nothing to fire; a new schedule or a resume wakes it.
+NOTHING_DUE_WAIT_SECONDS = 60.0
 
 
 def validate_timing_mode(
@@ -148,6 +152,52 @@ class Scheduler:
         self._task = None
         if task is not None:
             await cancel_and_wait(task)
+
+    def state(self) -> SchedulerState:
+        return self._runtime.storage.get_scheduler_state()
+
+    def is_held(self) -> bool:
+        """Whether automatic delivery is held: the loop fires nothing and the
+        held queue releases nothing on its own."""
+        return self.state().held
+
+    def consume_hold_request(self) -> None:
+        """Hold when the start request file exists, then delete the file so it
+        asks once."""
+        path = self._runtime.settings.scheduler_hold_request_path
+        try:
+            note = path.read_text(encoding="utf-8", errors="replace").strip()
+        except FileNotFoundError:
+            return
+        except OSError:
+            log.exception("hold request %s is unreadable; holding anyway", path)
+            note = ""
+        # On disk before the request goes, so a crash between the two holds again.
+        self._runtime.storage.hold_scheduler(
+            datetime.now(UTC), SchedulerHoldReason.STARTUP, note or None
+        )
+        self._runtime.storage.checkpoint()
+        log.warning("automatic delivery held at start by %s", path)
+        try:
+            path.unlink()
+        except OSError:
+            log.exception("could not remove the hold request %s", path)
+
+    def hold(self) -> SchedulerState:
+        """Hold automatic delivery until ``resume``. A delivery or launch already
+        under way completes."""
+        state = self._runtime.storage.hold_scheduler(
+            datetime.now(UTC), SchedulerHoldReason.COMMAND
+        )
+        asyncio.create_task(self._publish_update())
+        return state
+
+    def resume(self) -> SchedulerState:
+        self._runtime.storage.resume_scheduler()
+        self._wakeup.set()
+        self._runtime.held.drain_all()
+        asyncio.create_task(self._publish_update())
+        return self.state()
 
     def list_schedules(self) -> list[ScheduledSessionRecord]:
         return self._runtime.storage.list_schedules()
@@ -657,6 +707,8 @@ class Scheduler:
             log.exception("scheduled item failed", extra=context)
 
     def _compute_wait_seconds(self) -> float:
+        if self.is_held():
+            return NOTHING_DUE_WAIT_SECONDS
         pending = self._runtime.storage.list_schedules([ScheduleStatus.PENDING])
         pending_msgs = self._runtime.storage.list_scheduled_messages(
             [ScheduledMessageStatus.PENDING]
@@ -680,7 +732,7 @@ class Scheduler:
             and item.id not in self._attempted
         )
         if not all_times:
-            return POLL_INTERVAL_SECONDS if has_idle else 60.0
+            return POLL_INTERVAL_SECONDS if has_idle else NOTHING_DUE_WAIT_SECONDS
         soonest = min(all_times)
         delta = (soonest - datetime.now(UTC)).total_seconds()
         if delta <= 0:
@@ -695,6 +747,9 @@ class Scheduler:
         for schedule in pending:
             if schedule.scheduled_at > now:
                 continue
+            # At each item's turn: a hold can land while an earlier one fires.
+            if self.is_held():
+                return
             with self._isolated(schedule_id=schedule.id):
                 if schedule.cron is not None:
                     await self._claim_and_fire(
@@ -715,6 +770,8 @@ class Scheduler:
             # be treated as time-due. They fire from the idle pass below.
             if msg.trigger == ScheduledMessageTrigger.IDLE or msg.scheduled_at > now:
                 continue
+            if self.is_held():
+                return
             with self._isolated(msg_id=msg.id):
                 if not self._message_still_pending(msg.id):
                     continue
@@ -750,6 +807,8 @@ class Scheduler:
             if record.id not in lost:
                 by_session.setdefault(record.session_id, []).append(record)
         for session_id, records in by_session.items():
+            if self.is_held():
+                return
             with self._isolated(session_id=session_id):
                 await self._fire_idle_batch(session_id, records)
 
@@ -773,20 +832,27 @@ class Scheduler:
             # while already idle, or a batch armed after an earlier delivery).
             return
         fired = False
+        cut_short = False
         for record in batch:
             with self._isolated(msg_id=record.id):
                 if not self._message_still_pending(record.id):
                     continue
+                if self.is_held():
+                    cut_short = True
+                    break
                 fired = True
                 with self._claim(record.id):
                     await self._fire_idle_message(record)
         if not fired:
             return
         # Consume this idle point regardless of per-message outcome so a later
-        # batch cannot leak into the same cycle.
-        self._runtime.storage.arm_wait_for_oldest_idle_batch(
-            session_id, self._attempted
-        )
+        # batch cannot leak into the same cycle. A batch cut short by a hold is
+        # still the oldest, and arming it would strand the rest of it when what
+        # went out started no turn.
+        if not cut_short:
+            self._runtime.storage.arm_wait_for_oldest_idle_batch(
+                session_id, self._attempted
+            )
         await self._publish_update()
 
     async def _deliver_due(self, record: ScheduledMessageRecord) -> str | None:
@@ -1005,6 +1071,7 @@ class Scheduler:
                         item.model_dump(mode="json")
                         for item in self.list_message_schedules()
                     ],
+                    "scheduler": self.state().model_dump(mode="json"),
                 },
             )
         )

@@ -1082,13 +1082,9 @@ class WaypointClient:
 
     # ── schedules ───────────────────────────────────────────────────────
 
-    def get_schedules(self) -> dict[str, Any]:
+    def list_schedules(self) -> dict[str, Any]:
         """The scheduled sessions and the scheduler's state."""
         data: dict[str, Any] = self._request("GET", "/api/schedules").json()
-        return data
-
-    def list_schedules(self) -> list[dict[str, Any]]:
-        data: list[dict[str, Any]] = self.get_schedules()["schedules"]
         return data
 
     def hold_scheduler(self) -> dict[str, Any]:
@@ -1306,7 +1302,7 @@ class WaypointClient:
 
     # ── message schedules ────────────────────────────────────────────────
 
-    def get_message_schedules(self, session_id: str | None = None) -> dict[str, Any]:
+    def list_message_schedules(self, session_id: str | None = None) -> dict[str, Any]:
         """The scheduled messages and the scheduler's state."""
         params: dict[str, str] = {}
         if session_id is not None:
@@ -1314,14 +1310,6 @@ class WaypointClient:
         data: dict[str, Any] = self._request(
             "GET", "/api/message-schedules", params=params if params else None
         ).json()
-        return data
-
-    def list_message_schedules(
-        self, session_id: str | None = None
-    ) -> list[dict[str, Any]]:
-        data: list[dict[str, Any]] = self.get_message_schedules(session_id)[
-            "message_schedules"
-        ]
         return data
 
     def create_message_schedule(

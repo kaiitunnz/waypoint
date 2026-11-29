@@ -2729,12 +2729,10 @@ class Storage:
         ).fetchone()
         if row is None:
             return SchedulerState()
-        return SchedulerState(
-            held=True,
-            since=datetime.fromisoformat(row["since"]),
-            reason=SchedulerHoldReason(row["reason"]),
-            note=row["note"],
-            paused=["schedules", "held_messages"],
+        return SchedulerState.holding(
+            datetime.fromisoformat(row["since"]),
+            SchedulerHoldReason(row["reason"]),
+            row["note"],
         )
 
     @_synchronized
@@ -2755,6 +2753,12 @@ class Storage:
     def resume_scheduler(self) -> None:
         self.connection.execute("DELETE FROM scheduler_hold")
         self.connection.commit()
+
+    @_synchronized
+    def checkpoint(self) -> None:
+        """Force committed writes to disk, which ``synchronous=NORMAL`` leaves
+        open to loss in a power failure."""
+        self.connection.execute("PRAGMA wal_checkpoint(FULL)")
 
     # ── Session presets ──────────────────────────────────────────────────
     @_synchronized

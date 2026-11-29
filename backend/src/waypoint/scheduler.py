@@ -45,8 +45,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("waypoint.scheduler")
 
 POLL_INTERVAL_SECONDS = 5.0
-# The loop's wait while held; ``resume`` wakes it.
-HELD_WAIT_SECONDS = 60.0
+# The loop's wait with nothing to fire; a new schedule or a resume wakes it.
+IDLE_WAIT_SECONDS = 60.0
 
 
 def validate_timing_mode(
@@ -172,10 +172,11 @@ class Scheduler:
         except OSError:
             log.exception("hold request %s is unreadable; holding anyway", path)
             note = ""
-        # Stored before the request goes, so a crash between the two holds again.
+        # On disk before the request goes, so a crash between the two holds again.
         self._runtime.storage.hold_scheduler(
             SchedulerHoldReason.STARTUP, datetime.now(UTC), note or None
         )
+        self._runtime.storage.checkpoint()
         log.warning("automatic delivery held at start by %s", path)
         try:
             path.unlink()
@@ -194,7 +195,7 @@ class Scheduler:
     def resume(self) -> SchedulerState:
         self._runtime.storage.resume_scheduler()
         self._wakeup.set()
-        self._runtime.held.kick_all()
+        self._runtime.held.drain_all()
         asyncio.create_task(self._publish_update())
         return self.state()
 
@@ -540,7 +541,7 @@ class Scheduler:
                 record.id, record.scheduled_at, claimed_next
             )
         try:
-            result = await self._send_input(record)
+            result = await self._send_input(record, send_now=True)
         except UnsentMessageKeptError as exc:
             # The session's queue holds the message now, so the schedule must not
             # send it again.
@@ -707,7 +708,7 @@ class Scheduler:
 
     def _compute_wait_seconds(self) -> float:
         if self.is_held():
-            return HELD_WAIT_SECONDS
+            return IDLE_WAIT_SECONDS
         pending = self._runtime.storage.list_schedules([ScheduleStatus.PENDING])
         pending_msgs = self._runtime.storage.list_scheduled_messages(
             [ScheduledMessageStatus.PENDING]
@@ -731,7 +732,7 @@ class Scheduler:
             and item.id not in self._attempted
         )
         if not all_times:
-            return POLL_INTERVAL_SECONDS if has_idle else 60.0
+            return POLL_INTERVAL_SECONDS if has_idle else IDLE_WAIT_SECONDS
         soonest = min(all_times)
         delta = (soonest - datetime.now(UTC)).total_seconds()
         if delta <= 0:
@@ -964,7 +965,7 @@ class Scheduler:
         return session.id
 
     async def _send_input(
-        self, record: ScheduledMessageRecord
+        self, record: ScheduledMessageRecord, *, send_now: bool = False
     ) -> SessionRecord | HeldMessageRecord:
         return await self._runtime.held.deliver(
             record.session_id,
@@ -976,6 +977,7 @@ class Scheduler:
                 attachments=list(record.attachments) if record.attachments else None,
             ),
             HeldMessageOrigin.SCHEDULE,
+            send_now=send_now,
         )
 
     async def _fire_message(self, record: ScheduledMessageRecord) -> None:

@@ -5,7 +5,7 @@ was not submitted), the session's open dialog clearing, the session going idle
 (wakes, and scheduled sends refused for another send's text), or its restore
 ending (sends). Focus pauses every automatic release, and text a send left in
 the session's input pauses them until it is gone. A scheduler hold pauses every
-automatic release in every session."""
+automatic release in every session, and queues each wake and scheduled firing."""
 
 import asyncio
 import logging
@@ -92,10 +92,15 @@ class HeldQueue:
         session_id: str,
         request: SessionInputRequest,
         origin: HeldMessageOrigin,
+        *,
+        send_now: bool = False,
     ) -> SessionRecord | HeldMessageRecord:
         if self._runtime.get_session(session_id).focus:
             return await self._hold(session_id, request, origin, HeldReason.FOCUS)
         wake = origin is HeldMessageOrigin.WAKE
+        # A wake or a firing goes out by itself, so a scheduler hold stops it. An
+        # agent's send and a send-now are someone's own.
+        automatic = wake or (origin is HeldMessageOrigin.SCHEDULE and not send_now)
         if self._runtime.restores.holds_sends(session_id):
             # No send lock: a send that reopened the session holds it until the
             # restore ends.
@@ -113,7 +118,12 @@ class HeldQueue:
                     self._runtime.availability.require(session)
                 queued = self._queued_behind_restore(session)
                 occupied = False
-                if not queued and await self._deliverable_now(session, wake):
+                deliverable = not queued and await self._deliverable_now(session, wake)
+                # Read last: a hold can land while this waits for the lock or pane.
+                stopped = (
+                    deliverable and automatic and self._runtime.scheduler.is_held()
+                )
+                if deliverable and not stopped:
                     started = datetime.now(UTC)
                     try:
                         delivered = await self._runtime.handle_input(
@@ -143,7 +153,7 @@ class HeldQueue:
                         if wake and self._runtime.storage.delete_held_wake(session_id):
                             await self._publish(session_id)
                         return delivered
-                if wake or occupied:
+                if wake or occupied or stopped:
                     reason = HeldReason.IDLE
                 else:
                     reason = HeldReason.RESTORE if queued else HeldReason.DIALOG
@@ -217,14 +227,9 @@ class HeldQueue:
             return False
         if not wake:
             return True
-        # A wake also waits for the input to clear. It is an automatic delivery,
-        # so it waits for a hold to end; that is read last, after the probe.
-        return (
-            self._runtime.wake_eligible(session)
-            and not await self._runtime.transport_for(session).holds_unsubmitted_input(
-                session
-            )
-            and not self._runtime.scheduler.is_held()
+        # A wake also waits for the input to clear.
+        return self._runtime.wake_eligible(session) and not (
+            await self._runtime.transport_for(session).holds_unsubmitted_input(session)
         )
 
     async def _hold(
@@ -306,10 +311,9 @@ class HeldQueue:
         for session_id in session_ids & self._auto_held:
             self.kick(session_id)
 
-    def kick_all(self) -> None:
-        """Retry every session with automatic items, as after a hold ends."""
-        for session_id in list(self._auto_held):
-            self.kick(session_id)
+    def drain_all(self) -> None:
+        """Deliver automatic items for every session that has some."""
+        self.drain(self._auto_held)
 
     def kick(self, session_id: str) -> None:
         """Deliver automatic items after something changed for the session."""

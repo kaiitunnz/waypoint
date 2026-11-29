@@ -3,6 +3,8 @@ releases nothing on its own, until a resume."""
 
 import asyncio
 import json
+import shutil
+import sqlite3
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -67,6 +69,12 @@ def runtime_with_session(tmp_path: Path) -> SessionRuntime:
     return runtime
 
 
+def timing(cron: str | None) -> dict[str, Any]:
+    if cron is None:
+        return {"delay_seconds": 0}
+    return {"cron": cron, "timezone": "UTC"}
+
+
 def overdue_message(
     runtime: SessionRuntime,
     text: str,
@@ -75,11 +83,8 @@ def overdue_message(
     overdue: timedelta = timedelta(seconds=1),
     cron: str | None = None,
 ) -> ScheduledMessageRecord:
-    timing: dict[str, Any] = (
-        {"delay_seconds": 0} if cron is None else {"cron": cron, "timezone": "UTC"}
-    )
     record = runtime.scheduler.create_message_schedule(
-        session_id, ScheduledMessageCreateRequest(text=text, **timing)
+        session_id, ScheduledMessageCreateRequest(text=text, **timing(cron))
     )
     return runtime.storage.update_scheduled_message(
         record.id, scheduled_at=datetime.now(UTC) - overdue
@@ -110,11 +115,8 @@ def overdue_launch(
     overdue: timedelta = timedelta(seconds=1),
     cron: str | None = None,
 ) -> ScheduledSessionRecord:
-    timing: dict[str, Any] = (
-        {"delay_seconds": 0} if cron is None else {"cron": cron, "timezone": "UTC"}
-    )
     schedule = runtime.scheduler.create_schedule(
-        ScheduleCreateRequest(backend="codex", cwd="/tmp", title=title, **timing)
+        ScheduleCreateRequest(backend="codex", cwd="/tmp", title=title, **timing(cron))
     )
     return runtime.storage.update_schedule(
         schedule.id, scheduled_at=datetime.now(UTC) - overdue
@@ -136,22 +138,6 @@ def record_launches(
 
     monkeypatch.setattr(runtime, "create_session", fake_create_session)
     return launched
-
-
-def record_sends_calling(
-    runtime: SessionRuntime,
-    monkeypatch: pytest.MonkeyPatch,
-    during: Callable[[], object],
-) -> list[str]:
-    sent: list[str] = []
-
-    async def fake_dispatch(prepared: PreparedInput) -> SessionRecord:
-        sent.append(prepared.request.text)
-        during()
-        return prepared.session
-
-    monkeypatch.setattr(runtime, "dispatch_input", fake_dispatch)
-    return sent
 
 
 def stored_message(runtime: SessionRuntime, message_id: str) -> ScheduledMessageRecord:
@@ -224,6 +210,53 @@ def test_a_request_with_undecodable_bytes_holds(tmp_path: Path) -> None:
     runtime.scheduler.consume_hold_request()
 
     assert runtime.scheduler.state().note == "copy �"
+
+
+def test_a_hold_that_cannot_be_stored_keeps_the_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    path = request_hold(runtime, "restored")
+
+    def fail(*_args: Any) -> None:
+        raise sqlite3.OperationalError("disk is full")
+
+    monkeypatch.setattr(runtime.storage, "hold_scheduler", fail)
+    with pytest.raises(sqlite3.OperationalError):
+        runtime.scheduler.consume_hold_request()
+
+    assert path.exists()
+
+
+def test_a_requested_hold_is_in_the_database_file(tmp_path: Path) -> None:
+    runtime = make_runtime(tmp_path)
+    request_hold(runtime, "restored")
+
+    runtime.scheduler.consume_hold_request()
+    # Without its write-ahead log, as a power failure may leave it.
+    copy = tmp_path / "database-only.db"
+    shutil.copy(runtime.settings.database_path, copy)
+
+    with sqlite3.connect(copy) as connection:
+        notes = connection.execute("SELECT note FROM scheduler_hold").fetchall()
+    assert notes == [("restored",)]
+
+
+async def test_a_request_is_stored_before_the_rest_of_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    request_hold(runtime, "")
+
+    def fail() -> None:
+        raise RuntimeError("start failed")
+
+    monkeypatch.setattr(runtime.held, "start", fail)
+    with pytest.raises(RuntimeError):
+        await runtime.start()
+
+    assert runtime.scheduler.is_held()
+    await runtime.stop()
 
 
 async def test_the_hold_survives_restarts_until_resumed(tmp_path: Path) -> None:
@@ -393,7 +426,7 @@ async def test_a_hold_made_mid_pass_stops_the_remaining_messages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime = runtime_with_session(tmp_path)
-    sent = record_sends_calling(runtime, monkeypatch, runtime.scheduler.hold)
+    sent = record_dispatches(runtime, monkeypatch, during=runtime.scheduler.hold)
     overdue_message(runtime, "first", overdue=timedelta(seconds=3))
     second = overdue_message(runtime, "second", overdue=timedelta(seconds=2))
     recurring = overdue_message(runtime, "third", cron="* * * * *")
@@ -411,13 +444,48 @@ async def test_a_hold_stops_other_sessions_idle_batches(
 ) -> None:
     runtime = runtime_with_session(tmp_path)
     add_session(runtime, "s2")
-    sent = record_sends_calling(runtime, monkeypatch, runtime.scheduler.hold)
+    sent = record_dispatches(runtime, monkeypatch, during=runtime.scheduler.hold)
     idle_message(runtime, "one")
     idle_message(runtime, "two", session_id="s2")
 
     await runtime.scheduler._fire_due_schedules()
 
     assert len(sent) == 1
+
+
+async def test_a_firing_waiting_behind_another_send_is_queued_by_a_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = runtime_with_session(tmp_path)
+    finish = asyncio.Event()
+    sent: list[str] = []
+
+    async def slow_dispatch(prepared: PreparedInput) -> SessionRecord:
+        if prepared.request.text == "agent":
+            await finish.wait()
+        sent.append(prepared.request.text)
+        return prepared.session
+
+    monkeypatch.setattr(runtime, "dispatch_input", slow_dispatch)
+    firing = overdue_message(runtime, "scheduled")
+    ahead = asyncio.create_task(
+        runtime.held.deliver("s1", agent_send("agent"), HeldMessageOrigin.AGENT)
+    )
+    await asyncio.sleep(0)
+    tick = asyncio.create_task(runtime.scheduler._fire_due_schedules())
+    # Claimed, so it now waits for the session's send lock.
+    await until(lambda: firing.id in runtime.scheduler._sending)
+
+    runtime.scheduler.hold()
+    finish.set()
+    await ahead
+    await tick
+
+    assert sent == ["agent"]
+    assert held_texts(runtime.storage, "s1") == ["scheduled"]
+    assert stored_message(runtime, firing.id).status == ScheduledMessageStatus.SENT
+    runtime.scheduler.resume()
+    await until(lambda: sent == ["agent", "scheduled"])
 
 
 async def test_a_batch_cut_short_by_a_hold_goes_out_after_resume(
@@ -431,7 +499,7 @@ async def test_a_batch_cut_short_by_a_hold_goes_out_after_resume(
             hold_after_first.pop()
             runtime.scheduler.hold()
 
-    sent = record_sends_calling(runtime, monkeypatch, hold_once)
+    sent = record_dispatches(runtime, monkeypatch, during=hold_once)
     idle_message(runtime, "one")
     idle_message(runtime, "two")
     later = idle_message(runtime, "next", mode=IdleMessageBatchMode.NEXT_CYCLE)
@@ -644,6 +712,24 @@ async def test_a_wake_for_an_idle_session_is_queued_while_held(
     await settle(runtime)
 
     assert sent == [WAKE_INPUT_TEXT]
+
+
+async def test_a_hold_made_while_a_wake_probes_the_pane_queues_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, transport = blocking_runtime(tmp_path, monkeypatch)
+    sent = record_blocked_dispatches(runtime, transport, monkeypatch)
+
+    async def hold_during_probe(_session: SessionRecord) -> bool:
+        runtime.scheduler.hold()
+        return False
+
+    monkeypatch.setattr(transport, "holds_unsubmitted_input", hold_during_probe)
+    await runtime._deliver_wake("s1")
+    await settle(runtime)
+
+    assert sent == []
+    assert held_texts(runtime.storage, "s1") == [WAKE_INPUT_TEXT]
 
 
 async def test_a_held_queue_does_not_poll_the_pane(

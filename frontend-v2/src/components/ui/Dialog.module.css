@@ -85,6 +85,7 @@
 }
 
 .head {
+  --head-line: 26px;
   display: flex;
   flex: none;
   align-items: center;
@@ -93,7 +94,22 @@
 }
 
 .modal .head {
+  --head-line: 28px;
   padding: 16px 12px 8px 24px;
+}
+
+/* The close's glyph centres over the content's right-hand icons, which sit in a 20px gutter. */
+.headStart {
+  align-items: flex-start;
+  padding-right: 5px;
+}
+
+/* The close's target is taller than the line, so it overflows the slot evenly above and below. */
+.closeSlot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--head-line);
 }
 
 .heading {
@@ -110,17 +126,13 @@
   min-width: 0;
   font-family: var(--serif);
   font-size: var(--f-title);
-  line-height: 26px;
+  line-height: var(--head-line);
   color: var(--text-strong);
 }
 
 .count {
   margin-left: 8px;
   color: var(--muted);
-}
-
-.modal .title {
-  line-height: 28px;
 }
 
 .body {

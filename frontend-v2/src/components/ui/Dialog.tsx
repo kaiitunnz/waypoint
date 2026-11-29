@@ -26,6 +26,9 @@ interface DialogProps {
   size?: "md" | "lg" | "xl";
   // Replaces the title block, for a heading with its own controls; `title` still names the dialog.
   header?: ReactNode;
+  // Where the close sits against a `header` taller than the title's line: centred, or level with
+  // the header's first line, which is `--head-line` tall.
+  closeAlign?: "center" | "start";
 }
 
 // Opaque with a scrim: dialogs carry text, so they are never glass.
@@ -40,6 +43,7 @@ function Surface({
   flush,
   size = "md",
   header,
+  closeAlign = "center",
   variant,
 }: DialogProps & { variant: "sheet" | "modal" }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -66,6 +70,11 @@ function Surface({
     if (drag > 90) onClose();
   }
 
+  const close = (
+    <IconButton label="Close" size="sm" onClick={onClose}>
+      <Icon name="close" size={18} />
+    </IconButton>
+  );
   const isSheet = variant === "sheet";
   return createPortal(
     <div className={cx(styles.root, isSheet ? styles.rootSheet : styles.rootModal)}>
@@ -90,7 +99,7 @@ function Surface({
             <span className={styles.grabber} />
           </div>
         ) : null}
-        <div className={styles.head}>
+        <div className={cx(styles.head, closeAlign === "start" && styles.headStart)}>
           {header ?? (
             <div className={styles.heading}>
               <h2 className={styles.title}>
@@ -100,9 +109,7 @@ function Surface({
               {subtitle ? <p className={styles.subtitle}>{subtitle}</p> : null}
             </div>
           )}
-          <IconButton label="Close" size="sm" onClick={onClose}>
-            <Icon name="close" size={18} />
-          </IconButton>
+          {closeAlign === "start" ? <span className={styles.closeSlot}>{close}</span> : close}
         </div>
         <div className={cx(styles.body, flush && styles.flush)}>{children}</div>
         {footer ? <div className={styles.footer}>{footer}</div> : null}

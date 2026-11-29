@@ -27,7 +27,7 @@ export function SessionSheet({ open, onClose, standing, agent, ...inspector }: S
     </div>
   );
   return (
-    <Sheet open={open} onClose={onClose} title="Session details" header={identity} flush>
+    <Sheet open={open} onClose={onClose} title="Session details" header={identity} closeAlign="start" flush>
       <Inspector surface="sheet" {...inspector} />
     </Sheet>
   );

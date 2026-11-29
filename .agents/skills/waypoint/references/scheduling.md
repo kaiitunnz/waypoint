@@ -4,8 +4,7 @@ Two deferred-action command groups run against a live server. `waypoint
 schedule ...` launches a **session** later; `waypoint schedule message ...`
 sends a **message** to an existing session later. Both persist across restarts
 and fire from the server's scheduler, not the CLI process — the shell that
-created them can exit. The scheduler can be held
-(see Holding automatic delivery).
+created them can exit.
 
 ## Timing (both groups)
 
@@ -144,8 +143,8 @@ already under way when the hold is made completes, including a due message the
 scheduler has picked up that is waiting for an earlier send to its session.
 
 `resume` delivers by the normal rules: overdue one-time items fire, a recurring
-occurrence missed by more than 60 s is skipped, and held messages go out as they
-usually would. The hold is stored in the database and lasts across backend
+occurrence missed by more than 60 s is skipped, and held messages are released.
+The hold is stored in the database and lasts across backend
 restarts until `resume`.
 
 `schedule list`, `schedule message list`, `hold` and `resume` report the state
@@ -161,13 +160,13 @@ under `scheduler`:
 ### Starting the backend held
 
 Write a file named `hold-scheduler-on-next-start` into the backend's data
-directory before the start. That directory is `data_dir`; under `waypointctl` it
-is `WAYPOINT_STACK_BACKEND_DATA_DIR`, by default `~/.waypoint/backend-data`,
-whatever `data_dir` the YAML names.
+directory (`data_dir`; under `waypointctl`, `WAYPOINT_STACK_BACKEND_DATA_DIR`, by
+default `~/.waypoint/backend-data`, whatever `data_dir` the YAML names) before the
+start.
 
 The backend starts held, keeps the file's text as the `note` and deletes the
-file. The file asks for a hold once, and the hold lasts until `resume`. A hold
-already in the database keeps its `since` and `reason` and takes the note.
+file. A hold already in the database keeps its `since` and `reason` and takes the
+note.
 
 ## Notes
 

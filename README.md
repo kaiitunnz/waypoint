@@ -122,8 +122,6 @@ When an SSH target is selected, the launch form uses that target's `default_cwd`
 
 Remote sessions have the same workspace explorer, file finder, git changes, path completion, and skill completion as local sessions. They run over SSH, one command per operation, and require `python3` and `git` on the target. `ControlMaster`/`ControlPath`/`ControlPersist` in `ssh_args` (see the example config) reuse one connection across operations.
 
-To start the backend with automatic delivery held, for example on a database restored from a backup, write a file named `hold-scheduler-on-next-start` into its data directory before the start; `waypoint schedule resume` releases it. See [Holding automatic delivery](.agents/skills/waypoint/references/scheduling.md#holding-automatic-delivery).
-
 #### Frontend
 
 The frontends and `packages/web-core` form one npm workspace with a single install and lockfile at the repo root:
@@ -199,6 +197,8 @@ WAYPOINT_STACK_BACKEND_PORT=8788 WAYPOINT_STACK_FRONTEND_PORT=3001 waypointctl s
 WAYPOINT_STACK_CONFIG=/absolute/path/to/waypoint.yaml waypointctl restart
 WAYPOINT_STACK_BACKEND_DATA_DIR=/tmp/waypoint-data waypointctl start
 ```
+
+To start the backend with automatic delivery held, for example on a database restored from a backup, write a file named `hold-scheduler-on-next-start` into its data directory before the start; `waypoint schedule resume` ends the hold. See [Holding automatic delivery](.agents/skills/waypoint/references/scheduling.md#holding-automatic-delivery).
 
 `WAYPOINT_STACK_FRONTEND=v2` serves the v2 app (`frontend-v2/`) on the frontend port; the default is `v1`. Set `WAYPOINT_STACK_FRONTEND_PREVIEW_PORT` to also run the other app on that port as a `frontend-preview` service. See [`waypointctl/README.md`](waypointctl/README.md).
 

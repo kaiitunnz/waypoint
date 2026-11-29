@@ -1,10 +1,15 @@
-.note,
-.error {
+.note {
   padding: 12px 0;
   font-size: var(--f-body);
   color: var(--muted);
 }
 
-.error {
+.failure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  font-size: var(--f-body);
   color: var(--error);
 }

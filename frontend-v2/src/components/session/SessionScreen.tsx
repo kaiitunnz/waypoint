@@ -309,8 +309,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     setSettingsMounted(false);
     setPaneTab((tab) => (tab === "settings" ? "overview" : tab));
   };
-  // Closing the pane by any way, such as its toggle, the drawer's scrim or the Terminal view,
-  // ends the settings draft.
+  // Closing the pane any way (its toggle, the drawer's scrim, the Terminal view) ends the settings draft.
   if (!paneColumn && panels.drawer !== "pane" && settingsMounted) {
     setSettingsMounted(false);
     if (paneTab === "settings") setPaneTab("overview");

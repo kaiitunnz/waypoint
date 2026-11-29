@@ -5,6 +5,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
+import { ActionChip } from "@/components/ui/ActionChip";
 import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 
@@ -18,10 +19,11 @@ interface SessionSettingsProps {
   assistant?: AssistantSettingsSource;
   // Each step that went through, with the session record it returned.
   onApplied: (session: SessionRecord) => void;
-  // The editor is finished, applied or not.
+  // The editor is finished: cancelled, or applied where it does not stay open.
   onDone: () => void;
+  // An apply reloads the form with the applied values and keeps it open.
+  stayOpen?: boolean;
   onBusyChange?: (busy: boolean) => void;
-  // The draft holds a change not yet applied.
   onStagedChange?: (staged: boolean) => void;
   // Places the form's parts: the side pane, or a dialog with its own footer.
   layout: (parts: { fields: ReactNode; footer: ReactNode; busy: boolean }) => ReactNode;
@@ -29,7 +31,7 @@ interface SessionSettingsProps {
 
 // Reads the session as it is when it opens, so a pane that stays open does not refresh it
 // under an edit.
-export function SessionSettings({ session, assistant, onApplied, onDone, onBusyChange, onStagedChange, layout }: SessionSettingsProps) {
+export function SessionSettings({ session, assistant, onApplied, onDone, stayOpen, onBusyChange, onStagedChange, layout }: SessionSettingsProps) {
   const { host, token, catalog } = useShellData();
   const assistantControls = useMemo(() => (assistant ? assistantSettingsControls(assistant) : undefined), [assistant]);
   const controller = useSessionSettings({
@@ -48,25 +50,26 @@ export function SessionSettings({ session, assistant, onApplied, onDone, onBusyC
     onBusyChange?.(applying);
     return () => onBusyChange?.(false);
   }, [applying, onBusyChange]);
-  // Until the session's values are in, the blank draft differs from them.
-  const staged = dirty && !loading && !loadError;
   useEffect(() => {
-    onStagedChange?.(staged);
+    onStagedChange?.(dirty);
     return () => onStagedChange?.(false);
-  }, [staged, onStagedChange]);
+  }, [dirty, onStagedChange]);
 
   const fields = loading ? (
     <p className={styles.note}>Loading settings…</p>
   ) : loadError ? (
-    <p className={styles.error} role="alert">
-      {loadError}
-    </p>
+    <div className={styles.failure} role="alert">
+      <p>{loadError}</p>
+      <ActionChip icon="refresh" onClick={() => void controller.reload()}>
+        Retry
+      </ActionChip>
+    </div>
   ) : (
     <SettingsFields controller={controller} catalog={catalog} session={session} assistant={assistant} />
   );
   return layout({
     fields,
-    footer: <SettingsFooter controller={controller} onDone={onDone} />,
+    footer: <SettingsFooter controller={controller} onDone={onDone} stayOpen={stayOpen} />,
     busy: applying,
   });
 }

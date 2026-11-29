@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SessionLaunchSettings, SessionRecord } from "../types";
 import { PLUGIN_SELECTION } from "../usageLimitSource";
-import { settingsChanged, transportStaged, type SettingsDraft } from "./settingsChanged";
+import { settingsApplyDisabled, settingsChanged, transportStaged, type SettingsDraft } from "./settingsChanged";
 
 const session = (overrides: Partial<SessionRecord> = {}): SessionRecord =>
   ({
@@ -19,9 +19,11 @@ const session = (overrides: Partial<SessionRecord> = {}): SessionRecord =>
   }) as SessionRecord;
 
 const launch = { args: ["--verbose"], config_overrides: ["a=1"] } as SessionLaunchSettings;
+const picked = { source: "usage_provider" as const, providerId: "p", accountKey: null };
 
 // The draft a person has not touched.
 const untouched = (current: SessionRecord = session()): SettingsDraft => ({
+  loaded: true,
   title: current.title,
   transport: current.transport,
   transportSwitchAvailable: true,
@@ -51,7 +53,7 @@ describe("settingsChanged", () => {
     expect(changedBy({ model: "sonnet" })).toEqual(["model"]);
     expect(changedBy({ effort: "low" })).toEqual(["effort"]);
     expect(changedBy({ accountProfileId: "work" })).toEqual(["profile"]);
-    expect(changedBy({ usageSelection: { source: "usage_provider", providerId: "p", accountKey: null } })).toEqual(["usage"]);
+    expect(changedBy({ usageSelection: picked })).toEqual(["usage"]);
     expect(changedBy({ args: ["--verbose", "--debug"] })).toEqual(["args"]);
     expect(changedBy({ config: [] })).toEqual(["config"]);
     expect(changedBy({ env: true })).toEqual(["env"]);
@@ -82,21 +84,50 @@ describe("settingsChanged", () => {
 
   it("reads the tuning fields as unchanged while an interface switch is staged, and the rest as they are", () => {
     const staged = { transport: "claude_code", permissionMode: "plan", model: "sonnet", effort: "low", title: "New", accountProfileId: "work", env: true, args: [], config: [] };
-    expect(changedBy({ ...staged, usageSelection: { source: "usage_provider", providerId: "p", accountKey: null } })).toEqual(["title", "transport", "profile", "usage", "args", "config", "env"]);
+    expect(changedBy({ ...staged, usageSelection: picked })).toEqual(["title", "transport", "profile", "usage", "args", "config", "env"]);
+  });
+
+  it("flags nothing until the settings have loaded, whatever the draft holds", () => {
+    const edits = { transport: "claude_code", title: "New", accountProfileId: "work", usageSelection: picked, args: [], config: [], env: true };
+    expect(changedBy({ ...edits, loaded: false })).toEqual([]);
+    expect(changedBy(edits)).toEqual(["title", "transport", "profile", "usage", "args", "config", "env"]);
+  });
+
+  it("reads the tuning fields as unchanged before the settings load, though a blank draft differs from them", () => {
+    const blank = { permissionMode: null, model: null, effort: null };
+    expect(changedBy({ ...blank, loaded: false })).toEqual([]);
+    expect(changedBy(blank)).toEqual(["permission", "model", "effort"]);
   });
 
   it("flags nothing without a session", () => {
-    expect(Object.values(settingsChanged(null, null, { ...untouched(), title: "x", permissionMode: "plan", usageSelection: { source: "usage_provider", providerId: "p", accountKey: null } }))).not.toContain(true);
+    expect(Object.values(settingsChanged(null, null, { ...untouched(), title: "x", permissionMode: "plan", usageSelection: picked }))).not.toContain(true);
   });
 });
 
 describe("transportStaged", () => {
   it("needs a switch the session can make, an interface picked and one that differs", () => {
     const current = session();
-    expect(transportStaged(current, { transport: "claude_code", transportSwitchAvailable: true })).toBe(true);
-    expect(transportStaged(current, { transport: "claude_tty", transportSwitchAvailable: true })).toBe(false);
-    expect(transportStaged(current, { transport: null, transportSwitchAvailable: true })).toBe(false);
-    expect(transportStaged(current, { transport: "claude_code", transportSwitchAvailable: false })).toBe(false);
-    expect(transportStaged(null, { transport: "claude_code", transportSwitchAvailable: true })).toBe(false);
+    const draft = { loaded: true, transport: "claude_code", transportSwitchAvailable: true };
+    expect(transportStaged(current, draft)).toBe(true);
+    expect(transportStaged(current, { ...draft, transport: "claude_tty" })).toBe(false);
+    expect(transportStaged(current, { ...draft, transport: null })).toBe(false);
+    expect(transportStaged(current, { ...draft, transportSwitchAvailable: false })).toBe(false);
+    expect(transportStaged(null, draft)).toBe(false);
+  });
+
+  it("stages nothing until the settings have loaded", () => {
+    expect(transportStaged(session(), { loaded: false, transport: "claude_code", transportSwitchAvailable: true })).toBe(false);
+  });
+});
+
+describe("settingsApplyDisabled", () => {
+  const ready = { loaded: true, loading: false, applying: false, dirty: true };
+
+  it("is open for a loaded draft with a change", () => {
+    expect(settingsApplyDisabled(ready)).toBe(false);
+  });
+
+  it.each([{ loaded: false }, { loading: true }, { applying: true }, { dirty: false }])("is shut for %j, even beside a draft that reads as changed", (patch) => {
+    expect(settingsApplyDisabled({ ...ready, ...patch })).toBe(true);
   });
 });

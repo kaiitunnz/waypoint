@@ -28,10 +28,12 @@ import type {
   UsageProviderOption,
 } from "../types";
 import {
+  settingsApplyDisabled,
   settingsChanged,
   transportStaged,
   type SettingsChanged,
 } from "../session/settingsChanged";
+import { settingsErrorMessage, shownApplyError } from "../session/settingsFields";
 import {
   PLUGIN_SELECTION,
   selectionFromRecord,
@@ -118,9 +120,9 @@ export interface SessionSettingsController {
   loading: boolean;
   loadError: string | null;
   applying: boolean;
-  applyError: string | null;
-  // Set after a partial-success apply so the UI can show what still needs work.
-  partialSuccess: boolean;
+  // The apply error as the form shows it, with a prefix after a partial success: none where
+  // `loadError` says the same, unless an earlier step went through.
+  applyFailure: string | null;
 
   session: SessionRecord | null;
   launchSettings: SessionLaunchSettings | null;
@@ -183,7 +185,14 @@ export interface SessionSettingsController {
   setAssistantThreadId: (threadId: string | null) => void;
 
   reload: () => void;
-  apply: () => Promise<boolean>;
+  // With `reload`, the session's values are read again before the apply settles, so `applying` covers the reload.
+  apply: (options?: { reload?: boolean }) => Promise<boolean>;
+}
+
+// A TypeError reads as a lost connection, so one raised by this code would hide behind it.
+function failureMessage(error: unknown, fallback: string): string {
+  if (error instanceof TypeError) console.error(error);
+  return settingsErrorMessage(error, fallback);
 }
 
 function argsToText(args: string[]): string {
@@ -213,6 +222,8 @@ export function useSessionSettings(
   } = params;
 
   const [loading, setLoading] = useState(false);
+  // The latest load succeeded, so the draft holds the session's own values.
+  const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
@@ -255,6 +266,8 @@ export function useSessionSettings(
 
   // Guards a late fetch from overwriting a newer load or an in-flight apply.
   const loadToken = useRef(0);
+  // The account profile the model list was read for; a quiet reload for the same profile keeps the list.
+  const modelsProfile = useRef<string | null | undefined>(undefined);
 
   const sessionId = candidate?.id ?? null;
   const backend = candidate?.backend;
@@ -300,10 +313,10 @@ export function useSessionSettings(
   );
 
   const load = useCallback(
-    async (opts?: { keepMessages?: boolean }) => {
+    async (opts?: { keepMessages?: boolean; quiet?: boolean }) => {
     if (!sessionId || !backend) return;
     const currentToken = ++loadToken.current;
-    setLoading(true);
+    setLoading(!opts?.quiet);
     setLoadError(null);
     // A post-failure refresh keeps the apply error/partial-success banner
     // visible; a normal (re)open clears it.
@@ -319,35 +332,35 @@ export function useSessionSettings(
         // since page bootstrap is reflected; best-effort (empty on failure).
         fetchUsageProviderOptions(host, token).catch(() => []),
       ]);
-      let modelList: BackendModelOption[] = [];
-      let defaultLabel: string | null = null;
-      let effortVocabulary: string[] = [];
-      try {
-        const resp = await fetchBackendModels(host, token, backend, {
-          launchTargetId,
-          accountProfileId: record.account_profile_id ?? null,
-        });
-        modelList = resp.models ?? [];
-        defaultLabel = resp.default_model_label ?? null;
-        effortVocabulary = resp.effort_levels ?? [];
-      } catch {
-        // Model discovery is best-effort; the picker degrades to the current
-        // value when it fails (e.g. a backend with no live model list).
-      }
+      const profile = record.account_profile_id ?? null;
+      const keepModels = opts?.quiet && modelsProfile.current === profile;
+      // Model discovery is best-effort; the picker degrades to the current value when it
+      // fails (e.g. a backend with no live model list). `undefined` keeps the list as it is.
+      const discovery = keepModels
+        ? undefined
+        : await fetchBackendModels(host, token, backend, {
+            launchTargetId,
+            accountProfileId: profile,
+          }).catch(() => null);
       if (currentToken !== loadToken.current) return;
       setSession(record);
       setLaunchSettings(settings);
       setUsageProviderOptions(providerOptions);
-      setModels(modelList);
-      setEffortLevels(effortVocabulary);
-      setDefaultModelLabel(defaultLabel);
+      if (discovery !== undefined) {
+        setModels(discovery?.models ?? []);
+        setEffortLevels(discovery?.effort_levels ?? []);
+        setDefaultModelLabel(discovery?.default_model_label ?? null);
+        modelsProfile.current = discovery ? profile : undefined;
+      }
       resetDraft(record, settings);
+      setLoaded(true);
     } catch (error) {
       if (currentToken !== loadToken.current) return;
-      const message =
-        error instanceof Error ? error.message : "failed to load settings";
-      setLoadError(message);
-      if (message.toLowerCase().includes("auth")) onAuthFailure?.();
+      setLoaded(false);
+      setLoadError(failureMessage(error, "failed to load settings"));
+      if (error instanceof Error && error.message.toLowerCase().includes("auth")) {
+        onAuthFailure?.();
+      }
     } finally {
       if (currentToken === loadToken.current) setLoading(false);
     }
@@ -361,6 +374,8 @@ export function useSessionSettings(
     } else {
       // Discard staged (possibly secret) state the moment the editor closes.
       loadToken.current += 1;
+      setLoaded(false);
+      modelsProfile.current = undefined;
       setLaunchSettings(null);
       setModels([]);
       setEffortLevels([]);
@@ -418,6 +433,7 @@ export function useSessionSettings(
       transportOptions.length > 1,
   );
   const transportChanged = transportStaged(session, {
+    loaded,
     transport: transportState,
     transportSwitchAvailable,
   });
@@ -432,7 +448,8 @@ export function useSessionSettings(
     ? Boolean(selectedTransportOption?.supports_launch_settings_with_restart)
     : Boolean(launchSettings?.supports_launch_settings_with_restart);
   const assistantReplacementStaged = Boolean(
-    isAssistant &&
+    loaded &&
+      isAssistant &&
       session &&
       ((assistantBackend !== null && assistantBackend !== session.backend) ||
         (assistantTransport !== null &&
@@ -498,6 +515,7 @@ export function useSessionSettings(
   );
 
   const changed = settingsChanged(session, launchSettings, {
+    loaded,
     title,
     transport: transportState,
     transportSwitchAvailable,
@@ -611,10 +629,11 @@ export function useSessionSettings(
     dirty,
   ]);
 
-  const applyDisabled = loading || applying || !dirty;
+  const applyDisabled = settingsApplyDisabled({ loaded, loading, applying, dirty });
+  const applyFailure = shownApplyError(applyError, loadError, partialSuccess);
 
   // ── apply ─────────────────────────────────────────────────────────────────
-  const apply = useCallback(async (): Promise<boolean> => {
+  const apply = useCallback(async (options?: { reload?: boolean }): Promise<boolean> => {
     if (!session || !sessionId) return false;
     setApplying(true);
     setApplyError(null);
@@ -722,16 +741,18 @@ export function useSessionSettings(
         setSession(updated);
         onApplied?.(updated);
       }
+      if (options?.reload) await load({ quiet: true });
       return true;
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "failed to apply settings";
+      const message = failureMessage(error, "failed to apply settings");
       setApplyError(message);
       // A later independent op failed after an earlier one succeeded: surface a
       // truthful partial-success state and refresh, never roll back. The refresh
       // must keep the error banner (load() otherwise clears it synchronously).
       setPartialSuccess(anySucceeded);
-      if (message.toLowerCase().includes("auth")) onAuthFailure?.();
+      if (error instanceof Error && error.message.toLowerCase().includes("auth")) {
+        onAuthFailure?.();
+      }
       if (applyToken === loadToken.current) void load({ keepMessages: true });
       return false;
     } finally {
@@ -776,8 +797,7 @@ export function useSessionSettings(
     loading,
     loadError,
     applying,
-    applyError,
-    partialSuccess,
+    applyFailure,
     session,
     launchSettings,
     caps,

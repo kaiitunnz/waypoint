@@ -21,6 +21,7 @@ export function SessionSettingsPane({ session, assistant, onApplied, onDone, onB
       assistant={assistant}
       onApplied={onApplied}
       onDone={onDone}
+      stayOpen
       onBusyChange={onBusyChange}
       onStagedChange={onStagedChange}
       layout={({ fields, footer }) => (

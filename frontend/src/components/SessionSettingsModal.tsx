@@ -17,7 +17,7 @@ import {
 } from "@waypoint/web-core/backends";
 import { trapTabFocus } from "@waypoint/web-core/keyboard";
 import type { AssistantThreadOption, Backend, SessionRecord } from "@waypoint/web-core/types";
-import { applyErrorMessage, settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
+import { settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
 import {
   assistantSettingsControls,
   useSessionSettings,
@@ -88,8 +88,7 @@ export function SessionSettingsModal({
     loading,
     loadError,
     applying,
-    applyError,
-    partialSuccess,
+    applyFailure,
     session: current,
     launchSettings,
     models,
@@ -730,11 +729,9 @@ export function SessionSettingsModal({
           </div>
         ) : null}
 
-        {applyError ? (
+        {applyFailure ? (
           <div className="settings-modal-plan settings-modal-plan-error">
-            <p>
-              {applyErrorMessage(applyError, partialSuccess)}
-            </p>
+            <p>{applyFailure}</p>
           </div>
         ) : null}
 

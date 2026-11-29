@@ -25,6 +25,13 @@
   gap: 14px;
   min-width: 0;
   padding: 0 16px;
+  /* A pane too narrow for all four tabs scrolls them. */
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .close {
@@ -34,10 +41,10 @@
 
 .tab {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   height: 40px;
-  margin-bottom: -1px;
   border-bottom: 2px solid transparent;
   font-size: var(--f-body);
   color: var(--faint);

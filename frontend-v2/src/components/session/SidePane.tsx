@@ -3,11 +3,12 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Icon } from "@/components/ui/Icon";
+import { IconButton } from "@/components/ui/IconButton";
 import { StagedDot } from "@/components/ui/StagedDot";
 import { cx } from "@/lib/cx";
 
 import { Inspector, type InspectorProps } from "./inspector/Inspector";
-import { PanelButton } from "./PanelButton";
 import styles from "./SidePane.module.css";
 
 export type PaneTab = "overview" | "changes" | "files" | "settings";
@@ -31,8 +32,8 @@ interface SidePaneProps {
   settingsStaged: boolean;
   // Null until the session has loaded.
   inspector: Omit<InspectorProps, "surface"> | null;
-  // For the pane drawn as a drawer.
-  onClose?: () => void;
+  // Closes the pane the way its toggle does, waiting while a change applies.
+  onClose: () => void;
 }
 
 // The terminal is a main-pane view, never a tab here.
@@ -67,11 +68,13 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
     }, 0);
     return () => window.clearTimeout(timer);
   }, [tab]);
-  const close = onClose ? (
+  const close = (
     <span className={styles.close}>
-      <PanelButton panel="pane" size="sm" control={{ open: true, toggle: onClose }} />
+      <IconButton label="Close side pane" size="sm" disabled={tabsLocked} onClick={onClose}>
+        <Icon name="close" size={18} />
+      </IconButton>
     </span>
-  ) : null;
+  );
   return (
     <aside className={styles.pane} aria-label="Session details">
       <div className={styles.top}>

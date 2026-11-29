@@ -323,15 +323,17 @@ _COMPOSER_PREFIXES = (_COMPOSER_PROMPT, "!")
 # purposes. A pending message never collides with this — an attachment turn
 # leads with the ``[Image #N]`` chip / ``Attached files:`` block.
 _COMPOSER_PLACEHOLDER_PREFIX = 'Try "'
-# The labels the composer's top and bottom borders carry while its input is
-# taller than the box, counting the rows hidden above and below.
+# The label on the composer's top border while its input is taller than the box,
+# counting the rows hidden above.
 _HIDDEN_ABOVE_RE = re.compile(r"^─{1,4} [^─]*(↑ \d+ more) ")
+# The same on its bottom border, counting the rows hidden below.
 _HIDDEN_BELOW_RE = re.compile(r"^─{1,4} [^─]*(↓ \d+ more) ")
 # What the composer draws in place of an image path or a long paste.
 _CHIP_RE = re.compile(r"\[(?:Image #\d+|Pasted text #\d+[^\]]*)\]")
-# The shortest piece of a message that shows the composer holds it: of one known
-# to have been left there, and of one that only might have been.
+# The shortest piece showing that a message left in the composer is still there.
 _STRANDED_FRAGMENT = 12
+# The shortest piece showing that the composer holds a message that no send is
+# known to have left there.
 _UNRECORDED_FRAGMENT = 40
 
 
@@ -411,8 +413,9 @@ class ComposerInput:
     shell: bool
     # The visible input rows, without the prompt.
     rows: tuple[str, ...]
-    # The borders' counts of rows hidden above and below, empty when none are.
+    # The top border's count of hidden rows, empty when none are.
     hidden_above: str
+    # The bottom border's count of hidden rows, empty when none are.
     hidden_below: str
 
     @property
@@ -423,14 +426,55 @@ class ComposerInput:
     def clear(self) -> bool:
         return not (self.shell or self.overflows or any(self.rows))
 
+    def holds_stranded(self, text: str) -> bool:
+        """Whether ``text``, left here by a send that was not submitted, may still
+        be here. Any recognisable piece counts, as do hidden rows and shell mode,
+        neither of which shows that it is gone."""
+        if self.overflows or self.shell:
+            return True
+        sent = _compact(as_typed(text))
+        fragments = self._fragments()
+        if not (sent and fragments):
+            return False
+        return (
+            sent in "".join(fragments)
+            or all(fragment in sent for fragment in fragments)
+            or any(
+                len(fragment) >= _STRANDED_FRAGMENT and fragment in sent
+                for fragment in fragments
+            )
+        )
+
+    def holds_message(self, text: str) -> bool:
+        """Whether the visible input is ``text``, holds all of a long one, or is a
+        long stretch of it, so typing it would leave it there twice."""
+        sent = _compact(as_typed(text))
+        fragments = self._fragments()
+        if not (sent and fragments):
+            return False
+        # Rows wrap at spaces, so the joined rows read as the text did.
+        visible = ("!" if self.shell else "") + "".join(fragments)
+        if visible == sent or (len(sent) >= _UNRECORDED_FRAGMENT and sent in visible):
+            return True
+        return len(visible) >= _UNRECORDED_FRAGMENT and all(
+            fragment in sent for fragment in fragments
+        )
+
+    def _fragments(self) -> list[str]:
+        """The visible rows' text around any chips, without whitespace."""
+        return [
+            fragment
+            for row in self.rows
+            for piece in _CHIP_RE.split(row)
+            if (fragment := _compact(piece))
+        ]
+
 
 def composer_input(screen: str) -> ComposerInput | None:
     """What the composer holds, or None when it is not drawn."""
-    if not composer_drawn(screen):
-        return None
     lines = _plain_lines(screen)
-    frame = _live_composer_frame(lines)
-    assert frame is not None
+    if (frame := _drawn_frame(lines)) is None:
+        return None
     top, bottom = frame
     first = lines[top + 1]
     prompted = first.startswith(_COMPOSER_PREFIXES)
@@ -443,52 +487,22 @@ def composer_input(screen: str) -> ComposerInput | None:
         _COMPOSER_PLACEHOLDER_PREFIX
     ):
         rows = ()
-    above = _HIDDEN_ABOVE_RE.match(lines[top])
-    below = _HIDDEN_BELOW_RE.match(lines[bottom])
+    hidden_above, hidden_below = _hidden_labels(lines, frame)
     return ComposerInput(
         shell=prompted and not first.startswith(_COMPOSER_PROMPT),
         rows=rows,
-        hidden_above=above[1] if above else "",
-        hidden_below=below[1] if below else "",
+        hidden_above=hidden_above,
+        hidden_below=hidden_below,
     )
 
 
-def composer_holds_text(typed: ComposerInput, text: str, *, stranded: bool) -> bool:
-    """Whether the composer holds ``text``, or part of it, among any other
-    input.
-
-    ``stranded`` says a send of ``text`` was typed into this composer and not
-    submitted, so any recognisable piece counts, as does input that hides rows or
-    shell mode: neither shows that the text is gone. Otherwise the visible input
-    must be the message, hold a long one whole, or be a long stretch of it.
-    """
-    if stranded and (typed.overflows or typed.shell):
-        return True
-    sent = _compact(as_typed(text))
-    fragments = [
-        fragment
-        for row in typed.rows
-        for piece in _CHIP_RE.split(row)
-        if (fragment := _compact(piece))
-    ]
-    if not fragments or not sent:
-        return False
-    # Rows wrap at spaces, so the joined rows read as the text did.
-    visible = ("!" if typed.shell else "") + "".join(fragments)
-    if stranded:
-        return (
-            sent in visible
-            or all(fragment in sent for fragment in fragments)
-            or any(
-                len(fragment) >= _STRANDED_FRAGMENT and fragment in sent
-                for fragment in fragments
-            )
-        )
-    if visible == sent or (len(sent) >= _UNRECORDED_FRAGMENT and sent in visible):
-        return True
-    return len(visible) >= _UNRECORDED_FRAGMENT and all(
-        fragment in sent for fragment in fragments
-    )
+def _hidden_labels(lines: list[str], frame: tuple[int, int]) -> tuple[str, str]:
+    """The borders' counts of input rows hidden above and below, empty when none
+    are."""
+    top, bottom = frame
+    above = _HIDDEN_ABOVE_RE.match(lines[top])
+    below = _HIDDEN_BELOW_RE.match(lines[bottom])
+    return (above[1] if above else "", below[1] if below else "")
 
 
 def _active_region(lines: list[str]) -> list[str]:
@@ -623,14 +637,17 @@ def composer_drawn(screen: str) -> bool:
     A dialog or panel replaces it, so no composer means keystrokes would land in
     something else.
     """
-    lines = _plain_lines(screen)
-    if (frame := _live_composer_frame(lines)) is None:
-        return False
-    # A popup below the box has taken its place: the box is left over from
-    # earlier in the scrollback.
-    return not any(
+    return _drawn_frame(_plain_lines(screen)) is not None
+
+
+def _drawn_frame(lines: list[str]) -> tuple[int, int] | None:
+    """The live composer's frame, unless a popup below it has taken its place and
+    the box is left over from earlier in the scrollback."""
+    if (frame := _live_composer_frame(lines)) is None or any(
         _is_border(line) or _is_interactive_line(line) for line in lines[frame[1] + 1 :]
-    )
+    ):
+        return None
+    return frame
 
 
 def _is_interactive_line(line: str) -> bool:
@@ -687,7 +704,7 @@ def composer_holds_input(screen: str) -> bool:
         return False
     top, bottom = frame
     # Hidden rows are input, whatever the visible ones hold.
-    if _HIDDEN_ABOVE_RE.match(lines[top]) or _HIDDEN_BELOW_RE.match(lines[bottom]):
+    if any(_hidden_labels(lines, frame)):
         return True
     # The first line leads with the prompt character.
     text = "\n".join([lines[top + 1][1:], *lines[top + 2 : bottom]]).strip()

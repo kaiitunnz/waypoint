@@ -60,14 +60,18 @@ _COMPOSER_WAIT_ATTEMPTS = 100
 # Polls for the typed text to show and an Enter to clear it: long enough for the
 # TUI, which drops Enters while turning pasted image paths into chips.
 _SUBMIT_ATTEMPTS = 30
+# The wait for the TUI to redraw, after each poll and each round of deletes.
 _SUBMIT_POLL_SECONDS = 0.4
-# Ctrl+U deletes back to the start of a row, then the line break before it. Each
-# is framed like typed pieces, or the TUI reads a run of them as a paste. A round
-# empties about 100 rows.
+# Ctrl+U, which deletes back to the start of a row, then the line break before it.
 _DELETE_ROW = b"\x15"
+# Deletes sent per round, which empties about 100 rows. Each is framed like a
+# typed piece, or the TUI reads the run of them as a paste.
 _CLEAR_BATCH = 200
+# Rounds of deletes before the composer is given up on.
 _CLEAR_ROUNDS = 20
+# The failure of a send whose text was typed and not submitted.
 _NOT_SUBMITTED = "the message was typed into the session's input but not submitted"
+# The refusal of a send while an earlier one's text is still in the input.
 _STILL_HELD = (
     "the session's input still holds an earlier send's text; "
     "send or clear it in the Terminal view"
@@ -144,9 +148,7 @@ class ClaudeTtyTransport(TmuxTransport):
         snapshot = await self.adapter.capture_snapshot(target)
         if (before := pane_dialog.composer_input(snapshot)) is None:
             raise InputBlockedError()
-        if self._holds_stranded(target, before) or pane_dialog.composer_holds_text(
-            before, payload, stranded=False
-        ):
+        if self._holds_stranded(target, before) or before.holds_message(payload):
             raise InputNotSubmittedError(_STILL_HELD)
         # Recorded until the submit is confirmed, so any other way out leaves the
         # pane known to hold the text.
@@ -246,7 +248,7 @@ class ClaudeTtyTransport(TmuxTransport):
         is forgotten once gone."""
         if (stranded := self._unsubmitted.get(target)) is None:
             return False
-        if pane_dialog.composer_holds_text(typed, stranded, stranded=True):
+        if typed.holds_stranded(stranded):
             return True
         del self._unsubmitted[target]
         return False

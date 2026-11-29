@@ -1,12 +1,15 @@
 """A claude_tty session takes keystrokes only into a drawn composer, and a send
 succeeds only once its text has left it."""
 
+import asyncio
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from claude_tty_transcripts import FIXTURES
+from waypoint.backends.claude_code.pane_input import CLAUDE_PANE_TYPING
 from waypoint.backends.claude_code.plugin import ClaudeCodePlugin
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
 from waypoint.backends.claude_tty import transport as transport_mod
@@ -47,6 +50,9 @@ class Pane:
         self._shown = text
         self.swallow_typing = False
         self.swallow_enter = False
+        self.swallow_delete = False
+        # Rows each round of deletes removes at most.
+        self.rows_per_round = transport_mod._CLEAR_BATCH
         self.idle_ghost = PLACEHOLDER
         self.enters = 0
         self.deletions = 0
@@ -93,7 +99,12 @@ class Pane:
         self.text, self.shell = "", False
 
     def _keys(self, _target: str, data: bytes) -> None:
-        for _ in range(data.count(b"\x15")):
+        # Unframed, the TUI would read the run as a paste.
+        delete = b"\x15" + CLAUDE_PANE_TYPING.event_separator
+        assert data == delete * transport_mod._CLEAR_BATCH
+        if self.swallow_delete:
+            return
+        for _ in range(self.rows_per_round * 2):
             if not self.text:
                 self.shell = False
                 return
@@ -279,26 +290,122 @@ async def test_what_takes_the_composer_after_enter_took_the_message(
     assert pane.enters == 1
 
 
-async def test_an_enter_landing_late_is_a_submission_not_a_cleared_input() -> None:
+def _before_clearing(
+    monkeypatch: pytest.MonkeyPatch,
+    transport: ClaudeTtyTransport,
+    change: Callable[[], None],
+) -> None:
+    """Change the pane between the last poll and the clearing of the composer."""
+    clear = transport._clear_composer
+
+    async def changed(*args: Any) -> bool | None:
+        change()
+        return await clear(*args)
+
+    monkeypatch.setattr(transport, "_clear_composer", changed)
+
+
+async def test_an_enter_landing_late_is_a_submission_not_a_cleared_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     pane = Pane()
     pane.swallow_enter = True
     transport, session = _transport(pane)
-    reads = 0
 
-    def capture(*_: Any) -> str:
-        nonlocal reads
-        reads += 1
-        # The pane after the polls and their closing read: the Enter got through.
-        if reads > transport_mod._SUBMIT_ATTEMPTS + 3:
-            pane.text = ""
-        pane._shown = pane.text
-        return pane.draw()
+    def enter_lands() -> None:
+        pane.swallow_enter = False
+        pane._enter()
 
-    pane.tmux.capture_snapshot.side_effect = capture
+    _before_clearing(monkeypatch, transport, enter_lands)
 
     await transport.send_input(session, "hello")
 
-    assert pane.deletions == 0
+    assert pane.submitted == ["hello"]
+    pane.tmux.send_bytes.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "swallow_delete, rows_per_round, rounds",
+    # Deletes with no effect are given up on; slow ones run out of rounds.
+    [(True, 1, 2), (False, 1, transport_mod._CLEAR_ROUNDS)],
+    ids=["stalled", "out-of-rounds"],
+)
+async def test_a_composer_that_cannot_be_cleared_is_left_and_the_retry_refused(
+    swallow_delete: bool, rows_per_round: int, rounds: int
+) -> None:
+    pane = Pane()
+    pane.swallow_enter = True
+    pane.swallow_delete = swallow_delete
+    pane.rows_per_round = rows_per_round
+    transport, session = _transport(pane)
+
+    detail = await _unsent(transport, session, LONG_MESSAGE)
+
+    assert "send or clear it in the Terminal view" in detail
+    assert "cleared from the input" not in detail
+    assert pane.text
+    assert pane.tmux.send_bytes.await_count == rounds
+    assert "still holds" in await _unsent(transport, session, LONG_MESSAGE)
+    assert pane.tmux.type_input.await_count == 1
+
+
+@pytest.mark.parametrize("replaces_composer", [True, False])
+async def test_no_delete_goes_into_a_dialog_that_opens_before_clearing(
+    monkeypatch: pytest.MonkeyPatch, replaces_composer: bool
+) -> None:
+    pane = Pane()
+    pane.swallow_enter = True
+    transport, session = _transport(pane)
+
+    def open_dialog() -> None:
+        if replaces_composer:
+            pane.screen = (FIXTURES / "approval_mcp.txt").read_text()
+        else:
+            # One the agent reports with the composer still on screen.
+            monkeypatch.setattr(
+                ClaudeCodePlugin, "pane_shows_blocking_dialog", lambda *_: True
+            )
+
+    _before_clearing(monkeypatch, transport, open_dialog)
+
+    detail = await _unsent(transport, session, "a message to send")
+
+    assert "send or clear it in the Terminal view" in detail
+    pane.tmux.send_bytes.assert_not_called()
+
+
+async def test_a_confirmed_send_leaves_nothing_to_refuse_later_ones() -> None:
+    pane = Pane()
+    transport, session = _transport(pane)
+    await transport.send_input(session, "hello")
+
+    # Shell mode shows no sign that an earlier text is gone.
+    pane.text, pane.shell = "ls", True
+
+    await transport.send_input(session, " -l")
+    assert pane.submitted[-1] == "ls -l"
+
+
+async def test_a_send_still_typing_is_not_read_as_having_left_nothing() -> None:
+    pane = Pane()
+    transport, session = _transport(pane)
+    typing, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow_type(target: str, segments: Any, *_: Any, **__: Any) -> None:
+        typing.set()
+        await finish.wait()
+        pane._type(target, segments)
+
+    pane.tmux.type_input.side_effect = slow_type
+    send = asyncio.create_task(transport.send_input(session, "hello"))
+    await typing.wait()
+    held = asyncio.create_task(transport.holds_unsubmitted_input(session))
+
+    done, _ = await asyncio.wait({held}, timeout=0.05)
+    assert not done
+    finish.set()
+    await send
+    assert not await held
 
 
 async def test_the_refusal_lifts_once_the_text_is_gone() -> None:

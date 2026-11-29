@@ -15,7 +15,6 @@ from waypoint.backends.claude_tty.pane_dialog import (
     classify,
     composer_drawn,
     composer_holds_input,
-    composer_holds_text,
     composer_input,
     composer_is_empty,
     composer_ready,
@@ -1107,13 +1106,20 @@ def test_an_overflowed_composer_is_drawn_and_holds_input(fixture: str) -> None:
 
 @pytest.mark.parametrize("fixture", _OVERFLOWED)
 def test_an_overflowed_composer_scopes_dialog_reading_below_it(fixture: str) -> None:
-    screen = _load(fixture)
+    lines = _load(fixture).splitlines()
+    top, bottom = [
+        index for index, line in enumerate(lines) if strip_ansi(line).startswith("─")
+    ][-2:]
+    dialog = _load("approval_mcp.txt").splitlines()
 
-    assert classify(screen) is PaneScreen.OTHER
-    assert not shows_blocking_dialog(screen)
-    # A dialog quoted in the typed text is no live dialog, and one that does
-    # replace the box is still read.
-    live = screen + "\n" + _load("approval_mcp.txt")
+    # A dialog quoted in the typed text is no live dialog.
+    typed = [f"  {row}" for row in dialog]
+    quoting = "\n".join([*lines[:bottom], *typed, *lines[bottom:]])
+    assert composer_drawn(quoting)
+    assert classify(quoting) is PaneScreen.OTHER
+    assert not shows_blocking_dialog(quoting)
+    # One that takes the box's place is read.
+    live = "\n".join([*lines[:top], *dialog])
     assert classify(live) is PaneScreen.APPROVAL
 
 
@@ -1200,7 +1206,41 @@ _PROBE_MESSAGE = "\n".join(f"Line {n}: probe filler text" for n in range(1, 201)
         ("composer_labelled.txt", "plain\x1b draft", False, True),
     ],
 )
-def test_composer_holds_text(
+def test_whether_the_composer_holds_a_message(
     fixture: str, text: str, stranded: bool, held: bool
 ) -> None:
-    assert composer_holds_text(_typed(fixture), text, stranded=stranded) is held
+    typed = _typed(fixture)
+    holds = typed.holds_stranded if stranded else typed.holds_message
+
+    assert holds(text) is held
+
+
+_LONG_LINE = "this message is certainly long enough to be recognised whole"
+
+
+@pytest.mark.parametrize(
+    "rows, text, stranded, held",
+    [
+        # A long enough piece of a message left there, among other input.
+        (
+            ("the first line left behind", "typed since"),
+            "the first line left behind, and more",
+            True,
+            True,
+        ),
+        # A short piece among other input is chance.
+        (("go on", "typed since"), "go on with the rest", True, False),
+        # A long message the box holds whole, with more after it.
+        ((_LONG_LINE, "typed since"), _LONG_LINE, False, True),
+        (("fix it", "typed since"), "fix it", False, False),
+    ],
+)
+def test_a_message_among_other_input(
+    rows: tuple[str, str], text: str, stranded: bool, held: bool
+) -> None:
+    box = [f"❯ {rows[0]}", *(f"  {row}" for row in rows[1:])]
+    typed = composer_input("\n".join([_RULE_120, *box, _RULE_120, "  hints"]))
+    assert typed is not None
+    holds = typed.holds_stranded if stranded else typed.holds_message
+
+    assert holds(text) is held

@@ -93,7 +93,7 @@ export function useReveal(ref: RefObject<HTMLElement | null>, text: string | nul
   const tip =
     open && text && anchor.style
       ? createPortal(
-          <div role="tooltip" className={cx(styles.tip, mono && styles.mono)} style={{ ...anchor.style, maxWidth: Math.min(MAX_WIDTH, anchor.bounds?.maxWidth ?? MAX_WIDTH) }}>
+          <div role="tooltip" className={cx(styles.tip, mono && styles.mono)} style={{ ...anchor.style, maxWidth: Math.min(MAX_WIDTH, anchor.bounds?.maxWidth ?? MAX_WIDTH), maxHeight: anchor.bounds?.maxHeight }}>
             {text}
           </div>,
           document.body,

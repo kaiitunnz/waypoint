@@ -43,7 +43,14 @@ function CutPath({ dir, base, full, className, folder }: Omit<PathLabelProps, "w
   const columns = { "--name": textColumns(base), "--tail": textColumns(name.tail) } as CSSProperties;
   return (
     <>
-      <span ref={ref} className={cx(styles.path, open && styles.open, folder && styles.folder, className)} style={columns} {...press} {...reveal.props}>
+      <span ref={ref} className={cx(styles.path, open && styles.open, folder && styles.folder, className)} style={columns}
+        {...press}
+        {...reveal.props}
+        onPointerDown={(event) => {
+          reveal.props.onPointerDown(event);
+          press.onPointerDown(event);
+        }}
+      >
         {open ? (
           full
         ) : (

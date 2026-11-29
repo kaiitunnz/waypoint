@@ -28,8 +28,12 @@ import type {
   UsageProviderOption,
 } from "../types";
 import {
+  settingsChanged,
+  transportStaged,
+  type SettingsChanged,
+} from "../session/settingsChanged";
+import {
   PLUGIN_SELECTION,
-  sameSelection,
   selectionFromRecord,
   type UsageLimitSourceValue,
 } from "../usageLimitSource";
@@ -57,20 +61,6 @@ export type SettingsPlanKind =
   | "inline"
   | "restart-resume"
   | "assistant-replace";
-
-// Fields that differ from the session's own.
-export interface SettingsChanged {
-  title: boolean;
-  transport: boolean;
-  profile: boolean;
-  permission: boolean;
-  model: boolean;
-  effort: boolean;
-  usage: boolean;
-  args: boolean;
-  config: boolean;
-  env: boolean;
-}
 
 export interface SettingsPlan {
   kind: SettingsPlanKind;
@@ -205,11 +195,6 @@ function textToArgs(text: string): string[] {
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
-}
-
-function sameStringList(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return false;
-  return a.every((value, index) => value === b[index]);
 }
 
 export function useSessionSettings(
@@ -432,12 +417,10 @@ export function useSessionSettings(
       launchSettings?.supports_transport_switch_with_restart &&
       transportOptions.length > 1,
   );
-  const transportChanged = Boolean(
-    transportSwitchAvailable &&
-      transportState !== null &&
-      session !== null &&
-      transportState !== session.transport,
-  );
+  const transportChanged = transportStaged(session, {
+    transport: transportState,
+    transportSwitchAvailable,
+  });
   // While a switch is staged, advanced fields follow the *target* pair's
   // restart-scoped capability; otherwise the response's own flag.
   const selectedTransportOption = transportOptions.find(
@@ -514,41 +497,30 @@ export function useSessionSettings(
     [configOverridesText],
   );
 
-  const titleChanged = Boolean(
-    session && title.trim() && title.trim() !== session.title,
-  );
-  // Inline tuning is suppressed while an interface switch is staged (the target
-  // pair may not support it, and it can't be applied in the same restart), so
-  // these read false during a staged switch — matching the hidden controls.
-  const permissionChanged = Boolean(
-    session &&
-      !transportChanged &&
-      (permissionMode ?? null) !== (session.permission_mode ?? null),
-  );
-  const modelChanged = Boolean(
-    session && !transportChanged && (model ?? null) !== (session.model ?? null),
-  );
-  const effortChanged = Boolean(
-    session && !transportChanged && (effort ?? null) !== (session.effort ?? null),
-  );
-  const profileChanged = Boolean(
-    session &&
-      (accountProfileId ?? null) !== (session.account_profile_id ?? null),
-  );
-  const argsChanged = Boolean(
-    launchSettings && !sameStringList(stagedArgs, launchSettings.args),
-  );
-  const configChanged = Boolean(
-    launchSettings &&
-      !sameStringList(stagedConfig, launchSettings.config_overrides),
-  );
-  const envChanged =
-    Object.keys(envPatch.envSet).length > 0 || envPatch.envUnset.length > 0;
-  // Usage-limit-source is an inline, non-restart change; it applies via its own
-  // endpoint and is independent of a staged interface switch.
-  const usageLimitSourceChanged = Boolean(
-    session && !sameSelection(usageSelection, selectionFromRecord(session)),
-  );
+  const changed = settingsChanged(session, launchSettings, {
+    title,
+    transport: transportState,
+    transportSwitchAvailable,
+    permissionMode,
+    model,
+    effort,
+    accountProfileId,
+    usageSelection,
+    args: stagedArgs,
+    config: stagedConfig,
+    env: Object.keys(envPatch.envSet).length > 0 || envPatch.envUnset.length > 0,
+  });
+  const {
+    title: titleChanged,
+    profile: profileChanged,
+    permission: permissionChanged,
+    model: modelChanged,
+    effort: effortChanged,
+    usage: usageLimitSourceChanged,
+    args: argsChanged,
+    config: configChanged,
+    env: envChanged,
+  } = changed;
 
   const launchChanged =
     launchFieldsAvailable &&
@@ -640,19 +612,6 @@ export function useSessionSettings(
   ]);
 
   const applyDisabled = loading || applying || !dirty;
-  const changed: SettingsChanged = {
-    title: titleChanged,
-    transport: transportChanged,
-    profile: profileChanged,
-    permission: permissionChanged,
-    model: modelChanged,
-    effort: effortChanged,
-    usage: usageLimitSourceChanged,
-    args: argsChanged,
-    config: configChanged,
-    env: envChanged,
-  };
-
   // ── apply ─────────────────────────────────────────────────────────────────
   const apply = useCallback(async (): Promise<boolean> => {
     if (!session || !sessionId) return false;

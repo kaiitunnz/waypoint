@@ -650,10 +650,23 @@ def _is_human_prompt(record: dict[str, Any]) -> bool:
 
 
 def typed_prompt(record: dict[str, Any]) -> tuple[str, datetime] | None:
-    """The text of a prompt the TUI took from its input, and when it did."""
-    if record.get("type") != "user" or not _is_human_prompt(record):
+    """The text of a prompt the TUI took from its input, and when it did.
+
+    A prompt that starts a turn is a ``user`` record. One a running turn takes in
+    is a ``queued_command`` attachment, stamped when it was entered.
+    """
+    match record:
+        case {"type": "user", "message": {"content": content}}:
+            prompt = record
+        case {
+            "type": "attachment",
+            "attachment": {"type": "queued_command", "prompt": content} as prompt,
+        }:
+            pass
+        case _:
+            return None
+    if not _is_human_prompt(prompt):
         return None
-    content = (record.get("message") or {}).get("content")
     stamp = record.get("timestamp")
     if not isinstance(content, str) or not isinstance(stamp, str):
         return None

@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
@@ -570,15 +570,27 @@ async def test_drain_reports_a_prompt_the_tui_took_from_its_input() -> None:
         "timestamp": stamp,
         "message": {"role": "user", "content": "start the build"},
     }
+    # A prompt entered while a turn runs, and taken into it.
+    command = {
+        "type": "queued_command",
+        "commandMode": "prompt",
+        "origin": {"kind": "human"},
+        "prompt": "and run the tests",
+    }
+    queued = {"type": "attachment", "timestamp": stamp, "attachment": command}
     others = [
         {**typed, "origin": {"kind": "task-notification"}},
         {**typed, "message": {"role": "user", "content": [{"type": "text"}]}},
         {key: value for key, value in typed.items() if key != "timestamp"},
+        {**queued, "attachment": {**command, "origin": {"kind": "task-notification"}}},
+        {**queued, "attachment": {**command, "type": "file"}},
     ]
 
-    source.feed(_jsonl(*others, typed))
+    source.feed(_jsonl(*others, typed, queued))
     await tailer._drain()
 
-    runtime.held.drop_submitted.assert_awaited_once_with(
-        "sess-1", "start the build", datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
-    )
+    at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert runtime.held.drop_submitted.await_args_list == [
+        call("sess-1", "start the build", at),
+        call("sess-1", "and run the tests", at),
+    ]

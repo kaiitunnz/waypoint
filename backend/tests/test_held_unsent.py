@@ -14,6 +14,7 @@ from waypoint.runtime import WAKE_INPUT_TEXT, SessionRuntime
 from waypoint.schemas import (
     EventKind,
     HeldMessageOrigin,
+    HeldMessageRecord,
     HeldReason,
     IdleMessageBatchMode,
     ScheduleCreateRequest,
@@ -407,3 +408,81 @@ async def test_a_message_the_agent_then_received_is_dropped_from_the_queue(
     await runtime.held.drop_submitted("s1", "line one\nline two ", datetime.now(UTC))
 
     assert _held(runtime) == [("another message", HeldReason.UNSENT)]
+
+
+async def test_only_an_unsent_message_without_attachments_is_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, _transport = _setup(tmp_path, monkeypatch)
+    # The control character is never typed, so the prompt lacks it.
+    for held_id, reason, attachments in (
+        ("focus", HeldReason.FOCUS, []),
+        ("attached", HeldReason.UNSENT, ["attachment-1"]),
+        ("typed", HeldReason.UNSENT, []),
+    ):
+        runtime.storage.create_held_message(
+            HeldMessageRecord(
+                id=held_id,
+                session_id="s1",
+                origin=HeldMessageOrigin.AGENT,
+                text="run\x1b the tests",
+                attachments=attachments,
+                created_at=datetime.now(UTC),
+                hold_reason=reason,
+            )
+        )
+
+    await runtime.held.drop_submitted("s1", "run the tests", datetime.now(UTC))
+
+    assert [record.id for record in runtime.storage.list_held_messages("s1")] == [
+        "focus",
+        "attached",
+    ]
+
+
+async def test_a_release_that_a_restart_cut_off_keeps_its_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, transport = _setup(tmp_path, monkeypatch)
+    runtime.set_focus("s1", True)
+    held = await runtime.held.deliver("s1", agent_send("one"), HeldMessageOrigin.AGENT)
+    # The restart takes the pane, and what was typed into it, mid-send.
+    transport.during_send = lambda: monkeypatch.setattr(
+        runtime.restores, "pauses_delivery", lambda session_id: True
+    )
+
+    with pytest.raises(InputNotSubmittedError):
+        await runtime.held.release(held.id)
+
+    assert _held(runtime) == [("one", HeldReason.FOCUS)]
+
+
+async def test_a_send_now_that_ends_unsent_still_uses_up_the_idle_point(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, transport = _setup(tmp_path, monkeypatch, SessionStatus.RUNNING)
+    first, second = [
+        runtime.scheduler.create_message_schedule(
+            "s1",
+            ScheduledMessageCreateRequest(
+                text=text,
+                trigger=ScheduledMessageTrigger.IDLE,
+                idle_batch_mode=mode,
+            ),
+        )
+        for text, mode in (
+            ("first", IdleMessageBatchMode.WITH_PREVIOUS),
+            ("second", IdleMessageBatchMode.NEXT_CYCLE),
+        )
+    ]
+
+    with pytest.raises(UnsentMessageKeptError):
+        await runtime.scheduler.send_message_now(first.id)
+    transport.clear()
+    runtime.storage.update_session("s1", status=SessionStatus.IDLE)
+    await runtime.scheduler._fire_due_schedules()
+
+    waiting = runtime.storage.get_scheduled_message(second.id)
+    assert waiting is not None
+    assert waiting.status is ScheduledMessageStatus.PENDING
+    assert transport.sent == []

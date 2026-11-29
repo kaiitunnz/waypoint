@@ -16,6 +16,7 @@ from fastapi import HTTPException, status
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.pane_text import strip_whitespace
+from waypoint.backends.tmux.adapter import as_typed
 from waypoint.schemas import (
     HeldMessageOrigin,
     HeldMessageRecord,
@@ -108,7 +109,12 @@ class HeldQueue:
                     and self._deliverable_now(session, wake)
                     # A wake waits for the input to clear; an explicit send is
                     # refused and says why.
-                    and not (wake and await self._holds_unsubmitted_input(session))
+                    and not (
+                        wake
+                        and await self._runtime.transport_for(
+                            session
+                        ).holds_unsubmitted_input(session)
+                    )
                 ):
                     try:
                         delivered = await self._runtime.handle_input(
@@ -144,11 +150,6 @@ class HeldQueue:
         self.kick(session_id)
         return record
 
-    async def _holds_unsubmitted_input(self, session: SessionRecord) -> bool:
-        return await self._runtime.transport_for(session).holds_unsubmitted_input(
-            session
-        )
-
     async def drop_submitted(
         self, session_id: str, prompt: str, submitted_at: datetime
     ) -> None:
@@ -161,7 +162,7 @@ class HeldQueue:
                 record.hold_reason is HeldReason.UNSENT
                 and not record.attachments
                 and record.created_at <= submitted_at
-                and strip_whitespace(record.text) == wanted
+                and strip_whitespace(as_typed(record.text)) == wanted
             ):
                 if self._runtime.storage.take_held_message(record.id):
                     await self._publish(session_id)
@@ -427,19 +428,15 @@ class HeldQueue:
                 # A dialog opened first; keep the item for the next edge.
                 self._put_back(record)
                 raise
-            except InputNotSubmittedError:
+            except Exception as exc:
                 if self._runtime.restores.pauses_delivery(record.session_id):
-                    # A restart or close took the pane and what was typed there.
+                    # A restart or close took the process, and anything typed
+                    # into it, mid-send.
                     self._put_back(record)
-                else:
+                elif isinstance(exc, InputNotSubmittedError):
                     self._put_back(
                         record.model_copy(update={"hold_reason": HeldReason.UNSENT})
                     )
-                raise
-            except Exception:
-                if self._runtime.restores.pauses_delivery(record.session_id):
-                    # A restart or close took the process mid-send.
-                    self._put_back(record)
                 else:
                     self._unpin(record)
                 raise

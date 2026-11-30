@@ -2,7 +2,6 @@ import { createFrameRestore, frameIsShort } from "./frameRestore";
 import {
   KEYBOARD_CLOSED,
   panDesync,
-  panOverrun,
   viewportShrunk,
   watchKeyboard,
   type FocusTarget,
@@ -33,12 +32,9 @@ export interface TouchViewportWindow extends KeyboardWindow {
   clearTimeout(handle: number): void;
 }
 
-// The viewport has to be quiet this long before it counts as settled: iOS settles its own pan within a
-// frame or two.
+// The viewport and the selection have to be quiet this long, and no finger down, before the scroll position
+// is compared with the pan: iOS settles its own pan within a frame or two of the keyboard rising.
 const SETTLE_MS = 120;
-
-// A pan that survives this many corrections is left alone.
-const MAX_CORRECTIONS = 2;
 
 export interface TouchViewportEnv {
   win: TouchViewportWindow;
@@ -49,20 +45,16 @@ export interface TouchViewportEnv {
   publish(state: KeyboardState): void;
   // `visible` is the part of the screen the keyboard leaves free, in `getBoundingClientRect` coordinates.
   reveal(visible: Band): void;
-  // Scrolls the document up by `px`, back to where the frame meets the keyboard.
-  correctPan(px: number): void;
   // Moves the scroll position off its place and back, which makes iOS read the pan again.
   nudgeScroll(): void;
-  // Asks for the caret again, which WebKit draws from the scroll position it last saw.
-  resyncCaret(): void;
 }
 
 // Publishes the on-screen keyboard, reveals the focused field when the keyboard rises, its visible
-// height changes or focus moves to another field, corrects a pan the frame cannot follow and asks for
-// the caret again once the viewport has settled, and in a home-screen app restores the frame the
-// keyboard leaves short. Each reading `watchKeyboard` takes drives all of them; the restore gate and
-// the pan check measure the boxes live. Returns a stop.
-export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, reveal, correctPan, nudgeScroll, resyncCaret }: TouchViewportEnv): () => void {
+// height changes or focus moves to another field, and in a home-screen app restores the frame the
+// keyboard leaves short and, once per keyboard rise, nudges the scroll when the rise settles with the
+// scroll position below the viewport's offset. Each reading `watchKeyboard` takes drives all three;
+// the restore gate measures the boxes live. Returns a stop.
+export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, reveal, nudgeScroll }: TouchViewportEnv): () => void {
   const viewport = win.visualViewport;
   if (!viewport) {
     publish(KEYBOARD_CLOSED);
@@ -85,35 +77,22 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
   let focus: FocusTarget | null = null;
   let revealFrame: number | null = null;
   let settleTimer: number | null = null;
-  let needsCaret = false;
-  let corrections = 0;
-  const overrun = () => panOverrun(frame.height(), viewport.height, viewport.offsetTop);
-  // Only a home-screen app reports the pan in the offset; elsewhere the offset is relative to the layout viewport.
-  const desync = () => (homeScreenApp ? panDesync(win.scrollY, viewport.offsetTop) : 0);
+  let touching = false;
+  // A nudge that leaves the state as it was is not repeated: it would only make the page jitter.
+  let nudged = false;
   const stopSettle = () => {
     if (settleTimer !== null) win.clearTimeout(settleTimer);
     settleTimer = null;
   };
   const settle = () => {
     settleTimer = null;
-    const px = overrun();
-    if (px > 0 && corrections < MAX_CORRECTIONS) {
-      corrections += 1;
-      correctPan(px);
-      // The scroll's own readings start the next wait; this one covers a scroll that changes nothing.
-      settleTimer = win.setTimeout(settle, SETTLE_MS);
-      return;
-    }
-    if (desync() > 0 && corrections < MAX_CORRECTIONS) {
-      corrections += 1;
-      nudgeScroll();
-      settleTimer = win.setTimeout(settle, SETTLE_MS);
-      return;
-    }
-    if (needsCaret) {
-      needsCaret = false;
-      resyncCaret();
-    }
+    if (nudged || touching || panDesync(win.scrollY, viewport.offsetTop) === 0) return;
+    nudged = true;
+    nudgeScroll();
+  };
+  const waitForQuiet = () => {
+    stopSettle();
+    if (homeScreenApp && state.visibleHeight !== null) settleTimer = win.setTimeout(settle, SETTLE_MS);
   };
   const visibleBand = (): Band => {
     // The frame's top edge says how far the page is panned in these coordinates: iOS reports them relative to
@@ -126,15 +105,6 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
     const resized = next.visibleHeight !== state.visibleHeight;
     if (resized || next.inset !== state.inset) publish(next);
     restore?.check();
-    stopSettle();
-    if (next.visibleHeight === null) {
-      needsCaret = false;
-      corrections = 0;
-    } else {
-      if (overrun() === 0 && desync() === 0) corrections = 0;
-      if (resized || reading.focus !== focus) needsCaret = true;
-      settleTimer = win.setTimeout(settle, SETTLE_MS);
-    }
     if (next.visibleHeight !== null) {
       if (resized) {
         // The published values reach the layout a frame later.
@@ -146,13 +116,31 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
       } else if (reading.focus !== focus) {
         reveal(visibleBand());
       }
+    } else {
+      nudged = false;
     }
     state = next;
     focus = reading.focus;
+    waitForQuiet();
   });
+
+  // A finger on the screen is the person scrolling or dragging a selection handle; the scroll is theirs.
+  const touchStart = () => void (touching = true);
+  const touchEnd = () => {
+    touching = false;
+    waitForQuiet();
+  };
+  win.addEventListener("touchstart", touchStart, { passive: true });
+  win.addEventListener("touchend", touchEnd, { passive: true });
+  win.addEventListener("touchcancel", touchEnd, { passive: true });
+  doc.addEventListener("selectionchange", waitForQuiet);
 
   return () => {
     stop();
+    win.removeEventListener("touchstart", touchStart);
+    win.removeEventListener("touchend", touchEnd);
+    win.removeEventListener("touchcancel", touchEnd);
+    doc.removeEventListener("selectionchange", waitForQuiet);
     restore?.dispose();
     stopSettle();
     if (revealFrame !== null) win.cancelAnimationFrame(revealFrame);

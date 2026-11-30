@@ -61,9 +61,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
 
   const published: unknown[] = [];
   const reveal = vi.fn();
-  const correctPan = vi.fn();
   const nudgeScroll = vi.fn();
-  const resyncCaret = vi.fn();
   const stop = watchTouchViewport({
     win: win as unknown as TouchViewportWindow,
     doc: doc as unknown as KeyboardDocument,
@@ -71,9 +69,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     homeScreenApp,
     publish: (state) => void published.push(state),
     reveal,
-    correctPan,
     nudgeScroll,
-    resyncCaret,
   });
 
   // Runs the animation frames queued so far.
@@ -96,7 +92,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     viewport.fire("resize");
     flush();
   };
-  return { heights, tops, boxes, viewport, win, doc, published, reveal, correctPan, nudgeScroll, resyncCaret, stop, flush, advance, lifts, keyboardUp, timers, frames };
+  return { heights, tops, boxes, viewport, win, doc, published, reveal, nudgeScroll, stop, flush, advance, lifts, keyboardUp, timers, frames };
 }
 
 describe("watchTouchViewport", () => {
@@ -309,88 +305,9 @@ describe("watchTouchViewport", () => {
     });
   });
 
-  describe("a pan the frame cannot follow", () => {
-    // iOS pans to the keyboard's height (369) while the frame has shrunk to 793, then settles the pan to 310.
-    const pannedPast = (ctx: ReturnType<typeof setup>) => {
-      ctx.doc.activeElement = TEXTAREA;
-      ctx.heights.frame = 793;
-      ctx.keyboardUp(483, 369);
-    };
-
-    it("is corrected once the viewport has been quiet, by what the frame cannot follow", () => {
-      const ctx = setup();
-      pannedPast(ctx);
-      ctx.advance(119);
-      expect(ctx.correctPan).not.toHaveBeenCalled();
-      ctx.advance(1);
-      expect(ctx.correctPan).toHaveBeenCalledTimes(1);
-      expect(ctx.correctPan).toHaveBeenCalledWith(59);
-    });
-
-    it("is left to iOS when it settles the pan itself", () => {
-      const ctx = setup();
-      pannedPast(ctx);
-      ctx.advance(30);
-      ctx.keyboardUp(483, 310);
-      ctx.advance(1000);
-      expect(ctx.correctPan).not.toHaveBeenCalled();
-    });
-
-    it("waits again after every reading that still leaves it", () => {
-      const ctx = setup();
-      pannedPast(ctx);
-      ctx.advance(100);
-      ctx.viewport.fire("scroll");
-      ctx.flush();
-      ctx.advance(100);
-      expect(ctx.correctPan).not.toHaveBeenCalled();
-      ctx.advance(20);
-      expect(ctx.correctPan).toHaveBeenCalledWith(59);
-    });
-
-    it("is measured when the wait ends, not when it began", () => {
-      const ctx = setup();
-      pannedPast(ctx);
-      ctx.viewport.offsetTop = 320;
-      ctx.advance(120);
-      expect(ctx.correctPan).toHaveBeenCalledWith(10);
-    });
-
-    it("is not corrected with no field focused, a closed keyboard or a pan within the frame", () => {
-      const ctx = setup();
-      ctx.heights.frame = 793;
-      ctx.keyboardUp(483, 369);
-      ctx.advance(1000);
-      ctx.doc.activeElement = TEXTAREA;
-      ctx.keyboardUp(483, 250);
-      ctx.advance(1000);
-      ctx.keyboardUp(793, 0);
-      ctx.advance(1000);
-      expect(ctx.correctPan).not.toHaveBeenCalled();
-    });
-
-    it("is corrected again at the next rise", () => {
-      const ctx = setup();
-      pannedPast(ctx);
-      ctx.advance(120);
-      ctx.keyboardUp(793, 0);
-      ctx.keyboardUp(483, 369);
-      ctx.advance(120);
-      expect(ctx.correctPan).toHaveBeenCalledTimes(2);
-    });
-
-    it("stops with the watcher", () => {
-      const ctx = setup();
-      pannedPast(ctx);
-      ctx.stop();
-      ctx.advance(1000);
-      expect(ctx.correctPan).not.toHaveBeenCalled();
-    });
-  });
-
   describe("a scroll position that disagrees with the pan", () => {
-    // After a rise iOS can leave the offset 59 above the scroll position (y 310, offset 251) and the
-    // layout and caret 59 short of the keyboard; a good rise reads the same in both.
+    // After a rise iOS can settle with the viewport's offset 59 above the scroll position (offset 251, scroll
+    // 310), the layout and the caret 59 short of the keyboard; a good rise reads the same in both.
     const desynced = (ctx: ReturnType<typeof setup>) => {
       ctx.doc.activeElement = TEXTAREA;
       ctx.heights.frame = 793;
@@ -424,39 +341,99 @@ describe("watchTouchViewport", () => {
       expect(ctx.nudgeScroll).not.toHaveBeenCalled();
     });
 
-    it("is nudged at most twice while it persists, then left alone", () => {
+    it("is not nudged with the keyboard closed", () => {
       const ctx = setup({ homeScreenApp: true });
-      desynced(ctx);
-      for (let i = 0; i < 6; i += 1) {
-        ctx.advance(120);
-        ctx.viewport.fire("scroll");
-        ctx.flush();
-      }
-      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(2);
+      ctx.win.scrollY = 310;
+      ctx.keyboardUp(852, 0);
+      ctx.advance(1000);
+      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
     });
 
-    it("is asked for the caret again once the nudge has put it right", () => {
+    it("is measured when the wait ends, not when it began", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.viewport.offsetTop = 310;
+      ctx.advance(1000);
+      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+    });
+
+    it("waits again after every reading of the viewport", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.advance(100);
+      ctx.viewport.fire("scroll");
+      ctx.flush();
+      ctx.advance(100);
+      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      ctx.advance(20);
+      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits again after the selection changes", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.advance(100);
+      ctx.doc.fire("selectionchange");
+      ctx.advance(100);
+      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      ctx.advance(20);
+      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+    });
+
+    it("is left alone while a finger is down, and nudged once it is lifted and the wait is over", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.win.fire("touchstart");
+      ctx.advance(1000);
+      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      ctx.win.fire("touchend");
+      ctx.advance(119);
+      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      ctx.advance(1);
+      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+    });
+
+    it("treats a cancelled touch as lifted", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.win.fire("touchstart");
+      ctx.win.fire("touchcancel");
+      ctx.advance(120);
+      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+    });
+
+    it("is nudged once per keyboard rise, however long the state stays", () => {
       const ctx = setup({ homeScreenApp: true });
       desynced(ctx);
       ctx.advance(120);
-      expect(ctx.resyncCaret).not.toHaveBeenCalled();
-      ctx.viewport.offsetTop = 310;
-      ctx.viewport.fire("scroll");
-      ctx.flush();
-      ctx.advance(120);
+      for (let i = 0; i < 4; i += 1) {
+        ctx.viewport.fire("scroll");
+        ctx.flush();
+        ctx.advance(120);
+      }
       expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
-      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
     });
 
     it("is nudged again at the next rise", () => {
       const ctx = setup({ homeScreenApp: true });
       desynced(ctx);
       ctx.advance(120);
-      ctx.keyboardUp(793, 0);
-      ctx.win.scrollY = 310;
-      ctx.keyboardUp(483, 251);
+      ctx.keyboardUp(852, 0);
+      desynced(ctx);
       ctx.advance(120);
       expect(ctx.nudgeScroll).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops with the watcher", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.stop();
+      ctx.advance(1000);
+      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      ctx.win.fire("touchend");
+      ctx.doc.fire("selectionchange");
+      ctx.advance(1000);
+      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
     });
   });
 
@@ -478,86 +455,6 @@ describe("watchTouchViewport", () => {
       ctx.keyboardUp(483, 250);
       ctx.flush();
       expect(ctx.reveal).toHaveBeenCalledWith({ top: 250, bottom: 733 });
-    });
-  });
-
-  describe("the caret once the viewport has settled", () => {
-    it("is asked for again once, after a rise", () => {
-      const ctx = setup();
-      ctx.doc.activeElement = TEXTAREA;
-      ctx.keyboardUp(483, 0);
-      ctx.advance(119);
-      expect(ctx.resyncCaret).not.toHaveBeenCalled();
-      ctx.advance(1);
-      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
-      ctx.advance(1000);
-      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
-    });
-
-    it("waits for the viewport to be quiet", () => {
-      const ctx = setup();
-      ctx.doc.activeElement = TEXTAREA;
-      ctx.keyboardUp(483, 0);
-      ctx.advance(100);
-      ctx.keyboardUp(483, 100);
-      ctx.advance(100);
-      expect(ctx.resyncCaret).not.toHaveBeenCalled();
-      ctx.advance(20);
-      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
-    });
-
-    it("is left alone for a pan alone, which the person may be making", () => {
-      const ctx = setup();
-      ctx.doc.activeElement = TEXTAREA;
-      ctx.keyboardUp(483, 0);
-      ctx.advance(200);
-      ctx.keyboardUp(483, 80);
-      ctx.advance(200);
-      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
-    });
-
-    it("is asked for again when focus moves to another field", () => {
-      const ctx = setup();
-      ctx.doc.activeElement = TEXTAREA;
-      ctx.keyboardUp(483, 0);
-      ctx.advance(200);
-      ctx.doc.activeElement = INPUT;
-      ctx.doc.fire("focusin");
-      ctx.flush();
-      ctx.advance(200);
-      expect(ctx.resyncCaret).toHaveBeenCalledTimes(2);
-    });
-
-    it("follows a correction of the pan", () => {
-      const ctx = setup();
-      ctx.doc.activeElement = TEXTAREA;
-      ctx.heights.frame = 793;
-      ctx.keyboardUp(483, 369);
-      ctx.advance(120);
-      expect(ctx.correctPan).toHaveBeenCalledWith(59);
-      expect(ctx.resyncCaret).not.toHaveBeenCalled();
-      ctx.keyboardUp(483, 310);
-      ctx.advance(120);
-      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
-    });
-
-    it("is not delayed for good by a pan that cannot be corrected", () => {
-      const ctx = setup();
-      ctx.doc.activeElement = TEXTAREA;
-      ctx.heights.frame = 793;
-      ctx.keyboardUp(483, 369);
-      ctx.advance(2000);
-      expect(ctx.correctPan).toHaveBeenCalledTimes(2);
-      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
-    });
-
-    it("is not asked for with the keyboard closed", () => {
-      const ctx = setup();
-      ctx.doc.activeElement = TEXTAREA;
-      ctx.keyboardUp(483, 0);
-      ctx.keyboardUp(852, 0);
-      ctx.advance(1000);
-      expect(ctx.resyncCaret).not.toHaveBeenCalled();
     });
   });
 });

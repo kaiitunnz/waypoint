@@ -32,14 +32,6 @@ export interface KeyboardState {
 
 export const KEYBOARD_CLOSED: KeyboardState = { inset: 0, visibleHeight: null };
 
-// How far the visual viewport is panned past what the frame can follow. iOS's home-screen app pans to the
-// keyboard's height first, with the frame shrinking to what the document can scroll, then settles the pan
-// within a frame or two. Left unsettled, the frame's bottom edge stays this far above the keyboard.
-export function panOverrun(layoutHeight: number, visualHeight: number, visualOffsetTop: number): number {
-  const overrun = Math.round(visualOffsetTop - (layoutHeight - visualHeight));
-  return overrun >= TOLERANCE ? overrun : 0;
-}
-
 // How far the document's scroll position lies below the visual viewport's offset. An iOS home-screen app
 // reports a settled pan as the same number in both.
 export function panDesync(scrollY: number, visualOffsetTop: number): number {
@@ -77,7 +69,7 @@ export function isTextEntry(element: FocusTarget | null): boolean {
 }
 
 interface Listenable {
-  addEventListener(type: string, listener: () => void): void;
+  addEventListener(type: string, listener: () => void, options?: { passive?: boolean }): void;
   removeEventListener(type: string, listener: () => void): void;
 }
 

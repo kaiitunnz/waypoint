@@ -32,6 +32,14 @@ export interface KeyboardState {
 
 export const KEYBOARD_CLOSED: KeyboardState = { inset: 0, visibleHeight: null };
 
+// How far the visual viewport is panned past what the frame can follow. iOS's home-screen app pans to the
+// keyboard's height first, with the frame shrinking to what the document can scroll, then settles the pan
+// within a frame or two. Left unsettled, the frame's bottom edge stays this far above the keyboard.
+export function panOverrun(layoutHeight: number, visualHeight: number, visualOffsetTop: number): number {
+  const overrun = Math.round(visualOffsetTop - (layoutHeight - visualHeight));
+  return overrun >= TOLERANCE ? overrun : 0;
+}
+
 // The keyboard is open when a field that takes typing has focus and the visual viewport is shorter
 // than the layout frame; the focus keeps browser bars, zoom and scrollbars from reading as a keyboard.
 //

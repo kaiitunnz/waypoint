@@ -59,6 +59,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
 
   const published: unknown[] = [];
   const reveal = vi.fn();
+  const correctPan = vi.fn();
   const stop = watchTouchViewport({
     win: win as unknown as TouchViewportWindow,
     doc: doc as unknown as KeyboardDocument,
@@ -66,6 +67,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     homeScreenApp,
     publish: (state) => void published.push(state),
     reveal,
+    correctPan,
   });
 
   // Runs the animation frames queued so far.
@@ -88,7 +90,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     viewport.fire("resize");
     flush();
   };
-  return { heights, boxes, viewport, win, doc, published, reveal, stop, flush, advance, lifts, keyboardUp, timers, frames };
+  return { heights, boxes, viewport, win, doc, published, reveal, correctPan, stop, flush, advance, lifts, keyboardUp, timers, frames };
 }
 
 describe("watchTouchViewport", () => {
@@ -298,6 +300,85 @@ describe("watchTouchViewport", () => {
       const { boxes, published } = setup({ visualViewport: false, homeScreenApp: true });
       expect(published).toEqual([KEYBOARD_CLOSED]);
       expect(boxes).toHaveLength(0);
+    });
+  });
+
+  describe("a pan the frame cannot follow", () => {
+    // iOS pans to the keyboard's height (369) while the frame has shrunk to 793, then settles the pan to 310.
+    const pannedPast = (ctx: ReturnType<typeof setup>) => {
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.heights.frame = 793;
+      ctx.keyboardUp(483, 369);
+    };
+
+    it("is corrected once the viewport has been quiet, by what the frame cannot follow", () => {
+      const ctx = setup();
+      pannedPast(ctx);
+      ctx.advance(119);
+      expect(ctx.correctPan).not.toHaveBeenCalled();
+      ctx.advance(1);
+      expect(ctx.correctPan).toHaveBeenCalledTimes(1);
+      expect(ctx.correctPan).toHaveBeenCalledWith(59);
+    });
+
+    it("is left to iOS when it settles the pan itself", () => {
+      const ctx = setup();
+      pannedPast(ctx);
+      ctx.advance(30);
+      ctx.keyboardUp(483, 310);
+      ctx.advance(1000);
+      expect(ctx.correctPan).not.toHaveBeenCalled();
+    });
+
+    it("waits again after every reading that still leaves it", () => {
+      const ctx = setup();
+      pannedPast(ctx);
+      ctx.advance(100);
+      ctx.viewport.fire("scroll");
+      ctx.flush();
+      ctx.advance(100);
+      expect(ctx.correctPan).not.toHaveBeenCalled();
+      ctx.advance(20);
+      expect(ctx.correctPan).toHaveBeenCalledWith(59);
+    });
+
+    it("is measured when the wait ends, not when it began", () => {
+      const ctx = setup();
+      pannedPast(ctx);
+      ctx.viewport.offsetTop = 320;
+      ctx.advance(120);
+      expect(ctx.correctPan).toHaveBeenCalledWith(10);
+    });
+
+    it("is not corrected with no field focused, a closed keyboard or a pan within the frame", () => {
+      const ctx = setup();
+      ctx.heights.frame = 793;
+      ctx.keyboardUp(483, 369);
+      ctx.advance(1000);
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.keyboardUp(483, 250);
+      ctx.advance(1000);
+      ctx.keyboardUp(793, 0);
+      ctx.advance(1000);
+      expect(ctx.correctPan).not.toHaveBeenCalled();
+    });
+
+    it("is corrected again at the next rise", () => {
+      const ctx = setup();
+      pannedPast(ctx);
+      ctx.advance(120);
+      ctx.keyboardUp(793, 0);
+      ctx.keyboardUp(483, 369);
+      ctx.advance(120);
+      expect(ctx.correctPan).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops with the watcher", () => {
+      const ctx = setup();
+      pannedPast(ctx);
+      ctx.stop();
+      ctx.advance(1000);
+      expect(ctx.correctPan).not.toHaveBeenCalled();
     });
   });
 });

@@ -4,6 +4,7 @@ import {
   isTextEntry,
   KEYBOARD_CLOSED,
   keyboardState,
+  panOverrun,
   publishKeyboard,
   viewportShrunk,
   watchKeyboard,
@@ -329,5 +330,21 @@ describe("publishKeyboard", () => {
     publishKeyboard(fake, KEYBOARD_CLOSED);
     expect(values.size).toBe(0);
     expect("keyboard" in dataset).toBe(false);
+  });
+});
+
+describe("panOverrun", () => {
+  it("is how far the pan runs past what the frame can follow", () => {
+    expect(panOverrun(793, 483, 369)).toBe(59);
+  });
+
+  it("is 0 once the pan meets the frame, or short of it", () => {
+    expect(panOverrun(793, 483, 310)).toBe(0);
+    expect(panOverrun(793, 483, 250)).toBe(0);
+    expect(panOverrun(852, 483, 0)).toBe(0);
+  });
+
+  it("is 0 under rounding", () => {
+    expect(panOverrun(793, 483, 315)).toBe(0);
   });
 });

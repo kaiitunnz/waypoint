@@ -48,6 +48,14 @@ export function useKeyboardInsetVar() {
       homeScreenApp: (navigator as Navigator & { standalone?: boolean }).standalone === true,
       publish: (state) => publishKeyboard(root, state),
       reveal: () => revealFocusedField(document, window),
+      correctPan: (px) => {
+        window.scrollBy(0, -px);
+        // The caret is drawn from the scroll position WebKit last saw, so ask for it again.
+        const field = document.activeElement;
+        if ((field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.selectionStart !== null) {
+          field.setSelectionRange(field.selectionStart, field.selectionEnd);
+        }
+      },
     });
   }, [pointer]);
 }

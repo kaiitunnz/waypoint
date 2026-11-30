@@ -1,6 +1,7 @@
 import { createFrameRestore, frameIsShort } from "./frameRestore";
 import {
   KEYBOARD_CLOSED,
+  panOverrun,
   viewportShrunk,
   watchKeyboard,
   type FocusTarget,
@@ -27,6 +28,9 @@ export interface TouchViewportWindow extends KeyboardWindow {
   clearTimeout(handle: number): void;
 }
 
+// The viewport has to be quiet this long before an unsettled pan is corrected: iOS settles its own within a frame or two.
+const PAN_SETTLE_MS = 120;
+
 export interface TouchViewportEnv {
   win: TouchViewportWindow;
   doc: KeyboardDocument;
@@ -35,13 +39,15 @@ export interface TouchViewportEnv {
   homeScreenApp: boolean;
   publish(state: KeyboardState): void;
   reveal(): void;
+  // Scrolls the document up by `px`, back to where the frame meets the keyboard.
+  correctPan(px: number): void;
 }
 
 // Publishes the on-screen keyboard, reveals the focused field when the keyboard rises, its visible
-// height changes or focus moves to another field, and in a home-screen app restores the frame the
-// keyboard leaves short. Each reading `watchKeyboard` takes drives all three; the restore gate
-// measures the boxes live. Returns a stop.
-export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, reveal }: TouchViewportEnv): () => void {
+// height changes or focus moves to another field, corrects a pan the frame cannot follow, and in a
+// home-screen app restores the frame the keyboard leaves short. Each reading `watchKeyboard` takes
+// drives all of them; the restore gate and the pan check measure the boxes live. Returns a stop.
+export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, reveal, correctPan }: TouchViewportEnv): () => void {
   const viewport = win.visualViewport;
   if (!viewport) {
     publish(KEYBOARD_CLOSED);
@@ -63,11 +69,25 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
   let state = KEYBOARD_CLOSED;
   let focus: FocusTarget | null = null;
   let revealFrame: number | null = null;
+  let panTimer: number | null = null;
+  const overrun = () => panOverrun(frame.height(), viewport.height, viewport.offsetTop);
+  const stopPanWait = () => {
+    if (panTimer !== null) win.clearTimeout(panTimer);
+    panTimer = null;
+  };
   const stop = watchKeyboard(win, doc, () => frame.height(), (reading) => {
     const next = reading.state;
     const resized = next.visibleHeight !== state.visibleHeight;
     if (resized || next.inset !== state.inset) publish(next);
     restore?.check();
+    stopPanWait();
+    if (next.visibleHeight !== null && overrun() > 0) {
+      panTimer = win.setTimeout(() => {
+        panTimer = null;
+        const px = overrun();
+        if (px > 0) correctPan(px);
+      }, PAN_SETTLE_MS);
+    }
     if (next.visibleHeight !== null) {
       if (resized) {
         // The published values reach the layout a frame later.
@@ -87,6 +107,7 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
   return () => {
     stop();
     restore?.dispose();
+    stopPanWait();
     if (revealFrame !== null) win.cancelAnimationFrame(revealFrame);
     frame.remove();
     screen?.remove();

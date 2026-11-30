@@ -2,7 +2,7 @@
 
 import "katex/dist/katex.min.css";
 
-import { memo, useMemo, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from "react";
+import { memo, useMemo, useRef, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import ReactMarkdown, { type Components } from "react-markdown";
 
@@ -17,6 +17,7 @@ import { fenceLanguage, nodeToText } from "@waypoint/web-core/markdownCode";
 import { sessionFilesHref } from "@waypoint/web-core/shellNav";
 import { isWorkspacePathHref, remarkLinkifyPaths } from "@waypoint/web-core/workspacePaths";
 
+import { Cut } from "@/components/ui/Reveal";
 import { cx } from "@/lib/cx";
 
 import { useSessionContext } from "../SessionContext";
@@ -24,6 +25,7 @@ import { CopyButton } from "./CopyButton";
 import highlight from "./Highlight.module.css";
 import styles from "./Markdown.module.css";
 import { Tokens } from "./Tokens";
+import { useCodeFit } from "./useCodeFit";
 
 // Hoisted so the plugin arrays and component overrides keep one identity across
 // renders; with memo(), unchanged text skips the parse while a reply streams.
@@ -36,11 +38,16 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const code = useMemo(() => nodeToText(children).replace(/\n$/, ""), [children]);
   const lang = useMemo(() => fenceLanguage(children), [children]);
   const lines = useHighlightedFence(code, lang);
+  const pre = useRef<HTMLPreElement>(null);
+  useCodeFit(pre, lines ?? code);
 
   return (
     <div className={styles.codeblock}>
-      <CopyButton text={code} className={styles.codeCopy} label="Copy code" />
-      <pre className={cx(styles.pre, lines && highlight.hl)}>
+      <div className={styles.codehead}>
+        {lang ? <Cut className={styles.codelang} text={lang} /> : null}
+        <CopyButton text={code} className={styles.codeCopy} label="Copy code" />
+      </div>
+      <pre ref={pre} className={cx(styles.pre, lines && highlight.hl)}>
         {lines
           ? lines.map((tokens, index) => (
               <span key={index}>

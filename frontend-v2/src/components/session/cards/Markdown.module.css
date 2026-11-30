@@ -109,29 +109,60 @@
   height: 16px;
 }
 
+/* The surface of a code block: its bar and its code. A host re-tints it with --code-surface. */
 .codeblock {
-  position: relative;
   margin-top: 6px;
+  border-radius: 8px;
+  background: var(--code-surface, var(--sunken));
+}
+
+.codehead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 8px 0 12px;
+  font-size: var(--f-stamp);
+  color: var(--faint);
+  user-select: none;
+}
+
+.codelang {
+  min-width: 0;
 }
 
 .codeCopy {
-  position: absolute;
-  top: 7px;
-  right: 8px;
-  z-index: 1;
+  margin-left: auto;
 }
 
+/* The scrollbar is never left to `overflow: auto`: WebKit adds an auto scrollbar after layout
+   without moving what follows the block, so it covers the next line. A block that scrolls
+   always has its scrollbar (its space is part of the first layout); useCodeFit marks one whose
+   code fits, which has none. */
 .pre {
   margin: 0;
-  padding: 8px 12px;
-  overflow-x: auto;
-  border-radius: 8px;
-  background: var(--sunken);
+  padding: 2px 12px 8px;
+  overflow-x: scroll;
+  overflow-y: hidden;
+  border-radius: 0 0 8px 8px;
   font-family: var(--mono);
   font-size: var(--f-diff);
   line-height: var(--lh-diff);
   color: var(--text);
   white-space: pre;
+}
+
+.pre[data-fit] {
+  overflow: hidden;
+  overflow: clip;
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  /* The copy button's 44px target lies inside the bar. */
+  .codehead {
+    min-height: 44px;
+    padding-right: 15px;
+  }
 }
 
 .pre code {

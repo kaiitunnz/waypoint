@@ -104,19 +104,15 @@
   color: var(--faint);
 }
 
-/* The machine-text inset, set as prose. */
+/* The machine-text inset, set as prose. Its code blocks are --plane, since the inset is --sunken. */
 .prose {
   composes: block from "./FoldedText.module.css";
+  --code-surface: var(--plane);
   font-family: inherit;
   font-size: inherit;
   line-height: var(--lh-bubble);
   white-space: normal;
   color: var(--text);
-}
-
-/* Markdown's code blocks are --sunken, like this inset. */
-.prose pre {
-  background: var(--plane);
 }
 
 .cut {

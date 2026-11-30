@@ -16,7 +16,6 @@
 .md p + ol,
 .md ul + p,
 .md ol + p,
-.md p + .codeblock,
 .md .codeblock + p,
 .md p + blockquote,
 .md blockquote + p,
@@ -109,33 +108,15 @@
   height: 16px;
 }
 
+/* On touch, a gutter code block's copy target ends clear of the bubble's own. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .md :global(.rsv-row) {
+    height: 20px;
+  }
+}
+
 .codeblock {
-  position: relative;
   margin-top: 6px;
-}
-
-.codeCopy {
-  position: absolute;
-  top: 7px;
-  right: 8px;
-  z-index: 1;
-}
-
-.pre {
-  margin: 0;
-  padding: 8px 12px;
-  overflow-x: auto;
-  border-radius: 8px;
-  background: var(--sunken);
-  font-family: var(--mono);
-  font-size: var(--f-diff);
-  line-height: var(--lh-diff);
-  color: var(--text);
-  white-space: pre;
-}
-
-.pre code {
-  font: inherit;
 }
 
 .table {

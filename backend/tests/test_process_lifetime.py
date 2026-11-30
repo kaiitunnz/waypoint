@@ -57,21 +57,28 @@ def test_a_detached_child_dies_when_its_parent_is_killed(tmp_path) -> None:
     parent = subprocess.Popen(
         [sys.executable, "-c", script], env={**os.environ, "PYTHONPATH": _SRC}
     )
-    deadline = time.time() + 10
-    while not (pid_file.exists() and pid_file.read_text()):
-        assert time.time() < deadline
-        time.sleep(0.05)
-    child = int(pid_file.read_text())
-    parent.kill()  # SIGKILL: no shutdown path runs
-    parent.wait(timeout=10)
-    deadline = time.time() + 5
-    while _is_running(child) and time.time() < deadline:
-        time.sleep(0.05)
-    assert not _is_running(child)
+    child = 0
+    try:
+        deadline = time.time() + 10
+        while not (pid_file.exists() and pid_file.read_text()):
+            assert time.time() < deadline
+            time.sleep(0.05)
+        child = int(pid_file.read_text())
+        parent.kill()  # SIGKILL: no shutdown path runs
+        parent.wait(timeout=10)
+        deadline = time.time() + 5
+        while _is_running(child) and time.time() < deadline:
+            time.sleep(0.05)
+        assert not _is_running(child)
+    finally:
+        parent.kill()
+        parent.wait()
+        if child and _is_running(child):
+            os.kill(child, signal.SIGKILL)
 
 
 @linux_only
-def test_a_child_whose_parent_died_before_the_hook_never_runs() -> None:
+def test_a_child_whose_parent_died_before_the_hook_is_killed_before_exec() -> None:
     # The backend runs under uvicorn, whose Python-level SIGTERM handler the
     # child inherits and which would absorb a SIGTERM sent to itself.
     script = textwrap.dedent("""

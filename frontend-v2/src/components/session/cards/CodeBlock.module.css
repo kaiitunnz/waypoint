@@ -1,0 +1,85 @@
+/* A host re-tints the block, bar and code, with --code-surface. */
+.block {
+  border-radius: 8px;
+  background: var(--code-surface, var(--sunken));
+}
+
+.codehead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  padding: 0 8px 0 12px;
+  font-size: var(--f-stamp);
+  color: var(--faint);
+  user-select: none;
+}
+
+.codelang {
+  min-width: 0;
+}
+
+.barCopy {
+  margin-left: auto;
+}
+
+.withGutter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.gutterCopy {
+  margin: 9px 9px 0 4px;
+}
+
+/* Never `overflow: auto`: WebKit can add that scrollbar after layout without moving what follows,
+   so it covers the next line. A block whose code fits has `data-fit` and no scrollbar. */
+.pre {
+  margin: 0;
+  overflow-x: scroll;
+  overflow-y: hidden;
+  font-family: var(--mono);
+  font-size: var(--f-diff);
+  line-height: var(--lh-diff);
+  color: var(--text);
+  white-space: pre;
+}
+
+.withBar .pre {
+  padding: 0 12px 8px;
+  border-radius: 0 0 8px 8px;
+}
+
+.withGutter .pre {
+  padding: 8px 2px 8px 12px;
+  border-radius: 8px 0 0 8px;
+}
+
+.pre[data-fit] {
+  overflow: clip;
+}
+
+.pre code {
+  font: inherit;
+}
+
+/* Touch: the 12px below a gutter block keeps its copy target clear of the next block's. The bar's
+   target reaches 12px into the code, never above the bar. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .codehead {
+    min-height: 32px;
+    padding-right: 15px;
+  }
+
+  .codehead .barCopy::after {
+    inset: -9px -15px -21px;
+  }
+
+  .gutterCopy {
+    margin-inline: 8px 15px;
+  }
+
+  .withGutter {
+    margin-bottom: 12px;
+  }
+}

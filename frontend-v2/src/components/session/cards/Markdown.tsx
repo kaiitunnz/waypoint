@@ -2,30 +2,22 @@
 
 import "katex/dist/katex.min.css";
 
-import { memo, useMemo, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from "react";
+import { memo, type ComponentPropsWithoutRef, type CSSProperties } from "react";
 import Link from "next/link";
 import ReactMarkdown, { type Components } from "react-markdown";
 
-import { useHighlightedFence } from "@waypoint/web-core/hooks/useHighlighted";
 import {
   COMMON_REHYPE_PLUGINS,
   COMMON_REMARK_PLUGINS,
   orderedListMarkerDigits,
   rehypeAppendReserve,
 } from "@waypoint/web-core/markdown";
-import { fenceLanguage, nodeToText } from "@waypoint/web-core/markdownCode";
 import { sessionFilesHref } from "@waypoint/web-core/shellNav";
 import { isWorkspacePathHref, remarkLinkifyPaths } from "@waypoint/web-core/workspacePaths";
 
-import { Cut } from "@/components/ui/Reveal";
-import { cx } from "@/lib/cx";
-
 import { useSessionContext } from "../SessionContext";
-import { CopyButton } from "./CopyButton";
-import highlight from "./Highlight.module.css";
+import { CodeBlock } from "./CodeBlock";
 import styles from "./Markdown.module.css";
-import { Tokens } from "./Tokens";
-import { useCodeFit } from "./useCodeFit";
 
 // Hoisted so the plugin arrays and component overrides keep one identity across
 // renders; with memo(), unchanged text skips the parse while a reply streams.
@@ -33,37 +25,6 @@ import { useCodeFit } from "./useCodeFit";
 const REMARK_PLUGINS = [...COMMON_REMARK_PLUGINS, remarkLinkifyPaths];
 const REHYPE_PLUGINS = COMMON_REHYPE_PLUGINS;
 const REHYPE_PLUGINS_RESERVED = [...COMMON_REHYPE_PLUGINS, rehypeAppendReserve];
-
-function CodeBlock({ children }: { children?: ReactNode }) {
-  const code = useMemo(() => nodeToText(children).replace(/\n$/, ""), [children]);
-  const lang = useMemo(() => fenceLanguage(children), [children]);
-  const lines = useHighlightedFence(code, lang);
-  const pre = useCodeFit(lines ?? code);
-
-  const copy = <CopyButton text={code} className={lang ? styles.barCopy : styles.gutterCopy} label="Copy code" />;
-
-  return (
-    <div className={cx(styles.codeblock, lang ? styles.withBar : styles.withGutter)}>
-      {lang ? (
-        <div className={styles.codehead}>
-          <Cut className={styles.codelang} text={lang} />
-          {copy}
-        </div>
-      ) : null}
-      <pre ref={pre} className={cx(styles.pre, lines && highlight.hl)}>
-        {lines
-          ? lines.map((tokens, index) => (
-              <span key={index}>
-                {index > 0 ? "\n" : null}
-                <Tokens tokens={tokens} />
-              </span>
-            ))
-          : children}
-      </pre>
-      {lang ? null : copy}
-    </div>
-  );
-}
 
 function MarkdownAnchor({ href, title, children }: ComponentPropsWithoutRef<"a">) {
   const { sessionId } = useSessionContext();
@@ -86,7 +47,7 @@ function MarkdownAnchor({ href, title, children }: ComponentPropsWithoutRef<"a">
 const COMPONENTS: Components = {
   a: MarkdownAnchor,
   pre({ children }) {
-    return <CodeBlock>{children}</CodeBlock>;
+    return <CodeBlock className={styles.codeblock}>{children}</CodeBlock>;
   },
   table({ children }) {
     return (

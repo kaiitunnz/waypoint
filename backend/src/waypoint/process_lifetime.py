@@ -39,10 +39,11 @@ def die_with_parent() -> Callable[[], None] | None:
     parent = os.getpid()
 
     def _arm() -> None:
+        # A Python-level SIGTERM handler, such as uvicorn's, survives the fork
+        # and would absorb the parent-death signal until exec resets it.
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
         prctl(_PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)
-        # The parent may have died between the fork and the prctl call. SIGKILL,
-        # because the child still has the backend's Python SIGTERM handler, which
-        # would absorb a SIGTERM and let it go on to exec.
+        # The parent may have died between the fork and the prctl call.
         if os.getppid() != parent:
             os.kill(os.getpid(), signal.SIGKILL)
 

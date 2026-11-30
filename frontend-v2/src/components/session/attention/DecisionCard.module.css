@@ -43,6 +43,13 @@
   overscroll-behavior: contain;
 }
 
+.foot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
 .actions {
   composes: actions from "../../../styles/attention.module.css";
 }

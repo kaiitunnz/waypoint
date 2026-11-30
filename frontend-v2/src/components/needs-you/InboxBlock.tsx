@@ -7,6 +7,7 @@ import { useElementFileDrop } from "@waypoint/web-core/hooks/useElementFileDrop"
 import { useInboxBlock, type InboxBlockController } from "@waypoint/web-core/hooks/useInboxBlock";
 import { blockAnswerEcho, blockEditLabel, isDecisionBlock, type InboxDecisionBlock } from "@waypoint/web-core/inbox";
 import { isComposingKeyEvent, isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
+import { revealRegionProps } from "@waypoint/web-core/revealField";
 import { stripRecommendedSuffix } from "@waypoint/web-core/pendingAskActions";
 import type { InboxApprovalBlock, InboxBlock, InboxItem, InboxQuestionBlock } from "@waypoint/web-core/types";
 
@@ -229,7 +230,7 @@ export function InboxBlockView({ item, block }: { item: InboxItem; block: InboxB
       ) : null}
       {block.type === "approval" ? <p className={styles.question}>{block.prompt}</p> : null}
       {controller.editing ? (
-        <div className={styles.edit}>
+        <div className={styles.edit} {...revealRegionProps}>
           {block.type === "question" ? <QuestionOptions block={block} controller={controller} /> : null}
           {block.type === "approval" ? <ApprovalOptions block={block} controller={controller} /> : null}
           <ReplyEditor block={block} controller={controller} />

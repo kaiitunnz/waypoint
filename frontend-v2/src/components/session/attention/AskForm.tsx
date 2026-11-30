@@ -3,6 +3,7 @@
 import type { KeyboardEvent } from "react";
 
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
+import { revealRegionProps } from "@waypoint/web-core/revealField";
 import { NOT_READY_MESSAGE } from "@waypoint/web-core/pendingAskActions";
 import {
   askFormState,
@@ -88,7 +89,7 @@ export function AskFormView({ toolUseId, questions, headed = false, formState, h
   const reattach = formState === "unavailable" && controller.canReattach && !failure;
 
   return (
-    <div className={styles.form} onKeyDown={onKeyDown}>
+    <div className={styles.form} onKeyDown={onKeyDown} {...revealRegionProps}>
       <QuestionEditor
         questions={questions}
         headed={headed}

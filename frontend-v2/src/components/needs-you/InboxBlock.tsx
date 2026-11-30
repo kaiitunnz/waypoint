@@ -7,8 +7,8 @@ import { useElementFileDrop } from "@waypoint/web-core/hooks/useElementFileDrop"
 import { useInboxBlock, type InboxBlockController } from "@waypoint/web-core/hooks/useInboxBlock";
 import { blockAnswerEcho, blockEditLabel, isDecisionBlock, type InboxDecisionBlock } from "@waypoint/web-core/inbox";
 import { isComposingKeyEvent, isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
-import { revealRegionProps } from "@waypoint/web-core/revealField";
 import { stripRecommendedSuffix } from "@waypoint/web-core/pendingAskActions";
+import { revealRegionProps } from "@waypoint/web-core/revealField";
 import type { InboxApprovalBlock, InboxBlock, InboxItem, InboxQuestionBlock } from "@waypoint/web-core/types";
 
 import { AttachmentTray } from "@/components/composer/AttachmentTray";

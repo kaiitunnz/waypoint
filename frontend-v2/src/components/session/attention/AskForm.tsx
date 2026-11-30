@@ -3,8 +3,8 @@
 import type { KeyboardEvent } from "react";
 
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
-import { revealRegionProps } from "@waypoint/web-core/revealField";
 import { NOT_READY_MESSAGE } from "@waypoint/web-core/pendingAskActions";
+import { revealRegionProps } from "@waypoint/web-core/revealField";
 import {
   askFormState,
   askFormView,

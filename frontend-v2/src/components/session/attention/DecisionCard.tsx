@@ -3,8 +3,8 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
-import { revealRegionProps } from "@waypoint/web-core/revealField";
 import { retryWhileNotReady } from "@waypoint/web-core/pendingAskActions";
+import { revealRegionProps } from "@waypoint/web-core/revealField";
 import type { ApprovalAction } from "@waypoint/web-core/session/approvals";
 import type { PendingAsk } from "@waypoint/web-core/types";
 

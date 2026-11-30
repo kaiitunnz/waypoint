@@ -1,8 +1,8 @@
 import type { Listenable, ListenerEvent } from "./keyboardInset";
 
 // An iOS home-screen app can settle a keyboard rise with the scroll position below the visual viewport's
-// offset, which leaves the layout ending above the keyboard and the caret drawn below its field. The nudge moves the scroll by one
-// pixel and back once per rise to prompt iOS to read the pan again.
+// offset, which leaves the layout ending above the keyboard and the caret drawn below its field. The nudge
+// moves the scroll by one pixel and back once per rise to prompt iOS to read the pan again.
 
 // Under this the gap between the scroll position and the offset is rounding.
 const TOLERANCE = 8;

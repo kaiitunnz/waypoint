@@ -175,8 +175,8 @@
 }
 
 /* The copy button's 44px target reaches past the bar into the code, and past a gutter block into
-   the margins around it; a gutter block's 12px below keeps it clear of the next block's target
-   and of the bubble's own copy button. */
+   the margins around it. The 12px below a gutter block and the 20px reserve row at the end of a
+   bubble keep it clear of the next block's target and of the bubble's own copy button. */
 @media not all and (hover: hover) and (pointer: fine) {
   .codehead {
     min-height: 32px;
@@ -195,7 +195,7 @@
     margin-bottom: 12px;
   }
 
-  .md .withGutter + :global(.rsv-row) {
+  .md :global(.rsv-row) {
     height: 20px;
   }
 }

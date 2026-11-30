@@ -15,6 +15,7 @@ import {
   type HostGroups,
   type HostRow,
 } from "@waypoint/web-core/hostPicker";
+import { revealRegionProps } from "@waypoint/web-core/revealField";
 import { DEFAULT_BACKEND_PORT } from "@waypoint/web-core/tailnet";
 
 import { Button } from "@/components/ui/Button";
@@ -202,7 +203,7 @@ function AddressEntry({ onAddress, live, port }: AddressEntryProps) {
   };
 
   return (
-    <form className={styles.addressForm} onSubmit={submit}>
+    <form className={styles.addressForm} onSubmit={submit} {...revealRegionProps}>
       <button
         type="button"
         className={styles.toggle}

@@ -412,7 +412,7 @@ class OpenCodeAdapter:
                 log.exception("error closing the opencode http client")
 
     def _terminate_server_process(self) -> None:
-        """Kill the OpenCode subprocess and any of its descendants."""
+        """Stop the OpenCode server: its process group, or the SSH child of a remote one."""
         proc = self._server_process
         if proc is None or proc.returncode is not None:
             return

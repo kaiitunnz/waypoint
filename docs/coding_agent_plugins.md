@@ -854,8 +854,9 @@ password Waypoint generates. A 1.x server is refused with an upgrade message.
 - The tmux transport passes `--standalone`, so the TUI's tools see the session's
   environment. A custom `--server` argument conflicts with it.
 - A local server stops with the backend, including when the backend is killed
-  without a clean shutdown (Linux). The server is sent SIGTERM and shuts down
-  its MCP servers and shell commands itself.
+  without a clean shutdown (Linux). The spawn passes `die_with_parent()` from
+  `waypoint.process_lifetime`, which has the kernel send the server SIGTERM;
+  OpenCode stops its MCP servers and shell commands on that signal.
 
 ## The claude_tty composition
 

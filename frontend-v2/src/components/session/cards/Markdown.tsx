@@ -2,7 +2,7 @@
 
 import "katex/dist/katex.min.css";
 
-import { memo, useMemo, useRef, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from "react";
+import { memo, useMemo, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import ReactMarkdown, { type Components } from "react-markdown";
 
@@ -38,8 +38,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const code = useMemo(() => nodeToText(children).replace(/\n$/, ""), [children]);
   const lang = useMemo(() => fenceLanguage(children), [children]);
   const lines = useHighlightedFence(code, lang);
-  const pre = useRef<HTMLPreElement>(null);
-  useCodeFit(pre, lines ?? code);
+  const pre = useCodeFit(lines ?? code);
 
   return (
     <div className={styles.codeblock}>

@@ -9,7 +9,7 @@
   align-items: center;
   gap: 8px;
   min-height: 22px;
-  padding: 0 8px 0 12px;
+  padding: 0 6px 0 12px;
   font-size: var(--f-stamp);
   color: var(--faint);
   user-select: none;
@@ -29,7 +29,7 @@
 }
 
 .gutterCopy {
-  margin: 9px 9px 0 4px;
+  margin: 9px 6px 0 4px;
 }
 
 /* Never `overflow: auto`: WebKit can add that scrollbar after layout without moving what follows,
@@ -63,12 +63,13 @@
   font: inherit;
 }
 
-/* Touch: the 12px below a gutter block keeps its copy target clear of the next block's. The bar's
-   target reaches 12px into the code, never above the bar. */
+/* Touch: the 44px copy target reaches 3px past the block's right edge, into the bubble's padding.
+   The 12px below a gutter block keeps its target clear of the next block's. The bar's target
+   reaches 12px into the code, never above the bar. */
 @media not all and (hover: hover) and (pointer: fine) {
   .codehead {
     min-height: 32px;
-    padding-right: 15px;
+    padding-right: 12px;
   }
 
   .codehead .barCopy::after {
@@ -76,7 +77,7 @@
   }
 
   .gutterCopy {
-    margin-inline: 8px 15px;
+    margin-inline: 8px 12px;
   }
 
   .withGutter {

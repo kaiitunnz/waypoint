@@ -1,5 +1,6 @@
 import asyncio
 import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -67,6 +68,33 @@ def test_a_detached_child_dies_when_its_parent_is_killed(tmp_path) -> None:
     while _is_running(child) and time.time() < deadline:
         time.sleep(0.05)
     assert not _is_running(child)
+
+
+@linux_only
+def test_a_child_whose_parent_died_before_the_hook_never_runs() -> None:
+    # The backend runs under uvicorn, whose Python-level SIGTERM handler the
+    # child inherits and which would absorb a SIGTERM sent to itself.
+    script = textwrap.dedent("""
+        import os, signal, subprocess
+        from waypoint.process_lifetime import die_with_parent
+        signal.signal(signal.SIGTERM, lambda *_: None)
+        hook = die_with_parent()
+        os.getppid = lambda: 1  # as if the parent had already died
+        print(subprocess.Popen(["sleep", "30"], preexec_fn=hook).wait())
+        """)
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "PYTHONPATH": _SRC},
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.stdout.strip() == str(-signal.SIGKILL)
+
+
+def test_there_is_no_hook_where_the_signal_is_unavailable(monkeypatch) -> None:
+    monkeypatch.setattr(lifetime, "_PRCTL", None)
+    assert lifetime.die_with_parent() is None
 
 
 @linux_only

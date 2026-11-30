@@ -40,8 +40,10 @@ def die_with_parent() -> Callable[[], None] | None:
 
     def _arm() -> None:
         prctl(_PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)
-        # The parent may have died between the fork and the prctl call.
+        # The parent may have died between the fork and the prctl call. SIGKILL,
+        # because the child still has the backend's Python SIGTERM handler, which
+        # would absorb a SIGTERM and let it go on to exec.
         if os.getppid() != parent:
-            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGKILL)
 
     return _arm

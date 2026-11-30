@@ -11,6 +11,7 @@ import {
   tapOption,
   type PromptPick,
 } from "@waypoint/web-core/pendingAskActions";
+import { revealRegionProps } from "@waypoint/web-core/revealField";
 import type { PendingQuestionAsk } from "@waypoint/web-core/types";
 
 import { Button } from "@/components/ui/Button";
@@ -78,7 +79,7 @@ export function QuestionAsk({ ask, agent, now, openHref }: QuestionAskProps) {
           <OpenLink href={openHref} label="Answer" />
         </div>
       ) : single ? (
-        <div className={styles.body}>
+        <div className={styles.body} {...revealRegionProps}>
           <PromptField
             prompt={single}
             pick={picks[0]}

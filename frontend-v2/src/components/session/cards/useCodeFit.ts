@@ -21,13 +21,13 @@ export function useCodeFit(ref: RefObject<HTMLPreElement | null>, content: unkno
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(run);
     observer?.observe(pre);
     // The code is wider once its web font is in.
-    const fonts = typeof document === "undefined" ? undefined : document.fonts;
-    fonts?.addEventListener("loadingdone", run);
-    void fonts?.ready.then(run);
+    const { fonts } = document;
+    fonts.addEventListener("loadingdone", run);
+    void fonts.ready.then(run);
     return () => {
       measure.current = null;
       observer?.disconnect();
-      fonts?.removeEventListener("loadingdone", run);
+      fonts.removeEventListener("loadingdone", run);
     };
   }, [ref]);
 

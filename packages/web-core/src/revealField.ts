@@ -4,8 +4,8 @@ const MARGIN = 8;
 
 const REGION_ATTR = "data-reveal-region";
 
-// Marks a block that owns a field and the actions that act on it (Save, Send, Connect): the reveal keeps
-// the whole block in view, not only the field. A scroller inside the block is measured by the field alone.
+// Marks the block that owns a field and its actions (Save, Send, Connect): the reveal keeps the whole block in
+// view with the field. A scroller inside the block reveals the field alone.
 export const revealRegionProps = { [REGION_ATTR]: "" } as const;
 
 export interface Band {

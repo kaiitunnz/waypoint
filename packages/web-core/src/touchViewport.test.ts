@@ -315,9 +315,8 @@ describe("watchTouchViewport", () => {
     });
   });
 
-  describe("a scroll position that disagrees with the pan", () => {
-    // After a rise iOS can settle with the viewport's offset 59 above the scroll position (offset 251, scroll
-    // 310), the layout and the caret 59 short of the keyboard; a good rise reads the same in both.
+  describe("the scroll nudge", () => {
+    // A rise that leaves the offset 59 below the scroll position (scroll 310, offset 251).
     const desynced = (ctx: ReturnType<typeof setup>) => {
       ctx.doc.activeElement = TEXTAREA;
       ctx.heights.frame = 793;
@@ -325,187 +324,48 @@ describe("watchTouchViewport", () => {
       ctx.keyboardUp(483, 251);
     };
 
-    it("is nudged once the viewport has been quiet, in a home-screen app", () => {
+    it("follows the readings in a home-screen app", () => {
       const ctx = setup({ homeScreenApp: true });
       desynced(ctx);
       ctx.advance(119);
       expect(ctx.nudges()).toBe(0);
       ctx.advance(1);
       expect(ctx.nudges()).toBe(1);
-    });
-
-    it("listens for touches and selection changes only in a home-screen app", () => {
-      const phone = setup();
-      expect(phone.win.added).not.toContain("touchstart");
-      expect(phone.doc.added).not.toContain("selectionchange");
-      const app = setup({ homeScreenApp: true });
-      expect(app.win.added).toEqual(expect.arrayContaining(["touchstart", "touchend", "touchcancel"]));
-      expect(app.doc.added).toContain("selectionchange");
-    });
-
-    it("is not nudged outside a home-screen app, where the offset is relative to the layout viewport", () => {
-      const ctx = setup();
-      desynced(ctx);
-      ctx.advance(1000);
-      expect(ctx.nudges()).toBe(0);
-    });
-
-    it("is not nudged when the scroll and the offset agree", () => {
-      const ctx = setup({ homeScreenApp: true });
-      ctx.doc.activeElement = TEXTAREA;
-      ctx.heights.frame = 793;
-      ctx.win.scrollY = 310;
-      ctx.keyboardUp(483, 310);
-      ctx.advance(1000);
-      expect(ctx.nudges()).toBe(0);
-    });
-
-    it("is not nudged with the keyboard closed", () => {
-      const ctx = setup({ homeScreenApp: true });
-      ctx.win.scrollY = 310;
-      ctx.keyboardUp(852, 0);
-      ctx.advance(1000);
-      expect(ctx.nudges()).toBe(0);
-    });
-
-    it("is measured when the wait ends, not when it began", () => {
-      const ctx = setup({ homeScreenApp: true });
-      desynced(ctx);
-      ctx.viewport.offsetTop = 310;
-      ctx.advance(1000);
-      expect(ctx.nudges()).toBe(0);
-    });
-
-    it("waits again after every reading of the viewport", () => {
-      const ctx = setup({ homeScreenApp: true });
-      desynced(ctx);
-      ctx.advance(100);
-      ctx.viewport.fire("scroll");
-      ctx.flush();
-      ctx.advance(100);
-      expect(ctx.nudges()).toBe(0);
-      ctx.advance(20);
-      expect(ctx.nudges()).toBe(1);
-    });
-
-    it("waits again after the selection changes", () => {
-      const ctx = setup({ homeScreenApp: true });
-      desynced(ctx);
-      ctx.advance(100);
-      ctx.doc.fire("selectionchange");
-      ctx.advance(100);
-      expect(ctx.nudges()).toBe(0);
-      ctx.advance(20);
-      expect(ctx.nudges()).toBe(1);
-    });
-
-    it("is left alone while a finger is down, and nudged once it is lifted and the wait is over", () => {
-      const ctx = setup({ homeScreenApp: true });
-      desynced(ctx);
-      ctx.win.fire("touchstart", { touches: { length: 1 } });
-      ctx.advance(1000);
-      expect(ctx.nudges()).toBe(0);
-      ctx.win.fire("touchend", { touches: { length: 0 } });
-      ctx.advance(119);
-      expect(ctx.nudges()).toBe(0);
-      ctx.advance(1);
-      expect(ctx.nudges()).toBe(1);
-    });
-
-    it("treats a cancelled touch as lifted", () => {
-      const ctx = setup({ homeScreenApp: true });
-      desynced(ctx);
-      ctx.win.fire("touchstart", { touches: { length: 1 } });
-      ctx.win.fire("touchcancel", { touches: { length: 0 } });
-      ctx.advance(120);
-      expect(ctx.nudges()).toBe(1);
-    });
-
-    it("is nudged once per keyboard rise, however long the state stays", () => {
-      const ctx = setup({ homeScreenApp: true });
-      desynced(ctx);
-      ctx.advance(120);
-      for (let i = 0; i < 4; i += 1) {
-        ctx.viewport.fire("scroll");
-        ctx.flush();
-        ctx.advance(120);
-      }
-      expect(ctx.nudges()).toBe(1);
-    });
-
-    it("is nudged again at the next rise", () => {
-      const ctx = setup({ homeScreenApp: true });
-      desynced(ctx);
-      ctx.advance(120);
       ctx.keyboardUp(852, 0);
       desynced(ctx);
       ctx.advance(120);
       expect(ctx.nudges()).toBe(2);
     });
 
-    it("is left alone while any of several fingers is down", () => {
-      const ctx = setup({ homeScreenApp: true });
+    it("is left out of any other client, listeners included", () => {
+      const ctx = setup();
       desynced(ctx);
-      ctx.win.fire("touchstart", { touches: { length: 1 } });
-      ctx.win.fire("touchstart", { touches: { length: 2 } });
-      ctx.win.fire("touchend", { touches: { length: 1 } });
       ctx.advance(1000);
       expect(ctx.nudges()).toBe(0);
-      ctx.win.fire("touchend", { touches: { length: 0 } });
-      ctx.advance(120);
-      expect(ctx.nudges()).toBe(1);
+      expect(ctx.win.added).not.toContain("touchstart");
+      expect(ctx.doc.added).not.toContain("selectionchange");
     });
 
-    it("is not nudged again when the state clears and comes back within the same rise", () => {
+    it("does nothing with the keyboard closed", () => {
       const ctx = setup({ homeScreenApp: true });
-      desynced(ctx);
-      ctx.advance(120);
       ctx.win.scrollY = 310;
-      ctx.viewport.offsetTop = 310;
-      ctx.viewport.fire("scroll");
-      ctx.flush();
-      ctx.advance(120);
-      ctx.viewport.offsetTop = 251;
-      ctx.viewport.fire("scroll");
-      ctx.flush();
-      ctx.advance(120);
-      expect(ctx.nudges()).toBe(1);
+      ctx.keyboardUp(852, 0);
+      ctx.advance(1000);
+      expect(ctx.nudges()).toBe(0);
     });
 
-    it("moves the scroll 1px up and puts it back on the next frame", () => {
-      const ctx = setup({ homeScreenApp: true });
-      desynced(ctx);
-      ctx.advance(120);
-      expect(ctx.scrolls).toEqual([309]);
-      ctx.flush();
-      expect(ctx.scrolls).toEqual([309, 310]);
-    });
-
-    it("puts the scroll back at once when it stops between the two", () => {
+    it("is disposed with the watcher, putting the scroll back", () => {
       const ctx = setup({ homeScreenApp: true });
       desynced(ctx);
       ctx.advance(120);
       ctx.stop();
       expect(ctx.scrolls).toEqual([309, 310]);
-      ctx.flush();
-      expect(ctx.scrolls).toEqual([309, 310]);
-    });
-
-    it("stops with the watcher", () => {
-      const ctx = setup({ homeScreenApp: true });
-      desynced(ctx);
-      ctx.stop();
-      ctx.advance(1000);
-      expect(ctx.nudges()).toBe(0);
-      ctx.win.fire("touchend", { touches: { length: 0 } });
-      ctx.doc.fire("selectionchange");
-      ctx.advance(1000);
-      expect(ctx.nudges()).toBe(0);
+      expect(ctx.frames.size).toBe(0);
     });
   });
 
   describe("the part of the screen the keyboard leaves free", () => {
-    it("is handed to the reveal in the coordinates of the page's own rects", () => {
+    it("starts at the screen's top where rects are relative to the screen", () => {
       // iOS reports rects relative to the screen: the frame's top edge sits at -offsetTop.
       const ctx = setup();
       ctx.doc.activeElement = TEXTAREA;

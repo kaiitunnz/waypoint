@@ -4,7 +4,6 @@ import {
   isTextEntry,
   KEYBOARD_CLOSED,
   keyboardState,
-  scrollBelowOffset,
   publishKeyboard,
   viewportShrunk,
   watchKeyboard,
@@ -330,17 +329,5 @@ describe("publishKeyboard", () => {
     publishKeyboard(fake, KEYBOARD_CLOSED);
     expect(values.size).toBe(0);
     expect("keyboard" in dataset).toBe(false);
-  });
-});
-
-describe("scrollBelowOffset", () => {
-  it("is how far the scroll position lies below the visual viewport's offset", () => {
-    expect(scrollBelowOffset(310, 251)).toBe(59);
-  });
-
-  it("is 0 when they agree, the offset is below the scroll, or the gap is within rounding", () => {
-    expect(scrollBelowOffset(310, 310)).toBe(0);
-    expect(scrollBelowOffset(251, 310)).toBe(0);
-    expect(scrollBelowOffset(310, 304)).toBe(0);
   });
 });

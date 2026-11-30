@@ -1,16 +1,15 @@
 import { createFrameRestore, frameIsShort } from "./frameRestore";
 import {
   KEYBOARD_CLOSED,
-  scrollBelowOffset,
   viewportShrunk,
   watchKeyboard,
   type FocusTarget,
   type KeyboardDocument,
   type KeyboardState,
   type KeyboardWindow,
-  type ListenerEvent,
 } from "./keyboardInset";
 import type { Band } from "./revealField";
+import { createScrollNudge, type ScrollNudgeWindow } from "./scrollNudge";
 
 export interface Box {
   height(): number;
@@ -27,16 +26,7 @@ export interface BoxHost {
   lift(): () => void;
 }
 
-export interface TouchViewportWindow extends KeyboardWindow {
-  scrollY: number;
-  scrollTo(x: number, y: number): void;
-  setTimeout(callback: () => void, ms: number): number;
-  clearTimeout(handle: number): void;
-}
-
-// The viewport and the selection have to be quiet this long, and no finger down, before the scroll position
-// is compared with the pan: iOS settles its own pan within a frame or two of the keyboard rising.
-const SETTLE_MS = 120;
+export type TouchViewportWindow = KeyboardWindow & ScrollNudgeWindow;
 
 export interface TouchViewportEnv {
   win: TouchViewportWindow;
@@ -46,15 +36,12 @@ export interface TouchViewportEnv {
   // pan as the visual viewport's offset.
   homeScreenApp: boolean;
   publish(state: KeyboardState): void;
-  // `visible` is the part of the screen the keyboard leaves free, in `getBoundingClientRect` coordinates.
   reveal(visible: Band): void;
 }
 
-// Watches the on-screen keyboard. Each reading `watchKeyboard` takes publishes it, reveals the focused field
-// when the keyboard rises, its visible height changes or focus moves to another field, and in a home-screen
-// app restores the frame the keyboard leaves short. A home-screen app also gets one scroll nudge per rise
-// that settles with the scroll position below the viewport's offset, once the viewport, the selection and
-// the touches have been quiet. Returns a stop.
+// Publishes the on-screen keyboard and reveals the focused field when the keyboard rises, its visible
+// height changes or focus moves to another field. In a home-screen app it also restores the frame the
+// keyboard leaves short and nudges a scroll position that settles below the viewport's offset. Returns a stop.
 export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, reveal }: TouchViewportEnv): () => void {
   const viewport = win.visualViewport;
   if (!viewport) {
@@ -63,6 +50,7 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
   }
   const frame = host.measure("frame");
   const screen = homeScreenApp ? host.measure("screen") : null;
+  const nudge = homeScreenApp ? createScrollNudge({ win, doc, offsetTop: () => viewport.offsetTop }) : null;
   const restore = screen
     ? createFrameRestore({
         // Not while the keyboard is in the way, whether or not a field has focus: a keyboard dismissed
@@ -77,38 +65,9 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
   let state = KEYBOARD_CLOSED;
   let focus: FocusTarget | null = null;
   let revealFrame: number | null = null;
-  let settleTimer: number | null = null;
-  let touching = false;
-  // A nudge that leaves the state as it was is not repeated: it would only make the page jitter.
-  let nudged = false;
-  let nudgeFrame: number | null = null;
-  let nudgeFrom = 0;
-  const stopSettle = () => {
-    if (settleTimer !== null) win.clearTimeout(settleTimer);
-    settleTimer = null;
-  };
-  // Moves the scroll position off its place and back a frame later, which makes iOS read the pan again.
-  const nudge = () => {
-    nudgeFrom = win.scrollY;
-    win.scrollTo(0, nudgeFrom - 1);
-    nudgeFrame = win.requestAnimationFrame(() => {
-      nudgeFrame = null;
-      win.scrollTo(0, nudgeFrom);
-    });
-  };
-  const settle = () => {
-    settleTimer = null;
-    if (nudged || touching || scrollBelowOffset(win.scrollY, viewport.offsetTop) === 0) return;
-    nudged = true;
-    nudge();
-  };
-  const waitForQuiet = () => {
-    stopSettle();
-    if (homeScreenApp && state.visibleHeight !== null) settleTimer = win.setTimeout(settle, SETTLE_MS);
-  };
   const visibleBand = (): Band => {
-    // The frame's top edge says how far the page is panned in these coordinates: iOS reports them relative to
-    // the screen, an engine that follows the spec relative to the layout viewport.
+    // iOS reports rects relative to the screen, where the frame's top edge sits at -offsetTop; an engine that
+    // follows the spec reports them relative to the layout viewport, where it sits at 0. Adding it covers both.
     const top = viewport.offsetTop + frame.top();
     return { top, bottom: top + viewport.height };
   };
@@ -128,38 +87,16 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
       } else if (reading.focus !== focus) {
         reveal(visibleBand());
       }
-    } else {
-      nudged = false;
     }
     state = next;
     focus = reading.focus;
-    waitForQuiet();
+    nudge?.check(next.visibleHeight !== null);
   });
-
-  // A finger on the screen is the person scrolling or dragging a selection handle; the scroll is theirs.
-  const touch = (event: ListenerEvent) => {
-    touching = (event.touches?.length ?? 0) > 0;
-    if (!touching) waitForQuiet();
-  };
-  const unlisten: (() => void)[] = [];
-  if (homeScreenApp) {
-    for (const type of ["touchstart", "touchend", "touchcancel"]) {
-      win.addEventListener(type, touch, { passive: true });
-      unlisten.push(() => win.removeEventListener(type, touch));
-    }
-    doc.addEventListener("selectionchange", waitForQuiet);
-    unlisten.push(() => doc.removeEventListener("selectionchange", waitForQuiet));
-  }
 
   return () => {
     stop();
-    for (const remove of unlisten) remove();
+    nudge?.dispose();
     restore?.dispose();
-    stopSettle();
-    if (nudgeFrame !== null) {
-      win.cancelAnimationFrame(nudgeFrame);
-      win.scrollTo(0, nudgeFrom);
-    }
     if (revealFrame !== null) win.cancelAnimationFrame(revealFrame);
     frame.remove();
     screen?.remove();

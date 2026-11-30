@@ -33,9 +33,9 @@ const boxes: BoxHost = {
   },
 };
 
-// Publishes the on-screen keyboard on <html>, keeps the focused field in view and, in an iOS home-screen
-// app, restores its frame and corrects a scroll position the keyboard rise leaves below the viewport.
-// Mount once, near the root; a pointer client has no on-screen keyboard.
+// Publishes the on-screen keyboard on <html> and keeps the focused field in view; in an iOS home-screen app it
+// also restores the frame and nudges the scroll. Mount once, near the root; a pointer client has no on-screen
+// keyboard.
 export function useKeyboardInsetVar() {
   const pointer = useMediaQuery(POINTER_QUERY);
   useEffect(() => {

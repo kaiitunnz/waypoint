@@ -25,7 +25,7 @@ describe("scrollDelta", () => {
   describe("with the block that holds the field and its actions", () => {
     const field = { top: 300, bottom: 344 };
 
-    it("scrolls until the whole block is in view when the field already is", () => {
+    it("scrolls the block's bottom into view when the field already is, and not when the block fits", () => {
       expect(scrollDelta(field, view, { top: 300, bottom: 420 })).toBe(0);
       expect(scrollDelta(field, view, { top: 300, bottom: 540 })).toBe(48);
     });
@@ -34,8 +34,8 @@ describe("scrollDelta", () => {
       expect(scrollDelta(field, view, { top: 250, bottom: 1200 })).toBe(300);
     });
 
-    it("scrolls up to a field above the view when the block fits", () => {
-      expect(scrollDelta({ top: -40, bottom: 4 }, view, { top: -40, bottom: 200 })).toBe(-48);
+    it("scrolls up to a field above the view when the block fits, whatever lies above the field", () => {
+      expect(scrollDelta({ top: -40, bottom: 4 }, view, { top: -100, bottom: 200 })).toBe(-48);
     });
 
     it("lines up the top of a field above the view when the block is taller than the view", () => {

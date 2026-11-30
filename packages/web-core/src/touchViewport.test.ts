@@ -18,12 +18,13 @@ function target() {
 // An iPhone 852px tall: `screen` is what `100lvh` measures, `frame` the fixed `inset: 0` box.
 function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visible = 852 } = {}) {
   const heights = { frame, screen: 852 };
+  const tops = { frame: 0, screen: 0 };
   const boxes: { kind: "frame" | "screen" | "lift"; removed: boolean }[] = [];
   const host: BoxHost = {
     measure(kind) {
       const box = { kind, removed: false };
       boxes.push(box);
-      return { height: () => heights[kind], remove: () => void (box.removed = true) };
+      return { height: () => heights[kind], top: () => tops[kind], remove: () => void (box.removed = true) };
     },
     lift() {
       const box = { kind: "lift" as const, removed: false };
@@ -60,6 +61,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
   const published: unknown[] = [];
   const reveal = vi.fn();
   const correctPan = vi.fn();
+  const resyncCaret = vi.fn();
   const stop = watchTouchViewport({
     win: win as unknown as TouchViewportWindow,
     doc: doc as unknown as KeyboardDocument,
@@ -68,6 +70,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     publish: (state) => void published.push(state),
     reveal,
     correctPan,
+    resyncCaret,
   });
 
   // Runs the animation frames queued so far.
@@ -90,7 +93,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     viewport.fire("resize");
     flush();
   };
-  return { heights, boxes, viewport, win, doc, published, reveal, correctPan, stop, flush, advance, lifts, keyboardUp, timers, frames };
+  return { heights, tops, boxes, viewport, win, doc, published, reveal, correctPan, resyncCaret, stop, flush, advance, lifts, keyboardUp, timers, frames };
 }
 
 describe("watchTouchViewport", () => {
@@ -379,6 +382,107 @@ describe("watchTouchViewport", () => {
       ctx.stop();
       ctx.advance(1000);
       expect(ctx.correctPan).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the part of the screen the keyboard leaves free", () => {
+    it("is handed to the reveal in the coordinates of the page's own rects", () => {
+      // iOS reports rects relative to the screen: the frame's top edge sits at -offsetTop.
+      const ctx = setup();
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.heights.frame = 793;
+      ctx.tops.frame = -310;
+      ctx.keyboardUp(483, 310);
+      ctx.flush();
+      expect(ctx.reveal).toHaveBeenCalledWith({ top: 0, bottom: 483 });
+    });
+
+    it("starts at the pan where rects follow the layout viewport", () => {
+      const ctx = setup();
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.keyboardUp(483, 250);
+      ctx.flush();
+      expect(ctx.reveal).toHaveBeenCalledWith({ top: 250, bottom: 733 });
+    });
+  });
+
+  describe("the caret once the viewport has settled", () => {
+    it("is asked for again once, after a rise", () => {
+      const ctx = setup();
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.keyboardUp(483, 0);
+      ctx.advance(119);
+      expect(ctx.resyncCaret).not.toHaveBeenCalled();
+      ctx.advance(1);
+      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
+      ctx.advance(1000);
+      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for the viewport to be quiet", () => {
+      const ctx = setup();
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.keyboardUp(483, 0);
+      ctx.advance(100);
+      ctx.keyboardUp(483, 100);
+      ctx.advance(100);
+      expect(ctx.resyncCaret).not.toHaveBeenCalled();
+      ctx.advance(20);
+      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
+    });
+
+    it("is left alone for a pan alone, which the person may be making", () => {
+      const ctx = setup();
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.keyboardUp(483, 0);
+      ctx.advance(200);
+      ctx.keyboardUp(483, 80);
+      ctx.advance(200);
+      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
+    });
+
+    it("is asked for again when focus moves to another field", () => {
+      const ctx = setup();
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.keyboardUp(483, 0);
+      ctx.advance(200);
+      ctx.doc.activeElement = INPUT;
+      ctx.doc.fire("focusin");
+      ctx.flush();
+      ctx.advance(200);
+      expect(ctx.resyncCaret).toHaveBeenCalledTimes(2);
+    });
+
+    it("follows a correction of the pan", () => {
+      const ctx = setup();
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.heights.frame = 793;
+      ctx.keyboardUp(483, 369);
+      ctx.advance(120);
+      expect(ctx.correctPan).toHaveBeenCalledWith(59);
+      expect(ctx.resyncCaret).not.toHaveBeenCalled();
+      ctx.keyboardUp(483, 310);
+      ctx.advance(120);
+      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not delayed for good by a pan that cannot be corrected", () => {
+      const ctx = setup();
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.heights.frame = 793;
+      ctx.keyboardUp(483, 369);
+      ctx.advance(2000);
+      expect(ctx.correctPan).toHaveBeenCalledTimes(2);
+      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not asked for with the keyboard closed", () => {
+      const ctx = setup();
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.keyboardUp(483, 0);
+      ctx.keyboardUp(852, 0);
+      ctx.advance(1000);
+      expect(ctx.resyncCaret).not.toHaveBeenCalled();
     });
   });
 });

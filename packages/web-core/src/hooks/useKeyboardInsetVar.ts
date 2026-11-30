@@ -25,7 +25,7 @@ function addBox(css: string): HTMLElement {
 const boxes: BoxHost = {
   measure(kind) {
     const box = addBox(kind === "frame" ? FRAME_CSS : SCREEN_CSS);
-    return { height: () => box.getBoundingClientRect().height, remove: () => box.remove() };
+    return { height: () => box.getBoundingClientRect().height, top: () => box.getBoundingClientRect().top, remove: () => box.remove() };
   },
   lift() {
     const box = addBox(LIFT_CSS);
@@ -47,13 +47,12 @@ export function useKeyboardInsetVar() {
       // `navigator.standalone` is iOS's own; `display-mode: standalone` also matches Android installs.
       homeScreenApp: (navigator as Navigator & { standalone?: boolean }).standalone === true,
       publish: (state) => publishKeyboard(root, state),
-      reveal: () => revealFocusedField(document, window),
-      correctPan: (px) => {
-        window.scrollBy(0, -px);
-        // The caret is drawn from the scroll position WebKit last saw, so ask for it again.
+      reveal: (visible) => revealFocusedField(document, window, visible),
+      correctPan: (px) => window.scrollBy(0, -px),
+      resyncCaret: () => {
         const field = document.activeElement;
         if ((field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.selectionStart !== null) {
-          field.setSelectionRange(field.selectionStart, field.selectionEnd);
+          field.setSelectionRange(field.selectionStart, field.selectionEnd, field.selectionDirection ?? undefined);
         }
       },
     });

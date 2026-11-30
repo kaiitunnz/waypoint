@@ -45,6 +45,32 @@ def _is_running(pid: int) -> bool:
     return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
 
+def _child_dies_with_its_parent(script: str, pid_file: Path) -> None:
+    """Run ``script`` as the parent, which writes its child's pid to ``pid_file``,
+    SIGKILL it, and expect the child to exit."""
+    parent = subprocess.Popen(
+        [sys.executable, "-c", script], env={**os.environ, "PYTHONPATH": _SRC}
+    )
+    child = 0
+    try:
+        deadline = time.monotonic() + 10
+        while not (pid_file.exists() and pid_file.read_text()):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        child = int(pid_file.read_text())
+        parent.kill()  # SIGKILL: no shutdown path runs
+        parent.wait(timeout=10)
+        deadline = time.monotonic() + 5
+        while _is_running(child) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _is_running(child)
+    finally:
+        parent.kill()
+        parent.wait()
+        if child and _is_running(child):
+            os.kill(child, signal.SIGKILL)
+
+
 @linux_only
 def test_a_detached_child_dies_when_its_parent_is_killed(tmp_path) -> None:
     pid_file = tmp_path / "child.pid"
@@ -55,27 +81,7 @@ def test_a_detached_child_dies_when_its_parent_is_killed(tmp_path) -> None:
         open({str(pid_file)!r}, "w").write(str(child.pid))
         time.sleep(60)
         """)
-    parent = subprocess.Popen(
-        [sys.executable, "-c", script], env={**os.environ, "PYTHONPATH": _SRC}
-    )
-    child = 0
-    try:
-        deadline = time.time() + 10
-        while not (pid_file.exists() and pid_file.read_text()):
-            assert time.time() < deadline
-            time.sleep(0.05)
-        child = int(pid_file.read_text())
-        parent.kill()  # SIGKILL: no shutdown path runs
-        parent.wait(timeout=10)
-        deadline = time.time() + 5
-        while _is_running(child) and time.time() < deadline:
-            time.sleep(0.05)
-        assert not _is_running(child)
-    finally:
-        parent.kill()
-        parent.wait()
-        if child and _is_running(child):
-            os.kill(child, signal.SIGKILL)
+    _child_dies_with_its_parent(script, pid_file)
 
 
 @linux_only
@@ -115,27 +121,7 @@ def test_an_inherited_python_sigterm_handler_does_not_absorb_the_signal(
             time.sleep(10)
         subprocess.Popen(["sleep", "30"], preexec_fn=hook).wait()
         """)
-    parent = subprocess.Popen(
-        [sys.executable, "-c", script], env={**os.environ, "PYTHONPATH": _SRC}
-    )
-    child = 0
-    try:
-        deadline = time.time() + 10
-        while not (pid_file.exists() and pid_file.read_text()):
-            assert time.time() < deadline
-            time.sleep(0.05)
-        child = int(pid_file.read_text())
-        parent.kill()
-        parent.wait(timeout=10)
-        deadline = time.time() + 5
-        while _is_running(child) and time.time() < deadline:
-            time.sleep(0.05)
-        assert not _is_running(child)
-    finally:
-        parent.kill()
-        parent.wait()
-        if child and _is_running(child):
-            os.kill(child, signal.SIGKILL)
+    _child_dies_with_its_parent(script, pid_file)
 
 
 @linux_only
@@ -188,4 +174,4 @@ async def test_the_local_opencode_server_stops_when_its_backend_is_killed(
                 backend.kill()
                 await backend.wait()
             if server and _is_running(server):
-                os.kill(server, 9)
+                os.kill(server, signal.SIGKILL)

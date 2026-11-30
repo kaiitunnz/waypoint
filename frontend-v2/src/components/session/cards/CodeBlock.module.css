@@ -63,7 +63,7 @@
   font: inherit;
 }
 
-/* Touch: the 44px copy target reaches 3px past the block's right edge, into the bubble's padding.
+/* Touch: the 44px copy target reaches 3px past the block's right edge, into the host's padding.
    The 12px below a gutter block keeps its target clear of the next block's. The bar's target
    reaches 12px into the code, never above the bar. */
 @media not all and (hover: hover) and (pointer: fine) {

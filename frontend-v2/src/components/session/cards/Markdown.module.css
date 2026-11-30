@@ -116,11 +116,12 @@
   background: var(--code-surface, var(--sunken));
 }
 
+/* A fence that names a language has a bar above its code. */
 .codehead {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 26px;
+  min-height: 22px;
   padding: 0 8px 0 12px;
   font-size: var(--f-stamp);
   color: var(--faint);
@@ -131,26 +132,27 @@
   min-width: 0;
 }
 
-.codeCopy {
+.barCopy {
   margin-left: auto;
 }
 
-@media not all and (hover: hover) and (pointer: fine) {
-  /* The copy button's 44px target lies inside the bar. */
-  .codehead {
-    min-height: 44px;
-    padding-right: 15px;
-  }
+/* Any other fence has its copy button in a gutter beside the code, level with the first line. */
+.withGutter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.gutterCopy {
+  margin: 9px 9px 0 4px;
 }
 
 /* Never `overflow: auto`: WebKit can add that scrollbar after layout without moving what follows,
    so it covers the next line. A block whose code fits has `data-fit` and no scrollbar. */
 .pre {
   margin: 0;
-  padding: 2px 12px 8px;
   overflow-x: scroll;
   overflow-y: hidden;
-  border-radius: 0 0 8px 8px;
   font-family: var(--mono);
   font-size: var(--f-diff);
   line-height: var(--lh-diff);
@@ -158,8 +160,44 @@
   white-space: pre;
 }
 
+.withBar .pre {
+  padding: 0 12px 8px;
+  border-radius: 0 0 8px 8px;
+}
+
+.withGutter .pre {
+  padding: 8px 2px 8px 12px;
+  border-radius: 8px 0 0 8px;
+}
+
 .pre[data-fit] {
   overflow: clip;
+}
+
+/* The copy button's 44px target reaches past the bar into the code, and past a gutter block into
+   the margins around it; a gutter block's 12px below keeps it clear of the next block's target
+   and of the bubble's own copy button. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .codehead {
+    min-height: 32px;
+    padding-right: 15px;
+  }
+
+  .codehead .barCopy::after {
+    inset: -9px -15px -21px;
+  }
+
+  .gutterCopy {
+    margin: 9px 15px 0 8px;
+  }
+
+  .withGutter {
+    margin-bottom: 12px;
+  }
+
+  .md .withGutter + :global(.rsv-row) {
+    height: 20px;
+  }
 }
 
 .pre code {

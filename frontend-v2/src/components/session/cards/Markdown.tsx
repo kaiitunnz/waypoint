@@ -40,12 +40,16 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const lines = useHighlightedFence(code, lang);
   const pre = useCodeFit(lines ?? code);
 
+  const copy = <CopyButton text={code} className={lang ? styles.barCopy : styles.gutterCopy} label="Copy code" />;
+
   return (
-    <div className={styles.codeblock}>
-      <div className={styles.codehead}>
-        {lang ? <Cut className={styles.codelang} text={lang} /> : null}
-        <CopyButton text={code} className={styles.codeCopy} label="Copy code" />
-      </div>
+    <div className={cx(styles.codeblock, lang ? styles.withBar : styles.withGutter)}>
+      {lang ? (
+        <div className={styles.codehead}>
+          <Cut className={styles.codelang} text={lang} />
+          {copy}
+        </div>
+      ) : null}
       <pre ref={pre} className={cx(styles.pre, lines && highlight.hl)}>
         {lines
           ? lines.map((tokens, index) => (
@@ -56,6 +60,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
             ))
           : children}
       </pre>
+      {lang ? null : copy}
     </div>
   );
 }

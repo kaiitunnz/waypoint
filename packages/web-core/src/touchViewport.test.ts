@@ -316,7 +316,7 @@ describe("watchTouchViewport", () => {
   });
 
   describe("the scroll nudge", () => {
-    // A rise that leaves the offset 59 below the scroll position (scroll 310, offset 251).
+    // A rise that leaves the scroll position 59 below the offset (scroll 310, offset 251).
     const desynced = (ctx: ReturnType<typeof setup>) => {
       ctx.doc.activeElement = TEXTAREA;
       ctx.heights.frame = 793;
@@ -335,6 +335,14 @@ describe("watchTouchViewport", () => {
       desynced(ctx);
       ctx.advance(120);
       expect(ctx.nudges()).toBe(2);
+    });
+
+    it("reads the viewport's offset when the wait ends", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.viewport.offsetTop = 310;
+      ctx.advance(1000);
+      expect(ctx.nudges()).toBe(0);
     });
 
     it("is left out of any other client, listeners included", () => {

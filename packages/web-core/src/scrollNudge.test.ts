@@ -14,7 +14,7 @@ function target() {
 
 const finger = (count: number) => ({ touches: { length: count } });
 
-// A rise that left the offset 59 below where the scroll position says the page is: scroll 310, offset 251.
+// A rise that left the scroll position 59 below the offset: scroll 310, offset 251.
 function setup() {
   let now = 0;
   let next = 1;

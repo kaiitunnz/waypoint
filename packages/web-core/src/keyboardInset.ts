@@ -61,9 +61,13 @@ export function isTextEntry(element: FocusTarget | null): boolean {
   return element.isContentEditable === true;
 }
 
-interface Listenable {
-  addEventListener(type: string, listener: () => void): void;
-  removeEventListener(type: string, listener: () => void): void;
+export interface ListenerEvent {
+  touches?: { length: number };
+}
+
+export interface Listenable {
+  addEventListener(type: string, listener: (event: ListenerEvent) => void, options?: { passive?: boolean }): void;
+  removeEventListener(type: string, listener: (event: ListenerEvent) => void): void;
 }
 
 // What the watcher reads; narrow so tests run without a DOM.

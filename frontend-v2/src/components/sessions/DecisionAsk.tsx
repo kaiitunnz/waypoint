@@ -2,6 +2,7 @@
 
 import { needsHref } from "@waypoint/web-core/needsYou";
 import { askBodyLine, askPreview, askTitle, decisionView, inlineCommand, planPreview } from "@waypoint/web-core/pendingAskActions";
+import { revealRegionProps } from "@waypoint/web-core/revealField";
 import type { PendingApprovalAsk, PendingPlanAsk } from "@waypoint/web-core/types";
 import { splitPath } from "@waypoint/web-core/workspacePaths";
 
@@ -78,18 +79,20 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
     <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>
       {headline}
       {command}
-      {reply.noteOpen ? (
-        <div className={styles.note}>
-          <TextInput autoFocus {...reply.noteProps} />
-        </div>
-      ) : null}
-      <div className={styles.actions}>
-        <DecisionButtons reply={reply} />
-        {reply.offersNote ? (
-          <Button variant="text" size="sm" className={styles.end} onClick={reply.openNote}>
-            Add note
-          </Button>
+      <div {...revealRegionProps}>
+        {reply.noteOpen ? (
+          <div className={styles.note}>
+            <TextInput autoFocus {...reply.noteProps} />
+          </div>
         ) : null}
+        <div className={styles.actions}>
+          <DecisionButtons reply={reply} />
+          {reply.offersNote ? (
+            <Button variant="text" size="sm" className={styles.end} onClick={reply.openNote}>
+              Add note
+            </Button>
+          ) : null}
+        </div>
       </div>
       {status}
     </AskCard>

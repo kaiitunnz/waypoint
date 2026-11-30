@@ -25,7 +25,7 @@ function addBox(css: string): HTMLElement {
 const boxes: BoxHost = {
   measure(kind) {
     const box = addBox(kind === "frame" ? FRAME_CSS : SCREEN_CSS);
-    return { height: () => box.getBoundingClientRect().height, remove: () => box.remove() };
+    return { height: () => box.getBoundingClientRect().height, top: () => box.getBoundingClientRect().top, remove: () => box.remove() };
   },
   lift() {
     const box = addBox(LIFT_CSS);
@@ -33,8 +33,9 @@ const boxes: BoxHost = {
   },
 };
 
-// Publishes the on-screen keyboard on <html>, keeps the focused field in view and restores an iOS
-// home-screen app's frame. Mount once, near the root; a pointer client has no on-screen keyboard.
+// Publishes the on-screen keyboard on <html> and keeps the focused field in view; in an iOS home-screen app it
+// also restores the frame and nudges the scroll. Mount once, near the root; a pointer client has no on-screen
+// keyboard.
 export function useKeyboardInsetVar() {
   const pointer = useMediaQuery(POINTER_QUERY);
   useEffect(() => {
@@ -47,7 +48,7 @@ export function useKeyboardInsetVar() {
       // `navigator.standalone` is iOS's own; `display-mode: standalone` also matches Android installs.
       homeScreenApp: (navigator as Navigator & { standalone?: boolean }).standalone === true,
       publish: (state) => publishKeyboard(root, state),
-      reveal: () => revealFocusedField(document, window),
+      reveal: (visible) => revealFocusedField(document, window, visible),
     });
   }, [pointer]);
 }

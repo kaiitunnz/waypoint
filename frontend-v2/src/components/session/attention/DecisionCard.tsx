@@ -4,6 +4,7 @@ import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
 import { retryWhileNotReady } from "@waypoint/web-core/pendingAskActions";
+import { revealRegionProps } from "@waypoint/web-core/revealField";
 import type { ApprovalAction } from "@waypoint/web-core/session/approvals";
 import type { PendingAsk } from "@waypoint/web-core/types";
 
@@ -81,39 +82,41 @@ export function DecisionCard<Id extends string>({
         <CopyButton text={copyText} label={copyLabel} />
       </div>
       <div className={styles.body}>{children}</div>
-      {supportsNote && noteOpen ? (
-        <TextArea
-          autoFocus
-          rows={2}
-          value={note}
-          disabled={busy}
-          aria-label="Note"
-          placeholder="Note"
-          onChange={(event) => {
-            setNote(event.target.value);
-            dismiss();
-          }}
-          onKeyDown={onNoteKey}
-        />
-      ) : null}
-      <div className={styles.actions}>
-        {actions.map((action) => (
-          <Button
-            key={action.id}
-            variant={action.primary ? "primary" : "text"}
-            size="sm"
+      <div className={styles.foot} {...revealRegionProps}>
+        {supportsNote && noteOpen ? (
+          <TextArea
+            autoFocus
+            rows={2}
+            value={note}
             disabled={busy}
-            busy={sending(action.id)}
-            onClick={() => run(action.id)}
-          >
-            {sending(action.id) && action.loadingLabel ? action.loadingLabel : action.label}
-          </Button>
-        ))}
-        {supportsNote && !noteOpen ? (
-          <Button variant="text" size="sm" className={styles.end} disabled={busy} onClick={() => setNoteOpen(true)}>
-            Add note
-          </Button>
+            aria-label="Note"
+            placeholder="Note"
+            onChange={(event) => {
+              setNote(event.target.value);
+              dismiss();
+            }}
+            onKeyDown={onNoteKey}
+          />
         ) : null}
+        <div className={styles.actions}>
+          {actions.map((action) => (
+            <Button
+              key={action.id}
+              variant={action.primary ? "primary" : "text"}
+              size="sm"
+              disabled={busy}
+              busy={sending(action.id)}
+              onClick={() => run(action.id)}
+            >
+              {sending(action.id) && action.loadingLabel ? action.loadingLabel : action.label}
+            </Button>
+          ))}
+          {supportsNote && !noteOpen ? (
+            <Button variant="text" size="sm" className={styles.end} disabled={busy} onClick={() => setNoteOpen(true)}>
+              Add note
+            </Button>
+          ) : null}
+        </div>
       </div>
       <AskStatus availability={availability} phase={phase} />
     </section>

@@ -3,6 +3,7 @@
 import { useId, type FormEvent } from "react";
 
 import type { ProbeStatus } from "@waypoint/web-core/hooks/useBackendProbe";
+import { revealRegionProps } from "@waypoint/web-core/revealField";
 
 import { Button } from "@/components/ui/Button";
 import { Field, PasswordInput, TextInput } from "@/components/ui/Field";
@@ -65,7 +66,7 @@ export function SignInForm({
   };
 
   return (
-    <form className={styles.form} onSubmit={submit}>
+    <form className={styles.form} onSubmit={submit} {...revealRegionProps}>
       <div className={styles.host}>
         <StatusLamp state={PROBE_LAMP[probe]} />
         <span className={styles.name}>{name}</span>

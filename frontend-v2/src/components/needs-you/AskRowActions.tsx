@@ -2,6 +2,7 @@
 
 import { askRow, needsHref } from "@waypoint/web-core/needsYou";
 import { answerQuestion, emptyPicks, tapOption } from "@waypoint/web-core/pendingAskActions";
+import { revealRegionProps } from "@waypoint/web-core/revealField";
 import type { PendingAsk, PendingApprovalAsk, PendingQuestionAsk } from "@waypoint/web-core/types";
 
 import { DecisionButtons, useApprovalReply } from "@/components/sessions/ApprovalReply";
@@ -74,7 +75,7 @@ export function AskRowActions({ ask }: { ask: PendingAsk }) {
     ) : null;
   }
   return (
-    <div className={styles.actions}>
+    <div className={styles.actions} {...revealRegionProps}>
       {answers && ask.kind === "approval" ? (
         <ApprovalActions ask={ask} />
       ) : (

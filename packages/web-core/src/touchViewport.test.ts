@@ -8,22 +8,28 @@ const TEXTAREA: FocusTarget = { tagName: "TEXTAREA" };
 
 function target() {
   const events = new EventTarget();
+  const added: string[] = [];
   return {
-    addEventListener: (type: string, listener: () => void) => events.addEventListener(type, listener),
-    removeEventListener: (type: string, listener: () => void) => events.removeEventListener(type, listener),
-    fire: (type: string) => events.dispatchEvent(new Event(type)),
+    added,
+    addEventListener: (type: string, listener: (event: Event) => void) => {
+      added.push(type);
+      events.addEventListener(type, listener);
+    },
+    removeEventListener: (type: string, listener: (event: Event) => void) => events.removeEventListener(type, listener),
+    fire: (type: string, props: object = {}) => events.dispatchEvent(Object.assign(new Event(type), props)),
   };
 }
 
 // An iPhone 852px tall: `screen` is what `100lvh` measures, `frame` the fixed `inset: 0` box.
 function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visible = 852 } = {}) {
   const heights = { frame, screen: 852 };
+  const tops = { frame: 0, screen: 0 };
   const boxes: { kind: "frame" | "screen" | "lift"; removed: boolean }[] = [];
   const host: BoxHost = {
     measure(kind) {
       const box = { kind, removed: false };
       boxes.push(box);
-      return { height: () => heights[kind], remove: () => void (box.removed = true) };
+      return { height: () => heights[kind], top: () => tops[kind], remove: () => void (box.removed = true) };
     },
     lift() {
       const box = { kind: "lift" as const, removed: false };
@@ -41,7 +47,13 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
   let next = 1;
   const timers = new Map<number, { at: number; callback: () => void }>();
   const frames = new Map<number, () => void>();
+  const scrolls: number[] = [];
   const win = Object.assign(winEvents, {
+    scrollY: 0,
+    scrollTo: (_x: number, y: number) => {
+      scrolls.push(y);
+      win.scrollY = y;
+    },
     visualViewport: visualViewport ? viewport : null,
     requestAnimationFrame: (callback: () => void) => {
       const handle = next++;
@@ -81,6 +93,8 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     }
     now = end;
   };
+  // The nudges in the tests start from a scroll position of 310 and go to 309.
+  const nudges = () => scrolls.filter((y) => y === 309).length;
   const lifts = () => boxes.filter((box) => box.kind === "lift");
   const keyboardUp = (visible = 483, offsetTop = 310) => {
     viewport.height = visible;
@@ -88,7 +102,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     viewport.fire("resize");
     flush();
   };
-  return { heights, boxes, viewport, win, doc, published, reveal, stop, flush, advance, lifts, keyboardUp, timers, frames };
+  return { heights, tops, boxes, viewport, win, doc, published, reveal, scrolls, nudges, stop, flush, advance, lifts, keyboardUp, timers, frames };
 }
 
 describe("watchTouchViewport", () => {
@@ -298,6 +312,84 @@ describe("watchTouchViewport", () => {
       const { boxes, published } = setup({ visualViewport: false, homeScreenApp: true });
       expect(published).toEqual([KEYBOARD_CLOSED]);
       expect(boxes).toHaveLength(0);
+    });
+  });
+
+  describe("the scroll nudge", () => {
+    // A rise that leaves the scroll position 59 below the offset (scroll 310, offset 251).
+    const desynced = (ctx: ReturnType<typeof setup>) => {
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.heights.frame = 793;
+      ctx.win.scrollY = 310;
+      ctx.keyboardUp(483, 251);
+    };
+
+    it("follows the readings in a home-screen app", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.advance(119);
+      expect(ctx.nudges()).toBe(0);
+      ctx.advance(1);
+      expect(ctx.nudges()).toBe(1);
+      ctx.keyboardUp(852, 0);
+      desynced(ctx);
+      ctx.advance(120);
+      expect(ctx.nudges()).toBe(2);
+    });
+
+    it("reads the viewport's offset when the wait ends", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.viewport.offsetTop = 310;
+      ctx.advance(1000);
+      expect(ctx.nudges()).toBe(0);
+    });
+
+    it("is left out of any other client, listeners included", () => {
+      const ctx = setup();
+      desynced(ctx);
+      ctx.advance(1000);
+      expect(ctx.nudges()).toBe(0);
+      expect(ctx.win.added).not.toContain("touchstart");
+      expect(ctx.doc.added).not.toContain("selectionchange");
+    });
+
+    it("does nothing with the keyboard closed", () => {
+      const ctx = setup({ homeScreenApp: true });
+      ctx.win.scrollY = 310;
+      ctx.keyboardUp(852, 0);
+      ctx.advance(1000);
+      expect(ctx.nudges()).toBe(0);
+    });
+
+    it("is disposed with the watcher, putting the scroll back", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.advance(120);
+      ctx.stop();
+      expect(ctx.scrolls).toEqual([309, 310]);
+      expect(ctx.frames.size).toBe(0);
+    });
+  });
+
+  describe("the part of the screen the keyboard leaves free", () => {
+    it("starts at the screen's top where rects are relative to the screen", () => {
+      // iOS reports rects relative to the screen: the frame's top edge sits at -offsetTop.
+      const ctx = setup();
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.heights.frame = 793;
+      ctx.tops.frame = -310;
+      ctx.keyboardUp(483, 310);
+      ctx.flush();
+      expect(ctx.reveal).toHaveBeenCalledWith({ top: 0, bottom: 483 });
+    });
+
+    it("starts at the pan where rects follow the layout viewport", () => {
+      const ctx = setup();
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.keyboardUp(483, 250);
+      ctx.flush();
+      expect(ctx.reveal).toHaveBeenCalledWith({ top: 250, bottom: 733 });
     });
   });
 });

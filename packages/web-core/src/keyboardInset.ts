@@ -40,6 +40,13 @@ export function panOverrun(layoutHeight: number, visualHeight: number, visualOff
   return overrun >= TOLERANCE ? overrun : 0;
 }
 
+// How far the document's scroll position lies below the visual viewport's offset. An iOS home-screen app
+// reports a settled pan as the same number in both.
+export function panDesync(scrollY: number, visualOffsetTop: number): number {
+  const desync = Math.round(scrollY - visualOffsetTop);
+  return desync >= TOLERANCE ? desync : 0;
+}
+
 // The keyboard is open when a field that takes typing has focus and the visual viewport is shorter
 // than the layout frame; the focus keeps browser bars, zoom and scrollbars from reading as a keyboard.
 //

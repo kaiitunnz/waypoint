@@ -43,6 +43,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
   const timers = new Map<number, { at: number; callback: () => void }>();
   const frames = new Map<number, () => void>();
   const win = Object.assign(winEvents, {
+    scrollY: 0,
     visualViewport: visualViewport ? viewport : null,
     requestAnimationFrame: (callback: () => void) => {
       const handle = next++;
@@ -61,6 +62,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
   const published: unknown[] = [];
   const reveal = vi.fn();
   const correctPan = vi.fn();
+  const nudgeScroll = vi.fn();
   const resyncCaret = vi.fn();
   const stop = watchTouchViewport({
     win: win as unknown as TouchViewportWindow,
@@ -70,6 +72,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     publish: (state) => void published.push(state),
     reveal,
     correctPan,
+    nudgeScroll,
     resyncCaret,
   });
 
@@ -93,7 +96,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     viewport.fire("resize");
     flush();
   };
-  return { heights, tops, boxes, viewport, win, doc, published, reveal, correctPan, resyncCaret, stop, flush, advance, lifts, keyboardUp, timers, frames };
+  return { heights, tops, boxes, viewport, win, doc, published, reveal, correctPan, nudgeScroll, resyncCaret, stop, flush, advance, lifts, keyboardUp, timers, frames };
 }
 
 describe("watchTouchViewport", () => {
@@ -382,6 +385,78 @@ describe("watchTouchViewport", () => {
       ctx.stop();
       ctx.advance(1000);
       expect(ctx.correctPan).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a scroll position that disagrees with the pan", () => {
+    // After a rise iOS can leave the offset 59 above the scroll position (y 310, offset 251) and the
+    // layout and caret 59 short of the keyboard; a good rise reads the same in both.
+    const desynced = (ctx: ReturnType<typeof setup>) => {
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.heights.frame = 793;
+      ctx.win.scrollY = 310;
+      ctx.keyboardUp(483, 251);
+    };
+
+    it("is nudged once the viewport has been quiet, in a home-screen app", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.advance(119);
+      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      ctx.advance(1);
+      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not nudged outside a home-screen app, where the offset is relative to the layout viewport", () => {
+      const ctx = setup();
+      desynced(ctx);
+      ctx.advance(1000);
+      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+    });
+
+    it("is not nudged when the scroll and the offset agree", () => {
+      const ctx = setup({ homeScreenApp: true });
+      ctx.doc.activeElement = TEXTAREA;
+      ctx.heights.frame = 793;
+      ctx.win.scrollY = 310;
+      ctx.keyboardUp(483, 310);
+      ctx.advance(1000);
+      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+    });
+
+    it("is nudged at most twice while it persists, then left alone", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      for (let i = 0; i < 6; i += 1) {
+        ctx.advance(120);
+        ctx.viewport.fire("scroll");
+        ctx.flush();
+      }
+      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(2);
+    });
+
+    it("is asked for the caret again once the nudge has put it right", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.advance(120);
+      expect(ctx.resyncCaret).not.toHaveBeenCalled();
+      ctx.viewport.offsetTop = 310;
+      ctx.viewport.fire("scroll");
+      ctx.flush();
+      ctx.advance(120);
+      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+      expect(ctx.resyncCaret).toHaveBeenCalledTimes(1);
+    });
+
+    it("is nudged again at the next rise", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.advance(120);
+      ctx.keyboardUp(793, 0);
+      ctx.win.scrollY = 310;
+      ctx.keyboardUp(483, 251);
+      ctx.advance(120);
+      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(2);
     });
   });
 

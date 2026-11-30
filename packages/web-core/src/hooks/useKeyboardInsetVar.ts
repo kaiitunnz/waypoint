@@ -49,6 +49,11 @@ export function useKeyboardInsetVar() {
       publish: (state) => publishKeyboard(root, state),
       reveal: (visible) => revealFocusedField(document, window, visible),
       correctPan: (px) => window.scrollBy(0, -px),
+      nudgeScroll: () => {
+        const y = window.scrollY;
+        window.scrollTo(0, y > 0 ? y - 1 : y + 1);
+        window.requestAnimationFrame(() => window.scrollTo(0, y));
+      },
       resyncCaret: () => {
         const field = document.activeElement;
         if ((field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.selectionStart !== null) {

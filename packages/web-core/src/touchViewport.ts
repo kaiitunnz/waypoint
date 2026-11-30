@@ -1,6 +1,7 @@
 import { createFrameRestore, frameIsShort } from "./frameRestore";
 import {
   KEYBOARD_CLOSED,
+  panDesync,
   panOverrun,
   viewportShrunk,
   watchKeyboard,
@@ -27,6 +28,7 @@ export interface BoxHost {
 }
 
 export interface TouchViewportWindow extends KeyboardWindow {
+  scrollY: number;
   setTimeout(callback: () => void, ms: number): number;
   clearTimeout(handle: number): void;
 }
@@ -49,6 +51,8 @@ export interface TouchViewportEnv {
   reveal(visible: Band): void;
   // Scrolls the document up by `px`, back to where the frame meets the keyboard.
   correctPan(px: number): void;
+  // Moves the scroll position off its place and back, which makes iOS read the pan again.
+  nudgeScroll(): void;
   // Asks for the caret again, which WebKit draws from the scroll position it last saw.
   resyncCaret(): void;
 }
@@ -58,7 +62,7 @@ export interface TouchViewportEnv {
 // the caret again once the viewport has settled, and in a home-screen app restores the frame the
 // keyboard leaves short. Each reading `watchKeyboard` takes drives all of them; the restore gate and
 // the pan check measure the boxes live. Returns a stop.
-export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, reveal, correctPan, resyncCaret }: TouchViewportEnv): () => void {
+export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, reveal, correctPan, nudgeScroll, resyncCaret }: TouchViewportEnv): () => void {
   const viewport = win.visualViewport;
   if (!viewport) {
     publish(KEYBOARD_CLOSED);
@@ -84,6 +88,8 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
   let needsCaret = false;
   let corrections = 0;
   const overrun = () => panOverrun(frame.height(), viewport.height, viewport.offsetTop);
+  // Only a home-screen app reports the pan in the offset; elsewhere the offset is relative to the layout viewport.
+  const desync = () => (homeScreenApp ? panDesync(win.scrollY, viewport.offsetTop) : 0);
   const stopSettle = () => {
     if (settleTimer !== null) win.clearTimeout(settleTimer);
     settleTimer = null;
@@ -95,6 +101,12 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
       corrections += 1;
       correctPan(px);
       // The scroll's own readings start the next wait; this one covers a scroll that changes nothing.
+      settleTimer = win.setTimeout(settle, SETTLE_MS);
+      return;
+    }
+    if (desync() > 0 && corrections < MAX_CORRECTIONS) {
+      corrections += 1;
+      nudgeScroll();
       settleTimer = win.setTimeout(settle, SETTLE_MS);
       return;
     }
@@ -119,7 +131,7 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
       needsCaret = false;
       corrections = 0;
     } else {
-      if (overrun() === 0) corrections = 0;
+      if (overrun() === 0 && desync() === 0) corrections = 0;
       if (resized || reading.focus !== focus) needsCaret = true;
       settleTimer = win.setTimeout(settle, SETTLE_MS);
     }

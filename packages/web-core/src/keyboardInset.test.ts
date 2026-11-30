@@ -4,7 +4,7 @@ import {
   isTextEntry,
   KEYBOARD_CLOSED,
   keyboardState,
-  panDesync,
+  scrollBelowOffset,
   publishKeyboard,
   viewportShrunk,
   watchKeyboard,
@@ -333,14 +333,14 @@ describe("publishKeyboard", () => {
   });
 });
 
-describe("panDesync", () => {
+describe("scrollBelowOffset", () => {
   it("is how far the scroll position lies below the visual viewport's offset", () => {
-    expect(panDesync(310, 251)).toBe(59);
+    expect(scrollBelowOffset(310, 251)).toBe(59);
   });
 
   it("is 0 when they agree, the offset is below the scroll, or the gap is within rounding", () => {
-    expect(panDesync(310, 310)).toBe(0);
-    expect(panDesync(251, 310)).toBe(0);
-    expect(panDesync(310, 304)).toBe(0);
+    expect(scrollBelowOffset(310, 310)).toBe(0);
+    expect(scrollBelowOffset(251, 310)).toBe(0);
+    expect(scrollBelowOffset(310, 304)).toBe(0);
   });
 });

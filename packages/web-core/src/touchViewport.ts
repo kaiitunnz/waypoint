@@ -1,13 +1,14 @@
 import { createFrameRestore, frameIsShort } from "./frameRestore";
 import {
   KEYBOARD_CLOSED,
-  panDesync,
+  scrollBelowOffset,
   viewportShrunk,
   watchKeyboard,
   type FocusTarget,
   type KeyboardDocument,
   type KeyboardState,
   type KeyboardWindow,
+  type ListenerEvent,
 } from "./keyboardInset";
 import type { Band } from "./revealField";
 
@@ -28,6 +29,7 @@ export interface BoxHost {
 
 export interface TouchViewportWindow extends KeyboardWindow {
   scrollY: number;
+  scrollTo(x: number, y: number): void;
   setTimeout(callback: () => void, ms: number): number;
   clearTimeout(handle: number): void;
 }
@@ -40,21 +42,20 @@ export interface TouchViewportEnv {
   win: TouchViewportWindow;
   doc: KeyboardDocument;
   host: BoxHost;
-  // An iOS home-screen app, the one client that leaves the frame short of the screen.
+  // An iOS home-screen app: the one client that leaves the frame short of the screen, and that reports the
+  // pan as the visual viewport's offset.
   homeScreenApp: boolean;
   publish(state: KeyboardState): void;
   // `visible` is the part of the screen the keyboard leaves free, in `getBoundingClientRect` coordinates.
   reveal(visible: Band): void;
-  // Moves the scroll position off its place and back, which makes iOS read the pan again.
-  nudgeScroll(): void;
 }
 
-// Publishes the on-screen keyboard, reveals the focused field when the keyboard rises, its visible
-// height changes or focus moves to another field, and in a home-screen app restores the frame the
-// keyboard leaves short and, once per keyboard rise, nudges the scroll when the rise settles with the
-// scroll position below the viewport's offset. Each reading `watchKeyboard` takes drives all three;
-// the restore gate measures the boxes live. Returns a stop.
-export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, reveal, nudgeScroll }: TouchViewportEnv): () => void {
+// Watches the on-screen keyboard. Each reading `watchKeyboard` takes publishes it, reveals the focused field
+// when the keyboard rises, its visible height changes or focus moves to another field, and in a home-screen
+// app restores the frame the keyboard leaves short. A home-screen app also gets one scroll nudge per rise
+// that settles with the scroll position below the viewport's offset, once the viewport, the selection and
+// the touches have been quiet. Returns a stop.
+export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, reveal }: TouchViewportEnv): () => void {
   const viewport = win.visualViewport;
   if (!viewport) {
     publish(KEYBOARD_CLOSED);
@@ -80,15 +81,26 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
   let touching = false;
   // A nudge that leaves the state as it was is not repeated: it would only make the page jitter.
   let nudged = false;
+  let nudgeFrame: number | null = null;
+  let nudgeFrom = 0;
   const stopSettle = () => {
     if (settleTimer !== null) win.clearTimeout(settleTimer);
     settleTimer = null;
   };
+  // Moves the scroll position off its place and back a frame later, which makes iOS read the pan again.
+  const nudge = () => {
+    nudgeFrom = win.scrollY;
+    win.scrollTo(0, nudgeFrom - 1);
+    nudgeFrame = win.requestAnimationFrame(() => {
+      nudgeFrame = null;
+      win.scrollTo(0, nudgeFrom);
+    });
+  };
   const settle = () => {
     settleTimer = null;
-    if (nudged || touching || panDesync(win.scrollY, viewport.offsetTop) === 0) return;
+    if (nudged || touching || scrollBelowOffset(win.scrollY, viewport.offsetTop) === 0) return;
     nudged = true;
-    nudgeScroll();
+    nudge();
   };
   const waitForQuiet = () => {
     stopSettle();
@@ -125,24 +137,29 @@ export function watchTouchViewport({ win, doc, host, homeScreenApp, publish, rev
   });
 
   // A finger on the screen is the person scrolling or dragging a selection handle; the scroll is theirs.
-  const touchStart = () => void (touching = true);
-  const touchEnd = () => {
-    touching = false;
-    waitForQuiet();
+  const touch = (event: ListenerEvent) => {
+    touching = (event.touches?.length ?? 0) > 0;
+    if (!touching) waitForQuiet();
   };
-  win.addEventListener("touchstart", touchStart, { passive: true });
-  win.addEventListener("touchend", touchEnd, { passive: true });
-  win.addEventListener("touchcancel", touchEnd, { passive: true });
-  doc.addEventListener("selectionchange", waitForQuiet);
+  const unlisten: (() => void)[] = [];
+  if (homeScreenApp) {
+    for (const type of ["touchstart", "touchend", "touchcancel"]) {
+      win.addEventListener(type, touch, { passive: true });
+      unlisten.push(() => win.removeEventListener(type, touch));
+    }
+    doc.addEventListener("selectionchange", waitForQuiet);
+    unlisten.push(() => doc.removeEventListener("selectionchange", waitForQuiet));
+  }
 
   return () => {
     stop();
-    win.removeEventListener("touchstart", touchStart);
-    win.removeEventListener("touchend", touchEnd);
-    win.removeEventListener("touchcancel", touchEnd);
-    doc.removeEventListener("selectionchange", waitForQuiet);
+    for (const remove of unlisten) remove();
     restore?.dispose();
     stopSettle();
+    if (nudgeFrame !== null) {
+      win.cancelAnimationFrame(nudgeFrame);
+      win.scrollTo(0, nudgeFrom);
+    }
     if (revealFrame !== null) win.cancelAnimationFrame(revealFrame);
     frame.remove();
     screen?.remove();

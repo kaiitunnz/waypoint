@@ -8,10 +8,15 @@ const TEXTAREA: FocusTarget = { tagName: "TEXTAREA" };
 
 function target() {
   const events = new EventTarget();
+  const added: string[] = [];
   return {
-    addEventListener: (type: string, listener: () => void) => events.addEventListener(type, listener),
-    removeEventListener: (type: string, listener: () => void) => events.removeEventListener(type, listener),
-    fire: (type: string) => events.dispatchEvent(new Event(type)),
+    added,
+    addEventListener: (type: string, listener: (event: Event) => void) => {
+      added.push(type);
+      events.addEventListener(type, listener);
+    },
+    removeEventListener: (type: string, listener: (event: Event) => void) => events.removeEventListener(type, listener),
+    fire: (type: string, props: object = {}) => events.dispatchEvent(Object.assign(new Event(type), props)),
   };
 }
 
@@ -42,8 +47,13 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
   let next = 1;
   const timers = new Map<number, { at: number; callback: () => void }>();
   const frames = new Map<number, () => void>();
+  const scrolls: number[] = [];
   const win = Object.assign(winEvents, {
     scrollY: 0,
+    scrollTo: (_x: number, y: number) => {
+      scrolls.push(y);
+      win.scrollY = y;
+    },
     visualViewport: visualViewport ? viewport : null,
     requestAnimationFrame: (callback: () => void) => {
       const handle = next++;
@@ -61,7 +71,6 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
 
   const published: unknown[] = [];
   const reveal = vi.fn();
-  const nudgeScroll = vi.fn();
   const stop = watchTouchViewport({
     win: win as unknown as TouchViewportWindow,
     doc: doc as unknown as KeyboardDocument,
@@ -69,7 +78,6 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     homeScreenApp,
     publish: (state) => void published.push(state),
     reveal,
-    nudgeScroll,
   });
 
   // Runs the animation frames queued so far.
@@ -85,6 +93,8 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     }
     now = end;
   };
+  // The nudges in the tests start from a scroll position of 310 and go to 309.
+  const nudges = () => scrolls.filter((y) => y === 309).length;
   const lifts = () => boxes.filter((box) => box.kind === "lift");
   const keyboardUp = (visible = 483, offsetTop = 310) => {
     viewport.height = visible;
@@ -92,7 +102,7 @@ function setup({ homeScreenApp = false, visualViewport = true, frame = 852, visi
     viewport.fire("resize");
     flush();
   };
-  return { heights, tops, boxes, viewport, win, doc, published, reveal, nudgeScroll, stop, flush, advance, lifts, keyboardUp, timers, frames };
+  return { heights, tops, boxes, viewport, win, doc, published, reveal, scrolls, nudges, stop, flush, advance, lifts, keyboardUp, timers, frames };
 }
 
 describe("watchTouchViewport", () => {
@@ -319,16 +329,25 @@ describe("watchTouchViewport", () => {
       const ctx = setup({ homeScreenApp: true });
       desynced(ctx);
       ctx.advance(119);
-      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      expect(ctx.nudges()).toBe(0);
       ctx.advance(1);
-      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+      expect(ctx.nudges()).toBe(1);
+    });
+
+    it("listens for touches and selection changes only in a home-screen app", () => {
+      const phone = setup();
+      expect(phone.win.added).not.toContain("touchstart");
+      expect(phone.doc.added).not.toContain("selectionchange");
+      const app = setup({ homeScreenApp: true });
+      expect(app.win.added).toEqual(expect.arrayContaining(["touchstart", "touchend", "touchcancel"]));
+      expect(app.doc.added).toContain("selectionchange");
     });
 
     it("is not nudged outside a home-screen app, where the offset is relative to the layout viewport", () => {
       const ctx = setup();
       desynced(ctx);
       ctx.advance(1000);
-      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      expect(ctx.nudges()).toBe(0);
     });
 
     it("is not nudged when the scroll and the offset agree", () => {
@@ -338,7 +357,7 @@ describe("watchTouchViewport", () => {
       ctx.win.scrollY = 310;
       ctx.keyboardUp(483, 310);
       ctx.advance(1000);
-      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      expect(ctx.nudges()).toBe(0);
     });
 
     it("is not nudged with the keyboard closed", () => {
@@ -346,7 +365,7 @@ describe("watchTouchViewport", () => {
       ctx.win.scrollY = 310;
       ctx.keyboardUp(852, 0);
       ctx.advance(1000);
-      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      expect(ctx.nudges()).toBe(0);
     });
 
     it("is measured when the wait ends, not when it began", () => {
@@ -354,7 +373,7 @@ describe("watchTouchViewport", () => {
       desynced(ctx);
       ctx.viewport.offsetTop = 310;
       ctx.advance(1000);
-      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      expect(ctx.nudges()).toBe(0);
     });
 
     it("waits again after every reading of the viewport", () => {
@@ -364,9 +383,9 @@ describe("watchTouchViewport", () => {
       ctx.viewport.fire("scroll");
       ctx.flush();
       ctx.advance(100);
-      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      expect(ctx.nudges()).toBe(0);
       ctx.advance(20);
-      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+      expect(ctx.nudges()).toBe(1);
     });
 
     it("waits again after the selection changes", () => {
@@ -375,31 +394,31 @@ describe("watchTouchViewport", () => {
       ctx.advance(100);
       ctx.doc.fire("selectionchange");
       ctx.advance(100);
-      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      expect(ctx.nudges()).toBe(0);
       ctx.advance(20);
-      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+      expect(ctx.nudges()).toBe(1);
     });
 
     it("is left alone while a finger is down, and nudged once it is lifted and the wait is over", () => {
       const ctx = setup({ homeScreenApp: true });
       desynced(ctx);
-      ctx.win.fire("touchstart");
+      ctx.win.fire("touchstart", { touches: { length: 1 } });
       ctx.advance(1000);
-      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
-      ctx.win.fire("touchend");
+      expect(ctx.nudges()).toBe(0);
+      ctx.win.fire("touchend", { touches: { length: 0 } });
       ctx.advance(119);
-      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      expect(ctx.nudges()).toBe(0);
       ctx.advance(1);
-      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+      expect(ctx.nudges()).toBe(1);
     });
 
     it("treats a cancelled touch as lifted", () => {
       const ctx = setup({ homeScreenApp: true });
       desynced(ctx);
-      ctx.win.fire("touchstart");
-      ctx.win.fire("touchcancel");
+      ctx.win.fire("touchstart", { touches: { length: 1 } });
+      ctx.win.fire("touchcancel", { touches: { length: 0 } });
       ctx.advance(120);
-      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+      expect(ctx.nudges()).toBe(1);
     });
 
     it("is nudged once per keyboard rise, however long the state stays", () => {
@@ -411,7 +430,7 @@ describe("watchTouchViewport", () => {
         ctx.flush();
         ctx.advance(120);
       }
-      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(1);
+      expect(ctx.nudges()).toBe(1);
     });
 
     it("is nudged again at the next rise", () => {
@@ -421,7 +440,55 @@ describe("watchTouchViewport", () => {
       ctx.keyboardUp(852, 0);
       desynced(ctx);
       ctx.advance(120);
-      expect(ctx.nudgeScroll).toHaveBeenCalledTimes(2);
+      expect(ctx.nudges()).toBe(2);
+    });
+
+    it("is left alone while any of several fingers is down", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.win.fire("touchstart", { touches: { length: 1 } });
+      ctx.win.fire("touchstart", { touches: { length: 2 } });
+      ctx.win.fire("touchend", { touches: { length: 1 } });
+      ctx.advance(1000);
+      expect(ctx.nudges()).toBe(0);
+      ctx.win.fire("touchend", { touches: { length: 0 } });
+      ctx.advance(120);
+      expect(ctx.nudges()).toBe(1);
+    });
+
+    it("is not nudged again when the state clears and comes back within the same rise", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.advance(120);
+      ctx.win.scrollY = 310;
+      ctx.viewport.offsetTop = 310;
+      ctx.viewport.fire("scroll");
+      ctx.flush();
+      ctx.advance(120);
+      ctx.viewport.offsetTop = 251;
+      ctx.viewport.fire("scroll");
+      ctx.flush();
+      ctx.advance(120);
+      expect(ctx.nudges()).toBe(1);
+    });
+
+    it("moves the scroll 1px up and puts it back on the next frame", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.advance(120);
+      expect(ctx.scrolls).toEqual([309]);
+      ctx.flush();
+      expect(ctx.scrolls).toEqual([309, 310]);
+    });
+
+    it("puts the scroll back at once when it stops between the two", () => {
+      const ctx = setup({ homeScreenApp: true });
+      desynced(ctx);
+      ctx.advance(120);
+      ctx.stop();
+      expect(ctx.scrolls).toEqual([309, 310]);
+      ctx.flush();
+      expect(ctx.scrolls).toEqual([309, 310]);
     });
 
     it("stops with the watcher", () => {
@@ -429,11 +496,11 @@ describe("watchTouchViewport", () => {
       desynced(ctx);
       ctx.stop();
       ctx.advance(1000);
-      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
-      ctx.win.fire("touchend");
+      expect(ctx.nudges()).toBe(0);
+      ctx.win.fire("touchend", { touches: { length: 0 } });
       ctx.doc.fire("selectionchange");
       ctx.advance(1000);
-      expect(ctx.nudgeScroll).not.toHaveBeenCalled();
+      expect(ctx.nudges()).toBe(0);
     });
   });
 

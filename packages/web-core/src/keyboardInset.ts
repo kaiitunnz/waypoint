@@ -34,9 +34,9 @@ export const KEYBOARD_CLOSED: KeyboardState = { inset: 0, visibleHeight: null };
 
 // How far the document's scroll position lies below the visual viewport's offset. An iOS home-screen app
 // reports a settled pan as the same number in both.
-export function panDesync(scrollY: number, visualOffsetTop: number): number {
-  const desync = Math.round(scrollY - visualOffsetTop);
-  return desync >= TOLERANCE ? desync : 0;
+export function scrollBelowOffset(scrollY: number, visualOffsetTop: number): number {
+  const below = Math.round(scrollY - visualOffsetTop);
+  return below >= TOLERANCE ? below : 0;
 }
 
 // The keyboard is open when a field that takes typing has focus and the visual viewport is shorter
@@ -68,9 +68,14 @@ export function isTextEntry(element: FocusTarget | null): boolean {
   return element.isContentEditable === true;
 }
 
+// The one part of a DOM event the watchers read: the fingers on the screen, for a touch event.
+export interface ListenerEvent {
+  touches?: { length: number };
+}
+
 interface Listenable {
-  addEventListener(type: string, listener: () => void, options?: { passive?: boolean }): void;
-  removeEventListener(type: string, listener: () => void): void;
+  addEventListener(type: string, listener: (event: ListenerEvent) => void, options?: { passive?: boolean }): void;
+  removeEventListener(type: string, listener: (event: ListenerEvent) => void): void;
 }
 
 // What the watcher reads; narrow so tests run without a DOM.

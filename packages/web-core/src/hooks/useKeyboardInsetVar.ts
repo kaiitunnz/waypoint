@@ -33,8 +33,9 @@ const boxes: BoxHost = {
   },
 };
 
-// Publishes the on-screen keyboard on <html>, keeps the focused field in view and restores an iOS
-// home-screen app's frame. Mount once, near the root; a pointer client has no on-screen keyboard.
+// Publishes the on-screen keyboard on <html>, keeps the focused field in view and, in an iOS home-screen
+// app, restores its frame and corrects a scroll position the keyboard rise leaves below the viewport.
+// Mount once, near the root; a pointer client has no on-screen keyboard.
 export function useKeyboardInsetVar() {
   const pointer = useMediaQuery(POINTER_QUERY);
   useEffect(() => {
@@ -48,11 +49,6 @@ export function useKeyboardInsetVar() {
       homeScreenApp: (navigator as Navigator & { standalone?: boolean }).standalone === true,
       publish: (state) => publishKeyboard(root, state),
       reveal: (visible) => revealFocusedField(document, window, visible),
-      nudgeScroll: () => {
-        const y = window.scrollY;
-        window.scrollTo(0, y > 0 ? y - 1 : y + 1);
-        window.requestAnimationFrame(() => window.scrollTo(0, y));
-      },
     });
   }, [pointer]);
 }

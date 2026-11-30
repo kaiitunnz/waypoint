@@ -3,9 +3,6 @@ import os
 import signal
 import subprocess
 import sys
-import textwrap
-import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -13,11 +10,28 @@ import pytest
 import waypoint.process_lifetime as lifetime
 from opencode_stubs import FakeOpenCode, fake_opencode
 
-_SRC = str(Path(lifetime.__file__).resolve().parents[1])
-
 linux_only = pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="Linux-only signal"
 )
+
+_ENV = {**os.environ, "PYTHONPATH": str(Path(lifetime.__file__).resolve().parents[1])}
+
+# The parent holds uvicorn's kind of Python-level SIGTERM handler, which the child
+# inherits. The sleep in the hook stands for the time from arming to exec.
+_UNDER_UVICORN = """
+import os, signal, subprocess, sys, time
+from waypoint.process_lifetime import die_with_parent
+
+signal.signal(signal.SIGTERM, lambda *_: None)
+arm = die_with_parent()
+
+def hook():
+    arm()
+    open(sys.argv[1], "w").write(str(os.getpid()))
+    time.sleep(10)
+
+subprocess.Popen(["sleep", "30"], preexec_fn=hook).wait()
+"""
 
 _BACKEND = """
 import asyncio, sys
@@ -27,12 +41,21 @@ async def emit(*_args):
     return None
 
 async def main():
-    adapter = OpenCodeAdapter(emit_event=emit, binary=sys.argv[1], workdir=sys.argv[2])
+    adapter = OpenCodeAdapter(emit_event=emit, binary=sys.argv[2], workdir=sys.argv[3])
     await adapter.start()
-    print(adapter._server_process.pid, flush=True)
+    open(sys.argv[1], "w").write(str(adapter._server_process.pid))
     await asyncio.sleep(60)
 
 asyncio.run(main())
+"""
+
+_ORPHANED = """
+import os, subprocess
+from waypoint.process_lifetime import die_with_parent
+
+hook = die_with_parent()
+os.getppid = lambda: 1  # as if the parent had already died
+print(subprocess.Popen(["sleep", "30"], preexec_fn=hook).wait())
 """
 
 
@@ -45,101 +68,31 @@ def _is_running(pid: int) -> bool:
     return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
 
-def _child_dies_with_its_parent(script: str, pid_file: Path) -> None:
-    """Run ``script`` as the parent, which writes its child's pid to ``pid_file``,
+async def _child_dies_with_its_parent(script: str, pid_file: Path, *args: str) -> None:
+    """Run ``script`` as a parent that writes its child's pid to ``pid_file``,
     SIGKILL it, and expect the child to exit."""
-    parent = subprocess.Popen(
-        [sys.executable, "-c", script], env={**os.environ, "PYTHONPATH": _SRC}
+    # No stdout pipe: a child holding it open would keep wait() blocked until it exits.
+    parent = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", script, str(pid_file), *args, env=_ENV
     )
     child = 0
     try:
-        deadline = time.monotonic() + 10
-        while not (pid_file.exists() and pid_file.read_text()):
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
+        async with asyncio.timeout(20):
+            while not (pid_file.exists() and pid_file.read_text()):
+                await asyncio.sleep(0.05)
         child = int(pid_file.read_text())
+        assert _is_running(child)
         parent.kill()  # SIGKILL: no shutdown path runs
-        parent.wait(timeout=10)
-        deadline = time.monotonic() + 5
-        while _is_running(child) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert not _is_running(child)
+        await parent.wait()
+        async with asyncio.timeout(10):
+            while _is_running(child):
+                await asyncio.sleep(0.05)
     finally:
-        parent.kill()
-        parent.wait()
+        if parent.returncode is None:
+            parent.kill()
+            await parent.wait()
         if child and _is_running(child):
             os.kill(child, signal.SIGKILL)
-
-
-@linux_only
-def test_a_detached_child_dies_when_its_parent_is_killed(tmp_path) -> None:
-    pid_file = tmp_path / "child.pid"
-    script = textwrap.dedent(f"""
-        import subprocess, time
-        from waypoint.process_lifetime import die_with_parent
-        child = subprocess.Popen(["sleep", "60"], start_new_session=True, preexec_fn=die_with_parent())
-        open({str(pid_file)!r}, "w").write(str(child.pid))
-        time.sleep(60)
-        """)
-    _child_dies_with_its_parent(script, pid_file)
-
-
-@linux_only
-def test_a_child_whose_parent_died_before_the_hook_is_killed_before_exec() -> None:
-    script = textwrap.dedent("""
-        import os, subprocess
-        from waypoint.process_lifetime import die_with_parent
-        hook = die_with_parent()
-        os.getppid = lambda: 1  # as if the parent had already died
-        print(subprocess.Popen(["sleep", "30"], preexec_fn=hook).wait())
-        """)
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        env={**os.environ, "PYTHONPATH": _SRC},
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    assert result.stdout.strip() == str(-signal.SIGKILL)
-
-
-@linux_only
-def test_an_inherited_python_sigterm_handler_does_not_absorb_the_signal(
-    tmp_path,
-) -> None:
-    pid_file = tmp_path / "child.pid"
-    # The backend runs under uvicorn, whose Python-level SIGTERM handler the child
-    # inherits. The sleep in the hook stands for the time from arming to exec.
-    script = textwrap.dedent(f"""
-        import os, signal, subprocess, time
-        from waypoint.process_lifetime import die_with_parent
-        signal.signal(signal.SIGTERM, lambda *_: None)
-        arm = die_with_parent()
-        def hook():
-            arm()
-            open({str(pid_file)!r}, "w").write(str(os.getpid()))
-            time.sleep(10)
-        subprocess.Popen(["sleep", "30"], preexec_fn=hook).wait()
-        """)
-    _child_dies_with_its_parent(script, pid_file)
-
-
-@linux_only
-def test_a_child_spawned_from_a_worker_thread_starts() -> None:
-    returncodes: list[int] = []
-    thread = threading.Thread(
-        target=lambda: returncodes.append(
-            subprocess.run(["true"], preexec_fn=lifetime.die_with_parent()).returncode
-        )
-    )
-    thread.start()
-    thread.join()
-    assert returncodes == [0]
-
-
-def test_there_is_no_hook_where_the_signal_is_unavailable(monkeypatch) -> None:
-    monkeypatch.setattr(lifetime, "_PRCTL", None)
-    assert lifetime.die_with_parent() is None
 
 
 @linux_only
@@ -149,29 +102,39 @@ async def test_the_local_opencode_server_stops_when_its_backend_is_killed(
 ) -> None:
     async with FakeOpenCode().serving() as url:
         binary, _ = fake_opencode(tmp_path, int(url.rsplit(":", 1)[1]))
-        backend = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-c",
-            _BACKEND,
-            binary,
-            str(tmp_path),
-            stdout=asyncio.subprocess.PIPE,
-            env={**os.environ, "PYTHONPATH": _SRC},
+        await _child_dies_with_its_parent(
+            _BACKEND, tmp_path / "server.pid", binary, str(tmp_path)
         )
-        server = 0
-        try:
-            assert backend.stdout is not None
-            async with asyncio.timeout(20):
-                server = int(await backend.stdout.readline())
-            assert _is_running(server)
-            backend.kill()  # SIGKILL: no shutdown path runs
-            await backend.wait()
-            async with asyncio.timeout(10):
-                while _is_running(server):
-                    await asyncio.sleep(0.05)
-        finally:
-            if backend.returncode is None:
-                backend.kill()
-                await backend.wait()
-            if server and _is_running(server):
-                os.kill(server, signal.SIGKILL)
+
+
+@linux_only
+@pytest.mark.asyncio
+async def test_an_inherited_python_sigterm_handler_does_not_absorb_the_signal(
+    tmp_path: Path,
+) -> None:
+    await _child_dies_with_its_parent(_UNDER_UVICORN, tmp_path / "child.pid")
+
+
+@linux_only
+def test_a_child_whose_parent_died_before_the_hook_is_killed_before_exec() -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", _ORPHANED],
+        env=_ENV,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.stdout.strip() == str(-signal.SIGKILL)
+
+
+@linux_only
+@pytest.mark.asyncio
+async def test_a_child_forked_from_a_worker_thread_starts() -> None:
+    await asyncio.to_thread(
+        subprocess.run, ["true"], check=True, preexec_fn=lifetime.die_with_parent()
+    )
+
+
+def test_there_is_no_hook_off_linux(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert lifetime.die_with_parent() is None

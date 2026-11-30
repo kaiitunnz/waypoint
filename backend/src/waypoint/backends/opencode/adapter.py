@@ -42,6 +42,7 @@ from waypoint.backends.opencode.remote import build_remote_serve_args
 from waypoint.backends.opencode.server_auth import ServerAuth
 from waypoint.backends.opencode.sessions import Permission, SessionState, ToolCall
 from waypoint.launch_targets import SshLaunchTargetConfig
+from waypoint.process_lifetime import die_with_parent
 from waypoint.questions import QuestionDecline, QuestionLiveness
 from waypoint.schemas import (
     EventKind,
@@ -250,6 +251,9 @@ class OpenCodeAdapter:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
+            # Its own session keeps it out of the backend's group, so only the
+            # parent-death signal stops it when the backend dies uncleanly.
+            preexec_fn=die_with_parent(),
             cwd=cwd,
             env={**os.environ, **self._launch_env, **auth.server_env()},
         )

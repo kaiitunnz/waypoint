@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceGitFileStatus } from "../api";
-import { dirtyDirs, gitBadge, indexByPath, isStaged, isUnstaged, resolveChangeSelection, splitChanges, splitDir } from "./gitChanges";
+import { capChanges, dirtyDirs, gitBadge, indexByPath, isStaged, isUnstaged, resolveChangeSelection, splitChanges, splitDir } from "./gitChanges";
 
 const file = (path: string, indexStatus = " ", worktreeStatus = " ", untracked = false): WorkspaceGitFileStatus => ({
   path,
@@ -93,5 +93,48 @@ describe("resolveChangeSelection", () => {
 
   it("selects nothing over no changes", () => {
     expect(resolveChangeSelection({ path: "a", staged: true }, splitChanges([]))).toBeNull();
+  });
+});
+
+describe("capChanges", () => {
+  const paths = (files: WorkspaceGitFileStatus[]) => files.map((f) => f.path);
+  // Eleven files, one of them (api.py) in both groups: twelve rows.
+  const groups = splitChanges([
+    file("api.py", "M", "M"),
+    ...["b", "c", "d", "e"].map((name) => file(`${name}.py`, "M", " ")),
+    ...["f", "g", "h", "i", "j", "k"].map((name) => file(`${name}.py`, " ", "M")),
+  ]);
+
+  it("counts what it hides in rows, so a file in both groups counts twice", () => {
+    expect(groups.staged.length + groups.unstaged.length).toBe(12);
+    const capped = capChanges(groups, 8, false);
+    expect(capped.staged).toHaveLength(5);
+    expect(paths(capped.unstaged)).toEqual(["api.py", "f.py", "g.py"]);
+    expect(capped.hidden).toBe(4);
+    expect(capped.overflows).toBe(true);
+  });
+
+  it("shows every row once expanded, still overflowing so it can be folded again", () => {
+    const open = capChanges(groups, 8, true);
+    expect(open.staged).toHaveLength(5);
+    expect(open.unstaged).toHaveLength(7);
+    expect(open.hidden).toBe(0);
+    expect(open.overflows).toBe(true);
+  });
+
+  it("shows every row, with no way to fold, within the limit or with none", () => {
+    for (const capped of [capChanges(groups, 12, false), capChanges(groups, undefined, false)]) {
+      expect(capped.staged).toHaveLength(5);
+      expect(capped.unstaged).toHaveLength(7);
+      expect(capped.hidden).toBe(0);
+      expect(capped.overflows).toBe(false);
+    }
+  });
+
+  it("takes the whole limit from the staged group first, leaving none of the unstaged", () => {
+    const capped = capChanges(groups, 3, false);
+    expect(paths(capped.staged)).toEqual(["api.py", "b.py", "c.py"]);
+    expect(capped.unstaged).toEqual([]);
+    expect(capped.hidden).toBe(9);
   });
 });

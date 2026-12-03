@@ -47,6 +47,26 @@ export function splitChanges(files: readonly WorkspaceGitFileStatus[]): ChangeGr
   return { staged, unstaged, showLabels: staged.length > 0 && unstaged.length > 0 };
 }
 
+export interface CappedChanges {
+  staged: WorkspaceGitFileStatus[];
+  unstaged: WorkspaceGitFileStatus[];
+  // Rows left out of the groups above. Rows, not files: a file in both groups is two rows.
+  hidden: number;
+  // The rows outnumber the limit, so the list has a way to show more or fewer.
+  overflows: boolean;
+}
+
+// The rows a Changes list shows under a row limit: the first `limit` of them, staged first, until the
+// list is expanded. No limit shows every row.
+export function capChanges(groups: ChangeGroups, limit: number | undefined, expanded: boolean): CappedChanges {
+  const total = groups.staged.length + groups.unstaged.length;
+  const overflows = limit !== undefined && total > limit;
+  if (!overflows || expanded) return { staged: groups.staged, unstaged: groups.unstaged, hidden: 0, overflows };
+  const staged = groups.staged.slice(0, limit);
+  const unstaged = groups.unstaged.slice(0, Math.max(0, limit - staged.length));
+  return { staged, unstaged, hidden: total - staged.length - unstaged.length, overflows };
+}
+
 // The row the Changes tab has open: a file and the group whose diff it shows.
 export interface ChangeSelection {
   path: string;

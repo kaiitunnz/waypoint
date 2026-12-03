@@ -7,11 +7,27 @@
   list-style: none;
 }
 
+/* A row opens that file's diff, so it ends in a chevron. */
 .file {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 24px;
+  width: 100%;
+  min-height: 28px;
+  border-radius: var(--r-sm);
+  color: var(--faint);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .file:hover {
+    background: var(--fill-quiet);
+  }
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .file {
+    min-height: 44px;
+  }
 }
 
 .path {

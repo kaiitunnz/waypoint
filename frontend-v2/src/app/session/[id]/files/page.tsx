@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { FilesSkeleton } from "@/components/shell/FilesSkeleton";
+import { WorkspacePage } from "@/components/workspace/WorkspacePage";
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -14,5 +14,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function Page({ params, searchParams }: Props) {
   const [{ id }, { path }] = await Promise.all([params, searchParams]);
-  return <FilesSkeleton id={id} subject={path} />;
+  // Keyed by id so moving between sessions starts a fresh explorer.
+  return <WorkspacePage key={id} id={id} path={path} />;
 }

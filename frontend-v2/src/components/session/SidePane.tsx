@@ -3,10 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { EmptyState } from "@/components/ui/EmptyState";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton, IconLink } from "@/components/ui/IconButton";
 import { StagedDot } from "@/components/ui/StagedDot";
+import { ChangesTab } from "@/components/workspace/ChangesTab";
 import { FilesTab } from "@/components/workspace/FilesTab";
 import { PaneSeam } from "@/components/workspace/PaneWidth";
 import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
@@ -105,6 +105,11 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
   const [visited, setVisited] = useState<Record<"files" | "changes", boolean>>({ files: false, changes: false });
   if ((tab === "files" || tab === "changes") && !visited[tab]) setVisited({ ...visited, [tab]: true });
   const wide = isWidePaneTab(tab);
+  const { explorer } = useWorkspace();
+  const showInFiles = (path: string) => {
+    explorer.openTarget({ kind: "file", path });
+    onTab("files");
+  };
   const close = (
     <span className={styles.close}>
       {wide ? <FullPageLink /> : null}
@@ -153,12 +158,15 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
           inspector ? (
             <Inspector surface="pane" {...inspector} />
           ) : null
-        ) : tab === "settings" || tab === "files" ? null : (
-          <EmptyState title="Not built yet" detail={TABS.find((item) => item.id === tab)?.label} />
-        )}
+        ) : null}
         {visited.files ? (
           <div className={styles.kept} data-active={tab === "files" ? "" : undefined} inert={tab !== "files"}>
             <FilesTab />
+          </div>
+        ) : null}
+        {visited.changes ? (
+          <div className={styles.kept} data-active={tab === "changes" ? "" : undefined} inert={tab !== "changes"}>
+            <ChangesTab onShowInFiles={showInFiles} />
           </div>
         ) : null}
         {settings ? (

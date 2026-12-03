@@ -357,6 +357,16 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     selectPaneTab(tab);
     sidePane.show();
   };
+  // A changed file's diff: the Changes tab where the screen has a pane, the file view of the phone's sheet elsewhere.
+  const openChange = (path: string) => {
+    if (panels.mode === "none") {
+      setWorkspaceSheetOpen(true);
+      workspaceBridge.current?.open({ kind: "file", path, mode: "diff" });
+      return;
+    }
+    showWorkspace("changes");
+    workspaceBridge.current?.openChange(path);
+  };
   // A fresh closure each render, so a request that resolves later opens what is current.
   const showWorkspaceRef = useRef(showWorkspace);
   useEffect(() => {
@@ -449,6 +459,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null, hasWorkspace: true });
   const paneInspector = inspector && {
     ...inspector,
+    onOpenChange: openChange,
     actions: actionsFor("pane", inspector.session),
     onAction: runAction("pane"),
   };
@@ -648,6 +659,10 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
         {!pointer && inspector && standing ? (
           <SessionSheet
             {...inspector}
+            onOpenChange={(path) => {
+              setSheetOpen(false);
+              openChange(path);
+            }}
             open={sheetOpen}
             onClose={() => setSheetOpen(false)}
             standing={standing}

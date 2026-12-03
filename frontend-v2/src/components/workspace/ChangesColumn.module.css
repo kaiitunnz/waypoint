@@ -1,0 +1,29 @@
+.column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ground);
+}
+
+.top {
+  flex: none;
+  padding: 12px 12px 4px;
+}
+
+/* Scrolls vertically only. */
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 12px;
+}
+
+.note {
+  margin: 0;
+  padding: 12px 16px;
+  font-size: var(--f-meta);
+  color: var(--faint);
+}

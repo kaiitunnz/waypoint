@@ -8,6 +8,7 @@ import { useWorkspaceDiff, type WorkspaceDiffState } from "@waypoint/web-core/ho
 import { useWorkspaceExplorer, type WorkspaceExplorer, type WorkspaceOpen } from "@waypoint/web-core/hooks/useWorkspaceExplorer";
 import { useWorkspaceTree, type WorkspaceTree } from "@waypoint/web-core/hooks/useWorkspaceTree";
 import { statusSignature, type DiffStat } from "@waypoint/web-core/workspace/diffStats";
+import { isUnstaged } from "@waypoint/web-core/workspace/gitChanges";
 import type { DiffLayout } from "@waypoint/web-core/workspace/diffView";
 
 // A file chosen in the Changes tab: its own selection, so it never moves the Files tab's open file.
@@ -118,15 +119,17 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
         setEnabled(true);
         openTarget(target);
       },
-      openChange: (path, staged = false) => {
+      // Without a say, the working-tree diff, or the staged one where nothing is unstaged.
+      openChange: (path, staged) => {
         setEnabled(true);
-        setChangeSelection({ path, staged });
+        const entry = gitFileMap.get(path);
+        setChangeSelection({ path, staged: staged ?? (entry ? !isUnstaged(entry) : false) });
       },
     };
     return () => {
       bridgeRef.current = null;
     };
-  }, [bridgeRef, openTarget]);
+  }, [bridgeRef, openTarget, gitFileMap]);
 
   const selectChange = useCallback((file: WorkspaceGitFileStatus, staged: boolean) => setChangeSelection({ path: file.path, staged }), []);
 

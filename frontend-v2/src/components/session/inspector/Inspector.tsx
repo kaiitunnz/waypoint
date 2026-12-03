@@ -41,6 +41,8 @@ export interface InspectorProps {
   actions: InspectorActions;
   onAction: (id: InspectorActionId) => void;
   onSession: (session: SessionRecord) => void;
+  // Opens a changed file's diff.
+  onOpenChange: (path: string) => void;
   // The sheet's transcript density control, where the conversation has one.
   density?: ReactNode;
 }
@@ -58,6 +60,7 @@ export function Inspector({
   actions,
   onAction,
   onSession,
+  onOpenChange,
   density,
 }: InspectorProps) {
   const { host, token } = useSessionContext();
@@ -78,7 +81,7 @@ export function Inspector({
   const [open, setOpen] = useState<Summary | null>(null);
 
   const tasks = progress ? <TasksSection progress={progress} /> : null;
-  const changed = changes ? <ChangesSection summary={changes} /> : null;
+  const changed = changes ? <ChangesSection summary={changes} onOpen={onOpenChange} /> : null;
   const running = hasBackground ? <BackgroundSection tasks={background} /> : null;
 
   const focusToggle = <Toggle label="Focus" checked={focus.on} disabled={focus.busy} onChange={(on) => void focus.set(on)} />;

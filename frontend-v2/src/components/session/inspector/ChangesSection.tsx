@@ -7,13 +7,14 @@ import { splitPath } from "@waypoint/web-core/workspacePaths";
 
 import { Disclosure } from "@/components/session/cards/Disclosure";
 import { PathLabel } from "@/components/session/cards/PathLabel";
+import { Icon } from "@/components/ui/Icon";
 
 import { Section } from "./Section";
 import styles from "./ChangesSection.module.css";
 
 const SHOWN = 5;
 
-export function ChangesSection({ summary }: { summary: ChangesSummary }) {
+export function ChangesSection({ summary, onOpen }: { summary: ChangesSummary; onOpen: (path: string) => void }) {
   const [all, setAll] = useState(false);
   const files = all ? summary.files : summary.files.slice(0, SHOWN);
   return (
@@ -22,11 +23,14 @@ export function ChangesSection({ summary }: { summary: ChangesSummary }) {
         <>
           <ul className={styles.files}>
             {files.map((file) => (
-              <li key={file.path} className={styles.file}>
-                <PathLabel {...splitPath(file.path)} full={file.path} className={styles.path} />
-                <span className={styles.letter} role="img" aria-label={LETTER_LABEL[file.letter]}>
-                  {file.letter}
-                </span>
+              <li key={file.path}>
+                <button type="button" className={styles.file} aria-label={`Open the diff of ${file.path}`} onClick={() => onOpen(file.path)}>
+                  <PathLabel {...splitPath(file.path)} full={file.path} className={styles.path} />
+                  <span className={styles.letter} role="img" aria-label={LETTER_LABEL[file.letter]}>
+                    {file.letter}
+                  </span>
+                  <Icon name="chevron-right" size={14} strokeWidth={2} />
+                </button>
               </li>
             ))}
           </ul>

@@ -1,3 +1,5 @@
+import { highlightRuns } from "../fuzzy";
+
 // How long "Go to file" waits after the last keystroke before it asks the server.
 export const FIND_DEBOUNCE_MS = 150;
 
@@ -45,13 +47,5 @@ export function subsequencePositions(text: string, query: string): number[] {
 // `text` cut into the runs a result shows: the matched characters are hits, the rest plain.
 export function subsequenceRuns(text: string, query: string): MatchRun[] {
   if (!query) return [{ text, hit: false }];
-  const hits = new Set(subsequencePositions(text, query));
-  const runs: MatchRun[] = [];
-  for (let i = 0; i < text.length; i += 1) {
-    const hit = hits.has(i);
-    const last = runs[runs.length - 1];
-    if (last && last.hit === hit) last.text += text[i];
-    else runs.push({ text: text[i], hit });
-  }
-  return runs;
+  return highlightRuns(text, subsequencePositions(text, query)).map(({ hit, value }) => ({ text: value, hit }));
 }

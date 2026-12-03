@@ -44,6 +44,12 @@ export function planOpen(target: WorkspaceOpen): OpenPlan {
   };
 }
 
+// Whether the tree's reveal is of the open file, whose row then scrolls into view, and not of a folder
+// that happens to hold it.
+export function revealsOpenFile(openPath: string | null, revealDir: string | null, revealKind: WorkspaceOpen["kind"]): boolean {
+  return revealKind === "file" && openPath !== null && revealDir !== null && parentDir(openPath) === revealDir;
+}
+
 // A Diff asked for a file that git does not list as changed shows its Content instead.
 export function diffFallsBack(requested: string | null, openPath: string | null, listedAsChanged: boolean): boolean {
   return requested !== null && requested === openPath && !listedAsChanged;

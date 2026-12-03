@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { diffFallsBack, planOpen } from "./openTarget";
+import { diffFallsBack, planOpen, revealsOpenFile } from "./openTarget";
 
 describe("planOpen", () => {
   it("reveals a folder in the tree and opens nothing", () => {
@@ -49,5 +49,21 @@ describe("diffFallsBack", () => {
     expect(diffFallsBack("a.py", "a.py", true)).toBe(false);
     expect(diffFallsBack("a.py", "b.py", false)).toBe(false);
     expect(diffFallsBack(null, "a.py", false)).toBe(false);
+  });
+});
+
+describe("revealsOpenFile", () => {
+  it("is true where a file's own folder was revealed for that file", () => {
+    expect(revealsOpenFile("src/app/main.ts", "src/app", "file")).toBe(true);
+  });
+
+  it("is false for a request for the folder that holds the open file", () => {
+    expect(revealsOpenFile("src/app/main.ts", "src/app", "dir")).toBe(false);
+  });
+
+  it("is false once another file opens elsewhere, or with nothing open or revealed", () => {
+    expect(revealsOpenFile("lib/other.ts", "src/app", "file")).toBe(false);
+    expect(revealsOpenFile(null, "src/app", "file")).toBe(false);
+    expect(revealsOpenFile("src/app/main.ts", null, "file")).toBe(false);
   });
 });

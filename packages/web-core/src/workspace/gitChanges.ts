@@ -1,6 +1,6 @@
 import type { WorkspaceGitFileStatus } from "../api";
 import { changeLetter, CHANGE_LETTER_LABEL, type ChangeLetter } from "../session/changesSummary";
-import { splitPath } from "../workspacePaths";
+import { relativeToCwd, splitPath } from "../workspacePaths";
 import { ancestorDirs, parentDir } from "./tree";
 
 export type GitBadgeKind = "modified" | "added" | "deleted" | "renamed" | "untracked";
@@ -130,4 +130,11 @@ export function indexByPath(files: readonly WorkspaceGitFileStatus[]): Map<strin
 export function splitDir(path: string): { name: string; dir: string } {
   const dir = parentDir(path);
   return { name: dir ? path.slice(dir.length + 1) : path, dir };
+}
+
+// The path git lists for a file as the transcript prints it, absolute or relative to the workspace root
+// `root`; null where git lists no such file, as for a deleted file git no longer reports.
+export function listedChange(listed: { has(path: string): boolean }, printed: string, root: string): string | null {
+  const path = relativeToCwd(printed, root).replace(/^(\.\/)+/, "");
+  return path !== "." && listed.has(path) ? path : null;
 }

@@ -5,14 +5,15 @@ import { type CSSProperties, Fragment, type ReactNode, useState } from "react";
 import type { EventDiffPreview } from "@waypoint/web-core/events";
 import type { HighlightToken } from "@waypoint/web-core/highlight";
 import { useDiffView } from "@waypoint/web-core/hooks/useDiffView";
-import { useElementWide } from "@waypoint/web-core/hooks/useElementWide";
+import { useElementWidth } from "@waypoint/web-core/hooks/useElementWidth";
 import {
   EXPAND_STEP,
-  SPLIT_MIN_WIDTH,
   buildSplitDisplay,
   chooseLayout,
   diffEmptyReason,
+  diffRoom,
   type DiffLayout,
+  type DiffRoom,
   type DisplayItem,
   type FoldItem,
   type FoldStep,
@@ -25,11 +26,11 @@ interface WorkspaceDiffProps {
 
 export function WorkspaceDiff({ preview, path }: WorkspaceDiffProps) {
   const file = preview.files[0];
-  const [containerRef, wide] = useElementWide<HTMLDivElement>(SPLIT_MIN_WIDTH);
+  const [containerRef, room] = useElementWidth<HTMLDivElement, DiffRoom>(diffRoom, "narrow");
   const [override, setOverride] = useState<DiffLayout | null>(null);
   const { rows, gutter, display, expand } = useDiffView(file?.diff ?? "", path);
 
-  const layout = chooseLayout(override, wide);
+  const layout = chooseLayout(override, room);
 
   return (
     <div className="wp-diff" ref={containerRef}>

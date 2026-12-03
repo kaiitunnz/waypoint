@@ -22,7 +22,8 @@ export interface WorkspaceOpenRequests {
   // Sends a path from the transcript (absolute, `~/` or relative) through the server's resolver: a file
   // opens its preview, as its Content unless `mode` asks for its Diff, and a folder is revealed.
   openResolved: (href: string, options?: { fromBareText?: boolean; mode?: PreviewMode }) => Promise<void>;
-  openFile: (path: string) => void;
+  // Opens a file of the workspace by its path from the root, as its Content unless `mode` asks for its Diff.
+  openFile: (path: string, mode?: PreviewMode) => void;
   openRoot: () => void;
 }
 
@@ -35,8 +36,8 @@ export function useWorkspaceOpenRequests({ host, token, sessionId, onOpen, onAut
     callbacks.current = { onOpen, onAuthFailure, onUnresolved };
   });
 
-  const openFile = useCallback((path: string) => {
-    callbacks.current.onOpen({ kind: "file", path, seq: ++sequence.current });
+  const openFile = useCallback((path: string, mode?: PreviewMode) => {
+    callbacks.current.onOpen({ kind: "file", path, seq: ++sequence.current, mode });
   }, []);
 
   const openRoot = useCallback(() => {

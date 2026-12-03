@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceGitFileStatus } from "../api";
-import { capChanges, changeFacts, changesStatus, CHANGES_STATUS_LABEL, dirtyDirs, gitBadge, indexByPath, isStaged, isUnstaged, resolveChangeSelection, splitChanges, splitDir, renameTitle } from "./gitChanges";
+import { capChanges, changeFacts, changesStatus, CHANGES_STATUS_LABEL, dirtyDirs, gitBadge, indexByPath, isStaged, isUnstaged, listedChange, resolveChangeSelection, splitChanges, splitDir, renameTitle } from "./gitChanges";
 
 const file = (path: string, indexStatus = " ", worktreeStatus = " ", untracked = false): WorkspaceGitFileStatus => ({
   path,
@@ -171,5 +171,21 @@ describe("renameTitle and changeFacts", () => {
     expect(changeFacts(file("a.py", " ", "M"), false)).toBe("Modified · unstaged");
     expect(changeFacts(file("a.py", "A", " "), true)).toBe("Added · staged");
     expect(changeFacts({ ...file("src/b.py", "R", " "), oldPath: "lib/a.py" }, true)).toBe("Renamed from a.py · staged");
+  });
+});
+
+describe("listedChange", () => {
+  const listed = new Set(["src/gone.py", "README.md"]);
+
+  it("finds a listed file by its absolute path or its path from the root", () => {
+    expect(listedChange(listed, "/repo/src/gone.py", "/repo")).toBe("src/gone.py");
+    expect(listedChange(listed, "src/gone.py", "/repo")).toBe("src/gone.py");
+    expect(listedChange(listed, "./README.md", "/repo")).toBe("README.md");
+  });
+
+  it("finds nothing for a file git does not list, one outside the root or the root itself", () => {
+    expect(listedChange(listed, "/repo/src/other.py", "/repo")).toBeNull();
+    expect(listedChange(listed, "/elsewhere/src/gone.py", "/repo")).toBeNull();
+    expect(listedChange(listed, "/repo", "/repo")).toBeNull();
   });
 });

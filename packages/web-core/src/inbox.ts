@@ -1,4 +1,5 @@
 import type { InboxBlockSubmit, InboxListPage } from "./api";
+import { ageOf } from "./age";
 import { serverNow } from "./serverClock";
 import { toggleSelection } from "./session/askQuestion";
 import type {
@@ -107,20 +108,20 @@ export function updatedToday(items: InboxItem[], now: number = serverNow()): Inb
 
 // ─── Display ───
 
+const AGE_SUFFIX = { minute: "m", hour: "h", day: "d", week: "w" } as const;
+
 export function inboxRelativeTime(value: string, now: number = serverNow()): string {
   const then = new Date(value).getTime();
   if (Number.isNaN(then)) return "";
-  const sec = Math.round((now - then) / 1000);
-  if (sec < 45) return "now";
-  const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m`;
-  const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h`;
-  const day = Math.round(hr / 24);
-  if (day < 7) return `${day}d`;
-  const wk = Math.round(day / 7);
-  if (wk < 5) return `${wk}w`;
-  return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const age = ageOf(Math.round((now - then) / 1000));
+  switch (age.unit) {
+    case "now":
+      return "now";
+    case "date":
+      return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    default:
+      return `${age.count}${AGE_SUFFIX[age.unit]}`;
+  }
 }
 
 const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });

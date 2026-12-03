@@ -1,4 +1,5 @@
 import type { WorkspaceFile } from "../api";
+import { ageOf } from "../age";
 import type { HighlightToken } from "../highlight";
 
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp", ".avif"]);
@@ -53,15 +54,19 @@ const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numer
 // When a file was last edited: "edited 2 min ago", then hours and days, then the date. `nowMs` is the
 // server's clock, since the time is the server's.
 export function editedAgo(mtimeSeconds: number, nowMs: number): string {
-  const seconds = Math.round(nowMs / 1000 - mtimeSeconds);
-  if (seconds < 45) return "edited just now";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `edited ${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `edited ${hours} h ago`;
-  const days = Math.round(hours / 24);
-  if (days < 7) return `edited ${days} d ago`;
-  return `edited ${MONTH_DAY.format(new Date(mtimeSeconds * 1000))}`;
+  const age = ageOf(Math.round(nowMs / 1000 - mtimeSeconds));
+  switch (age.unit) {
+    case "now":
+      return "edited just now";
+    case "minute":
+      return `edited ${age.count} min ago`;
+    case "hour":
+      return `edited ${age.count} h ago`;
+    case "day":
+      return `edited ${age.count} d ago`;
+    default:
+      return `edited ${MONTH_DAY.format(new Date(mtimeSeconds * 1000))}`;
+  }
 }
 
 // Where an image a Markdown file embeds lives in the workspace: a relative source is read from the

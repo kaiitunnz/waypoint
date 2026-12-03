@@ -83,6 +83,8 @@ export interface WorkspaceExplorer {
 
   // The tree follows these.
   revealDir: string | null;
+  // What the reveal was asked for: a file, whose row is marked, or a folder.
+  revealKind: WorkspaceOpen["kind"];
   revealSeq: number;
   treeRefreshSeq: number;
 
@@ -122,6 +124,7 @@ export function useWorkspaceExplorer({
   const [root, setRoot] = useState<WorkspaceTreePage["root"] | null>(null);
   const [pane, setPane] = useState<ExplorerPane>("tree");
   const [revealDir, setRevealDir] = useState<string | null>(null);
+  const [revealKind, setRevealKind] = useState<WorkspaceOpen["kind"]>("file");
   const [ownRevealSeq, setOwnRevealSeq] = useState(0);
   const [changesCollapsed, setChangesCollapsed] = useState(false);
   const [treeRefreshSeq, setTreeRefreshSeq] = useState(0);
@@ -170,6 +173,7 @@ export function useWorkspaceExplorer({
     (target: WorkspaceOpen) => {
       const plan = planOpen(target);
       setRevealDir(plan.revealDir);
+      setRevealKind(plan.kind);
       setPane(plan.pane);
       if (plan.kind === "dir") return;
       resetFile();
@@ -262,6 +266,7 @@ export function useWorkspaceExplorer({
   const pickFindResult = useCallback(
     (path: string) => {
       setRevealDir(parentDir(path));
+      setRevealKind("file");
       setOwnRevealSeq((seq) => seq + 1);
       setFilterQuery("");
       void selectFile(path);
@@ -320,6 +325,7 @@ export function useWorkspaceExplorer({
     openFromChanges,
     openTarget,
     revealDir,
+    revealKind,
     revealSeq: revealSeqProp ?? ownRevealSeq,
     treeRefreshSeq,
     refreshTree,

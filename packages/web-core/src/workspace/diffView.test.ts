@@ -7,9 +7,12 @@ import {
   buildDisplay,
   buildSplitDisplay,
   buildSplitPairs,
+  SPLIT_CHOICE_MIN_WIDTH,
+  SPLIT_MIN_WIDTH,
   chooseLayout,
   computeSegments,
   diffEmptyReason,
+  diffRoom,
   diffRows,
   expandEveryFold,
   expandFold,
@@ -126,6 +129,42 @@ describe("folds", () => {
     expect(hiddenLines(display)).toBe(0);
     expect(display).toHaveLength(rows.length);
   });
+
+  describe("openings made in a longer diff", () => {
+    // A 121-line file opened in full, then cut to 31 lines with one change in it.
+    const long = [...contexts(1, 60), line("add", null, 61), ...contexts(61, 60)];
+    const opened = expandEveryFold(foldSegments(computeSegments(long)));
+    const short = [...contexts(1, 15), line("add", null, 16), ...contexts(16, 15)];
+    const shortSegments = computeSegments(short);
+
+    it("draws only lines the diff has", () => {
+      const display = buildDisplay(shortSegments, short, opened);
+      expect(display.every((d) => d.type === "fold" || d.row !== undefined)).toBe(true);
+      // The run both diffs fold from line 0 opens in full; the one only this diff has stays folded.
+      expect(display.filter((d) => d.type === "fold")).toMatchObject([{ key: "fold-19" }]);
+      expect(display.filter((d) => d.type === "line").length + hiddenLines(display)).toBe(short.length);
+    });
+
+    it("keeps a partly open fold inside its run", () => {
+      const key = [...foldSegments(shortSegments).keys()][0];
+      const display = buildDisplay(shortSegments, short, { [key]: { from: 30, to: 500 } });
+      expect(display.every((d) => d.type === "fold" || d.row !== undefined)).toBe(true);
+      expect(display.filter((d) => d.type === "line").length).toBeLessThanOrEqual(short.length);
+    });
+
+    it("steps a fold from the openings it has inside its run", () => {
+      const spans = foldSegments(shortSegments);
+      const key = [...spans.keys()][0];
+      const next = expandFold(spans, opened, key, "down");
+      const span = spans.get(key)!;
+      expect(next[key].from).toBeGreaterThanOrEqual(span.start);
+      expect(next[key].to).toBeLessThanOrEqual(span.end);
+    });
+
+    it("leaves a fold the diff has not got alone", () => {
+      expect(expandFold(foldSegments(shortSegments), opened, "fold-9999", "all")).toBe(opened);
+    });
+  });
 });
 
 describe("buildSplitPairs", () => {
@@ -183,13 +222,25 @@ describe("diffEmptyReason", () => {
   });
 });
 
+describe("diffRoom", () => {
+  it("is narrow below the width a layout can be chosen at, roomy from it, and wide from the width Split is the default at", () => {
+    expect(diffRoom(SPLIT_CHOICE_MIN_WIDTH - 1)).toBe("narrow");
+    expect(diffRoom(SPLIT_CHOICE_MIN_WIDTH)).toBe("roomy");
+    expect(diffRoom(SPLIT_MIN_WIDTH - 1)).toBe("roomy");
+    expect(diffRoom(SPLIT_MIN_WIDTH)).toBe("wide");
+  });
+});
+
 describe("chooseLayout", () => {
   it("takes the reader's choice, else Split where there is room", () => {
-    expect(chooseLayout(null, true)).toBe("split");
-    expect(chooseLayout(null, false)).toBe("inline");
-    expect(chooseLayout("inline", true)).toBe("inline");
-    expect(chooseLayout("split", false)).toBe("split");
-    expect(chooseLayout("split", true, false)).toBe("inline");
-    expect(chooseLayout(null, true, false)).toBe("inline");
+    expect(chooseLayout(null, "wide")).toBe("split");
+    expect(chooseLayout(null, "roomy")).toBe("inline");
+    expect(chooseLayout("inline", "wide")).toBe("inline");
+    expect(chooseLayout("split", "roomy")).toBe("split");
+  });
+
+  it("is Inline where the container is too narrow to choose", () => {
+    expect(chooseLayout("split", "narrow")).toBe("inline");
+    expect(chooseLayout(null, "narrow")).toBe("inline");
   });
 });

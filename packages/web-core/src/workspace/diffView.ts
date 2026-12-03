@@ -91,9 +91,13 @@ export function foldSegments(segments: readonly Segment[]): Map<string, FoldSegm
   return map;
 }
 
-function boundsOf(spans: ReadonlyMap<string, FoldSegment>, folds: FoldMap, key: string): FoldBounds {
-  const span = spans.get(key);
-  return folds[key] ?? { from: span?.start ?? 0, to: span?.end ?? 0 };
+// What of a fold's run is still hidden, kept inside the run: openings made in another diff may name
+// lines this one does not have.
+function boundsOf(span: FoldSegment, folds: FoldMap): FoldBounds {
+  const held = folds[span.key];
+  if (!held) return { from: span.start, to: span.end };
+  const from = Math.min(Math.max(held.from, span.start), span.end);
+  return { from, to: Math.min(Math.max(held.to, from), span.end) };
 }
 
 // The rows and folds as shown: each fold holds back only what is still hidden of its run.
@@ -104,7 +108,7 @@ export function buildDisplay(segments: readonly Segment[], rows: readonly DiffLi
       out.push({ type: "line", row: rows[segment.index] });
       continue;
     }
-    const bounds = folds[segment.key] ?? { from: segment.start, to: segment.end };
+    const bounds = boundsOf(segment, folds);
     for (let k = segment.start; k < bounds.from; k += 1) out.push({ type: "line", row: rows[k] });
     if (bounds.from < bounds.to) {
       out.push({
@@ -123,7 +127,9 @@ export function buildDisplay(segments: readonly Segment[], rows: readonly DiffLi
 // One step of a fold: "down" shows the next lines below the content above it, "up" the lines just
 // above the content below it, "all" the whole run.
 export function expandFold(spans: ReadonlyMap<string, FoldSegment>, folds: FoldMap, key: string, step: FoldStep): FoldMap {
-  const b = boundsOf(spans, folds, key);
+  const span = spans.get(key);
+  if (!span) return folds;
+  const b = boundsOf(span, folds);
   const next: FoldBounds =
     step === "down"
       ? { from: Math.min(b.to, b.from + EXPAND_STEP), to: b.to }
@@ -197,9 +203,17 @@ export function diffEmptyReason(file: EventDiffPreviewFile | undefined, rows: re
   return null;
 }
 
+export type DiffRoom = "narrow" | "roomy" | "wide";
+
+// How much room a diff's container has: too little to choose a layout, enough to choose, and enough
+// that Split is the default.
+export function diffRoom(width: number): DiffRoom {
+  return width >= SPLIT_MIN_WIDTH ? "wide" : width >= SPLIT_CHOICE_MIN_WIDTH ? "roomy" : "narrow";
+}
+
 // The layout in use: Inline where the container is too narrow to choose, else the reader's choice, else
 // Split where the container has the room.
-export function chooseLayout(override: DiffLayout | null, wide: boolean, roomy = true): DiffLayout {
-  if (!roomy) return "inline";
-  return override ?? (wide ? "split" : "inline");
+export function chooseLayout(override: DiffLayout | null, room: DiffRoom): DiffLayout {
+  if (room === "narrow") return "inline";
+  return override ?? (room === "wide" ? "split" : "inline");
 }

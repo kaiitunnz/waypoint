@@ -3,6 +3,7 @@
 import { splitPath } from "@waypoint/web-core/workspacePaths";
 
 import { PathLabel } from "@/components/session/cards/PathLabel";
+import { FileName } from "@/components/ui/FileName";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { Sheet } from "@/components/ui/Dialog";
@@ -27,7 +28,7 @@ export function WorkspaceSheet({ open, onClose }: WorkspaceSheetProps) {
       open={open}
       onClose={onClose}
       title={viewing ? (explorer.openPath ?? "File") : "Workspace"}
-      subtitle={viewing ? undefined : root ? <span className={styles.root}>{root}</span> : undefined}
+      subtitle={viewing ? undefined : root ? <PathLabel dir={root} base="" full={root} className={styles.root} /> : undefined}
       header={viewing ? <FileHeader onBack={() => explorer.setPane("tree")} /> : undefined}
       hideClose={viewing}
       closeAlign="start"
@@ -63,7 +64,7 @@ function FileHeader({ onBack }: { onBack: () => void }) {
         <Icon name="chevron-left" size={22} />
       </IconButton>
       <div className={styles.names}>
-        <span className={styles.base}>{base}</span>
+        <FileName name={base} className={styles.base} />
         {dir ? <PathLabel dir={dir} base="" full={openPath} className={styles.dir} /> : null}
       </div>
       <MenuButton label="File actions" title={base} subtitle={dir || undefined} size="sm" items={items} onSelect={select} />

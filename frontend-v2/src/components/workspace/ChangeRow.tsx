@@ -37,7 +37,7 @@ export function ChangeRow({ file, staged, selected, onOpen }: ChangeRowProps) {
   }, [visible, key, request, release]);
   const stat = get(key);
   const { name, dir } = splitDir(file.path);
-  const moved = file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file.path;
+  const moved = file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : undefined;
 
   return (
     <button

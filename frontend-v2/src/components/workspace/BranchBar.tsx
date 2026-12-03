@@ -1,6 +1,7 @@
 "use client";
 
 import { IconButton } from "@/components/ui/IconButton";
+import { Cut } from "@/components/ui/Reveal";
 import { Icon } from "@/components/ui/Icon";
 import { cx } from "@/lib/cx";
 
@@ -15,10 +16,10 @@ export function BranchBar() {
   return (
     <div className={styles.bar}>
       {branch ? (
-        <span className={styles.chip} title={branch.detached ? `Detached HEAD at ${branch.branch}` : `On branch ${branch.branch}`}>
+        <span className={styles.chip}>
           <Icon name="branch" size={15} />
           {branch.detached ? <span className={styles.detached}>detached</span> : null}
-          <span className={styles.name}>{branch.branch}</span>
+          <Cut text={branch.branch} mono className={styles.name} />
         </span>
       ) : null}
       <span className={styles.spacer} />

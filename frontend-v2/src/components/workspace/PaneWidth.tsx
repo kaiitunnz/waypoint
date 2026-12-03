@@ -57,7 +57,7 @@ export function PaneWidthProvider({ wide, onSettled, children }: PaneWidthProvid
   );
 }
 
-// The seam on the pane's left edge. It renders nothing outside a provider, as in a drawer.
+// The seam on the pane's left edge. It renders nothing without a provider.
 export function PaneSeam() {
   const width = useContext(PaneWidthContext);
   if (!width) return null;

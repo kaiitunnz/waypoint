@@ -10,6 +10,7 @@ import { agentLabel } from "@waypoint/web-core/sessionPresentation";
 import { sessionHref } from "@waypoint/web-core/shellNav";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
+import { PathLabel } from "@/components/session/cards/PathLabel";
 import { SessionContextProvider } from "@/components/session/SessionContext";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
@@ -110,7 +111,7 @@ export function WorkspacePage({ id, path }: WorkspacePageProps) {
             </Link>
             <div className={styles.titles}>
               <h1 className={styles.title}>{session?.title ?? "Workspace"}</h1>
-              <span className={styles.root}>{session ? (session.worktree_path ?? session.cwd) : null}</span>
+              {session ? <PathLabel dir={session.worktree_path ?? session.cwd} base="" full={session.worktree_path ?? session.cwd} className={styles.root} /> : null}
             </div>
           </header>
           <ExplorerLayout />

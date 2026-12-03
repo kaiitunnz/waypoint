@@ -55,7 +55,7 @@ export function FindResults() {
         const active = index === find.active;
         return (
           <li key={match.path} role="option" aria-selected={active}>
-            <button type="button" className={cx(styles.result, active && styles.active)} title={match.path} onClick={() => explorer.pickFindResult(match.path)}>
+            <button type="button" className={cx(styles.result, active && styles.active)} onClick={() => explorer.pickFindResult(match.path)}>
               <FileName name={name} positions={subsequencePositions(name, query)} className={styles.name} />
               {status ? <GitBadge badge={gitBadge(status)} /> : null}
               {dir ? <PathLabel dir={dir} base="" full={dir} className={styles.dir} /> : null}

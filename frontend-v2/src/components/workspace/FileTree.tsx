@@ -8,6 +8,7 @@ import { gitBadge } from "@waypoint/web-core/workspace/gitChanges";
 import { joinPath, parentDir, type DirState } from "@waypoint/web-core/workspace/tree";
 
 import { ActionChip } from "@/components/ui/ActionChip";
+import { FileName } from "@/components/ui/FileName";
 import { Icon } from "@/components/ui/Icon";
 import { cx } from "@/lib/cx";
 
@@ -126,7 +127,7 @@ function Node({ path, name, isDir, depth, tree, gitFileMap, dirtyDirs, selectedP
         <span className={styles.chevron} aria-hidden="true">
           {isDir ? <Icon name={expanded ? "chevron-down" : "chevron-right"} size={14} strokeWidth={2} /> : null}
         </span>
-        <span className={styles.name}>{name}</span>
+        <FileName name={name} className={styles.name} />
         {badge ? <GitBadge badge={badge} /> : dirty ? <DirtyDot /> : null}
       </button>
       {isDir && expanded ? (

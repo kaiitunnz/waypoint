@@ -55,12 +55,8 @@
 }
 
 .root {
-  overflow: hidden;
-  font-family: var(--mono);
   font-size: var(--f-meta);
   color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 @media (hover: hover) and (pointer: fine) {

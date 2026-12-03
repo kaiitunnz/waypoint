@@ -14,17 +14,14 @@ A stack the human uses daily has a **lease** for each part that restarts on its 
 
 ## The human's things
 
-- Their sessions, presets, schedules and uncommitted work are read-only. In their checkout you write only your records folder and, where you may deploy, fast-forward it.
-- Whatever you or a worker launches to test is a throwaway: a small model, a title that says so, deleted afterwards.
-- A script that sends input checks its target against its own list first.
-- Post no test inbox items: they reach the human's phone.
+The Safety block of a brief ([`brief.md`](brief.md)) holds for you too, except that you send to your workers and post real inbox items. In the human's checkout you write only your records folder and, where you may deploy, fast-forward it.
 
 ## Processes
 
 - A throwaway copy of a service started inside a session inherits the session's environment, which may point at the live service and its data. Clear those variables, set its data folder, port and config explicitly, and confirm from its log.
 - Kill and wait by recorded PID. A `pgrep -f` wait matches its own shell and never ends.
 - A build into the folder a running server serves breaks that server: restart it afterwards.
-- A command your harness denies stays denied: report it and ask.
+- A command your harness denies stays denied: report it, for the human to run or permit.
 
 ## Waking
 

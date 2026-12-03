@@ -45,11 +45,12 @@ You are implementing `<PR title>` in <project>, as a subagent of the lead sessio
 <one line per observable result, with its evidence: command output, test, screenshot, before and after numbers>
 
 ## Safety (binding)
-- Every session you launch is a throwaway on a small model. Delete it when you are done.
-- Send to, approve, answer, interrupt, terminate or delete only your own throwaways; check the id against your list first.
+- Every session you launch is a throwaway on a small model, titled as one. Delete it when you are done.
+- Apart from your messages to me, send to, approve, answer, interrupt, terminate or delete only your own throwaways. Check the id against your list first, in scripts too.
 - The human's sessions, presets and schedules are read-only.
 - Post no inbox items: they reach the human's phone.
 - Temporary files go under <scratch folder>.
+- <what else in `environment.md` this item can trip: a throwaway server inheriting the live environment, a build into a served folder, CPU caps>
 
 ## Repo rules
 <files to read first; PR title; branch; commit sign-off and trailers; git history rules; docs to update; don't merge>
@@ -67,14 +68,14 @@ My finalization prompt arrives without a [wp-msg] header (<its first words> ... 
 - Keep <notes file: an untracked path in your worktree> current: done, next, open questions. A context watcher is armed on you; I may ask you to park, then compact you.
 - Product and design decisions not settled here are mine to route: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL>: <question>"`, then carry on only with what the answer cannot change, or wait. Challenge anything I state that the code contradicts.
 - End a turn only by continuing work or by messaging me.
-- Report when <done condition, e.g. PR open, CI green, verified>: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL>: <PR URL>, head, summary, evidence, screenshot paths, known gaps"`. Then stop and wait for my review.
+- Report when <done condition, e.g. PR open, CI green, verified>: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL>: <PR URL>, head, summary, evidence, screenshot paths, scratch paths, known gaps"`. Then stop and wait for my review.
 ```
 
 ## Taking over an outside contributor's pull request
 
 Review it yourself first and put your findings in the brief. Add to the template:
 
-- Check out the pull request's branch (`gh pr checkout <n>`) and add signed-off commits on top. Never amend, rebase, squash or force-push the contributor's commits.
+- Check out the pull request's branch (`gh pr checkout <n>`) and add commits on top, signed off where the project requires it. Never amend, rebase, squash or force-push the contributor's commits.
 - Keep the author's pull request body; edit only what your changes make wrong.
 - Fork CI runs that wait for approval: report them. The lead approves them.
 

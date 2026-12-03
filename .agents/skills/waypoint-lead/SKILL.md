@@ -18,14 +18,15 @@ This procedure leans on sibling skills. Read each when its step comes up, and te
 
 Before the first item, while the human is with you, ask (ask-question tool) them to confirm:
 
+- **Queue:** the goal, its items (one pull request each) and their order.
 - **Pace:** one worker at a time (the default) or more; continue after each item or park.
 - **Workers:** the preset or presets. Check each with `waypoint presets show`: an unattended worker needs a permission mode that doesn't stall it, and a sandboxed one may not reach the `waypoint` CLI to message you.
 - **Merging:** who merges.
 - **Human review:** which pull requests the human reviews before the merge.
 - **Deploys:** whether you, and workers from their worktrees (unmerged code in front of the human), may deploy and restart services, and what needs asking first.
-- **Finalization gate:** their wording, or your offer of the default.
+- **Dev-loop line and finalization gate:** their wording for what starts a worker and what finishes it, or your offer of the defaults.
 
-Fill the project slots of [`references/runbook.md`](references/runbook.md) from the repository and the human's words, and confirm the ones you inferred. For each preset, settle the dev-loop line, review-loop line and gate you will send: a skill form only where the worker's agent has the skill (`waypoint-subagents`, `references/spawn-and-poll.md`), in that agent's invocation syntax, else the form naming a file under `<this skill>/references/` (the forms: `references/brief.md`, `references/review-and-merge.md`).
+Work out each project slot of the template in [`references/runbook.md`](references/runbook.md) from the repository and the human's words, and confirm the ones you inferred. For each preset, settle the dev-loop line, review-loop line and gate you will send: a skill form only where the worker's agent has the skill (`waypoint-subagents`, `references/spawn-and-poll.md`), in that agent's invocation syntax, else the form naming a file under `<this skill>/references/` (the forms: `references/brief.md`, `references/review-and-merge.md`).
 
 Done when you have every answer and slot.
 
@@ -37,7 +38,7 @@ Done when the runbook holds the setup, the queue and a NOW snapshot, and your wa
 
 ## 3. Ship each item
 
-Take items in queue order, up to the pace. Read [`references/environment.md`](references/environment.md) before your first brief. A finding at a later step gets a fix round, a delta review and CI; the gate and the final review run again only when the fix is large or reshapes the change.
+Take items in queue order, up to the pace. Read [`references/environment.md`](references/environment.md) before your first brief. A finding at a later step gets another fix round, as [`references/review-and-merge.md`](references/review-and-merge.md) says.
 
 ### 3a. Brief
 
@@ -47,18 +48,18 @@ Done when every block is filled and each acceptance line names evidence you can 
 
 ### 3b. Spawn
 
-Fetch, spawn the worker in its own worktree based on the remote main branch (`--worktree-base origin/<main>`; `waypoint-subagents`) and send the brief's pointer message. Then arm both safety nets:
+Fetch, then spawn the worker in its own worktree on the remote main branch (`waypoint-subagents` with `--cwd <repo> --worktree <branch> --worktree-base origin/<main>`; git in a shared tree: `waypoint-worktree`) and send the brief's pointer message. Then arm both safety nets:
 
 - a **context watcher**, with you as lead and the worker's notes file as `--handoff`;
 - a **backstop**, `<this skill>/scripts/backstop.sh <sid> <label> 20`, as a background job whose exit wakes you (without such jobs: `environment.md`, "Waking"). It returns once the worker has been stopped with no new events for that many minutes. Run it only while the worker should be working: stop it when the worker reports or waits on someone, and arm it again when you send work.
 
-Done when the worker is `running` and the runbook records its session, worktree, brief, watcher and backstop.
+Done when the worker is `running`, its watcher and backstop run, and the runbook records its session, worktree, brief and backstop job.
 
 ### 3c. Answer
 
-The worker messages you; the backstop catches one that stopped without doing so. Decide **HOW** yourself and route **WHAT** to the human ([`references/human-loop.md`](references/human-loop.md)). When the backstop fires, look for a missed message, a pending approval or question, or an error, and answer or nudge.
+The worker messages you (`waypoint-comms`); the backstop catches one that stopped without doing so. Decide **HOW** yourself and route **WHAT** to the human ([`references/human-loop.md`](references/human-loop.md)). When the backstop fires, look for a missed message, a pending approval or question, or an error, and answer or nudge.
 
-Done when the worker has its answer and the runbook has the decision.
+Done when the worker has sent its report and the runbook holds every decision made on the way.
 
 ### 3d. Review the report
 
@@ -80,7 +81,7 @@ Done when a review of the whole pull request has no unresolved material finding,
 
 ### 3g. Human review
 
-Where the setup asks for it.
+Where the setup asks for it, get their approval ([`references/review-and-merge.md`](references/review-and-merge.md), "The human's review").
 
 Done when the human has approved and nothing they would see has changed since, or the setup doesn't require them to.
 
@@ -88,17 +89,17 @@ Done when the human has approved and nothing they would see has changed since, o
 
 Merge as the setup says, deploy from the main branch and check health ([`references/review-and-merge.md`](references/review-and-merge.md)).
 
-Done when the pull request shows merged and the deployed services are healthy on the merged commit, or the deploy is the human's and they have the commands.
+Done when the pull request shows merged and the deployed services are healthy on the merged commit, the deploy is the human's and they have the commands, or there is nothing to deploy.
 
 ### 3i. Reap
 
 Follow the reap order in [`references/review-and-merge.md`](references/review-and-merge.md).
 
-Done when the worker's records are archived and its session, worktree, branches, watcher, backstop and files are gone.
+Done when the worker's records are archived and its session, worktree, branches, watcher, backstop and files are gone, or the runbook records why the reap waits.
 
 ### 3j. Report and continue
 
-Send the human an FYI. Then take the next item, or park.
+Send the human an FYI ([`references/human-loop.md`](references/human-loop.md), "FYIs"). Then take the next item, or park.
 
 Done when the runbook shows the item closed and names the next action.
 

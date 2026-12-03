@@ -22,8 +22,9 @@ Read both after any compaction, restart or machine move.
 
 ## NOW (<date time>)
 - State: running | waiting on <what> | PARKED
-- Workers: <label> <sid>, <branch>, <step of the loop>, lease <what>, watcher <notes file>, backstop <job>
-- Waiting on the human: <inbox item: the question>, wait <job>
+- In flight: <labels>
+- Background jobs: <job: the backstop or inbox wait it is>
+- Waiting on the human: <inbox item: the question>
 - Next: <the one next action>
 
 ## Setup (confirmed <date>)
@@ -34,9 +35,9 @@ Read both after any compaction, restart or machine move.
 - Deploys and restarts:
 
 ## Project slots
-- Dev-loop line (verbatim):
-- Finalization gate (verbatim):
-- Review-loop line for fix rounds (verbatim):
+- Dev-loop line, per preset (verbatim):
+- Finalization gate, per preset (verbatim):
+- Review-loop line for fix rounds, per preset (verbatim):
 - Main branch and deploy checkout:
 - Checks and CI:
 - Git and pull request conventions, merge command:
@@ -53,7 +54,7 @@ Read both after any compaction, restart or machine move.
 1. <item>: <brief file>, <notes>
 
 ## Status
-| Item | Branch | Worker | PR | Reviewed head | Step | Lease |
+| Item | Worker | Worktree, spawn branch | PR | Reviewed head | Step | Lease |
 |---|---|---|---|---|---|---|
 
 ## Decisions log

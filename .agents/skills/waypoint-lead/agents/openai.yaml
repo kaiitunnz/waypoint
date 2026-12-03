@@ -1,6 +1,6 @@
 interface:
   display_name: "Waypoint Lead"
   short_description: "Lead long-running development with the human"
-  default_prompt: "Use $waypoint-lead to lead this development effort with me, one worker session and one pull request at a time."
+  default_prompt: "Use $waypoint-lead to lead this development effort with me, one worker session per pull request."
 policy:
   allow_implicit_invocation: false

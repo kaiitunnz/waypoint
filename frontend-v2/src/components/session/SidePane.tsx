@@ -1,9 +1,7 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 import { sessionFilesHref } from "@waypoint/web-core/shellNav";
 
 import { Icon } from "@/components/ui/Icon";
@@ -12,6 +10,7 @@ import { StagedDot } from "@/components/ui/StagedDot";
 import { ChangesTab } from "@/components/workspace/ChangesTab";
 import { FilesTab } from "@/components/workspace/FilesTab";
 import { PaneSeam } from "@/components/workspace/PaneWidth";
+import { ShownProvider } from "@/components/workspace/Shown";
 import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
 import { cx } from "@/lib/cx";
 
@@ -44,6 +43,8 @@ interface SidePaneProps {
   inspector: Omit<InspectorProps, "surface"> | null;
   // Closes the pane the way its toggle does, waiting while a change applies.
   onClose: () => void;
+  // The pane is a column of the screen, which its seam resizes; a drawer has the width it is given.
+  column?: boolean;
 }
 
 // The Changes tab's count, once git has answered.
@@ -55,26 +56,16 @@ function ChangesCount() {
 // Opens the explorer on its own page, at the file the tab has open; the pane's own state stays with the session.
 function FullPageLink({ tab }: { tab: PaneTab }) {
   const { explorer, sessionId, changeSelection } = useWorkspace();
-  const router = useRouter();
   const href = tab === "changes" && changeSelection ? sessionFilesHref(sessionId, changeSelection.path) : explorer.fullPageHref;
   return (
-    <IconLink
-      label="Open in full page"
-      size="sm"
-      href={href}
-      onClick={(event) => {
-        if (event.defaultPrevented || !isPlainPrimaryClick(event)) return;
-        event.preventDefault();
-        router.push(href);
-      }}
-    >
-      <Icon name="external" size={18} />
+    <IconLink label="Open in full page" size="sm" href={href}>
+      <Icon name="fullscreen" size={18} />
     </IconLink>
   );
 }
 
 // The terminal is a main-pane view, never a tab here.
-export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, inspector, onClose }: SidePaneProps) {
+export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, inspector, onClose, column = false }: SidePaneProps) {
   const tabs = useRef<Record<PaneTab, HTMLButtonElement | null>>({ overview: null, changes: null, files: null, settings: null });
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -132,7 +123,7 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
   );
   return (
     <aside className={styles.pane} aria-label="Session details" data-side-pane="">
-      {wide ? <PaneSeam /> : null}
+      {wide && column ? <PaneSeam /> : null}
       <div className={styles.top}>
         <div ref={tablist} role="tablist" aria-label="Side pane" className={styles.tabs} onKeyDown={onKeyDown}>
           {TABS.map((item) => (
@@ -173,12 +164,16 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
         ) : null}
         {visited.files ? (
           <div className={styles.kept} data-active={tab === "files" ? "" : undefined} inert={tab !== "files"}>
-            <FilesTab />
+            <ShownProvider value={tab === "files"}>
+              <FilesTab />
+            </ShownProvider>
           </div>
         ) : null}
         {visited.changes ? (
           <div className={styles.kept} data-active={tab === "changes" ? "" : undefined} inert={tab !== "changes"}>
-            <ChangesTab onShowInFiles={showInFiles} />
+            <ShownProvider value={tab === "changes"}>
+              <ChangesTab onShowInFiles={showInFiles} />
+            </ShownProvider>
           </div>
         ) : null}
         {settings ? (

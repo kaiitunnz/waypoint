@@ -4,7 +4,7 @@
   align-items: flex-start;
   justify-content: center;
   min-height: 0;
-  padding: 16px;
+  padding: 16px 16px calc(16px + var(--safe-bottom));
   overflow: auto;
   background: var(--sunken);
 }
@@ -21,7 +21,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px 20px 24px;
+  padding: 16px 20px calc(24px + var(--safe-bottom));
   background: var(--plane);
 }
 

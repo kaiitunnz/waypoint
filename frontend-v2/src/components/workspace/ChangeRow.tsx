@@ -13,6 +13,7 @@ import { cx } from "@/lib/cx";
 
 import styles from "./ChangeRow.module.css";
 import { GitBadge } from "./GitBadge";
+import { useShown } from "./Shown";
 import { useInView } from "./useInView";
 import { useWorkspace } from "./WorkspaceProvider";
 
@@ -23,11 +24,13 @@ interface ChangeRowProps {
   onOpen: () => void;
 }
 
-// A changed file. Its ±counts are read once the row is on screen.
+// A changed file. Its ±counts are read once the row is on screen, in a tab that is in front.
 export function ChangeRow({ file, staged, selected, onOpen }: ChangeRowProps) {
   const { stats } = useWorkspace();
   const { get, request, release, subscribe } = stats;
-  const [ref, visible] = useInView<HTMLButtonElement>();
+  const [ref, inView] = useInView<HTMLButtonElement>();
+  const shown = useShown();
+  const visible = inView && shown;
   const key = useMemo(() => ({ path: file.path, staged, signature: statusSignature(file) }), [file, staged]);
   useEffect(() => {
     if (!visible) return;

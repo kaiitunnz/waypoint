@@ -52,13 +52,25 @@ export function TextArea({ mono, ...props }: Omit<TextareaHTMLAttributes<HTMLTex
   return <textarea {...(mono ? MACHINE : null)} {...props} className={cx(styles.input, styles.area, mono && styles.mono)} />;
 }
 
-export function SearchInput({ className, ref, ...rest }: TextInputProps) {
+interface SearchInputProps extends TextInputProps {
+  // A Clear button shows while the field holds text.
+  onClear?: () => void;
+  // The smaller field a pointer client gets in a pane.
+  compact?: boolean;
+}
+
+export function SearchInput({ className, ref, onClear, compact, ...rest }: SearchInputProps) {
   return (
-    <span className={cx(styles.wrap, className)}>
+    <span className={cx(styles.wrap, compact && styles.compact, className)}>
       <span className={styles.lead}>
         <Icon name="search" size={17} />
       </span>
-      <input {...rest} ref={ref} type="search" className={cx(styles.input, styles.withLead)} />
+      <input {...rest} ref={ref} type="search" className={cx(styles.input, styles.withLead, onClear && styles.withTrail)} />
+      {onClear && rest.value ? (
+        <button type="button" className={styles.trail} aria-label="Clear" onClick={onClear}>
+          <Icon name="close" size={16} />
+        </button>
+      ) : null}
     </span>
   );
 }

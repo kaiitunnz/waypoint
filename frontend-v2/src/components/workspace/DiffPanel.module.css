@@ -30,6 +30,7 @@
   overflow: auto;
   overscroll-behavior: contain;
   container-type: inline-size;
+  padding-bottom: var(--safe-bottom);
   background: var(--plane);
 }
 

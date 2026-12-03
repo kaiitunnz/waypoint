@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { WorkspaceGitFileStatus } from "@waypoint/web-core/api";
 import type { WorkspaceTree } from "@waypoint/web-core/hooks/useWorkspaceTree";
 import { gitBadge } from "@waypoint/web-core/workspace/gitChanges";
-import { joinPath, parentDir, type DirState } from "@waypoint/web-core/workspace/tree";
+import { revealsOpenFile } from "@waypoint/web-core/workspace/openTarget";
+import { joinPath, type DirState } from "@waypoint/web-core/workspace/tree";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { FileName } from "@/components/ui/FileName";
@@ -23,8 +24,8 @@ export function FileTree() {
   // The reveal whose row has been scrolled to, so it scrolls once.
   const [consumed, setConsumed] = useState<number | null>(null);
   const root = tree.dirs.get("");
-  const { openPath, revealDir, revealSeq } = explorer;
-  const fileRevealed = openPath !== null && revealDir !== null && parentDir(openPath) === revealDir;
+  const { openPath, revealDir, revealKind, revealSeq } = explorer;
+  const fileRevealed = revealsOpenFile(openPath, revealDir, revealKind);
   const target = consumed === revealSeq ? null : fileRevealed ? openPath : tree.activeReveal;
 
   if (!root || (root.loading && root.entries.length === 0)) return <p className={styles.note}>Loading…</p>;

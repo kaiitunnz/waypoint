@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from "react";
 
 import { cx } from "@/lib/cx";
@@ -33,10 +34,16 @@ interface IconLinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "a
   children: ReactNode;
 }
 
-// An icon button that is a link, so it opens in a new tab and keeps a link's own menu.
-export function IconLink({ label, size = "md", className, children, ...rest }: IconLinkProps) {
-  return (
-    <a {...rest} aria-label={label} title={label} className={cx(styles.button, size === "sm" && styles.sm, className)}>
+// An icon button that is a link, so it opens in a new tab and keeps a link's own menu. An in-app href
+// is a `next/link`, which navigates without a reload.
+export function IconLink({ label, size = "md", className, children, href, ...rest }: IconLinkProps) {
+  const props = { ...rest, "aria-label": label, title: label, className: cx(styles.button, size === "sm" && styles.sm, className) };
+  return href?.startsWith("/") ? (
+    <Link {...props} href={href}>
+      {children}
+    </Link>
+  ) : (
+    <a {...props} href={href}>
       {children}
     </a>
   );

@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, type CSSProperties, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import type { EventDiffPreviewFile } from "@waypoint/web-core/events";
 import type { WorkspaceDiffState } from "@waypoint/web-core/hooks/useWorkspaceDiff";
 import { useDiffView } from "@waypoint/web-core/hooks/useDiffView";
-import { useElementWide } from "@waypoint/web-core/hooks/useElementWide";
-import { chooseLayout, diffEmptyReason, EXPAND_STEP, SPLIT_CHOICE_MIN_WIDTH, SPLIT_MIN_WIDTH, buildSplitDisplay, type DiffLayout, type DisplayItem, type FoldItem, type FoldStep } from "@waypoint/web-core/workspace/diffView";
+import { useElementWidth } from "@waypoint/web-core/hooks/useElementWidth";
+import { chooseLayout, diffEmptyReason, diffRoom, EXPAND_STEP, buildSplitDisplay, type DiffLayout, type DiffRoom, type DisplayItem, type FoldItem, type FoldStep } from "@waypoint/web-core/workspace/diffView";
 import type { DiffLine } from "@waypoint/web-core/highlight";
 
 import highlight from "@/components/session/cards/Highlight.module.css";
@@ -59,16 +59,8 @@ interface DiffContentProps {
 
 function DiffContent({ file, path, lead, facts, layout: chosen, onLayout }: DiffContentProps) {
   const view = useDiffView(file.diff, path);
-  const [measureWide, wide] = useElementWide<HTMLDivElement>(SPLIT_MIN_WIDTH);
-  const [measureRoomy, roomy] = useElementWide<HTMLDivElement>(SPLIT_CHOICE_MIN_WIDTH);
-  const measure = useCallback(
-    (node: HTMLDivElement | null) => {
-      measureWide(node);
-      measureRoomy(node);
-    },
-    [measureWide, measureRoomy],
-  );
-  const layout = chooseLayout(chosen, wide, roomy);
+  const [measure, room] = useElementWidth<HTMLDivElement, DiffRoom>(diffRoom, "narrow");
+  const layout = chooseLayout(chosen, room);
   const empty = diffEmptyReason(file, view.rows, "Binary file");
   const style = { "--lnw": view.gutter } as CSSProperties;
 
@@ -82,7 +74,7 @@ function DiffContent({ file, path, lead, facts, layout: chosen, onLayout }: Diff
                 {view.hidden > 0 ? "Expand all" : "Fold"}
               </ActionChip>
             ) : null}
-            {empty || !roomy ? null : (
+            {empty || room === "narrow" ? null : (
               <SegmentedControl
                 label="Diff layout"
                 size="sm"

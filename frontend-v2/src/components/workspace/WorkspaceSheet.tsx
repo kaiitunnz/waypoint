@@ -8,6 +8,7 @@ import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { Sheet } from "@/components/ui/Dialog";
 import { MenuButton, type MenuButtonItem } from "@/components/ui/MenuButton";
+import { COPIED_TOAST, useToast } from "@/components/ui/Toast";
 
 import { ExplorerLayout } from "./ExplorerLayout";
 import styles from "./WorkspaceSheet.module.css";
@@ -41,6 +42,7 @@ export function WorkspaceSheet({ open, onClose }: WorkspaceSheetProps) {
 
 function FileHeader({ onBack }: { onBack: () => void }) {
   const { explorer } = useWorkspace();
+  const { toast } = useToast();
   const { openPath, rawUrl, file } = explorer;
   if (!openPath) return null;
   const { dir, base } = splitPath(openPath);
@@ -50,9 +52,11 @@ function FileHeader({ onBack }: { onBack: () => void }) {
     ...(rawUrl ? [{ id: "raw", label: "Open raw" }] : []),
     { id: "refresh", label: "Refresh" },
   ];
+  // The menu closes on a pick, so a copy that went through says so the way the session screen's does.
+  const copied = (done: Promise<boolean>) => void done.then((ok) => ok && toast({ key: "workspace-copy", ...COPIED_TOAST }));
   const select = (id: string) => {
-    if (id === "path") void explorer.copyPath();
-    else if (id === "contents") void explorer.copyContents();
+    if (id === "path") copied(explorer.copyPath());
+    else if (id === "contents") copied(explorer.copyContents());
     else if (id === "raw" && rawUrl) window.open(rawUrl, "_blank", "noopener,noreferrer");
     else if (id === "refresh") explorer.refreshPreview();
   };

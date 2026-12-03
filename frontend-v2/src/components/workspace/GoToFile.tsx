@@ -6,7 +6,6 @@ import { gitBadge, splitDir } from "@waypoint/web-core/workspace/gitChanges";
 
 import { PathLabel } from "@/components/session/cards/PathLabel";
 import { FileName } from "@/components/ui/FileName";
-import { Icon } from "@/components/ui/Icon";
 import { SearchInput } from "@/components/ui/Field";
 import { cx } from "@/lib/cx";
 
@@ -18,11 +17,12 @@ import { useWorkspace } from "./WorkspaceProvider";
 export function GoToFileField() {
   const { explorer } = useWorkspace();
   return (
-    <div className={styles.field} {...revealRegionProps}>
+    <div {...revealRegionProps}>
       <SearchInput
-        className={styles.input}
+        compact
         value={explorer.filterQuery}
         onChange={(event) => explorer.setFilterQuery(event.target.value)}
+        onClear={() => explorer.setFilterQuery("")}
         onKeyDown={(event) => {
           // An empty field has nothing to clear, so Escape goes on to close what holds it.
           if (event.key === "Escape" && !explorer.filterQuery) return;
@@ -35,11 +35,6 @@ export function GoToFileField() {
         autoCapitalize="none"
         autoCorrect="off"
       />
-      {explorer.filterQuery ? (
-        <button type="button" className={styles.clear} aria-label="Clear" onClick={() => explorer.setFilterQuery("")}>
-          <Icon name="close" size={16} />
-        </button>
-      ) : null}
     </div>
   );
 }
@@ -67,7 +62,7 @@ export function FindResults() {
           </li>
         );
       })}
-      {find.truncated ? <li className={styles.note}>More matches — refine the search.</li> : null}
+      {find.truncated ? <li className={styles.note}>First {find.matches.length} matches</li> : null}
     </ul>
   );
 }

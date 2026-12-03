@@ -21,6 +21,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding-bottom: var(--safe-bottom);
 }
 
 .heading {

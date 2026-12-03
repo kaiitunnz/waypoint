@@ -56,6 +56,8 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* The sheet pads its own foot, so what it holds does not pad again. */
+  --safe-bottom: 0px;
 }
 
 .modal {

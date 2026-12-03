@@ -1,14 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import type { EventDiffPreview, EventDiffPreviewFile } from "@waypoint/web-core/events";
 import { DIFF_MARKER, type DiffLine } from "@waypoint/web-core/highlight";
 import { useHighlightedDiff } from "@waypoint/web-core/hooks/useHighlighted";
 import { compactDiff, fullDiff, reachableLines } from "@waypoint/web-core/session/diffCompact";
 import { displayChangeType, diffFilePathLabel, isBareRename } from "@waypoint/web-core/session/diffPreview";
+import { listedChange } from "@waypoint/web-core/workspace/gitChanges";
 import { relativeToCwd, splitPath } from "@waypoint/web-core/workspacePaths";
 
+import { useListedChanges } from "@/components/workspace/WorkspaceProvider";
 import { cx } from "@/lib/cx";
 
 import { useSessionContext } from "../SessionContext";
@@ -46,6 +48,19 @@ function ContextFold({ lines }: { lines: DiffLine[] }) {
   );
 }
 
+// A file's path that opens its diff in the explorer. A deleted file has the link only while git lists it,
+// since nothing else can show what it was.
+function DiffOpener({ path, deleted, children }: { path: string; deleted: boolean; children: ReactNode }) {
+  const { cwd, openDiff } = useSessionContext();
+  const listed = useListedChanges();
+  if (!openDiff || (deleted && !(listed && listedChange(listed, path, cwd)))) return children;
+  return (
+    <button type="button" className={styles.opener} aria-label={`Open the diff of ${path}`} onClick={() => openDiff(path)}>
+      {children}
+    </button>
+  );
+}
+
 function FileDiff({ file, showHeader, whole }: { file: EventDiffPreviewFile; showHeader: boolean; whole?: boolean }) {
   const lines = useHighlightedDiff(file.diff, file.path);
   const [open, setOpen] = useState(false);
@@ -56,19 +71,19 @@ function FileDiff({ file, showHeader, whole }: { file: EventDiffPreviewFile; sho
   const change = displayChangeType(file);
   // A file that only moved has no lines: its paths say it all.
   const renamed = isBareRename(file);
-  const { cwd, openDiff } = useSessionContext();
+  const { cwd } = useSessionContext();
   const shown = diffFilePathLabel(file, cwd);
   const from = file.oldPath && file.oldPath !== file.path ? file.oldPath : null;
   const label = (path: string) => (
     <PathLabel {...splitPath(relativeToCwd(path, cwd))} full={path} className={styles.path} whole={whole} />
   );
   const opener = (path: string) =>
-    openDiff && !whole ? (
-      <button type="button" className={styles.opener} aria-label={`Open the diff of ${path}`} onClick={() => openDiff(path)}>
-        {label(path)}
-      </button>
-    ) : (
+    whole ? (
       label(path)
+    ) : (
+      <DiffOpener path={path} deleted={change.className === "delete"}>
+        {label(path)}
+      </DiffOpener>
     );
 
   return (

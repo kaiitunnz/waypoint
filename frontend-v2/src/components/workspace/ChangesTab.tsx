@@ -16,6 +16,7 @@ import { ExplorerHeader } from "./ExplorerHeader";
 import { SplitLayout } from "./ExplorerLayout";
 import layout from "./ExplorerLayout.module.css";
 import styles from "./ChangesTab.module.css";
+import { useShown } from "./Shown";
 import { useWorkspace } from "./WorkspaceProvider";
 
 interface ChangesTabProps {
@@ -24,7 +25,8 @@ interface ChangesTabProps {
 
 export const ChangesTab = memo(function ChangesTab({ onShowInFiles }: ChangesTabProps) {
   const { explorer, changeSelection: selected, watchChanges, changeDiff, diffLayout, setDiffLayout, changesPane: pane, setChangesPane: setPane, rawUrlFor } = useWorkspace();
-  useEffect(watchChanges, [watchChanges]);
+  const shown = useShown();
+  useEffect(() => watchChanges(shown), [watchChanges, shown]);
   const pathCopied = useCopied();
   const entry = selected ? explorer.gitFileMap.get(selected.path) : undefined;
   const deleted = entry !== undefined && gitBadge(entry).kind === "deleted";
@@ -55,7 +57,7 @@ export const ChangesTab = memo(function ChangesTab({ onShowInFiles }: ChangesTab
     </div>
   ) : (
     <div className={styles.detail}>
-      <EmptyState title={explorer.changedCount > 0 ? "Select a file" : CHANGES_STATUS_LABEL[changesStatus(explorer.git, explorer.gitSettled)]} />
+      <EmptyState title={explorer.changedCount > 0 ? "No file open" : CHANGES_STATUS_LABEL[changesStatus(explorer.git, explorer.gitSettled)]} />
     </div>
   );
 

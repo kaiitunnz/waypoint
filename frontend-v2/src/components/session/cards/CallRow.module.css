@@ -48,6 +48,8 @@
 }
 
 .opener {
+  composes: hit from "../../../styles/hit.module.css";
+  position: relative;
   display: block;
   max-width: 100%;
   text-align: left;
@@ -57,19 +59,6 @@
   .opener:hover {
     text-decoration: underline;
     text-underline-offset: 2px;
-  }
-}
-
-/* On touch the target reaches past the line to 44px. */
-@media not all and (hover: hover) and (pointer: fine) {
-  .opener {
-    position: relative;
-  }
-
-  .opener::after {
-    content: "";
-    position: absolute;
-    inset: -12px 0;
   }
 }
 

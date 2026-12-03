@@ -43,6 +43,7 @@ export function Gallery() {
   const { toast } = useToast();
   const [sheet, setSheet] = useState(false);
   const [subtitleSheet, setSubtitleSheet] = useState(false);
+  const [tallSheet, setTallSheet] = useState(false);
   const [modal, setModal] = useState(false);
   const [popover, setPopover] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -335,6 +336,7 @@ export function Gallery() {
       <div className={styles.row}>
         <Button onClick={() => setSheet(true)}>Sheet</Button>
         <Button onClick={() => setSubtitleSheet(true)}>Sheet with subtitle</Button>
+        <Button onClick={() => setTallSheet(true)}>Tall sheet</Button>
         <Button onClick={() => setModal(true)}>Modal</Button>
         <Button onClick={() => setWide(true)}>Wide modal</Button>
         <Button onClick={() => setConfirm(true)}>Confirm</Button>
@@ -396,6 +398,27 @@ export function Gallery() {
         <List>
           <ListRow titleFont="sans" title="Rename" trailing={<Icon name="chevron-right" size={14} />} />
         </List>
+      </Sheet>
+      <Sheet
+        open={tallSheet}
+        onClose={() => setTallSheet(false)}
+        title="Workspace"
+        header={
+          <IconButton label="Back" size="sm" onClick={() => setTallSheet(false)}>
+            <Icon name="chevron-left" size={22} />
+          </IconButton>
+        }
+        hideClose
+        flush
+        tall
+      >
+        <div className={styles.scroller}>
+          <List>
+            {Array.from({ length: 24 }, (_, index) => (
+              <ListRow key={index} titleFont="sans" title={`File ${index + 1}`} />
+            ))}
+          </List>
+        </div>
       </Sheet>
       <Modal
         open={modal}

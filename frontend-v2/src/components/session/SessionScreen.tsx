@@ -14,11 +14,11 @@ import {
   useBackendCatalog,
 } from "@waypoint/web-core/backends";
 import { useAskQuestionState } from "@waypoint/web-core/hooks/useAskQuestionState";
+import { useElementWidth } from "@waypoint/web-core/hooks/useElementWidth";
 import { useOptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
 import { useSessionScheduledMessages } from "@waypoint/web-core/hooks/useSessionScheduledMessages";
 import { useSessionStream } from "@waypoint/web-core/hooks/useSessionStream";
 import { useTurnStart } from "@waypoint/web-core/hooks/useTurnStart";
-import { useWorkspaceOpenRequests } from "@waypoint/web-core/hooks/useWorkspaceOpenRequests";
 import { COMPACT_HEADER_WIDTH, NAV_RAIL_WIDTH, railFolds, WORKSPACE_PANE_DEFAULT } from "@waypoint/web-core/layoutRules";
 import { findPendingApprovals, pendingPlanApproval } from "@waypoint/web-core/session/approvals";
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
@@ -42,11 +42,12 @@ import { IconButton } from "@/components/ui/IconButton";
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
-import { useElementWidth, useNarrowerThan, usePointerUI } from "@/lib/layout";
+import { usePointerUI } from "@/lib/layout";
 import { useLocalSetting } from "@/lib/local-setting";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 import { useFailureToast } from "@/lib/useFailureToast";
 import { PaneWidthProvider } from "@/components/workspace/PaneWidth";
+import { useWorkspaceOpener } from "@/components/workspace/useWorkspaceOpener";
 import { WorkspaceProvider, type WorkspaceBridge } from "@/components/workspace/WorkspaceProvider";
 import { WorkspaceSheet } from "@/components/workspace/WorkspaceSheet";
 
@@ -72,13 +73,15 @@ import { useQuestionReveal } from "./useQuestionReveal";
 import { useSessionPanels } from "./useSessionPanels";
 import { ViewSwitch, type SessionView } from "./ViewSwitch";
 
+const isNarrowHeader = (width: number) => width < COMPACT_HEADER_WIDTH;
+
 // `initialView` is the view asked for on arrival; a session without it shows its own.
 export function SessionScreen({ id, initialView }: { id: string; initialView: SessionView }) {
   const pointer = usePointerUI();
   // A wide pane folds the rail's column away; the fold is decided below, once the pane is known.
   const [railFolded, setRailFolded] = useState(false);
   const panels = useSessionPanels(railFolded);
-  const [measureConversation, narrowHeader] = useNarrowerThan(COMPACT_HEADER_WIDTH);
+  const [measureConversation, narrowHeader] = useElementWidth(isNarrowHeader, false);
   const router = useRouter();
   const { host, token } = useShellData();
   const feed = useSessionsData();
@@ -105,7 +108,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   // What the explorer provider fills, for the transcript's links to call once a surface is open.
   const workspaceBridge = useRef<WorkspaceBridge | null>(null);
   const [workspacePaneWidth, setWorkspacePaneWidth] = useState(WORKSPACE_PANE_DEFAULT);
-  const [measureScreen, screenWidth] = useElementWidth(typeof window === "undefined" ? 1200 : window.innerWidth - NAV_RAIL_WIDTH);
   const reportFailure = useFailureToast();
   // The composer portals its drop overlay here.
   const [conversationNode, setConversationNode] = useState<HTMLElement | null>(null);
@@ -232,14 +234,16 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     onAuthFailure: handleAuthFailure,
   });
   const step = useMemo(() => (busy ? workingStep(transcript.turns, rendered) : null), [busy, transcript.turns, rendered]);
-  // The transcript's links call these; they reach whatever this screen can open, through a ref, so
-  // the context they sit in does not change.
-  const workspaceOpener = useRef<{ path: (href: string, options?: { bare?: boolean }) => void; diff: (path: string) => void }>({
-    path: () => undefined,
-    diff: () => undefined,
+  // The transcript's links call these; the screen shows the explorer where it has room for one.
+  const showWorkspaceRef = useRef<(tab: "files" | "changes") => void>(() => undefined);
+  const { openPath, openDiff } = useWorkspaceOpener({
+    host,
+    token,
+    sessionId: id,
+    cwd,
+    bridgeRef: workspaceBridge,
+    onShow: () => showWorkspaceRef.current("files"),
   });
-  const openPath = useCallback((href: string, options?: { bare?: boolean }) => workspaceOpener.current.path(href, options), []);
-  const openDiff = useCallback((path: string) => workspaceOpener.current.diff(path), []);
   const canOpenFiles = composing && session !== null && supportsAttachments(session.backend, catalog);
   const openFiles = useMemo(() => (canOpenFiles ? () => setFilesOpen(true) : null), [canOpenFiles]);
   const context = useMemo(
@@ -316,13 +320,13 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       : panels.pane;
   const paneColumn = columns && sidePane.open;
   const paneWide = isWidePaneTab(paneTab);
-  const folds = railFolds({
-    screenWidth,
-    railOpen: panels.railColumnOpen,
-    paneOpen: paneColumn,
-    paneWide,
-    paneWidth: workspacePaneWidth,
-  });
+  const { railColumnOpen } = panels;
+  // The rail folds by how much of the screen the open pane leaves the conversation, judged where the screen is measured.
+  const railFoldsAt = useCallback(
+    (screenWidth: number) => railFolds({ screenWidth, railOpen: railColumnOpen, paneOpen: paneColumn, paneWide, paneWidth: workspacePaneWidth }),
+    [railColumnOpen, paneColumn, paneWide, workspacePaneWidth],
+  );
+  const [measureScreen, folds] = useElementWidth(railFoldsAt, railFoldsAt(typeof window === "undefined" ? 1200 : window.innerWidth - NAV_RAIL_WIDTH));
   if (railFolded !== folds) setRailFolded(folds);
   const paneControl: PanelControl = settingsBusy ? { ...sidePane, toggle: () => undefined } : sidePane;
   const closePaneDrawer = settingsBusy ? () => undefined : panels.closeDrawer;
@@ -367,30 +371,9 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     workspaceBridge.current?.openChange(path);
   };
   // A fresh closure each render, so a request that resolves later opens what is current.
-  const showWorkspaceRef = useRef(showWorkspace);
   useEffect(() => {
     showWorkspaceRef.current = showWorkspace;
   });
-  const { openResolved } = useWorkspaceOpenRequests({
-    host,
-    token,
-    sessionId: id,
-    onOpen: (event) => {
-      showWorkspaceRef.current("files");
-      if (event.kind === "root") return;
-      workspaceBridge.current?.open({ kind: event.kind, path: event.path, mode: event.mode });
-    },
-    onAuthFailure: handleAuthFailure,
-    onUnresolved: (_href, { fromBareText }) => {
-      if (!fromBareText) toast({ message: "Not in the workspace", tone: "error", key: "workspace-open" });
-    },
-  });
-  useEffect(() => {
-    workspaceOpener.current = {
-      path: (href, options) => void openResolved(href, { fromBareText: options?.bare }),
-      diff: (path) => void openResolved(path, { mode: "diff" }),
-    };
-  }, [openResolved]);
 
   const runAction = (surface: "pane" | "sheet") => (action: InspectorActionId) => {
     if (!session) return;
@@ -626,7 +609,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                 />
               </section>
               {paneColumn ? (
-                <SidePane {...paneProps} onClose={paneControl.toggle} />
+                <SidePane {...paneProps} onClose={paneControl.toggle} column />
               ) : null}
               {panels.drawer === "rail" ? (
                 <SideDrawer side="left" label="Sessions" onClose={panels.closeDrawer}>

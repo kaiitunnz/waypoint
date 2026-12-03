@@ -50,7 +50,7 @@ export function PreviewColumn({ header = true, onBack }: PreviewColumnProps) {
   if (!openPath) {
     return (
       <div className={styles.column}>
-        <EmptyState title="Select a file" />
+        <EmptyState title="No file open" />
       </div>
     );
   }

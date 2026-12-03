@@ -131,6 +131,14 @@ describe("capChanges", () => {
     }
   });
 
+  it("counts a hidden row of a file that is shown in the other group", () => {
+    const capped = capChanges(groups, 5, false);
+    expect(capped.staged).toHaveLength(5);
+    expect(capped.unstaged).toEqual([]);
+    // Seven rows are hidden, api.py's unstaged row among them, though only six files are not shown.
+    expect(capped.hidden).toBe(7);
+  });
+
   it("takes the whole limit from the staged group first, leaving none of the unstaged", () => {
     const capped = capChanges(groups, 3, false);
     expect(paths(capped.staged)).toEqual(["api.py", "b.py", "c.py"]);

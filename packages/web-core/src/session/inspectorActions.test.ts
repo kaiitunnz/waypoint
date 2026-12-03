@@ -10,7 +10,6 @@ const options = (overrides: Partial<InspectorActionOptions> = {}): InspectorActi
   view: "chat",
   dormant: false,
   hasFiles: true,
-  hasWorkspace: true,
   ...overrides,
 });
 
@@ -48,9 +47,8 @@ describe("inspectorActions on the sheet", () => {
   });
 
   it("offers the workspace on its own, apart from the session's uploaded files", () => {
-    expect(ids({ hasWorkspace: false })).not.toContain("workspace");
-    expect(ids({ hasWorkspace: false })).toContain("files");
     expect(ids({ hasFiles: false })).toContain("workspace");
+    expect(ids({ hasFiles: false })).not.toContain("files");
   });
 
   it("puts Reconnect before the end tile when the session is dormant", () => {

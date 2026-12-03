@@ -19,7 +19,7 @@ export const panelToggle = (panel: SidePanel) => `[data-panel-toggle="${panel}"]
 
 interface PanelButtonProps {
   panel: SidePanel;
-  control: PanelControl;
+  control: Pick<PanelControl, "open" | "toggle">;
   size?: "md" | "sm";
 }
 

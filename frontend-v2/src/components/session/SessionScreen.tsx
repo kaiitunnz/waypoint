@@ -456,7 +456,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
           onSession: stream.setSession,
         };
   const actionsFor = (surface: "pane" | "sheet", target: SessionRecord) =>
-    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null, hasWorkspace: true });
+    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null });
   const paneInspector = inspector && {
     ...inspector,
     onOpenChange: openChange,

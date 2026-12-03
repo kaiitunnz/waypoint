@@ -17,8 +17,7 @@ export function isMarkdownPath(path: string): boolean {
 export type PreviewKind = "binary" | "too-large" | "image" | "image-error" | "markdown" | "code";
 
 export interface PreviewKindOptions {
-  // A binary file whose name says it is an image shows as the image. Off, it shows as a binary file,
-  // which is how v1's explorer reads every PNG and JPEG.
+  // A binary file whose name says it is an image shows as the image. Off, it shows as a binary file.
   imageFirst?: boolean;
 }
 

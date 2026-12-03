@@ -1,5 +1,6 @@
 import type { WorkspaceGitFileStatus } from "../api";
 import { changeLetter, type ChangeLetter } from "../session/changesSummary";
+import { parentDir } from "./tree";
 
 export type GitBadgeKind = "modified" | "added" | "deleted" | "renamed" | "untracked";
 
@@ -85,18 +86,6 @@ export function indexByPath(files: readonly WorkspaceGitFileStatus[]): Map<strin
 
 // A path as a file name and its folder, which has no trailing slash.
 export function splitDir(path: string): { name: string; dir: string } {
-  const slash = path.lastIndexOf("/");
-  return slash >= 0 ? { name: path.slice(slash + 1), dir: path.slice(0, slash) } : { name: path, dir: "" };
-}
-
-// The names that more than one changed path shares, so a list can show the folder only where it tells them apart.
-export function sharedNames(paths: readonly string[]): Set<string> {
-  const seen = new Set<string>();
-  const shared = new Set<string>();
-  for (const path of paths) {
-    const { name } = splitDir(path);
-    if (seen.has(name)) shared.add(name);
-    seen.add(name);
-  }
-  return shared;
+  const dir = parentDir(path);
+  return { name: dir ? path.slice(dir.length + 1) : path, dir };
 }

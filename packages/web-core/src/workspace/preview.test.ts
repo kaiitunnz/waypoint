@@ -37,7 +37,7 @@ describe("previewKind", () => {
     expect(previewKind(png, true)).toBe("image-error");
   });
 
-  it("keeps v1's reading where a binary image is a binary file", () => {
+  it("reads a binary image as a binary file where the image comes second", () => {
     const png = file("a.png", { binary: true, content: null });
     expect(previewKind(png, false, { imageFirst: false })).toBe("binary");
     expect(previewKind(file("a.svg"), false, { imageFirst: false })).toBe("image");

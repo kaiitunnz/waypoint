@@ -176,7 +176,7 @@ export function SessionRail({ currentId, catalog, onAction, onClose, onPick }: S
   return (
     <aside className={styles.rail} aria-label="Sessions">
       <div className={cx(styles.top, onClose && styles.closable)}>
-        {onClose ? <PanelButton panel="rail" size="sm" control={{ open: true, toggle: onClose, show: () => undefined }} /> : null}
+        {onClose ? <PanelButton panel="rail" size="sm" control={{ open: true, toggle: onClose }} /> : null}
         <h2 className={styles.heading}>Sessions</h2>
         <IconButton label="Search sessions" size="sm" onClick={switcher.open}>
           <Icon name="search" size={18} />

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceGitFileStatus } from "../api";
-import { dirtyDirs, gitBadge, indexByPath, isStaged, isUnstaged, resolveChangeSelection, sharedNames, splitChanges, splitDir } from "./gitChanges";
+import { dirtyDirs, gitBadge, indexByPath, isStaged, isUnstaged, resolveChangeSelection, splitChanges, splitDir } from "./gitChanges";
 
 const file = (path: string, indexStatus = " ", worktreeStatus = " ", untracked = false): WorkspaceGitFileStatus => ({
   path,
@@ -69,13 +69,6 @@ describe("indexByPath and splitDir", () => {
   it("splits a path without a trailing slash on the folder", () => {
     expect(splitDir("a/b/c.py")).toEqual({ name: "c.py", dir: "a/b" });
     expect(splitDir("c.py")).toEqual({ name: "c.py", dir: "" });
-  });
-});
-
-describe("sharedNames", () => {
-  it("finds the names that more than one path shares", () => {
-    expect([...sharedNames(["a/x.py", "b/x.py", "c/y.py"])]).toEqual(["x.py"]);
-    expect(sharedNames(["a/x.py", "b/y.py"]).size).toBe(0);
   });
 });
 

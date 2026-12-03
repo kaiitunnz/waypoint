@@ -27,8 +27,6 @@ export function isPhoneLayout(pointer: boolean, multiColumn: boolean): boolean {
 
 // The workspace explorer's side pane: it opens wide on Files and Changes.
 export const WORKSPACE_PANE_DEFAULT = 880;
-// A pane narrower than this stacks the explorer's tree and preview, one at a time.
-export const STACKED_PANE_WIDTH = 700;
 // The conversation never gives up less than this, and prefers this much before the rail yields.
 export const CONVERSATION_MIN = 330;
 export const CONVERSATION_COMFORT = 496;

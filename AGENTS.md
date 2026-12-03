@@ -50,7 +50,7 @@ The design language is **flat instruments, liquid-glass chrome**:
 - After adding component styles, verify in both themes before committing.
 
 ## Frontend v2 Design System
-`frontend-v2/` styling is one token sheet plus a CSS module per component: `src/styles/tokens.css` holds every colour, radius, size and layer as a custom property (dark by default, `html[data-theme="light"]` swaps the values), and `src/styles/base.css` holds the reset. A component stylesheet only consumes `var(--token)`s: no hex or rgba values, no per-theme override blocks, and tints come from `color-mix(in srgb, var(--token) N%, transparent)`. Never grow a global stylesheet.
+`frontend-v2/` styling is one token sheet plus a CSS module per component: `src/styles/tokens.css` holds every colour, radius, size and layer as a custom property (dark by default, `html[data-theme="light"]` swaps the values), and `src/styles/base.css` holds the reset. A component stylesheet only consumes `var(--token)`s: no hex or rgba values, no per-theme override blocks, and tints come from `color-mix(in srgb, var(--token) N%, transparent)`. Where a component stylesheet overrides a property that a `ui/` primitive sets (a button's `display`), its selector has two parts (`.header .back`, `button.pressed`), since a production build can load the primitive's stylesheet after the component's. Never grow a global stylesheet.
 
 Rules for any v2 surface:
 - **Surface tiers.** Ground (`--ground`) is receding chrome (rail, tab bar, side panes), the plane (`--plane`) is content, and the attention tier (`--attention` with `--attention-line`) is only for items that need the human.

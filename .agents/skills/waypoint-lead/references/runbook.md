@@ -1,10 +1,11 @@
 # Runbook
 
-One Markdown file per effort, written for a reader with no memory of it: you, after a compaction. Keep it with the briefs and the archived worker records in one untracked folder of the project.
+`runbook.md` in your records folder, one per effort, written for a reader with no memory of it: you, after a compaction. Briefs and archived worker records sit beside it.
 
 ## Discipline
 
 - Update it on every state change: ruling, spawn, send, report, review, gate, merge, deploy, reap, park, go.
+- Write review findings down as you confirm them: an unsent finding does not survive a compaction otherwise.
 - Keep **one NOW snapshot** at the top and rewrite it. Lasting facts move into the sections below.
 - Edit sections in place. Never regenerate the file from memory.
 - Rulings quote the human, with the date. A newer ruling marks the one it supersedes. A one-off permission names exactly what it covers.
@@ -36,6 +37,7 @@ Read both after any compaction, restart or machine move.
 - Dev-loop line (verbatim):
 - Finalization gate (verbatim):
 - Review-loop line for fix rounds (verbatim):
+- Main branch and deploy checkout:
 - Checks and CI:
 - Git and pull request conventions, merge command:
 - Deploy, restart and health check commands:
@@ -51,7 +53,7 @@ Read both after any compaction, restart or machine move.
 1. <item>: <brief file>, <notes>
 
 ## Status
-| Item | Branch | Worker | PR | Reviewed head | State | Lease |
+| Item | Branch | Worker | PR | Reviewed head | Step | Lease |
 |---|---|---|---|---|---|---|
 
 ## Decisions log

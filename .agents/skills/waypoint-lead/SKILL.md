@@ -10,27 +10,28 @@ You are the **lead**: one long-lived Waypoint session that ships a development e
 
 The **runbook** is your memory: a reader with no other context must be able to resume from it. Write each state change into it before your next action. Report something as done, passing, healthy or merged only from a check you ran or read.
 
-If a runbook for this effort already exists, go to [resume](#compaction-and-resume).
+Your records (runbook, briefs, worker archives) live in one folder of your own checkout, `tmp/lead/<effort>/` unless the project says otherwise: ignored by git, outside any worker's worktree or scratch folder. If its `runbook.md` exists, go to [resume](#compaction-and-resume).
 
 This procedure leans on sibling skills. Read each when its step comes up, and tell the human if one is missing: `waypoint-subagents` (CLI preflight; spawning, steering and reaping workers), `waypoint-comms` (messages between sessions), `waypoint-context` (context watchers and compaction), `waypoint` (session CLI and inbox), `waypoint-worktree` (git in a shared tree). `<this skill>` is the directory holding this file.
 
 ## 1. Confirm the setup
 
-Before the first item, ask the human (ask-question tool) to confirm:
+Before the first item, while the human is with you, ask (ask-question tool) them to confirm:
 
 - **Pace:** one worker at a time (the default) or more; continue after each item or park.
-- **Workers:** the preset or presets. Check each with `waypoint presets show`: an unattended worker needs a permission mode that doesn't stall it.
+- **Workers:** the preset or presets. Check each with `waypoint presets show`: an unattended worker needs a permission mode that doesn't stall it, and a sandboxed one may not reach the `waypoint` CLI to message you.
 - **Merging:** who merges.
 - **Human review:** which pull requests the human reviews before the merge.
-- **Deploys:** whether you may deploy and restart services, and what needs asking first.
+- **Deploys:** whether you, and workers from their worktrees (unmerged code in front of the human), may deploy and restart services, and what needs asking first.
+- **Finalization gate:** their wording, or your offer of the default.
 
-Fill the runbook's project slots from the repository and the human's words, and confirm the ones you inferred: deploy and health commands, services and ports, git conventions, design rules. For each preset, record the dev-loop line, review-loop line and finalization gate you will send: a skill form only where the worker's agent has the skill (`waypoint-subagents`, "Do not assume the child can load your skills"), in that agent's own invocation syntax, else the form that names a file under `<this skill>/references/` (the forms: `references/brief.md` and `references/review-and-merge.md`).
+Fill the project slots of [`references/runbook.md`](references/runbook.md) from the repository and the human's words, and confirm the ones you inferred. For each preset, settle the dev-loop line, review-loop line and gate you will send: a skill form only where the worker's agent has the skill (`waypoint-subagents`, `references/spawn-and-poll.md`), in that agent's invocation syntax, else the form naming a file under `<this skill>/references/` (the forms: `references/brief.md`, `references/review-and-merge.md`).
 
-Done when every answer and slot is in the runbook, each ruling quoted with its date.
+Done when you have every answer and slot.
 
 ## 2. Start the runbook
 
-Create it from [`references/runbook.md`](references/runbook.md) in an untracked folder of your own checkout that survives your session and a machine move: never a scratch folder or a worker's worktree. Queue the items. Arm a context watcher on your own session with the runbook as `--handoff` (`waypoint-context`, "Your own session").
+Create `runbook.md` in your records folder from the same template, with the setup, slots, rulings (quoted with dates) and queue. Start a context watcher on your own session with the runbook as `--handoff` (`waypoint-context`, "Commands"), and show the human the `allow_rule` it prints: compacting yourself needs it.
 
 Done when the runbook holds the setup, the queue and a NOW snapshot, and your watcher runs.
 
@@ -40,22 +41,22 @@ Take items in queue order, up to the pace. Read [`references/environment.md`](re
 
 ### 3a. Brief
 
-Write one brief file from [`references/brief.md`](references/brief.md). Check in the code every fact and ruling you state.
+Settle what you can of the item's **WHAT** first ([`references/human-loop.md`](references/human-loop.md)). Then write one brief file from [`references/brief.md`](references/brief.md), checking in the code every fact and ruling you state.
 
 Done when every block is filled and each acceptance line names evidence you can inspect.
 
 ### 3b. Spawn
 
-Spawn the worker in its own worktree (`waypoint-subagents`) and send the brief's pointer message. Then arm both safety nets:
+Fetch, spawn the worker in its own worktree based on the remote main branch (`--worktree-base origin/<main>`; `waypoint-subagents`) and send the brief's pointer message. Then arm both safety nets:
 
 - a **context watcher**, with you as lead and the worker's notes file as `--handoff`;
-- a **backstop**, `<this skill>/scripts/backstop.sh <sid> <label> 20`, as a background job whose exit wakes you (without such jobs: `environment.md`, "Waking"). It returns once the worker has been stopped with no new events for that many minutes.
+- a **backstop**, `<this skill>/scripts/backstop.sh <sid> <label> 20`, as a background job whose exit wakes you (without such jobs: `environment.md`, "Waking"). It returns once the worker has been stopped with no new events for that many minutes. Run it only while the worker should be working: stop it when the worker reports or waits on someone, and arm it again when you send work.
 
 Done when the worker is `running` and the runbook records its session, worktree, brief, watcher and backstop.
 
 ### 3c. Answer
 
-The worker messages you; the backstop catches one that stopped without doing so. Decide **HOW** yourself and route **WHAT** to the human ([`references/human-loop.md`](references/human-loop.md)). When the backstop fires, look for a missed message, a pending approval or question, or an error, and answer or nudge. Arm it again only while the worker should be working.
+The worker messages you; the backstop catches one that stopped without doing so. Decide **HOW** yourself and route **WHAT** to the human ([`references/human-loop.md`](references/human-loop.md)). When the backstop fires, look for a missed message, a pending approval or question, or an error, and answer or nudge.
 
 Done when the worker has its answer and the runbook has the decision.
 
@@ -103,18 +104,16 @@ Done when the runbook shows the item closed and names the next action.
 
 ## Park and go
 
-**Park** when the human says so, now or after a named point, or when the pace says so. Finish up to that point. Tell running workers to stop at a checkpoint with their notes written and nothing running. Stop the backstops, write PARKED, what is mid-flight and the queue into the NOW snapshot, and compact yourself with `park` grounding when your context is high. From then until **go**, take no action: no spawns, sends, merges or restarts. A wake from a watcher or a message is noted in the runbook and left there.
-
-**Go:** follow [resume](#compaction-and-resume), then carry on.
+**Park** when the human says so, now or after a named point, or when the pace says so. Finish up to that point. Tell running workers to stop at a checkpoint with their notes written and nothing running. Stop the backstops, write PARKED, what is mid-flight and the queue into the NOW snapshot, and compact yourself with `park` grounding when your context is high. From then until **go**, take no action: no spawns, sends, merges or restarts. A wake from a watcher or a message is noted in the runbook and left there. On go, [resume](#compaction-and-resume).
 
 ## Compaction and resume
 
-Rewrite the NOW snapshot before every compaction. Compact a worker by asking it to park and then compacting it; compact yourself the same way, between steps (`waypoint-context`).
+Rewrite the NOW snapshot before every compaction. Compact a worker by asking it to park and then compacting it. Compact yourself between steps, with your watcher's `self_compact_command` (`waypoint-context`, `references/compaction.md`).
 
 **Resume** after a compaction, restart, reattach or machine move, and on go, before anything else:
 
 1. Read this file again from disk (you cannot invoke this skill yourself), then the whole runbook, NOW first.
 2. If it says PARKED and the human has not said go, wait.
-3. Check the runbook against reality: `waypoint sessions list --mine`, open pull requests, worktrees, the watchers (`waypoint-context`, `status`), who holds each lease, and the inbox items, including answers given while you were away. Observed state wins; correct the runbook.
-4. Re-arm what died: watchers, backstops and inbox waits. Reattach stopped workers, then tell them to continue.
-5. Continue at the first step whose "Done when" does not hold.
+3. Check the runbook against reality: `waypoint sessions list --mine`, open pull requests, worktrees, the watchers (`waypoint-context`, `status`), what serves each leased service, each worker's latest report, and the inbox items, including answers given while you were away. Observed state wins; correct the runbook.
+4. Re-arm what died: watchers, inbox waits, and backstops for workers that should be working. Reattach only sessions that are `exited` or `error` (reattaching a live one restarts it), and message only workers that should be working.
+5. Carry each open item on from the step its Status row records; redo nothing a check shows done.

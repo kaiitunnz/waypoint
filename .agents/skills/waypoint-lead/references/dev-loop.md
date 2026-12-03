@@ -6,7 +6,7 @@ For a worker without `/loop-dev`: take one item from brief to pull request. A tu
 
 - Restate the goal and acceptance. Read the project's instruction files (`AGENTS.md`, `CONTRIBUTING.md`).
 - Explore only as far as the plan needs.
-- Write the plan to a file: goals, steps, files, how you will verify, and a decision log (each decision, why, whose).
+- Write the plan to an untracked file in your worktree: goals, steps, files, how you will verify, and a decision log (each decision, why, whose).
 - Have a fresh-context subagent critique that file for material problems, and revise until a review finds none. Without subagents, re-read the file from disk and review it cold.
 
 Done when the plan has no open material problem.

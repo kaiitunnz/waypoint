@@ -9,20 +9,19 @@
 
 - Name work by what it does; replace internal codes with plain words.
 - One decision per question, with the options, your recommendation and why.
-- Post through the inbox (`waypoint` skill, `references/inbox.md`): `required: true` on every question and approval, `--attach` for files.
-- At once, run `waypoint inbox wait <id>` as a background job, and record the item and the job in the runbook.
-- Before calling a question unanswered, read the item: each block's `answered_at`, and reply notes, which can arrive while the item is open.
-- While a worker waits on the human, stop its backstop; arm it again when you send it on. Keep going with whatever the answer doesn't touch.
+- After setup, post through the inbox (`waypoint` skill, `references/inbox.md`): `required: true` on every question and approval, `--attach` for files.
+- At once, run `waypoint inbox wait <id> --until update` as a background job, and record the item and the job in the runbook. Tell the worker its question is with the human.
+- On each wake, read the item: each block's `answered_at`, and reply notes, which can arrive while it is open. Wait again until the answer is there.
 - A question the human raises in your session is answered there.
 
 ## Relaying
 
-Pass the human's answers and feedback to the worker verbatim, quoted, with their attachments. Add only permissions and context they gave, or facts you verified and mark as yours; the worker does the diagnosis. A screenshot may be cropped: take no sizes from its pixels.
+Pass the human's answers and feedback to the worker verbatim, quoted, with their attachments (`waypoint sessions attachments get`, then `sessions send --attach`). Add only permissions and context they gave, or facts you verified and mark as yours; the worker does the diagnosis. A screenshot may be cropped: take no sizes from its pixels.
 
 ## UI choices
 
 - Settle behaviour first (placement, contents, states, flows), then appearance.
-- Show rendered mockups, not descriptions: the target viewports and themes, one frame per scenario, every variant side by side with a one-line caption. The worker renders them.
+- For any choice the human would judge by seeing it, show rendered mockups, not descriptions: the target viewports and themes, one frame per scenario, every variant side by side with a one-line caption. The worker renders them.
 - The human picks; the worker builds only the pick.
 
 ## Device test rounds

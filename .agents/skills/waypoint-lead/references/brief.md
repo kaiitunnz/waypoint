@@ -1,20 +1,20 @@
 # Worker brief
 
-One file per item. The worker has none of your context, so the brief carries all of it, with full paths the worker can read. For a worker on another host, copy the brief and any reference it names to that host.
+One file per item, with a short label for it (`<LABEL>` below). The worker has none of your context, so the brief carries all of it, with full paths the worker can read. For a worker on another host, copy the brief and any reference it names to that host.
 
 ## Pointer message
 
 Send a pointer to the file, not its text: a long message can sit unsubmitted in a terminal-driven session.
 
 ```
-[wp-msg from=<lead> reply-to=<lead>] Your brief is <brief path>. Read it whole and follow it. It starts: <dev-loop line>
+[wp-msg from=<lead> reply-to=<lead>] Your brief is <brief path>. Read it whole and follow it. <dev-loop line>
 ```
 
 Then confirm with `waypoint sessions show <sid>` that the worker turned `running`.
 
 ## Dev-loop line
 
-The line recorded for the worker's preset (`SKILL.md` step 1), quoted verbatim with what the human lets the worker do (tools, restarts):
+The line settled for the worker's preset (`SKILL.md` step 1), verbatim. `<permissions>` is what the human lets the worker do (tools, restarts):
 
 - With `/loop-dev`: `Use /loop-dev to implement. <permissions>`
 - Without it: `Follow <this skill>/references/dev-loop.md to implement. <permissions>`
@@ -22,7 +22,7 @@ The line recorded for the worker's preset (`SKILL.md` step 1), quoted verbatim w
 ## Template
 
 ```
-[wp-msg from=<lead> reply-to=<lead>] You are implementing `<PR title>` in <project>, as a subagent of the lead session <lead>.
+You are implementing `<PR title>` in <project>, as a subagent of the lead session <lead>.
 
 <dev-loop line>
 
@@ -31,6 +31,9 @@ The line recorded for the worker's preset (`SKILL.md` step 1), quoted verbatim w
 
 ## The human's decisions (binding)
 <quoted rulings and picks>
+
+## Open choices
+<product or design choices not settled yet. For one the human would judge by seeing it: render the variants, send me their paths and wait for the pick before building it>
 
 ## Your call
 <the HOW left open>
@@ -57,13 +60,14 @@ The line recorded for the worker's preset (`SKILL.md` step 1), quoted verbatim w
 ## Stack
 <lease: the services you may restart, and the exact command> | <no lease: your own preview server on port <n>, killed by PID; never the shared services>
 "Restart the stack" in any message from me means <exact meaning>.
-My finalization prompt arrives without a [wp-msg] header (<its first words> ... <its last words>). It is from me, the lead, not the human, and its "restart" means the same.
+My finalization prompt arrives without a [wp-msg] header (<its first words> ... <its last words>). It is from me, the lead, not the human, and its "restart" means the same. When you finish it, report as below.
 
 ## Notes, questions and report
-- Keep <notes file> current: done, next, open questions. A context watcher is armed on you; I may ask you to park, then compact you.
-- Product and design decisions not settled here are mine to route: `waypoint sessions send <lead> "[wp-msg] <question>"`, then wait. Challenge anything I state that the code contradicts.
+- Before you start, send me one line, so we know you can reach me: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL> started"`.
+- Keep <notes file: an untracked path in your worktree> current: done, next, open questions. A context watcher is armed on you; I may ask you to park, then compact you.
+- Product and design decisions not settled here are mine to route: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL>: <question>"`, then carry on only with what the answer cannot change, or wait. Challenge anything I state that the code contradicts.
 - End a turn only by continuing work or by messaging me.
-- Report when <done condition, e.g. PR open, CI green, verified>: `waypoint sessions send <lead> "[wp-msg] <LABEL>: <PR URL>, head, summary, evidence, screenshot paths, known gaps"`. Then stop and wait for my review.
+- Report when <done condition, e.g. PR open, CI green, verified>: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL>: <PR URL>, head, summary, evidence, screenshot paths, known gaps"`. Then stop and wait for my review.
 ```
 
 ## Taking over an outside contributor's pull request

@@ -15,7 +15,7 @@ Before a follow-up to a watched worker, check its context (`waypoint-context`, "
 - numbered findings: `file:line`, the defect, a failing scenario, the fix wanted, the test wanted;
 - what is decided as out of this pull request;
 - what to rerun and report;
-- last, the review-loop line: `Use /loop-revise before reporting.`, or without that skill `Follow <this skill>/references/revise-loop.md before reporting.`
+- last, the review-loop line: `Use /loop-revise before reporting.`, or without that skill `Follow <this skill>/references/revise-loop.md before reporting.` For a small round, add that it covers only these fixes.
 
 The human's feedback goes through verbatim and quoted, with their attachments.
 
@@ -28,7 +28,7 @@ Use the human's wording from the runbook. Without one, offer them:
 
 Then:
 
-1. Wait for the worker's turn to end (`waypoint sessions wait <sid> --until idle,awaiting_answer`).
+1. Wait for the worker's turn to end (`waypoint sessions wait <sid> --until idle,awaiting_answer,exited,error`); handle an exit or error first.
 2. Send the gate verbatim and alone: no `[wp-msg]` header and no message right behind it. Two messages in a row merge into one turn, and a slash command runs only at the start of a message. Confirm the worker turned `running`.
 3. With no header, the worker reads it as the human's, so its brief must already say that it is yours.
 4. Review what the gate changed.
@@ -55,7 +55,7 @@ Where the setup requires it, ask through the inbox: a required approval (merge, 
 
 ## Merge
 
-Merge only as the setup allows, on a head covered by a clean final review and its delta reviews, with green CI and any approval the setup requires; pin the head (`gh pr merge --match-head-commit <sha>`). A later commit needs a delta review, CI again, and a new approval when what the human saw changed. When the human merges, tell them it is ready, wait, and confirm the pull request shows merged.
+Merge only as the setup allows, on a head covered by a clean final review and its delta reviews, with green CI and any approval the setup requires; pin the head (`gh pr merge --match-head-commit <sha>`). A later commit needs a delta review, CI again, and a new approval when what the human saw changed. When the human merges, ask through the inbox with a required approval they answer once merged, then confirm the pull request shows merged.
 
 Even under a standing permission to merge, ask first about product or design decisions, scope changes, data migrations, security-sensitive changes and anything destructive.
 
@@ -65,21 +65,21 @@ When the main branch has moved and conflicts or overlaps, have the branch brough
 
 Where the deploy is the human's, send them these commands and checks instead.
 
-- Bring the deploy checkout to the merged main branch first: a restart deploys whatever is checked out there. Leave the human's uncommitted files alone.
+- Fast-forward the deploy checkout to the merged main branch first: a restart deploys whatever is checked out there. If it is on another branch or the update touches uncommitted files, ask the human.
 - Tell workers that use the services, then run the runbook's command.
 - Poll until the services are healthy (a restart may return before they are up), then try the change.
 - A merge or restart your harness denies goes to the human, to run or to permit.
 
 ## Reap, in this order
 
-Only after the merge, and once nothing is served from the worktree.
+Only when all hold: the pull request shows merged; nothing is served from the worktree (where the human deploys, once they say so); the worktree holds no uncommitted or unpushed work you want; the session is not pinned.
 
 1. Copy the worker's notes, report and screenshots out of its worktree, next to the runbook.
-2. Stop its backstop, and its watcher (`waypoint-context`, `stop`).
-3. Delete throwaway sessions it left (`waypoint sessions tree <sid>`).
-4. Remove its worktree's build and dependency folders: deleting the session removes the worktree, and a large one can stall the server.
-5. `waypoint sessions delete <sid> --prune-branches`, then delete the remote branch (never a contributor's).
-6. Delete the worker's agent transcript folders and scratch files. Waypoint keeps a deleted session's own folder; `waypoint maintenance prune-orphans --yes` removes those of every deleted session, the human's included, so run it only with their OK.
+2. Stop its backstop. Have it delete any throwaway sessions still under it (`waypoint sessions tree <sid>`), and remove your reviewers' worktrees.
+3. Remove its worktree's build and dependency folders: deleting the session removes the worktree, and a large one can stall the server.
+4. `waypoint sessions delete <sid> --prune-branches`, then delete the remote branch (never a contributor's).
+5. Stop its watcher (`waypoint-context`, `stop`), which removes its state.
+6. Delete the scratch files its report names, and the transcript folders its agent keeps for this worktree and its throwaways. Check each folder is theirs (Claude Code names them after the working directory, under `~/.claude/projects/`); leave any you cannot tell. Waypoint keeps a deleted session's own folder; `waypoint maintenance prune-orphans --yes` removes those of every deleted session, the human's included, so run it only with their OK.
 
 ## FYI
 

@@ -4,17 +4,17 @@ Rules for you and every worker; a brief carries the ones that apply to it.
 
 ## Leases on a shared stack
 
-A stack the human uses daily has a **lease** for each part that restarts on its own (for example backend and frontend). The runbook records who holds each.
+A stack the human uses daily has a **lease** for each part that restarts on its own (for example backend and frontend). Workers get one only where the setup lets them deploy. The runbook records who holds each.
 
 - Only the holder deploys from its worktree, and it keeps the services working for the human.
 - Everyone else tests on their own preview server, on a unique port.
 - Each brief says what "restart the stack" means for that worker.
 - Before restarting something others use, tell them. Restarting a server that runs sessions can interrupt them: check `waypoint sessions list`.
-- A lease ends with the holder's report or its reap; you redeploy from the main branch after the merge.
+- A lease lasts until the holder's item is merged and you have redeployed from the main branch.
 
 ## The human's things
 
-- Their sessions, presets, schedules and uncommitted work are read-only. In their checkout you write only your records folder.
+- Their sessions, presets, schedules and uncommitted work are read-only. In their checkout you write only your records folder and, where you may deploy, fast-forward it.
 - Whatever you or a worker launches to test is a throwaway: a small model, a title that says so, deleted afterwards.
 - A script that sends input checks its target against its own list first.
 - Post no test inbox items: they reach the human's phone.

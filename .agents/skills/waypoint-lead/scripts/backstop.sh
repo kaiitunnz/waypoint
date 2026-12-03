@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Return once a worker session has been stopped with no new events for N minutes.
-# Run it as a background job of your harness, so that its exit wakes you.
+# Run it as a background job of your harness.
 #
 # usage: backstop.sh <session-id> [label] [minutes]
 #
@@ -31,10 +31,8 @@ unreadable() {
 quiet=0
 unread=0
 last_event=""
-# A wrong id or a missing CLI fails at once.
-line="$(probe)" || unreadable
 while true; do
-  if [[ -n "${line}" ]]; then
+  if line="$(probe)"; then
     unread=0
     read -r status event <<<"${line}"
     if [[ "${status}" == running || "${status}" == starting || "${event}" != "${last_event}" ]]; then
@@ -46,10 +44,12 @@ while true; do
     ((quiet >= minutes)) && break
   else
     unread=$((unread + 1))
-    ((unread >= minutes)) && unreadable
+    # Nothing read yet means a wrong id or a missing CLI: fail at once.
+    if [[ -z "${last_event}" ]] || ((unread >= minutes)); then
+      unreadable
+    fi
   fi
   sleep 60
-  line="$(probe)" || line=""
 done
 
 echo "${label} ${sid} quiet for ${minutes}m, status=${status} last_event_at=${event}"

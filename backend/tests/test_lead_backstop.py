@@ -4,7 +4,6 @@ The script runs against fake `waypoint` and `sleep` executables on PATH.
 """
 
 import os
-import shutil
 import stat
 import subprocess
 import sys
@@ -64,7 +63,7 @@ def _run(root: Path, probes: list[str], *args: str) -> Run:
     _executable(bin_dir / "sleep", _FAKE_SLEEP)
     (root / "probes").write_text("\n".join(probes), encoding="utf-8")
     result = subprocess.run(
-        [shutil.which("bash") or "/bin/bash", str(_SCRIPT), *args],
+        ["bash", str(_SCRIPT), *args],
         env={
             **os.environ,
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",

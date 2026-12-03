@@ -117,7 +117,6 @@ function DiffContent({ file, path, lead, facts, layout: chosen, onLayout }: Diff
   );
 }
 
-
 interface RowsProps {
   display: DisplayItem[];
   style: CSSProperties;

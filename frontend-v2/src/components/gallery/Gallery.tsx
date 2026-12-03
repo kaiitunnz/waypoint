@@ -88,6 +88,9 @@ export function Gallery() {
         <IconButton label="More" size="sm">
           <Icon name="more" />
         </IconButton>
+        <IconButton label="Refresh" size="sm" spinning>
+          <Icon name="refresh" />
+        </IconButton>
         <IconLink label="Open raw" size="sm" href="#raw">
           <Icon name="external" />
         </IconLink>

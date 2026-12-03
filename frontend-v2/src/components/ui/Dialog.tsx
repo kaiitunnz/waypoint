@@ -29,6 +29,9 @@ interface DialogProps {
   // Where the close sits against a heading taller than one line: `center`, or `start` for the
   // top-right corner, level with the heading's first line.
   closeAlign?: "center" | "start";
+  // The dialog's primary action, run by Enter (see `useDialog`). Omit it for a
+  // dialog without one, whose Enter then does nothing.
+  onSubmit?: () => void;
 }
 
 // Opaque with a scrim: dialogs carry text, so they are never glass.
@@ -44,12 +47,13 @@ function Surface({
   size = "md",
   header,
   closeAlign = "center",
+  onSubmit,
   variant,
 }: DialogProps & { variant: "sheet" | "modal" }) {
   const panel = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState(0);
   const dragStart = useRef<number | null>(null);
-  useDialog(open, onClose, panel);
+  useDialog(open, onClose, panel, onSubmit);
 
   if (!open || typeof document === "undefined") {
     return null;

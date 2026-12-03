@@ -11,6 +11,8 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   size?: "md" | "sm";
   block?: boolean;
   busy?: boolean;
+  // Rings while focused on a pointer client, for a button a dialog focuses for the person.
+  focusRing?: boolean;
   children: ReactNode;
   ref?: Ref<HTMLButtonElement>;
 };
@@ -21,6 +23,7 @@ export function Button({
   size = "md",
   block,
   busy,
+  focusRing,
   className,
   type = "button",
   disabled,
@@ -31,7 +34,14 @@ export function Button({
     <button
       {...rest}
       type={type}
-      className={cx(styles.button, styles[variant], size === "sm" && styles.sm, block && styles.block, className)}
+      className={cx(
+        styles.button,
+        styles[variant],
+        size === "sm" && styles.sm,
+        block && styles.block,
+        focusRing && styles.focusRing,
+        className,
+      )}
       disabled={disabled || busy}
       aria-busy={busy || undefined}
     >

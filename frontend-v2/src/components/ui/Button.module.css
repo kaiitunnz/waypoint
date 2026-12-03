@@ -61,4 +61,10 @@
   .sm {
     min-height: 32px;
   }
+
+  /* Rings while focused, where a programmatic focus would not be focus-visible. */
+  .focusRing:focus {
+    outline: 2px solid var(--text-strong);
+    outline-offset: 2px;
+  }
 }

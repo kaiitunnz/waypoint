@@ -112,6 +112,7 @@ export function QuestionAsk({ ask, agent, now, openHref }: QuestionAskProps) {
           onClose={() => setOpen(false)}
           title={ask.title}
           subtitle={ask.session_title}
+          onSubmit={disabled || !answerable ? undefined : () => submit()}
           footer={
             <Button variant="primary" busy={phase.state === "sending"} disabled={disabled || !answerable} onClick={() => void submit()}>
               Send
@@ -129,6 +130,7 @@ export function QuestionAsk({ ask, agent, now, openHref }: QuestionAskProps) {
                 // With several prompts a tap never sends.
                 onOption={(label) => pickOption(index, label)}
                 onCustom={(text) => update(index, (pick) => ({ ...pick, other: text }))}
+                onSubmitCustom={() => void submit()}
               />
             ))}
             {status}

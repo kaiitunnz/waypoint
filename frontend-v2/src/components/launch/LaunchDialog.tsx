@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { attachTmux, createSchedule, createSession } from "@waypoint/web-core/api";
 import type { LaunchContext } from "@waypoint/web-core/hooks/useLaunchContext";
@@ -241,15 +241,6 @@ function LaunchSurface({ request, launch, onClose }: { request: LaunchRequest; l
     (mode === "schedule" && schedule.timingMode === "repeat" && !schedule.recurrenceValid);
   const primaryLabel = mode === "new" && pointer ? "Launch session" : PRIMARY[mode];
 
-  const surface = useRef<HTMLDivElement>(null);
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    // A dialog opened over this one is portaled elsewhere but still bubbles here.
-    if (!pointer || event.defaultPrevented || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-    if (!surface.current?.contains(event.target as Node)) return;
-    event.preventDefault();
-    if (!blocked) submit();
-  }
-
   const formMode = mode === "new" || mode === "schedule";
   const column = pointer && wide && formMode;
   const modes = (
@@ -339,8 +330,17 @@ function LaunchSurface({ request, launch, onClose }: { request: LaunchRequest; l
 
   return (
     <>
-      <Dialog open onClose={onClose} title={TITLES[mode]} header={header} footer={footer} size="xl" flush>
-        <div ref={surface} className={cx(pointer && styles.pointerLayout, column && styles.withColumn)} onKeyDown={onKeyDown}>
+      <Dialog
+        open
+        onClose={onClose}
+        title={TITLES[mode]}
+        header={header}
+        footer={footer}
+        size="xl"
+        flush
+        onSubmit={busy || blocked ? undefined : submit}
+      >
+        <div className={cx(pointer && styles.pointerLayout, column && styles.withColumn)}>
           {column ? <PresetsColumn controls={presets} catalog={catalog} /> : null}
           <div className={styles.main}>
             {pointer ? null : <div className={styles.touchModes}>{modes}</div>}

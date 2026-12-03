@@ -68,6 +68,50 @@ export function isUnmodifiedEnterKey(event: KeyboardEventLike): boolean {
   );
 }
 
+// Controls that answer Enter themselves.
+const ENTER_OWNED_SELECTOR =
+  "button, a[href], [role=button], [role=radio], [role=option], [role=checkbox], [role=switch], [role=menuitem]";
+
+// Input types that hold text on one line; every other type answers its own keys.
+const TEXT_INPUT_TYPES = new Set([
+  "",
+  "text",
+  "search",
+  "email",
+  "password",
+  "url",
+  "tel",
+  "number",
+  "date",
+  "datetime-local",
+  "time",
+  "month",
+  "week",
+]);
+
+// Enter submits from a single-line field or with no field focused, and
+// Cmd/Ctrl+Enter from a multi-line one, as the composer does.
+export function isDialogSubmitKey(event: KeyboardEventLike, target: EventTarget | null): boolean {
+  if (isComposingKeyEvent(event)) {
+    return false;
+  }
+  const field = target as { tagName?: string; type?: string; closest?: (selector: string) => unknown } | null;
+  if (typeof field?.closest === "function" && field.closest(ENTER_OWNED_SELECTOR) !== null) {
+    return false;
+  }
+  const tag = typeof field?.tagName === "string" ? field.tagName.toLowerCase() : "";
+  if (tag === "textarea") {
+    return isModifiedEnterShortcut(event);
+  }
+  if (tag === "select" || tag === "option") {
+    return false;
+  }
+  if (tag === "input") {
+    return TEXT_INPUT_TYPES.has(field?.type ?? "") && (isModifiedEnterShortcut(event) || isUnmodifiedEnterKey(event));
+  }
+  return isUnmodifiedEnterKey(event);
+}
+
 export function isInlineMenuAcceptKey(event: KeyboardEventLike): boolean {
   return event.key === "Tab" || isUnmodifiedEnterKey(event);
 }

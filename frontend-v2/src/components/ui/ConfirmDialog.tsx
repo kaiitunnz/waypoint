@@ -18,6 +18,7 @@ export function ConfirmDialog({ open, title, detail, confirmLabel, onConfirm, on
   const [busy, setBusy] = useState(false);
 
   async function confirm() {
+    if (busy) return;
     setBusy(true);
     try {
       await onConfirm();
@@ -32,12 +33,14 @@ export function ConfirmDialog({ open, title, detail, confirmLabel, onConfirm, on
       open={open}
       onClose={onClose}
       title={title}
+      onSubmit={busy ? undefined : () => void confirm()}
       footer={
         <>
           <Button variant="text" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="danger" busy={busy} onClick={() => void confirm()}>
+          {/* Focused on open, so Enter and Space confirm; it rings so the cue shows however it opened. */}
+          <Button variant="danger" busy={busy} focusRing data-autofocus="" onClick={() => void confirm()}>
             {confirmLabel}
           </Button>
         </>

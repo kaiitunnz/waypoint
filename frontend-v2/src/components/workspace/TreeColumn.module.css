@@ -14,7 +14,7 @@
   padding: 12px 12px 8px;
 }
 
-/* Never `overflow: auto` beside content that follows; this scroller owns the column's rest. */
+/* Scrolls vertically only, and is the last thing in the column. */
 .scroll {
   flex: 1 1 auto;
   min-height: 0;

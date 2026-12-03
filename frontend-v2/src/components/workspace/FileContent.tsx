@@ -59,7 +59,7 @@ export function FileContent({ file, rawUrl, facts, lead }: FileContentProps) {
   }
 
   const wrapToggle = (
-    <IconButton label="Wrap lines" size="sm" aria-pressed={wrap} className={cx(styles.toggle, wrap && styles.pressed)} onClick={() => setWrap(!wrap)}>
+    <IconButton label="Wrap lines" size="sm" aria-pressed={wrap} className={cx(wrap && styles.pressed)} onClick={() => setWrap(!wrap)}>
       <Icon name="wrap" size={17} />
     </IconButton>
   );

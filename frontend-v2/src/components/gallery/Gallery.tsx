@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 
 import { SessionTime } from "@/components/sessions/SessionTime";
-import { ActionChip } from "@/components/ui/ActionChip";
+import { ActionChip, ActionLink } from "@/components/ui/ActionChip";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
@@ -16,7 +16,7 @@ import { FileThumb } from "@/components/ui/FileThumb";
 import { Flyout } from "@/components/ui/Flyout";
 import { GlassBar } from "@/components/ui/GlassBar";
 import { Icon } from "@/components/ui/Icon";
-import { IconButton } from "@/components/ui/IconButton";
+import { IconButton, IconLink } from "@/components/ui/IconButton";
 import { InlineCode } from "@/components/ui/InlineCode";
 import { SummaryText } from "@/components/ui/SummaryText";
 import { List, ListRow } from "@/components/ui/List";
@@ -88,6 +88,9 @@ export function Gallery() {
         <IconButton label="More" size="sm">
           <Icon name="more" />
         </IconButton>
+        <IconLink label="Open raw" size="sm" href="#raw">
+          <Icon name="external" />
+        </IconLink>
       </div>
 
       <SectionHeading title="Chips" />
@@ -149,6 +152,9 @@ export function Gallery() {
         <ActionChip icon="refresh" disabled>
           Retry
         </ActionChip>
+        <ActionLink icon="external" href="#raw">
+          Open raw
+        </ActionLink>
         <span>
           Running <InlineCode>npm run lint</InlineCode>
         </span>

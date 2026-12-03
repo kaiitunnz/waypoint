@@ -11,6 +11,7 @@ const ICON: Record<InspectorActionId, IconName> = {
   terminal: "terminal",
   chat: "chat",
   files: "files",
+  workspace: "workspace",
   settings: "settings",
   rename: "pencil",
   pin: "pin",

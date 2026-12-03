@@ -56,12 +56,21 @@ function FileDiff({ file, showHeader, whole }: { file: EventDiffPreviewFile; sho
   const change = displayChangeType(file);
   // A file that only moved has no lines: its paths say it all.
   const renamed = isBareRename(file);
-  const { cwd } = useSessionContext();
+  const { cwd, openDiff } = useSessionContext();
   const shown = diffFilePathLabel(file, cwd);
   const from = file.oldPath && file.oldPath !== file.path ? file.oldPath : null;
   const label = (path: string) => (
     <PathLabel {...splitPath(relativeToCwd(path, cwd))} full={path} className={styles.path} whole={whole} />
   );
+  // A header opens the file's diff in the explorer where there is one.
+  const opener = (path: string) =>
+    openDiff && !whole ? (
+      <button type="button" className={styles.opener} aria-label={`Open the diff of ${path}`} onClick={() => openDiff(path)}>
+        {label(path)}
+      </button>
+    ) : (
+      label(path)
+    );
 
   return (
     <div className={styles.file}>
@@ -79,7 +88,7 @@ function FileDiff({ file, showHeader, whole }: { file: EventDiffPreviewFile; sho
               </span>
             </span>
           ) : (
-            label(file.path)
+            opener(file.path)
           )}
           <span className={styles.stats}>
             <DiffStat additions={file.additions} deletions={file.deletions} />

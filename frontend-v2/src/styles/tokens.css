@@ -105,6 +105,13 @@
   --hl-symbol: #8fb3d6;
   --hl-punct: #97a2b3;
 
+  /* The workspace explorer's git state: a changed file's letter and its folder's dot. */
+  --git-modified: var(--working);
+  --git-added: var(--done);
+  --git-deleted: var(--error);
+  --git-renamed: var(--tool-agent);
+  --git-untracked: var(--done);
+
   /* The terminal pane. Its ground follows the agent's own TUI theme, not the
      app's, so both surfaces live here and the light theme leaves them alone.
      Plain colours: xterm reads them as values. */

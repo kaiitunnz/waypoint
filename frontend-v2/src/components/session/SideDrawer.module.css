@@ -37,7 +37,7 @@
 
 .right {
   right: 0;
-  width: var(--side-pane);
+  width: var(--pane-width, var(--side-pane));
   animation-name: from-right;
 }
 

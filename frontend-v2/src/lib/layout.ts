@@ -39,3 +39,17 @@ export function useNarrowerThan(width: number): [RefCallback<HTMLElement>, boole
   );
   return [ref, narrower];
 }
+
+// The width of the element holding the ref, kept as it resizes. `initial` stands in until it is measured.
+export function useElementWidth(initial: number): [RefCallback<HTMLElement>, number] {
+  const [width, setWidth] = useState(initial);
+  const ref = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    const measure = () => setWidth(node.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
+}

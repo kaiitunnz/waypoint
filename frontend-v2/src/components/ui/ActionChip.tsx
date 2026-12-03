@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
 
 import { cx } from "@/lib/cx";
 
@@ -23,5 +23,15 @@ export function ActionChip({
       {icon ? <Icon name={icon} size={14} strokeWidth={2} /> : null}
       {children}
     </button>
+  );
+}
+
+// An outlined action that is a link.
+export function ActionLink({ icon, children, className, ...rest }: ChipContent & AnchorHTMLAttributes<HTMLAnchorElement>) {
+  return (
+    <a {...rest} className={cx(styles.chip, className)}>
+      {icon ? <Icon name={icon} size={14} strokeWidth={2} /> : null}
+      {children}
+    </a>
   );
 }

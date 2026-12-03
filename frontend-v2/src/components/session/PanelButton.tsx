@@ -6,6 +6,8 @@ export type SidePanel = "rail" | "pane";
 export interface PanelControl {
   open: boolean;
   toggle: () => void;
+  // Opens it, and does nothing where it is already open: what a request that arrives later calls.
+  show: () => void;
 }
 
 const PANELS: Record<SidePanel, { label: string; icon: IconName }> = {

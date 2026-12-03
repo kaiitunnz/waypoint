@@ -26,13 +26,24 @@ const REMARK_PLUGINS = [...COMMON_REMARK_PLUGINS, remarkLinkifyPaths];
 const REHYPE_PLUGINS = COMMON_REHYPE_PLUGINS;
 const REHYPE_PLUGINS_RESERVED = [...COMMON_REHYPE_PLUGINS, rehypeAppendReserve];
 
-function MarkdownAnchor({ href, title, children }: ComponentPropsWithoutRef<"a">) {
-  const { sessionId } = useSessionContext();
+function MarkdownAnchor({ href, title, children, ...rest }: ComponentPropsWithoutRef<"a">) {
+  const { sessionId, openPath } = useSessionContext();
   if (href && isWorkspacePathHref(href)) {
     // Without a session there are no files to open.
     if (!sessionId) return <span className={styles.path}>{children}</span>;
+    // A path linkified out of plain text carries data-wp-bare.
+    const bare = (rest as { "data-wp-bare"?: string })["data-wp-bare"] === "true";
     return (
-      <Link href={sessionFilesHref(sessionId, href)} className={styles.path}>
+      <Link
+        href={sessionFilesHref(sessionId, href)}
+        className={styles.path}
+        onClick={(event) => {
+          // A new-tab or new-window click keeps the page link; a plain click opens the explorer in place.
+          if (!openPath || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          openPath(href, { bare });
+        }}
+      >
         {children}
       </Link>
     );

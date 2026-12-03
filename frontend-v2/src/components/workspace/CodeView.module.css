@@ -1,0 +1,49 @@
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--plane);
+}
+
+.code {
+  margin: 0;
+  padding: 8px 0 16px;
+  min-width: max-content;
+  font-family: var(--mono);
+  font-size: var(--f-diff);
+  line-height: var(--lh-diff);
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0;
+  color: var(--text);
+}
+
+.line {
+  display: flex;
+}
+
+.no {
+  flex: none;
+  box-sizing: content-box;
+  width: var(--lnw);
+  padding: 0 14px 0 12px;
+  color: var(--faint);
+  text-align: right;
+  user-select: none;
+}
+
+.text {
+  flex: 1 1 auto;
+  padding-right: 16px;
+  white-space: pre;
+}
+
+.wrap {
+  min-width: 0;
+}
+
+.wrap .text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

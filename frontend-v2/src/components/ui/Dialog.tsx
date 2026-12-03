@@ -29,6 +29,10 @@ interface DialogProps {
   // Where the close sits against a heading taller than one line: `center`, or `start` for the
   // top-right corner, level with the heading's first line.
   closeAlign?: "center" | "start";
+  // Sheet only: fills the height instead of fitting its content, so what it shows can change without resizing it.
+  tall?: boolean;
+  // The `header` carries its own way out, so the sheet draws no close.
+  hideClose?: boolean;
 }
 
 // Opaque with a scrim: dialogs carry text, so they are never glass.
@@ -44,6 +48,8 @@ function Surface({
   size = "md",
   header,
   closeAlign = "center",
+  tall,
+  hideClose,
   variant,
 }: DialogProps & { variant: "sheet" | "modal" }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -86,7 +92,7 @@ function Surface({
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={isSheet ? styles.sheet : cx(styles.modal, size === "lg" && styles.modalLg, size === "xl" && styles.modalXl)}
+        className={isSheet ? cx(styles.sheet, tall && styles.sheetTall) : cx(styles.modal, size === "lg" && styles.modalLg, size === "xl" && styles.modalXl)}
         style={drag ? { transform: `translateY(${drag}px)`, transition: "none" } : undefined}
       >
         {isSheet ? (
@@ -110,7 +116,7 @@ function Surface({
               {subtitle ? <p className={styles.subtitle}>{subtitle}</p> : null}
             </div>
           )}
-          {start ? <span className={styles.closeSlot}>{close}</span> : close}
+          {hideClose ? null : start ? <span className={styles.closeSlot}>{close}</span> : close}
         </div>
         <div className={cx(styles.body, flush && styles.flush)}>{children}</div>
         {footer ? <div className={styles.footer}>{footer}</div> : null}

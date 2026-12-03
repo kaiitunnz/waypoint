@@ -47,6 +47,10 @@
   animation: rise 180ms ease-out;
 }
 
+.sheetTall {
+  height: calc(min(100%, var(--visible-height)) - var(--safe-top) - 8px);
+}
+
 .modal {
   width: 100%;
   max-width: 400px;

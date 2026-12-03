@@ -48,13 +48,13 @@
     grid-template-columns: var(--session-rail) minmax(0, 1fr);
   }
 
+  /* A wide pane (Files, Changes) sets --pane-width; the conversation keeps room for its header and text. */
   .paneOpen {
-    grid-template-columns: minmax(0, 1fr) var(--side-pane);
+    grid-template-columns: minmax(330px, 1fr) minmax(250px, var(--pane-width, var(--side-pane)));
   }
 
-  /* With both open on a narrower window the side columns give way, so the
-     conversation keeps room for its header and text. */
+  /* With both open on a narrower window the side columns give way. */
   .railOpen.paneOpen {
-    grid-template-columns: minmax(200px, var(--session-rail)) minmax(330px, 1fr) minmax(250px, var(--side-pane));
+    grid-template-columns: minmax(200px, var(--session-rail)) minmax(330px, 1fr) minmax(250px, var(--pane-width, var(--side-pane)));
   }
 }

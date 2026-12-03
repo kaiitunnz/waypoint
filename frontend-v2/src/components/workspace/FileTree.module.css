@@ -1,0 +1,94 @@
+.tree,
+.tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree {
+  padding: 0 4px 12px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 8px 3px calc(4px + var(--depth, 0) * 14px);
+  border-radius: var(--r-sm);
+  font-size: var(--f-body);
+  color: var(--text);
+}
+
+.selected {
+  background: var(--fill-raised);
+  color: var(--text-strong);
+}
+
+.selected .name {
+  font-weight: 600;
+}
+
+.chevron {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  color: var(--faint);
+}
+
+.name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.more,
+.child {
+  padding: 3px 8px 3px calc(26px + var(--depth, 0) * 14px);
+  font-size: var(--f-meta);
+  color: var(--faint);
+}
+
+.failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.error {
+  margin: 0;
+  color: var(--error);
+}
+
+.note {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: var(--f-meta);
+  color: var(--faint);
+}
+
+div.failed {
+  padding: 8px 16px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row:hover:not(.selected) {
+    background: var(--fill-quiet);
+  }
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .row {
+    min-height: 44px;
+  }
+
+  .more,
+  .child {
+    padding-block: 6px;
+  }
+}

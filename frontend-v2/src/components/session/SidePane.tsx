@@ -1,17 +1,24 @@
 "use client";
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Icon } from "@/components/ui/Icon";
-import { IconButton } from "@/components/ui/IconButton";
+import { IconButton, IconLink } from "@/components/ui/IconButton";
 import { StagedDot } from "@/components/ui/StagedDot";
+import { FilesTab } from "@/components/workspace/FilesTab";
+import { PaneSeam } from "@/components/workspace/PaneWidth";
+import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
 import { cx } from "@/lib/cx";
 
 import { Inspector, type InspectorProps } from "./inspector/Inspector";
 import styles from "./SidePane.module.css";
 
 export type PaneTab = "overview" | "changes" | "files" | "settings";
+
+// Files and Changes open the pane wide, behind a seam.
+export const isWidePaneTab = (tab: PaneTab) => tab === "files" || tab === "changes";
 
 const TABS: { id: PaneTab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -34,6 +41,32 @@ interface SidePaneProps {
   inspector: Omit<InspectorProps, "surface"> | null;
   // Closes the pane the way its toggle does, waiting while a change applies.
   onClose: () => void;
+}
+
+// The Changes tab's count, once git has answered.
+function ChangesCount() {
+  const { explorer } = useWorkspace();
+  return explorer.changedCount > 0 ? <span className={styles.count}>{explorer.changedCount}</span> : null;
+}
+
+// Opens the explorer on its own page; the pane's own state stays with the session.
+function FullPageLink() {
+  const { explorer } = useWorkspace();
+  const router = useRouter();
+  return (
+    <IconLink
+      label="Open in full page"
+      size="sm"
+      href={explorer.fullPageHref}
+      onClick={(event) => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        router.push(explorer.fullPageHref);
+      }}
+    >
+      <Icon name="external" size={18} />
+    </IconLink>
+  );
 }
 
 // The terminal is a main-pane view, never a tab here.
@@ -68,15 +101,21 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
     }, 0);
     return () => window.clearTimeout(timer);
   }, [tab]);
+  // Files and Changes stay mounted, hidden, once visited, so each keeps its scroll position.
+  const [visited, setVisited] = useState<Record<"files" | "changes", boolean>>({ files: false, changes: false });
+  if ((tab === "files" || tab === "changes") && !visited[tab]) setVisited({ ...visited, [tab]: true });
+  const wide = isWidePaneTab(tab);
   const close = (
     <span className={styles.close}>
+      {wide ? <FullPageLink /> : null}
       <IconButton label="Close side pane" size="sm" disabled={tabsLocked} onClick={onClose}>
         <Icon name="close" size={18} />
       </IconButton>
     </span>
   );
   return (
-    <aside className={styles.pane} aria-label="Session details">
+    <aside className={styles.pane} aria-label="Session details" data-side-pane="">
+      {wide ? <PaneSeam /> : null}
       <div className={styles.top}>
         <div ref={tablist} role="tablist" aria-label="Side pane" className={styles.tabs} onKeyDown={onKeyDown}>
           {TABS.map((item) => (
@@ -97,6 +136,7 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
             >
               {item.label}
               {item.id === "settings" && settingsStaged ? <StagedDot /> : null}
+              {item.id === "changes" ? <ChangesCount /> : null}
             </button>
           ))}
         </div>
@@ -105,17 +145,22 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
       <div
         role="tabpanel"
         id="pane-panel"
-        tabIndex={tab === "overview" || tab === "settings" ? -1 : 0}
+        tabIndex={-1}
         aria-labelledby={`pane-tab-${tab}`}
-        className={styles.body}
+        className={cx(styles.body, wide && styles.wide)}
       >
         {tab === "overview" ? (
           inspector ? (
             <Inspector surface="pane" {...inspector} />
           ) : null
-        ) : tab === "settings" ? null : (
+        ) : tab === "settings" || tab === "files" ? null : (
           <EmptyState title="Not built yet" detail={TABS.find((item) => item.id === tab)?.label} />
         )}
+        {visited.files ? (
+          <div className={styles.kept} data-active={tab === "files" ? "" : undefined} inert={tab !== "files"}>
+            <FilesTab />
+          </div>
+        ) : null}
         {settings ? (
           <div className={styles.settings} hidden={tab !== "settings"}>
             {settings}

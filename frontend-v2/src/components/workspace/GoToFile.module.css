@@ -1,0 +1,94 @@
+.field {
+  position: relative;
+}
+
+/* The field is a control: it keeps its own border and a compact height with a pointer. */
+.input {
+  display: block;
+}
+
+.field .input input {
+  padding-right: 40px;
+}
+
+.clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  color: var(--muted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .field .input input {
+    min-height: 34px;
+    font-size: var(--f-body);
+  }
+
+  .clear:hover {
+    color: var(--text-strong);
+  }
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .clear {
+    width: 44px;
+  }
+}
+
+.results {
+  margin: 0;
+  padding: 0 4px 12px;
+  list-style: none;
+}
+
+.result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  font-size: var(--f-body);
+  color: var(--text);
+}
+
+.active {
+  background: var(--fill-raised);
+}
+
+.name {
+  min-width: 0;
+}
+
+.dir {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.note {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: var(--f-meta);
+  color: var(--faint);
+}
+
+.error {
+  color: var(--error);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .result:hover:not(.active) {
+    background: var(--fill-quiet);
+  }
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .result {
+    min-height: 44px;
+  }
+}

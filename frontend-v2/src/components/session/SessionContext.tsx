@@ -18,6 +18,12 @@ interface SessionContextValue {
   structured: boolean;
   // Opens the session's files, or null where the session has none to show.
   openFiles: (() => void) | null;
+  // Opens a path the transcript shows (absolute, `~/` or relative) in the workspace explorer. `bare` marks a
+  // link made out of plain text, which says nothing when the path is not in the workspace. Null where the
+  // content has no session screen to open it in: the path then links to the explorer's own page.
+  openPath: ((href: string, options?: { bare?: boolean }) => void) | null;
+  // Opens a changed file's diff in the explorer; null as `openPath`.
+  openDiff: ((path: string) => void) | null;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);

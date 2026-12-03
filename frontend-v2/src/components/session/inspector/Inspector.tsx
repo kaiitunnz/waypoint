@@ -3,9 +3,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
-import { useWorkspaceGitStatus } from "@waypoint/web-core/hooks/useWorkspaceGitStatus";
 import { backgroundCountText, backgroundTasks } from "@waypoint/web-core/session/backgroundTasks";
-import { changesCountText } from "@waypoint/web-core/session/changesSummary";
+import { changesCountText, summarizeChanges } from "@waypoint/web-core/session/changesSummary";
 import { isExitedSession } from "@waypoint/web-core/session/send";
 import type { InspectorActionId, InspectorActions } from "@waypoint/web-core/session/inspectorActions";
 import { sessionDetails } from "@waypoint/web-core/session/sessionDetails";
@@ -16,6 +15,7 @@ import type { SessionFocus } from "@/components/composer/useSessionFocus";
 import type { ScheduledMessages } from "@/components/session/attention/useQueueHandlers";
 import { useSessionContext } from "@/components/session/SessionContext";
 import { Toggle } from "@/components/ui/Toggle";
+import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
@@ -60,11 +60,12 @@ export function Inspector({
   onSession,
   density,
 }: InspectorProps) {
-  const { host, token, sessionId } = useSessionContext();
+  const { host, token } = useSessionContext();
   const { launchTargets, catalog } = useShellData();
   const sheet = surface === "sheet";
   const { modelOptions } = useSessionModels(host, token, session, handleAuthFailure);
-  const changes = useWorkspaceGitStatus(host, token, sessionId, session.status);
+  const { explorer } = useWorkspace();
+  const changes = useMemo(() => summarizeChanges(explorer.git), [explorer.git]);
   const progress = useMemo(() => summarizeTodos(readTodoEntries(currentTodoEvent(events, latestTodo))), [events, latestTodo]);
   const exited = isExitedSession(session);
   const background = useMemo(() => backgroundTasks(events, { exited }), [events, exited]);

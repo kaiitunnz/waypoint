@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from "react";
 
 import { cx } from "@/lib/cx";
 
@@ -22,5 +22,20 @@ export function IconButton({ label, size = "md", className, children, type = "bu
     >
       {children}
     </button>
+  );
+}
+
+interface IconLinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "aria-label"> {
+  label: string;
+  size?: "md" | "sm";
+  children: ReactNode;
+}
+
+// An icon button that is a link, so it opens in a new tab and keeps a link's own menu.
+export function IconLink({ label, size = "md", className, children, ...rest }: IconLinkProps) {
+  return (
+    <a {...rest} aria-label={label} title={label} className={cx(styles.button, size === "sm" && styles.sm, className)}>
+      {children}
+    </a>
   );
 }

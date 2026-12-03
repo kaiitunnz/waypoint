@@ -23,6 +23,21 @@
   color: var(--text);
 }
 
+/* The path opens the file's diff in the explorer. */
+.opener {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .opener:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
 .moved {
   display: flex;
   flex-direction: column;

@@ -1,0 +1,51 @@
+.row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 4px;
+  width: 100%;
+  padding: 6px 12px 6px 10px;
+  border-radius: var(--r-sm);
+  font-size: var(--f-body);
+  color: var(--text);
+}
+
+.badge {
+  grid-row: 1;
+  align-self: baseline;
+}
+
+.name {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.stat {
+  grid-column: 3;
+  grid-row: 1;
+  font-family: var(--mono);
+  font-size: var(--f-meta);
+  white-space: nowrap;
+}
+
+.dir {
+  grid-column: 2 / -1;
+  min-width: 0;
+}
+
+.selected {
+  background: var(--fill-raised);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row:hover:not(.selected) {
+    background: var(--fill-quiet);
+  }
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .row {
+    min-height: 44px;
+    padding-block: 8px;
+  }
+}

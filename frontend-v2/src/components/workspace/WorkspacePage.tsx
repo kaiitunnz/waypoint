@@ -27,14 +27,12 @@ interface WorkspacePageProps {
   path?: string;
 }
 
-// The explorer on a page of its own, for a deep link and for "Open in full page".
 export function WorkspacePage({ id, path }: WorkspacePageProps) {
   const { host, token } = useShellData();
   const catalog = useBackendCatalog(host, token, null);
   const { toast } = useToast();
   const [session, setSession] = useState<SessionRecord | null>(null);
   const bridgeRef = useRef<WorkspaceBridge | null>(null);
-  const wantDiff = useRef(false);
 
   useEffect(() => {
     let current = true;
@@ -66,12 +64,10 @@ export function WorkspacePage({ id, path }: WorkspacePageProps) {
     sessionId: id,
     onOpen: (event) => {
       if (event.kind === "root") return;
-      bridgeRef.current?.open({ kind: event.kind, path: event.path, mode: wantDiff.current ? "diff" : "content" });
-      wantDiff.current = false;
+      bridgeRef.current?.open({ kind: event.kind, path: event.path, mode: event.mode });
     },
     onAuthFailure: handleAuthFailure,
     onUnresolved: (_href, { fromBareText }) => {
-      wantDiff.current = false;
       if (!fromBareText) toast({ message: "Not in the workspace", tone: "error", key: "workspace-open" });
     },
   });
@@ -82,17 +78,11 @@ export function WorkspacePage({ id, path }: WorkspacePageProps) {
   }, [path, openResolved]);
 
   const openPath = useCallback(
-    (href: string, options?: { bare?: boolean }) => {
-      wantDiff.current = false;
-      void openResolved(href, { fromBareText: options?.bare });
-    },
+    (href: string, options?: { bare?: boolean }) => void openResolved(href, { fromBareText: options?.bare }),
     [openResolved],
   );
   const openDiff = useCallback(
-    (diffPath: string) => {
-      wantDiff.current = true;
-      void openResolved(diffPath);
-    },
+    (diffPath: string) => void openResolved(diffPath, { mode: "diff" }),
     [openResolved],
   );
   // Markdown in a preview links to other files of the workspace.

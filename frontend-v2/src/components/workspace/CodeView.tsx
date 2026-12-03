@@ -14,12 +14,10 @@ import styles from "./CodeView.module.css";
 interface CodeViewProps {
   content: string;
   path: string;
-  // Long lines wrap instead of scrolling sideways.
   wrap: boolean;
 }
 
-// A file's lines with their numbers, highlighted by its extension. It is the last thing in its column,
-// so it owns the column's scrolling in both directions.
+// The last thing in its column, so it owns the column's scrolling in both directions.
 export function CodeView({ content, path, wrap }: CodeViewProps) {
   const lines = useHighlightedFile(content, path);
   const style = { "--lnw": lineNumberWidth(lines.length) } as CSSProperties;

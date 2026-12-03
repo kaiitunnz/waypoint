@@ -4,7 +4,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import type { WorkspaceGitFileStatus } from "@waypoint/web-core/api";
 import { statusSignature } from "@waypoint/web-core/workspace/diffStats";
-import { gitBadge, splitDir } from "@waypoint/web-core/workspace/gitChanges";
+import { gitBadge, renameTitle, splitDir } from "@waypoint/web-core/workspace/gitChanges";
 
 import { DiffStat } from "@/components/session/cards/DiffStat";
 import { PathLabel } from "@/components/session/cards/PathLabel";
@@ -23,8 +23,7 @@ interface ChangeRowProps {
   onOpen: () => void;
 }
 
-// One changed file: its letter, its name over its folder and its ±counts, which are read once the
-// row is on screen.
+// A changed file. Its ±counts are read once the row is on screen.
 export function ChangeRow({ file, staged, selected, onOpen }: ChangeRowProps) {
   const { stats } = useWorkspace();
   const { get, request, release, subscribe } = stats;
@@ -42,7 +41,6 @@ export function ChangeRow({ file, staged, selected, onOpen }: ChangeRowProps) {
     () => undefined,
   );
   const { name, dir } = splitDir(file.path);
-  const moved = file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : undefined;
 
   return (
     <button
@@ -50,7 +48,7 @@ export function ChangeRow({ file, staged, selected, onOpen }: ChangeRowProps) {
       type="button"
       className={cx(styles.row, selected && styles.selected)}
       aria-current={selected ? "true" : undefined}
-      title={moved}
+      title={renameTitle(file)}
       onClick={onOpen}
     >
       <GitBadge badge={gitBadge(file)} className={styles.badge} />

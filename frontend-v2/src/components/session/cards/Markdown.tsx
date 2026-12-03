@@ -12,6 +12,7 @@ import {
   orderedListMarkerDigits,
   rehypeAppendReserve,
 } from "@waypoint/web-core/markdown";
+import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 import { sessionFilesHref } from "@waypoint/web-core/shellNav";
 import { isWorkspacePathHref, remarkLinkifyPaths } from "@waypoint/web-core/workspacePaths";
 
@@ -39,7 +40,7 @@ function MarkdownAnchor({ href, title, children, ...rest }: ComponentPropsWithou
         className={styles.path}
         onClick={(event) => {
           // A new-tab or new-window click keeps the page link; a plain click opens the explorer in place.
-          if (!openPath || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          if (!openPath || event.defaultPrevented || !isPlainPrimaryClick(event)) return;
           event.preventDefault();
           openPath(href, { bare });
         }}
@@ -55,8 +56,8 @@ function MarkdownAnchor({ href, title, children, ...rest }: ComponentPropsWithou
   );
 }
 
-// Where a file's own Markdown reads its images from, for the file preview; a transcript leaves it unset.
-export type MarkdownImageSrc = (src: string) => string | undefined;
+// Resolves an image source in a file's own Markdown; unset in a transcript, which leaves sources as written.
+type MarkdownImageSrc = (src: string) => string | undefined;
 const ImageSrc = createContext<MarkdownImageSrc | undefined>(undefined);
 
 function MarkdownImage({ src, alt, title, width, height }: ComponentPropsWithoutRef<"img">) {

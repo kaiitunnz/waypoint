@@ -8,7 +8,7 @@ import type { PaneWidthConfig } from "@waypoint/web-core/paneResize";
 
 import styles from "./PaneWidth.module.css";
 
-export const WORKSPACE_PANE: PaneWidthConfig = {
+const WORKSPACE_PANE: PaneWidthConfig = {
   storageKey: "waypoint-workspace-pane-width",
   defaultWidth: WORKSPACE_PANE_DEFAULT,
   min: 420,

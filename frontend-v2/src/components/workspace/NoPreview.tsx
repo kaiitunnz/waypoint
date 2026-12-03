@@ -10,7 +10,6 @@ interface NoPreviewProps {
   rawUrl: string;
 }
 
-// A file with nothing to draw: a binary file, one too large to read here, or an image that did not load.
 export function NoPreview({ label, size, rawUrl }: NoPreviewProps) {
   return (
     <div className={styles.none}>

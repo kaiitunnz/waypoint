@@ -23,8 +23,7 @@ interface ChangesListProps {
   sticky?: boolean;
 }
 
-// The changed files in their Staged and Unstaged groups. A file staged and edited since is in both,
-// each row opening its own diff.
+// A file staged and edited since is in both groups, each row opening its own diff.
 export function ChangesList({ groups, isSelected, onOpen, labels = "auto", limit, sticky }: ChangesListProps) {
   const [all, setAll] = useState(false);
   const { staged, unstaged, hidden, overflows } = capChanges(groups, limit, all);

@@ -1,6 +1,6 @@
 "use client";
 
-import { diffStatSides } from "@waypoint/web-core/session/diffStat";
+import { hasDiffStat } from "@waypoint/web-core/session/diffStat";
 import { formatCallDuration, type CallView } from "@waypoint/web-core/session/toolRun";
 
 import { SummaryText } from "@/components/ui/SummaryText";
@@ -38,7 +38,7 @@ export function CallRow({ row }: { row: CallView }) {
   const machineLines = row.mono && !row.path;
 
   const { additions, deletions } = row;
-  const counted = row.status !== "failed" && additions !== null && deletions !== null && diffStatSides({ additions, deletions }).length > 0;
+  const counted = row.status !== "failed" && additions !== null && deletions !== null && hasDiffStat({ additions, deletions });
   const status =
     counted ? (
       <DiffStat additions={additions} deletions={deletions} />
@@ -83,7 +83,6 @@ export function CallRow({ row }: { row: CallView }) {
           ) : (
             <div className={cx(styles.text, row.mono && styles.mono)}>
               {row.path ? (
-                // A call that changed the file opens that file's diff in the explorer where there is one.
                 row.diff && openDiff ? (
                   <button type="button" className={styles.opener} aria-label={`Open the diff of ${row.title}`} onClick={() => openDiff(row.title)}>
                     <PathLabel dir={row.path.dir} base={row.path.base} full={row.title} />

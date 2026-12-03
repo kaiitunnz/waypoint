@@ -1,5 +1,7 @@
 "use client";
 
+import { changesStatus, CHANGES_STATUS_LABEL } from "@waypoint/web-core/workspace/gitChanges";
+
 import { BranchBar } from "./BranchBar";
 import { ChangesList } from "./ChangesList";
 import styles from "./ChangesColumn.module.css";
@@ -9,7 +11,6 @@ interface ChangesColumnProps {
   className?: string;
 }
 
-// The Changes tab's list: the branch, then every changed file in its Staged and Unstaged group.
 export function ChangesColumn({ className }: ChangesColumnProps) {
   const { explorer, changeSelection, selectChange } = useWorkspace();
   const { git, gitSettled, changedCount, changes } = explorer;
@@ -28,7 +29,7 @@ export function ChangesColumn({ className }: ChangesColumnProps) {
             onOpen={selectChange}
           />
         ) : (
-          <p className={styles.note}>{git === null ? (gitSettled ? "Git status could not be read" : "Loading…") : git.enabled ? "No changes" : "Git status is not available here"}</p>
+          <p className={styles.note}>{CHANGES_STATUS_LABEL[changesStatus(git, gitSettled)]}</p>
         )}
       </div>
     </div>

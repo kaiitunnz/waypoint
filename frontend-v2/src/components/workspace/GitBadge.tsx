@@ -5,8 +5,7 @@ import { cx } from "@/lib/cx";
 
 import styles from "./GitBadge.module.css";
 
-// A changed file's letter, bare mono text in its kind's hue. The letter differs by kind, so colour
-// is never the only signal.
+// The letter differs by kind, so colour is never the only signal.
 export function GitBadge({ badge, className }: { badge: Badge; className?: string }) {
   return (
     <span role="img" aria-label={CHANGE_LETTER_LABEL[badge.letter]} className={cx(styles.badge, styles[badge.kind], className)}>
@@ -15,7 +14,6 @@ export function GitBadge({ badge, className }: { badge: Badge; className?: strin
   );
 }
 
-// A folder holding changes.
-export function DirtyDot({ className }: { className?: string }) {
-  return <span role="img" aria-label="Has changes" className={cx(styles.dot, className)} />;
+export function DirtyDot() {
+  return <span role="img" aria-label="Has changes" className={styles.dot} />;
 }

@@ -62,7 +62,6 @@ function FileDiff({ file, showHeader, whole }: { file: EventDiffPreviewFile; sho
   const label = (path: string) => (
     <PathLabel {...splitPath(relativeToCwd(path, cwd))} full={path} className={styles.path} whole={whole} />
   );
-  // A header opens the file's diff in the explorer where there is one.
   const opener = (path: string) =>
     openDiff && !whole ? (
       <button type="button" className={styles.opener} aria-label={`Open the diff of ${path}`} onClick={() => openDiff(path)}>

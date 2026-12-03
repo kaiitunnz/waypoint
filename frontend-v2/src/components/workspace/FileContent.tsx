@@ -26,14 +26,13 @@ interface FileContentProps {
   lead: ReactNode;
 }
 
-// A file's Content: code, rendered or source Markdown, an image, or why there is nothing to show.
-// Its view state (wrap, Markdown view, a failed image) starts over with the file: the caller keys it.
+// Its view state (wrap, Markdown view, a failed image) starts over with the file, so the caller keys it
+// by file.
 export function FileContent({ file, rawUrl, facts, lead }: FileContentProps) {
   const [wrap, setWrap] = useState(false);
   const [markdown, setMarkdown] = useState<"rendered" | "source">("rendered");
   const [imageFailed, setImageFailed] = useState(false);
   const kind = previewKind(file, imageFailed);
-  // An image the Markdown embeds is read from the workspace, beside the file or from its root.
   const { rawUrlFor } = useWorkspace();
   const assetSrc = useCallback(
     (src: string) => {

@@ -7,18 +7,20 @@ import styles from "./IconButton.module.css";
 interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label"> {
   label: string;
   size?: "md" | "sm";
+  // Turns the icon once, as a refresh does while it reads.
+  spinning?: boolean;
   children: ReactNode;
   ref?: Ref<HTMLButtonElement>;
 }
 
-export function IconButton({ label, size = "md", className, children, type = "button", ...rest }: IconButtonProps) {
+export function IconButton({ label, size = "md", spinning, className, children, type = "button", ...rest }: IconButtonProps) {
   return (
     <button
       {...rest}
       type={type}
       aria-label={label}
       title={label}
-      className={cx(styles.button, size === "sm" && styles.sm, className)}
+      className={cx(styles.button, size === "sm" && styles.sm, spinning && styles.spinning, className)}
     >
       {children}
     </button>

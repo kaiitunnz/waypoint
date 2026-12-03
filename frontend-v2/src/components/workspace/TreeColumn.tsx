@@ -12,7 +12,6 @@ import { useWorkspace } from "./WorkspaceProvider";
 
 const CHANGES_ROWS = 8;
 
-// The explorer's left column: Go to file, the branch, the collapsible Changes group, then the tree.
 export function TreeColumn({ className }: { className?: string }) {
   const { explorer, tree } = useWorkspace();
   const { changes, changedCount } = explorer;

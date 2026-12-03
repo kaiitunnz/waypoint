@@ -2,6 +2,8 @@
 
 import type { ReactNode } from "react";
 
+import type { ExplorerPane } from "@waypoint/web-core/workspace/openTarget";
+
 import { cx } from "@/lib/cx";
 
 import styles from "./ExplorerLayout.module.css";
@@ -11,7 +13,7 @@ import { useWorkspace } from "./WorkspaceProvider";
 
 interface SplitLayoutProps {
   // Which of the two shows where they stack.
-  pane: "tree" | "preview";
+  pane: ExplorerPane;
   list: ReactNode;
   detail: ReactNode;
   // They always stack, one at a time, whatever the width.
@@ -33,11 +35,10 @@ export function SplitLayout({ pane, list, detail, stacked }: SplitLayoutProps) {
 
 interface ExplorerLayoutProps {
   stacked?: boolean;
-  // The preview carries its own header with the path and its actions.
+  // Draws the preview's path header; off where a surface draws its own.
   previewHeader?: boolean;
 }
 
-// The tree beside the preview.
 export function ExplorerLayout({ stacked, previewHeader = true }: ExplorerLayoutProps) {
   const { explorer } = useWorkspace();
   return (

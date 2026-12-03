@@ -5,24 +5,23 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { WorkspaceGitFileStatus } from "@waypoint/web-core/api";
 import { useDiffStats, type DiffStats } from "@waypoint/web-core/hooks/useDiffStats";
 import { useWorkspaceDiff, type WorkspaceDiffState } from "@waypoint/web-core/hooks/useWorkspaceDiff";
-import { useWorkspaceExplorer, type WorkspaceExplorer, type WorkspaceOpen } from "@waypoint/web-core/hooks/useWorkspaceExplorer";
+import { useWorkspaceExplorer, type WorkspaceExplorer } from "@waypoint/web-core/hooks/useWorkspaceExplorer";
 import { useWorkspaceTree, type WorkspaceTree } from "@waypoint/web-core/hooks/useWorkspaceTree";
 import { statusSignature, type DiffStat } from "@waypoint/web-core/workspace/diffStats";
 import { workspaceRawUrl } from "@waypoint/web-core/api";
 import { isUnstaged, resolveChangeSelection, type ChangeSelection } from "@waypoint/web-core/workspace/gitChanges";
 import type { DiffLayout } from "@waypoint/web-core/workspace/diffView";
+import type { ExplorerPane, WorkspaceOpen } from "@waypoint/web-core/workspace/openTarget";
 
 import { useShallowStable } from "@/lib/useShallowStable";
 
 // What the screen calls to bring something up in the explorer once it has opened a surface for it.
 export interface WorkspaceBridge {
   open: (target: WorkspaceOpen) => void;
-  openChange: (path: string, staged?: boolean) => void;
+  openChange: (path: string) => void;
 }
 
 export interface WorkspaceValue {
-  host: string;
-  token: string;
   sessionId: string;
   explorer: WorkspaceExplorer;
   tree: WorkspaceTree;
@@ -38,8 +37,8 @@ export interface WorkspaceValue {
   selectChange: (file: WorkspaceGitFileStatus, staged: boolean) => void;
   changeDiff: WorkspaceDiffState;
   // Where the Changes tab stacks its list and its diff, the one that shows.
-  changesPane: "tree" | "preview";
-  setChangesPane: (pane: "tree" | "preview") => void;
+  changesPane: ExplorerPane;
+  setChangesPane: (pane: ExplorerPane) => void;
   // The URL of a file's raw bytes, for opening it in a tab or showing an image from it.
   rawUrlFor: (path: string) => string;
 }
@@ -65,10 +64,9 @@ interface WorkspaceProviderProps {
   children: ReactNode;
 }
 
-// Holds a session's explorer: what it has open, its tree, its Changes selection. It sits above the
-// surfaces that show it, so closing the pane or switching tabs keeps it, and it wraps the screen's
-// children so a keystroke in Go to file re-renders only those that read it. What its hooks return is
-// held while unchanged, so the screen re-rendering for a streamed event does not re-render them.
+// Sits above the surfaces that show the explorer, so closing the pane or switching tabs keeps its state.
+// It wraps the screen's children and holds each hook's result while unchanged, so a Go to file keystroke
+// or a streamed event re-renders only the consumers.
 export function WorkspaceProvider({ host, token, sessionId, active, statusKey, bridgeRef, onAuthFailure, children }: WorkspaceProviderProps) {
   // Nothing is read before a surface first shows the explorer; it stays loaded after.
   const [enabled, setEnabled] = useState(false);
@@ -89,7 +87,7 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
     }),
   );
   // Counts are read again whenever git is: for a refresh and for a new status of the session.
-  const stats = useShallowStable(useDiffStats(host, token, sessionId, `${explorer.treeRefreshSeq}:${statusKey}`));
+  const stats = useDiffStats(host, token, sessionId, `${explorer.treeRefreshSeq}:${statusKey}`);
   const [diffLayout, setDiffLayout] = useState<DiffLayout | null>(null);
   const [chosenChange, setChosenChange] = useState<ChangeSelection | null>(null);
   const [changesSeen, setChangesSeen] = useState(false);
@@ -107,7 +105,7 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
     enabled: enabled && changeSelection !== null,
     refreshKey: explorer.treeRefreshSeq,
   });
-  const [changesPane, setChangesPane] = useState<"tree" | "preview">("tree");
+  const [changesPane, setChangesPane] = useState<ExplorerPane>("tree");
 
   // A diff already read gives its row's counts without a second whole-file fetch.
   const { gitFileMap } = explorer;
@@ -136,11 +134,11 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
         setEnabled(true);
         openTarget(target);
       },
-      // Without a say, the working-tree diff, or the staged one where nothing is unstaged.
-      openChange: (path, staged) => {
+      // The working-tree diff, or the staged one where nothing is unstaged.
+      openChange: (path) => {
         setEnabled(true);
         const entry = gitFileMap.get(path);
-        setChosenChange({ path, staged: staged ?? (entry ? !isUnstaged(entry) : false) });
+        setChosenChange({ path, staged: entry ? !isUnstaged(entry) : false });
         setChangesPane("preview");
       },
     };
@@ -156,8 +154,8 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
   const rawUrlFor = useCallback((path: string) => workspaceRawUrl(host, token, sessionId, path), [host, token, sessionId]);
 
   const value = useMemo<WorkspaceValue>(
-    () => ({ host, token, sessionId, explorer, tree, stats, diffLayout, setDiffLayout, changeSelection, watchChanges, selectChange, changeDiff, changesPane, setChangesPane, rawUrlFor }),
-    [host, token, sessionId, explorer, tree, stats, diffLayout, changeSelection, watchChanges, selectChange, changeDiff, changesPane, rawUrlFor],
+    () => ({ sessionId, explorer, tree, stats, diffLayout, setDiffLayout, changeSelection, watchChanges, selectChange, changeDiff, changesPane, setChangesPane, rawUrlFor }),
+    [sessionId, explorer, tree, stats, diffLayout, changeSelection, watchChanges, selectChange, changeDiff, changesPane, rawUrlFor],
   );
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }

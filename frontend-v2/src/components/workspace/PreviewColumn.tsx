@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { formatFileSize } from "@waypoint/web-core/attachments";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
@@ -17,12 +17,11 @@ import { PreviewHeader } from "./PreviewHeader";
 import { useWorkspace } from "./WorkspaceProvider";
 
 interface PreviewColumnProps {
-  // The header with the path and its actions; a surface with a header of its own turns it off.
+  // Draws the path header; off where a surface draws its own.
   header?: boolean;
   onBack?: () => void;
 }
 
-// The explorer's right column: the open file as Content or, for a changed file, its Diff.
 export function PreviewColumn({ header = true, onBack }: PreviewColumnProps) {
   const { explorer, diffLayout, setDiffLayout } = useWorkspace();
   const { openPath, file, previewMode, gitFileMap } = explorer;
@@ -30,28 +29,23 @@ export function PreviewColumn({ header = true, onBack }: PreviewColumnProps) {
   // A Diff stays switchable to Content after the file leaves git's list, such as after a commit.
   const switchable = changed || previewMode === "diff";
   const now = useServerNow();
-  // Size and when the file was edited, once it has been read.
   const facts: ReactNode = file.data ? (
     <span title={mtimeLabel(file.data.mtime)}>
       {formatFileSize(file.data.size)} · {editedAgo(file.data.mtime, now)}
     </span>
   ) : null;
-  const lead = useMemo<ReactNode>(
-    () =>
-      switchable ? (
-        <SegmentedControl
-          label="View"
-          size="sm"
-          value={previewMode}
-          onChange={explorer.setPreviewMode}
-          segments={[
-            { value: "content", label: "Content" },
-            { value: "diff", label: "Diff" },
-          ]}
-        />
-      ) : null,
-    [switchable, previewMode, explorer.setPreviewMode],
-  );
+  const lead: ReactNode = switchable ? (
+    <SegmentedControl
+      label="View"
+      size="sm"
+      value={previewMode}
+      onChange={explorer.setPreviewMode}
+      segments={[
+        { value: "content", label: "Content" },
+        { value: "diff", label: "Diff" },
+      ]}
+    />
+  ) : null;
 
   if (!openPath) {
     return (

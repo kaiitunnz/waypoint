@@ -41,7 +41,6 @@ export interface InspectorProps {
   actions: InspectorActions;
   onAction: (id: InspectorActionId) => void;
   onSession: (session: SessionRecord) => void;
-  // Opens a changed file's diff.
   onOpenChange: (path: string) => void;
   // The sheet's transcript density control, where the conversation has one.
   density?: ReactNode;

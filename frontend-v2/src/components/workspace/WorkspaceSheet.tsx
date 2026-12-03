@@ -18,7 +18,6 @@ interface WorkspaceSheetProps {
   onClose: () => void;
 }
 
-// The phone's explorer: a full-height sheet of the tree, which a file pushes the file view over.
 export function WorkspaceSheet({ open, onClose }: WorkspaceSheetProps) {
   const { explorer } = useWorkspace();
   const viewing = explorer.pane === "preview" && explorer.openPath !== null;
@@ -40,7 +39,6 @@ export function WorkspaceSheet({ open, onClose }: WorkspaceSheetProps) {
   );
 }
 
-// The pushed file view's header: back, the name over its folder, and the actions in an overflow menu.
 function FileHeader({ onBack }: { onBack: () => void }) {
   const { explorer } = useWorkspace();
   const { openPath, rawUrl, file } = explorer;

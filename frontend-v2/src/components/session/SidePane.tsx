@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
+import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 import { sessionFilesHref } from "@waypoint/web-core/shellNav";
 
 import { Icon } from "@/components/ui/Icon";
@@ -62,7 +63,7 @@ function FullPageLink({ tab }: { tab: PaneTab }) {
       size="sm"
       href={href}
       onClick={(event) => {
-        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (event.defaultPrevented || !isPlainPrimaryClick(event)) return;
         event.preventDefault();
         router.push(href);
       }}

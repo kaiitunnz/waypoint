@@ -7,7 +7,6 @@
   list-style: none;
 }
 
-/* A row opens that file's diff, so it ends in a chevron. */
 .file {
   display: flex;
   align-items: center;

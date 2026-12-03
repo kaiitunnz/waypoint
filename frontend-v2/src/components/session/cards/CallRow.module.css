@@ -47,7 +47,6 @@
   color: var(--text);
 }
 
-/* The path of a call that changed a file opens its diff in the explorer. */
 .opener {
   display: block;
   max-width: 100%;

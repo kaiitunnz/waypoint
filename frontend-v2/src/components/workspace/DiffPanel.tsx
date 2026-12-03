@@ -6,7 +6,7 @@ import type { EventDiffPreviewFile } from "@waypoint/web-core/events";
 import type { WorkspaceDiffState } from "@waypoint/web-core/hooks/useWorkspaceDiff";
 import { useDiffView } from "@waypoint/web-core/hooks/useDiffView";
 import { useElementWide } from "@waypoint/web-core/hooks/useElementWide";
-import { chooseLayout, diffEmptyReason, EXPAND_STEP, SPLIT_MIN_WIDTH, buildSplitDisplay, type DiffLayout, type FoldItem, type FoldStep } from "@waypoint/web-core/workspace/diffView";
+import { chooseLayout, diffEmptyReason, EXPAND_STEP, SPLIT_CHOICE_MIN_WIDTH, SPLIT_MIN_WIDTH, buildSplitDisplay, type DiffLayout, type DisplayItem, type FoldItem, type FoldStep } from "@waypoint/web-core/workspace/diffView";
 import type { DiffLine } from "@waypoint/web-core/highlight";
 
 import highlight from "@/components/session/cards/Highlight.module.css";
@@ -20,9 +20,6 @@ import { cx } from "@/lib/cx";
 import styles from "./DiffPanel.module.css";
 import { Toolbar } from "./Toolbar";
 
-// Narrower than this, a diff is inline only.
-const SPLIT_CHOICE_MIN_WIDTH = 520;
-
 interface DiffPanelProps {
   state: WorkspaceDiffState;
   path: string;
@@ -34,7 +31,6 @@ interface DiffPanelProps {
   onLayout: (layout: DiffLayout) => void;
 }
 
-// A file's git diff: ±counts, Inline or Split, and folded context the reader opens in place.
 export function DiffPanel({ state, path, lead, facts, layout, onLayout }: DiffPanelProps) {
   const file = state.data?.files[0];
   if (state.loading) return <Placeholder lead={lead}>Loading…</Placeholder>;
@@ -72,11 +68,9 @@ function DiffContent({ file, path, lead, facts, layout: chosen, onLayout }: Diff
     },
     [measureWide, measureRoomy],
   );
-  // A column too narrow for two sides has no Split to choose.
-  const layout = roomy ? chooseLayout(chosen, wide) : "inline";
+  const layout = chooseLayout(chosen, wide, roomy);
   const empty = diffEmptyReason(file, view.rows, "Binary file");
   const style = { "--lnw": view.gutter } as CSSProperties;
-  const onFold = (key: string, step: FoldStep) => view.expand(key, step);
 
   return (
     <div className={styles.panel} ref={measure}>
@@ -113,9 +107,9 @@ function DiffContent({ file, path, lead, facts, layout: chosen, onLayout }: Diff
       ) : (
         <div className={styles.scroll}>
           {layout === "split" ? (
-            <SplitRows display={view.display} style={style} onFold={onFold} path={path} />
+            <SplitRows display={view.display} style={style} onFold={view.expand} path={path} />
           ) : (
-            <InlineRows display={view.display} style={style} onFold={onFold} path={path} />
+            <InlineRows display={view.display} style={style} onFold={view.expand} path={path} />
           )}
         </div>
       )}
@@ -123,10 +117,9 @@ function DiffContent({ file, path, lead, facts, layout: chosen, onLayout }: Diff
   );
 }
 
-type Display = ReturnType<typeof useDiffView>["display"];
 
 interface RowsProps {
-  display: Display;
+  display: DisplayItem[];
   style: CSSProperties;
   onFold: (key: string, step: FoldStep) => void;
   path: string;
@@ -189,8 +182,8 @@ interface FoldRowProps {
   wide?: boolean;
 }
 
-// A run of unchanged lines. Tapping it opens the whole run; a long run also steps open EXPAND_STEP
-// lines from the content above or below it.
+// Tapping opens the whole run; a long run also steps open EXPAND_STEP lines from the content above or
+// below it.
 function FoldRow({ item, onFold, wide }: FoldRowProps) {
   const { key, count, isTop, isBottom } = item;
   const stepped = count > EXPAND_STEP;

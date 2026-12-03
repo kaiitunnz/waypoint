@@ -8,7 +8,6 @@
   border-bottom: 1px solid var(--line);
 }
 
-/* Where the explorer stacks, the header carries the way back to the tree. */
 /* Two classes: the button's own stylesheet can load after this one. */
 .header .back {
   display: none;
@@ -31,14 +30,4 @@
   display: flex;
   flex: none;
   align-items: center;
-}
-
-.spinning svg {
-  animation: turn 0.7s linear;
-}
-
-@keyframes turn {
-  to {
-    transform: rotate(360deg);
-  }
 }

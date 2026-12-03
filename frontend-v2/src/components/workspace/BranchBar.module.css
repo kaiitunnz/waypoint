@@ -34,16 +34,6 @@
   flex: 1 1 auto;
 }
 
-.spinning svg {
-  animation: turn 0.7s linear;
-}
-
-@keyframes turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 @media not all and (hover: hover) and (pointer: fine) {
   .chip {
     height: 36px;

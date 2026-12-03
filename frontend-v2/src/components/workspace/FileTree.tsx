@@ -17,7 +17,8 @@ import { useWorkspace } from "./WorkspaceProvider";
 
 // The lazily loaded folder tree: git letters on changed files, a dot on folders holding changes, a
 // capped folder's "Show N more", and each folder's own loading and failure. The row a request revealed
-// scrolls into view once.
+// scrolls into view once; a folder is marked only where the request was for the folder, since an open
+// file's own row is its marker.
 export function FileTree() {
   const { explorer, tree } = useWorkspace();
   // The reveal whose row has been scrolled to, so it scrolls once.
@@ -48,7 +49,7 @@ export function FileTree() {
         gitFileMap={explorer.gitFileMap}
         dirtyDirs={explorer.dirtyDirs}
         selectedPath={openPath}
-        activeReveal={tree.activeReveal}
+        activeReveal={fileRevealed ? null : tree.activeReveal}
         target={target}
         onScrolled={() => setConsumed(revealSeq)}
         onSelect={(path) => {

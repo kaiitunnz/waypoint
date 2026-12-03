@@ -14,7 +14,7 @@ const CHANGES_ROWS = 8;
 
 // The explorer's left column: Go to file, the branch, the collapsible Changes group, then the tree.
 export function TreeColumn({ className }: { className?: string }) {
-  const { explorer } = useWorkspace();
+  const { explorer, tree } = useWorkspace();
   const { changes, changedCount } = explorer;
   return (
     <div className={cx(styles.column, className)}>
@@ -39,7 +39,10 @@ export function TreeColumn({ className }: { className?: string }) {
                     groups={changes}
                     limit={CHANGES_ROWS}
                     isSelected={(file, staged) => explorer.previewMode === "diff" && explorer.openPath === file.path && explorer.diffStaged === staged}
-                    onOpen={explorer.openFromChanges}
+                    onOpen={(file, staged) => {
+                      tree.clearReveal();
+                      explorer.openFromChanges(file, staged);
+                    }}
                   />
                 )}
               </section>

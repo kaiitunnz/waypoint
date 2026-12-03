@@ -39,8 +39,8 @@ export function ConfirmDialog({ open, title, detail, confirmLabel, onConfirm, on
           <Button variant="text" onClick={onClose}>
             Cancel
           </Button>
-          {/* Focused on open, so Enter and Space confirm natively. */}
-          <Button variant="danger" busy={busy} data-autofocus="" onClick={() => void confirm()}>
+          {/* Focused on open, so Enter and Space confirm; it rings so the cue shows however it opened. */}
+          <Button variant="danger" busy={busy} focusRing data-autofocus="" onClick={() => void confirm()}>
             {confirmLabel}
           </Button>
         </>

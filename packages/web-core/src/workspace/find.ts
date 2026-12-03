@@ -29,29 +29,29 @@ export interface MatchRun {
   hit: boolean;
 }
 
-// `text` cut into the runs a result shows: the characters of the query's greedy subsequence
-// (case-insensitive, in order) are hits, the rest plain.
-export function subsequenceRuns(text: string, query: string): MatchRun[] {
-  if (!query) return [{ text, hit: false }];
+// The indexes in `text` of the query's greedy subsequence (case-insensitive, in order): the
+// characters a result shows as matched. A query that does not match through marks only the part
+// that did.
+export function subsequencePositions(text: string, query: string): number[] {
   const needle = query.toLowerCase();
   const lowered = text.toLowerCase();
-  const runs: MatchRun[] = [];
-  let at = 0;
-  let current = "";
-  let currentHit = false;
-  const flush = () => {
-    if (current) runs.push({ text: current, hit: currentHit });
-    current = "";
-  };
-  for (let i = 0; i < text.length; i += 1) {
-    const hit = at < needle.length && lowered[i] === needle[at];
-    if (hit) at += 1;
-    if (hit !== currentHit) {
-      flush();
-      currentHit = hit;
-    }
-    current += text[i];
+  const positions: number[] = [];
+  for (let i = 0; i < text.length && positions.length < needle.length; i += 1) {
+    if (lowered[i] === needle[positions.length]) positions.push(i);
   }
-  flush();
+  return positions;
+}
+
+// `text` cut into the runs a result shows: the matched characters are hits, the rest plain.
+export function subsequenceRuns(text: string, query: string): MatchRun[] {
+  if (!query) return [{ text, hit: false }];
+  const hits = new Set(subsequencePositions(text, query));
+  const runs: MatchRun[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const hit = hits.has(i);
+    const last = runs[runs.length - 1];
+    if (last && last.hit === hit) last.text += text[i];
+    else runs.push({ text: text[i], hit });
+  }
   return runs;
 }

@@ -10,6 +10,7 @@ const options = (overrides: Partial<InspectorActionOptions> = {}): InspectorActi
   view: "chat",
   dormant: false,
   hasFiles: true,
+  hasWorkspace: true,
   ...overrides,
 });
 
@@ -27,7 +28,7 @@ describe("sessionEndAction", () => {
 
 describe("inspectorActions on the sheet", () => {
   it("lists every tile for a live chat session with a terminal pane", () => {
-    expect(ids()).toEqual(["switch", "terminal", "files", "settings", "rename", "pin", "refresh", "terminate"]);
+    expect(ids()).toEqual(["switch", "terminal", "files", "workspace", "settings", "rename", "pin", "refresh", "terminate"]);
   });
 
   it("offers Chat in the terminal view and no switch for a terminal-only or pane-less transport", () => {
@@ -44,6 +45,12 @@ describe("inspectorActions on the sheet", () => {
 
   it("offers files only where they exist", () => {
     expect(ids({ hasFiles: false })).not.toContain("files");
+  });
+
+  it("offers the workspace on its own, apart from the session's uploaded files", () => {
+    expect(ids({ hasWorkspace: false })).not.toContain("workspace");
+    expect(ids({ hasWorkspace: false })).toContain("files");
+    expect(ids({ hasFiles: false })).toContain("workspace");
   });
 
   it("puts Reconnect before the end tile when the session is dormant", () => {

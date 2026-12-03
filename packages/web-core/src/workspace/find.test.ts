@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { findKeyAction, subsequenceRuns } from "./find";
+import { findKeyAction, subsequencePositions, subsequenceRuns } from "./find";
 
 describe("findKeyAction", () => {
   it("moves down and up within the results", () => {
@@ -60,5 +60,14 @@ describe("subsequenceRuns", () => {
       { text: "a", hit: true },
       { text: "bc", hit: false },
     ]);
+  });
+});
+
+describe("subsequencePositions", () => {
+  it("lists where the greedy subsequence matched", () => {
+    expect(subsequencePositions("runtime.py", "rtp")).toEqual([0, 3, 8]);
+    expect(subsequencePositions("Runtime", "RT")).toEqual([0, 3]);
+    expect(subsequencePositions("abc", "azc")).toEqual([0]);
+    expect(subsequencePositions("abc", "")).toEqual([]);
   });
 });

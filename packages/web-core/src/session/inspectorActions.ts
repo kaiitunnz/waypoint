@@ -5,6 +5,7 @@ export type InspectorActionId =
   | "terminal"
   | "chat"
   | "files"
+  | "workspace"
   | "settings"
   | "rename"
   | "pin"
@@ -33,6 +34,8 @@ export interface InspectorActionOptions {
   view: "chat" | "terminal";
   dormant: boolean;
   hasFiles: boolean;
+  // The session's workspace can be browsed (the server serves it).
+  hasWorkspace: boolean;
 }
 
 export interface InspectorFoot {
@@ -48,7 +51,7 @@ export interface InspectorActions {
 }
 
 export function inspectorActions(options: InspectorActionOptions): InspectorActions {
-  const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles } = options;
+  const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles, hasWorkspace } = options;
   const reconnect: InspectorAction | null = dormant ? { id: "reconnect", label: "Reconnect" } : null;
   const end: InspectorAction =
     sessionEndAction(session) === "delete"
@@ -59,6 +62,7 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
     { id: "switch", label: "Switch" },
     hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
     hasFiles ? { id: "files", label: "Files" } : null,
+    hasWorkspace ? { id: "workspace", label: "Workspace" } : null,
     { id: "settings", label: "Settings" },
     { id: "rename", label: "Rename" },
     session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" },

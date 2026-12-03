@@ -27,6 +27,8 @@ export interface WorkspaceTree {
   activeReveal: string | null;
   toggleDir: (dir: string) => void;
   loadMore: (dir: string, offset: number) => void;
+  // Reads a folder again, as after a failed read.
+  reload: (dir: string) => void;
   clearReveal: () => void;
 }
 
@@ -147,5 +149,15 @@ export function useWorkspaceTree({
 
   const clearReveal = useCallback(() => setActiveReveal(null), []);
 
-  return { dirs: state.dirs, expanded: state.expanded, activeReveal, toggleDir, loadMore: (dir, offset) => void loadMore(dir, offset), clearReveal };
+  const reload = useCallback((dir: string) => void fetchDir(dir, refreshLimit(latest.current.dirs.get(dir)?.entries.length ?? 0)), [fetchDir]);
+
+  return {
+    dirs: state.dirs,
+    expanded: state.expanded,
+    activeReveal,
+    toggleDir,
+    loadMore: (dir, offset) => void loadMore(dir, offset),
+    reload,
+    clearReveal,
+  };
 }

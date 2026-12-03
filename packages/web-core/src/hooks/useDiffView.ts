@@ -20,8 +20,6 @@ import { useHighlightedDiff } from "./useHighlighted";
 
 const NO_FOLDS: FoldMap = {};
 
-const own = (opened: { text: string; path: string; folds: FoldMap }, text: string, path: string): FoldMap => (opened.text === text && opened.path === path ? opened.folds : NO_FOLDS);
-
 export interface DiffView {
   rows: DiffLine[];
   // The line-number gutter's width, in characters.
@@ -44,14 +42,12 @@ export function useDiffView(diffText: string, path: string): DiffView {
   const segments = useMemo(() => computeSegments(rows), [rows]);
   const spans = useMemo(() => foldSegments(segments), [segments]);
   // The openings belong to the diff they were made in: another text or path starts over, in the same render.
-  const [opened, setOpened] = useState<{ text: string; path: string; folds: FoldMap }>({ text: diffText, path, folds: NO_FOLDS });
-  const folds = opened.text === diffText && opened.path === path ? opened.folds : NO_FOLDS;
+  const [opened, setOpened] = useState({ text: diffText, path, folds: NO_FOLDS });
+  if (opened.text !== diffText || opened.path !== path) setOpened({ text: diffText, path, folds: NO_FOLDS });
+  const { folds } = opened;
   const display = useMemo(() => buildDisplay(segments, rows, folds), [segments, rows, folds]);
-  const expand = useCallback(
-    (key: string, step: FoldStep) => setOpened((prev) => ({ text: diffText, path, folds: expandFold(spans, own(prev, diffText, path), key, step) })),
-    [spans, diffText, path],
-  );
-  const expandAll = useCallback(() => setOpened({ text: diffText, path, folds: expandEveryFold(spans) }), [spans, diffText, path]);
-  const collapseAll = useCallback(() => setOpened({ text: diffText, path, folds: NO_FOLDS }), [diffText, path]);
+  const expand = useCallback((key: string, step: FoldStep) => setOpened((prev) => ({ ...prev, folds: expandFold(spans, prev.folds, key, step) })), [spans]);
+  const expandAll = useCallback(() => setOpened((prev) => ({ ...prev, folds: expandEveryFold(spans) })), [spans]);
+  const collapseAll = useCallback(() => setOpened((prev) => ({ ...prev, folds: NO_FOLDS })), []);
   return { rows, gutter, display, hidden: hiddenLines(display), hasFolds: spans.size > 0, expand, expandAll, collapseAll };
 }

@@ -159,7 +159,7 @@ export function useWorkspaceExplorer({
     path: file.openPath,
     staged: diffStaged,
     enabled: enabled && previewMode === "diff",
-    // A silent re-read waits for the explorer to be on screen, as git does; otherwise a diff reads as it always has.
+    // A silent re-read waits for the explorer to be on screen, as git does; v1 does not gate its diff on `active`.
     active: active || !keepDiffOnRefresh,
     // The file's own change time re-reads its diff when the agent edits it.
     refreshKey: `${treeRefreshSeq}:${statusKey}:${diffRefreshSeq}:${file.data?.mtime ?? ""}`,

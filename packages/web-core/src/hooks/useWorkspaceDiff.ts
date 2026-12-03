@@ -75,8 +75,8 @@ export function settleDiff(
 }
 
 // One file's git diff, read while `enabled` and `active`. Another file or slice empties it at once, so the view
-// shows loading and never another file's diff; so does a refresh, unless `keepOnRefresh`. Turning it
-// off forgets the answer.
+// shows loading and never another file's diff; so does a refresh, unless `keepOnRefresh`. Turning
+// `enabled` off forgets the answer; turning `active` off keeps it.
 export function useWorkspaceDiff({ host, token, sessionId, path, staged, enabled, active = true, refreshKey, keepOnRefresh = false }: WorkspaceDiffOptions): WorkspaceDiffState {
   const identity = enabled && path ? diffIdentity(host, sessionId, path, staged) : null;
   const key = identity && `${identity}|${refreshKey}`;

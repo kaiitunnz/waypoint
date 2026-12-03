@@ -13,8 +13,6 @@ interface WorkspaceOpenerOptions {
   host: string;
   token: string;
   sessionId: string;
-  // The session's working directory, which a path of the transcript is read against.
-  cwd: string;
   bridgeRef: MutableRefObject<WorkspaceBridge | null>;
   // Brings up the surface that shows the explorer, before something opens in it.
   onShow?: () => void;
@@ -22,7 +20,7 @@ interface WorkspaceOpenerOptions {
 
 // What the transcript's links and a preview's Markdown call to open a path in the explorer: a file or a
 // folder as printed, or a changed file's diff.
-export function useWorkspaceOpener({ host, token, sessionId, cwd, bridgeRef, onShow }: WorkspaceOpenerOptions) {
+export function useWorkspaceOpener({ host, token, sessionId, bridgeRef, onShow }: WorkspaceOpenerOptions) {
   const { toast } = useToast();
   const { openResolved, openFile } = useWorkspaceOpenRequests({
     host,
@@ -42,11 +40,11 @@ export function useWorkspaceOpener({ host, token, sessionId, cwd, bridgeRef, onS
   // A file git lists opens on its diff as it is, deleted or not; any other goes through the server's resolver.
   const openDiff = useCallback(
     (printed: string) => {
-      const listed = bridgeRef.current?.listedChange(printed, cwd);
+      const listed = bridgeRef.current?.listedChange(printed);
       if (listed) openFile(listed, "diff");
       else void openResolved(printed, { mode: "diff" });
     },
-    [bridgeRef, cwd, openFile, openResolved],
+    [bridgeRef, openFile, openResolved],
   );
   return { openPath, openDiff, openResolved };
 }

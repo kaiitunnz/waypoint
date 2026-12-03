@@ -26,7 +26,10 @@ interface ChangesTabProps {
 export const ChangesTab = memo(function ChangesTab({ onShowInFiles }: ChangesTabProps) {
   const { explorer, changeSelection: selected, watchChanges, changeDiff, diffLayout, setDiffLayout, changesPane: pane, setChangesPane: setPane, rawUrlFor } = useWorkspace();
   const shown = useShown();
-  useEffect(() => watchChanges(shown), [watchChanges, shown]);
+  useEffect(() => {
+    watchChanges(shown);
+    return () => watchChanges(false);
+  }, [watchChanges, shown]);
   const pathCopied = useCopied();
   const entry = selected ? explorer.gitFileMap.get(selected.path) : undefined;
   const deleted = entry !== undefined && gitBadge(entry).kind === "deleted";

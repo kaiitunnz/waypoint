@@ -44,6 +44,7 @@ export function Gallery() {
   const [sheet, setSheet] = useState(false);
   const [subtitleSheet, setSubtitleSheet] = useState(false);
   const [tallSheet, setTallSheet] = useState(false);
+  const [goTo, setGoTo] = useState("runtime");
   const [modal, setModal] = useState(false);
   const [popover, setPopover] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -312,6 +313,7 @@ export function Gallery() {
       <SectionHeading title="Fields" dense />
       <div className={styles.fields}>
         <SearchInput aria-label="Search sessions" placeholder="Search sessions" />
+        <SearchInput compact aria-label="Go to file" placeholder="Go to file" value={goTo} onChange={(event) => setGoTo(event.target.value)} onClear={() => setGoTo("")} />
         <Field label="Host" htmlFor="g-host">
           <TextInput id="g-host" mono defaultValue="10.0.4.12" />
         </Field>

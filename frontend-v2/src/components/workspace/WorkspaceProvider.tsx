@@ -13,6 +13,7 @@ import { isUnstaged, listedChange, resolveChangeSelection, type ChangeSelection 
 import type { DiffLayout } from "@waypoint/web-core/workspace/diffView";
 import type { ExplorerPane, WorkspaceOpen } from "@waypoint/web-core/workspace/openTarget";
 
+import { ListedChangesProvider, type ListedChanges } from "@/components/session/SessionContext";
 import { useShallowStable } from "@/lib/useShallowStable";
 
 // What the screen calls to bring something up in the explorer once it has opened a surface for it.
@@ -20,7 +21,7 @@ export interface WorkspaceBridge {
   open: (target: WorkspaceOpen) => void;
   openChange: (path: string) => void;
   // The path git lists for a file as the transcript prints it, null where git lists no such file.
-  listedChange: (printed: string, root: string) => string | null;
+  listedChange: (printed: string) => string | null;
 }
 
 export interface WorkspaceValue {
@@ -47,14 +48,6 @@ export interface WorkspaceValue {
 }
 
 const WorkspaceContext = createContext<WorkspaceValue | null>(null);
-
-// The paths git lists as changed, null until it has been read. It changes only with the set of paths,
-// so what reads it, a deleted file's diff link in the transcript, is not drawn again with each refresh.
-const ListedChangesContext = createContext<ReadonlySet<string> | null>(null);
-
-export function useListedChanges(): ReadonlySet<string> | null {
-  return useContext(ListedChangesContext);
-}
 
 export function useWorkspace(): WorkspaceValue {
   const value = useContext(WorkspaceContext);
@@ -146,7 +139,12 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
   }, [changeSelection, changeDiff.data, recordDiff]);
 
   const listedKey = explorer.git === null ? null : [...gitFileMap.keys()].join("\0");
-  const listed = useMemo(() => (listedKey === null ? null : new Set(listedKey ? listedKey.split("\0") : [])), [listedKey]);
+  const root = explorer.root?.worktreePath ?? explorer.root?.cwd ?? null;
+  const listedChanges = useMemo<ListedChanges | null>(() => {
+    if (listedKey === null || root === null) return null;
+    const listed = new Set(listedKey ? listedKey.split("\0") : []);
+    return (printed) => listedChange(listed, printed, root);
+  }, [listedKey, root]);
 
   const { openTarget } = explorer;
   useEffect(() => {
@@ -162,12 +160,12 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
         setChosenChange({ path, staged: entry ? !isUnstaged(entry) : false });
         setChangesPane("preview");
       },
-      listedChange: (printed, root) => (listed ? listedChange(listed, printed, root) : null),
+      listedChange: (printed) => listedChanges?.(printed) ?? null,
     };
     return () => {
       bridgeRef.current = null;
     };
-  }, [bridgeRef, openTarget, gitFileMap, listed]);
+  }, [bridgeRef, openTarget, gitFileMap, listedChanges]);
 
   const selectChange = useCallback((file: WorkspaceGitFileStatus, staged: boolean) => {
     setChosenChange({ path: file.path, staged });
@@ -180,8 +178,8 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
     [sessionId, explorer, tree, stats, diffLayout, changeSelection, watchChanges, selectChange, changeDiff, changesPane, rawUrlFor],
   );
   return (
-    <ListedChangesContext.Provider value={listed}>
+    <ListedChangesProvider value={listedChanges}>
       <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
-    </ListedChangesContext.Provider>
+    </ListedChangesProvider>
   );
 }

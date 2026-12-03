@@ -8,7 +8,7 @@ import type { PaneWidthConfig } from "@waypoint/web-core/paneResize";
 
 import styles from "./PaneWidth.module.css";
 
-const WORKSPACE_PANE: PaneWidthConfig = {
+export const WORKSPACE_PANE: PaneWidthConfig = {
   storageKey: "waypoint-workspace-pane-width",
   defaultWidth: WORKSPACE_PANE_DEFAULT,
   min: 420,
@@ -31,8 +31,9 @@ const PaneWidthContext = createContext<PaneWidthValue | null>(null);
 interface PaneWidthProviderProps {
   // The pane shows a wide view (Files or Changes) and takes the width the person set.
   wide: boolean;
-  // The width once it has settled; not while the seam is dragged.
-  onSettled: (width: number) => void;
+  // The width the person has set, undefined while it is the default, once it has settled: not while the
+  // seam is dragged, and not as a window too small for it draws the pane narrower.
+  onSettled: (chosen: number | undefined) => void;
   children: ReactNode;
 }
 
@@ -44,8 +45,8 @@ export function PaneWidthProvider({ wide, onSettled, children }: PaneWidthProvid
   const measure = useCallback(() => scope.current?.querySelector<HTMLElement>("[data-side-pane]")?.getBoundingClientRect().width, []);
   const pane = useResizablePane(WORKSPACE_PANE, setDragging, measure);
   useEffect(() => {
-    if (!dragging) onSettled(pane.rendered);
-  }, [dragging, pane.rendered, onSettled]);
+    if (!dragging) onSettled(pane.width);
+  }, [dragging, pane.width, onSettled]);
   const value = useMemo(() => ({ rendered: pane.rendered, startDrag: pane.startDrag, onKeyDown: pane.onKeyDown }), [pane.rendered, pane.startDrag, pane.onKeyDown]);
   const style = wide ? ({ "--pane-width": `${pane.rendered}px` } as CSSProperties) : undefined;
   return (

@@ -146,10 +146,14 @@ describe("folds", () => {
     });
 
     it("keeps a partly open fold inside its run", () => {
-      const key = [...foldSegments(shortSegments).keys()][0];
-      const display = buildDisplay(shortSegments, short, { [key]: { from: 30, to: 500 } });
+      const spans = foldSegments(shortSegments);
+      const key = [...spans.keys()][0];
+      const span = spans.get(key)!;
+      const display = buildDisplay(shortSegments, short, { [key]: { from: 5, to: 500 } });
       expect(display.every((d) => d.type === "fold" || d.row !== undefined)).toBe(true);
-      expect(display.filter((d) => d.type === "line").length).toBeLessThanOrEqual(short.length);
+      // What is hidden never exceeds the run, and the lines before the opening show.
+      expect(display.filter((d) => d.type === "fold")[0]).toMatchObject({ key, count: span.end - 5 });
+      expect(hiddenLines(display)).toBeLessThanOrEqual(short.length);
     });
 
     it("steps a fold from the openings it has inside its run", () => {

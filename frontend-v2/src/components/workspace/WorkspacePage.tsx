@@ -57,7 +57,7 @@ export function WorkspacePage({ id, path }: WorkspacePageProps) {
   }, [session, agent]);
 
   const cwd = session?.cwd ?? "";
-  const { openPath, openDiff, openResolved } = useWorkspaceOpener({ host, token, sessionId: id, cwd, bridgeRef });
+  const { openPath, openDiff, openResolved } = useWorkspaceOpener({ host, token, sessionId: id, bridgeRef });
 
   // `?path=` opens at arrival and again when a link on this page changes it.
   useEffect(() => {

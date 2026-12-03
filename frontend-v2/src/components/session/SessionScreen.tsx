@@ -19,7 +19,8 @@ import { useOptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends"
 import { useSessionScheduledMessages } from "@waypoint/web-core/hooks/useSessionScheduledMessages";
 import { useSessionStream } from "@waypoint/web-core/hooks/useSessionStream";
 import { useTurnStart } from "@waypoint/web-core/hooks/useTurnStart";
-import { COMPACT_HEADER_WIDTH, NAV_RAIL_WIDTH, railFolds, WORKSPACE_PANE_DEFAULT } from "@waypoint/web-core/layoutRules";
+import { COMPACT_HEADER_WIDTH, NAV_RAIL_WIDTH, railFolds } from "@waypoint/web-core/layoutRules";
+import { renderedPaneWidth } from "@waypoint/web-core/paneResize";
 import { findPendingApprovals, pendingPlanApproval } from "@waypoint/web-core/session/approvals";
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
 import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
@@ -46,7 +47,7 @@ import { usePointerUI } from "@/lib/layout";
 import { useLocalSetting } from "@/lib/local-setting";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 import { useFailureToast } from "@/lib/useFailureToast";
-import { PaneWidthProvider } from "@/components/workspace/PaneWidth";
+import { PaneWidthProvider, WORKSPACE_PANE } from "@/components/workspace/PaneWidth";
 import { useWorkspaceOpener } from "@/components/workspace/useWorkspaceOpener";
 import { WorkspaceProvider, type WorkspaceBridge } from "@/components/workspace/WorkspaceProvider";
 import { WorkspaceSheet } from "@/components/workspace/WorkspaceSheet";
@@ -107,7 +108,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const [workspaceSheetOpen, setWorkspaceSheetOpen] = useState(false);
   // What the explorer provider fills, for the transcript's links to call once a surface is open.
   const workspaceBridge = useRef<WorkspaceBridge | null>(null);
-  const [workspacePaneWidth, setWorkspacePaneWidth] = useState(WORKSPACE_PANE_DEFAULT);
+  const [workspacePaneWidth, setWorkspacePaneWidth] = useState<number | undefined>(undefined);
   const reportFailure = useFailureToast();
   // The composer portals its drop overlay here.
   const [conversationNode, setConversationNode] = useState<HTMLElement | null>(null);
@@ -240,7 +241,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     host,
     token,
     sessionId: id,
-    cwd,
     bridgeRef: workspaceBridge,
     onShow: () => showWorkspaceRef.current("files"),
   });
@@ -323,7 +323,14 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const { railColumnOpen } = panels;
   // The rail folds by how much of the screen the open pane leaves the conversation, judged where the screen is measured.
   const railFoldsAt = useCallback(
-    (screenWidth: number) => railFolds({ screenWidth, railOpen: railColumnOpen, paneOpen: paneColumn, paneWide, paneWidth: workspacePaneWidth }),
+    (screenWidth: number) =>
+      railFolds({
+        screenWidth,
+        railOpen: railColumnOpen,
+        paneOpen: paneColumn,
+        paneWide,
+        paneWidth: renderedPaneWidth(workspacePaneWidth, WORKSPACE_PANE, screenWidth + NAV_RAIL_WIDTH),
+      }),
     [railColumnOpen, paneColumn, paneWide, workspacePaneWidth],
   );
   const [measureScreen, folds] = useElementWidth(railFoldsAt, railFoldsAt(typeof window === "undefined" ? 1200 : window.innerWidth - NAV_RAIL_WIDTH));

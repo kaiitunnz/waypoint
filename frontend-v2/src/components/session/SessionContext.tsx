@@ -38,6 +38,19 @@ export function useSessionContext(): SessionContextValue {
   return value;
 }
 
+// The path git lists for a file as the transcript prints it, null where git lists no such file. The function
+// itself is null until git has been read, and is the same function while the listed paths are the same, so
+// what reads it, a deleted file's diff link, is not drawn again with each refresh.
+export type ListedChanges = (printed: string) => string | null;
+
+const ListedChangesContext = createContext<ListedChanges | null>(null);
+
+export const ListedChangesProvider = ListedChangesContext.Provider;
+
+export function useListedChanges(): ListedChanges | null {
+  return useContext(ListedChangesContext);
+}
+
 // One controller per session: the dock and the transcript card share its drafts and requests.
 const AskControllerContext = createContext<AskQuestionController | null>(null);
 

@@ -7,13 +7,11 @@ import { DIFF_MARKER, type DiffLine } from "@waypoint/web-core/highlight";
 import { useHighlightedDiff } from "@waypoint/web-core/hooks/useHighlighted";
 import { compactDiff, fullDiff, reachableLines } from "@waypoint/web-core/session/diffCompact";
 import { displayChangeType, diffFilePathLabel, isBareRename } from "@waypoint/web-core/session/diffPreview";
-import { listedChange } from "@waypoint/web-core/workspace/gitChanges";
 import { relativeToCwd, splitPath } from "@waypoint/web-core/workspacePaths";
 
-import { useListedChanges } from "@/components/workspace/WorkspaceProvider";
 import { cx } from "@/lib/cx";
 
-import { useSessionContext } from "../SessionContext";
+import { useListedChanges, useSessionContext } from "../SessionContext";
 import styles from "./DiffBlock.module.css";
 import highlight from "./Highlight.module.css";
 import { DiffStat } from "./DiffStat";
@@ -51,9 +49,9 @@ function ContextFold({ lines }: { lines: DiffLine[] }) {
 // A file's path that opens its diff in the explorer. A deleted file has the link only while git lists it,
 // since nothing else can show what it was.
 function DiffOpener({ path, deleted, children }: { path: string; deleted: boolean; children: ReactNode }) {
-  const { cwd, openDiff } = useSessionContext();
-  const listed = useListedChanges();
-  if (!openDiff || (deleted && !(listed && listedChange(listed, path, cwd)))) return children;
+  const { openDiff } = useSessionContext();
+  const listedFor = useListedChanges();
+  if (!openDiff || (deleted && !listedFor?.(path))) return children;
   return (
     <button type="button" className={styles.opener} aria-label={`Open the diff of ${path}`} onClick={() => openDiff(path)}>
       {children}

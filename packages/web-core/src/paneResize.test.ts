@@ -66,12 +66,10 @@ describe("a stored width", () => {
     expect(readPaneWidth(storage("-5"), left)).toBeUndefined();
   });
 
-  it("survives a window too narrow for it: the pane draws narrower and the stored width is as it was", () => {
-    const area = storage("1000");
-    const chosen = readPaneWidth(area, left);
+  it("is drawn narrower in a window too small for it, and in full where there is room", () => {
+    const chosen = readPaneWidth(storage("1000"), left);
     expect(renderedPaneWidth(chosen, left, 950)).toBe(556);
     expect(renderedPaneWidth(chosen, left, 720)).toBe(420);
-    expect(area.store.get("k")).toBe("1000");
     expect(renderedPaneWidth(chosen, left, 1440)).toBe(1000);
   });
 

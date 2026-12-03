@@ -27,8 +27,9 @@ export function isPhoneLayout(pointer: boolean, multiColumn: boolean): boolean {
 
 // The workspace explorer's side pane: it opens wide on Files and Changes.
 export const WORKSPACE_PANE_DEFAULT = 880;
-// The narrowest the conversation gets, and the width it keeps before the session rail yields its column.
+// The narrowest the conversation gets.
 export const CONVERSATION_MIN = 330;
+// The width the conversation keeps before the session rail yields its column.
 const CONVERSATION_COMFORT = 496;
 const SESSION_RAIL_WIDTH = 272;
 // The nav rail beside the screen, which a window's width includes and the screen's does not.

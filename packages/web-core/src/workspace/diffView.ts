@@ -5,6 +5,8 @@ import { lineNumberWidth } from "./preview";
 // Below this container width the side-by-side layout is too cramped, so a diff opens inline until
 // the reader picks Split.
 export const SPLIT_MIN_WIDTH = 720;
+// Below this width a diff is Inline only: there is no Split to choose.
+export const SPLIT_CHOICE_MIN_WIDTH = 520;
 // Unchanged lines kept next to each change.
 const CONTEXT = 3;
 // The fewest hidden unchanged lines worth a fold.
@@ -195,10 +197,8 @@ export function diffEmptyReason(file: EventDiffPreviewFile | undefined, rows: re
   return null;
 }
 
-// Narrower than this, a diff is Inline only: there is no Split to choose.
-export const SPLIT_CHOICE_MIN_WIDTH = 520;
-
-// The layout in use: the reader's choice, else Split where the container has the room.
+// The layout in use: Inline where the container is too narrow to choose, else the reader's choice, else
+// Split where the container has the room.
 export function chooseLayout(override: DiffLayout | null, wide: boolean, roomy = true): DiffLayout {
   if (!roomy) return "inline";
   return override ?? (wide ? "split" : "inline");

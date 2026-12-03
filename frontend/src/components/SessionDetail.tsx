@@ -29,7 +29,6 @@ import {
   postAction,
   refreshSessionRateLimitUsage,
   releaseHeldMessages,
-  resolveWorkspacePath,
   setSessionFocus,
   setSessionPinned,
   setSessionTitle,
@@ -66,6 +65,7 @@ import { clearToken } from "@waypoint/web-core/store";
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
 import { useCommandCompletions } from "@waypoint/web-core/composer-completions";
 import { useHoldMenu } from "@waypoint/web-core/hooks/useHoldMenu";
+import { useWorkspaceOpenRequests } from "@waypoint/web-core/hooks/useWorkspaceOpenRequests";
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
 import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
@@ -272,10 +272,8 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
   const [workspaceInitialPath, setWorkspaceInitialPath] = useState<string | undefined>(undefined);
   const [workspaceInitialDir, setWorkspaceInitialDir] = useState<string | undefined>(undefined);
   // Bumped on every open request so the panel re-reveals even when the target
-  // path is unchanged; the ref is the source of truth for discarding the
-  // results of out-of-order resolve() calls.
+  // path is unchanged.
   const [workspaceRevealSeq, setWorkspaceRevealSeq] = useState(0);
-  const workspaceRequestRef = useRef(0);
   // Persisted width of the docked workspace panel (px). The dock is a left
   // side-panel that coexists with the session rather than a blocking modal.
   const [dockWidth, setDockWidth] = useState<number>(() => {
@@ -1317,52 +1315,31 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
   const resumeSession = useCallback(() => {
     void runAction("resume");
   }, [runAction]);
-  const handleOpenWorkspaceFile = useCallback((path: string) => {
-    const seq = ++workspaceRequestRef.current;
-    setWorkspaceInitialDir(undefined);
-    setWorkspaceInitialPath(path);
-    setWorkspaceRevealSeq(seq);
-    setWorkspaceOpen(true);
-  }, []);
-  // Opens the workspace dock at the root.
-  const openWorkspaceRoot = useCallback(() => {
-    setWorkspaceInitialPath(undefined);
-    setWorkspaceInitialDir(undefined);
-    setWorkspaceRevealSeq(++workspaceRequestRef.current);
-    setWorkspaceOpen(true);
-  }, []);
   // Route a clicked transcript path (absolute or ~/-relative) through the
   // backend resolver: files open the preview, directories reveal the tree. If
   // it resolves to nothing in the workspace, explicit links degrade to opening
   // in a new tab while synthesized bare-path links stay inert.
-  const openWorkspacePath = useCallback(
-    async (href: string, opts?: { fromBareText?: boolean }) => {
-      const seq = ++workspaceRequestRef.current;
-      try {
-        const resolved = await resolveWorkspacePath(host, token, sessionId, href);
-        if (workspaceRequestRef.current !== seq) return; // superseded by a newer click
-        if (resolved.kind === "dir") {
-          setWorkspaceInitialPath(undefined);
-          setWorkspaceInitialDir(resolved.path);
-        } else {
-          setWorkspaceInitialDir(undefined);
-          setWorkspaceInitialPath(resolved.path);
-        }
-        setWorkspaceRevealSeq(seq);
-        setWorkspaceOpen(true);
-      } catch (e) {
-        if (workspaceRequestRef.current !== seq) return;
-        if (isAuthError(e)) {
-          handleAuthFailure();
-          return;
-        }
-        if (!opts?.fromBareText) {
-          window.open(href, "_blank", "noopener,noreferrer");
-        }
+  const {
+    openFile: handleOpenWorkspaceFile,
+    openRoot: openWorkspaceRoot,
+    openResolved: openWorkspacePath,
+  } = useWorkspaceOpenRequests({
+    host,
+    token,
+    sessionId,
+    onOpen: (event) => {
+      setWorkspaceInitialPath(event.kind === "file" ? event.path : undefined);
+      setWorkspaceInitialDir(event.kind === "dir" ? event.path : undefined);
+      setWorkspaceRevealSeq(event.seq);
+      setWorkspaceOpen(true);
+    },
+    onAuthFailure: handleAuthFailure,
+    onUnresolved: (href, { fromBareText }) => {
+      if (!fromBareText) {
+        window.open(href, "_blank", "noopener,noreferrer");
       }
     },
-    [host, token, sessionId, handleAuthFailure],
-  );
+  });
   const workspaceLink = useMemo<WorkspaceLinkHandler | null>(
     () => (workspacePreviewEnabled ? { openWorkspacePath } : null),
     [workspacePreviewEnabled, openWorkspacePath],

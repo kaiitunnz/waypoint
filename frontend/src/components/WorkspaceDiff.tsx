@@ -30,7 +30,8 @@ export function WorkspaceDiff({ preview, path }: WorkspaceDiffProps) {
   const [override, setOverride] = useState<DiffLayout | null>(null);
   const { rows, gutter, display, expand } = useDiffView(file?.diff ?? "", path);
 
-  const layout = chooseLayout(override, room);
+  // v1 lets the reader pick Split at any width; only the default follows the container.
+  const layout = chooseLayout(override, room === "wide" ? "wide" : "roomy");
 
   return (
     <div className="wp-diff" ref={containerRef}>

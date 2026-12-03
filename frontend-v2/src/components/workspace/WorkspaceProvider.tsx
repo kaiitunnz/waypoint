@@ -72,7 +72,7 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
   const [enabled, setEnabled] = useState(false);
   if (active && !enabled) setEnabled(true);
 
-  const explorer = useShallowStable(useWorkspaceExplorer({ host, token, sessionId, enabled, active, statusKey, keepGitOnError: true }));
+  const explorer = useShallowStable(useWorkspaceExplorer({ host, token, sessionId, enabled, active, statusKey, keepGitOnError: true, keepDiffOnRefresh: true }));
   const tree = useShallowStable(
     useWorkspaceTree({
       host,
@@ -86,8 +86,9 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
       onAuthError: onAuthFailure,
     }),
   );
-  // Counts are read again whenever git is: for a refresh and for a new status of the session.
-  const stats = useDiffStats(host, token, sessionId, `${explorer.treeRefreshSeq}:${statusKey}`);
+  // Counts and the Changes diff are read again whenever git is: for a refresh and for a new status of the session.
+  const refreshKey = `${explorer.treeRefreshSeq}:${statusKey}`;
+  const stats = useDiffStats(host, token, sessionId, refreshKey);
   const [diffLayout, setDiffLayout] = useState<DiffLayout | null>(null);
   const [chosenChange, setChosenChange] = useState<ChangeSelection | null>(null);
   const [changesSeen, setChangesSeen] = useState(false);
@@ -103,7 +104,8 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
     path: changeSelection?.path ?? null,
     staged: changeSelection?.staged ?? false,
     enabled: enabled && changeSelection !== null,
-    refreshKey: explorer.treeRefreshSeq,
+    refreshKey,
+    keepOnRefresh: true,
   });
   const [changesPane, setChangesPane] = useState<ExplorerPane>("tree");
 

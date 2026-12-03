@@ -49,6 +49,8 @@ the work:
   merges.
 - **Delegate-and-review** (`waypoint-subagents`) — one coupled chunk done by one
   child and reviewed.
+- **Lead** (`waypoint-lead`) — long-running development a human steers in the lead's
+  own session, one worker session per PR.
 
 ## The human workflow
 

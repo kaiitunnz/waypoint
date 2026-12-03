@@ -23,6 +23,7 @@ def _make_repo(
         "waypoint-worktree",
         "waypoint-research",
         "waypoint-context",
+        "waypoint-lead",
     ),
 ) -> Path:
     (home / "backend").mkdir(parents=True)
@@ -157,6 +158,7 @@ def test_helper_default_installs_all_skills(tmp_path: Path) -> None:
         "waypoint-worktree",
         "waypoint-research",
         "waypoint-context",
+        "waypoint-lead",
     ):
         assert (dest / skill).is_symlink()
 

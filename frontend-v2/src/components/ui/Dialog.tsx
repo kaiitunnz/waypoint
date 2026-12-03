@@ -33,6 +33,9 @@ interface DialogProps {
   tall?: boolean;
   // The `header` carries its own way out, so the sheet draws no close.
   hideClose?: boolean;
+  // The dialog's primary action, run by Enter (see `useDialog`). Omit it for a
+  // dialog without one, whose Enter then does nothing.
+  onSubmit?: () => void;
 }
 
 // Opaque with a scrim: dialogs carry text, so they are never glass.
@@ -50,12 +53,13 @@ function Surface({
   closeAlign = "center",
   tall,
   hideClose,
+  onSubmit,
   variant,
 }: DialogProps & { variant: "sheet" | "modal" }) {
   const panel = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState(0);
   const dragStart = useRef<number | null>(null);
-  useDialog(open, onClose, panel);
+  useDialog(open, onClose, panel, onSubmit);
 
   if (!open || typeof document === "undefined") {
     return null;

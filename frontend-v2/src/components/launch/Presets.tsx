@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { humaniseBackend } from "@waypoint/web-core/backends";
@@ -337,8 +337,7 @@ function PresetSaveDialog({
   const [asDefault, setAsDefault] = useState(false);
   const chips = specSummaryChips(summarizeSpec(spec), profiles, usageProviders);
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
+  function save() {
     if (!name.trim() || busy) return;
     void onSave({ name: name.trim(), description: description.trim() || null, spec, is_default: asDefault });
   }
@@ -348,6 +347,7 @@ function PresetSaveDialog({
       open
       onClose={onClose}
       title="New preset"
+      onSubmit={save}
       footer={
         <>
           {pointer ? (
@@ -355,13 +355,13 @@ function PresetSaveDialog({
               Cancel
             </Button>
           ) : null}
-          <Button variant="primary" type="submit" form={`${id}-form`} block={!pointer} busy={busy} disabled={!name.trim()}>
+          <Button variant="primary" block={!pointer} busy={busy} disabled={!name.trim()} onClick={save}>
             Save preset
           </Button>
         </>
       }
     >
-      <form id={`${id}-form`} className={styles.saveForm} onSubmit={submit}>
+      <div className={styles.saveForm}>
         <Field label="Name" htmlFor={`${id}-name`}>
           <TextInput
             id={`${id}-name`}
@@ -393,7 +393,7 @@ function PresetSaveDialog({
           <span>Make this the default preset</span>
           <Toggle label="Make this the default preset" checked={asDefault} onChange={setAsDefault} />
         </label>
-      </form>
+      </div>
     </Dialog>
   );
 }

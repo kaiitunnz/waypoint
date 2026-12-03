@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { fetchWorkspaceFile, type WorkspaceFile } from "../api";
 
@@ -73,5 +73,5 @@ export function useWorkspaceFile(host: string, token: string, sessionId: string)
   // Another session has none of this one's files.
   useEffect(() => reset, [host, token, sessionId, reset]);
 
-  return { openPath, data, loading, error, openFile, silentRefresh, reset };
+  return useMemo(() => ({ openPath, data, loading, error, openFile, silentRefresh, reset }), [openPath, data, loading, error, openFile, silentRefresh, reset]);
 }

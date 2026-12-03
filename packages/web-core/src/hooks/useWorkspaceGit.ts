@@ -18,12 +18,12 @@ export interface WorkspaceGitOptions {
 export interface WorkspaceGit {
   // Null while loading, after a failed read (unless `keepOnError`) and for another session's result.
   status: WorkspaceGitStatus | null;
-  // An answer, or a failure, has arrived for this session.
+  // An answer, or a failure, has arrived for the current `refreshKey` of this session.
   settled: boolean;
 }
 
 export function useWorkspaceGit({ host, token, sessionId, refreshKey, enabled = true, keepOnError = false }: WorkspaceGitOptions): WorkspaceGit {
-  const [loaded, setLoaded] = useState<{ sessionId: string; status: WorkspaceGitStatus | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ sessionId: string; key: string | number; status: WorkspaceGitStatus | null } | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -31,11 +31,11 @@ export function useWorkspaceGit({ host, token, sessionId, refreshKey, enabled = 
     let current = true;
     fetchWorkspaceGitStatus(host, token, sessionId)
       .then((status) => {
-        if (current) setLoaded({ sessionId, status });
+        if (current) setLoaded({ sessionId, key: refreshKey, status });
       })
       .catch(() => {
         if (!current) return;
-        setLoaded((prev) => (keepOnError && prev?.sessionId === sessionId ? prev : { sessionId, status: null }));
+        setLoaded((prev) => ({ sessionId, key: refreshKey, status: keepOnError && prev?.sessionId === sessionId ? prev.status : null }));
       });
     return () => {
       current = false;
@@ -43,5 +43,5 @@ export function useWorkspaceGit({ host, token, sessionId, refreshKey, enabled = 
   }, [host, token, sessionId, refreshKey, enabled, keepOnError]);
 
   const mine = loaded?.sessionId === sessionId;
-  return { status: mine ? loaded.status : null, settled: mine };
+  return { status: mine ? loaded.status : null, settled: mine && loaded.key === refreshKey };
 }

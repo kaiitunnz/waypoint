@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { fetchWorkspaceGitDiff } from "../api";
 import type { EventDiffPreview } from "../events";
@@ -23,25 +23,32 @@ export interface WorkspaceDiffState {
   error: string | null;
 }
 
-// One file's git diff, read while `enabled`. A reload empties it first, so the view shows loading.
+const IDLE: WorkspaceDiffState = { data: null, loading: false, error: null };
+const LOADING: WorkspaceDiffState = { data: null, loading: true, error: null };
+
+// One file's git diff, read while `enabled`. Another file, slice or refresh empties it at once, so
+// the view shows loading and never another file's diff.
 export function useWorkspaceDiff({ host, token, sessionId, path, staged, enabled, refreshKey }: WorkspaceDiffOptions): WorkspaceDiffState {
-  const [state, setState] = useState<WorkspaceDiffState>({ data: null, loading: false, error: null });
+  const key = enabled && path ? `${host}|${sessionId}|${path}|${staged ? 1 : 0}|${refreshKey}` : null;
+  const [loaded, setLoaded] = useState<{ key: string; data: EventDiffPreview | null; error: string | null } | null>(null);
 
   useEffect(() => {
-    if (!enabled || !path) return;
+    if (!key || !path) return;
     let cancelled = false;
-    setState({ data: null, loading: true, error: null });
     void fetchWorkspaceGitDiff(host, token, sessionId, path, staged)
       .then((data) => {
-        if (!cancelled) setState({ data, loading: false, error: null });
+        if (!cancelled) setLoaded({ key, data, error: null });
       })
       .catch((e) => {
-        if (!cancelled) setState({ data: null, loading: false, error: e instanceof Error ? e.message : "Failed to load diff" });
+        if (!cancelled) setLoaded({ key, data: null, error: e instanceof Error ? e.message : "Failed to load diff" });
       });
     return () => {
       cancelled = true;
     };
-  }, [host, token, sessionId, path, staged, enabled, refreshKey]);
+    // The key carries every input that changes what is read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, token]);
 
-  return state;
+  const answered = key !== null && loaded?.key === key ? loaded : null;
+  return useMemo(() => (key === null ? IDLE : answered ? { data: answered.data, loading: false, error: answered.error } : LOADING), [key, answered]);
 }

@@ -8,6 +8,7 @@ import { summarizeChanges } from "../session/changesSummary";
 import { sessionFilesHref } from "../shellNav";
 import { findKeyAction } from "../workspace/find";
 import { dirtyDirs, indexByPath, splitChanges, type ChangeGroups } from "../workspace/gitChanges";
+import { diffFallsBack, planOpen, type PreviewMode, type WorkspaceOpen } from "../workspace/openTarget";
 import { mtimeLabel } from "../workspace/preview";
 import { parentDir } from "../workspace/tree";
 import { useCopied } from "./use-copied";
@@ -17,20 +18,7 @@ import { useWorkspaceFile, type WorkspaceFileState } from "./useWorkspaceFile";
 import { useWorkspaceFind, type WorkspaceFind } from "./useWorkspaceFind";
 import { useWorkspaceGit } from "./useWorkspaceGit";
 
-export type PreviewMode = "content" | "diff";
-
-// Something to show in the explorer: a file (opened in the preview) or a folder (revealed in the tree).
-export interface WorkspaceOpen {
-  kind: "file" | "dir";
-  path: string;
-  // A file opens as its Content unless asked for its Diff; a Diff of a file git does not list as
-  // changed falls back to its Content once git has answered.
-  mode?: PreviewMode;
-  // The staged slice of a Diff, else the working tree against HEAD.
-  staged?: boolean;
-  // Open the way to the file in the tree and select it; on unless false.
-  reveal?: boolean;
-}
+export type { PreviewMode, WorkspaceOpen };
 
 export interface WorkspaceExplorerOptions {
   host: string;
@@ -43,7 +31,9 @@ export interface WorkspaceExplorerOptions {
   active?: boolean;
   // Git is read again when this changes, such as the session's status at the end of a turn.
   statusKey?: string;
-  // An open request as props, kept for v1's dock: `revealSeq` repeats a request for the same target.
+  // A failed git read keeps the last status instead of clearing it.
+  keepGitOnError?: boolean;
+  // An open request as props, with `revealSeq` repeating a request for the same target.
   initialPath?: string;
   initialDir?: string;
   revealSeq?: number;
@@ -120,6 +110,7 @@ export function useWorkspaceExplorer({
   enabled = true,
   active = true,
   statusKey = "",
+  keepGitOnError = false,
   initialPath,
   initialDir,
   revealSeq: revealSeqProp,
@@ -135,6 +126,8 @@ export function useWorkspaceExplorer({
   const [diffRefreshSeq, setDiffRefreshSeq] = useState(0);
   const treeFlash = useCopied(REFRESH_FLASH_MS);
   const fileFlash = useCopied(REFRESH_FLASH_MS);
+  const { markCopied: markTreeRefreshed } = treeFlash;
+  const { markCopied: markFileRefreshed } = fileFlash;
   const [filterQuery, setFilterQuery] = useState("");
   const [previewMode, setPreviewMode] = useState<PreviewMode>("content");
   const [diffStaged, setDiffStaged] = useState(false);
@@ -148,6 +141,7 @@ export function useWorkspaceExplorer({
     sessionId,
     refreshKey: `${treeRefreshSeq}:${statusKey}`,
     enabled: enabled && active,
+    keepOnError: keepGitOnError,
   });
   const gitFiles = git?.enabled ? git.files : null;
   const gitFileMap = useMemo(() => indexByPath(gitFiles ?? NO_FILES), [gitFiles]);
@@ -169,33 +163,31 @@ export function useWorkspaceExplorer({
 
   const applyTarget = useCallback(
     (target: WorkspaceOpen) => {
-      if (target.kind === "dir") {
-        setRevealDir(target.path);
-        setPane("tree");
-        return;
-      }
+      const plan = planOpen(target);
+      setRevealDir(plan.revealDir);
+      setPane(plan.pane);
+      if (plan.kind === "dir") return;
       resetFile();
-      setPreviewMode(target.mode ?? "content");
-      if (target.staged !== undefined) setDiffStaged(target.staged);
-      else if (target.mode === "diff") setDiffStaged(false);
-      setDiffCheck(target.mode === "diff" ? target.path : null);
+      setPreviewMode(plan.previewMode);
+      if (plan.diffStaged !== undefined) setDiffStaged(plan.diffStaged);
+      setDiffCheck(plan.diffCheck);
       void openFile(target.path);
-      setRevealDir(target.reveal === false ? null : parentDir(target.path));
-      setPane("preview");
     },
     [resetFile, openFile],
   );
 
+  // A request from outside (a transcript link) may name a file the last reads do not know yet, so
+  // git and the open folders are read again, and a Diff is checked against that read.
   const openTarget = useCallback(
     (target: WorkspaceOpen) => {
       setOwnRevealSeq((seq) => seq + 1);
+      setTreeRefreshSeq((seq) => seq + 1);
       applyTarget(target);
     },
     [applyTarget],
   );
 
-  // v1's dock passes what to open as props; with none, what the explorer holds stays and no
-  // folder stays marked.
+  // With no request as props, what the explorer holds stays and no folder stays marked.
   useEffect(() => {
     if (initialPath) {
       applyTarget({ kind: "file", path: initialPath, reveal: false });
@@ -209,24 +201,25 @@ export function useWorkspaceExplorer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPath, initialDir, revealSeqProp]);
 
-  // A Diff asked for a file git lists as unchanged opens its Content instead; this happens once per
-  // request, so a later refresh that clears the status does not move the reader.
+  // A Diff asked for a file git lists as unchanged opens its Content instead, judged on a read made
+  // after the request; this happens once per request, so a later refresh that clears the status does
+  // not move the reader.
   useEffect(() => {
     if (diffCheck === null || !gitSettled) return;
     setDiffCheck(null);
-    if (diffCheck === openPath && !gitFileMap.has(diffCheck)) setPreviewMode("content");
+    if (diffFallsBack(diffCheck, openPath, gitFileMap.has(diffCheck))) setPreviewMode("content");
   }, [diffCheck, gitSettled, gitFileMap, openPath]);
 
   const refreshTree = useCallback(() => {
     setTreeRefreshSeq((seq) => seq + 1);
-    treeFlash.markCopied();
-  }, [treeFlash]);
+    markTreeRefreshed();
+  }, [markTreeRefreshed]);
 
   const refreshFile = useCallback(() => {
     if (!openPath) return;
     void silentRefresh();
-    fileFlash.markCopied();
-  }, [openPath, silentRefresh, fileFlash]);
+    markFileRefreshed();
+  }, [openPath, silentRefresh, markFileRefreshed]);
   const refreshPreview = useCallback(() => {
     refreshFile();
     setDiffRefreshSeq((seq) => seq + 1);
@@ -265,6 +258,7 @@ export function useWorkspaceExplorer({
   const pickFindResult = useCallback(
     (path: string) => {
       setRevealDir(parentDir(path));
+      setOwnRevealSeq((seq) => seq + 1);
       setFilterQuery("");
       void selectFile(path);
     },

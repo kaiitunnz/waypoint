@@ -55,8 +55,31 @@ describe("computeSegments", () => {
     expect(computeSegments(rows).some((s) => s.type === "fold")).toBe(false);
   });
 
+  it("folds a run from the minimum number of hidden lines, not before", () => {
+    // Three lines of context stay on each side of a change, so a run of n lines hides n - 6.
+    const run = (n: number) => computeSegments([line("add", null, 1), ...contexts(1, n), line("del", 2, null)]);
+    expect(run(9).some((s) => s.type === "fold")).toBe(false);
+    expect(run(10).some((s) => s.type === "fold")).toBe(true);
+  });
+
   it("has no folds in a diff that is all changes", () => {
     expect(computeSegments([line("add", null, 1), line("add", null, 2)]).every((s) => s.type === "row")).toBe(true);
+  });
+});
+
+describe("fold position", () => {
+  const folds = (rows: ReturnType<typeof contexts>) => {
+    const segments = computeSegments(rows);
+    return buildDisplay(segments, rows, {}).filter((d) => d.type === "fold");
+  };
+
+  it("marks the run before the first change as the top and the run after the last as the bottom", () => {
+    expect(folds([...contexts(1, 20), line("add", null, 21)])).toMatchObject([{ isTop: true, isBottom: false }]);
+    expect(folds([line("add", null, 1), ...contexts(1, 20)])).toMatchObject([{ isTop: false, isBottom: true }]);
+  });
+
+  it("marks a run between two changes as neither", () => {
+    expect(folds([line("add", null, 1), ...contexts(1, 20), line("del", 21, null)])).toMatchObject([{ isTop: false, isBottom: false }]);
   });
 });
 
@@ -152,6 +175,7 @@ describe("diffEmptyReason", () => {
   it("explains each way a diff can be empty", () => {
     expect(diffEmptyReason(undefined, [])).toBe("No changes against HEAD");
     expect(diffEmptyReason(file({ binary: true, diff: "" }), [])).toBe("Binary file — open the Content tab.");
+    expect(diffEmptyReason(file({ binary: true, diff: "" }), [], "Binary file")).toBe("Binary file");
     expect(diffEmptyReason(file({ unavailableReason: "Too big" }), [context(1)])).toBe("Too big");
     expect(diffEmptyReason(file({ diff: "" }), [])).toBe("No diff content available.");
     expect(diffEmptyReason(file({}), [context(1)])).toBeNull();

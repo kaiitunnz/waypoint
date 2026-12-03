@@ -47,6 +47,8 @@ export function createDiffStatsLoader(read: (ref: DiffStatRef) => Promise<DiffSt
   const entries = new Map<string, Entry>();
   const queued = new Map<string, DiffStatRef>();
   const running = new Set<string>();
+  // Rows asked about and not released since: those a stale answer is read again for.
+  const wanted = new Set<string>();
   const listeners = new Set<() => void>();
   let generation = 0;
   let version = 0;
@@ -68,6 +70,7 @@ export function createDiffStatsLoader(read: (ref: DiffStatRef) => Promise<DiffSt
           running.delete(key);
           // An answer from before an invalidation still shows, but its row is asked again if still wanted.
           entries.set(key, { stat, generation: started });
+          if (started !== generation && wanted.has(key)) queued.set(key, ref);
           changed();
           pump();
         });
@@ -78,6 +81,7 @@ export function createDiffStatsLoader(read: (ref: DiffStatRef) => Promise<DiffSt
     get: (ref) => entries.get(diffStatKey(ref))?.stat,
     request: (ref) => {
       const key = diffStatKey(ref);
+      wanted.add(key);
       if (queued.has(key) || running.has(key)) return;
       const known = entries.get(key);
       if (known && known.generation === generation) return;
@@ -85,7 +89,9 @@ export function createDiffStatsLoader(read: (ref: DiffStatRef) => Promise<DiffSt
       pump();
     },
     release: (ref) => {
-      queued.delete(diffStatKey(ref));
+      const key = diffStatKey(ref);
+      wanted.delete(key);
+      queued.delete(key);
     },
     record: (ref, stat) => {
       const key = diffStatKey(ref);

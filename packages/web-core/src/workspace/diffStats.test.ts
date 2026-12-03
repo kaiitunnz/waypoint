@@ -90,6 +90,30 @@ describe("createDiffStatsLoader", () => {
     expect(loader.get(ref("a"))).toEqual({ additions: 4, deletions: 0 });
   });
 
+  it("reads a wanted row again when an invalidation lands while it is being read", async () => {
+    const { read, pending } = manualReader();
+    const loader = createDiffStatsLoader(read);
+    loader.request(ref("a"));
+    loader.invalidate();
+    pending[0].settle({ additions: 1, deletions: 0 });
+    await tick();
+    expect(pending).toHaveLength(2);
+    pending[1].settle({ additions: 2, deletions: 0 });
+    await tick();
+    expect(loader.get(ref("a"))).toEqual({ additions: 2, deletions: 0 });
+  });
+
+  it("does not read a released row again after an invalidation in flight", async () => {
+    const { read, pending } = manualReader();
+    const loader = createDiffStatsLoader(read);
+    loader.request(ref("a"));
+    loader.invalidate();
+    loader.release(ref("a"));
+    pending[0].settle({ additions: 1, deletions: 0 });
+    await tick();
+    expect(pending).toHaveLength(1);
+  });
+
   it("takes counts recorded elsewhere as read", async () => {
     const { read, pending } = manualReader();
     const loader = createDiffStatsLoader(read);

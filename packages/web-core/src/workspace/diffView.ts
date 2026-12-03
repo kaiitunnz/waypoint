@@ -185,11 +185,11 @@ export function buildSplitDisplay(display: readonly DisplayItem[]): SplitItem[] 
   return out;
 }
 
-// Why a file has nothing to draw, or null where it has rows.
-export function diffEmptyReason(file: EventDiffPreviewFile | undefined, rows: readonly DiffLine[]): string | null {
+// Why a file has nothing to draw, or null where it has rows. `binaryNote` is what a binary file says.
+export function diffEmptyReason(file: EventDiffPreviewFile | undefined, rows: readonly DiffLine[], binaryNote = "Binary file — open the Content tab."): string | null {
   if (!file) return "No changes against HEAD";
   if (file.unavailableReason || (!file.diff && !rows.length)) {
-    return file.binary ? "Binary file — open the Content tab." : (file.unavailableReason ?? "No diff content available.");
+    return file.binary ? binaryNote : (file.unavailableReason ?? "No diff content available.");
   }
   return null;
 }

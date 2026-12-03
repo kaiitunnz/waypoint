@@ -15,8 +15,8 @@ export interface DiffStats {
 }
 
 // ±counts for the Changes rows. The status endpoint has none, so a row's counts are read from its diff,
-// a few at a time and only for rows asked about. `refreshSeq` marks everything out of date.
-export function useDiffStats(host: string, token: string, sessionId: string, refreshSeq: number): DiffStats {
+// a few at a time and only for rows asked about. a new `refreshKey` marks everything out of date.
+export function useDiffStats(host: string, token: string, sessionId: string, refreshKey: string | number): DiffStats {
   const loader = useMemo<DiffStatsLoader>(
     () =>
       createDiffStatsLoader(async ({ path, staged }) => {
@@ -35,7 +35,7 @@ export function useDiffStats(host: string, token: string, sessionId: string, ref
       return;
     }
     loader.invalidate();
-  }, [loader, refreshSeq]);
+  }, [loader, refreshKey]);
 
   const record = useCallback((ref: DiffStatRef, stat: DiffStat) => loader.record(ref, stat), [loader]);
   return { get: loader.get, request: loader.request, release: loader.release, record };

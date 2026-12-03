@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { fetchWorkspaceFind, type WorkspaceFindMatch } from "../api";
 import { FIND_DEBOUNCE_MS } from "../workspace/find";
@@ -69,5 +69,5 @@ export function useWorkspaceFind({ host, token, sessionId, query, refreshSeq }: 
     };
   }, [query, host, token, sessionId, refreshSeq]);
 
-  return { matches, truncated, loading, error, active, setActive };
+  return useMemo(() => ({ matches, truncated, loading, error, active, setActive }), [matches, truncated, loading, error, active]);
 }

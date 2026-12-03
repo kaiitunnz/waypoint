@@ -26,14 +26,31 @@ export interface WorkspaceDiffState {
 const IDLE: WorkspaceDiffState = { data: null, loading: false, error: null };
 const LOADING: WorkspaceDiffState = { data: null, loading: true, error: null };
 
+interface LoadedDiff {
+  key: string;
+  data: EventDiffPreview | null;
+  error: string | null;
+}
+
+// What the view shows for the read keyed `key`: nothing without a key, loading until that read has
+// answered, then its answer. An answer to another key is never shown.
+export function diffStateFor(key: string | null, loaded: LoadedDiff | null): WorkspaceDiffState {
+  if (key === null) return IDLE;
+  if (loaded?.key !== key) return LOADING;
+  return { data: loaded.data, loading: false, error: loaded.error };
+}
+
 // One file's git diff, read while `enabled`. Another file, slice or refresh empties it at once, so
-// the view shows loading and never another file's diff.
+// the view shows loading and never another file's diff; turning it off forgets the answer.
 export function useWorkspaceDiff({ host, token, sessionId, path, staged, enabled, refreshKey }: WorkspaceDiffOptions): WorkspaceDiffState {
   const key = enabled && path ? `${host}|${sessionId}|${path}|${staged ? 1 : 0}|${refreshKey}` : null;
-  const [loaded, setLoaded] = useState<{ key: string; data: EventDiffPreview | null; error: string | null } | null>(null);
+  const [loaded, setLoaded] = useState<LoadedDiff | null>(null);
 
   useEffect(() => {
-    if (!key || !path) return;
+    if (!key || !path) {
+      setLoaded(null);
+      return;
+    }
     let cancelled = false;
     void fetchWorkspaceGitDiff(host, token, sessionId, path, staged)
       .then((data) => {
@@ -49,6 +66,5 @@ export function useWorkspaceDiff({ host, token, sessionId, path, staged, enabled
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, token]);
 
-  const answered = key !== null && loaded?.key === key ? loaded : null;
-  return useMemo(() => (key === null ? IDLE : answered ? { data: answered.data, loading: false, error: answered.error } : LOADING), [key, answered]);
+  return useMemo(() => diffStateFor(key, loaded), [key, loaded]);
 }

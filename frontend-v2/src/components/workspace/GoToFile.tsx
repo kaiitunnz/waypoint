@@ -23,7 +23,11 @@ export function GoToFileField() {
         className={styles.input}
         value={explorer.filterQuery}
         onChange={(event) => explorer.setFilterQuery(event.target.value)}
-        onKeyDown={explorer.onFilterKey}
+        onKeyDown={(event) => {
+          // An empty field has nothing to clear, so Escape goes on to close what holds it.
+          if (event.key === "Escape" && !explorer.filterQuery) return;
+          explorer.onFilterKey(event);
+        }}
         placeholder="Go to file"
         aria-label="Go to file"
         spellCheck={false}

@@ -22,6 +22,11 @@ export interface WorkspaceGit {
   settled: boolean;
 }
 
+// Whether `loaded` is an answer for this session to the read made for `refreshKey`.
+export function readSettled(loaded: { sessionId: string; key: string | number } | null, sessionId: string, refreshKey: string | number): boolean {
+  return loaded?.sessionId === sessionId && loaded.key === refreshKey;
+}
+
 export function useWorkspaceGit({ host, token, sessionId, refreshKey, enabled = true, keepOnError = false }: WorkspaceGitOptions): WorkspaceGit {
   const [loaded, setLoaded] = useState<{ sessionId: string; key: string | number; status: WorkspaceGitStatus | null } | null>(null);
 
@@ -43,5 +48,5 @@ export function useWorkspaceGit({ host, token, sessionId, refreshKey, enabled = 
   }, [host, token, sessionId, refreshKey, enabled, keepOnError]);
 
   const mine = loaded?.sessionId === sessionId;
-  return { status: mine ? loaded.status : null, settled: mine && loaded.key === refreshKey };
+  return { status: mine ? loaded.status : null, settled: readSettled(loaded, sessionId, refreshKey) };
 }

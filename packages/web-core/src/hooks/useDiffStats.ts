@@ -12,6 +12,8 @@ export interface DiffStats {
   release: (ref: DiffStatRef) => void;
   // A diff the preview already read, which spares a second fetch of the same whole-file diff.
   record: (ref: DiffStatRef, stat: DiffStat) => void;
+  // Changes whenever a count may have changed, so what holds this object sees it.
+  version: number;
 }
 
 // ±counts for the Changes rows. The status endpoint has none, so a row's counts are read from its diff,
@@ -26,7 +28,7 @@ export function useDiffStats(host: string, token: string, sessionId: string, ref
       }),
     [host, token, sessionId],
   );
-  useSyncExternalStore(loader.subscribe, loader.version, loader.version);
+  const version = useSyncExternalStore(loader.subscribe, loader.version, loader.version);
 
   const first = useRef(true);
   useEffect(() => {
@@ -38,5 +40,5 @@ export function useDiffStats(host: string, token: string, sessionId: string, ref
   }, [loader, refreshKey]);
 
   const record = useCallback((ref: DiffStatRef, stat: DiffStat) => loader.record(ref, stat), [loader]);
-  return { get: loader.get, request: loader.request, release: loader.release, record };
+  return { get: loader.get, request: loader.request, release: loader.release, record, version };
 }

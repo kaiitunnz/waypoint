@@ -83,7 +83,7 @@ export function useWorkspaceTree({
   );
 
   const loadMore = useCallback(
-    async (dir: string, offset: number) => {
+    async (dir: string, offset: number): Promise<void> => {
       if (latest.current.dirs.get(dir)?.loading) return;
       const mine = generation.current;
       dispatch({ type: "more-start", dir });
@@ -147,6 +147,7 @@ export function useWorkspaceTree({
     [dispatch, fetchDir],
   );
 
+  const loadMoreStable = useCallback((dir: string, offset: number) => void loadMore(dir, offset), [loadMore]);
   const clearReveal = useCallback(() => setActiveReveal(null), []);
 
   const reload = useCallback((dir: string) => void fetchDir(dir, refreshLimit(latest.current.dirs.get(dir)?.entries.length ?? 0)), [fetchDir]);
@@ -156,7 +157,7 @@ export function useWorkspaceTree({
     expanded: state.expanded,
     activeReveal,
     toggleDir,
-    loadMore: (dir, offset) => void loadMore(dir, offset),
+    loadMore: loadMoreStable,
     reload,
     clearReveal,
   };

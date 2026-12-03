@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceGitFileStatus } from "../api";
-import { dirtyDirs, gitBadge, indexByPath, isStaged, isUnstaged, sharedNames, splitChanges, splitDir } from "./gitChanges";
+import { dirtyDirs, gitBadge, indexByPath, isStaged, isUnstaged, resolveChangeSelection, sharedNames, splitChanges, splitDir } from "./gitChanges";
 
 const file = (path: string, indexStatus = " ", worktreeStatus = " ", untracked = false): WorkspaceGitFileStatus => ({
   path,
@@ -76,5 +76,29 @@ describe("sharedNames", () => {
   it("finds the names that more than one path shares", () => {
     expect([...sharedNames(["a/x.py", "b/x.py", "c/y.py"])]).toEqual(["x.py"]);
     expect(sharedNames(["a/x.py", "b/y.py"]).size).toBe(0);
+  });
+});
+
+describe("resolveChangeSelection", () => {
+  const groups = splitChanges([file("a", "M", "M"), file("b", " ", "M"), file("c", "A", " ")]);
+
+  it("keeps a selection whose row is still listed", () => {
+    expect(resolveChangeSelection({ path: "a", staged: false }, groups)).toEqual({ path: "a", staged: false });
+    expect(resolveChangeSelection({ path: "c", staged: true }, groups)).toEqual({ path: "c", staged: true });
+  });
+
+  it("moves to the same file in the other group when its row left this one", () => {
+    expect(resolveChangeSelection({ path: "b", staged: true }, groups)).toEqual({ path: "b", staged: false });
+    expect(resolveChangeSelection({ path: "c", staged: false }, groups)).toEqual({ path: "c", staged: true });
+  });
+
+  it("opens the first row, staged first, where there is no selection or its file is gone", () => {
+    expect(resolveChangeSelection(null, groups)).toEqual({ path: "a", staged: true });
+    expect(resolveChangeSelection({ path: "gone", staged: false }, groups)).toEqual({ path: "a", staged: true });
+    expect(resolveChangeSelection(null, splitChanges([file("b", " ", "M")]))).toEqual({ path: "b", staged: false });
+  });
+
+  it("selects nothing over no changes", () => {
+    expect(resolveChangeSelection({ path: "a", staged: true }, splitChanges([]))).toBeNull();
   });
 });

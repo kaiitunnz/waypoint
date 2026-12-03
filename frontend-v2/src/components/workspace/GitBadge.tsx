@@ -4,7 +4,7 @@ import { cx } from "@/lib/cx";
 
 import styles from "./GitBadge.module.css";
 
-const LABEL: Record<GitBadgeKind, string> = {
+export const GIT_LABEL: Record<GitBadgeKind, string> = {
   modified: "Modified",
   added: "Added",
   deleted: "Deleted",
@@ -16,7 +16,7 @@ const LABEL: Record<GitBadgeKind, string> = {
 // is never the only signal.
 export function GitBadge({ badge, className }: { badge: Badge; className?: string }) {
   return (
-    <span role="img" aria-label={LABEL[badge.kind]} className={cx(styles.badge, styles[badge.kind], className)}>
+    <span role="img" aria-label={GIT_LABEL[badge.kind]} className={cx(styles.badge, styles[badge.kind], className)}>
       {badge.letter}
     </span>
   );

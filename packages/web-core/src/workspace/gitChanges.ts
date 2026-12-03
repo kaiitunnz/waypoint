@@ -46,6 +46,22 @@ export function splitChanges(files: readonly WorkspaceGitFileStatus[]): ChangeGr
   return { staged, unstaged, showLabels: staged.length > 0 && unstaged.length > 0 };
 }
 
+// The row the Changes tab has open: a file and the group whose diff it shows.
+export interface ChangeSelection {
+  path: string;
+  staged: boolean;
+}
+
+// The selection against the groups as they stand: kept where its row is still listed, else the same
+// file's row in the other group, else the first row (staged first), else none.
+export function resolveChangeSelection(selection: ChangeSelection | null, groups: ChangeGroups): ChangeSelection | null {
+  const listed = (staged: boolean, path: string) => (staged ? groups.staged : groups.unstaged).some((file) => file.path === path);
+  if (selection && listed(selection.staged, selection.path)) return selection;
+  if (selection && listed(!selection.staged, selection.path)) return { path: selection.path, staged: !selection.staged };
+  const first = groups.staged[0] ?? groups.unstaged[0];
+  return first ? { path: first.path, staged: groups.staged[0] === first } : null;
+}
+
 // Every folder holding a changed file, as the paths the tree uses ("a", "a/b").
 export function dirtyDirs(files: readonly WorkspaceGitFileStatus[]): Set<string> {
   const dirs = new Set<string>();

@@ -24,6 +24,7 @@ export function ChangesColumn({ onOpen, className }: ChangesColumnProps) {
           <ChangesList
             groups={changes}
             labels="always"
+            sticky
             isSelected={(file, staged) => changeSelection?.path === file.path && changeSelection.staged === staged}
             onOpen={(file, staged) => {
               selectChange(file, staged);

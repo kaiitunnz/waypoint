@@ -8,14 +8,8 @@ import { useWorkspaceDiff, type WorkspaceDiffState } from "@waypoint/web-core/ho
 import { useWorkspaceExplorer, type WorkspaceExplorer, type WorkspaceOpen } from "@waypoint/web-core/hooks/useWorkspaceExplorer";
 import { useWorkspaceTree, type WorkspaceTree } from "@waypoint/web-core/hooks/useWorkspaceTree";
 import { statusSignature, type DiffStat } from "@waypoint/web-core/workspace/diffStats";
-import { isUnstaged } from "@waypoint/web-core/workspace/gitChanges";
+import { isUnstaged, resolveChangeSelection, type ChangeSelection } from "@waypoint/web-core/workspace/gitChanges";
 import type { DiffLayout } from "@waypoint/web-core/workspace/diffView";
-
-// A file chosen in the Changes tab: its own selection, so it never moves the Files tab's open file.
-export interface ChangeSelection {
-  path: string;
-  staged: boolean;
-}
 
 // What the screen calls to bring something up in the explorer once it has opened a surface for it.
 export interface WorkspaceBridge {
@@ -33,7 +27,11 @@ export interface WorkspaceValue {
   // The reader's choice of diff layout, kept across files; null leaves it to the width.
   diffLayout: DiffLayout | null;
   setDiffLayout: (layout: DiffLayout) => void;
+  // The Changes tab's own selection, so it never moves the Files tab's open file; the first changed
+  // file until another is chosen.
   changeSelection: ChangeSelection | null;
+  // The Changes tab is showing: until then no change is opened by default.
+  watchChanges: () => void;
   selectChange: (file: WorkspaceGitFileStatus, staged: boolean) => void;
   changeDiff: WorkspaceDiffState;
 }
@@ -81,7 +79,13 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
   });
   const stats = useDiffStats(host, token, sessionId, explorer.treeRefreshSeq);
   const [diffLayout, setDiffLayout] = useState<DiffLayout | null>(null);
-  const [changeSelection, setChangeSelection] = useState<ChangeSelection | null>(null);
+  const [chosenChange, setChosenChange] = useState<ChangeSelection | null>(null);
+  const [changesSeen, setChangesSeen] = useState(false);
+  const watchChanges = useCallback(() => setChangesSeen(true), []);
+  const changeSelection = useMemo(
+    () => (explorer.git === null || (!changesSeen && chosenChange === null) ? chosenChange : resolveChangeSelection(chosenChange, explorer.changes)),
+    [explorer.git, explorer.changes, changesSeen, chosenChange],
+  );
   const changeDiff = useWorkspaceDiff({
     host,
     token,
@@ -123,7 +127,7 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
       openChange: (path, staged) => {
         setEnabled(true);
         const entry = gitFileMap.get(path);
-        setChangeSelection({ path, staged: staged ?? (entry ? !isUnstaged(entry) : false) });
+        setChosenChange({ path, staged: staged ?? (entry ? !isUnstaged(entry) : false) });
       },
     };
     return () => {
@@ -131,11 +135,11 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
     };
   }, [bridgeRef, openTarget, gitFileMap]);
 
-  const selectChange = useCallback((file: WorkspaceGitFileStatus, staged: boolean) => setChangeSelection({ path: file.path, staged }), []);
+  const selectChange = useCallback((file: WorkspaceGitFileStatus, staged: boolean) => setChosenChange({ path: file.path, staged }), []);
 
   const value = useMemo<WorkspaceValue>(
-    () => ({ host, token, sessionId, explorer, tree, stats, diffLayout, setDiffLayout, changeSelection, selectChange, changeDiff }),
-    [host, token, sessionId, explorer, tree, stats, diffLayout, changeSelection, selectChange, changeDiff],
+    () => ({ host, token, sessionId, explorer, tree, stats, diffLayout, setDiffLayout, changeSelection, watchChanges, selectChange, changeDiff }),
+    [host, token, sessionId, explorer, tree, stats, diffLayout, changeSelection, watchChanges, selectChange, changeDiff],
   );
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }

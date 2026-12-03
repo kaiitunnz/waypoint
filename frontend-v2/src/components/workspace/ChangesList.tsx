@@ -6,6 +6,7 @@ import type { WorkspaceGitFileStatus } from "@waypoint/web-core/api";
 import type { ChangeGroups } from "@waypoint/web-core/workspace/gitChanges";
 
 import { ActionChip } from "@/components/ui/ActionChip";
+import { cx } from "@/lib/cx";
 
 import { ChangeRow } from "./ChangeRow";
 import styles from "./ChangesList.module.css";
@@ -18,11 +19,13 @@ interface ChangesListProps {
   labels?: "auto" | "always";
   // Rows shown before "Show all"; none for no cap.
   limit?: number;
+  // A group's label stays at the top of its scroller while its rows pass under it.
+  sticky?: boolean;
 }
 
 // The changed files in their Staged and Unstaged groups. A file staged and edited since is in both,
 // each row opening its own diff.
-export function ChangesList({ groups, isSelected, onOpen, labels = "auto", limit }: ChangesListProps) {
+export function ChangesList({ groups, isSelected, onOpen, labels = "auto", limit, sticky }: ChangesListProps) {
   const [all, setAll] = useState(false);
   const total = groups.staged.length + groups.unstaged.length;
   const capped = limit !== undefined && !all && total > limit;
@@ -39,7 +42,7 @@ export function ChangesList({ groups, isSelected, onOpen, labels = "auto", limit
         section.count === 0 || (capped && section.files.length === 0) ? null : (
           <section key={section.name} aria-label={named ? section.name : undefined}>
             {named ? (
-              <h3 className={styles.label}>
+              <h3 className={cx(styles.label, sticky && styles.sticky)}>
                 {section.name}
                 <span className={styles.count}>{section.count}</span>
               </h3>

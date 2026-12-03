@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { workspaceRawUrl } from "@waypoint/web-core/api";
 import { useCopied } from "@waypoint/web-core/hooks/use-copied";
@@ -18,6 +18,7 @@ import { ChangesColumn } from "./ChangesColumn";
 import { DiffPanel } from "./DiffPanel";
 import { SplitLayout } from "./ExplorerLayout";
 import layout from "./ExplorerLayout.module.css";
+import { GIT_LABEL } from "./GitBadge";
 import styles from "./ChangesTab.module.css";
 import { useWorkspace } from "./WorkspaceProvider";
 
@@ -28,13 +29,22 @@ interface ChangesTabProps {
 
 // The side pane's Changes tab: the changed files beside the selected file's diff.
 export function ChangesTab({ onShowInFiles }: ChangesTabProps) {
-  const { host, token, sessionId, explorer, changeSelection, changeDiff, diffLayout, setDiffLayout } = useWorkspace();
+  const { host, token, sessionId, explorer, changeSelection, watchChanges, changeDiff, diffLayout, setDiffLayout } = useWorkspace();
   // Where the tab stacks, the list or the diff shows.
   const [pane, setPane] = useState<"tree" | "preview">("tree");
+  useEffect(watchChanges, [watchChanges]);
   const pathCopied = useCopied();
   const selected = changeSelection;
   const entry = selected ? explorer.gitFileMap.get(selected.path) : undefined;
-  const deleted = entry ? gitBadge(entry).kind === "deleted" : false;
+  const kind = entry ? gitBadge(entry).kind : null;
+  const deleted = kind === "deleted";
+  // Which kind of change this is, and which group's diff is showing.
+  const facts =
+    entry && kind && selected ? (
+      <span title={entry.oldPath && entry.oldPath !== entry.path ? `${entry.oldPath} → ${entry.path}` : undefined}>
+        {kind === "renamed" && entry.oldPath ? `Renamed from ${splitPath(entry.oldPath).base}` : GIT_LABEL[kind]} · {selected.staged ? "staged" : "unstaged"}
+      </span>
+    ) : null;
 
   const detail = selected ? (
     <div className={styles.detail}>
@@ -64,11 +74,11 @@ export function ChangesTab({ onShowInFiles }: ChangesTabProps) {
           </IconButton>
         </div>
       </div>
-      <DiffPanel state={changeDiff} path={selected.path} lead={null} layout={diffLayout} onLayout={setDiffLayout} />
+      <DiffPanel state={changeDiff} path={selected.path} lead={null} facts={facts} layout={diffLayout} onLayout={setDiffLayout} />
     </div>
   ) : (
     <div className={styles.detail}>
-      <EmptyState title="Select a file" />
+      <EmptyState title={explorer.changedCount > 0 ? "Select a file" : explorer.git ? "No changes" : "Loading…"} />
     </div>
   );
 

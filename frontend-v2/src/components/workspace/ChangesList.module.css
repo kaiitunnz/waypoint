@@ -15,6 +15,14 @@
   color: var(--muted);
 }
 
+/* In the Changes tab's column, which sits on the ground tier. */
+.sticky {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ground);
+}
+
 .count {
   font-weight: 400;
   color: var(--faint);

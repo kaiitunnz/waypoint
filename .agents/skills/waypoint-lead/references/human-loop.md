@@ -1,0 +1,47 @@
+# The human loop
+
+## Whose call
+
+- **HOW** (mechanism, structure, naming, tests, verification) delivers the same thing. Decide it yourself and log it.
+- **WHAT** (a capability added, narrowed or dropped; user-visible behaviour and design; a new limit or permission; scope; a data migration; a destructive or security-sensitive step) is the human's. Route it when you find it, before anything is built on it. A plan that mentions it is not their approval.
+
+## Asking
+
+- Name work by what it does; replace internal codes with plain words.
+- One decision per question, with the options, your recommendation and why.
+- Post through the inbox (`waypoint` skill, `references/inbox.md`): `required: true` on every question and approval, `--attach` for files.
+- At once, run `waypoint inbox wait <id>` as a background job, and record the item and the job in the runbook.
+- Before calling a question unanswered, read the item: each block's `answered_at`, and reply notes, which can arrive while the item is open.
+- While a worker waits on the human, stop its backstop; arm it again when you send it on. Keep going with whatever the answer doesn't touch.
+- A question the human raises in your session is answered there.
+
+## Relaying
+
+Pass the human's answers and feedback to the worker verbatim, quoted, with their attachments. Add only permissions and context they gave, or facts you verified and mark as yours; the worker does the diagnosis. A screenshot may be cropped: take no sizes from its pixels.
+
+## UI choices
+
+- Settle behaviour first (placement, contents, states, flows), then appearance.
+- Show rendered mockups, not descriptions: the target viewports and themes, one frame per scenario, every variant side by side with a one-line caption. The worker renders them.
+- The human picks; the worker builds only the pick.
+
+## Device test rounds
+
+When only the human's device can show or verify something:
+
+- One inbox item per round, posted with `--from-session-id <worker sid>`, so the screenshots they reply with land where the worker reads them. You still run the wait and tell the worker.
+- Exact steps. Ask for counts as required option questions (0, 1, 2, 3 or more), not free text.
+- Put practice fields in the item itself when the test needs typing, so no real item is touched.
+- Prefer a diagnostic that records without redrawing: an overlay can hide a timing bug. Remove it before the pull request.
+- After an inconclusive round, finish on what the evidence supports and state what stays unverified.
+
+## Rulings
+
+- Record each in the runbook, quoting the human with the date, and apply it as worded.
+- Before issuing a ruling of your own to a worker, check its facts in the code.
+- A leading question or a design proposal from the human is not yet a ruling: check it, say what you find, and record it once they decide.
+- A permission given once covers only what they named.
+
+## FYIs
+
+Merges, deploys and incidents are inbox items with no required blocks.

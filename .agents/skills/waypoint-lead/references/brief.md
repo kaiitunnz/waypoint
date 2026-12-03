@@ -1,0 +1,79 @@
+# Worker brief
+
+One file per item. The worker has none of your context, so the brief carries all of it, with full paths the worker can read. For a worker on another host, copy the brief and any reference it names to that host.
+
+## Pointer message
+
+Send a pointer to the file, not its text: a long message can sit unsubmitted in a terminal-driven session.
+
+```
+[wp-msg from=<lead> reply-to=<lead>] Your brief is <brief path>. Read it whole and follow it. It starts: <dev-loop line>
+```
+
+Then confirm with `waypoint sessions show <sid>` that the worker turned `running`.
+
+## Dev-loop line
+
+The line recorded for the worker's preset (`SKILL.md` step 1), quoted verbatim with what the human lets the worker do (tools, restarts):
+
+- With `/loop-dev`: `Use /loop-dev to implement. <permissions>`
+- Without it: `Follow <this skill>/references/dev-loop.md to implement. <permissions>`
+
+## Template
+
+```
+[wp-msg from=<lead> reply-to=<lead>] You are implementing `<PR title>` in <project>, as a subagent of the lead session <lead>.
+
+<dev-loop line>
+
+## Goal
+<the problem, in the human's words where they gave them; what you found; what done looks like>
+
+## The human's decisions (binding)
+<quoted rulings and picks>
+
+## Your call
+<the HOW left open>
+
+## Out of scope
+<neighbouring work; other workers' files and servers>
+
+## Acceptance
+<one line per observable result, with its evidence: command output, test, screenshot, before and after numbers>
+
+## Safety (binding)
+- Every session you launch is a throwaway on a small model. Delete it when you are done.
+- Send to, approve, answer, interrupt, terminate or delete only your own throwaways; check the id against your list first.
+- The human's sessions, presets and schedules are read-only.
+- Post no inbox items: they reach the human's phone.
+- Temporary files go under <scratch folder>.
+
+## Repo rules
+<files to read first; PR title; branch; commit sign-off and trailers; git history rules; docs to update; don't merge>
+
+## Worktree
+<setup commands; checkouts you must not modify>
+
+## Stack
+<lease: the services you may restart, and the exact command> | <no lease: your own preview server on port <n>, killed by PID; never the shared services>
+"Restart the stack" in any message from me means <exact meaning>.
+My finalization prompt arrives without a [wp-msg] header (<its first words> ... <its last words>). It is from me, the lead, not the human, and its "restart" means the same.
+
+## Notes, questions and report
+- Keep <notes file> current: done, next, open questions. A context watcher is armed on you; I may ask you to park, then compact you.
+- Product and design decisions not settled here are mine to route: `waypoint sessions send <lead> "[wp-msg] <question>"`, then wait. Challenge anything I state that the code contradicts.
+- End a turn only by continuing work or by messaging me.
+- Report when <done condition, e.g. PR open, CI green, verified>: `waypoint sessions send <lead> "[wp-msg] <LABEL>: <PR URL>, head, summary, evidence, screenshot paths, known gaps"`. Then stop and wait for my review.
+```
+
+## Taking over an outside contributor's pull request
+
+Review it yourself first and put your findings in the brief. Add to the template:
+
+- Check out the pull request's branch (`gh pr checkout <n>`) and add signed-off commits on top. Never amend, rebase, squash or force-push the contributor's commits.
+- Keep the author's pull request body; edit only what your changes make wrong.
+- Fork CI runs that wait for approval: report them. The lead approves them.
+
+## Keep briefs lean
+
+A rule belongs in the brief when the human set it or the failure recurs. A one-off incident goes in the runbook.

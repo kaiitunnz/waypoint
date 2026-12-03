@@ -43,7 +43,7 @@ export function PreviewHeader({ onBack }: PreviewHeaderProps) {
         <IconButton label="Copy contents" size="sm" disabled={!hasContent} onClick={copyContents}>
           <Icon name={contentCopied.copied ? "check" : "copy"} size={17} />
         </IconButton>
-        {rawUrl ? (
+        {rawUrl && !file.error ? (
           <IconLink label="Open raw" size="sm" href={rawUrl} target="_blank" rel="noreferrer">
             <Icon name="external" size={17} />
           </IconLink>

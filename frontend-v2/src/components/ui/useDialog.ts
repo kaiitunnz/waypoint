@@ -46,6 +46,8 @@ export function useDialog(open: boolean, onClose: () => void, panel: RefObject<H
         return;
       }
       if (event.key === "Escape") {
+        // A field that used the key (clearing its query) has handled it.
+        if (event.defaultPrevented) return;
         event.preventDefault();
         close.current();
         return;

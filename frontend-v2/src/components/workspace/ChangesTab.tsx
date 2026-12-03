@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect } from "react";
 
-import { workspaceRawUrl } from "@waypoint/web-core/api";
 import { useCopied } from "@waypoint/web-core/hooks/use-copied";
 import { copyText } from "@waypoint/web-core/clipboard";
+import { CHANGE_LETTER_LABEL } from "@waypoint/web-core/session/changesSummary";
 import { gitBadge } from "@waypoint/web-core/workspace/gitChanges";
 import { splitPath } from "@waypoint/web-core/workspacePaths";
 
@@ -18,7 +18,6 @@ import { ChangesColumn } from "./ChangesColumn";
 import { DiffPanel } from "./DiffPanel";
 import { SplitLayout } from "./ExplorerLayout";
 import layout from "./ExplorerLayout.module.css";
-import { GIT_LABEL } from "./GitBadge";
 import styles from "./ChangesTab.module.css";
 import { useWorkspace } from "./WorkspaceProvider";
 
@@ -28,21 +27,20 @@ interface ChangesTabProps {
 }
 
 // The side pane's Changes tab: the changed files beside the selected file's diff.
-export function ChangesTab({ onShowInFiles }: ChangesTabProps) {
-  const { host, token, sessionId, explorer, changeSelection, watchChanges, changeDiff, diffLayout, setDiffLayout } = useWorkspace();
-  // Where the tab stacks, the list or the diff shows.
-  const [pane, setPane] = useState<"tree" | "preview">("tree");
+export const ChangesTab = memo(function ChangesTab({ onShowInFiles }: ChangesTabProps) {
+  const { explorer, changeSelection, watchChanges, changeDiff, diffLayout, setDiffLayout, changesPane: pane, setChangesPane: setPane, rawUrlFor } = useWorkspace();
   useEffect(watchChanges, [watchChanges]);
   const pathCopied = useCopied();
   const selected = changeSelection;
   const entry = selected ? explorer.gitFileMap.get(selected.path) : undefined;
-  const kind = entry ? gitBadge(entry).kind : null;
+  const badge = entry ? gitBadge(entry) : null;
+  const kind = badge?.kind ?? null;
   const deleted = kind === "deleted";
   // Which kind of change this is, and which group's diff is showing.
   const facts =
-    entry && kind && selected ? (
+    entry && badge && selected ? (
       <span title={entry.oldPath && entry.oldPath !== entry.path ? `${entry.oldPath} → ${entry.path}` : undefined}>
-        {kind === "renamed" && entry.oldPath ? `Renamed from ${splitPath(entry.oldPath).base}` : GIT_LABEL[kind]} · {selected.staged ? "staged" : "unstaged"}
+        {kind === "renamed" && entry.oldPath ? `Renamed from ${splitPath(entry.oldPath).base}` : CHANGE_LETTER_LABEL[badge.letter]} · {selected.staged ? "staged" : "unstaged"}
       </span>
     ) : null;
 
@@ -64,7 +62,7 @@ export function ChangesTab({ onShowInFiles }: ChangesTabProps) {
               <IconButton label="Show in Files" size="sm" onClick={() => onShowInFiles(selected.path)}>
                 <Icon name="files" size={17} />
               </IconButton>
-              <IconLink label="Open raw" size="sm" href={workspaceRawUrl(host, token, sessionId, selected.path)} target="_blank" rel="noreferrer">
+              <IconLink label="Open raw" size="sm" href={rawUrlFor(selected.path)} target="_blank" rel="noreferrer">
                 <Icon name="external" size={17} />
               </IconLink>
             </>
@@ -78,9 +76,9 @@ export function ChangesTab({ onShowInFiles }: ChangesTabProps) {
     </div>
   ) : (
     <div className={styles.detail}>
-      <EmptyState title={explorer.changedCount > 0 ? "Select a file" : explorer.git ? "No changes" : "Loading…"} />
+      <EmptyState title={explorer.changedCount > 0 ? "Select a file" : explorer.git ? "No changes" : explorer.gitSettled ? "Git status could not be read" : "Loading…"} />
     </div>
   );
 
-  return <SplitLayout pane={pane} list={<ChangesColumn className={layout.tree} onOpen={() => setPane("preview")} />} detail={detail} />;
-}
+  return <SplitLayout pane={pane} list={<ChangesColumn className={layout.tree} />} detail={detail} />;
+});

@@ -27,6 +27,8 @@ export function PreviewColumn({ header = true, onBack }: PreviewColumnProps) {
   const { explorer, diffLayout, setDiffLayout } = useWorkspace();
   const { openPath, file, previewMode, gitFileMap } = explorer;
   const changed = openPath !== null && gitFileMap.has(openPath);
+  // A Diff stays switchable to Content after the file leaves git's list, such as after a commit.
+  const switchable = changed || previewMode === "diff";
   const now = useServerNow();
   // Size and when the file was edited, once it has been read.
   const facts: ReactNode = file.data ? (
@@ -36,7 +38,7 @@ export function PreviewColumn({ header = true, onBack }: PreviewColumnProps) {
   ) : null;
   const lead = useMemo<ReactNode>(
     () =>
-      changed ? (
+      switchable ? (
         <SegmentedControl
           label="View"
           size="sm"
@@ -48,7 +50,7 @@ export function PreviewColumn({ header = true, onBack }: PreviewColumnProps) {
           ]}
         />
       ) : null,
-    [changed, previewMode, explorer.setPreviewMode],
+    [switchable, previewMode, explorer.setPreviewMode],
   );
 
   if (!openPath) {

@@ -74,7 +74,7 @@ function DiffContent({ file, path, lead, facts, layout: chosen, onLayout }: Diff
   );
   // A column too narrow for two sides has no Split to choose.
   const layout = roomy ? chooseLayout(chosen, wide) : "inline";
-  const empty = diffEmptyReason(file, view.rows);
+  const empty = diffEmptyReason(file, view.rows, "Binary file");
   const style = { "--lnw": view.gutter } as CSSProperties;
   const onFold = (key: string, step: FoldStep) => view.expand(key, step);
 

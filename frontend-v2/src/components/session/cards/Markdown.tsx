@@ -59,11 +59,11 @@ function MarkdownAnchor({ href, title, children, ...rest }: ComponentPropsWithou
 export type MarkdownImageSrc = (src: string) => string | undefined;
 const ImageSrc = createContext<MarkdownImageSrc | undefined>(undefined);
 
-function MarkdownImage({ src, alt, ...rest }: ComponentPropsWithoutRef<"img">) {
+function MarkdownImage({ src, alt, title, width, height }: ComponentPropsWithoutRef<"img">) {
   const resolve = useContext(ImageSrc);
   const resolved = typeof src === "string" ? resolve?.(src) : undefined;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img {...rest} src={resolved ?? src} alt={alt} />;
+  return <img src={resolved ?? src} alt={alt} title={title} width={width} height={height} />;
 }
 
 const COMPONENTS: Components = {

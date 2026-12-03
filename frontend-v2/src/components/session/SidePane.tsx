@@ -1,7 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+
+import { sessionFilesHref } from "@waypoint/web-core/shellNav";
 
 import { Icon } from "@/components/ui/Icon";
 import { IconButton, IconLink } from "@/components/ui/IconButton";
@@ -49,19 +51,20 @@ function ChangesCount() {
   return explorer.changedCount > 0 ? <span className={styles.count}>{explorer.changedCount}</span> : null;
 }
 
-// Opens the explorer on its own page; the pane's own state stays with the session.
-function FullPageLink() {
-  const { explorer } = useWorkspace();
+// Opens the explorer on its own page, at the file the tab has open; the pane's own state stays with the session.
+function FullPageLink({ tab }: { tab: PaneTab }) {
+  const { explorer, sessionId, changeSelection } = useWorkspace();
   const router = useRouter();
+  const href = tab === "changes" && changeSelection ? sessionFilesHref(sessionId, changeSelection.path) : explorer.fullPageHref;
   return (
     <IconLink
       label="Open in full page"
       size="sm"
-      href={explorer.fullPageHref}
+      href={href}
       onClick={(event) => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        router.push(explorer.fullPageHref);
+        router.push(href);
       }}
     >
       <Icon name="external" size={18} />
@@ -105,14 +108,22 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
   const [visited, setVisited] = useState<Record<"files" | "changes", boolean>>({ files: false, changes: false });
   if ((tab === "files" || tab === "changes") && !visited[tab]) setVisited({ ...visited, [tab]: true });
   const wide = isWidePaneTab(tab);
-  const { explorer } = useWorkspace();
-  const showInFiles = (path: string) => {
-    explorer.openTarget({ kind: "file", path });
-    onTab("files");
-  };
+  const { openTarget } = useWorkspace().explorer;
+  // Held so the Changes tab, which takes it, is not re-rendered with every render of the pane.
+  const onTabRef = useRef(onTab);
+  useEffect(() => {
+    onTabRef.current = onTab;
+  });
+  const showInFiles = useCallback(
+    (path: string) => {
+      openTarget({ kind: "file", path });
+      onTabRef.current("files");
+    },
+    [openTarget],
+  );
   const close = (
     <span className={styles.close}>
-      {wide ? <FullPageLink /> : null}
+      {wide ? <FullPageLink tab={tab} /> : null}
       <IconButton label="Close side pane" size="sm" disabled={tabsLocked} onClick={onClose}>
         <Icon name="close" size={18} />
       </IconButton>

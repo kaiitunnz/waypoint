@@ -15,6 +15,7 @@ import { CodeView } from "./CodeView";
 import styles from "./FileContent.module.css";
 import { NoPreview } from "./NoPreview";
 import { Toolbar } from "./Toolbar";
+import { useWorkspace } from "./WorkspaceProvider";
 
 interface FileContentProps {
   file: WorkspaceFile;
@@ -33,15 +34,13 @@ export function FileContent({ file, rawUrl, facts, lead }: FileContentProps) {
   const [imageFailed, setImageFailed] = useState(false);
   const kind = previewKind(file, imageFailed);
   // An image the Markdown embeds is read from the workspace, beside the file or from its root.
+  const { rawUrlFor } = useWorkspace();
   const assetSrc = useCallback(
     (src: string) => {
       const path = markdownAssetPath(file.path, src);
-      if (!path) return undefined;
-      const url = new URL(rawUrl, window.location.href);
-      url.searchParams.set("path", path);
-      return url.toString();
+      return path ? rawUrlFor(path) : undefined;
     },
-    [file.path, rawUrl],
+    [file.path, rawUrlFor],
   );
 
   if (kind === "binary" || kind === "too-large" || kind === "image-error") {

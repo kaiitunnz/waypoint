@@ -90,9 +90,7 @@ function FileDiff({ file, showHeader, whole }: { file: EventDiffPreviewFile; sho
           ) : (
             opener(file.path)
           )}
-          <span className={styles.stats}>
-            <DiffStat additions={file.additions} deletions={file.deletions} />
-          </span>
+          <DiffStat additions={file.additions} deletions={file.deletions} className={styles.stats} />
         </div>
       ) : null}
       {file.unavailableReason ? (

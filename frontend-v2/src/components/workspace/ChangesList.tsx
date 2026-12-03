@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import type { WorkspaceGitFileStatus } from "@waypoint/web-core/api";
-import type { ChangeGroups } from "@waypoint/web-core/workspace/gitChanges";
+import { capChanges, type ChangeGroups } from "@waypoint/web-core/workspace/gitChanges";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { cx } from "@/lib/cx";
@@ -17,7 +17,7 @@ interface ChangesListProps {
   onOpen: (file: WorkspaceGitFileStatus, staged: boolean) => void;
   // "auto" names the groups only where both have files.
   labels?: "auto" | "always";
-  // Rows shown before "Show all"; none for no cap.
+  // Rows shown before "Show N more"; none for no cap.
   limit?: number;
   // A group's label stays at the top of its scroller while its rows pass under it.
   sticky?: boolean;
@@ -27,10 +27,8 @@ interface ChangesListProps {
 // each row opening its own diff.
 export function ChangesList({ groups, isSelected, onOpen, labels = "auto", limit, sticky }: ChangesListProps) {
   const [all, setAll] = useState(false);
-  const total = groups.staged.length + groups.unstaged.length;
-  const capped = limit !== undefined && !all && total > limit;
-  const staged = capped ? groups.staged.slice(0, limit) : groups.staged;
-  const unstaged = capped ? groups.unstaged.slice(0, Math.max(0, limit - staged.length)) : groups.unstaged;
+  const { staged, unstaged, hidden, overflows } = capChanges(groups, limit, all);
+  const capped = hidden > 0;
   const sections = [
     { name: "Staged", staged: true, files: staged, count: groups.staged.length },
     { name: "Unstaged", staged: false, files: unstaged, count: groups.unstaged.length },
@@ -57,9 +55,9 @@ export function ChangesList({ groups, isSelected, onOpen, labels = "auto", limit
           </section>
         ),
       )}
-      {limit !== undefined && total > limit ? (
+      {overflows ? (
         <div className={styles.more}>
-          <ActionChip onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${total}`}</ActionChip>
+          <ActionChip onClick={() => setAll(!all)}>{all ? "Show less" : `Show ${hidden} more`}</ActionChip>
         </div>
       ) : null}
     </div>

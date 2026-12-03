@@ -1,5 +1,6 @@
 "use client";
 
+import { diffStatSides } from "@waypoint/web-core/session/diffStat";
 import { formatCallDuration, type CallView } from "@waypoint/web-core/session/toolRun";
 
 import { SummaryText } from "@/components/ui/SummaryText";
@@ -36,9 +37,11 @@ export function CallRow({ row }: { row: CallView }) {
   // Command or argument lines, kept as written.
   const machineLines = row.mono && !row.path;
 
+  const { additions, deletions } = row;
+  const counted = row.status !== "failed" && additions !== null && deletions !== null && diffStatSides({ additions, deletions }).length > 0;
   const status =
-    row.status !== "failed" && row.additions !== null && row.deletions !== null ? (
-      <DiffStat additions={row.additions} deletions={row.deletions} />
+    counted ? (
+      <DiffStat additions={additions} deletions={deletions} />
     ) : row.status === "pending" ? (
       <span className={styles.pending} role="img" aria-label="Running">
         …

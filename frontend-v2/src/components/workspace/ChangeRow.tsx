@@ -55,11 +55,7 @@ export function ChangeRow({ file, staged, selected, onOpen }: ChangeRowProps) {
     >
       <GitBadge badge={gitBadge(file)} className={styles.badge} />
       <FileName name={name} className={styles.name} />
-      {stat ? (
-        <span className={styles.stat}>
-          <DiffStat additions={stat.additions} deletions={stat.deletions} />
-        </span>
-      ) : null}
+      {stat ? <DiffStat additions={stat.additions} deletions={stat.deletions} className={styles.stat} /> : null}
       {dir ? <PathLabel dir={dir} base="" full={dir} className={styles.dir} /> : null}
     </button>
   );

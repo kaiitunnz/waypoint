@@ -104,9 +104,7 @@ function DiffContent({ file, path, lead, facts, layout: chosen, onLayout }: Diff
         }
       >
         {lead}
-        <span className={styles.stat}>
-          <DiffStat additions={file.additions} deletions={file.deletions} />
-        </span>
+        <DiffStat additions={file.additions} deletions={file.deletions} className={styles.stat} />
         {file.truncated ? <span>truncated</span> : null}
         {facts}
       </Toolbar>

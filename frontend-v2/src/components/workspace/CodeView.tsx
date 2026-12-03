@@ -25,7 +25,7 @@ export function CodeView({ content, path, wrap }: CodeViewProps) {
   const style = { "--lnw": lineNumberWidth(lines.length) } as CSSProperties;
   return (
     <div className={styles.scroll}>
-      <pre className={cx(styles.code, highlight.hl, wrap && styles.wrap)} style={style} aria-label={`Contents of ${path}`}>
+      <pre className={cx(styles.code, highlight.hl, wrap && styles.wrap)} style={style} role="group" aria-label={`Contents of ${path}`}>
         {lines.map((tokens, index) => (
           <span key={index} className={styles.line}>
             <span className={styles.no} aria-hidden="true">

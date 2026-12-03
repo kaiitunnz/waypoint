@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 
 import type { WorkspaceFile } from "@waypoint/web-core/api";
-import { previewKind } from "@waypoint/web-core/workspace/preview";
+import { markdownAssetPath, previewKind } from "@waypoint/web-core/workspace/preview";
 
 import { Markdown } from "@/components/session/cards/Markdown";
 import { Icon } from "@/components/ui/Icon";
@@ -32,6 +32,17 @@ export function FileContent({ file, rawUrl, facts, lead }: FileContentProps) {
   const [markdown, setMarkdown] = useState<"rendered" | "source">("rendered");
   const [imageFailed, setImageFailed] = useState(false);
   const kind = previewKind(file, imageFailed);
+  // An image the Markdown embeds is read from the workspace, beside the file or from its root.
+  const assetSrc = useCallback(
+    (src: string) => {
+      const path = markdownAssetPath(file.path, src);
+      if (!path) return undefined;
+      const url = new URL(rawUrl, window.location.href);
+      url.searchParams.set("path", path);
+      return url.toString();
+    },
+    [file.path, rawUrl],
+  );
 
   if (kind === "binary" || kind === "too-large" || kind === "image-error") {
     const label = kind === "binary" ? "Binary file" : kind === "too-large" ? "File too large to preview" : "Could not load image";
@@ -90,7 +101,7 @@ export function FileContent({ file, rawUrl, facts, lead }: FileContentProps) {
         </Toolbar>
         {markdown === "rendered" ? (
           <div className={styles.rendered}>
-            <Markdown text={content} />
+            <Markdown text={content} imageSrc={assetSrc} />
           </div>
         ) : (
           <CodeView content={content} path={file.path} wrap={wrap} />

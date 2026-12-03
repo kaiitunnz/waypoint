@@ -64,3 +64,29 @@ export function editedAgo(mtimeSeconds: number, nowMs: number): string {
   if (days < 7) return `edited ${days} d ago`;
   return `edited ${MONTH_DAY.format(new Date(mtimeSeconds * 1000))}`;
 }
+
+// Where an image a Markdown file embeds lives in the workspace: a relative source is read from the
+// file's own folder and a leading slash from the workspace root. A source outside the workspace, or
+// one that is not a path (a URL, a data URI), has none.
+export function markdownAssetPath(filePath: string, src: string): string | null {
+  if (!src || src.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(src)) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(src.split(/[?#]/)[0]);
+  } catch {
+    return null;
+  }
+  if (!decoded) return null;
+  const folder = filePath.includes("/") ? filePath.slice(0, filePath.lastIndexOf("/")).split("/") : [];
+  const parts = decoded.startsWith("/") ? [] : folder;
+  for (const part of decoded.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else {
+      parts.push(part);
+    }
+  }
+  return parts.length ? parts.join("/") : null;
+}

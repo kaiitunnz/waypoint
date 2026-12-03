@@ -2,7 +2,7 @@
 
 import "katex/dist/katex.min.css";
 
-import { memo, type ComponentPropsWithoutRef, type CSSProperties } from "react";
+import { createContext, memo, useContext, type ComponentPropsWithoutRef, type CSSProperties } from "react";
 import Link from "next/link";
 import ReactMarkdown, { type Components } from "react-markdown";
 
@@ -55,8 +55,20 @@ function MarkdownAnchor({ href, title, children, ...rest }: ComponentPropsWithou
   );
 }
 
+// Where a file's own Markdown reads its images from, for the file preview; a transcript leaves it unset.
+export type MarkdownImageSrc = (src: string) => string | undefined;
+const ImageSrc = createContext<MarkdownImageSrc | undefined>(undefined);
+
+function MarkdownImage({ src, alt, ...rest }: ComponentPropsWithoutRef<"img">) {
+  const resolve = useContext(ImageSrc);
+  const resolved = typeof src === "string" ? resolve?.(src) : undefined;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img {...rest} src={resolved ?? src} alt={alt} />;
+}
+
 const COMPONENTS: Components = {
   a: MarkdownAnchor,
+  img: MarkdownImage,
   pre({ children }) {
     return <CodeBlock className={styles.codeblock}>{children}</CodeBlock>;
   },
@@ -82,18 +94,21 @@ interface MarkdownProps {
   text: string;
   // Leave room on the last line for a bubble's time and copy button.
   reserve?: boolean;
+  imageSrc?: MarkdownImageSrc;
 }
 
-export const Markdown = memo(function Markdown({ text, reserve }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, reserve, imageSrc }: MarkdownProps) {
   return (
     <div className={styles.md}>
-      <ReactMarkdown
-        remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={reserve ? REHYPE_PLUGINS_RESERVED : REHYPE_PLUGINS}
-        components={COMPONENTS}
-      >
-        {text}
-      </ReactMarkdown>
+      <ImageSrc.Provider value={imageSrc}>
+        <ReactMarkdown
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={reserve ? REHYPE_PLUGINS_RESERVED : REHYPE_PLUGINS}
+          components={COMPONENTS}
+        >
+          {text}
+        </ReactMarkdown>
+      </ImageSrc.Provider>
     </div>
   );
 });

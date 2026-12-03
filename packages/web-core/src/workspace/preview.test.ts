@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceFile } from "../api";
-import { editedAgo, isImagePath, isMarkdownPath, lineNumberWidth, plainFileLines, previewKind } from "./preview";
+import { editedAgo, isImagePath, isMarkdownPath, lineNumberWidth, markdownAssetPath, plainFileLines, previewKind } from "./preview";
 
 const file = (path: string, patch: Partial<WorkspaceFile> = {}): WorkspaceFile => ({
   path,
@@ -81,5 +81,32 @@ describe("editedAgo", () => {
 
   it("does not read the future as a negative age", () => {
     expect(ago(-30)).toBe("edited just now");
+  });
+});
+
+describe("markdownAssetPath", () => {
+  it("reads a relative source from the file's folder", () => {
+    expect(markdownAssetPath("docs/README.md", "logo.png")).toBe("docs/logo.png");
+    expect(markdownAssetPath("docs/README.md", "./img/a.png")).toBe("docs/img/a.png");
+    expect(markdownAssetPath("docs/guide/intro.md", "../assets/a.png")).toBe("docs/assets/a.png");
+    expect(markdownAssetPath("README.md", "assets/a.png")).toBe("assets/a.png");
+  });
+
+  it("reads a leading slash from the workspace root", () => {
+    expect(markdownAssetPath("docs/README.md", "/assets/logo.png")).toBe("assets/logo.png");
+  });
+
+  it("decodes the source and drops its query and fragment", () => {
+    expect(markdownAssetPath("docs/README.md", "my%20logo.png?raw=1#top")).toBe("docs/my logo.png");
+  });
+
+  it("has no path for a URL, a data URI, a climb out of the workspace or an empty source", () => {
+    expect(markdownAssetPath("docs/README.md", "https://example.com/a.png")).toBeNull();
+    expect(markdownAssetPath("docs/README.md", "//cdn.example.com/a.png")).toBeNull();
+    expect(markdownAssetPath("docs/README.md", "data:image/png;base64,AAAA")).toBeNull();
+    expect(markdownAssetPath("docs/README.md", "../../a.png")).toBeNull();
+    expect(markdownAssetPath("README.md", "../a.png")).toBeNull();
+    expect(markdownAssetPath("docs/README.md", "")).toBeNull();
+    expect(markdownAssetPath("docs/README.md", "%E0%A4%A")).toBeNull();
   });
 });

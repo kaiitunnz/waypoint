@@ -17,13 +17,14 @@
 }
 
 /* Where the tab stacks, the header carries the way back to the list. */
-.back {
+/* Two classes: the button's own stylesheet can load after this one. */
+.header .back {
   display: none;
   margin-left: -8px;
 }
 
 @container (max-width: 699px) {
-  .back {
+  .header .back {
     display: inline-grid;
   }
 }

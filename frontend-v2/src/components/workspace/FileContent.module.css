@@ -25,7 +25,8 @@
   background: var(--plane);
 }
 
-.pressed {
+/* An element and a class: the button's own stylesheet can load after this one. */
+button.pressed {
   background: var(--fill-raised);
   color: var(--text-strong);
 }

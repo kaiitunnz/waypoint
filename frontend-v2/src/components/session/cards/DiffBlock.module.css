@@ -38,6 +38,19 @@
   }
 }
 
+/* On touch the target reaches past the line to 44px. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .opener {
+    position: relative;
+  }
+
+  .opener::after {
+    content: "";
+    position: absolute;
+    inset: -12px 0;
+  }
+}
+
 .moved {
   display: flex;
   flex-direction: column;

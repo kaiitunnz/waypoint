@@ -17,6 +17,7 @@ import { PathLabel } from "./PathLabel";
 import { TodoItems } from "./TodoItems";
 import { ToolGlyph } from "./ToolGlyph";
 import { FOLD_LINES } from "./useFold";
+import { useSessionContext } from "../SessionContext";
 
 function Prose({ caption, text }: { caption: string; text: string }) {
   return (
@@ -31,6 +32,7 @@ function Prose({ caption, text }: { caption: string; text: string }) {
 
 export function CallRow({ row }: { row: CallView }) {
   const { todos, reply } = row;
+  const { openDiff } = useSessionContext();
   // Command or argument lines, kept as written.
   const machineLines = row.mono && !row.path;
 
@@ -78,7 +80,14 @@ export function CallRow({ row }: { row: CallView }) {
           ) : (
             <div className={cx(styles.text, row.mono && styles.mono)}>
               {row.path ? (
-                <PathLabel dir={row.path.dir} base={row.path.base} full={row.title} />
+                // A call that changed the file opens that file's diff in the explorer where there is one.
+                row.diff && openDiff ? (
+                  <button type="button" className={styles.opener} aria-label={`Open the diff of ${row.title}`} onClick={() => openDiff(row.title)}>
+                    <PathLabel dir={row.path.dir} base={row.path.base} full={row.title} />
+                  </button>
+                ) : (
+                  <PathLabel dir={row.path.dir} base={row.path.base} full={row.title} />
+                )
               ) : row.agentType ? (
                 <>
                   {row.label} <span className={styles.aside}>{row.agentType}</span>

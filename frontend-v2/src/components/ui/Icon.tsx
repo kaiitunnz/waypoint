@@ -48,7 +48,13 @@ export type IconName =
   | "lock"
   | "unlock"
   | "power"
-  | "switch";
+  | "switch"
+  | "branch"
+  | "wrap"
+  | "workspace"
+  | "fold"
+  | "expand-all"
+  | "fullscreen";
 
 const PATHS: Record<IconName, ReactNode> = {
   "chevron-right": <path d="M9 6l6 6-6 6" />,
@@ -242,6 +248,24 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   switch: <path d="M5 8h13l-3-3M19 16H6l3 3" />,
+  branch: (
+    <>
+      <circle cx="6.5" cy="5.5" r="2" />
+      <circle cx="6.5" cy="18.5" r="2" />
+      <circle cx="17.5" cy="8.5" r="2" />
+      <path d="M6.5 7.5v9M17.5 10.5c0 4.5-11 2.5-11 6" />
+    </>
+  ),
+  wrap: <path d="M4 6.5h16M4 12h11.5a3 3 0 0 1 0 6H12m0 0l2-2m-2 2l2 2M4 17.5h4" />,
+  workspace: (
+    <>
+      <path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.2h8A1.5 1.5 0 0 1 20.5 9.2V17.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z" />
+      <path d="M8 13.5h8M8 16h5" />
+    </>
+  ),
+  fold: <path d="M12 3.5v5M9.5 6L12 8.5 14.5 6M12 20.5v-5M9.5 18L12 15.5 14.5 18M3.5 12h3M10.5 12h3M17.5 12h3" />,
+  "expand-all": <path d="M7 9l5-4 5 4M7 15l5 4 5-4" />,
+  fullscreen: <path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15" />,
 };
 
 interface IconProps {

@@ -1,17 +1,26 @@
 "use client";
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { EmptyState } from "@/components/ui/EmptyState";
+import { sessionFilesHref } from "@waypoint/web-core/shellNav";
+
 import { Icon } from "@/components/ui/Icon";
-import { IconButton } from "@/components/ui/IconButton";
+import { IconButton, IconLink } from "@/components/ui/IconButton";
 import { StagedDot } from "@/components/ui/StagedDot";
+import { ChangesTab } from "@/components/workspace/ChangesTab";
+import { FilesTab } from "@/components/workspace/FilesTab";
+import { PaneSeam } from "@/components/workspace/PaneWidth";
+import { ShownProvider } from "@/components/workspace/Shown";
+import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
 import { cx } from "@/lib/cx";
 
 import { Inspector, type InspectorProps } from "./inspector/Inspector";
 import styles from "./SidePane.module.css";
 
 export type PaneTab = "overview" | "changes" | "files" | "settings";
+
+// Files and Changes open the pane wide, behind a seam.
+export const isWidePaneTab = (tab: PaneTab) => tab === "files" || tab === "changes";
 
 const TABS: { id: PaneTab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -34,10 +43,29 @@ interface SidePaneProps {
   inspector: Omit<InspectorProps, "surface"> | null;
   // Closes the pane the way its toggle does, waiting while a change applies.
   onClose: () => void;
+  // The pane is a column of the screen, which its seam resizes; a drawer has the width it is given.
+  column?: boolean;
+}
+
+// The Changes tab's count, once git has answered.
+function ChangesCount() {
+  const { explorer } = useWorkspace();
+  return explorer.changedCount > 0 ? <span className={styles.count}>{explorer.changedCount}</span> : null;
+}
+
+// Opens the explorer on its own page, at the file the tab has open; the pane's own state stays with the session.
+function FullPageLink({ tab }: { tab: PaneTab }) {
+  const { explorer, sessionId, changeSelection } = useWorkspace();
+  const href = tab === "changes" && changeSelection ? sessionFilesHref(sessionId, changeSelection.path) : explorer.fullPageHref;
+  return (
+    <IconLink label="Open in full page" size="sm" href={href}>
+      <Icon name="fullscreen" size={18} />
+    </IconLink>
+  );
 }
 
 // The terminal is a main-pane view, never a tab here.
-export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, inspector, onClose }: SidePaneProps) {
+export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, inspector, onClose, column = false }: SidePaneProps) {
   const tabs = useRef<Record<PaneTab, HTMLButtonElement | null>>({ overview: null, changes: null, files: null, settings: null });
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -68,15 +96,34 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
     }, 0);
     return () => window.clearTimeout(timer);
   }, [tab]);
+  // Files and Changes stay mounted, hidden, once visited, so each keeps its scroll position.
+  const [visited, setVisited] = useState<Record<"files" | "changes", boolean>>({ files: false, changes: false });
+  if ((tab === "files" || tab === "changes") && !visited[tab]) setVisited({ ...visited, [tab]: true });
+  const wide = isWidePaneTab(tab);
+  const { openTarget } = useWorkspace().explorer;
+  // Held so the Changes tab, which takes it, is not re-rendered with every render of the pane.
+  const onTabRef = useRef(onTab);
+  useEffect(() => {
+    onTabRef.current = onTab;
+  });
+  const showInFiles = useCallback(
+    (path: string) => {
+      openTarget({ kind: "file", path });
+      onTabRef.current("files");
+    },
+    [openTarget],
+  );
   const close = (
     <span className={styles.close}>
+      {wide ? <FullPageLink tab={tab} /> : null}
       <IconButton label="Close side pane" size="sm" disabled={tabsLocked} onClick={onClose}>
         <Icon name="close" size={18} />
       </IconButton>
     </span>
   );
   return (
-    <aside className={styles.pane} aria-label="Session details">
+    <aside className={styles.pane} aria-label="Session details" data-side-pane="">
+      {wide && column ? <PaneSeam /> : null}
       <div className={styles.top}>
         <div ref={tablist} role="tablist" aria-label="Side pane" className={styles.tabs} onKeyDown={onKeyDown}>
           {TABS.map((item) => (
@@ -97,6 +144,7 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
             >
               {item.label}
               {item.id === "settings" && settingsStaged ? <StagedDot /> : null}
+              {item.id === "changes" ? <ChangesCount /> : null}
             </button>
           ))}
         </div>
@@ -105,17 +153,29 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
       <div
         role="tabpanel"
         id="pane-panel"
-        tabIndex={tab === "overview" || tab === "settings" ? -1 : 0}
+        tabIndex={-1}
         aria-labelledby={`pane-tab-${tab}`}
-        className={styles.body}
+        className={cx(styles.body, wide && styles.wide)}
       >
         {tab === "overview" ? (
           inspector ? (
             <Inspector surface="pane" {...inspector} />
           ) : null
-        ) : tab === "settings" ? null : (
-          <EmptyState title="Not built yet" detail={TABS.find((item) => item.id === tab)?.label} />
-        )}
+        ) : null}
+        {visited.files ? (
+          <div className={styles.kept} data-active={tab === "files" ? "" : undefined} inert={tab !== "files"}>
+            <ShownProvider value={tab === "files"}>
+              <FilesTab />
+            </ShownProvider>
+          </div>
+        ) : null}
+        {visited.changes ? (
+          <div className={styles.kept} data-active={tab === "changes" ? "" : undefined} inert={tab !== "changes"}>
+            <ShownProvider value={tab === "changes"}>
+              <ChangesTab onShowInFiles={showInFiles} />
+            </ShownProvider>
+          </div>
+        ) : null}
         {settings ? (
           <div className={styles.settings} hidden={tab !== "settings"}>
             {settings}

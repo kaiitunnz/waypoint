@@ -24,3 +24,13 @@
     height: 36px;
   }
 }
+
+.spinning svg {
+  animation: turn 0.7s linear;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -47,6 +47,21 @@
   color: var(--text);
 }
 
+.opener {
+  composes: hit from "../../../styles/hit.module.css";
+  position: relative;
+  display: block;
+  max-width: 100%;
+  text-align: left;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .opener:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
 .shell {
   composes: subject;
   position: relative;

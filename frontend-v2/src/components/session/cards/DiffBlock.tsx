@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import type { EventDiffPreview, EventDiffPreviewFile } from "@waypoint/web-core/events";
 import { DIFF_MARKER, type DiffLine } from "@waypoint/web-core/highlight";
@@ -11,7 +11,7 @@ import { relativeToCwd, splitPath } from "@waypoint/web-core/workspacePaths";
 
 import { cx } from "@/lib/cx";
 
-import { useSessionContext } from "../SessionContext";
+import { useListedChanges, useSessionContext } from "../SessionContext";
 import styles from "./DiffBlock.module.css";
 import highlight from "./Highlight.module.css";
 import { DiffStat } from "./DiffStat";
@@ -46,6 +46,19 @@ function ContextFold({ lines }: { lines: DiffLine[] }) {
   );
 }
 
+// A file's path that opens its diff in the explorer. A deleted file has the link only while git lists it,
+// since nothing else can show what it was.
+function DiffOpener({ path, deleted, children }: { path: string; deleted: boolean; children: ReactNode }) {
+  const { openDiff } = useSessionContext();
+  const listedFor = useListedChanges();
+  if (!openDiff || (deleted && !listedFor?.(path))) return children;
+  return (
+    <button type="button" className={styles.opener} aria-label={`Open the diff of ${path}`} onClick={() => openDiff(path)}>
+      {children}
+    </button>
+  );
+}
+
 function FileDiff({ file, showHeader, whole }: { file: EventDiffPreviewFile; showHeader: boolean; whole?: boolean }) {
   const lines = useHighlightedDiff(file.diff, file.path);
   const [open, setOpen] = useState(false);
@@ -62,6 +75,14 @@ function FileDiff({ file, showHeader, whole }: { file: EventDiffPreviewFile; sho
   const label = (path: string) => (
     <PathLabel {...splitPath(relativeToCwd(path, cwd))} full={path} className={styles.path} whole={whole} />
   );
+  const opener = (path: string) =>
+    whole ? (
+      label(path)
+    ) : (
+      <DiffOpener path={path} deleted={change.className === "delete"}>
+        {label(path)}
+      </DiffOpener>
+    );
 
   return (
     <div className={styles.file}>
@@ -79,11 +100,9 @@ function FileDiff({ file, showHeader, whole }: { file: EventDiffPreviewFile; sho
               </span>
             </span>
           ) : (
-            label(file.path)
+            opener(file.path)
           )}
-          <span className={styles.stats}>
-            <DiffStat additions={file.additions} deletions={file.deletions} />
-          </span>
+          <DiffStat additions={file.additions} deletions={file.deletions} className={styles.stats} />
         </div>
       ) : null}
       {file.unavailableReason ? (

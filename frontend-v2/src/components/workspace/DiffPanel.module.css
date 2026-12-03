@@ -1,0 +1,178 @@
+.panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.stat {
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+
+.note {
+  margin: 0;
+  padding: 16px;
+  font-size: var(--f-meta);
+  color: var(--faint);
+}
+
+.error {
+  color: var(--error);
+}
+
+/* The diff is the last thing in its column, so it owns the column's scrolling in both directions.
+   It is a size container so a fold's label can centre on what is in view. */
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  container-type: inline-size;
+  padding-bottom: var(--safe-bottom);
+  background: var(--plane);
+}
+
+.inline,
+.split {
+  font-family: var(--mono);
+  font-size: var(--f-diff);
+  line-height: var(--lh-diff);
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0;
+  color: var(--text);
+}
+
+.inline {
+  width: max-content;
+  min-width: 100%;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: calc(var(--lnw) + 14px) calc(var(--lnw) + 14px) 16px minmax(0, 1fr);
+}
+
+.no {
+  box-sizing: border-box;
+  padding-right: 8px;
+  color: var(--faint);
+  text-align: right;
+  user-select: none;
+}
+
+.sign {
+  color: var(--faint);
+  text-align: center;
+  user-select: none;
+}
+
+.code {
+  padding-right: 16px;
+  white-space: pre;
+}
+
+.add {
+  background: var(--diff-add);
+  color: var(--text-strong);
+}
+
+.del {
+  background: var(--diff-del);
+  color: var(--text-strong);
+}
+
+.add .no,
+.del .no {
+  color: var(--muted);
+}
+
+.add .sign {
+  color: color-mix(in srgb, var(--done) 85%, var(--text-strong));
+}
+
+.del .sign {
+  color: color-mix(in srgb, var(--error) 85%, var(--text-strong));
+}
+
+/* Split: one grid for every row, so each side's column is as wide as its longest line. */
+.split {
+  display: grid;
+  grid-template-columns: calc(var(--lnw) + 14px) minmax(max-content, 1fr) calc(var(--lnw) + 14px) minmax(max-content, 1fr);
+  width: max-content;
+  min-width: 100%;
+}
+
+.pair {
+  display: contents;
+}
+
+.cell.blank {
+  background: var(--sunken);
+}
+
+.split .code {
+  border-right: 1px solid var(--line);
+}
+
+.fold {
+  display: block;
+  background: var(--sunken);
+  border-block: 1px solid var(--line);
+  font-family: var(--sans);
+  font-size: var(--f-meta);
+  line-height: normal;
+  color: var(--muted);
+}
+
+.foldWide {
+  grid-column: 1 / -1;
+}
+
+/* Centred in the visible width, and staying there while the lines scroll sideways. */
+.foldInner {
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100cqw;
+  min-height: 30px;
+}
+
+.foldMain,
+.step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 12px;
+  color: inherit;
+}
+
+.step {
+  width: 36px;
+  padding: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .foldMain:hover,
+  .step:hover {
+    color: var(--text-strong);
+    background: var(--fill-quiet);
+  }
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .foldInner,
+  .foldMain,
+  .step {
+    min-height: 44px;
+  }
+
+  .step {
+    width: 44px;
+  }
+}

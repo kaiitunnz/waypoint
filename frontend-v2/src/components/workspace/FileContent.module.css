@@ -1,0 +1,32 @@
+.image {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 0;
+  padding: 16px 16px calc(16px + var(--safe-bottom));
+  overflow: auto;
+  background: var(--sunken);
+}
+
+.img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Rendered Markdown scrolls as the last thing in its column. */
+.rendered {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px calc(24px + var(--safe-bottom));
+  background: var(--plane);
+}
+
+/* An element and a class: the button's own stylesheet can load after this one. */
+button.pressed {
+  background: var(--fill-raised);
+  color: var(--text-strong);
+}

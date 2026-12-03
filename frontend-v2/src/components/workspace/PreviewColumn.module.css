@@ -1,0 +1,19 @@
+.column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--plane);
+}
+
+.note,
+.error {
+  margin: 0;
+  padding: 16px;
+  font-size: var(--f-meta);
+  color: var(--faint);
+}
+
+.error {
+  color: var(--error);
+}

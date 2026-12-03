@@ -29,6 +29,9 @@ export interface ToastOptions {
   duration?: number | null;
 }
 
+// What a copy that went through says.
+export const COPIED_TOAST = { message: "Copied", duration: 1800 } as const satisfies ToastOptions;
+
 interface ToastEntry extends ToastOptions {
   id: number;
 }

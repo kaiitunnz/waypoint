@@ -8,14 +8,13 @@ import { modelLabelFor } from "@waypoint/web-core/modelDisplay";
 import type { ModelNotice } from "@waypoint/web-core/session/modelNotice";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
-import { useToast } from "@/components/ui/Toast";
+import { COPIED_TOAST, useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 
 import styles from "./SessionNotices.module.css";
 
 const MODEL_KEY = "session-model";
 const CLIPBOARD_KEY = "session-clipboard";
-const COPIED_MS = 1800;
 
 // Mounted only while its toast shows, so the model list loads only for a notice.
 function ModelNoticeText({ notice, host, token, session }: { notice: ModelNotice; host: string; token: string; session: SessionRecord | null }) {
@@ -68,7 +67,7 @@ export function useSessionNotices({ host, token, session, modelNotice, clipboard
 
   useEffect(() => {
     if (!clipboard) return;
-    const copied = () => toast({ key: CLIPBOARD_KEY, message: "Copied", duration: COPIED_MS });
+    const copied = () => toast({ key: CLIPBOARD_KEY, ...COPIED_TOAST });
     const offer = () =>
       toast({
         key: CLIPBOARD_KEY,

@@ -3,9 +3,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
-import { useWorkspaceGitStatus } from "@waypoint/web-core/hooks/useWorkspaceGitStatus";
 import { backgroundCountText, backgroundTasks } from "@waypoint/web-core/session/backgroundTasks";
-import { changesCountText } from "@waypoint/web-core/session/changesSummary";
+import { changesCountText, summarizeChanges } from "@waypoint/web-core/session/changesSummary";
 import { isExitedSession } from "@waypoint/web-core/session/send";
 import type { InspectorActionId, InspectorActions } from "@waypoint/web-core/session/inspectorActions";
 import { sessionDetails } from "@waypoint/web-core/session/sessionDetails";
@@ -16,6 +15,7 @@ import type { SessionFocus } from "@/components/composer/useSessionFocus";
 import type { ScheduledMessages } from "@/components/session/attention/useQueueHandlers";
 import { useSessionContext } from "@/components/session/SessionContext";
 import { Toggle } from "@/components/ui/Toggle";
+import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
@@ -41,6 +41,8 @@ export interface InspectorProps {
   actions: InspectorActions;
   onAction: (id: InspectorActionId) => void;
   onSession: (session: SessionRecord) => void;
+  // Opens a changed file's diff.
+  onOpenChange: (path: string) => void;
   // The sheet's transcript density control, where the conversation has one.
   density?: ReactNode;
 }
@@ -58,13 +60,15 @@ export function Inspector({
   actions,
   onAction,
   onSession,
+  onOpenChange,
   density,
 }: InspectorProps) {
-  const { host, token, sessionId } = useSessionContext();
+  const { host, token } = useSessionContext();
   const { launchTargets, catalog } = useShellData();
   const sheet = surface === "sheet";
   const { modelOptions } = useSessionModels(host, token, session, handleAuthFailure);
-  const changes = useWorkspaceGitStatus(host, token, sessionId, session.status);
+  const { explorer } = useWorkspace();
+  const changes = useMemo(() => summarizeChanges(explorer.git), [explorer.git]);
   const progress = useMemo(() => summarizeTodos(readTodoEntries(currentTodoEvent(events, latestTodo))), [events, latestTodo]);
   const exited = isExitedSession(session);
   const background = useMemo(() => backgroundTasks(events, { exited }), [events, exited]);
@@ -77,7 +81,7 @@ export function Inspector({
   const [open, setOpen] = useState<Summary | null>(null);
 
   const tasks = progress ? <TasksSection progress={progress} /> : null;
-  const changed = changes ? <ChangesSection summary={changes} /> : null;
+  const changed = changes ? <ChangesSection summary={changes} onOpen={onOpenChange} /> : null;
   const running = hasBackground ? <BackgroundSection tasks={background} /> : null;
 
   const focusToggle = <Toggle label="Focus" checked={focus.on} disabled={focus.busy} onChange={(on) => void focus.set(on)} />;

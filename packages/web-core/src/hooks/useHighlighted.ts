@@ -6,10 +6,12 @@ import {
   buildPlainDiffLines,
   highlightDiffToLines,
   highlightFenceToLines,
+  highlightToLines,
   type DiffLine,
   type HighlightToken,
 } from "../highlight";
 import { HIGHLIGHT_DEBOUNCE_MS } from "../markdownCode";
+import { plainFileLines } from "../workspace/preview";
 
 // A fence's highlighted lines, or null until they are ready for this exact text: a block that
 // is still growing shows plain text, not a shorter highlighted prefix.
@@ -50,4 +52,23 @@ export function useHighlightedDiff(diff: string, path: string): DiffLine[] {
   }, [diff, path]);
 
   return done?.diff === diff ? done.lines : plain;
+}
+
+// A file's lines: plain at once, highlighted by its extension once the highlighter has them for this
+// exact content and path.
+export function useHighlightedFile(content: string, path: string): HighlightToken[][] {
+  const plain = useMemo(() => plainFileLines(content), [content]);
+  const [done, setDone] = useState<{ content: string; path: string; lines: HighlightToken[][] } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void highlightToLines(content, path).then((lines) => {
+      if (!cancelled && lines) setDone({ content, path, lines });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [content, path]);
+
+  return done?.content === content && done.path === path ? done.lines : plain;
 }

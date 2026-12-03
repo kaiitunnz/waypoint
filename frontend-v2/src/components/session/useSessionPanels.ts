@@ -14,16 +14,20 @@ import { panelToggle, type PanelControl, type SidePanel } from "./PanelButton";
 let refocus: SidePanel | null = null;
 
 // The session rail and side pane. As columns they stay as the person left them;
-// as drawers they are open only until closed.
-export function useSessionPanels() {
+// as drawers they are open only until closed. A wide pane can fold the rail's column away
+// (`railFolded`): the rail is then a drawer, opened by its toggle, and the person's own choice for
+// the column is kept for when there is room again.
+export function useSessionPanels(railFolded = false) {
   const pointer = usePointerUI();
   const multiColumn = useMultiColumn();
   const mode = sidePanelMode(pointer, multiColumn);
   const railColumn = usePanelOpen("waypoint-session-rail", RAIL_AUTO_QUERY);
   const paneColumn = usePanelOpen("waypoint-session-pane", PANE_AUTO_QUERY);
   const [drawer, setDrawer] = useState<SidePanel | null>(null);
-  // A window widened past the drawers must not bring one back when narrowed again.
-  if (drawer !== null && mode !== "drawers") setDrawer(null);
+  const foldedRail = mode === "columns" && railFolded;
+  // A window widened past the drawers must not bring one back when narrowed again; a folded rail's
+  // drawer ends with the fold.
+  if (drawer !== null && mode !== "drawers" && !(foldedRail && drawer === "rail")) setDrawer(null);
 
   useEffect(() => {
     if (refocus === null) return;
@@ -32,13 +36,15 @@ export function useSessionPanels() {
   }, []);
 
   const control = (panel: SidePanel, [columnOpen, setColumnOpen]: ReturnType<typeof usePanelOpen>): PanelControl =>
-    mode === "columns"
-      ? { open: columnOpen, toggle: () => setColumnOpen(!columnOpen) }
-      : { open: drawer === panel, toggle: () => setDrawer(drawer === panel ? null : panel) };
+    mode === "columns" && !(foldedRail && panel === "rail")
+      ? { open: columnOpen, toggle: () => setColumnOpen(!columnOpen), show: () => setColumnOpen(true) }
+      : { open: drawer === panel, toggle: () => setDrawer(drawer === panel ? null : panel), show: () => setDrawer(panel) };
 
   return {
     mode,
     rail: control("rail", railColumn),
+    // Whether the rail's column is open by the person's choice, folded away or not.
+    railColumnOpen: railColumn[0],
     pane: control("pane", paneColumn),
     drawer,
     closeDrawer: () => setDrawer(null),

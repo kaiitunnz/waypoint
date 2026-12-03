@@ -155,3 +155,9 @@ export function trapTabFocus(
   }
   return true;
 }
+
+// A click with the primary button and no modifier, which a link may handle itself; any other leaves
+// the browser to open it in a new tab or window.
+export function isPlainPrimaryClick(event: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): boolean {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}

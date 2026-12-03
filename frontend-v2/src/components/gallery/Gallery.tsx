@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 
 import { SessionTime } from "@/components/sessions/SessionTime";
-import { ActionChip } from "@/components/ui/ActionChip";
+import { ActionChip, ActionLink } from "@/components/ui/ActionChip";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
@@ -16,7 +16,7 @@ import { FileThumb } from "@/components/ui/FileThumb";
 import { Flyout } from "@/components/ui/Flyout";
 import { GlassBar } from "@/components/ui/GlassBar";
 import { Icon } from "@/components/ui/Icon";
-import { IconButton } from "@/components/ui/IconButton";
+import { IconButton, IconLink } from "@/components/ui/IconButton";
 import { InlineCode } from "@/components/ui/InlineCode";
 import { SummaryText } from "@/components/ui/SummaryText";
 import { List, ListRow } from "@/components/ui/List";
@@ -43,6 +43,8 @@ export function Gallery() {
   const { toast } = useToast();
   const [sheet, setSheet] = useState(false);
   const [subtitleSheet, setSubtitleSheet] = useState(false);
+  const [tallSheet, setTallSheet] = useState(false);
+  const [goTo, setGoTo] = useState("runtime");
   const [modal, setModal] = useState(false);
   const [popover, setPopover] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -88,6 +90,12 @@ export function Gallery() {
         <IconButton label="More" size="sm">
           <Icon name="more" />
         </IconButton>
+        <IconButton label="Refresh" size="sm" spinning>
+          <Icon name="refresh" />
+        </IconButton>
+        <IconLink label="Open raw" size="sm" href="#raw">
+          <Icon name="external" />
+        </IconLink>
       </div>
 
       <SectionHeading title="Chips" />
@@ -149,6 +157,9 @@ export function Gallery() {
         <ActionChip icon="refresh" disabled>
           Retry
         </ActionChip>
+        <ActionLink icon="external" href="#raw">
+          Open raw
+        </ActionLink>
         <span>
           Running <InlineCode>npm run lint</InlineCode>
         </span>
@@ -302,6 +313,7 @@ export function Gallery() {
       <SectionHeading title="Fields" dense />
       <div className={styles.fields}>
         <SearchInput aria-label="Search sessions" placeholder="Search sessions" />
+        <SearchInput compact aria-label="Go to file" placeholder="Go to file" value={goTo} onChange={(event) => setGoTo(event.target.value)} onClear={() => setGoTo("")} />
         <Field label="Host" htmlFor="g-host">
           <TextInput id="g-host" mono defaultValue="10.0.4.12" />
         </Field>
@@ -326,6 +338,7 @@ export function Gallery() {
       <div className={styles.row}>
         <Button onClick={() => setSheet(true)}>Sheet</Button>
         <Button onClick={() => setSubtitleSheet(true)}>Sheet with subtitle</Button>
+        <Button onClick={() => setTallSheet(true)}>Tall sheet</Button>
         <Button onClick={() => setModal(true)}>Modal</Button>
         <Button onClick={() => setWide(true)}>Wide modal</Button>
         <Button onClick={() => setConfirm(true)}>Confirm</Button>
@@ -387,6 +400,27 @@ export function Gallery() {
         <List>
           <ListRow titleFont="sans" title="Rename" trailing={<Icon name="chevron-right" size={14} />} />
         </List>
+      </Sheet>
+      <Sheet
+        open={tallSheet}
+        onClose={() => setTallSheet(false)}
+        title="Workspace"
+        header={
+          <IconButton label="Back" size="sm" onClick={() => setTallSheet(false)}>
+            <Icon name="chevron-left" size={22} />
+          </IconButton>
+        }
+        hideClose
+        flush
+        tall
+      >
+        <div className={styles.scroller}>
+          <List>
+            {Array.from({ length: 24 }, (_, index) => (
+              <ListRow key={index} titleFont="sans" title={`File ${index + 1}`} />
+            ))}
+          </List>
+        </div>
       </Sheet>
       <Modal
         open={modal}

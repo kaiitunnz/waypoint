@@ -1,6 +1,7 @@
 "use client";
 
 import { parseEvent } from "@waypoint/web-core/events";
+import { hasDiffStat } from "@waypoint/web-core/session/diffStat";
 import type { EventRecord } from "@waypoint/web-core/types";
 
 import { DiffBlock } from "./DiffBlock";
@@ -15,7 +16,11 @@ export function ChangesNote({ event, defaultOpen }: { event: EventRecord; defaul
     <RunLine
       defaultOpen={defaultOpen}
       phrase={event.text || "Changes"}
-      stats={<DiffStat additions={preview.totalAdditions} deletions={preview.totalDeletions} />}
+      stats={
+        hasDiffStat({ additions: preview.totalAdditions, deletions: preview.totalDeletions }) ? (
+          <DiffStat additions={preview.totalAdditions} deletions={preview.totalDeletions} />
+        ) : undefined
+      }
       trailing={<EventTime ts={event.ts} />}
     >
       <DiffBlock preview={preview} headers />

@@ -65,6 +65,8 @@
     "./hooks/*.test": null,
     "./launch/*.test": null,
     "./launch/*": "./src/launch/*.ts",
+    "./workspace/*.test": null,
+    "./workspace/*": "./src/workspace/*.ts",
     "./hooks/*": "./src/hooks/*.ts",
     "./session/*.test": null,
     "./session/*": "./src/session/*.ts"

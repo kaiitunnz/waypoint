@@ -27,7 +27,7 @@ describe("sessionEndAction", () => {
 
 describe("inspectorActions on the sheet", () => {
   it("lists every tile for a live chat session with a terminal pane", () => {
-    expect(ids()).toEqual(["switch", "terminal", "files", "settings", "rename", "pin", "refresh", "terminate"]);
+    expect(ids()).toEqual(["switch", "terminal", "files", "workspace", "settings", "rename", "pin", "refresh", "terminate"]);
   });
 
   it("offers Chat in the terminal view and no switch for a terminal-only or pane-less transport", () => {
@@ -42,8 +42,9 @@ describe("inspectorActions on the sheet", () => {
     expect(ids({ session: { status: "idle", pinned_at: "2026-11-28T00:00:00Z" } })).not.toContain("pin");
   });
 
-  it("offers files only where they exist", () => {
+  it("offers files only where they exist, and the workspace apart from them", () => {
     expect(ids({ hasFiles: false })).not.toContain("files");
+    expect(ids({ hasFiles: false })).toContain("workspace");
   });
 
   it("puts Reconnect before the end tile when the session is dormant", () => {

@@ -6,6 +6,7 @@ import {
   isDialogSubmitKey,
   isInlineMenuAcceptKey,
   isModifiedEnterShortcut,
+  isPlainPrimaryClick,
   isSwitcherShortcut,
   ownsShortcutKeys,
   isUnmodifiedEnterKey,
@@ -219,5 +220,20 @@ describe("isSwitcherShortcut", () => {
     expect(isSwitcherShortcut(key({ ctrlKey: true, altKey: true }))).toBe(false);
     expect(isSwitcherShortcut(key({ ctrlKey: true, key: "j" }))).toBe(false);
     expect(isSwitcherShortcut(key({ ctrlKey: true, isComposing: true }))).toBe(false);
+  });
+});
+
+describe("isPlainPrimaryClick", () => {
+  const click = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
+
+  it("accepts the primary button alone", () => {
+    expect(isPlainPrimaryClick(click)).toBe(true);
+  });
+
+  it("leaves another button or any modifier to the browser", () => {
+    expect(isPlainPrimaryClick({ ...click, button: 1 })).toBe(false);
+    for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey"] as const) {
+      expect(isPlainPrimaryClick({ ...click, [modifier]: true })).toBe(false);
+    }
   });
 });

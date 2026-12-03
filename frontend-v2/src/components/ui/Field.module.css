@@ -99,6 +99,22 @@
   .mono {
     font-size: var(--f-code);
   }
+
+  .trail:hover {
+    color: var(--text-strong);
+  }
+
+  .compact .input {
+    min-height: 34px;
+  }
+
+  .compact .trail {
+    width: 36px;
+  }
+
+  .compact .input.withTrail {
+    padding-right: 36px;
+  }
 }
 
 .input.area {

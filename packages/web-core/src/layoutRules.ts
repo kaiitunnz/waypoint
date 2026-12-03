@@ -24,3 +24,32 @@ export function sidePanelMode(pointer: boolean, multiColumn: boolean): SidePanel
 export function isPhoneLayout(pointer: boolean, multiColumn: boolean): boolean {
   return !pointer && !multiColumn;
 }
+
+// The workspace explorer's side pane: it opens wide on Files and Changes.
+export const WORKSPACE_PANE_DEFAULT = 880;
+// The narrowest the conversation gets.
+export const CONVERSATION_MIN = 330;
+// The width the conversation keeps before the session rail yields its column.
+const CONVERSATION_COMFORT = 496;
+const SESSION_RAIL_WIDTH = 272;
+// The nav rail beside the screen, which a window's width includes and the screen's does not.
+export const NAV_RAIL_WIDTH = 64;
+
+export interface RailFoldInput {
+  // The session screen's own width, nav rail excluded.
+  screenWidth: number;
+  railOpen: boolean;
+  paneOpen: boolean;
+  // The pane is showing a wide view (Files or Changes); Overview and Settings never fold the rail.
+  paneWide: boolean;
+  // The pane's width as laid out.
+  paneWidth: number;
+}
+
+// Whether the session rail yields its column: a wide pane is open and, with the rail beside it, the
+// conversation would be left less than it is comfortable with. The person's own setting for the rail
+// is untouched; it returns when there is room again.
+export function railFolds({ screenWidth, railOpen, paneOpen, paneWide, paneWidth }: RailFoldInput): boolean {
+  if (!railOpen || !paneOpen || !paneWide) return false;
+  return screenWidth - SESSION_RAIL_WIDTH - paneWidth < CONVERSATION_COMFORT;
+}

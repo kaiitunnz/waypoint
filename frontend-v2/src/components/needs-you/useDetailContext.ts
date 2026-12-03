@@ -8,7 +8,7 @@ import { useShellData } from "@/lib/shell-data";
 export function useDetailContext(sessionId: string, cwd: string, agentName: string) {
   const { host, token } = useShellData();
   return useMemo(
-    () => ({ host, token, sessionId, cwd, agentName, full: false, structured: true, openFiles: null }),
+    () => ({ host, token, sessionId, cwd, agentName, full: false, structured: true, openFiles: null, openPath: null, openDiff: null }),
     [host, token, sessionId, cwd, agentName],
   );
 }

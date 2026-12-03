@@ -47,6 +47,19 @@
   animation: rise 180ms ease-out;
 }
 
+.sheetTall {
+  height: calc(min(100%, var(--visible-height)) - var(--safe-top) - 8px);
+}
+
+/* The body is a column of the sheet's height, so what it holds scrolls where it chooses. */
+.sheetTall .body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  /* The sheet pads its own foot, so what it holds does not pad again. */
+  --safe-bottom: 0px;
+}
+
 .modal {
   width: 100%;
   max-width: 400px;

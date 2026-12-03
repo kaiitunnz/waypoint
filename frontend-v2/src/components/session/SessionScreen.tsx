@@ -14,11 +14,13 @@ import {
   useBackendCatalog,
 } from "@waypoint/web-core/backends";
 import { useAskQuestionState } from "@waypoint/web-core/hooks/useAskQuestionState";
+import { useElementWidth } from "@waypoint/web-core/hooks/useElementWidth";
 import { useOptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
 import { useSessionScheduledMessages } from "@waypoint/web-core/hooks/useSessionScheduledMessages";
 import { useSessionStream } from "@waypoint/web-core/hooks/useSessionStream";
 import { useTurnStart } from "@waypoint/web-core/hooks/useTurnStart";
-import { COMPACT_HEADER_WIDTH } from "@waypoint/web-core/layoutRules";
+import { COMPACT_HEADER_WIDTH, NAV_RAIL_WIDTH, railFolds } from "@waypoint/web-core/layoutRules";
+import { renderedPaneWidth } from "@waypoint/web-core/paneResize";
 import { findPendingApprovals, pendingPlanApproval } from "@waypoint/web-core/session/approvals";
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
 import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
@@ -41,10 +43,14 @@ import { IconButton } from "@/components/ui/IconButton";
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
-import { useNarrowerThan, usePointerUI } from "@/lib/layout";
+import { usePointerUI } from "@/lib/layout";
 import { useLocalSetting } from "@/lib/local-setting";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 import { useFailureToast } from "@/lib/useFailureToast";
+import { PaneWidthProvider, WORKSPACE_PANE } from "@/components/workspace/PaneWidth";
+import { useWorkspaceOpener } from "@/components/workspace/useWorkspaceOpener";
+import { WorkspaceProvider, type WorkspaceBridge } from "@/components/workspace/WorkspaceProvider";
+import { WorkspaceSheet } from "@/components/workspace/WorkspaceSheet";
 
 import { AttentionStack } from "./attention/AttentionStack";
 import { useSessionNotices } from "./attention/useSessionNotices";
@@ -60,7 +66,7 @@ import styles from "./SessionScreen.module.css";
 import { SessionSheet } from "./inspector/SessionSheet";
 import { SessionSettingsPane } from "./settings/SessionSettingsPane";
 import { SideDrawer } from "./SideDrawer";
-import { SidePane, type PaneTab } from "./SidePane";
+import { isWidePaneTab, SidePane, type PaneTab } from "./SidePane";
 import { TerminalKeys } from "./terminal/TerminalKeys";
 import { TerminalView } from "./terminal/TerminalView";
 import { Transcript } from "./Transcript";
@@ -68,11 +74,15 @@ import { useQuestionReveal } from "./useQuestionReveal";
 import { useSessionPanels } from "./useSessionPanels";
 import { ViewSwitch, type SessionView } from "./ViewSwitch";
 
+const isNarrowHeader = (width: number) => width < COMPACT_HEADER_WIDTH;
+
 // `initialView` is the view asked for on arrival; a session without it shows its own.
 export function SessionScreen({ id, initialView }: { id: string; initialView: SessionView }) {
   const pointer = usePointerUI();
-  const panels = useSessionPanels();
-  const [measureConversation, narrowHeader] = useNarrowerThan(COMPACT_HEADER_WIDTH);
+  // A wide pane folds the rail's column away; the fold is decided below, once the pane is known.
+  const [railFolded, setRailFolded] = useState(false);
+  const panels = useSessionPanels(railFolded);
+  const [measureConversation, narrowHeader] = useElementWidth(isNarrowHeader, false);
   const router = useRouter();
   const { host, token } = useShellData();
   const feed = useSessionsData();
@@ -94,6 +104,11 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   // seen to end, so a failure is always seen.
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  // The phone's explorer, a sheet; wider screens show it in the side pane.
+  const [workspaceSheetOpen, setWorkspaceSheetOpen] = useState(false);
+  // What the explorer provider fills, for the transcript's links to call once a surface is open.
+  const workspaceBridge = useRef<WorkspaceBridge | null>(null);
+  const [workspacePaneWidth, setWorkspacePaneWidth] = useState<number | undefined>(undefined);
   const reportFailure = useFailureToast();
   // The composer portals its drop overlay here.
   const [conversationNode, setConversationNode] = useState<HTMLElement | null>(null);
@@ -220,11 +235,20 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     onAuthFailure: handleAuthFailure,
   });
   const step = useMemo(() => (busy ? workingStep(transcript.turns, rendered) : null), [busy, transcript.turns, rendered]);
+  // The transcript's links call these; the screen shows the explorer where it has room for one.
+  const showWorkspaceRef = useRef<(tab: "files" | "changes") => void>(() => undefined);
+  const { openPath, openDiff } = useWorkspaceOpener({
+    host,
+    token,
+    sessionId: id,
+    bridgeRef: workspaceBridge,
+    onShow: () => showWorkspaceRef.current("files"),
+  });
   const canOpenFiles = composing && session !== null && supportsAttachments(session.backend, catalog);
   const openFiles = useMemo(() => (canOpenFiles ? () => setFilesOpen(true) : null), [canOpenFiles]);
   const context = useMemo(
-    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, openFiles }),
-    [host, token, id, cwd, agentName, full, structured, openFiles],
+    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, openFiles, openPath, openDiff }),
+    [host, token, id, cwd, agentName, full, structured, openFiles, openPath, openDiff],
   );
 
   const dormant = composerAvailability(session, catalog).dormant;
@@ -289,12 +313,28 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const terminalViewRef = useRef<HTMLElement>(null);
   const title = session?.title || "Session";
   const columns = panels.mode === "columns";
-  const railColumn = columns && panels.rail.open;
+  const railColumn = columns && panels.rail.open && !railFolded;
   const sidePane: PanelControl =
     columns && terminalView
-      ? { open: paneBesideTerminal, toggle: () => setPaneBesideTerminal((open) => !open) }
+      ? { open: paneBesideTerminal, toggle: () => setPaneBesideTerminal((open) => !open), show: () => setPaneBesideTerminal(true) }
       : panels.pane;
   const paneColumn = columns && sidePane.open;
+  const paneWide = isWidePaneTab(paneTab);
+  const { railColumnOpen } = panels;
+  // The rail folds by how much of the screen the open pane leaves the conversation, judged where the screen is measured.
+  const railFoldsAt = useCallback(
+    (screenWidth: number) =>
+      railFolds({
+        screenWidth,
+        railOpen: railColumnOpen,
+        paneOpen: paneColumn,
+        paneWide,
+        paneWidth: renderedPaneWidth(workspacePaneWidth, WORKSPACE_PANE, screenWidth + NAV_RAIL_WIDTH),
+      }),
+    [railColumnOpen, paneColumn, paneWide, workspacePaneWidth],
+  );
+  const [measureScreen, folds] = useElementWidth(railFoldsAt, railFoldsAt(typeof window === "undefined" ? 1200 : window.innerWidth - NAV_RAIL_WIDTH));
+  if (railFolded !== folds) setRailFolded(folds);
   const paneControl: PanelControl = settingsBusy ? { ...sidePane, toggle: () => undefined } : sidePane;
   const closePaneDrawer = settingsBusy ? () => undefined : panels.closeDrawer;
   // Leaving the Settings tab keeps the form only while it holds a draft; a clean one reloads the
@@ -316,8 +356,31 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   }
   const openPaneSettings = () => {
     selectPaneTab("settings");
-    if (!sidePane.open) sidePane.toggle();
+    sidePane.show();
   };
+  // Brings the explorer up where this screen has room for it: the pane's tab, the pane as a drawer, or the phone's sheet.
+  const showWorkspace = (tab: "files" | "changes") => {
+    if (panels.mode === "none") {
+      setWorkspaceSheetOpen(true);
+      return;
+    }
+    selectPaneTab(tab);
+    sidePane.show();
+  };
+  // A changed file's diff: the Changes tab where the screen has a pane, the file view of the phone's sheet elsewhere.
+  const openChange = (path: string) => {
+    if (panels.mode === "none") {
+      setWorkspaceSheetOpen(true);
+      workspaceBridge.current?.open({ kind: "file", path, mode: "diff" });
+      return;
+    }
+    showWorkspace("changes");
+    workspaceBridge.current?.openChange(path);
+  };
+  // A fresh closure each render, so a request that resolves later opens what is current.
+  useEffect(() => {
+    showWorkspaceRef.current = showWorkspace;
+  });
 
   const runAction = (surface: "pane" | "sheet") => (action: InspectorActionId) => {
     if (!session) return;
@@ -335,6 +398,9 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
         break;
       case "files":
         openFiles?.();
+        break;
+      case "workspace":
+        showWorkspace("files");
         break;
       case "refresh":
         window.location.reload();
@@ -372,6 +438,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null });
   const paneInspector = inspector && {
     ...inspector,
+    onOpenChange: openChange,
     actions: actionsFor("pane", inspector.session),
     onAction: runAction("pane"),
   };
@@ -445,127 +512,149 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     />
   );
 
+  // The explorer reads git and refreshes while something that shows it is on screen.
+  const workspaceActive = paneColumn || panels.drawer === "pane" || sheetOpen || workspaceSheetOpen;
+  // The phone's sheet gives way to the pane where the screen grows wide enough for one.
+  if (workspaceSheetOpen && panels.mode !== "none") setWorkspaceSheetOpen(false);
+
   return (
     <SessionContextProvider value={context}>
       <AskControllerProvider value={askController}>
-        <div className={cx(styles.screen, railColumn && styles.railOpen, paneColumn && styles.paneOpen)}>
-          {railColumn ? <SessionRail currentId={id} catalog={catalog} onAction={onAction} /> : null}
-          <section ref={conversationRef} className={cx(styles.conv, terminalView && styles.terminal)} aria-label="Conversation">
-            {pointer ? (
-              <SessionHeader
-                title={title}
+        <WorkspaceProvider
+          host={host}
+          token={token}
+          sessionId={id}
+          active={workspaceActive}
+          statusKey={session?.status ?? ""}
+          bridgeRef={workspaceBridge}
+          onAuthFailure={handleAuthFailure}
+        >
+          <PaneWidthProvider wide={paneWide} onSettled={setWorkspacePaneWidth}>
+            <div ref={measureScreen} className={cx(styles.screen, railColumn && styles.railOpen, paneColumn && styles.paneOpen)}>
+              {railColumn ? <SessionRail currentId={id} catalog={catalog} onAction={onAction} /> : null}
+              <section ref={conversationRef} className={cx(styles.conv, terminalView && styles.terminal)} aria-label="Conversation">
+                {pointer ? (
+                  <SessionHeader
+                    title={title}
+                    standing={standing}
+                    agent={agent}
+                    onTitle={switcher.open}
+                    rail={panels.rail}
+                    pane={paneControl}
+                    view={viewSwitch}
+                    density={inlineDensity}
+                    overflow={overflow}
+                  />
+                ) : (
+                  <SessionBar
+                    title={title}
+                    standing={standing}
+                    agent={agent}
+                    othersNeedYou={othersNeedYou}
+                    onTitle={switcher.open}
+                    rail={columns ? panels.rail : undefined}
+                    pane={columns ? paneControl : undefined}
+                    view={viewSwitch}
+                    overflow={overflow}
+                  />
+                )}
+                {body}
+                <SessionFooter
+                  dock={
+                    composing && session ? (
+                      <AttentionStack
+                        session={session}
+                        catalog={catalog}
+                        approvals={approvals}
+                        plan={dockedPlan?.plan ?? null}
+                        pendingQuestions={pendingQuestions}
+                        heldMessages={stream.heldMessages}
+                        scheduled={scheduled}
+                        sideQuestions={stream.sideQuestions}
+                        sideQuestionArrivals={stream.sideQuestionArrivals}
+                        onSession={stream.setSession}
+                        onRevealQuestion={revealQuestion}
+                      />
+                    ) : null
+                  }
+                  keys={terminalView && terminal.keyInjection ? <TerminalKeys input={terminal.input} /> : null}
+                  composer={
+                    drawerComposer ? (
+                      <TerminalCompose
+                        sessionId={id}
+                        session={session}
+                        catalog={catalog}
+                        connection={terminal.state}
+                        submit={terminal.submit}
+                        refocusPane={() => terminal.term.current?.focus()}
+                        dropRoot={conversationNode}
+                        filesOpen={filesOpen}
+                        onFilesOpenChange={setFilesOpen}
+                        scheduleOpen={scheduleOpen}
+                        onScheduleOpenChange={setScheduleOpen}
+                        onScheduled={scheduled.refresh}
+                      />
+                    ) : chatComposer ? (
+                      <Composer
+                        sessionId={id}
+                        session={session}
+                        catalog={catalog}
+                        agentName={agentName}
+                        events={events}
+                        latestTodo={stream.latestTodo}
+                        onSession={stream.setSession}
+                        dropRoot={conversationNode}
+                        filesOpen={filesOpen}
+                        onFilesOpenChange={setFilesOpen}
+                        scheduleOpen={scheduleOpen}
+                        onScheduleOpenChange={setScheduleOpen}
+                        onPending={optimistic.add}
+                        onScheduled={scheduled.refresh}
+                      />
+                    ) : null
+                  }
+                />
+              </section>
+              {paneColumn ? (
+                <SidePane {...paneProps} onClose={paneControl.toggle} column />
+              ) : null}
+              {panels.drawer === "rail" ? (
+                <SideDrawer side="left" label="Sessions" onClose={panels.closeDrawer}>
+                  <SessionRail
+                    currentId={id}
+                    catalog={catalog}
+                    onAction={onAction}
+                    onClose={panels.closeDrawer}
+                    onPick={panels.pickFromDrawer}
+                  />
+                </SideDrawer>
+              ) : null}
+              {panels.drawer === "pane" ? (
+                <SideDrawer side="right" label="Session details" onClose={closePaneDrawer}>
+                  <SidePane {...paneProps} onClose={closePaneDrawer} />
+                </SideDrawer>
+              ) : null}
+            </div>
+            {!pointer && inspector && standing ? (
+              <SessionSheet
+                {...inspector}
+                onOpenChange={(path) => {
+                  setSheetOpen(false);
+                  openChange(path);
+                }}
+                open={sheetOpen}
+                onClose={() => setSheetOpen(false)}
                 standing={standing}
                 agent={agent}
-                onTitle={switcher.open}
-                rail={panels.rail}
-                pane={paneControl}
-                view={viewSwitch}
-                density={inlineDensity}
-                overflow={overflow}
+                actions={actionsFor("sheet", inspector.session)}
+                onAction={runAction("sheet")}
+                density={activeView === "chat" ? <DensityToggle variant="inline" value={density} onChange={setDensity} /> : null}
               />
-            ) : (
-              <SessionBar
-                title={title}
-                standing={standing}
-                agent={agent}
-                othersNeedYou={othersNeedYou}
-                onTitle={switcher.open}
-                rail={columns ? panels.rail : undefined}
-                pane={columns ? paneControl : undefined}
-                view={viewSwitch}
-                overflow={overflow}
-              />
-            )}
-            {body}
-            <SessionFooter
-              dock={
-                composing && session ? (
-                  <AttentionStack
-                    session={session}
-                    catalog={catalog}
-                    approvals={approvals}
-                    plan={dockedPlan?.plan ?? null}
-                    pendingQuestions={pendingQuestions}
-                    heldMessages={stream.heldMessages}
-                    scheduled={scheduled}
-                    sideQuestions={stream.sideQuestions}
-                    sideQuestionArrivals={stream.sideQuestionArrivals}
-                    onSession={stream.setSession}
-                    onRevealQuestion={revealQuestion}
-                  />
-                ) : null
-              }
-              keys={terminalView && terminal.keyInjection ? <TerminalKeys input={terminal.input} /> : null}
-              composer={
-                drawerComposer ? (
-                  <TerminalCompose
-                    sessionId={id}
-                    session={session}
-                    catalog={catalog}
-                    connection={terminal.state}
-                    submit={terminal.submit}
-                    refocusPane={() => terminal.term.current?.focus()}
-                    dropRoot={conversationNode}
-                    filesOpen={filesOpen}
-                    onFilesOpenChange={setFilesOpen}
-                    scheduleOpen={scheduleOpen}
-                    onScheduleOpenChange={setScheduleOpen}
-                    onScheduled={scheduled.refresh}
-                  />
-                ) : chatComposer ? (
-                  <Composer
-                    sessionId={id}
-                    session={session}
-                    catalog={catalog}
-                    agentName={agentName}
-                    events={events}
-                    latestTodo={stream.latestTodo}
-                    onSession={stream.setSession}
-                    dropRoot={conversationNode}
-                    filesOpen={filesOpen}
-                    onFilesOpenChange={setFilesOpen}
-                    scheduleOpen={scheduleOpen}
-                    onScheduleOpenChange={setScheduleOpen}
-                    onPending={optimistic.add}
-                    onScheduled={scheduled.refresh}
-                  />
-                ) : null
-              }
-            />
-          </section>
-          {paneColumn ? (
-            <SidePane {...paneProps} onClose={paneControl.toggle} />
-          ) : null}
-          {panels.drawer === "rail" ? (
-            <SideDrawer side="left" label="Sessions" onClose={panels.closeDrawer}>
-              <SessionRail
-                currentId={id}
-                catalog={catalog}
-                onAction={onAction}
-                onClose={panels.closeDrawer}
-                onPick={panels.pickFromDrawer}
-              />
-            </SideDrawer>
-          ) : null}
-          {panels.drawer === "pane" ? (
-            <SideDrawer side="right" label="Session details" onClose={closePaneDrawer}>
-              <SidePane {...paneProps} onClose={closePaneDrawer} />
-            </SideDrawer>
-          ) : null}
-        </div>
-        {!pointer && inspector && standing ? (
-          <SessionSheet
-            {...inspector}
-            open={sheetOpen}
-            onClose={() => setSheetOpen(false)}
-            standing={standing}
-            agent={agent}
-            actions={actionsFor("sheet", inspector.session)}
-            onAction={runAction("sheet")}
-            density={activeView === "chat" ? <DensityToggle variant="inline" value={density} onChange={setDensity} /> : null}
-          />
-        ) : null}
-        {dialogs}
+            ) : null}
+            {panels.mode === "none" ? <WorkspaceSheet open={workspaceSheetOpen} onClose={() => setWorkspaceSheetOpen(false)} /> : null}
+            {dialogs}
+          </PaneWidthProvider>
+        </WorkspaceProvider>
       </AskControllerProvider>
     </SessionContextProvider>
   );

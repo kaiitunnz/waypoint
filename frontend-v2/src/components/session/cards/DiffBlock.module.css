@@ -23,6 +23,22 @@
   color: var(--text);
 }
 
+.opener {
+  composes: hit from "../../../styles/hit.module.css";
+  position: relative;
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .opener:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
 .moved {
   display: flex;
   flex-direction: column;

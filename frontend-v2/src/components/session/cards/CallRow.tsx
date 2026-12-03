@@ -1,5 +1,6 @@
 "use client";
 
+import { hasDiffStat } from "@waypoint/web-core/session/diffStat";
 import { formatCallDuration, type CallView } from "@waypoint/web-core/session/toolRun";
 
 import { SummaryText } from "@/components/ui/SummaryText";
@@ -17,6 +18,7 @@ import { PathLabel } from "./PathLabel";
 import { TodoItems } from "./TodoItems";
 import { ToolGlyph } from "./ToolGlyph";
 import { FOLD_LINES } from "./useFold";
+import { useSessionContext } from "../SessionContext";
 
 function Prose({ caption, text }: { caption: string; text: string }) {
   return (
@@ -31,12 +33,15 @@ function Prose({ caption, text }: { caption: string; text: string }) {
 
 export function CallRow({ row }: { row: CallView }) {
   const { todos, reply } = row;
+  const { openDiff } = useSessionContext();
   // Command or argument lines, kept as written.
   const machineLines = row.mono && !row.path;
 
+  const { additions, deletions } = row;
+  const counted = row.status !== "failed" && additions !== null && deletions !== null && hasDiffStat({ additions, deletions });
   const status =
-    row.status !== "failed" && row.additions !== null && row.deletions !== null ? (
-      <DiffStat additions={row.additions} deletions={row.deletions} />
+    counted ? (
+      <DiffStat additions={additions} deletions={deletions} />
     ) : row.status === "pending" ? (
       <span className={styles.pending} role="img" aria-label="Running">
         …
@@ -78,7 +83,13 @@ export function CallRow({ row }: { row: CallView }) {
           ) : (
             <div className={cx(styles.text, row.mono && styles.mono)}>
               {row.path ? (
-                <PathLabel dir={row.path.dir} base={row.path.base} full={row.title} />
+                row.diff && openDiff ? (
+                  <button type="button" className={styles.opener} aria-label={`Open the diff of ${row.title}`} onClick={() => openDiff(row.title)}>
+                    <PathLabel dir={row.path.dir} base={row.path.base} full={row.title} />
+                  </button>
+                ) : (
+                  <PathLabel dir={row.path.dir} base={row.path.base} full={row.title} />
+                )
               ) : row.agentType ? (
                 <>
                   {row.label} <span className={styles.aside}>{row.agentType}</span>

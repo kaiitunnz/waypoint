@@ -1,0 +1,64 @@
+.column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ground);
+}
+
+.top {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 8px;
+}
+
+/* Scrolls vertically only, and is the last thing in the column. */
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: var(--safe-bottom);
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: var(--f-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.heading svg {
+  color: var(--faint);
+}
+
+.count {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.changes {
+  padding-bottom: 8px;
+}
+
+.files {
+  margin: 0;
+  padding: 10px 12px 4px;
+  font-size: var(--f-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .heading {
+    min-height: 44px;
+  }
+}

@@ -18,6 +18,12 @@ interface SessionContextValue {
   structured: boolean;
   // Opens the session's files, or null where the session has none to show.
   openFiles: (() => void) | null;
+  // Opens a path the transcript shows (absolute, `~/` or relative) in the workspace explorer. `bare` marks a
+  // link made out of plain text, which says nothing when the path is not in the workspace. Null where the
+  // content has no session screen to open it in: the path then links to the explorer's own page.
+  openPath: ((href: string, options?: { bare?: boolean }) => void) | null;
+  // Opens a changed file's diff in the explorer; null as `openPath`.
+  openDiff: ((path: string) => void) | null;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -30,6 +36,19 @@ export function useSessionContext(): SessionContextValue {
     throw new Error("useSessionContext needs a SessionContextProvider");
   }
   return value;
+}
+
+// The path git lists for a file as the transcript prints it, null where git lists no such file. The function
+// itself is null until git has been read, and is the same function while the listed paths are the same, so
+// what reads it, a deleted file's diff link, is not drawn again with each refresh.
+export type ListedChanges = (printed: string) => string | null;
+
+const ListedChangesContext = createContext<ListedChanges | null>(null);
+
+export const ListedChangesProvider = ListedChangesContext.Provider;
+
+export function useListedChanges(): ListedChanges | null {
+  return useContext(ListedChangesContext);
 }
 
 // One controller per session: the dock and the transcript card share its drafts and requests.

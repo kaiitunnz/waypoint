@@ -1,27 +1,12 @@
 "use client";
 
-import { type CSSProperties, Fragment, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, Fragment, useState } from "react";
 
 import { formatFileSize } from "@waypoint/web-core/attachments";
 import { MarkdownMessage } from "@/components/MarkdownMessage";
 import type { WorkspaceFile } from "@waypoint/web-core/api";
-import { highlightToLines, type HighlightToken } from "@waypoint/web-core/highlight";
-
-const IMAGE_EXTS = new Set([
-  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
-  ".ico", ".bmp", ".avif",
-]);
-
-function isImagePath(path: string): boolean {
-  const dot = path.lastIndexOf(".");
-  if (dot < 0) return false;
-  return IMAGE_EXTS.has(path.slice(dot).toLowerCase());
-}
-
-function isMarkdownPath(path: string): boolean {
-  const lower = path.toLowerCase();
-  return lower.endsWith(".md") || lower.endsWith(".markdown");
-}
+import { useHighlightedFile } from "@waypoint/web-core/hooks/useHighlighted";
+import { lineNumberWidth, previewKind } from "@waypoint/web-core/workspace/preview";
 
 interface FilePreviewProps {
   file: WorkspaceFile;
@@ -33,12 +18,15 @@ export function FilePreview({ file, rawUrl }: FilePreviewProps) {
   const [mdView, setMdView] = useState<"rendered" | "source">("rendered");
   const [imageError, setImageError] = useState(false);
 
-  if (file.binary || file.content === null) {
+  // The server reports a PNG or JPEG as binary, and v1 shows it as a binary file.
+  const kind = previewKind(file, imageError, { imageFirst: false });
+
+  if (kind === "binary" || kind === "too-large") {
     return (
       <div className="wp-file-binary">
         <span className="wp-file-binary-icon" aria-hidden="true">⬜</span>
         <p className="wp-file-binary-label">
-          {file.binary ? "Binary file" : "File too large to preview"}
+          {kind === "binary" ? "Binary file" : "File too large to preview"}
         </p>
         <p className="wp-file-binary-size">{formatFileSize(file.size)}</p>
         <a
@@ -53,7 +41,7 @@ export function FilePreview({ file, rawUrl }: FilePreviewProps) {
     );
   }
 
-  if (isImagePath(file.path) && !imageError) {
+  if (kind === "image") {
     return (
       <div className="wp-file-image">
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -67,7 +55,7 @@ export function FilePreview({ file, rawUrl }: FilePreviewProps) {
     );
   }
 
-  if (isImagePath(file.path)) {
+  if (kind === "image-error") {
     return (
       <div className="wp-file-binary">
         <span className="wp-file-binary-icon" aria-hidden="true">⬜</span>
@@ -85,7 +73,7 @@ export function FilePreview({ file, rawUrl }: FilePreviewProps) {
     );
   }
 
-  if (isMarkdownPath(file.path) && file.content) {
+  if (kind === "markdown") {
     return (
       <div className="wp-file-markdown">
         <div className="wp-md-toggle">
@@ -106,11 +94,11 @@ export function FilePreview({ file, rawUrl }: FilePreviewProps) {
         </div>
         {mdView === "rendered" ? (
           <div className="wp-md-rendered">
-            <MarkdownMessage text={file.content} />
+            <MarkdownMessage text={file.content ?? ""} />
           </div>
         ) : (
           <FileCodeView
-            content={file.content}
+            content={file.content ?? ""}
             path={file.path}
             softWrap={softWrap}
             setSoftWrap={setSoftWrap}
@@ -141,27 +129,8 @@ function FileCodeView({
   softWrap: boolean;
   setSoftWrap: (v: boolean) => void;
 }) {
-  // Render raw lines synchronously, then upgrade to highlighted token lines once
-  // the lazy highlighter resolves. Each "line" is an array of tokens; a raw line
-  // is a single classless token (empty array for a blank line).
-  const plain = useMemo<HighlightToken[][]>(
-    () => content.split("\n").map((line) => (line ? [{ text: line, className: "" }] : [])),
-    [content],
-  );
-  const [lines, setLines] = useState<HighlightToken[][]>(plain);
-
-  useEffect(() => {
-    setLines(plain);
-    let cancelled = false;
-    void highlightToLines(content, path).then((highlighted) => {
-      if (!cancelled && highlighted) setLines(highlighted);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [content, path, plain]);
-
-  const lnw = `${String(lines.length).length}ch`;
+  const lines = useHighlightedFile(content, path);
+  const lnw = lineNumberWidth(lines.length);
   return (
     <div className="wp-code-wrap">
       <div className="wp-code-toolbar">

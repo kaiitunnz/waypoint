@@ -1,0 +1,39 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 12px 2px;
+  font-size: var(--f-meta);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* In the Changes tab's column, which sits on the ground tier. */
+.sticky {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ground);
+}
+
+.count {
+  font-weight: 400;
+  color: var(--faint);
+}
+
+.rows {
+  margin: 0;
+  padding: 0 4px;
+  list-style: none;
+}
+
+.more {
+  padding: 4px 12px;
+}

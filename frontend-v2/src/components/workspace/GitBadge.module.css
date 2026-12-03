@@ -1,0 +1,37 @@
+.badge {
+  flex: none;
+  width: 16px;
+  font-family: var(--mono);
+  font-size: var(--f-meta);
+  font-weight: 600;
+  text-align: center;
+}
+
+.modified {
+  color: var(--git-modified);
+}
+
+.added {
+  color: var(--git-added);
+}
+
+.untracked {
+  color: var(--git-untracked);
+}
+
+.deleted {
+  color: var(--git-deleted);
+}
+
+.renamed {
+  color: var(--git-renamed);
+}
+
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 5px;
+  border-radius: 50%;
+  background: var(--git-modified);
+}

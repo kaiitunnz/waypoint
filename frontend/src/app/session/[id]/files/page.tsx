@@ -7,8 +7,9 @@ import { useEffect, useState } from "react";
 
 import { WorkspaceExplorer } from "@/components/WorkspaceExplorer";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { fetchSession, resolveWorkspacePath } from "@waypoint/web-core/api";
+import { fetchSession } from "@waypoint/web-core/api";
 import { humaniseBackend, useBackendCatalog } from "@waypoint/web-core/backends";
+import { useWorkspaceOpenRequests } from "@waypoint/web-core/hooks/useWorkspaceOpenRequests";
 import { readHost, readToken } from "@waypoint/web-core/store";
 import { useTheme } from "@/lib/theme";
 import type { SessionRecord } from "@waypoint/web-core/types";
@@ -24,6 +25,18 @@ export default function SessionFilesPage() {
   const [initialDir, setInitialDir] = useState<string | undefined>(undefined);
   const [session, setSession] = useState<SessionRecord | null>(null);
   const catalog = useBackendCatalog(host || null, token || null, null);
+  const rawPath = searchParams.get("path");
+  // A path that does not resolve (or a failed login) leaves the explorer unseeded.
+  const { openResolved } = useWorkspaceOpenRequests({
+    host,
+    token,
+    sessionId,
+    onOpen: (event) => {
+      if (event.kind === "root") return;
+      setInitialPath(event.kind === "file" ? event.path : undefined);
+      setInitialDir(event.kind === "dir" ? event.path : undefined);
+    },
+  });
 
   useEffect(() => {
     const id = params.id;
@@ -44,25 +57,14 @@ export default function SessionFilesPage() {
         });
     }
 
-    const rawPath = searchParams.get("path");
-    if (rawPath && h && t && id) {
-      resolveWorkspacePath(h, t, id, rawPath)
-        .then((resolved) => {
-          if (cancelled) return;
-          if (resolved.kind === "file") {
-            setInitialPath(resolved.path);
-          } else {
-            setInitialDir(resolved.path);
-          }
-        })
-        .catch(() => {
-          // If resolve fails, open without a seeded path.
-        });
-    }
     return () => {
       cancelled = true;
     };
   }, [params, searchParams]);
+
+  useEffect(() => {
+    if (rawPath && host && token && sessionId) void openResolved(rawPath);
+  }, [rawPath, host, token, sessionId, openResolved]);
 
   // Match the session page's tab-title format (`<backend> · <title>`), with a
   // "· Files" marker so the two tabs stay distinguishable. Restore the previous

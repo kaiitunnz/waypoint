@@ -1,0 +1,48 @@
+/* A size container, so the split follows the room the explorer has, not the window. */
+.explorer {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: 100%;
+  min-height: 0;
+}
+
+.tree {
+  border-right: 1px solid var(--line);
+}
+
+@container (max-width: 699px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .grid[data-pane="tree"] > :nth-child(2),
+  .grid[data-pane="preview"] > :nth-child(1) {
+    display: none;
+  }
+
+  .tree {
+    border-right: 0;
+  }
+}
+
+.stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.stacked[data-pane="tree"] > :nth-child(2),
+.stacked[data-pane="preview"] > :nth-child(1) {
+  display: none;
+}
+
+.stacked .tree {
+  border-right: 0;
+}

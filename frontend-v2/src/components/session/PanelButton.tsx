@@ -6,6 +6,8 @@ export type SidePanel = "rail" | "pane";
 export interface PanelControl {
   open: boolean;
   toggle: () => void;
+  // Opens it, and does nothing where it is already open: what a request that arrives later calls.
+  show: () => void;
 }
 
 const PANELS: Record<SidePanel, { label: string; icon: IconName }> = {
@@ -17,7 +19,7 @@ export const panelToggle = (panel: SidePanel) => `[data-panel-toggle="${panel}"]
 
 interface PanelButtonProps {
   panel: SidePanel;
-  control: PanelControl;
+  control: Pick<PanelControl, "open" | "toggle">;
   size?: "md" | "sm";
 }
 

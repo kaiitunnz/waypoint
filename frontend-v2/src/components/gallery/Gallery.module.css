@@ -110,3 +110,10 @@
     padding: 14px;
   }
 }
+
+/* What a tall sheet holds scrolls where it chooses. */
+.scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}

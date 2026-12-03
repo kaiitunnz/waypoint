@@ -1,5 +1,6 @@
 "use client";
 
+import { diffStatSides } from "@waypoint/web-core/session/diffStat";
 import { describeCall, liveCall, summarizeToolRun } from "@waypoint/web-core/session/toolRun";
 import { itemKey, type LeafItem } from "@waypoint/web-core/session/transcript";
 
@@ -33,7 +34,7 @@ export function ToolRun({ items, working }: ToolRunProps) {
       phrase={heading ?? step ?? summary.phrase}
       detail={under}
       stats={
-        summary.additions > 0 || summary.deletions > 0 ? (
+        diffStatSides(summary).length > 0 ? (
           <DiffStat additions={summary.additions} deletions={summary.deletions} />
         ) : undefined
       }

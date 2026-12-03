@@ -32,7 +32,7 @@ export interface WorkspaceExplorerOptions {
   statusKey?: string;
   // A failed git read leaves the last status in place.
   keepGitOnError?: boolean;
-  // A re-read of the open diff leaves it on screen until the new one arrives.
+  // A re-read of the open diff leaves it on screen until the new one arrives, and waits for `active`.
   keepDiffOnRefresh?: boolean;
   // An open request as props, with `revealSeq` repeating a request for the same target.
   initialPath?: string;
@@ -159,6 +159,8 @@ export function useWorkspaceExplorer({
     path: file.openPath,
     staged: diffStaged,
     enabled: enabled && previewMode === "diff",
+    // A silent re-read waits for the explorer to be on screen, as git does; otherwise a diff reads as it always has.
+    active: active || !keepDiffOnRefresh,
     // The file's own change time re-reads its diff when the agent edits it.
     refreshKey: `${treeRefreshSeq}:${statusKey}:${diffRefreshSeq}:${file.data?.mtime ?? ""}`,
     keepOnRefresh: keepDiffOnRefresh,

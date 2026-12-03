@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { EventDiffPreview } from "../events";
-import { diffStateFor, keepDiffIfUnchanged } from "./useWorkspaceDiff";
+import { diffIdentity, diffStateFor, keepDiffIfUnchanged, settleDiff } from "./useWorkspaceDiff";
 
 const preview = { schemaVersion: 1, phase: "applied", files: [], totalAdditions: 0, totalDeletions: 0, truncated: false } as EventDiffPreview;
 
@@ -51,5 +51,50 @@ describe("keepDiffIfUnchanged", () => {
     expect(keepDiffIfUnchanged(preview, changed)).toBe(changed);
     expect(keepDiffIfUnchanged(null, changed)).toBe(changed);
     expect(keepDiffIfUnchanged(preview, null)).toBeNull();
+  });
+});
+
+describe("diffIdentity", () => {
+  it("is another diff for another host, session, file or slice", () => {
+    const base = diffIdentity("h", "s", "a.py", false);
+    expect(diffIdentity("h", "s", "a.py", false)).toBe(base);
+    expect(diffIdentity("h2", "s", "a.py", false)).not.toBe(base);
+    expect(diffIdentity("h", "s2", "a.py", false)).not.toBe(base);
+    expect(diffIdentity("h", "s", "b.py", false)).not.toBe(base);
+    expect(diffIdentity("h", "s", "a.py", true)).not.toBe(base);
+  });
+});
+
+describe("settleDiff", () => {
+  const changed = { ...preview, totalAdditions: 3 } as EventDiffPreview;
+  const shown = loadedFor("f", "f|1");
+
+  it("holds the answer to the first read of a diff, or its failure", () => {
+    expect(settleDiff(null, "f", "f|1", { data: preview }, true)).toEqual(loadedFor("f", "f|1"));
+    expect(settleDiff(null, "f", "f|1", { error: "boom" }, true)).toEqual(loadedFor("f", "f|1", null, "boom"));
+  });
+
+  it("keeps the diff already shown when a refresh reads the same", () => {
+    const same = JSON.parse(JSON.stringify(preview)) as EventDiffPreview;
+    expect(settleDiff(shown, "f", "f|2", { data: same }, true).data).toBe(preview);
+  });
+
+  it("swaps in a diff that changed", () => {
+    expect(settleDiff(shown, "f", "f|2", { data: changed }, true)).toEqual(loadedFor("f", "f|2", changed));
+  });
+
+  it("keeps the diff already shown, without an error, when a refresh fails", () => {
+    expect(settleDiff(shown, "f", "f|2", { error: "boom" }, true)).toEqual(loadedFor("f", "f|2"));
+  });
+
+  it("starts over for another file or slice, whatever it was showing", () => {
+    expect(settleDiff(shown, "g", "g|1", { data: changed }, true)).toEqual(loadedFor("g", "g|1", changed));
+    expect(settleDiff(shown, "g", "g|1", { error: "boom" }, true)).toEqual(loadedFor("g", "g|1", null, "boom"));
+  });
+
+  it("holds exactly what was read when it is not asked to keep anything", () => {
+    const same = JSON.parse(JSON.stringify(preview)) as EventDiffPreview;
+    expect(settleDiff(shown, "f", "f|2", { data: same }, false).data).toBe(same);
+    expect(settleDiff(shown, "f", "f|2", { error: "boom" }, false)).toEqual(loadedFor("f", "f|2", null, "boom"));
   });
 });

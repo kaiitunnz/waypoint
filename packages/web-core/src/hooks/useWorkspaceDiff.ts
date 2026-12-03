@@ -13,6 +13,8 @@ export interface WorkspaceDiffOptions {
   // The staged slice (index against HEAD), else the working tree against HEAD.
   staged: boolean;
   enabled: boolean;
+  // Nothing is read while this is off, and what is shown stays; the diff is read again once it is on.
+  active?: boolean;
   // The diff is read again when this changes.
   refreshKey: string | number;
   // A read made for a new `refreshKey` leaves the file's last diff on screen until it answers, and an
@@ -37,6 +39,11 @@ interface LoadedDiff {
   error: string | null;
 }
 
+// What a diff is of: another host, session, file or slice is another diff.
+export function diffIdentity(host: string, sessionId: string, path: string, staged: boolean): string {
+  return `${host}|${sessionId}|${path}|${staged ? 1 : 0}`;
+}
+
 // What the view shows for the read keyed `key` of the diff `identity`: nothing without a key, loading
 // until that read has answered, then its answer. An answer to another file or slice is never shown;
 // an answer to an earlier refresh of the same diff is, when `keepOnRefresh`.
@@ -53,11 +60,25 @@ export function keepDiffIfUnchanged(previous: EventDiffPreview | null | undefine
   return previous && next && JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
 }
 
-// One file's git diff, read while `enabled`. Another file or slice empties it at once, so the view
+// What is held once the read keyed `key` answers. With `keepOnRefresh`, a re-read of the diff already
+// shown keeps it when it comes back the same, and keeps it, without an error, when it fails.
+export function settleDiff(
+  previous: LoadedDiff | null,
+  identity: string,
+  key: string,
+  outcome: { data: EventDiffPreview | null } | { error: string },
+  keepOnRefresh: boolean,
+): LoadedDiff {
+  const shown = keepOnRefresh && previous?.identity === identity ? previous.data : null;
+  if ("error" in outcome) return shown ? { identity, key, data: shown, error: null } : { identity, key, data: null, error: outcome.error };
+  return { identity, key, data: keepDiffIfUnchanged(shown, outcome.data), error: null };
+}
+
+// One file's git diff, read while `enabled` and `active`. Another file or slice empties it at once, so the view
 // shows loading and never another file's diff; so does a refresh, unless `keepOnRefresh`. Turning it
 // off forgets the answer.
-export function useWorkspaceDiff({ host, token, sessionId, path, staged, enabled, refreshKey, keepOnRefresh = false }: WorkspaceDiffOptions): WorkspaceDiffState {
-  const identity = enabled && path ? `${host}|${sessionId}|${path}|${staged ? 1 : 0}` : null;
+export function useWorkspaceDiff({ host, token, sessionId, path, staged, enabled, active = true, refreshKey, keepOnRefresh = false }: WorkspaceDiffOptions): WorkspaceDiffState {
+  const identity = enabled && path ? diffIdentity(host, sessionId, path, staged) : null;
   const key = identity && `${identity}|${refreshKey}`;
   const [loaded, setLoaded] = useState<LoadedDiff | null>(null);
 
@@ -66,22 +87,21 @@ export function useWorkspaceDiff({ host, token, sessionId, path, staged, enabled
       setLoaded(null);
       return;
     }
+    if (!active) return;
     let cancelled = false;
     void fetchWorkspaceGitDiff(host, token, sessionId, path, staged)
       .then((data) => {
-        if (!cancelled) {
-          setLoaded((previous) => ({ identity, key, data: previous?.identity === identity ? keepDiffIfUnchanged(previous.data, data) : data, error: null }));
-        }
+        if (!cancelled) setLoaded((previous) => settleDiff(previous, identity, key, { data }, keepOnRefresh));
       })
       .catch((e) => {
-        if (!cancelled) setLoaded({ identity, key, data: null, error: e instanceof Error ? e.message : "Failed to load diff" });
+        if (!cancelled) setLoaded((previous) => settleDiff(previous, identity, key, { error: e instanceof Error ? e.message : "Failed to load diff" }, keepOnRefresh));
       });
     return () => {
       cancelled = true;
     };
     // The key carries every input that changes what is read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, token]);
+  }, [key, token, active]);
 
   return useMemo(() => diffStateFor(key, identity, loaded, keepOnRefresh), [key, identity, loaded, keepOnRefresh]);
 }

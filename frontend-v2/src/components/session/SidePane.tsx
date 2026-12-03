@@ -25,8 +25,8 @@ export const isWidePaneTab = (tab: PaneTab) => tab === "files" || tab === "chang
 const TABS: { id: PaneTab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "settings", label: "Settings" },
-  { id: "changes", label: "Changes" },
   { id: "files", label: "Files" },
+  { id: "changes", label: "Changes" },
 ];
 
 interface SidePaneProps {

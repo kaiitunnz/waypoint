@@ -57,7 +57,7 @@ interface WorkspaceProviderProps {
   sessionId: string;
   // A surface that shows the explorer, or something that reads its git status, is on screen.
   active: boolean;
-  // Git is read again when this changes, such as the session's status.
+  // Git and the open diffs are read again when this changes, such as the session's status.
   statusKey: string;
   bridgeRef: MutableRefObject<WorkspaceBridge | null>;
   onAuthFailure?: () => void;
@@ -104,6 +104,7 @@ export function WorkspaceProvider({ host, token, sessionId, active, statusKey, b
     path: changeSelection?.path ?? null,
     staged: changeSelection?.staged ?? false,
     enabled: enabled && changeSelection !== null,
+    active,
     refreshKey,
     keepOnRefresh: true,
   });

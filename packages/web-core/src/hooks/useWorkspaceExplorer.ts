@@ -27,10 +27,13 @@ export interface WorkspaceExplorerOptions {
   // The explorer is on screen. It reads git and refreshes on a returning window only then; what it
   // holds is kept while it is not.
   active?: boolean;
-  // Git is read again when this changes, such as the session's status at the end of a turn.
+  // Git, and the open diff, are read again when this changes, such as the session's status at the end
+  // of a turn.
   statusKey?: string;
   // A failed git read leaves the last status in place.
   keepGitOnError?: boolean;
+  // A re-read of the open diff leaves it on screen until the new one arrives.
+  keepDiffOnRefresh?: boolean;
   // An open request as props, with `revealSeq` repeating a request for the same target.
   initialPath?: string;
   initialDir?: string;
@@ -109,6 +112,7 @@ export function useWorkspaceExplorer({
   active = true,
   statusKey = "",
   keepGitOnError = false,
+  keepDiffOnRefresh = false,
   initialPath,
   initialDir,
   revealSeq: revealSeqProp,
@@ -156,7 +160,8 @@ export function useWorkspaceExplorer({
     staged: diffStaged,
     enabled: enabled && previewMode === "diff",
     // The file's own change time re-reads its diff when the agent edits it.
-    refreshKey: `${treeRefreshSeq}:${diffRefreshSeq}:${file.data?.mtime ?? ""}`,
+    refreshKey: `${treeRefreshSeq}:${statusKey}:${diffRefreshSeq}:${file.data?.mtime ?? ""}`,
+    keepOnRefresh: keepDiffOnRefresh,
   });
 
   const applyTarget = useCallback(

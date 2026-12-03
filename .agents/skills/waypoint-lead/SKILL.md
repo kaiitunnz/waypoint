@@ -95,13 +95,13 @@ Done when the pull request shows merged and the deployed services are healthy on
 
 Follow the reap order in [`references/review-and-merge.md`](references/review-and-merge.md).
 
-Done when the worker's records are archived and its session, worktree, branches, watcher, backstop and files are gone, or the runbook records why the reap waits.
+Done when the worker's records are archived and its session, worktree, branches, watcher, backstop and files are gone, or the item's row stays open with why the reap waits.
 
 ### 3j. Report and continue
 
-Send the human an FYI ([`references/human-loop.md`](references/human-loop.md), "FYIs"). Then take the next item, or park.
+Send the human an FYI ([`references/human-loop.md`](references/human-loop.md), "FYIs"). Retry any reap that was waiting, then take the next item, or park.
 
-Done when the runbook shows the item closed and names the next action.
+Done when the runbook shows the item closed, or its reap waiting, and names the next action.
 
 ## Park and go
 

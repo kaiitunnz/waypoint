@@ -51,6 +51,7 @@ Read both after any compaction, restart or machine move.
 1. <date>: "<the human's words>" -> <what it means here>
 
 ## Queue
+Goal: <what the effort delivers>
 1. <item>: <brief file>, <notes>
 
 ## Status

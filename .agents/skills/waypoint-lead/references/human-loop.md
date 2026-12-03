@@ -37,7 +37,7 @@ When only the human's device can show or verify something:
 
 ## Rulings
 
-- Record each as the runbook's discipline says, and apply it as worded.
+- Record each as [`runbook.md`](runbook.md), "Discipline", says, and apply it as worded.
 - Before issuing a ruling of your own to a worker, check its facts in the code.
 - A leading question or a design proposal from the human is not yet a ruling: check it, say what you find, and record it once they decide.
 

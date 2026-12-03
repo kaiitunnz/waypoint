@@ -14,7 +14,7 @@ A stack the human uses daily has a **lease** for each part that restarts on its 
 
 ## The human's things
 
-The Safety block of a brief ([`brief.md`](brief.md)) holds for you too, except that you send to your workers and post real inbox items. In the human's checkout you write only your records folder and, where you may deploy, fast-forward it.
+Their sessions, presets, schedules and uncommitted work are read-only. In their checkout you write only your records folder and, where you may deploy, fast-forward it. Your workers and reviewers are yours to launch on their presets, message, answer, compact and delete. Anything launched only to test is a throwaway, on a small model and deleted afterwards, and no inbox item is ever a test.
 
 ## Processes
 

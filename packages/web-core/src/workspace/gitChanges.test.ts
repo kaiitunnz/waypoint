@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceGitFileStatus } from "../api";
-import { capChanges, dirtyDirs, gitBadge, indexByPath, isStaged, isUnstaged, resolveChangeSelection, splitChanges, splitDir } from "./gitChanges";
+import { capChanges, changeFacts, changesStatus, CHANGES_STATUS_LABEL, dirtyDirs, gitBadge, indexByPath, isStaged, isUnstaged, resolveChangeSelection, splitChanges, splitDir, renameTitle } from "./gitChanges";
 
 const file = (path: string, indexStatus = " ", worktreeStatus = " ", untracked = false): WorkspaceGitFileStatus => ({
   path,
@@ -144,5 +144,32 @@ describe("capChanges", () => {
     expect(paths(capped.staged)).toEqual(["api.py", "b.py", "c.py"]);
     expect(capped.unstaged).toEqual([]);
     expect(capped.hidden).toBe(9);
+  });
+});
+
+describe("changesStatus", () => {
+  it("is loading until a read answers, then unreadable where none did", () => {
+    expect(changesStatus(null, false)).toBe("loading");
+    expect(changesStatus(null, true)).toBe("unreadable");
+  });
+
+  it("tells a repository without changes from a workspace without git", () => {
+    expect(changesStatus({ enabled: true }, true)).toBe("clean");
+    expect(changesStatus({ enabled: false }, true)).toBe("unavailable");
+    expect(CHANGES_STATUS_LABEL.unavailable).toBe("Git status is not available here");
+  });
+});
+
+describe("renameTitle and changeFacts", () => {
+  it("titles a renamed file with where it came from, and no other", () => {
+    expect(renameTitle({ path: "b.py", oldPath: "a.py" })).toBe("a.py → b.py");
+    expect(renameTitle({ path: "b.py", oldPath: null })).toBeUndefined();
+    expect(renameTitle({ path: "b.py", oldPath: "b.py" })).toBeUndefined();
+  });
+
+  it("names the kind of change and the group read", () => {
+    expect(changeFacts(file("a.py", " ", "M"), false)).toBe("Modified · unstaged");
+    expect(changeFacts(file("a.py", "A", " "), true)).toBe("Added · staged");
+    expect(changeFacts({ ...file("src/b.py", "R", " "), oldPath: "lib/a.py" }, true)).toBe("Renamed from a.py · staged");
   });
 });

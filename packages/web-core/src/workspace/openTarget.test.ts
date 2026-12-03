@@ -30,10 +30,9 @@ describe("planOpen", () => {
     expect(planOpen({ kind: "file", path: "docs/README.md", reveal: false }).revealDir).toBeNull();
   });
 
-  it("opens a Diff on the working tree unless a slice is named, and has git check it", () => {
+  it("opens a Diff on the working tree and has git check it", () => {
     const plan = planOpen({ kind: "file", path: "a/b.py", mode: "diff" });
     expect(plan).toMatchObject({ previewMode: "diff", diffStaged: false, diffCheck: "a/b.py" });
-    expect(planOpen({ kind: "file", path: "a/b.py", mode: "diff", staged: true }).diffStaged).toBe(true);
   });
 
   it("leaves the slice alone for a Content request", () => {

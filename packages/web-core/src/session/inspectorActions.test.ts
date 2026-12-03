@@ -42,13 +42,9 @@ describe("inspectorActions on the sheet", () => {
     expect(ids({ session: { status: "idle", pinned_at: "2026-11-28T00:00:00Z" } })).not.toContain("pin");
   });
 
-  it("offers files only where they exist", () => {
+  it("offers files only where they exist, and the workspace apart from them", () => {
     expect(ids({ hasFiles: false })).not.toContain("files");
-  });
-
-  it("offers the workspace on its own, apart from the session's uploaded files", () => {
     expect(ids({ hasFiles: false })).toContain("workspace");
-    expect(ids({ hasFiles: false })).not.toContain("files");
   });
 
   it("puts Reconnect before the end tile when the session is dormant", () => {

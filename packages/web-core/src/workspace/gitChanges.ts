@@ -1,6 +1,7 @@
 import type { WorkspaceGitFileStatus } from "../api";
-import { changeLetter, type ChangeLetter } from "../session/changesSummary";
-import { parentDir } from "./tree";
+import { changeLetter, CHANGE_LETTER_LABEL, type ChangeLetter } from "../session/changesSummary";
+import { splitPath } from "../workspacePaths";
+import { ancestorDirs, parentDir } from "./tree";
 
 export type GitBadgeKind = "modified" | "added" | "deleted" | "renamed" | "untracked";
 
@@ -18,8 +19,8 @@ const BADGE_KIND: Record<ChangeLetter, GitBadgeKind> = {
   M: "modified",
 };
 
-// A changed file's letter and the kind that colours it, read the way the Changes list and the
-// tree both do: untracked first, then the staged column, then the working tree.
+// A changed file's letter and the kind that colours it: untracked first, then the staged column, then
+// the working tree.
 export function gitBadge(file: WorkspaceGitFileStatus): GitBadge {
   const letter = changeLetter(file);
   return { letter, kind: BADGE_KIND[letter] };
@@ -67,6 +68,33 @@ export function capChanges(groups: ChangeGroups, limit: number | undefined, expa
   return { staged, unstaged, hidden: total - staged.length - unstaged.length, overflows };
 }
 
+// What a Changes pane says where it has no files to list.
+export type ChangesStatus = "loading" | "unreadable" | "unavailable" | "clean";
+
+export const CHANGES_STATUS_LABEL: Record<ChangesStatus, string> = {
+  loading: "Loading…",
+  unreadable: "Git status could not be read",
+  unavailable: "Git status is not available here",
+  clean: "No changes",
+};
+
+export function changesStatus(git: { enabled: boolean } | null, settled: boolean): ChangesStatus {
+  if (git === null) return settled ? "unreadable" : "loading";
+  return git.enabled ? "clean" : "unavailable";
+}
+
+// The tooltip of a renamed file's row: where it came from.
+export function renameTitle(file: { path: string; oldPath: string | null }): string | undefined {
+  return file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : undefined;
+}
+
+// What kind of change a file is and which group's diff is showing: "Modified · staged".
+export function changeFacts(file: WorkspaceGitFileStatus, staged: boolean): string {
+  const { letter, kind } = gitBadge(file);
+  const what = kind === "renamed" && file.oldPath ? `Renamed from ${splitPath(file.oldPath).base}` : CHANGE_LETTER_LABEL[letter];
+  return `${what} · ${staged ? "staged" : "unstaged"}`;
+}
+
 // The row the Changes tab has open: a file and the group whose diff it shows.
 export interface ChangeSelection {
   path: string;
@@ -87,13 +115,7 @@ export function resolveChangeSelection(selection: ChangeSelection | null, groups
 export function dirtyDirs(files: readonly WorkspaceGitFileStatus[]): Set<string> {
   const dirs = new Set<string>();
   for (const file of files) {
-    const parts = file.path.split("/");
-    parts.pop();
-    let path = "";
-    for (const part of parts) {
-      path = path ? `${path}/${part}` : part;
-      dirs.add(path);
-    }
+    for (const dir of ancestorDirs(parentDir(file.path))) dirs.add(dir);
   }
   return dirs;
 }

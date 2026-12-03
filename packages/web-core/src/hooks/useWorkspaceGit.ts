@@ -11,7 +11,7 @@ export interface WorkspaceGitOptions {
   // The status is read again when this changes.
   refreshKey: string | number;
   enabled?: boolean;
-  // A failed read keeps the last status instead of clearing it.
+  // A failed read leaves the last status in place.
   keepOnError?: boolean;
 }
 
@@ -32,7 +32,6 @@ export function useWorkspaceGit({ host, token, sessionId, refreshKey, enabled = 
 
   useEffect(() => {
     if (!enabled) return;
-    // Drops a response that arrives after a later request was issued.
     let current = true;
     fetchWorkspaceGitStatus(host, token, sessionId)
       .then((status) => {

@@ -32,8 +32,6 @@ export interface DiffStatsLoader {
   // Everything known is out of date: counts stay on screen until their rows are read again.
   invalidate: () => void;
   subscribe: (listener: () => void) => () => void;
-  // Increases whenever `get` may answer differently.
-  version: () => number;
 }
 
 interface Entry {
@@ -51,10 +49,8 @@ export function createDiffStatsLoader(read: (ref: DiffStatRef) => Promise<DiffSt
   const wanted = new Set<string>();
   const listeners = new Set<() => void>();
   let generation = 0;
-  let version = 0;
 
   const changed = () => {
-    version += 1;
     for (const listener of listeners) listener();
   };
 
@@ -108,6 +104,5 @@ export function createDiffStatsLoader(read: (ref: DiffStatRef) => Promise<DiffSt
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    version: () => version,
   };
 }

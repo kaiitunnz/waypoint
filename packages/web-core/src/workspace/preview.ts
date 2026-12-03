@@ -50,8 +50,8 @@ export function mtimeLabel(mtimeSeconds: number): string {
 
 const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
-// When a file was last edited, as the preview's facts line says it: "edited 2 min ago", then hours and
-// days, then the date. `nowMs` is the server's clock, since the time is the server's.
+// When a file was last edited: "edited 2 min ago", then hours and days, then the date. `nowMs` is the
+// server's clock, since the time is the server's.
 export function editedAgo(mtimeSeconds: number, nowMs: number): string {
   const seconds = Math.round(nowMs / 1000 - mtimeSeconds);
   if (seconds < 45) return "edited just now";

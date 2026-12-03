@@ -21,8 +21,8 @@ export interface TreePage {
 }
 
 // The most entries one request can ask for.
-export const TREE_PAGE_MAX = 2000;
-export const TREE_PAGE_DEFAULT = 500;
+const TREE_PAGE_MAX = 2000;
+const TREE_PAGE_DEFAULT = 500;
 
 export function initialTreeState(): TreeState {
   return { dirs: new Map(), expanded: new Set([""]) };

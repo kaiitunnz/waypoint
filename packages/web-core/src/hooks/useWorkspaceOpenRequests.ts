@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef } from "react";
 
 import { isAuthError, resolveWorkspacePath } from "../api";
+import type { PreviewMode } from "../workspace/openTarget";
 
-export type WorkspaceOpenEvent = { kind: "file" | "dir"; path: string; seq: number } | { kind: "root"; seq: number };
+export type WorkspaceOpenEvent = { kind: "file" | "dir"; path: string; seq: number; mode?: PreviewMode } | { kind: "root"; seq: number };
 
 export interface WorkspaceOpenRequestsOptions {
   host: string;
@@ -12,15 +13,15 @@ export interface WorkspaceOpenRequestsOptions {
   sessionId: string;
   onOpen: (event: WorkspaceOpenEvent) => void;
   onAuthFailure?: () => void;
-  // A path the workspace does not resolve. `fromBareText` marks a link the transcript made out of plain
-  // text, which should stay inert rather than announce a failure.
+  // A path the workspace does not resolve. `fromBareText` marks a link made out of plain text, which
+  // stays inert.
   onUnresolved?: (href: string, options: { fromBareText: boolean }) => void;
 }
 
 export interface WorkspaceOpenRequests {
   // Sends a path from the transcript (absolute, `~/` or relative) through the server's resolver: a file
-  // opens its preview and a folder is revealed.
-  openResolved: (href: string, options?: { fromBareText?: boolean }) => Promise<void>;
+  // opens its preview, as its Content unless `mode` asks for its Diff, and a folder is revealed.
+  openResolved: (href: string, options?: { fromBareText?: boolean; mode?: PreviewMode }) => Promise<void>;
   openFile: (path: string) => void;
   openRoot: () => void;
 }
@@ -43,12 +44,12 @@ export function useWorkspaceOpenRequests({ host, token, sessionId, onOpen, onAut
   }, []);
 
   const openResolved = useCallback(
-    async (href: string, options?: { fromBareText?: boolean }) => {
+    async (href: string, options?: { fromBareText?: boolean; mode?: PreviewMode }) => {
       const seq = ++sequence.current;
       try {
         const resolved = await resolveWorkspacePath(host, token, sessionId, href);
         if (sequence.current !== seq) return;
-        callbacks.current.onOpen({ kind: resolved.kind, path: resolved.path, seq });
+        callbacks.current.onOpen({ kind: resolved.kind, path: resolved.path, seq, mode: options?.mode });
       } catch (e) {
         if (sequence.current !== seq) return;
         if (isAuthError(e)) {

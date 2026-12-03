@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { diffStatSides } from "./diffStat";
+import { diffStatSides, hasDiffStat } from "./diffStat";
 
 const texts = (additions: number, deletions: number) => diffStatSides({ additions, deletions }).map((side) => side.text);
 
@@ -20,8 +20,12 @@ describe("diffStatSides", () => {
   it("shows nothing where no line was counted", () => {
     expect(texts(0, 0)).toEqual([]);
   });
+});
 
-  it("writes the minus as a minus sign, not a hyphen", () => {
-    expect(texts(0, 3)).toEqual(["−3"]);
+describe("hasDiffStat", () => {
+  it("is true when either side has lines", () => {
+    expect(hasDiffStat({ additions: 1, deletions: 0 })).toBe(true);
+    expect(hasDiffStat({ additions: 0, deletions: 4 })).toBe(true);
+    expect(hasDiffStat({ additions: 0, deletions: 0 })).toBe(false);
   });
 });

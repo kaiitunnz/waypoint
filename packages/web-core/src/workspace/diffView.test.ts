@@ -50,11 +50,6 @@ describe("computeSegments", () => {
     ]);
   });
 
-  it("does not fold a run shorter than the minimum", () => {
-    const rows = [line("add", null, 1), ...contexts(1, 7), line("del", 8, null)];
-    expect(computeSegments(rows).some((s) => s.type === "fold")).toBe(false);
-  });
-
   it("folds a run from the minimum number of hidden lines, not before", () => {
     // Three lines of context stay on each side of a change, so a run of n lines hides n - 6.
     const run = (n: number) => computeSegments([line("add", null, 1), ...contexts(1, n), line("del", 2, null)]);
@@ -101,6 +96,12 @@ describe("folds", () => {
     const display = buildDisplay(segments, rows, folds);
     expect(display.find((d) => d.type === "fold")).toMatchObject({ count: 57 - EXPAND_STEP });
     expect(display.slice(0, EXPAND_STEP).every((d) => d.type === "line")).toBe(true);
+  });
+
+  it("reveals the whole run with an all step", () => {
+    const display = buildDisplay(segments, rows, expandFold(spans, {}, key, "all"));
+    expect(display.some((d) => d.type === "fold")).toBe(false);
+    expect(display).toHaveLength(rows.length);
   });
 
   it("reveals the lines above the content below with an up step", () => {
@@ -188,5 +189,7 @@ describe("chooseLayout", () => {
     expect(chooseLayout(null, false)).toBe("inline");
     expect(chooseLayout("inline", true)).toBe("inline");
     expect(chooseLayout("split", false)).toBe("split");
+    expect(chooseLayout("split", true, false)).toBe("inline");
+    expect(chooseLayout(null, true, false)).toBe("inline");
   });
 });

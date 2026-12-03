@@ -8,7 +8,7 @@ import { summarizeChanges } from "../session/changesSummary";
 import { sessionFilesHref } from "../shellNav";
 import { findKeyAction } from "../workspace/find";
 import { dirtyDirs, indexByPath, splitChanges, type ChangeGroups } from "../workspace/gitChanges";
-import { diffFallsBack, planOpen, type PreviewMode, type WorkspaceOpen } from "../workspace/openTarget";
+import { diffFallsBack, planOpen, type ExplorerPane, type PreviewMode, type WorkspaceOpen } from "../workspace/openTarget";
 import { mtimeLabel } from "../workspace/preview";
 import { parentDir } from "../workspace/tree";
 import { useCopied } from "./use-copied";
@@ -17,8 +17,6 @@ import { useWorkspaceDiff, type WorkspaceDiffState } from "./useWorkspaceDiff";
 import { useWorkspaceFile, type WorkspaceFileState } from "./useWorkspaceFile";
 import { useWorkspaceFind, type WorkspaceFind } from "./useWorkspaceFind";
 import { useWorkspaceGit } from "./useWorkspaceGit";
-
-export type { PreviewMode, WorkspaceOpen };
 
 export interface WorkspaceExplorerOptions {
   host: string;
@@ -31,7 +29,7 @@ export interface WorkspaceExplorerOptions {
   active?: boolean;
   // Git is read again when this changes, such as the session's status at the end of a turn.
   statusKey?: string;
-  // A failed git read keeps the last status instead of clearing it.
+  // A failed git read leaves the last status in place.
   keepGitOnError?: boolean;
   // An open request as props, with `revealSeq` repeating a request for the same target.
   initialPath?: string;
@@ -72,8 +70,8 @@ export interface WorkspaceExplorer {
   mtime: string | null;
   fullPageHref: string;
   // Which of tree and preview shows where the two stack.
-  pane: "tree" | "preview";
-  setPane: (pane: "tree" | "preview") => void;
+  pane: ExplorerPane;
+  setPane: (pane: ExplorerPane) => void;
 
   // Opening.
   selectFile: (path: string) => Promise<void>;
@@ -101,8 +99,8 @@ const REFRESH_FLASH_MS = 600;
 const NO_FILES: readonly WorkspaceGitFileStatus[] = [];
 
 // The state of a workspace explorer apart from its tree: git, the changes list, Go to file, the open
-// file and its diff, and the requests to open something. The tree is its own hook so that a screen
-// can keep it where it likes.
+// file and its diff, and the requests to open something. The tree is a separate hook, so a screen can
+// mount it apart from this state.
 export function useWorkspaceExplorer({
   host,
   token,
@@ -118,7 +116,7 @@ export function useWorkspaceExplorer({
   const file = useWorkspaceFile(host, token, sessionId);
   const { openPath, openFile, reset: resetFile, silentRefresh } = file;
   const [root, setRoot] = useState<WorkspaceTreePage["root"] | null>(null);
-  const [pane, setPane] = useState<"tree" | "preview">("tree");
+  const [pane, setPane] = useState<ExplorerPane>("tree");
   const [revealDir, setRevealDir] = useState<string | null>(null);
   const [ownRevealSeq, setOwnRevealSeq] = useState(0);
   const [changesCollapsed, setChangesCollapsed] = useState(false);
@@ -176,8 +174,8 @@ export function useWorkspaceExplorer({
     [resetFile, openFile],
   );
 
-  // A request from outside (a transcript link) may name a file the last reads do not know yet, so
-  // git and the open folders are read again, and a Diff is checked against that read.
+  // A request from outside may name a file the last reads do not know yet, so git and the open
+  // folders are read again, and a Diff is checked against that read.
   const openTarget = useCallback(
     (target: WorkspaceOpen) => {
       setOwnRevealSeq((seq) => seq + 1);
@@ -254,7 +252,6 @@ export function useWorkspaceExplorer({
     [openFile],
   );
 
-  // A found file opens, its folder is revealed in the tree, and the search closes.
   const pickFindResult = useCallback(
     (path: string) => {
       setRevealDir(parentDir(path));

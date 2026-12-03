@@ -1,13 +1,14 @@
 import type { EventDiffPreviewFile } from "../events";
 import type { DiffLine } from "../highlight";
+import { lineNumberWidth } from "./preview";
 
 // Below this container width the side-by-side layout is too cramped, so a diff opens inline until
 // the reader picks Split.
 export const SPLIT_MIN_WIDTH = 720;
-// Unchanged lines kept next to each change; longer runs fold into one row the reader can open, so
-// a small edit in a big file reads compactly.
-export const CONTEXT = 3;
-export const MIN_FOLD = 4;
+// Unchanged lines kept next to each change.
+const CONTEXT = 3;
+// The fewest hidden unchanged lines worth a fold.
+const MIN_FOLD = 4;
 // Lines one step reveals from a fold.
 export const EXPAND_STEP = 20;
 
@@ -51,7 +52,7 @@ export function gutterWidth(rows: readonly DiffLine[]): string {
     if (row.oldNo && row.oldNo > max) max = row.oldNo;
     if (row.newNo && row.newNo > max) max = row.newNo;
   }
-  return `${String(max).length}ch`;
+  return lineNumberWidth(max);
 }
 
 // Keep CONTEXT unchanged lines around every change and mark the longer runs of untouched context,
@@ -194,7 +195,11 @@ export function diffEmptyReason(file: EventDiffPreviewFile | undefined, rows: re
   return null;
 }
 
+// Narrower than this, a diff is Inline only: there is no Split to choose.
+export const SPLIT_CHOICE_MIN_WIDTH = 520;
+
 // The layout in use: the reader's choice, else Split where the container has the room.
-export function chooseLayout(override: DiffLayout | null, wide: boolean): DiffLayout {
+export function chooseLayout(override: DiffLayout | null, wide: boolean, roomy = true): DiffLayout {
+  if (!roomy) return "inline";
   return override ?? (wide ? "split" : "inline");
 }

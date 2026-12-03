@@ -2,7 +2,6 @@ import type { WorkspaceGitFileStatus, WorkspaceGitStatus } from "../api";
 
 export type ChangeLetter = "M" | "A" | "D" | "R" | "C" | "U";
 
-// What a change letter stands for, as a label for the letter.
 export const CHANGE_LETTER_LABEL: Record<ChangeLetter, string> = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", C: "Copied", U: "Untracked" };
 
 export interface ChangedFile {

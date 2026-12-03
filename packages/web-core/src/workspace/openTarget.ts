@@ -2,6 +2,9 @@ import { parentDir } from "./tree";
 
 export type PreviewMode = "content" | "diff";
 
+// Which column of a stacked explorer shows.
+export type ExplorerPane = "tree" | "preview";
+
 // Something to show in the explorer: a file (opened in the preview) or a folder (revealed in the tree).
 export interface WorkspaceOpen {
   kind: "file" | "dir";
@@ -9,8 +12,6 @@ export interface WorkspaceOpen {
   // A file opens as its Content unless asked for its Diff; a Diff of a file git does not list as
   // changed falls back to its Content once git has answered.
   mode?: PreviewMode;
-  // The staged slice of a Diff, else the working tree against HEAD.
-  staged?: boolean;
   // Open the way to the file in the tree and select it; on unless false.
   reveal?: boolean;
 }
@@ -20,9 +21,9 @@ export interface WorkspaceOpen {
 export interface OpenPlan {
   kind: WorkspaceOpen["kind"];
   revealDir: string | null;
-  pane: "tree" | "preview";
+  pane: ExplorerPane;
   previewMode: PreviewMode;
-  // The slice a Diff shows; undefined leaves the last choice.
+  // The slice a Diff shows (the working tree against HEAD); undefined leaves the last choice.
   diffStaged: boolean | undefined;
   // The file whose Diff is to be checked against git, or null.
   diffCheck: string | null;
@@ -38,7 +39,7 @@ export function planOpen(target: WorkspaceOpen): OpenPlan {
     revealDir: target.reveal === false ? null : parentDir(target.path),
     pane: "preview",
     previewMode: target.mode ?? "content",
-    diffStaged: target.staged ?? (diff ? false : undefined),
+    diffStaged: diff ? false : undefined,
     diffCheck: diff ? target.path : null,
   };
 }

@@ -56,6 +56,12 @@ describe("railFolds", () => {
     expect(railFolds({ ...wide, screenWidth: 1376, paneWidth: 560 })).toBe(false);
   });
 
+  it("folds only below the width the conversation keeps", () => {
+    // 1376 - 272 - 608 = 496 stays; one pixel more of pane leaves 495.
+    expect(railFolds({ ...wide, screenWidth: 1376, paneWidth: 608 })).toBe(false);
+    expect(railFolds({ ...wide, screenWidth: 1376, paneWidth: 609 })).toBe(true);
+  });
+
   it("never folds for the narrow Overview and Settings pane, however tight the window", () => {
     expect(railFolds({ ...wide, paneWide: false, screenWidth: 900, paneWidth: 340 })).toBe(false);
   });

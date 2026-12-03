@@ -134,6 +134,7 @@ export function useWorkspaceTree({
     for (const dir of latest.current.expanded) {
       void fetchDir(dir, refreshLimit(latest.current.dirs.get(dir)?.entries.length ?? 0));
     }
+    // `fetchDir` and `latest` are read as they stand; only `refreshSeq` triggers a refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSeq, enabled]);
 

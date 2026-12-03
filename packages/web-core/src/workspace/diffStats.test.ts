@@ -114,7 +114,7 @@ describe("createDiffStatsLoader", () => {
     expect(pending).toHaveLength(1);
   });
 
-  it("takes counts recorded elsewhere as read", async () => {
+  it("takes counts recorded elsewhere as read", () => {
     const { read, pending } = manualReader();
     const loader = createDiffStatsLoader(read);
     loader.record(ref("a"), { additions: 2, deletions: 5 });
@@ -123,7 +123,7 @@ describe("createDiffStatsLoader", () => {
     expect(loader.get(ref("a"))).toEqual({ additions: 2, deletions: 5 });
   });
 
-  it("reads the same file again when its status changes", async () => {
+  it("reads the same file again when its status changes", () => {
     const { read, pending } = manualReader();
     const loader = createDiffStatsLoader(read);
     loader.request(ref("a", false, " M"));
@@ -137,11 +137,9 @@ describe("createDiffStatsLoader", () => {
     let calls = 0;
     const stop = loader.subscribe(() => (calls += 1));
     loader.request(ref("a"));
-    const before = loader.version();
     pending[0].settle({ additions: 1, deletions: 1 });
     await tick();
     expect(calls).toBe(1);
-    expect(loader.version()).toBeGreaterThan(before);
     stop();
     loader.invalidate();
     expect(calls).toBe(1);

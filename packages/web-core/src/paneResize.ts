@@ -5,8 +5,8 @@ export interface PaneWidthConfig {
   max: number;
   // A width this close to the default is the default.
   snap: number;
-  // The side of the pane its seam is on: "right" for a pane that sits left of the content it
-  // yields to, "left" for one on the right. The seam drags the pane wider by moving away from it.
+  // The pane edge that carries the seam: "right" for a pane left of its content (the default), "left"
+  // for a pane on the right, which grows as the pointer moves left.
   edge?: "right" | "left";
   // The share of the window a pane may take; half by default.
   viewportShare?: number;
@@ -28,7 +28,7 @@ export function snapPaneWidth(width: number, config: PaneWidthConfig, viewport?:
   return Math.abs(clamped - config.defaultWidth) <= config.snap ? undefined : clamped;
 }
 
-export const PANE_KEY_STEP = 24;
+const PANE_KEY_STEP = 24;
 
 // How far a pane grows when the pointer moves `dx` pixels to the right.
 export function paneDragDelta(config: PaneWidthConfig, dx: number): number {

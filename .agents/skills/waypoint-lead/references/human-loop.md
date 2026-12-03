@@ -3,7 +3,7 @@
 ## Whose call
 
 - **HOW** (mechanism, structure, naming, tests, verification) delivers the same thing. Decide it yourself and log it.
-- **WHAT** (a capability added, narrowed or dropped; user-visible behaviour and design; a new limit or permission; scope; a data migration; a destructive or security-sensitive step) is the human's. Route it when you find it, before anything is built on it. A plan that mentions it is not their approval.
+- **WHAT** (a capability added, narrowed or dropped; user-visible behaviour and design; a new limit or permission; scope; a data migration; anything destructive or security-sensitive) is the human's. Route it when you find it, before anything is built on it. A plan that mentions it is not their approval.
 
 ## Asking
 

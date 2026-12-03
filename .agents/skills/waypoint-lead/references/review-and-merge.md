@@ -22,7 +22,7 @@ Relay the human's feedback as [`human-loop.md`](human-loop.md) says.
 
 ## The finalization gate
 
-Send the gate the runbook records for the worker's preset, with its context checked as before any follow-up:
+Send the gate the runbook records for the worker's preset, ending with the restart line for a lease holder ([`brief.md`](brief.md), "Send lines"), with the worker's context checked as before any follow-up:
 
 1. Wait for the worker's turn to end (`waypoint sessions wait <sid> --until idle,awaiting_answer,exited,error`); handle an exit or error first.
 2. Send it verbatim and alone: no `[wp-msg]` header and no message right behind it. Two messages in a row merge into one turn, and a slash command runs only at the start of a message. The worker would read a headerless message as the human's; its brief already says the gate is yours. Confirm the worker turned `running`.
@@ -47,7 +47,7 @@ Confirm each finding, then send a fix message. The gate and the final review run
 
 ## The human's review
 
-Where the setup requires it, ask through the inbox: a required approval (merge, or changes needed), screenshots or a running build, and the steps to try. On "changes needed", send a fix message, then ask again.
+Where the setup requires it, ask through the inbox: a required approval (merge, or changes needed), screenshots or a running build, and the steps to try. On "changes needed", send a fix message, and ask again once you have reviewed the fix.
 
 ## Merge
 

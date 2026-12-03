@@ -69,7 +69,7 @@ My finalization prompt arrives without a [wp-msg] header (<its first words> ... 
 ## Notes, questions and report
 - Before you start, confirm you can reach me: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL> started"`.
 - Keep <notes file: an untracked path in your worktree> current: done, next, open questions. A context watcher is armed on you; I may ask you to park, then compact you.
-- Decisions not settled here about what is delivered (behaviour, design, scope, limits, permissions, data migrations, destructive or security-sensitive steps) are mine to route: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL>: <question>"`, then carry on only with what the answer cannot change, or wait. Challenge anything I state that the code contradicts.
+- Decisions not settled here about what is delivered (behaviour, design, scope, limits, permissions, data migrations, anything destructive or security-sensitive) are mine to route: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL>: <question>"`, then carry on only with what the answer cannot change, or wait. Challenge anything I state that the code contradicts.
 - End a turn only by continuing work or by messaging me.
 - Report when <done condition, e.g. PR open, CI green, verified>: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL>: <PR URL>, head, summary, evidence, screenshot paths, scratch paths, known gaps"`. Then stop and wait for my review.
 ```

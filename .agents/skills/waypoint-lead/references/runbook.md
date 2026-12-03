@@ -1,11 +1,11 @@
 # Runbook
 
-`runbook.md` in your records folder, one per effort, written for a reader with no memory of it: you, after a compaction. Briefs and archived worker records sit beside it.
+`runbook.md` in your records folder, one per effort. Briefs and archived worker records sit beside it.
 
 ## Discipline
 
 - Update it on every state change: ruling, spawn, send, report, review, gate, merge, deploy, reap, park, go.
-- Write review findings down as you confirm them: an unsent finding does not survive a compaction otherwise.
+- Write review findings down as you confirm them: a compaction loses an unsent finding.
 - Keep **one NOW snapshot** at the top and rewrite it. Lasting facts move into the sections below.
 - Edit sections in place. Never regenerate the file from memory.
 - Rulings quote the human, with the date. A newer ruling marks the one it supersedes. A one-off permission names exactly what it covers.
@@ -18,7 +18,7 @@
 # <effort>: lead runbook
 
 Lead session: <sid>. Procedure: <absolute path to this skill>/SKILL.md.
-Read both after any compaction, restart or machine move.
+Read this runbook and that file after any compaction, restart or machine move.
 
 ## NOW (<date time>)
 - State: running | waiting on <what> | PARKED

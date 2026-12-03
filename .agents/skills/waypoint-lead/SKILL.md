@@ -12,7 +12,7 @@ The **runbook** is your memory: a reader with no other context must be able to r
 
 Your records (runbook, briefs, worker archives) live in one folder of your own checkout, `tmp/lead/<effort>/` unless the project says otherwise: ignored by git, outside any worker's worktree or scratch folder. If its `runbook.md` exists, go to [resume](#compaction-and-resume).
 
-This procedure leans on sibling skills. Read each when its step comes up, and tell the human if one is missing: `waypoint-subagents` (CLI preflight; spawning, steering and reaping workers), `waypoint-comms` (messages between sessions), `waypoint-context` (context watchers and compaction), `waypoint` (session CLI and inbox), `waypoint-worktree` (git in a shared tree). `<this skill>` is the directory holding this file.
+Read each sibling skill when its step comes up, and tell the human if one is missing: `waypoint-subagents` (CLI preflight; spawning, steering and reaping workers), `waypoint-comms` (messages between sessions), `waypoint-context` (context watchers and compaction), `waypoint` (session CLI and inbox), `waypoint-worktree` (git in a shared tree). `<this skill>` is the directory holding this file.
 
 ## 1. Confirm the setup
 
@@ -20,19 +20,19 @@ Before the first item, while the human is with you, ask (ask-question tool) them
 
 - **Queue:** the goal, its items (one pull request each) and their order.
 - **Pace:** one worker at a time (the default) or more; continue after each item or park.
-- **Workers:** the preset or presets. Check each with `waypoint presets show`: an unattended worker needs a permission mode that doesn't stall it, and a sandboxed one may not reach the `waypoint` CLI to message you.
+- **Workers:** the preset or presets. Check each (`waypoint-subagents`, `references/permissions.md`); a sandboxed agent may not reach the `waypoint` CLI to message you.
 - **Merging:** who merges.
 - **Human review:** which pull requests the human reviews before the merge.
 - **Deploys:** whether you, and workers from their worktrees (unmerged code in front of the human), may deploy and restart services, and what needs asking first.
 - **Dev-loop line and finalization gate:** their wording for what starts a worker and what finishes it, or your offer of the defaults.
 
-Work out each project slot of the template in [`references/runbook.md`](references/runbook.md) from the repository and the human's words, and confirm the ones you inferred. For each preset, settle the dev-loop line, review-loop line and gate you will send: a skill form only where the worker's agent has the skill (`waypoint-subagents`, `references/spawn-and-poll.md`), in that agent's invocation syntax, else the form naming a file under `<this skill>/references/` (the forms: `references/brief.md`, `references/review-and-merge.md`).
+Work out each project slot of the template in [`references/runbook.md`](references/runbook.md) from the repository and the human's words, and confirm the ones you inferred. For each preset, settle the dev-loop line, review-loop line and gate you will send ([`references/brief.md`](references/brief.md), "Send lines").
 
 Done when you have every answer and slot.
 
 ## 2. Start the runbook
 
-Create `runbook.md` in your records folder from the same template, with the setup, slots, rulings (quoted with dates) and queue. Start a context watcher on your own session with the runbook as `--handoff` (`waypoint-context`, "Commands"), and show the human the `allow_rule` it prints: compacting yourself needs it.
+Create `runbook.md` in your records folder from the same template, with the setup, slots, rulings (quoted with dates) and queue. Start a context watcher on your own session with the runbook as `--handoff` (`waypoint-context`, "Commands").
 
 Done when the runbook holds the setup, the queue and a NOW snapshot, and your watcher runs.
 
@@ -113,7 +113,7 @@ Rewrite the NOW snapshot before every compaction. Compact a worker by asking it 
 
 **Resume** after a compaction, restart, reattach or machine move, and on go, before anything else:
 
-1. Read this file again from disk (you cannot invoke this skill yourself), then the whole runbook, NOW first.
+1. Read this file again from disk (you cannot invoke this skill yourself), then [`references/environment.md`](references/environment.md) and the whole runbook, NOW first.
 2. If it says PARKED and the human has not said go, wait.
 3. Check the runbook against reality: `waypoint sessions list --mine`, open pull requests, worktrees, the watchers (`waypoint-context`, `status`), what serves each leased service, each worker's latest report, and the inbox items, including answers given while you were away. Observed state wins; correct the runbook.
 4. Re-arm what died: watchers, inbox waits, and backstops for workers that should be working. Reattach only sessions that are `exited` or `error` (reattaching a live one restarts it), and message only workers that should be working.

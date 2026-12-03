@@ -10,30 +10,23 @@
 
 ## Fix messages
 
-Before a follow-up to a watched worker, check its context (`waypoint-context`, "Re-drive"). Send one message with:
+Before a follow-up to a watched worker, check its context (`waypoint-context`, `references/alerts.md`, "Re-drive"). Send one message with:
 
 - the `[wp-msg from=<lead> reply-to=<lead>]` header, without which the worker reads it as the human's;
 - numbered findings: `file:line`, the defect, a failing scenario, the fix wanted, the test wanted;
 - what is decided as out of this pull request;
 - what to rerun and report;
-- last, the review-loop line: `Use /loop-revise before reporting.`, or without that skill `Follow <this skill>/references/revise-loop.md before reporting.` For a small round, add that it covers only these fixes.
+- last, the review-loop line the runbook records for its preset. For a small round, add that it covers only these fixes.
 
 Relay the human's feedback as [`human-loop.md`](human-loop.md) says.
 
 ## The finalization gate
 
-Use the human's wording from the runbook. Without one, offer them:
-
-- `/loop-revise to clean up the code: remove unnecessary code, refactor for clean architecture, and trim docs and comments to the project's doc style.`
-- For a worker without that skill, the same text starting `Follow <this skill>/references/revise-loop.md to clean up the code: ...`
-- For a worker that holds a lease, add `Restart the stack at the end.`
-
-Then, with its context checked as before any follow-up:
+Send the gate the runbook records for the worker's preset, with its context checked as before any follow-up:
 
 1. Wait for the worker's turn to end (`waypoint sessions wait <sid> --until idle,awaiting_answer,exited,error`); handle an exit or error first.
-2. Send the gate verbatim and alone: no `[wp-msg]` header and no message right behind it. Two messages in a row merge into one turn, and a slash command runs only at the start of a message. Confirm the worker turned `running`.
-3. With no header, the worker reads it as the human's, so its brief must already say that it is yours.
-4. Review what the gate changed.
+2. Send it verbatim and alone: no `[wp-msg]` header and no message right behind it. Two messages in a row merge into one turn, and a slash command runs only at the start of a message. The worker would read a headerless message as the human's; its brief already says the gate is yours. Confirm the worker turned `running`.
+3. Review what the gate changed.
 
 ## Final review
 
@@ -48,19 +41,19 @@ Brief each reviewer with:
 - its focus;
 - read-only: change nothing, restart nothing, message no session.
 
-Reviewers run `/review-diff HEAD <merge-base>` in a detached worktree at the head where that skill is installed, else they use the checklist in [`revise-loop.md`](revise-loop.md).
+Reviewers run `/review-diff HEAD <merge-base>` in a detached worktree at the head where that skill is installed, else they use the checklist in [`revise-loop.md`](revise-loop.md). Wait for session reviewers in the background (`waypoint sessions wait`), read their output and delete them.
 
-Confirm each finding, then send a fix message. After it, as after any later finding, review the fix as a delta and check CI. The gate and the final review run again only when the fix is large or reshapes the change.
+Confirm each finding, then send a fix message. The gate and the final review run again only when a fix is large or reshapes the change.
 
 ## The human's review
 
-Where the setup requires it, ask through the inbox: a required approval (merge, or changes needed), screenshots or a running build, and the steps to try. On "changes needed": fix message, delta review, ask again.
+Where the setup requires it, ask through the inbox: a required approval (merge, or changes needed), screenshots or a running build, and the steps to try. On "changes needed", send a fix message, then ask again.
 
 ## Merge
 
 Merge only as the setup allows, on a head covered by a clean final review and its delta reviews, with green CI and any approval the setup requires; pin the head (`gh pr merge --match-head-commit <sha>`). A later commit needs a delta review, CI again, and a new approval when what the human saw changed. When the human merges, ask through the inbox with a required approval they answer once merged, then confirm the pull request shows merged.
 
-Even under a standing permission to merge, ask first about product or design decisions, scope changes, data migrations, security-sensitive changes and anything destructive.
+A standing permission to merge does not cover a **WHAT** ([`human-loop.md`](human-loop.md), "Whose call"): ask first.
 
 When the main branch has moved and conflicts or overlaps, have the branch brought up to date by the project's git rules and re-verified.
 

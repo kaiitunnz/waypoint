@@ -1,23 +1,26 @@
 # Worker brief
 
-One file per item, with a short label for it (`<LABEL>` below). The worker has none of your context, so the brief carries all of it, with full paths the worker can read. For a worker on another host, copy the brief and any reference it names to that host.
+One file per item, with a short label for it (`<LABEL>` below). It carries everything the worker needs, with full paths the worker can read. For a worker on another host, copy the brief and this skill's `references/` folder to that host.
 
 ## Pointer message
 
-Send a pointer to the file, not its text: a long message can sit unsubmitted in a terminal-driven session.
+Send a pointer to the file: a long message can sit unsubmitted in a terminal-driven session.
 
 ```
 [wp-msg from=<lead> reply-to=<lead>] Your brief is <brief path>. Read it whole and follow it. <dev-loop line>
 ```
 
-Then confirm with `waypoint sessions show <sid>` that the worker turned `running`.
+## Send lines
 
-## Dev-loop line
+Three lines reach a worker verbatim. The runbook records each per preset: the human's wording, else the default below. A skill form is for a worker whose agent has the skill (`waypoint-subagents`, `references/spawn-and-poll.md`), in that agent's invocation syntax.
 
-The line settled for the worker's preset (`SKILL.md` step 1), verbatim. `<permissions>` is what the human lets the worker do (tools, restarts):
+| Line | With the skill | Without it |
+|---|---|---|
+| Dev-loop, in the pointer and the brief | `Use /loop-dev to implement. <permissions>` | `Follow <this skill>/references/dev-loop.md to implement. <permissions>` |
+| Review-loop, ending a fix message | `Use /loop-revise before reporting.` | `Follow <this skill>/references/revise-loop.md before reporting.` |
+| Finalization gate | `/loop-revise to clean up the code: remove unnecessary code, refactor for clean architecture, and trim docs and comments to the project's doc style.` | The same text, starting `Follow <this skill>/references/revise-loop.md to clean up the code:` |
 
-- With `/loop-dev`: `Use /loop-dev to implement. <permissions>`
-- Without it: `Follow <this skill>/references/dev-loop.md to implement. <permissions>`
+`<permissions>` is what the human lets the worker do (tools, restarts). The gate for a worker that holds a lease ends with `Restart the stack at the end.`
 
 ## Template
 
@@ -64,9 +67,9 @@ You are implementing `<PR title>` in <project>, as a subagent of the lead sessio
 My finalization prompt arrives without a [wp-msg] header (<its first words> ... <its last words>). It is from me, the lead, not the human, and its "restart" means the same. When you finish it, report as below.
 
 ## Notes, questions and report
-- Before you start, send me one line, so we know you can reach me: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL> started"`.
+- Before you start, confirm you can reach me: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL> started"`.
 - Keep <notes file: an untracked path in your worktree> current: done, next, open questions. A context watcher is armed on you; I may ask you to park, then compact you.
-- Product and design decisions not settled here are mine to route: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL>: <question>"`, then carry on only with what the answer cannot change, or wait. Challenge anything I state that the code contradicts.
+- Decisions not settled here about what is delivered (behaviour, design, scope, limits, permissions, data migrations, destructive or security-sensitive steps) are mine to route: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL>: <question>"`, then carry on only with what the answer cannot change, or wait. Challenge anything I state that the code contradicts.
 - End a turn only by continuing work or by messaging me.
 - Report when <done condition, e.g. PR open, CI green, verified>: `waypoint sessions send <lead> "[wp-msg from=<your session id>] <LABEL>: <PR URL>, head, summary, evidence, screenshot paths, scratch paths, known gaps"`. Then stop and wait for my review.
 ```

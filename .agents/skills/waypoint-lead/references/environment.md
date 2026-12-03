@@ -1,6 +1,6 @@
 # Shared environment
 
-Rules for you and every worker; a brief carries the ones that apply to it.
+Your rules for what you share with the human and other sessions; a brief carries the ones that apply to its worker.
 
 ## Leases on a shared stack
 
@@ -8,7 +8,6 @@ A stack the human uses daily has a **lease** for each part that restarts on its 
 
 - Only the holder deploys from its worktree, and it keeps the services working for the human.
 - Everyone else tests on their own preview server, on a unique port.
-- Each brief says what "restart the stack" means for that worker.
 - Before restarting something others use, tell them. Restarting a server that runs sessions can interrupt them: check `waypoint sessions list`.
 - A lease lasts until the holder's item is merged and you have redeployed from the main branch.
 
@@ -29,6 +28,5 @@ Your harness's own background jobs wake you when they finish; add no timer for t
 
 ## Machine
 
-- Temporary files go in a scratch folder on local disk; durable records go in your records folder.
+- Temporary files go in a scratch folder on local disk.
 - In a container, `nproc` may report the whole machine. Read the CPU quota (`/sys/fs/cgroup/cpu.max`) and cap parallel jobs.
-- A reboot or machine move stops sessions, background jobs and watchers: follow "Compaction and resume" in `SKILL.md`.

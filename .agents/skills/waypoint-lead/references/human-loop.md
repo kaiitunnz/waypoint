@@ -22,7 +22,7 @@ Pass the human's answers and feedback to the worker verbatim, quoted, with their
 ## UI choices
 
 - Settle behaviour first (placement, contents, states, flows), then appearance.
-- For any choice the human would judge by seeing it, show rendered mockups, not descriptions: the target viewports and themes, one frame per scenario, every variant side by side with a one-line caption. The worker renders them.
+- For any choice the human would judge by seeing it, show rendered mockups: the target viewports and themes, one frame per scenario, every variant side by side with a one-line caption. The worker renders them.
 - The human picks; the worker builds only the pick.
 
 ## Device test rounds
@@ -30,8 +30,8 @@ Pass the human's answers and feedback to the worker verbatim, quoted, with their
 When only the human's device can show or verify something:
 
 - One inbox item per round, posted with `--from-session-id <worker sid>`, so the screenshots they reply with land where the worker reads them. You still run the wait and tell the worker.
-- Exact steps. Ask for counts as required option questions (0, 1, 2, 3 or more), not free text.
-- Give the human something safe to act on (practice fields in the item, or test data), so nothing real is touched.
+- Exact steps. Ask for counts as required option questions (0, 1, 2, 3 or more).
+- Give the human something safe to act on (practice fields in the item, or test data).
 - Any diagnostic added for the test is removed before the pull request.
 - After an inconclusive round, finish on what the evidence supports and state what stays unverified.
 

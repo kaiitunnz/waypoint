@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+
+import type { WorkspaceFile } from "../api";
+import { isImagePath, isMarkdownPath, lineNumberWidth, plainFileLines, previewKind } from "./preview";
+
+const file = (path: string, patch: Partial<WorkspaceFile> = {}): WorkspaceFile => ({
+  path,
+  size: 10,
+  mtime: 1,
+  truncated: false,
+  binary: false,
+  content: "text",
+  ...patch,
+});
+
+describe("path kinds", () => {
+  it("knows images and Markdown by extension, in any case", () => {
+    expect(isImagePath("assets/Logo.PNG")).toBe(true);
+    expect(isImagePath("a.svg")).toBe(true);
+    expect(isImagePath("a.txt")).toBe(false);
+    expect(isImagePath("png")).toBe(false);
+    expect(isMarkdownPath("docs/README.md")).toBe(true);
+    expect(isMarkdownPath("NOTES.MARKDOWN")).toBe(true);
+    expect(isMarkdownPath("a.mdx")).toBe(false);
+  });
+});
+
+describe("previewKind", () => {
+  it("is binary or too large where the server sent no content", () => {
+    expect(previewKind(file("a.bin", { binary: true, content: null }), false)).toBe("binary");
+    expect(previewKind(file("a.txt", { truncated: true, content: null }), false)).toBe("too-large");
+  });
+
+  it("shows a binary image as the image, and a failed one as the failure", () => {
+    const png = file("a.png", { binary: true, content: null });
+    expect(previewKind(png, false)).toBe("image");
+    expect(previewKind(png, true)).toBe("image-error");
+  });
+
+  it("keeps v1's reading where a binary image is a binary file", () => {
+    const png = file("a.png", { binary: true, content: null });
+    expect(previewKind(png, false, { imageFirst: false })).toBe("binary");
+    expect(previewKind(file("a.svg"), false, { imageFirst: false })).toBe("image");
+    expect(previewKind(file("a.svg"), true, { imageFirst: false })).toBe("image-error");
+  });
+
+  it("renders Markdown unless it is empty, and anything else as code", () => {
+    expect(previewKind(file("a.md"), false)).toBe("markdown");
+    expect(previewKind(file("a.md", { content: "" }), false)).toBe("code");
+    expect(previewKind(file("a.py"), false)).toBe("code");
+  });
+});
+
+describe("plainFileLines and lineNumberWidth", () => {
+  it("gives a blank line no tokens", () => {
+    expect(plainFileLines("a\n\nb")).toEqual([[{ text: "a", className: "" }], [], [{ text: "b", className: "" }]]);
+  });
+
+  it("sizes the gutter to the digits of the last line number", () => {
+    expect(lineNumberWidth(9)).toBe("1ch");
+    expect(lineNumberWidth(10)).toBe("2ch");
+    expect(lineNumberWidth(12000)).toBe("5ch");
+  });
+});

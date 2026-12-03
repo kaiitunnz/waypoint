@@ -1,0 +1,47 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+import { fetchWorkspaceGitStatus, type WorkspaceGitStatus } from "../api";
+
+export interface WorkspaceGitOptions {
+  host: string;
+  token: string;
+  sessionId: string;
+  // The status is read again when this changes.
+  refreshKey: string | number;
+  enabled?: boolean;
+  // A failed read keeps the last status instead of clearing it.
+  keepOnError?: boolean;
+}
+
+export interface WorkspaceGit {
+  // Null while loading, after a failed read (unless `keepOnError`) and for another session's result.
+  status: WorkspaceGitStatus | null;
+  // An answer, or a failure, has arrived for this session.
+  settled: boolean;
+}
+
+export function useWorkspaceGit({ host, token, sessionId, refreshKey, enabled = true, keepOnError = false }: WorkspaceGitOptions): WorkspaceGit {
+  const [loaded, setLoaded] = useState<{ sessionId: string; status: WorkspaceGitStatus | null } | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    // Drops a response that arrives after a later request was issued.
+    let current = true;
+    fetchWorkspaceGitStatus(host, token, sessionId)
+      .then((status) => {
+        if (current) setLoaded({ sessionId, status });
+      })
+      .catch(() => {
+        if (!current) return;
+        setLoaded((prev) => (keepOnError && prev?.sessionId === sessionId ? prev : { sessionId, status: null }));
+      });
+    return () => {
+      current = false;
+    };
+  }, [host, token, sessionId, refreshKey, enabled, keepOnError]);
+
+  const mine = loaded?.sessionId === sessionId;
+  return { status: mine ? loaded.status : null, settled: mine };
+}

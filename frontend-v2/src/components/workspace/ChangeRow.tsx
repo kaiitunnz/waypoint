@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import type { WorkspaceGitFileStatus } from "@waypoint/web-core/api";
 import { statusSignature } from "@waypoint/web-core/workspace/diffStats";
@@ -27,7 +27,7 @@ interface ChangeRowProps {
 // row is on screen.
 export function ChangeRow({ file, staged, selected, onOpen }: ChangeRowProps) {
   const { stats } = useWorkspace();
-  const { get, request, release } = stats;
+  const { get, request, release, subscribe } = stats;
   const [ref, visible] = useInView<HTMLButtonElement>();
   const key = useMemo(() => ({ path: file.path, staged, signature: statusSignature(file) }), [file, staged]);
   useEffect(() => {
@@ -35,7 +35,12 @@ export function ChangeRow({ file, staged, selected, onOpen }: ChangeRowProps) {
     request(key);
     return () => release(key);
   }, [visible, key, request, release]);
-  const stat = get(key);
+  // The row repaints when its own count lands, and nothing else does.
+  const stat = useSyncExternalStore(
+    subscribe,
+    () => get(key),
+    () => undefined,
+  );
   const { name, dir } = splitDir(file.path);
   const moved = file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : undefined;
 

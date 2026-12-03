@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { fetchWorkspaceGitDiff } from "../api";
 import { createDiffStatsLoader, type DiffStat, type DiffStatRef, type DiffStatsLoader } from "../workspace/diffStats";
@@ -12,8 +12,9 @@ export interface DiffStats {
   release: (ref: DiffStatRef) => void;
   // A diff the preview already read, which spares a second fetch of the same whole-file diff.
   record: (ref: DiffStatRef, stat: DiffStat) => void;
-  // Changes whenever a count may have changed, so what holds this object sees it.
-  version: number;
+  // Called when a count may have changed; `get` then answers differently. A row subscribes through
+  // `useSyncExternalStore` so that only it re-renders.
+  subscribe: (listener: () => void) => () => void;
 }
 
 // ±counts for the Changes rows. The status endpoint has none, so a row's counts are read from its diff,
@@ -28,8 +29,6 @@ export function useDiffStats(host: string, token: string, sessionId: string, ref
       }),
     [host, token, sessionId],
   );
-  const version = useSyncExternalStore(loader.subscribe, loader.version, loader.version);
-
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
@@ -40,5 +39,5 @@ export function useDiffStats(host: string, token: string, sessionId: string, ref
   }, [loader, refreshKey]);
 
   const record = useCallback((ref: DiffStatRef, stat: DiffStat) => loader.record(ref, stat), [loader]);
-  return { get: loader.get, request: loader.request, release: loader.release, record, version };
+  return { get: loader.get, request: loader.request, release: loader.release, record, subscribe: loader.subscribe };
 }

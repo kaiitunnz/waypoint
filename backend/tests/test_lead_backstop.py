@@ -27,7 +27,7 @@ from pathlib import Path
 
 root = Path(os.environ["FAKE_ROOT"])
 args = sys.argv[1:]
-if args[:3] == ["sessions", "output", "sid-1"]:
+if args == ["sessions", "output", "sid-1", "--messages", "1", "--text"]:
     print("last words of the worker")
     sys.exit(0)
 if args != ["sessions", "show", "sid-1"]:
@@ -47,7 +47,7 @@ _FAKE_SLEEP = '#!/bin/sh\necho "$1" >> "$FAKE_ROOT/sleeps"\n'
 
 
 class Run(NamedTuple):
-    result: subprocess.CompletedProcess[str]
+    result: subprocess.CompletedProcess[str]  # the script's exit and output
     calls: int  # `sessions show` invocations
     sleeps: list[str]  # the argument of each `sleep`
 
@@ -108,6 +108,16 @@ def test_returns_after_the_quiet_window_and_restarts_it_on_activity(
     assert run.sleeps == ["60"] * (len(probes) - 1)
     assert "item sid-1 quiet for 3m, status=idle last_event_at=e2" in run.result.stdout
     assert "last words of the worker" in run.result.stdout
+
+
+def test_the_label_is_the_session_id_and_the_window_twenty_minutes_by_default(
+    tmp_path: Path,
+) -> None:
+    run = _run(tmp_path, ["idle e1"], "sid-1")
+
+    assert run.result.returncode == 0, run.result.stderr
+    assert run.calls == 21  # the first sight, then twenty quiet minutes
+    assert "sid-1 sid-1 quiet for 20m" in run.result.stdout
 
 
 def test_a_failed_probe_neither_counts_nor_restarts_the_window(

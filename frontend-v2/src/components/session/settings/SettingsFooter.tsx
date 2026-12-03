@@ -8,13 +8,12 @@ import styles from "./SettingsFooter.module.css";
 interface SettingsFooterProps {
   controller: SessionSettingsController;
   onDone: () => void;
-  stayOpen?: boolean;
+  // Applies the staged changes; a dialog's Enter runs the same action.
+  onApply: () => void;
 }
 
-export function SettingsFooter({ controller, onDone, stayOpen }: SettingsFooterProps) {
+export function SettingsFooter({ controller, onDone, onApply }: SettingsFooterProps) {
   const { loading, applying, applyFailure, plan, applyDisabled } = controller;
-  // An assistant replacement swaps the assistant under the editor, so it always finishes.
-  const staysOpen = stayOpen && !controller.assistantReplacementStaged;
   return (
     <div className={styles.footer}>
       {plan.warnings.length > 0 && !loading ? (
@@ -41,11 +40,7 @@ export function SettingsFooter({ controller, onDone, stayOpen }: SettingsFooterP
           className={styles.apply}
           disabled={applyDisabled}
           busy={applying}
-          onClick={() => {
-            void controller.apply({ reload: staysOpen }).then((ok) => {
-              if (ok && !staysOpen) onDone();
-            });
-          }}
+          onClick={onApply}
         >
           {applying ? "Applying…" : "Apply"}
         </Button>

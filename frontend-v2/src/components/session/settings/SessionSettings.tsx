@@ -2,7 +2,11 @@
 
 import { useEffect, useMemo, type ReactNode } from "react";
 
-import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
+import {
+  assistantSettingsControls,
+  useSessionSettings,
+  type SessionSettingsController,
+} from "@waypoint/web-core/hooks/useSessionSettings";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { ActionChip } from "@/components/ui/ActionChip";
@@ -26,7 +30,14 @@ interface SessionSettingsProps {
   onBusyChange?: (busy: boolean) => void;
   onStagedChange?: (staged: boolean) => void;
   // Places the form's parts: the side pane, or a dialog with its own footer.
-  layout: (parts: { fields: ReactNode; footer: ReactNode; busy: boolean }) => ReactNode;
+  layout: (parts: {
+    fields: ReactNode;
+    footer: ReactNode;
+    busy: boolean;
+    controller: SessionSettingsController;
+    // What Apply does, for a dialog whose Enter runs it.
+    apply: () => void;
+  }) => ReactNode;
 }
 
 // Reads the session as it is when it opens, so a pane that stays open does not refresh it
@@ -67,9 +78,17 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
   ) : (
     <SettingsFields controller={controller} catalog={catalog} session={session} assistant={assistant} />
   );
+  const apply = () => {
+    const staysOpen = stayOpen && !controller.assistantReplacementStaged;
+    void controller.apply({ reload: staysOpen }).then((ok) => {
+      if (ok && !staysOpen) onDone();
+    });
+  };
   return layout({
     fields,
-    footer: <SettingsFooter controller={controller} onDone={onDone} stayOpen={stayOpen} />,
+    footer: <SettingsFooter controller={controller} onDone={onDone} onApply={apply} />,
     busy: applying,
+    controller,
+    apply,
   });
 }

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   isComposingKeyEvent,
+  isDialogSubmitKey,
   isInlineMenuAcceptKey,
   isModifiedEnterShortcut,
   isSwitcherShortcut,
@@ -53,6 +54,45 @@ describe("isUnmodifiedEnterKey", () => {
     }
     expect(isUnmodifiedEnterKey(key({ key: "Enter", isComposing: true }))).toBe(false);
     expect(isUnmodifiedEnterKey(key({ key: "Tab" }))).toBe(false);
+  });
+});
+
+describe("isDialogSubmitKey", () => {
+  const field = (tagName: string, type?: string) => ({ tagName, type, closest: () => null }) as unknown as EventTarget;
+  const button = (tagName = "BUTTON") => ({ tagName, closest: () => ({}) }) as unknown as EventTarget;
+
+  it("submits on Enter in a single-line field, and on Cmd/Ctrl+Enter too", () => {
+    expect(isDialogSubmitKey(key({ key: "Enter" }), field("INPUT", "text"))).toBe(true);
+    expect(isDialogSubmitKey(key({ key: "Enter", metaKey: true }), field("INPUT"))).toBe(true);
+    expect(isDialogSubmitKey(key({ key: "Enter", ctrlKey: true }), field("INPUT", "datetime-local"))).toBe(true);
+  });
+
+  it("keeps Enter as a newline in a multi-line field and submits on Cmd/Ctrl+Enter", () => {
+    expect(isDialogSubmitKey(key({ key: "Enter" }), field("TEXTAREA"))).toBe(false);
+    expect(isDialogSubmitKey(key({ key: "Enter", shiftKey: true }), field("TEXTAREA"))).toBe(false);
+    expect(isDialogSubmitKey(key({ key: "Enter", metaKey: true }), field("TEXTAREA"))).toBe(true);
+    expect(isDialogSubmitKey(key({ key: "Enter", ctrlKey: true }), field("TEXTAREA"))).toBe(true);
+  });
+
+  it("submits on a bare Enter when no field or control has focus", () => {
+    expect(isDialogSubmitKey(key({ key: "Enter" }), null)).toBe(true);
+    expect(isDialogSubmitKey(key({ key: "Enter" }), { tagName: "DIV" } as unknown as EventTarget)).toBe(true);
+  });
+
+  it("leaves Enter to a focused control and never submits on a changed key", () => {
+    expect(isDialogSubmitKey(key({ key: "Enter" }), button())).toBe(false);
+    expect(isDialogSubmitKey(key({ key: "Enter" }), button("A"))).toBe(false);
+    expect(isDialogSubmitKey(key({ key: "Enter" }), field("SELECT"))).toBe(false);
+    expect(isDialogSubmitKey(key({ key: "Enter" }), field("INPUT", "checkbox"))).toBe(false);
+    expect(isDialogSubmitKey(key({ key: "Enter" }), field("INPUT", "file"))).toBe(false);
+    expect(isDialogSubmitKey(key({ key: "Enter" }), button("A"))).toBe(false);
+    expect(isDialogSubmitKey(key({ key: "a" }), field("INPUT"))).toBe(false);
+    expect(isDialogSubmitKey(key({ key: "Escape" }), field("INPUT"))).toBe(false);
+  });
+
+  it("ignores a key pressed during IME composition", () => {
+    expect(isDialogSubmitKey(key({ key: "Enter", isComposing: true }), field("INPUT"))).toBe(false);
+    expect(isDialogSubmitKey(key({ key: "Enter", nativeEvent: { isComposing: true } }), field("INPUT"))).toBe(false);
   });
 });
 

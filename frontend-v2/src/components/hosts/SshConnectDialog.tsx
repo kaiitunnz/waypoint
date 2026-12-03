@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 
 import type { SshConnectOutcome } from "@waypoint/web-core/hooks/useLaunchTargets";
 
@@ -23,8 +23,7 @@ export function SshConnectDialog({ targetName, onConnect, onClose }: SshConnectD
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function submit() {
     if (!password || busy) return;
     setBusy(true);
     setError("");
@@ -38,7 +37,7 @@ export function SshConnectDialog({ targetName, onConnect, onClose }: SshConnectD
   }
 
   const body = (
-    <form id="ssh-connect-form" className={styles.form} onSubmit={submit}>
+    <div className={styles.form}>
       <Field label="SSH password" htmlFor="ssh-password">
         <PasswordInput
           id="ssh-password"
@@ -55,7 +54,7 @@ export function SshConnectDialog({ targetName, onConnect, onClose }: SshConnectD
           {error}
         </p>
       ) : null}
-    </form>
+    </div>
   );
   const footer = (
     <>
@@ -63,13 +62,21 @@ export function SshConnectDialog({ targetName, onConnect, onClose }: SshConnectD
       <Button variant="text" onClick={onClose} disabled={busy}>
         Cancel
       </Button>
-      <Button variant="primary" type="submit" form="ssh-connect-form" busy={busy} disabled={!password}>
+      <Button variant="primary" busy={busy} disabled={!password} onClick={() => void submit()}>
         {busy ? "Connecting" : "Connect"}
       </Button>
     </>
   );
   return (
-    <Dialog open title={`Connect to ${targetName}`} onClose={onClose} footer={footer}>
+    <Dialog
+      open
+      title={`Connect to ${targetName}`}
+      onClose={onClose}
+      onSubmit={() => {
+        if (password && !busy) void submit();
+      }}
+      footer={footer}
+    >
       {body}
     </Dialog>
   );

@@ -30,6 +30,7 @@ export function RenameDialog({ session, onSave, onClose }: RenameDialogProps) {
       open
       onClose={onClose}
       title="Rename session"
+      onSubmit={title === null ? undefined : save}
       footer={
         <>
           <Button variant="text" onClick={onClose}>
@@ -41,21 +42,14 @@ export function RenameDialog({ session, onSave, onClose }: RenameDialogProps) {
         </>
       }
     >
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          save();
-        }}
-      >
-        <Field label="Title" htmlFor="rename-title">
-          <TextInput
-            id="rename-title"
-            data-autofocus
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-        </Field>
-      </form>
+      <Field label="Title" htmlFor="rename-title">
+        <TextInput
+          id="rename-title"
+          data-autofocus
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      </Field>
     </Dialog>
   );
 }

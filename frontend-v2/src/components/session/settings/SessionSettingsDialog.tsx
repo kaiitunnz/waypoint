@@ -21,7 +21,7 @@ export function SessionSettingsDialog({ session, assistant, onApplied, onClose }
       assistant={assistant}
       onApplied={onApplied}
       onDone={onClose}
-      layout={({ fields, footer, busy }) => (
+      layout={({ fields, footer, busy, controller, apply }) => (
         <Dialog
           open
           // Closing while a change is going through would leave its outcome unseen.
@@ -30,6 +30,7 @@ export function SessionSettingsDialog({ session, assistant, onApplied, onClose }
           subtitle={<span className={styles.session}>{session.title || "Session"}</span>}
           size="lg"
           footer={footer}
+          onSubmit={busy || controller.applyDisabled || !controller.dirty ? undefined : apply}
         >
           {fields}
         </Dialog>

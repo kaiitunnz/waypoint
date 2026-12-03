@@ -118,6 +118,7 @@ export function ScheduleMessageDialog({
       onClose={onClose}
       title="Schedule message"
       size="lg"
+      onSubmit={blocked || saving ? undefined : () => void schedule()}
       footer={
         <>
           {pointer ? (

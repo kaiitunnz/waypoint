@@ -2,6 +2,10 @@
 
 import { useMemo, type ReactNode } from "react";
 
+import { formatFileSize } from "@waypoint/web-core/attachments";
+import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
+import { editedAgo, mtimeLabel } from "@waypoint/web-core/workspace/preview";
+
 import { EmptyState } from "@/components/ui/EmptyState";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -23,6 +27,13 @@ export function PreviewColumn({ header = true, onBack }: PreviewColumnProps) {
   const { explorer, diffLayout, setDiffLayout } = useWorkspace();
   const { openPath, file, previewMode, gitFileMap } = explorer;
   const changed = openPath !== null && gitFileMap.has(openPath);
+  const now = useServerNow();
+  // Size and when the file was edited, once it has been read.
+  const facts: ReactNode = file.data ? (
+    <span title={mtimeLabel(file.data.mtime)}>
+      {formatFileSize(file.data.size)} · {editedAgo(file.data.mtime, now)}
+    </span>
+  ) : null;
   const lead = useMemo<ReactNode>(
     () =>
       changed ? (
@@ -51,13 +62,13 @@ export function PreviewColumn({ header = true, onBack }: PreviewColumnProps) {
     <div className={styles.column}>
       {header ? <PreviewHeader onBack={onBack} /> : null}
       {previewMode === "diff" ? (
-        <DiffPanel state={explorer.diff} path={openPath} lead={lead} layout={diffLayout} onLayout={setDiffLayout} />
+        <DiffPanel state={explorer.diff} path={openPath} lead={lead} facts={facts} layout={diffLayout} onLayout={setDiffLayout} />
       ) : file.loading ? (
         <p className={styles.note}>Loading…</p>
       ) : file.error ? (
         <p className={styles.error}>{file.error}</p>
       ) : file.data && explorer.rawUrl ? (
-        <FileContent key={file.data.path} file={file.data} rawUrl={explorer.rawUrl} mtime={explorer.mtime} lead={lead} />
+        <FileContent key={file.data.path} file={file.data} rawUrl={explorer.rawUrl} facts={facts} lead={lead} />
       ) : (
         <Toolbar>{lead}</Toolbar>
       )}

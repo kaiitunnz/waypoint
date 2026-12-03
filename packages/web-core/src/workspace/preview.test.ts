@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { WorkspaceFile } from "../api";
-import { isImagePath, isMarkdownPath, lineNumberWidth, plainFileLines, previewKind } from "./preview";
+import { editedAgo, isImagePath, isMarkdownPath, lineNumberWidth, plainFileLines, previewKind } from "./preview";
 
 const file = (path: string, patch: Partial<WorkspaceFile> = {}): WorkspaceFile => ({
   path,
@@ -60,5 +60,26 @@ describe("plainFileLines and lineNumberWidth", () => {
     expect(lineNumberWidth(9)).toBe("1ch");
     expect(lineNumberWidth(10)).toBe("2ch");
     expect(lineNumberWidth(12000)).toBe("5ch");
+  });
+});
+
+describe("editedAgo", () => {
+  const now = Date.UTC(2026, 10, 20, 12, 0, 0);
+  const ago = (seconds: number) => editedAgo(now / 1000 - seconds, now);
+
+  it("reads a recent edit in minutes, then hours and days", () => {
+    expect(ago(10)).toBe("edited just now");
+    expect(ago(120)).toBe("edited 2 min ago");
+    expect(ago(59 * 60)).toBe("edited 59 min ago");
+    expect(ago(3 * 3600)).toBe("edited 3 h ago");
+    expect(ago(2 * 86400)).toBe("edited 2 d ago");
+  });
+
+  it("gives a week-old edit as its date", () => {
+    expect(ago(10 * 86400)).toBe("edited Nov 10");
+  });
+
+  it("does not read the future as a negative age", () => {
+    expect(ago(-30)).toBe("edited just now");
   });
 });

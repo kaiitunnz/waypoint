@@ -48,3 +48,19 @@ export function lineNumberWidth(count: number): string {
 export function mtimeLabel(mtimeSeconds: number): string {
   return new Date(mtimeSeconds * 1000).toLocaleString();
 }
+
+const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+
+// When a file was last edited, as the preview's facts line says it: "edited 2 min ago", then hours and
+// days, then the date. `nowMs` is the server's clock, since the time is the server's.
+export function editedAgo(mtimeSeconds: number, nowMs: number): string {
+  const seconds = Math.round(nowMs / 1000 - mtimeSeconds);
+  if (seconds < 45) return "edited just now";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `edited ${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `edited ${hours} h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 7) return `edited ${days} d ago`;
+  return `edited ${MONTH_DAY.format(new Date(mtimeSeconds * 1000))}`;
+}

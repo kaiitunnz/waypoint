@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import { useCallback, type CSSProperties, type ReactNode } from "react";
 
 import type { EventDiffPreviewFile } from "@waypoint/web-core/events";
 import type { WorkspaceDiffState } from "@waypoint/web-core/hooks/useWorkspaceDiff";
@@ -20,22 +20,27 @@ import { cx } from "@/lib/cx";
 import styles from "./DiffPanel.module.css";
 import { Toolbar } from "./Toolbar";
 
+// Narrower than this, a diff is inline only.
+const SPLIT_CHOICE_MIN_WIDTH = 520;
+
 interface DiffPanelProps {
   state: WorkspaceDiffState;
   path: string;
   // The Content | Diff toggle of a changed file, or whatever else leads the toolbar.
   lead: ReactNode;
+  // The file's size and when it was edited, after the ±counts.
+  facts?: ReactNode;
   layout: DiffLayout | null;
   onLayout: (layout: DiffLayout) => void;
 }
 
 // A file's git diff: ±counts, Inline or Split, and folded context the reader opens in place.
-export function DiffPanel({ state, path, lead, layout, onLayout }: DiffPanelProps) {
+export function DiffPanel({ state, path, lead, facts, layout, onLayout }: DiffPanelProps) {
   const file = state.data?.files[0];
   if (state.loading) return <Placeholder lead={lead}>Loading…</Placeholder>;
   if (state.error) return <Placeholder lead={lead} error>{state.error}</Placeholder>;
   if (!file) return <Placeholder lead={lead}>No changes against HEAD</Placeholder>;
-  return <DiffContent key={path} file={file} path={path} lead={lead} layout={layout} onLayout={onLayout} />;
+  return <DiffContent key={path} file={file} path={path} lead={lead} facts={facts} layout={layout} onLayout={onLayout} />;
 }
 
 function Placeholder({ lead, error, children }: { lead: ReactNode; error?: boolean; children: ReactNode }) {
@@ -51,14 +56,24 @@ interface DiffContentProps {
   file: EventDiffPreviewFile;
   path: string;
   lead: ReactNode;
+  facts?: ReactNode;
   layout: DiffLayout | null;
   onLayout: (layout: DiffLayout) => void;
 }
 
-function DiffContent({ file, path, lead, layout: chosen, onLayout }: DiffContentProps) {
+function DiffContent({ file, path, lead, facts, layout: chosen, onLayout }: DiffContentProps) {
   const view = useDiffView(file.diff, path);
-  const [measure, wide] = useElementWide<HTMLDivElement>(SPLIT_MIN_WIDTH);
-  const layout = chooseLayout(chosen, wide);
+  const [measureWide, wide] = useElementWide<HTMLDivElement>(SPLIT_MIN_WIDTH);
+  const [measureRoomy, roomy] = useElementWide<HTMLDivElement>(SPLIT_CHOICE_MIN_WIDTH);
+  const measure = useCallback(
+    (node: HTMLDivElement | null) => {
+      measureWide(node);
+      measureRoomy(node);
+    },
+    [measureWide, measureRoomy],
+  );
+  // A column too narrow for two sides has no Split to choose.
+  const layout = roomy ? chooseLayout(chosen, wide) : "inline";
   const empty = diffEmptyReason(file, view.rows);
   const style = { "--lnw": view.gutter } as CSSProperties;
   const onFold = (key: string, step: FoldStep) => view.expand(key, step);
@@ -73,7 +88,7 @@ function DiffContent({ file, path, lead, layout: chosen, onLayout }: DiffContent
                 {view.hidden > 0 ? "Expand all" : "Fold"}
               </ActionChip>
             ) : null}
-            {empty ? null : (
+            {empty || !roomy ? null : (
               <SegmentedControl
                 label="Diff layout"
                 size="sm"
@@ -93,6 +108,7 @@ function DiffContent({ file, path, lead, layout: chosen, onLayout }: DiffContent
           <DiffStat additions={file.additions} deletions={file.deletions} />
         </span>
         {file.truncated ? <span>truncated</span> : null}
+        {facts}
       </Toolbar>
       {empty ? (
         <p className={styles.note}>{empty}</p>

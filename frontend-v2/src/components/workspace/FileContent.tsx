@@ -3,7 +3,6 @@
 import { useState, type ReactNode } from "react";
 
 import type { WorkspaceFile } from "@waypoint/web-core/api";
-import { formatFileSize } from "@waypoint/web-core/attachments";
 import { previewKind } from "@waypoint/web-core/workspace/preview";
 
 import { Markdown } from "@/components/session/cards/Markdown";
@@ -20,24 +19,19 @@ import { Toolbar } from "./Toolbar";
 interface FileContentProps {
   file: WorkspaceFile;
   rawUrl: string;
-  mtime: string | null;
+  // Its size and when it was edited.
+  facts: ReactNode;
   // The Content | Diff toggle of a changed file.
   lead: ReactNode;
 }
 
 // A file's Content: code, rendered or source Markdown, an image, or why there is nothing to show.
 // Its view state (wrap, Markdown view, a failed image) starts over with the file: the caller keys it.
-export function FileContent({ file, rawUrl, mtime, lead }: FileContentProps) {
+export function FileContent({ file, rawUrl, facts, lead }: FileContentProps) {
   const [wrap, setWrap] = useState(false);
   const [markdown, setMarkdown] = useState<"rendered" | "source">("rendered");
   const [imageFailed, setImageFailed] = useState(false);
   const kind = previewKind(file, imageFailed);
-  const facts = (
-    <span>
-      {formatFileSize(file.size)}
-      {mtime ? ` · ${mtime}` : ""}
-    </span>
-  );
 
   if (kind === "binary" || kind === "too-large" || kind === "image-error") {
     const label = kind === "binary" ? "Binary file" : kind === "too-large" ? "File too large to preview" : "Could not load image";

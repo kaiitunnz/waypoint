@@ -24,7 +24,7 @@ export function SshConnectDialog({ targetName, onConnect, onClose }: SshConnectD
   const [error, setError] = useState("");
 
   async function submit() {
-    if (!password || busy) return;
+    if (busy) return;
     setBusy(true);
     setError("");
     const outcome = await onConnect(password);
@@ -72,9 +72,7 @@ export function SshConnectDialog({ targetName, onConnect, onClose }: SshConnectD
       open
       title={`Connect to ${targetName}`}
       onClose={onClose}
-      onSubmit={() => {
-        if (password && !busy) void submit();
-      }}
+      onSubmit={!password || busy ? undefined : () => void submit()}
       footer={footer}
     >
       {body}

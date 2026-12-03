@@ -68,15 +68,29 @@ export function isUnmodifiedEnterKey(event: KeyboardEventLike): boolean {
   );
 }
 
-// A control with its own meaning for Enter: activate it, it answers.
-const ENTER_OWNED_SELECTOR = "button, a[href], [role=button], [role=radio], [role=option], [role=checkbox], [role=switch], [role=menuitem]";
+// Controls that answer Enter themselves.
+const ENTER_OWNED_SELECTOR =
+  "button, a[href], [role=button], [role=radio], [role=option], [role=checkbox], [role=switch], [role=menuitem]";
 
-// Single-line fields, by their `type`; anything else (checkbox, radio, file,
-// range) is a control whose own keys win.
-const TEXT_INPUT_TYPES = new Set(["", "text", "search", "email", "password", "url", "tel", "number", "date", "datetime-local", "time", "month", "week"]);
+// Input types that hold text on one line; every other type answers its own keys.
+const TEXT_INPUT_TYPES = new Set([
+  "",
+  "text",
+  "search",
+  "email",
+  "password",
+  "url",
+  "tel",
+  "number",
+  "date",
+  "datetime-local",
+  "time",
+  "month",
+  "week",
+]);
 
-// A text field on one line: Enter submits. A multi-line one keeps Enter as a
-// newline and submits on Cmd/Ctrl+Enter, as the composer does.
+// Enter submits from a single-line field or with no field focused, and
+// Cmd/Ctrl+Enter from a multi-line one, as the composer does.
 export function isDialogSubmitKey(event: KeyboardEventLike, target: EventTarget | null): boolean {
   if (isComposingKeyEvent(event)) {
     return false;
@@ -93,10 +107,7 @@ export function isDialogSubmitKey(event: KeyboardEventLike, target: EventTarget 
     return false;
   }
   if (tag === "input") {
-    if (!TEXT_INPUT_TYPES.has(field?.type ?? "")) {
-      return false;
-    }
-    return isModifiedEnterShortcut(event) || isUnmodifiedEnterKey(event);
+    return TEXT_INPUT_TYPES.has(field?.type ?? "") && (isModifiedEnterShortcut(event) || isUnmodifiedEnterKey(event));
   }
   return isUnmodifiedEnterKey(event);
 }

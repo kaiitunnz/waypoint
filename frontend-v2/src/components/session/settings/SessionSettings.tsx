@@ -2,11 +2,7 @@
 
 import { useEffect, useMemo, type ReactNode } from "react";
 
-import {
-  assistantSettingsControls,
-  useSessionSettings,
-  type SessionSettingsController,
-} from "@waypoint/web-core/hooks/useSessionSettings";
+import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { ActionChip } from "@/components/ui/ActionChip";
@@ -30,13 +26,13 @@ interface SessionSettingsProps {
   onBusyChange?: (busy: boolean) => void;
   onStagedChange?: (staged: boolean) => void;
   // Places the form's parts: the side pane, or a dialog with its own footer.
+  // `submit` is what Apply runs, or undefined while Apply is disabled; a
+  // dialog passes it to its Enter.
   layout: (parts: {
     fields: ReactNode;
     footer: ReactNode;
     busy: boolean;
-    controller: SessionSettingsController;
-    // What Apply does, for a dialog whose Enter runs it.
-    apply: () => void;
+    submit?: () => void;
   }) => ReactNode;
 }
 
@@ -88,7 +84,6 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
     fields,
     footer: <SettingsFooter controller={controller} onDone={onDone} onApply={apply} />,
     busy: applying,
-    controller,
-    apply,
+    submit: controller.applyDisabled ? undefined : apply,
   });
 }

@@ -39,7 +39,7 @@ export function ConfirmDialog({ open, title, detail, confirmLabel, onConfirm, on
           <Button variant="text" onClick={onClose}>
             Cancel
           </Button>
-          {/* Focused on open, so Enter and Space confirm natively, as window.confirm does. */}
+          {/* Focused on open, so Enter and Space confirm natively. */}
           <Button variant="danger" busy={busy} data-autofocus="" onClick={() => void confirm()}>
             {confirmLabel}
           </Button>

@@ -26,14 +26,8 @@ interface SessionSettingsProps {
   onBusyChange?: (busy: boolean) => void;
   onStagedChange?: (staged: boolean) => void;
   // Places the form's parts: the side pane, or a dialog with its own footer.
-  // `submit` is what Apply runs, or undefined while Apply is disabled; a
-  // dialog passes it to its Enter.
-  layout: (parts: {
-    fields: ReactNode;
-    footer: ReactNode;
-    busy: boolean;
-    submit?: () => void;
-  }) => ReactNode;
+  // `submit` is what Apply runs, absent while Apply is disabled.
+  layout: (parts: { fields: ReactNode; footer: ReactNode; busy: boolean; submit?: () => void }) => ReactNode;
 }
 
 // Reads the session as it is when it opens, so a pane that stays open does not refresh it

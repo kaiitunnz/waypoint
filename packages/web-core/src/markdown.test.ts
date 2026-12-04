@@ -1,4 +1,8 @@
-import type { Root } from "hast";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+import type { Element, Root } from "hast";
+import { visit } from "unist-util-visit";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -63,6 +67,37 @@ describe("math fence guard", () => {
     expect(runGuard(code(["language-math"]), (child) => ({ ...pre(child), tagName: "div" }))).toEqual([
       "language-math",
     ]);
+  });
+});
+
+// The apps import katex/dist/katex.min.css, while rehype-katex renders with its
+// own katex dependency. KaTeX renames its classes between releases, so both
+// must resolve to the same KaTeX or sub- and superscripts render at full size.
+describe("math stylesheet", () => {
+  it("styles the size classes the renderer gives a subscript", () => {
+    const math: Element = {
+      type: "element",
+      tagName: "code",
+      properties: { className: ["language-math", "math-inline"] },
+      children: [{ type: "text", value: "x_i" }],
+    };
+    const root: Root = { type: "root", children: [math] };
+    const [rehypeKatex, options] = COMMON_REHYPE_PLUGINS[1] as [
+      (options: unknown) => (tree: Root, file: unknown) => void,
+      unknown,
+    ];
+    rehypeKatex(options)(root, { message: () => undefined });
+
+    const sized: string[][] = [];
+    visit(root, "element", (node) => {
+      const classes = node.properties.className;
+      if (Array.isArray(classes) && classes.includes("reset-size6")) sized.push(classes.map(String));
+    });
+    expect(sized).not.toHaveLength(0);
+    const css = readFileSync(createRequire(import.meta.url).resolve("katex/dist/katex.min.css"), "utf8");
+    for (const classes of sized) {
+      expect(css).toContain(classes.filter((name) => name !== "mtight").map((name) => `.${name}`).join(""));
+    }
   });
 });
 

@@ -28,7 +28,7 @@ An alert is a message to the lead through the same path as any other agent messa
 [ctx-watch target=<sid> "<title>" cycle=<id> level=<level> [refill-fast]] <body>
 ```
 
-`level` is `first`, `second`, `reminder-first`, `reminder-second`, or one of `pair-failed`, `pair-held` (the pair is queued behind a dialog or Focus) and `pair-stalled` (the phase stayed `compacting` for 10 minutes with an idle target). An alert that cannot be delivered is retried every minute, and is delivered at least once across a backend crash.
+`level` is `first`, `second`, `reminder-first`, `reminder-second`, or one of `pair-failed`, `pair-held` (the pair is queued behind a dialog or Focus) and `pair-stalled` (the phase stayed `compacting` for 10 minutes with an idle target). A threshold, reminder or `pair-stalled` alert that cannot be delivered is retried every minute, and is delivered at least once across a backend crash; `pair-failed` and `pair-held` are sent once.
 
 ### Prompts
 
@@ -36,8 +36,8 @@ Each text a watch sends has a default and can be overridden per watch with `--pr
 
 | Name | Sent to | Text |
 | --- | --- | --- |
-| `alert` | lead | The body of a threshold or reminder alert. |
-| `pair_alert` | lead | The body of a `pair-failed`, `pair-held` or `pair-stalled` alert. |
+| `alert` | lead | The body of a threshold, reminder or `pair-stalled` alert. |
+| `pair_alert` | lead | The body of a `pair-failed` or `pair-held` alert. |
 | `grounding` | target | The message after `/compact`. |
 | `park_first`, `park_second`, `park_redrive` | target | The park requests of `park --level first`, `second` and `redrive`. |
 

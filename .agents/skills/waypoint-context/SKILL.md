@@ -35,7 +35,7 @@ waypoint sessions start ... --watch-context [--watch-first X --watch-second Y --
 
 `--watch-context` on `sessions start` arms a watch on the new session with you as lead. A relative `--watch-handoff` resolves against the new session's working directory. If the watch cannot be armed, the session is already running: the command prints its id and exits non-zero; arm it with `start`.
 
-Watching your own session on Claude Code: `status` prints a `self_compact_command` and an `allow_rule`. Show the rule to the human right away, because auto mode denies `self-compact` until they add it.
+Watching your own session on Claude Code: `status` prints a `self_compact_command` and an `allow_rule`, the rule that allows it. Show the rule to the human right away, because auto mode denies `self-compact` until they add it.
 
 Record every decision with `phase`, or with `park`, which sends the request and records it in one step: the phase is what a compacted lead resumes from. A phase lapses on its own once the watch re-arms after a compaction, or when the target exits; `user-held` lasts until you clear it with `phase normal`. A hold is refused while a compaction pair is in flight (`pair_running`).
 

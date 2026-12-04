@@ -724,13 +724,15 @@ compaction command, so an agent opts in with the `ContextCompaction` protocol
 from [`base.py`](../backend/src/waypoint/backends/base.py):
 
 ```python
-compact_command: str   # the message that starts a compaction, e.g. "/compact"
-compaction_note: str   # what the transcript note of an ended compaction starts with
+compact_command: str                  # the message that starts a compaction, e.g. "/compact"
+compaction_note: str                  # what the transcript note of an ended compaction starts with
+self_compact_allow_rule: str | None   # the permission rule for a session's own self-compact command
 ```
 
-The two strings are class attributes on the agent plugin, so one declaration
-covers every transport the agent runs over. An agent without them cannot be
-compacted by a watch: `compact` refuses it.
+The three are class attributes on the agent plugin, so one declaration covers
+every transport the agent runs over. `self_compact_allow_rule` is a template with
+`{command}` for the command, or `None` for an agent without permission rules. An
+agent without the protocol cannot be compacted by a watch: `compact` refuses it.
 
 How a transport takes the command is the transport's `compaction` attribute, a
 `CompactionTransport` from

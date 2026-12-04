@@ -51,11 +51,11 @@ A template takes bare `{name}` placeholders (listed by `status`) and `{{`, `}}` 
 - Any other transport gets both messages from the backend: `/compact` once the target is idle and quiet, then the grounding once the compaction has ended.
 - A pair that cannot go out gives up after 10 minutes (6 hours once `/compact` is queued behind a turn), and the lead gets `pair-failed`.
 
-`park` sends one of the three park requests and records the phase `parking` with its grounding. It is refused while a pair is in flight, and for a stopped or exited target. A hold (`phase user-held`) is refused with 409 while a pair is in flight.
+`park` sends one of the three park requests and records the phase `parking` with its grounding. It is refused while a pair is in flight, and for a stopped or exited target. A hold (`phase user-held`) is refused with 409 while a pair is in flight. `compact`, `park` and a hold are also refused while another `compact` or `park` is still running, and are not affected by an alert being sent.
 
 A pair the backend drives is persisted before each message it sends. A restart that finds a send in flight reports `pair-failed` and does not resend.
 
-`self-compact` compacts the caller's own session once its turn ends. It is a separate subcommand so one permission rule covers it (`Bash(waypoint sessions watch self-compact:*)`); `status` on the caller's own watch prints that rule and the exact command.
+`self-compact` compacts the caller's own session once its turn ends. It is a separate subcommand so one permission rule covers it: `status` on the caller's own watch prints the exact command and, for an agent that has permission rules (Claude Code does), the rule that allows it.
 
 ## Evaluation
 
@@ -67,7 +67,7 @@ Evaluation runs a pure state machine (`context_watch/machine.py`) that returns t
 
 The `context_watches` table holds, per target, the config JSON and the state JSON, with wall-clock times so a restart resumes them. Deleting a session deletes its watch.
 
-A watched session's record carries a `context_watch` summary: the lead, thresholds, handoff, phase, level, `pair_running`, `lead_gone`, the names of overridden prompts and the time of the last alert.
+A watched session's record carries a `context_watch` summary: the lead, thresholds, handoff, phase, level, `pair_running`, `lead_gone`, the names of overridden prompts and the time of the last alert. A watch transition publishes only that session's state, so session-list frames can carry a stale summary; the session screen reads it.
 
 ## API
 

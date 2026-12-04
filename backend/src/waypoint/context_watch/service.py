@@ -570,7 +570,8 @@ class ContextWatchService:
             sent = await self._send(sid, command, lead)
             if sent in (None, "unknown"):
                 raise _conflict(
-                    f"{command} not confirmed (send: {sent}); grounding not scheduled"
+                    f"{command} not confirmed (send: {sent or 'refused'}); "
+                    "grounding not scheduled"
                 )
             result.compact = sent
             held = sent == "held"

@@ -517,7 +517,7 @@ def send_result(
                     obs,
                     now,
                     "pair-held",
-                    "/compact is held in the target's queue",
+                    f"{effect.text} is held in the target's queue",
                     True,
                 )
             ) is not None:
@@ -552,7 +552,7 @@ def recover(watch: WatchRecord, obs: Observation, now: float) -> Plan:
     pair = watch.state.pair
     if pair is None or not pair.sending:
         return Plan()
-    what = "/compact" if pair.step == "compact" else "the grounding"
+    what = pair.command if pair.step == "compact" else "the grounding"
     return fail_sending(watch, obs, now, f"the backend restarted while sending {what}")
 
 
@@ -568,7 +568,9 @@ def fail_sending(watch: WatchRecord, obs: Observation, now: float, reason: str) 
         pair.compact_sent = True
         went_out = f"{pair.command} may or may not have gone out"
     elif pair.compact_sent:
-        went_out = f"{pair.command} went out; the grounding may or may not have"
+        went_out = (
+            f"{pair.command} went out; the grounding may or may not have gone out"
+        )
     else:
         went_out = "the grounding may or may not have gone out"
     _finish_failed(watch, obs, now, plan, reason, went_out)

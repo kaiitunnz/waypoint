@@ -852,7 +852,7 @@ async def test_an_unconfirmed_compact_fails_the_command_and_changes_nothing(
     world.deliver.results = [HTTPException(409, "no")]
     with pytest.raises(HTTPException) as err:
         await world.service.compact(sid, PROCEED)
-    assert "not confirmed (send: None)" in err.value.detail
+    assert "not confirmed (send: refused)" in err.value.detail
 
 
 async def test_a_held_claude_pair_queues_both_and_alerts(world: World) -> None:
@@ -1048,19 +1048,38 @@ async def test_status_of_a_session_that_cannot_be_compacted_has_no_compaction(
     assert world.service.get_watch("tmux-one").compaction is None
 
 
-async def test_deleting_a_session_through_the_runtime_drops_what_the_service_holds(
+async def test_deleting_a_session_through_the_runtime_ends_its_watch_mid_send(
     world: World,
 ) -> None:
     await world.start_watch()
-    world.status(L, SessionStatus.EXITED)
-    await world.runtime.delete(L)
-    await world.idle()
-    assert world.watch().state.lead_gone
+    world.deliver.gate = asyncio.Event()
+    world.usage(T, 0.65)
+    await world.settle()
+    assert world.service._index.live[T].inflight
     world.status(T, SessionStatus.EXITED)
     await world.runtime.delete(T)
-    await world.idle()
     assert T not in world.service._index.live
+    world.deliver.gate.set()
+    await world.idle()
     assert world.runtime.storage.context_watches.get(T) is None
+
+
+async def test_an_agents_own_compact_command_is_the_one_sent(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for backend in ("codex", "claude_code"):
+        monkeypatch.setattr(
+            world.runtime.registry.get(backend), "compact_command", "/condense"
+        )
+    await world.start_watch()
+    world.quiet_since(T, 1000)
+    await world.service.compact(T, PROCEED)
+    await world.idle()
+    assert world.deliver.texts(T)[0] == "/condense"
+    sid = claude(world)
+    await world.service.start_watch(sid, L)
+    await world.service.compact(sid, PROCEED)
+    assert world.deliver.texts(sid)[0] == "/condense"
 
 
 def test_a_state_only_publish_leaves_the_session_list_alone(tmp_path: Path) -> None:

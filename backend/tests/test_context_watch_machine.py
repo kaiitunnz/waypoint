@@ -1058,6 +1058,34 @@ def test_a_pair_interrupted_mid_grounding_is_reported(sim: Sim) -> None:
     assert "the grounding may or may not have gone out" in text
 
 
+def test_a_pair_interrupted_after_its_compact_reports_both_messages(sim: Sim) -> None:
+    sim.idle_pair()
+    pair = sim.st.pair
+    pair.command, pair.compact_sent = "/condense", True
+    pair.step, pair.sending = "grounding", True
+    plan = machine.recover(sim.watch, sim.obs(), sim.t)
+    text = plan.effects[0].text
+    assert "restarted while sending the grounding" in text
+    assert "/condense went out; the grounding may or may not have gone out" in text
+
+
+def test_a_held_compact_names_the_agents_command(sim: Sim) -> None:
+    sim.idle_pair()
+    sim.st.pair.command = "/condense"
+    sim.results = ["held"]
+    sim.follow_wakes()
+    assert sim.sent[0][1] == "/condense"
+    assert "/condense is held" in sim.sent[1][1]
+
+
+def test_a_park_request_without_a_usage_reading_does_not_name_a_percentage(
+    sim: Sim,
+) -> None:
+    assert "Your context is at a high level." in machine.park_message(
+        sim.watch, sim.obs(), "first"
+    )
+
+
 def test_a_command_an_agent_declares_is_the_one_a_deferred_pair_sends(
     sim: Sim,
 ) -> None:

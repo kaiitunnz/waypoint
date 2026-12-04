@@ -30,7 +30,7 @@ _PARK = frozenset({"pct", "notes", "lead", "target", "title"})
 
 PROMPTS: dict[str, Prompt] = {
     "alert": Prompt(
-        "the body of a threshold or reminder alert to the lead",
+        "the body of a threshold, reminder or pair-stalled alert to the lead",
         frozenset(
             {
                 "target",
@@ -49,7 +49,7 @@ PROMPTS: dict[str, Prompt] = {
         f"{{notes_sentence}} {FOLLOW}",
     ),
     "pair_alert": Prompt(
-        "the body of a pair-failed, pair-held or pair-stalled alert to the lead",
+        "the body of a pair-failed or pair-held alert to the lead",
         frozenset({"target", "title", "level", "reason"}),
         f"{{reason}}. {FOLLOW}",
     ),

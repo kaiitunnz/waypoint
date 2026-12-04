@@ -139,13 +139,13 @@ describe("watchDetail", () => {
   const detail = (patch: Partial<ContextWatchSummary>) => watchDetail(summary(patch), NOW);
 
   it("has no gloss while armed and lists the thresholds", () => {
-    expect(detail({})).toMatchObject({ gloss: null, alertsAt: "60% and 70%", threshold: null, when: null });
+    expect(detail({})).toMatchObject({ line: "Armed", gloss: null, alertsAt: "60% and 70%", when: null });
   });
 
   it("puts the time of an alert beside the Alerted state and not in the last-alert line", () => {
     const alerted = detail({ level: "first", alerted_at: ago(2 * MINUTE) });
     expect(alerted).toMatchObject({
-      threshold: "at 60%",
+      line: "Alerted at 60%",
       when: "2 minutes ago",
       gloss: "Waiting on the lead.",
       lastAlert: null,
@@ -155,11 +155,19 @@ describe("watchDetail", () => {
   it("gives any other state its last alert, once there has been one", () => {
     expect(detail({ phase: "deferred", alerted_at: ago(9 * MINUTE) })).toMatchObject({
       gloss: "Waiting for a natural stop.",
+      line: "Deferred until it stops",
       lastAlert: "9 minutes ago",
-      threshold: null,
       when: null,
     });
     expect(detail({ phase: "deferred" }).lastAlert).toBeNull();
+  });
+
+  it("carries what a deferral or a park is waiting for in the state line, and nothing in the others", () => {
+    expect(detail({ phase: "parking" }).line).toBe("Parking for compaction");
+    expect(detail({ level: "second" }).line).toBe("Alerted at 70%");
+    expect(detail({ phase: "compacting" }).line).toBe("Compacting");
+    expect(detail({ phase: "user-held" }).line).toBe("Held");
+    expect(detail({ lead_gone: true }).line).toBe("Lead gone");
   });
 
   it("explains each state", () => {

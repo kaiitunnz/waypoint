@@ -110,8 +110,8 @@ export function watchOverview(summary: ContextWatchSummary, now: number): WatchO
 
 export interface WatchDetail {
   state: WatchState;
-  // "at 60%" after the word Alerted.
-  threshold: string | null;
+  // The state as a line: the word, and for Alerted, Deferred and Parking what it is at or for.
+  line: string;
   // When the alert went out, beside an Alerted state.
   when: string | null;
   // What is happening, in a sentence; null while armed.
@@ -143,14 +143,27 @@ function gloss(current: WatchState, summary: ContextWatchSummary): string | null
   }
 }
 
+function stateLine(current: WatchState, overview: WatchOverview): string {
+  switch (current.id) {
+    case "alerted":
+      return `${current.label} at ${current.alertedAt}%`;
+    case "deferred":
+    case "parking":
+      return `${current.label} ${overview.tail}`;
+    default:
+      return current.label;
+  }
+}
+
 // The popover's block.
 export function watchDetail(summary: ContextWatchSummary, now: number): WatchDetail {
-  const current = watchState(summary);
+  const overview = watchOverview(summary, now);
+  const current = overview.state;
   const alerted = current.id === "alerted";
   const last = summary.alerted_at ? agoLong(summary.alerted_at, now) : null;
   return {
     state: current,
-    threshold: alerted ? `at ${current.alertedAt}%` : null,
+    line: stateLine(current, overview),
     when: alerted ? last : null,
     gloss: gloss(current, summary),
     alertsAt: thresholds(summary),

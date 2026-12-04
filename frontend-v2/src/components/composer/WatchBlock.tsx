@@ -27,9 +27,7 @@ export function WatchBlock({ summary, now, controls }: WatchBlockProps) {
         <WatchControls summary={summary} controls={controls} />
       </header>
       <p className={styles.line}>
-        <span className={cx(styles.watchState, detail.state.warn && styles.partial)}>
-          {detail.threshold ? `${detail.state.label} ${detail.threshold}` : detail.state.label}
-        </span>
+        <span className={cx(styles.watchState, detail.state.warn && styles.partial)}>{detail.line}</span>
         {detail.when ? <span className={styles.watchWhen}>{detail.when}</span> : null}
       </p>
       {detail.gloss ? <p className={styles.muted}>{detail.gloss}</p> : null}

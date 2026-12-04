@@ -8,7 +8,7 @@ A compaction is a pair of messages: `/compact`, then a grounding message that st
 waypoint sessions watch compact <sid> --grounding proceed|park
 ```
 
-Use `phase.grounding` as recorded by `phase` or `park`. If `compaction.noted_at` shows a compaction note since the target parked, the user already compacted it: pass `--grounding-only`.
+Use `phase.grounding` as recorded by `phase` or `park`. If `compaction.noted_at` shows a compaction note since the target parked, the human already compacted it: pass `--grounding-only`.
 
 `compact` refuses a target at `interrupted` or `error`, or at `waiting_input` unless `awaiting_answer` is true; that target counts as idle below. Otherwise the pair goes out by what the target's transport can do:
 
@@ -26,14 +26,14 @@ A busy target may still have `/compact` queued behind its turn: wait for the tur
 - **`pair-failed`, nothing went out** → act on the reason it names.
   - The phase changed: you decided otherwise, or the target compacted on its own and the watch re-armed. Compact again only if `status` still shows usage at the first threshold and you still want to.
   - Any other reason: run the same `compact` once the target is idle.
-- **`pair-failed`, `/compact went out`** → read the events as under `pair-stalled`. A reason that names a backend restart means the send was in flight: the message may or may not have landed.
-- **`pair-held`** → the messages are queued: the target is in Focus, on a dialog or being restored, or the scheduler is held with messages still queued for a dialog or restore. Tell the user to release any still queued once its turn has ended, and leave the queue alone.
+- **`pair-failed`, `/compact went out` or something that `may or may not have gone out`** → read the events as under `pair-stalled`.
+- **`pair-held`** → the messages are queued: the target is in Focus, on a dialog or being restored, or the scheduler is held with messages still queued for a dialog or restore. Tell the human to release any still queued once its turn has ended, and leave the queue alone.
 - **`pair-stalled`** (the phase stayed `compacting` for 10 minutes with the target idle) → read `waypoint sessions events <sid> --compact --messages 30`.
   - `pair_running` is true → the grounding is on its way. Leave it.
-  - A `pair-held` earlier in this cycle → its message may still be queued. Tell the user and send nothing.
+  - A `pair-held` earlier in this cycle → its message may still be queued. Tell the human and send nothing.
   - `compaction.noted_at` is empty → `compact`.
   - A compaction but no turn after it → `compact --grounding-only`.
-  - A second stall in one cycle → set `phase user-held` and tell the user.
+  - A second stall in one cycle → set `phase user-held` and tell the human.
 
 ## Compacting yourself
 
@@ -46,4 +46,4 @@ This needs a watch on your own session (`start <your sid>`). `waypoint sessions 
 
 On a transport that queues `/compact`, the command sends it at once, so a refusal fails the tool call: read the error and carry on working. Elsewhere the backend sends the pair after your turn.
 
-**Permission.** A session sending itself messages is the user's call. Claude Code's auto mode denies it unless the user has allowed this exact command: `status` also prints the `allow_rule` that goes in their settings. Show them the rule and let them decide. On a denial, tell the user and ask them to add the rule or run `/compact` themselves, then carry on with your work until they do. A denial stands whatever the route, so `compact` refuses your own session.
+**Permission.** A session sending itself messages is the human's call. Claude Code's auto mode denies it unless the human has allowed this exact command: `status` also prints the `allow_rule` that goes in their settings. Show them the rule and let them decide. On a denial, tell the human and ask them to add the rule or run `/compact` themselves, then carry on with your work until they do. A denial stands whatever the route, so `compact` refuses your own session.

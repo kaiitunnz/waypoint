@@ -48,10 +48,7 @@ Done when every block is filled and each acceptance line names evidence you can 
 
 ### 3b. Spawn
 
-Fetch, then spawn the worker in its own worktree on the remote main branch (`waypoint-subagents` with `--cwd <repo> --worktree <branch> --worktree-base origin/<main>`; git in a shared tree: `waypoint-worktree`) and send the brief's pointer message. Then arm both safety nets:
-
-- a **context watch**, with you as lead and the worker's notes file as `--handoff` (`sessions start --watch-context --watch-handoff <notes>` arms it at spawn);
-- a **backstop**, `<this skill>/scripts/backstop.sh <sid> <label> 20`, as a background job whose exit wakes you (without such jobs: `environment.md`, "Waking"). It returns once the worker has been stopped with no new events for that many minutes. Run it only while the worker should be working: stop it when the worker reports or waits on someone, and arm it again when you send work.
+Fetch, then spawn the worker in its own worktree on the remote main branch (`waypoint-subagents` with `--cwd <repo> --worktree <branch> --worktree-base origin/<main> --watch-context --watch-handoff <the worker's notes file>`, which arms a context watch with you as lead; git in a shared tree: `waypoint-worktree`) and send the brief's pointer message. Then arm the **backstop**, `<this skill>/scripts/backstop.sh <sid> <label> 20`, as a background job whose exit wakes you (without such jobs: `environment.md`, "Waking"). It returns once the worker has been stopped with no new events for that many minutes. Run it only while the worker should be working: stop it when the worker reports or waits on someone, and arm it again when you send work.
 
 Done when the worker is `running`, its watch and backstop run, and the runbook records its session, worktree, brief and backstop job.
 

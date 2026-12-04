@@ -4,14 +4,14 @@ Alerts read `[ctx-watch target=<sid> ... cycle=<id> level=<level> [refill-fast]]
 
 Then act on the target's **current** state; the first matching bullet wins. A target at `waiting_input` with `awaiting_answer` counts as idle.
 
-- **Target at `interrupted` or `error`, or at `waiting_input` without `awaiting_answer`** → it needs a person. Tell the user and do not compact it.
+- **Target at `interrupted` or `error`, or at `waiting_input` without `awaiting_answer`** → it needs a person. Tell the human and do not compact it.
 - **`pair-failed`, `pair-held` or `pair-stalled`** → follow "When a pair does not finish" in [`compaction.md`](compaction.md).
 - **Idle target, `phase.phase` `parking`** → it parked: run `compact` with `phase.grounding`.
 - **`refill-fast`** → read `compaction.noted_at`.
-  - Empty and a `pair-held` earlier in this cycle: its messages may still be queued. Tell the user and send nothing.
+  - Empty and a `pair-held` earlier in this cycle: its messages may still be queued. Tell the human and send nothing.
   - Empty and the target busy: its `/compact` may still be queued. Wait for the turn to end and re-check.
   - Empty and the target idle: the compaction failed. Run `compact` again.
-  - Set: grounding alone refills the window, so compacting again would loop. At `second`, run `park --level second` and wait for the target to park. Set `user-held` and tell the user the usage and the choice: raise the thresholds or slim the notes.
+  - Set: grounding alone refills the window, so compacting again would loop. At `second`, run `park --level second` and wait for the target to park. Set `user-held` and tell the human the usage and the choice: raise the thresholds or slim the notes.
 - **Idle target, otherwise** → a natural stop. Set `phase deferred` and handle the stop normally. Compact only when you re-drive it (below).
 - **`first` (or its reminder), target running** → read its recent work (`waypoint sessions output <sid> --messages 20 --text`) and its notes.
   - Finishing very soon, with the last step of a unit that ends in a stop it will report → set `phase deferred` and leave it.

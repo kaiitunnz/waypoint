@@ -1,6 +1,6 @@
 ---
 name: waypoint-context
-description: Use when a Waypoint session — your own, one you spawned, or one the user named — is long-running and should compact its context at a checkpoint, before the harness's auto-compaction fires. A context watch kept by the Waypoint backend alerts a lead at usage thresholds; the lead parks the session and compacts it.
+description: Use when a Waypoint session — your own, one you spawned, or one the human named — is long-running and should compact its context at a checkpoint, before the harness's auto-compaction fires. A context watch kept by the Waypoint backend alerts a lead at usage thresholds; the lead parks the session and compacts it.
 ---
 
 # Waypoint Context
@@ -13,7 +13,7 @@ One watch per target. A fork, a clone or a replacement session needs its own; a 
 
 ## Ownership
 
-Compacting interrupts a session's work. Watch only your own session, a session you spawned, or one the user named; to manage anyone else's context, ask the user first. Stop a watch early only when the user asks.
+Compacting interrupts a session's work. Watch only your own session, a session you spawned, or one the human named; to manage anyone else's context, ask the human first. Stop a watch early only when the human asks.
 
 ## Commands
 
@@ -35,20 +35,13 @@ waypoint sessions start ... --watch-context [--watch-first X --watch-second Y --
 
 `--watch-context` on `sessions start` arms a watch on the new session with you as lead. A relative `--watch-handoff` resolves against the new session's working directory. If the watch cannot be armed, the session is already running: the command prints its id and exits non-zero; arm it with `start`.
 
-Watching your own session on Claude Code: `status` prints a `self_compact_command` and an `allow_rule`. Show the rule to the user right away, because auto mode denies `self-compact` until they add it.
+Watching your own session on Claude Code: `status` prints a `self_compact_command` and an `allow_rule`. Show the rule to the human right away, because auto mode denies `self-compact` until they add it.
 
 Record every decision with `phase`, or with `park`, which sends the request and records it in one step: the phase is what a compacted lead resumes from. A phase lapses on its own once the watch re-arms after a compaction, or when the target exits; `user-held` lasts until you clear it with `phase normal`. A hold is refused while a compaction pair is in flight (`pair_running`).
 
 ## Prompts
 
-The texts a watch sends have defaults and can be overridden per watch with `--prompt NAME=TEXT` (or `NAME=@file`). Placeholders are `{name}`; `{{` and `}}` escape braces; `status` lists each prompt with its placeholders and whether it is overridden. The `[ctx-watch ...]` header of an alert is always the backend's, so alerts keep their shape.
-
-| Name | Sent to | What it is |
-| --- | --- | --- |
-| `alert` | lead | the body of a threshold or reminder alert |
-| `pair_alert` | lead | the body of a `pair-failed`, `pair-held` or `pair-stalled` alert |
-| `grounding` | target | the message after `/compact` |
-| `park_first`, `park_second`, `park_redrive` | target | the park requests `park --level` sends |
+Override a text per watch with `--prompt NAME=TEXT` (or `NAME=@file`); `--clear-prompt NAME` restores the default. `status` lists each prompt's name, description and placeholders (`{name}`; `{{` and `}}` escape braces). The `[ctx-watch ...]` header of an alert is always the backend's.
 
 ## Backends
 

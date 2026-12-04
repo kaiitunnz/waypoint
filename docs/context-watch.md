@@ -45,7 +45,7 @@ A template takes bare `{name}` placeholders (listed by `status`) and `{{`, `}}` 
 
 ## Compaction
 
-`compact` sends the pair with the grounding the lead chose. How depends on the target's agent and transport (see "Context compaction" in [`coding_agent_plugins.md`](coding_agent_plugins.md)):
+`compact` sends the pair with the grounding the lead chose; `/compact` stands for the compact command the agent declares. How the pair goes out depends on the target's agent and transport (see "Context compaction" in [`coding_agent_plugins.md`](coding_agent_plugins.md)):
 
 - A transport that queues `/compact` behind a running turn gets it at once. An idle target gets the grounding right after it; a running one gets it once the turn ends.
 - Any other transport gets both messages from the backend: `/compact` once the target is idle and quiet, then the grounding once the compaction has ended.

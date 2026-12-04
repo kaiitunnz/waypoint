@@ -1,6 +1,6 @@
 # Compaction
 
-A compaction is a pair of messages: `/compact`, then a grounding message that starts the session working again (`Ground yourself comprehensively and proceed`, or `... and park`; with `--handoff`, it re-reads the notes first). A watch can override the grounding with `--prompt grounding=...`.
+A compaction is a pair of messages: `/compact` (the compact command the agent declares; `status` prints it), then a grounding message that starts the session working again (`Ground yourself comprehensively and proceed`, or `... and park`; with `--handoff`, it re-reads the notes first). A watch can override the grounding with `--prompt grounding=...`.
 
 ## Compacting another session
 

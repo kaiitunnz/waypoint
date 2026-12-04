@@ -620,9 +620,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                   }
                 />
               </section>
-              {paneColumn ? (
-                <SidePane {...paneProps} column />
-              ) : null}
+              {paneColumn ? <SidePane {...paneProps} column /> : null}
               {panels.drawer === "rail" ? (
                 <SideDrawer side="left" label="Sessions" onClose={panels.closeDrawer}>
                   <SessionRail

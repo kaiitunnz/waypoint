@@ -129,7 +129,7 @@ describe("usageBars", () => {
     expect(bars({})).toEqual([]);
   });
 
-  it("leads with the context window, then each rate-limit window", () => {
+  it("lists each rate-limit window, then the context window", () => {
     const shown = bars({
       context_usage: context(),
       rate_limit_usage: limits({
@@ -139,11 +139,11 @@ describe("usageBars", () => {
         ],
       }),
     });
-    expect(shown.map((bar) => bar.id)).toEqual(["context", "window-5h", "window-wk"]);
-    expect(shown.map((bar) => bar.kind)).toEqual(["context", "window", "window"]);
-    expect(shown[0]).toMatchObject({ label: "Context", percent: 62, tone: "good", detail: "620K of 1M" });
-    expect(shown[1]).toMatchObject({ percent: 77, tone: "warn", detail: "resets in 1h 12m" });
-    expect(shown[2]).toMatchObject({ percent: 16, tone: "good", detail: null });
+    expect(shown.map((bar) => bar.id)).toEqual(["window-5h", "window-wk", "context"]);
+    expect(shown.map((bar) => bar.kind)).toEqual(["window", "window", "context"]);
+    expect(shown[0]).toMatchObject({ percent: 77, tone: "warn", detail: "resets in 1h 12m" });
+    expect(shown[1]).toMatchObject({ percent: 16, tone: "good", detail: null });
+    expect(shown[2]).toMatchObject({ label: "Context", percent: 62, tone: "good", detail: "620K of 1M" });
   });
 
   it("falls back to the backend's reset description when a window gives no time", () => {

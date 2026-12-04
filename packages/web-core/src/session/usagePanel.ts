@@ -193,6 +193,20 @@ export interface UsageBar {
 
 export function usageBars(model: UsagePanelModel, now: number): UsageBar[] {
   const bars: UsageBar[] = [];
+  // The rate limits change slowly, so they come first; the context window moves
+  // with every turn and sits beside what watches it.
+  for (const window of model.rateLimitUsage?.windows ?? []) {
+    const percent = rateLimitWindowPercent(window);
+    const resets = formatResetsIn(window.resets_at, now);
+    bars.push({
+      id: `window-${window.id}`,
+      kind: "window",
+      label: window.label,
+      percent,
+      tone: usageTone(percent),
+      detail: resets ? `resets in ${resets}` : (window.reset_description ?? null),
+    });
+  }
   const { contextUsage, contextWindowTokens } = model;
   if (contextUsage) {
     const used = formatCompactNumber(contextUsage.used_tokens);
@@ -210,18 +224,6 @@ export function usageBars(model: UsagePanelModel, now: number): UsageBar[] {
         : window
           ? `${used} of ${window}`
           : used,
-    });
-  }
-  for (const window of model.rateLimitUsage?.windows ?? []) {
-    const percent = rateLimitWindowPercent(window);
-    const resets = formatResetsIn(window.resets_at, now);
-    bars.push({
-      id: `window-${window.id}`,
-      kind: "window",
-      label: window.label,
-      percent,
-      tone: usageTone(percent),
-      detail: resets ? `resets in ${resets}` : (window.reset_description ?? null),
     });
   }
   return bars;

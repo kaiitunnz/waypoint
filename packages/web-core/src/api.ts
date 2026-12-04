@@ -603,6 +603,33 @@ export async function refreshSessionRateLimitUsage(
   return body.session as SessionRecord;
 }
 
+// Hold a session's context watch, or release it. The backend refuses a hold
+// while a compaction is being sent.
+export async function setContextWatchPhase(
+  host: string,
+  token: string,
+  sessionId: string,
+  phase: "user-held" | "normal",
+): Promise<void> {
+  const response = await fetch(`${host}/api/sessions/${sessionId}/context-watch/phase`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ phase }),
+  });
+  await ensureOk(response, phase === "user-held" ? "failed to hold the context watch" : "failed to release the context watch");
+}
+
+export async function stopContextWatch(host: string, token: string, sessionId: string): Promise<void> {
+  const response = await fetch(`${host}/api/sessions/${sessionId}/context-watch`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  await ensureOk(response, "failed to stop the context watch");
+}
+
 export async function fetchUsageDashboard(
   host: string,
   token: string,

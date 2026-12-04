@@ -138,9 +138,11 @@ def write_phase(
     *,
     pending: bool = False,
     sent: bool = False,
+    started: bool = False,
 ) -> PhaseRecord:
     """Record a decision. An omitted grounding keeps the one recorded in this
-    cycle."""
+    cycle. ``started`` marks the beginning of a compaction; a later compacting
+    phase of the same cycle keeps that time."""
     st = watch.state
     old = st.phase
     record = PhaseRecord(
@@ -154,6 +156,10 @@ def write_phase(
         record.grounding = grounding
     elif old.cycle_id == st.cycle_id:
         record.grounding = old.grounding
+    if started:
+        record.compaction_at = now
+    elif phase is Phase.COMPACTING and old.cycle_id == st.cycle_id:
+        record.compaction_at = old.compaction_at
     st.phase = record
     return record
 
@@ -653,7 +659,7 @@ def begin_deferred(
 ) -> None:
     """A target that cannot queue ``/compact``: park, and let ``evaluate`` send
     the pair once the target is idle and quiet."""
-    write_phase(watch, Phase.PARKING, now, grounding)
+    write_phase(watch, Phase.PARKING, now, grounding, started=True)
     watch.state.pair = Pair(
         grounding=grounding,
         command=command,
@@ -665,7 +671,7 @@ def begin_deferred(
 
 def stamp_queued_pair(watch: WatchRecord, grounding: Grounding, now: float) -> None:
     """A queueing target's ``/compact`` is out and its grounding goes out next."""
-    write_phase(watch, Phase.COMPACTING, now, grounding, sent=True)
+    write_phase(watch, Phase.COMPACTING, now, grounding, sent=True, started=True)
 
 
 def begin_after_compact(
@@ -674,7 +680,15 @@ def begin_after_compact(
     """A queueing target still running its turn: the grounding goes out once the
     turn ends. ``/compact`` is already out (or the target was compacted by hand),
     so a failure reports it as sent."""
-    write_phase(watch, Phase.COMPACTING, now, grounding, pending=True, sent=True)
+    write_phase(
+        watch,
+        Phase.COMPACTING,
+        now,
+        grounding,
+        pending=True,
+        sent=True,
+        started=True,
+    )
     watch.state.pair = Pair(
         grounding=grounding,
         command=command,
@@ -709,7 +723,10 @@ def evaluate(watch: WatchRecord, obs: Observation, now: float) -> Plan:
     plan = Plan()
     if obs.target.status in GONE:
         _lapse_on_exit(watch, now, plan)
-    if (alert := _poll(watch, obs, now, plan)) is not None:
-        plan.effects.append(alert)
+    alert = _poll(watch, obs, now, plan)
     _progress_pair(watch, obs, now, plan)
+    if alert is not None:
+        # After the pair's send, which has just been judged ready and marked
+        # sending: an alert waiting on the lead must not delay it.
+        plan.effects.append(alert)
     return plan

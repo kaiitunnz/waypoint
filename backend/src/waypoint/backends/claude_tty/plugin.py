@@ -178,6 +178,7 @@ class ClaudeTtyPlugin:
     transport_id = "claude_tty"
     compact_command = "/compact"
     compaction_note = "Context compacted"
+    self_compact_allow_rule: str | None = "Bash({command}:*)"
     # The Claude agent composed over a single tty-tail transport; it pairs
     # with nothing else.
     supported_transports = ("claude_tty",)

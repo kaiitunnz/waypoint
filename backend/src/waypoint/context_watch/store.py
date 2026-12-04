@@ -16,6 +16,10 @@ from waypoint.schemas import ContextWatchSummary
 
 log = logging.getLogger(__name__)
 
+# How many of a session's newest events a status looks through for a compaction
+# note, which lands in the compaction's own turn.
+NOTE_SCAN_EVENTS = 2000
+
 
 class ContextWatchStore:
     """Owns the ``context_watches`` table."""
@@ -105,18 +109,21 @@ class ContextWatchStore:
         self, session_id: str, note: str, after: float
     ) -> datetime | None:
         """When the newest system note starting with ``note`` was recorded after
-        wall time ``after``, or ``None``."""
+        wall time ``after`` among the session's newest events, or ``None``."""
         escaped = note.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         with self._lock:
             row = self._conn.execute(
                 """
-                SELECT ts FROM events
-                WHERE session_id = ? AND kind = 'system_note'
-                  AND text LIKE ? ESCAPE '\\' AND ts > ?
-                ORDER BY id DESC LIMIT 1
+                SELECT ts FROM (
+                    SELECT ts, kind, text FROM events
+                    WHERE session_id = ? ORDER BY sequence DESC LIMIT ?
+                )
+                WHERE kind = 'system_note' AND text LIKE ? ESCAPE '\\' AND ts > ?
+                ORDER BY ts DESC LIMIT 1
                 """,
                 (
                     session_id,
+                    NOTE_SCAN_EVENTS,
                     f"{escaped}%",
                     datetime.fromtimestamp(after, UTC).isoformat(),
                 ),

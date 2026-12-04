@@ -189,6 +189,7 @@ class OpenCodePlugin(DefaultLaunchContract):
     transport_id = "opencode_http"
     compact_command = "/compact"
     compaction_note = "Session compacted"
+    self_compact_allow_rule: str | None = None
     # Driven over its native REST + SSE adapter by default, or the generic
     # tmux pane wrapper as the managed-launch fallback.
     supported_transports = ("opencode_http", "tmux")

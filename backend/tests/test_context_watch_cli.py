@@ -21,6 +21,7 @@ class Server:
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, str, Any]] = []
+        self.queries: list[dict[str, str]] = []
         self.status = 200
         self.responses: dict[tuple[str, str], Any] = {}
 
@@ -28,6 +29,7 @@ class Server:
         body = json.loads(request.content) if request.content else None
         key = (request.method, request.url.path)
         self.requests.append((request.method, request.url.path, body))
+        self.queries.append(dict(request.url.params))
         if key in self.responses:
             reply = self.responses[key]
             if isinstance(reply, httpx.Response):
@@ -111,6 +113,7 @@ def test_a_watch_on_the_callers_own_session_carries_the_self_compact_hint(
     server.responses[("GET", "/api/sessions/me/context-watch")] = {
         "target_id": "me",
         "usage": {"pct": 0.1},
+        "compaction": {"self_compact_allow_rule": "Bash({command}:*)"},
     }
     result = run(tmp_path, "watch", "status", "me", env={"WAYPOINT_SESSION_ID": "me"})
     out = json.loads(result.stdout)
@@ -121,20 +124,53 @@ def test_a_watch_on_the_callers_own_session_carries_the_self_compact_hint(
     assert out["allow_rule"] == "Bash(waypoint sessions watch self-compact:*)"
 
 
+def test_an_agent_without_permission_rules_gets_the_command_and_no_rule(
+    tmp_path: Path, server: Server
+) -> None:
+    server.responses[("GET", "/api/sessions/me/context-watch")] = {
+        "target_id": "me",
+        "compaction": {"self_compact_allow_rule": None},
+    }
+    result = run(tmp_path, "watch", "status", "me", env={"WAYPOINT_SESSION_ID": "me"})
+    out = json.loads(result.stdout)
+    assert out["self_compact_command"] and "allow_rule" not in out
+
+
 def test_status_without_a_session_lists_the_watches_the_caller_leads(
     tmp_path: Path, server: Server
 ) -> None:
     server.responses[("GET", "/api/context-watches")] = {
-        "watches": [{"target_id": "a"}, {"target_id": "me"}]
+        "watches": [
+            {"target_id": "a"},
+            {
+                "target_id": "me",
+                "compaction": {"self_compact_allow_rule": "R {command}"},
+            },
+        ]
     }
     result = run(tmp_path, "watch", "status", env={"WAYPOINT_SESSION_ID": "me"})
     out = json.loads(result.stdout)
     assert [w["target_id"] for w in out] == ["a", "me"]
     assert "allow_rule" in out[1] and "allow_rule" not in out[0]
-    assert server.sent()[0][1] == "/api/context-watches"
     run(tmp_path, "watch", "status", "--all-leads", env={"WAYPOINT_SESSION_ID": "me"})
     paths = [(r[0], r[1]) for r in server.sent()]
     assert paths == [("GET", "/api/context-watches")] * 2
+    assert [q.get("lead") for q in server.queries] == ["me", None]
+
+
+def test_listing_every_lead_needs_the_flag_outside_a_session(
+    tmp_path: Path, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("WAYPOINT_SESSION_ID", raising=False)
+    server.responses[("GET", "/api/context-watches")] = {
+        "watches": [{"target_id": "a"}, {"target_id": "b"}]
+    }
+    for args in (("watch", "status"), ("watch", "stop", "--all")):
+        assert run(tmp_path, *args).exit_code == 2
+    assert server.sent() == []
+    out = json.loads(run(tmp_path, "watch", "stop", "--all", "--all-leads").stdout)
+    assert out == {"stopped": ["a", "b"]}
+    assert server.queries[0] == {}
 
 
 def test_set_sends_only_what_changed(tmp_path: Path, server: Server) -> None:
@@ -244,6 +280,7 @@ def test_stop_one_or_all(tmp_path: Path, server: Server) -> None:
         ("DELETE", "/api/sessions/b/context-watch"),
     ]
     assert ("GET", "/api/context-watches", None) in server.sent()
+    assert {"lead": "me"} in server.queries
     assert run(tmp_path, "watch", "stop").exit_code == 2
     assert run(tmp_path, "watch", "stop", "t1", "--all").exit_code == 2
 

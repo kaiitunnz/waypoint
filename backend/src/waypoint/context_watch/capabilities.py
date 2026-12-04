@@ -23,6 +23,7 @@ DEFAULT_TRANSPORT = CompactionTransport()
 class Compaction:
     command: str
     note: str
+    allow_rule: str | None
     transport: CompactionTransport
 
 
@@ -38,4 +39,9 @@ def resolve_compaction(
         return None
     if transport is None or not isinstance(agent, ContextCompaction):
         return None
-    return Compaction(agent.compact_command, agent.compaction_note, transport)
+    return Compaction(
+        agent.compact_command,
+        agent.compaction_note,
+        agent.self_compact_allow_rule,
+        transport,
+    )

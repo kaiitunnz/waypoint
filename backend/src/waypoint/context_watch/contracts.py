@@ -85,6 +85,14 @@ class PhaseRecord(BaseModel):
     grounding_pending: bool = False
     # When the pair last went out; it outlives the lapse of the phase.
     sent_at: float | None = None
+    # When the compaction this phase belongs to began, which a re-stamp of the
+    # phase keeps: a compaction note after it is that compaction's.
+    compaction_at: float | None = None
+
+    @property
+    def noted_since(self) -> float:
+        """The time a compaction note must be newer than to belong to this phase."""
+        return self.phase_at if self.compaction_at is None else self.compaction_at
 
 
 class Pair(BaseModel):

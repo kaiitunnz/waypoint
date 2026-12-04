@@ -1,11 +1,11 @@
 """Request and response models of the ``/api/.../context-watch`` surface."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
 
 from waypoint.context_watch import texts
-from waypoint.context_watch.contracts import PhaseRecord, WatchConfig, WatchRecord
+from waypoint.context_watch.contracts import WatchConfig, WatchRecord
 from waypoint.schemas import (
     ContextWatchGrounding,
     ContextWatchLevel,
@@ -58,10 +58,21 @@ class WatchUsage(BaseModel):
     updated_at: datetime
 
 
+class WatchPhase(BaseModel):
+    phase: ContextWatchPhase
+    # What the target does once compacted; ``None`` until a decision names it.
+    grounding: ContextWatchGrounding | None = None
+    # When the phase was recorded; ``None`` while none has been.
+    phase_at: datetime | None = None
+
+
 class WatchCompaction(BaseModel):
     command: str
     note: str
-    # When the newest compaction note since the current phase stamp appeared.
+    # The permission rule for the session's own self-compact command, with
+    # ``{command}`` for that command; ``None`` for an agent without permission rules.
+    self_compact_allow_rule: str | None = None
+    # When the newest compaction note since the current compaction began appeared.
     noted_at: datetime | None = None
 
 
@@ -77,7 +88,7 @@ class WatchStatus(BaseModel):
     config: WatchConfig
     cycle_id: int
     level: ContextWatchLevel
-    phase: PhaseRecord
+    phase: WatchPhase
     pair_running: bool
     lead_gone: bool
     # What the target is doing.
@@ -118,6 +129,7 @@ def build_status(
 ) -> WatchStatus:
     """A watch as the API reports it, with what its target is doing now."""
     st = record.state
+    phase = record.effective_phase()
     usage = None
     if session is not None and (reading := session.context_usage) is not None:
         window = reading.context_window_tokens
@@ -132,7 +144,13 @@ def build_status(
         config=record.config,
         cycle_id=st.cycle_id,
         level=st.cycle,
-        phase=record.effective_phase(),
+        phase=WatchPhase(
+            phase=phase.phase,
+            grounding=phase.grounding,
+            phase_at=(
+                datetime.fromtimestamp(phase.phase_at, UTC) if phase.phase_at else None
+            ),
+        ),
         pair_running=st.pair is not None,
         lead_gone=st.lead_gone,
         status=None if session is None else session.status,

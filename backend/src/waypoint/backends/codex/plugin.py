@@ -175,6 +175,7 @@ class CodexPlugin(DefaultLaunchContract):
     transport_id = "codex_app_server"
     compact_command = "/compact"
     compaction_note = "Context compacted"
+    self_compact_allow_rule: str | None = None
     # Driven over its native App Server adapter by default, or the generic
     # tmux pane wrapper as the managed-launch fallback.
     supported_transports = ("codex_app_server", "tmux")

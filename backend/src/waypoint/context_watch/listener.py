@@ -14,6 +14,7 @@ from typing import Any
 
 from waypoint.context_watch.contracts import WatchRecord
 from waypoint.schemas import (
+    AWAITING_ANSWER_KEY,
     ContextWatchLevel,
     ContextWatchPhase,
     SessionContextUsage,
@@ -29,8 +30,10 @@ class Live:
 
     record: WatchRecord
     dead: bool = False
-    # An effect task or command owns the watch; the consumer leaves it alone.
-    inflight: bool = False
+    # A task is sending the watch's messages; the consumer leaves it alone.
+    sending: bool = False
+    # A compact or park command owns the watch; the consumer leaves it alone.
+    claimed: bool = False
     timer: asyncio.TimerHandle | None = None
     wake_at: float | None = None
 
@@ -71,10 +74,10 @@ class WriteIndex:
         """Start listening. The caller holds ``storage.exclusive()``, so no write
         lands between a mirror being read and the listener being registered."""
         self._loop = loop
-        self._storage.session_write_listener = self.on_session_write
+        self._storage.session_write_listener = self
 
     def detach(self) -> None:
-        if self._storage.session_write_listener == self.on_session_write:
+        if self._storage.session_write_listener is self:
             self._storage.session_write_listener = None
 
     def register(self, live: Live) -> None:
@@ -137,7 +140,15 @@ class WriteIndex:
     def _gone(self, sid: str) -> bool:
         return self._status_of(sid) in (None, SessionStatus.EXITED)
 
-    def on_session_write(self, sid: str, written: Mapping[str, Any]) -> None:
+    def on_event(self, sid: str, metadata: Mapping[str, Any]) -> None:
+        if sid not in self._roles:
+            return
+        written: dict[str, Any] = {"status": metadata["status"]}
+        if metadata.get(AWAITING_ANSWER_KEY):
+            written["awaiting_answer"] = True
+        self.on_write(sid, written)
+
+    def on_write(self, sid: str, written: Mapping[str, Any]) -> None:
         roles = self._roles.get(sid)
         if roles is None:
             return

@@ -244,6 +244,10 @@ class ContextCompaction(Protocol):
     compact_command: str
     # What the note an ended compaction leaves in the transcript starts with.
     compaction_note: str
+    # The rule that lets a session run its own self-compact command without
+    # asking, with ``{command}`` for that command; ``None`` when the agent has no
+    # permission rules.
+    self_compact_allow_rule: str | None
 
 
 @runtime_checkable

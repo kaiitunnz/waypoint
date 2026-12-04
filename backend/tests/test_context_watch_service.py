@@ -132,7 +132,7 @@ class World:
         self.service: ContextWatchService = self.runtime.context_watch
         self.service._clock = lambda: self.t
         self.service._call_later = self.timers.call_later
-        self.service._send_timeout = 0.2
+        self.service._send_timeout = 1.0
         self.runtime.held.deliver = self.deliver  # type: ignore[method-assign]
         self.runtime.publish_session_state_only = self.published.append  # type: ignore[assignment]
 
@@ -383,6 +383,7 @@ async def test_an_alert_that_gets_no_answer_counts_as_sent_and_is_not_resent(
 ) -> None:
     await world.start_watch()
     world.deliver.results = ["hang"]
+    world.service._send_timeout = 0.2
     world.usage(T, 0.65)
     await asyncio.sleep(0.4)
     await world.settle()
@@ -467,6 +468,14 @@ async def test_a_write_that_sets_focus_and_usage_together_reads_the_usage(
     )
     await world.idle()
     assert evaluations and world.deliver.levels() == ["first"]
+
+
+async def test_a_status_event_of_an_unwatched_session_is_dropped_at_the_lookup(
+    world: World,
+) -> None:
+    world.service._index.on_event("nobody", {})
+    world.service._index.on_write("nobody", {})
+    assert world.service._index._queued == set()
 
 
 async def test_what_an_idle_armed_watch_does_between_turns_costs_nothing(
@@ -787,7 +796,7 @@ async def test_two_compacts_at_once_start_one_pair(world: World) -> None:
     await asyncio.sleep(0.01)
     with pytest.raises(HTTPException) as err:
         await world.service.compact("claude-1", PROCEED)
-    assert "already running" in err.value.detail
+    assert "command on claude-1 is still running" in err.value.detail
     world.deliver.gate.set()
     await first
     assert world.deliver.texts("claude-1") == ["/compact", G]
@@ -844,6 +853,7 @@ async def test_an_unconfirmed_compact_fails_the_command_and_changes_nothing(
     sid = claude(world)
     await world.service.start_watch(sid, L)
     world.deliver.results = ["hang"]
+    world.service._send_timeout = 0.2
     with pytest.raises(HTTPException) as err:
         await world.service.compact(sid, PROCEED)
     assert "not confirmed (send: unknown)" in err.value.detail
@@ -1003,6 +1013,7 @@ async def test_park_refuses_a_stopped_target_or_one_with_a_pair_in_flight(
 async def test_an_unconfirmed_park_request_is_not_recorded(world: World) -> None:
     await world.start_watch()
     world.deliver.results = ["hang"]
+    world.service._send_timeout = 0.2
     with pytest.raises(HTTPException) as err:
         await world.service.park(T, ContextWatchParkLevel.FIRST)
     assert "not confirmed" in err.value.detail
@@ -1055,7 +1066,7 @@ async def test_deleting_a_session_through_the_runtime_ends_its_watch_mid_send(
     world.deliver.gate = asyncio.Event()
     world.usage(T, 0.65)
     await world.settle()
-    assert world.service._index.live[T].inflight
+    assert world.service._index.live[T].sending
     world.status(T, SessionStatus.EXITED)
     await world.runtime.delete(T)
     assert T not in world.service._index.live
@@ -1196,7 +1207,7 @@ async def test_the_alert_that_reports_a_failed_send_runs_inside_the_same_claim(
 
     def watch_claim(sid: str, text: str) -> None:
         if "level=pair-failed" in text:
-            claimed.append(world.service._index.live[T].inflight)
+            claimed.append(world.service._index.live[T].sending)
 
     world.deliver.on_send = watch_claim
     monkeypatch.setattr(
@@ -1245,3 +1256,136 @@ async def test_a_watch_whose_session_is_missing_loses_its_row_at_the_next_look(
     await world.idle()
     assert world.runtime.storage.context_watches.get(T) is None
     assert T not in world.service._index.live
+
+
+# ---- the compaction note, commands next to alerts, and what the status shows ----------
+
+
+def _compaction_note(world: World, at: float) -> None:
+    world.runtime.storage.append_event(
+        EventRecord(
+            session_id=T,
+            ts=datetime.fromtimestamp(at, UTC),
+            kind=EventKind.SYSTEM_NOTE,
+            text="Context compacted",
+            metadata={},
+            sequence=0,
+        )
+    )
+
+
+async def test_the_note_of_a_deferred_pair_counts_after_its_grounding_restamps_the_phase(
+    world: World,
+) -> None:
+    await world.start_watch()
+    world.usage(T, 0.65)
+    await world.idle()
+    world.quiet_since(T, 1000)
+
+    def on_send(sid: str, text: str) -> None:
+        if sid == T and text == "/compact":
+            world.t += 20
+            _compaction_note(world, world.t)
+
+    world.deliver.on_send = on_send
+    await world.service.compact(T, PROCEED)
+    await world.idle()
+    await world.fire()
+    assert world.deliver.texts(T) == ["/compact", G]
+    noted = world.service.get_watch(T).compaction
+    assert noted is not None and noted.noted_at is not None
+
+
+async def test_the_note_of_a_running_claude_target_counts_after_its_grounding(
+    world: World,
+) -> None:
+    sid = claude(world, status=SessionStatus.RUNNING)
+    await world.service.start_watch(sid, L)
+    await world.service.compact(sid, PROCEED)
+    world.t += 20
+    world.runtime.storage.append_event(
+        EventRecord(
+            session_id=sid,
+            ts=datetime.fromtimestamp(world.t, UTC),
+            kind=EventKind.SYSTEM_NOTE,
+            text="Context compacted",
+            metadata={},
+            sequence=0,
+        )
+    )
+    world.status(sid, SessionStatus.IDLE)
+    world.quiet_since(sid, 1000)
+    await world.idle()
+    assert world.deliver.texts(sid) == ["/compact", G]
+    noted = world.service.get_watch(sid).compaction
+    assert noted is not None and noted.noted_at is not None
+
+
+async def test_a_hold_and_a_park_are_not_refused_while_only_an_alert_is_being_sent(
+    world: World,
+) -> None:
+    await world.start_watch()
+    world.deliver.gate = asyncio.Event()
+    world.usage(T, 0.65)
+    await world.settle()
+    assert world.service._index.live[T].sending
+    status = await world.service.set_phase(T, USER_HELD)
+    assert status.pair_running is False and status.phase.phase is USER_HELD
+    await world.service.set_phase(T, NORMAL)
+    park = asyncio.ensure_future(world.service.park(T, ContextWatchParkLevel.FIRST))
+    await world.settle()
+    world.deliver.gate.set()
+    assert (await park).park == "delivered"
+    await world.idle()
+
+
+async def test_a_hold_during_a_running_command_says_so(world: World) -> None:
+    sid = claude(world)
+    await world.service.start_watch(sid, L)
+    world.deliver.gate = asyncio.Event()
+    first = asyncio.ensure_future(world.service.compact(sid, PROCEED))
+    await asyncio.sleep(0.01)
+    with pytest.raises(HTTPException) as err:
+        await world.service.set_phase(sid, USER_HELD)
+    assert err.value.status_code == 409 and "command on claude-1" in err.value.detail
+    world.deliver.gate.set()
+    await first
+
+
+async def test_the_pair_goes_out_before_an_alert_that_waits_on_the_lead(
+    world: World,
+) -> None:
+    await world.start_watch()
+    world.usage(T, 0.65)
+    await world.idle()
+    world.status(T, SessionStatus.RUNNING)
+    await world.idle()
+    await world.service.compact(T, PROCEED)
+    await world.idle()
+    await world.service.stop()
+    world.usage(T, 0.75)
+    world.status(T, SessionStatus.IDLE)
+    world.quiet_since(T, 1000)
+    await world.reopen()
+    await world.idle()
+    assert world.deliver.calls[0][:2] == (T, "/compact")
+    assert world.deliver.levels()[0] == "second"
+
+
+async def test_clearing_a_prompt_that_does_not_exist_is_refused(world: World) -> None:
+    await world.start_watch(prompts={"alert": "{pct}"})
+    with pytest.raises(HTTPException) as err:
+        await world.service.update_watch(T, prompts={"alrt": None})
+    assert err.value.status_code == 422 and "unknown prompt" in err.value.detail
+    assert world.service.get_watch(T).config.prompts == {"alert": "{pct}"}
+
+
+async def test_the_status_phase_shows_iso_times_and_no_internals(world: World) -> None:
+    await world.start_watch()
+    assert world.service.get_watch(T).phase.phase_at is None
+    status = await world.service.set_phase(T, ContextWatchPhase.DEFERRED)
+    dumped = status.model_dump(mode="json")["phase"]
+    assert set(dumped) == {"phase", "grounding", "phase_at"}
+    assert dumped["phase_at"].startswith(
+        datetime.fromtimestamp(world.t, UTC).strftime("%Y-%m-%d")
+    )

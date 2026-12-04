@@ -67,6 +67,10 @@ SEND_TIMEOUT_SEC = 120.0
 STOP_GRACE_SEC = 3.0
 
 
+# The 409 detail for a command that meets another compact or park still running.
+_COMMAND_RUNNING = "a compact or park command on {} is still running"
+
+
 def _conflict(detail: str) -> HTTPException:
     return HTTPException(status.HTTP_409_CONFLICT, detail)
 
@@ -145,7 +149,7 @@ class ContextWatchService:
 
     def _evaluate(self, sid: str) -> None:
         live = self._index.live.get(sid)
-        if live is None or live.dead or live.inflight or self._stopping:
+        if live is None or live.dead or live.sending or live.claimed or self._stopping:
             return
         obs = self._observe(live)
         if obs is None:
@@ -260,7 +264,7 @@ class ContextWatchService:
         return task
 
     def _start_effects(self, live: Live, effects: list[Effect]) -> None:
-        live.inflight = True
+        live.sending = True
         self._spawn(self._run_effects(live, effects))
 
     async def _run_effects(self, live: Live, effects: list[Effect]) -> None:
@@ -277,7 +281,7 @@ class ContextWatchService:
                     if isinstance(effect, SendEffect):
                         queue.extend(self._abort_send(live, exc))
         finally:
-            live.inflight = False
+            live.sending = False
             if not live.dead and not self._stopping:
                 self._index.enqueue(live.sid)
 
@@ -376,11 +380,11 @@ class ContextWatchService:
     @contextmanager
     def _claimed(self, live: Live) -> Iterator[None]:
         """Own the watch while a command sends: a second caller is refused."""
-        live.inflight = True
+        live.claimed = True
         try:
             yield
         finally:
-            live.inflight = False
+            live.claimed = False
             if not live.dead:
                 self._index.enqueue(live.sid)
 
@@ -456,6 +460,7 @@ class ContextWatchService:
                 merged[name] = text
         data["prompts"] = merged
         try:
+            texts.validate_names(prompts or {})
             texts.validate_prompts(merged)
             new = WatchConfig.model_validate(data)
         except ValueError as exc:
@@ -481,13 +486,14 @@ class ContextWatchService:
         grounding: ContextWatchGrounding | None = None,
     ) -> WatchStatus:
         live = self._need(target_id)
-        if phase is ContextWatchPhase.USER_HELD and (
-            live.inflight or live.record.state.pair is not None
-        ):
-            raise _conflict(
-                f"a compaction of {target_id} is in flight; hold the watch once "
-                "it has ended"
-            )
+        if phase is ContextWatchPhase.USER_HELD:
+            if live.claimed:
+                raise _conflict(_COMMAND_RUNNING.format(target_id))
+            if live.record.state.pair is not None:
+                raise _conflict(
+                    f"a compaction of {target_id} is in flight; hold the watch "
+                    "once it has ended"
+                )
         machine.write_phase(live.record, phase, self._clock(), grounding)
         self._save(live)
         self._index.enqueue(target_id)
@@ -509,8 +515,8 @@ class ContextWatchService:
     ) -> WatchActionResult:
         live = self._need(target_id)
         session = self._require_session(target_id, "target")
-        if live.inflight:
-            raise _conflict(f"a compaction of {target_id} is already running")
+        if live.claimed:
+            raise _conflict(_COMMAND_RUNNING.format(target_id))
         compaction = resolve_compaction(self._runtime, session)
         if compaction is None:
             raise _conflict(
@@ -605,8 +611,8 @@ class ContextWatchService:
     ) -> WatchActionResult:
         live = self._need(target_id)
         session = self._require_session(target_id, "target")
-        if live.inflight:
-            raise _conflict(f"a compaction of {target_id} is already running")
+        if live.claimed:
+            raise _conflict(_COMMAND_RUNNING.format(target_id))
         obs = self._observation(live, session)
         if (refusal := machine.park_refusal(live.record, obs)) is not None:
             raise _conflict(refusal)
@@ -653,8 +659,9 @@ class ContextWatchService:
             compaction = WatchCompaction(
                 command=found.command,
                 note=found.note,
+                self_compact_allow_rule=found.allow_rule,
                 noted_at=self._store.compaction_noted_at(
-                    live.sid, found.note, live.record.effective_phase().phase_at
+                    live.sid, found.note, live.record.effective_phase().noted_since
                 ),
             )
         return build_status(live.record, session, compaction)

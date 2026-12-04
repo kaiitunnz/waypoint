@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -243,8 +243,18 @@ def _inbox_is_no_action(blocks: list[InboxBlock]) -> bool:
     )
 
 
-# ``(session_id, written fields)``; see ``Storage.session_write_listener``.
-type SessionWriteListener = Callable[[str, Mapping[str, Any]], None]
+class SessionWriteListener(Protocol):
+    """Told after each committed write that can change a session's status,
+    awaiting flag, focus or context usage. A call may come from any thread, with
+    the storage lock held: it must only look up, update its own state and hand
+    off."""
+
+    def on_write(self, session_id: str, written: Mapping[str, Any]) -> None:
+        """A session row was updated (``written`` holds the fields), seeded with
+        history, or deleted (``{"deleted": True}``)."""
+
+    def on_event(self, session_id: str, metadata: Mapping[str, Any]) -> None:
+        """An appended event carried a ``status`` in its metadata."""
 
 
 class Storage:
@@ -271,9 +281,6 @@ class Storage:
             self.connection, self._lock, self.database_path.parent
         )
         self.context_watches = ContextWatchStore(self.connection, self._lock)
-        # Called after each committed write that can change a session's status,
-        # awaiting flag, focus or context usage, possibly on a worker thread and
-        # with the storage lock held: it must only look up and hand off.
         self.session_write_listener: SessionWriteListener | None = None
         self._init_db()
 
@@ -1017,23 +1024,25 @@ class Storage:
     def _notify_session_write(
         self, session_id: str, written: Mapping[str, Any]
     ) -> None:
-        listener = self.session_write_listener
-        if listener is None:
+        if (listener := self.session_write_listener) is None:
             return
         try:
-            listener(session_id, written)
+            listener.on_write(session_id, written)
         except Exception:
             # A listener bug must never fail the write it observes.
             log.exception("session write listener failed", extra={"id": session_id})
 
     def _notify_event_status(self, event: EventRecord) -> None:
-        """Report the status an appended event carried, if any."""
-        status = event.metadata.get("status")
-        if status is not None and self.session_write_listener is not None:
-            written: dict[str, Any] = {"status": status}
-            if event.metadata.get(AWAITING_ANSWER_KEY):
-                written["awaiting_answer"] = True
-            self._notify_session_write(event.session_id, written)
+        """Report an appended event that carried a status."""
+        listener = self.session_write_listener
+        if listener is None or event.metadata.get("status") is None:
+            return
+        try:
+            listener.on_event(event.session_id, event.metadata)
+        except Exception:
+            log.exception(
+                "session write listener failed", extra={"id": event.session_id}
+            )
 
     @contextmanager
     def exclusive(self) -> Iterator[None]:

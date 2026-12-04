@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from waypoint.context_watch.contracts import Pair, WatchConfig, WatchRecord
 from waypoint.schemas import (
     ContextWatchGrounding,
@@ -53,12 +55,37 @@ def _event(session_id: str, **metadata: Any) -> EventRecord:
 
 
 class Listener:
+    """Records what the storage reports."""
+
     def __init__(self, storage: Storage) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         storage.session_write_listener = self
 
-    def __call__(self, session_id: str, written: Mapping[str, Any]) -> None:
+    def on_write(self, session_id: str, written: Mapping[str, Any]) -> None:
         self.calls.append((session_id, dict(written)))
+
+    def on_event(self, session_id: str, metadata: Mapping[str, Any]) -> None:
+        written: dict[str, Any] = {"status": metadata["status"]}
+        if metadata.get("awaiting_answer"):
+            written["awaiting_answer"] = True
+        self.calls.append((session_id, written))
+
+
+class FailingListener(Listener):
+    def on_write(self, session_id: str, written: Mapping[str, Any]) -> None:
+        raise RuntimeError("boom")
+
+    def on_event(self, session_id: str, metadata: Mapping[str, Any]) -> None:
+        raise RuntimeError("boom")
+
+
+class ThreadListener(Listener):
+    def __init__(self, storage: Storage) -> None:
+        super().__init__(storage)
+        self.threads: list[int] = []
+
+    def on_write(self, session_id: str, written: Mapping[str, Any]) -> None:
+        self.threads.append(threading.get_ident())
 
 
 def test_a_watch_round_trips_and_shows_on_the_session_record(tmp_path: Path) -> None:
@@ -213,6 +240,47 @@ def test_seeded_history_reports_its_last_status(tmp_path: Path) -> None:
     assert listener.calls == [("t", {"status": "idle"})]
 
 
+def _note(session_id: str, sequence: int, text: str, at: float) -> EventRecord:
+    return EventRecord(
+        session_id=session_id,
+        ts=datetime.fromtimestamp(at, UTC),
+        kind=EventKind.SYSTEM_NOTE,
+        text=text,
+        metadata={},
+        sequence=sequence,
+    )
+
+
+def test_the_compaction_note_is_the_newest_one_after_the_given_time(
+    tmp_path: Path,
+) -> None:
+    storage = Storage(tmp_path / "w.db")
+    _session(storage, "t")
+    store = storage.context_watches
+    assert store.compaction_noted_at("t", "Context compacted", 0) is None
+    storage.append_event(_note("t", 1, "Context compacted · 10 tokens", 100))
+    storage.append_event(_note("t", 2, "Something else", 150))
+    storage.append_event(_note("t", 3, "Context compacted · 20 tokens", 200))
+    found = store.compaction_noted_at("t", "Context compacted", 120)
+    assert found == datetime.fromtimestamp(200, UTC)
+    assert store.compaction_noted_at("t", "Context compacted", 250) is None
+    assert store.compaction_noted_at("t", "Session compacted", 0) is None
+
+
+def test_the_note_search_stops_at_the_newest_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = Storage(tmp_path / "w.db")
+    _session(storage, "t")
+    storage.append_event(_note("t", 1, "Context compacted", 100))
+    for sequence in range(2, 6):
+        storage.append_event(_note("t", sequence, "other", 100 + sequence))
+    store = storage.context_watches
+    assert store.compaction_noted_at("t", "Context compacted", 0) is not None
+    monkeypatch.setattr("waypoint.context_watch.store.NOTE_SCAN_EVENTS", 3)
+    assert store.compaction_noted_at("t", "Context compacted", 0) is None
+
+
 def test_no_listener_costs_nothing_and_changes_nothing(tmp_path: Path) -> None:
     storage = Storage(tmp_path / "w.db")
     _session(storage, "t")
@@ -226,10 +294,7 @@ def test_a_failing_listener_does_not_fail_the_write(tmp_path: Path) -> None:
     storage = Storage(tmp_path / "w.db")
     _session(storage, "t")
 
-    def boom(session_id: str, written: Mapping[str, Any]) -> None:
-        raise RuntimeError("boom")
-
-    storage.session_write_listener = boom
+    FailingListener(storage)
     updated = storage.update_session("t", status=SessionStatus.RUNNING)
     assert updated.status is SessionStatus.RUNNING
     storage.append_event(_event("t", status="idle"))
@@ -240,15 +305,10 @@ def test_a_failing_listener_does_not_fail_the_write(tmp_path: Path) -> None:
 def test_the_listener_fires_on_the_writing_thread(tmp_path: Path) -> None:
     storage = Storage(tmp_path / "w.db")
     _session(storage, "t")
-    threads: list[int] = []
-
-    def listener(session_id: str, written: Mapping[str, Any]) -> None:
-        threads.append(threading.get_ident())
-
-    storage.session_write_listener = listener
+    listener = ThreadListener(storage)
     with ThreadPoolExecutor(max_workers=1) as pool:
         worker = pool.submit(
             lambda: storage.update_session("t", status=SessionStatus.RUNNING)
         )
         worker.result()
-    assert threads and threads[0] != threading.get_ident()
+    assert listener.threads and listener.threads[0] != threading.get_ident()

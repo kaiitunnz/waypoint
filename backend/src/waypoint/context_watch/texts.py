@@ -6,6 +6,7 @@ template whose ``{placeholders}`` are validated when it is set. The
 a lead that parses it keeps working whatever the body says.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from string import Formatter
 from typing import Any
@@ -88,14 +89,20 @@ class PromptError(ValueError):
     """An override that cannot be used."""
 
 
+def validate_names(names: Iterable[str]) -> None:
+    """Raise ``PromptError`` for a name that is not a prompt."""
+    for name in names:
+        if name not in PROMPTS:
+            raise PromptError(f"unknown prompt {name!r}; known: {', '.join(PROMPTS)}")
+
+
 def validate_prompts(prompts: dict[str, str]) -> None:
     """Raise ``PromptError`` for an unknown name, an over-long text, or a
     placeholder the text does not offer. Only plain ``{name}`` fields are
     accepted: no attribute, index, conversion or format spec."""
+    validate_names(prompts)
     for name, template in prompts.items():
-        prompt = PROMPTS.get(name)
-        if prompt is None:
-            raise PromptError(f"unknown prompt {name!r}; known: {', '.join(PROMPTS)}")
+        prompt = PROMPTS[name]
         if not template.strip():
             raise PromptError(f"prompt {name!r} is empty")
         if len(template) > MAX_PROMPT_CHARS:

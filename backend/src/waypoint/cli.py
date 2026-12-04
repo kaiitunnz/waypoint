@@ -3240,8 +3240,8 @@ _WATCH_PROMPT_NAMES = ", ".join(PROMPTS)
 _SELF_COMPACT = "waypoint sessions watch self-compact"
 _NO_USAGE = (
     "this session has reported no context usage yet. A first turn normally "
-    "reports it; tmux sessions rarely do, and without it this watch never "
-    "alerts. Check `watch status` after its first turn."
+    "reports it, and without it this watch never alerts. Check `watch status` "
+    "after its first turn."
 )
 
 
@@ -3270,17 +3270,30 @@ def _own_session_id() -> str | None:
     return os.environ.get("WAYPOINT_SESSION_ID") or None
 
 
+def _lead_scope(all_leads: bool) -> str | None:
+    """The lead whose watches a command covers: the caller, or every lead with
+    ``--all-leads``."""
+    if all_leads:
+        return None
+    if (own := _own_session_id()) is None:
+        raise typer.BadParameter(
+            "no $WAYPOINT_SESSION_ID; pass --all-leads to cover every watch",
+            param_hint="--all-leads",
+        )
+    return own
+
+
 def _watch_with_hints(watch: dict[str, Any]) -> dict[str, Any]:
     """A watch's status; the watch on the caller's own session also carries the
-    exact command it compacts itself with, and the Claude Code auto-mode rule
-    that allows it."""
-    if watch.get("target_id") == _own_session_id():
-        return {
-            **watch,
-            "self_compact_command": f"{_SELF_COMPACT} --grounding proceed",
-            "allow_rule": f"Bash({_SELF_COMPACT}:*)",
-        }
-    return watch
+    exact command it compacts itself with, and the rule that allows it when the
+    agent has permission rules."""
+    if watch.get("target_id") != _own_session_id():
+        return watch
+    hints = {"self_compact_command": f"{_SELF_COMPACT} --grounding proceed"}
+    rule = (watch.get("compaction") or {}).get("self_compact_allow_rule")
+    if rule:
+        hints["allow_rule"] = rule.format(command=_SELF_COMPACT)
+    return {**watch, **hints}
 
 
 WatchGroundingOption = Annotated[
@@ -3358,12 +3371,11 @@ def watch_status(
     ] = False,
 ) -> None:
     """Print a watch (one JSON object) or the watches you lead (an array)."""
-    own = _own_session_id()
+    lead = _lead_scope(all_leads) if session_id is None else None
 
     def _run(c: WaypointClient) -> Any:
         if session_id is not None:
             return _watch_with_hints(c.get_context_watch(session_id))
-        lead = None if all_leads or own is None else own
         return [_watch_with_hints(w) for w in c.list_context_watches(lead)]
 
     _emit(_settings_from_ctx(ctx), _run)
@@ -3506,13 +3518,12 @@ def watch_stop(
     """Stop a watch."""
     if (session_id is None) == (not all_watches):
         raise typer.BadParameter("give a session id or --all, not both")
-    own = _own_session_id()
+    lead = _lead_scope(all_leads) if all_watches else None
 
     def _run(c: WaypointClient) -> dict[str, Any]:
         if session_id is not None:
             targets = [session_id]
         else:
-            lead = None if all_leads or own is None else own
             targets = [w["target_id"] for w in c.list_context_watches(lead)]
         for target in targets:
             c.stop_context_watch(target)

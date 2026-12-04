@@ -11,6 +11,8 @@ import { UsagePanel } from "@/components/composer/UsagePanel";
 import { useUsageRefresh } from "@/components/composer/useUsageRefresh";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { Icon } from "@/components/ui/Icon";
+import { IconButton } from "@/components/ui/IconButton";
 import { Meter, meterTone } from "@/components/ui/Meter";
 import { cx } from "@/lib/cx";
 
@@ -36,9 +38,20 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
       <Section
         title="Context and limits"
         action={
-          <Button variant="text" size="sm" onClick={() => setOpen(true)} aria-haspopup="dialog">
-            Usage
-          </Button>
+          <span className={styles.actions}>
+            <IconButton
+              label={refreshing ? "Refreshing usage" : "Refresh usage"}
+              size="sm"
+              className={styles.refresh}
+              disabled={refreshing}
+              onClick={() => void refresh()}
+            >
+              <Icon name="refresh" size={16} />
+            </IconButton>
+            <Button variant="text" size="sm" onClick={() => setOpen(true)} aria-haspopup="dialog">
+              Usage
+            </Button>
+          </span>
         }
       >
         <ul className={styles.bars}>

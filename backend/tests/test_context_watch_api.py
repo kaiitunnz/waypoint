@@ -98,7 +98,7 @@ async def test_start_get_list_and_stop(api: Api) -> None:
     assert started.status_code == 201
     body = started.json()
     assert body["target_id"] == T and body["config"]["first"] == 0.5
-    assert body["summary"]["phase"] == "normal" and body["summary"]["level"] == "armed"
+    assert body["phase"]["phase"] == "normal" and body["level"] == "armed"
     assert [p["name"] for p in body["prompts"]][:2] == ["alert", "pair_alert"]
 
     assert (
@@ -180,14 +180,14 @@ async def test_phase_hold_and_release(api: Api) -> None:
     held = await api.call(
         "PUT", f"/api/sessions/{T}/context-watch/phase", json={"phase": "user-held"}
     )
-    assert held.status_code == 200 and held.json()["summary"]["phase"] == "user-held"
+    assert held.status_code == 200 and held.json()["phase"]["phase"] == "user-held"
     assert (await api.call("GET", f"/api/sessions/{T}")).json()["session"][
         "context_watch"
     ]["phase"] == "user-held"
     released = await api.call(
         "PUT", f"/api/sessions/{T}/context-watch/phase", json={"phase": "normal"}
     )
-    assert released.json()["summary"]["phase"] == "normal"
+    assert released.json()["phase"]["phase"] == "normal"
     bad = await api.call(
         "PUT", f"/api/sessions/{T}/context-watch/phase", json={"phase": "nope"}
     )

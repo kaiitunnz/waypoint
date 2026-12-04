@@ -12,7 +12,6 @@ import sys
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from enum import StrEnum
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import Annotated, Any, NamedTuple, Protocol, cast, runtime_checkable
@@ -40,9 +39,12 @@ from waypoint.client import (
     session_status_from_envelope,
     write_cli_token,
 )
+from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
+from waypoint.context_watch.texts import PROMPTS
 from waypoint.launch_env import validate_launch_env
 from waypoint.schemas import (
     ContextWatchGrounding,
+    ContextWatchParkLevel,
     ContextWatchPhase,
     LaunchMode,
     PlanDecision,
@@ -1967,6 +1969,18 @@ def sessions_start(
         raise typer.BadParameter(
             "--watch-first, --watch-second and --watch-handoff need --watch-context"
         )
+    if watch_context:
+        # Checked before the session starts: an invalid pair would leave it unwatched.
+        try:
+            WatchConfig(
+                lead_id=spawner_session_id,
+                first=DEFAULT_FIRST if watch_first is None else watch_first,
+                second=DEFAULT_SECOND if watch_second is None else watch_second,
+            )
+        except ValueError as exc:
+            raise typer.BadParameter(
+                str(exc), param_hint="--watch-first/--watch-second"
+            ) from exc
     usage_source, usage_provider_id, usage_account_key = _resolve_usage_selection(
         usage_limit_source, usage_provider, usage_provider_account
     )
@@ -3222,9 +3236,7 @@ def sessions_wake_off(
 
 # ── context watches ───────────────────────────────────────────────────────
 
-_WATCH_PROMPT_NAMES = (
-    "alert, pair_alert, grounding, park_first, park_second, park_redrive"
-)
+_WATCH_PROMPT_NAMES = ", ".join(PROMPTS)
 _SELF_COMPACT = "waypoint sessions watch self-compact"
 _NO_USAGE = (
     "this session has reported no context usage yet. A first turn normally "
@@ -3269,12 +3281,6 @@ def _watch_with_hints(watch: dict[str, Any]) -> dict[str, Any]:
             "allow_rule": f"Bash({_SELF_COMPACT}:*)",
         }
     return watch
-
-
-class _ParkLevel(StrEnum):
-    FIRST = "first"
-    SECOND = "second"
-    REDRIVE = "redrive"
 
 
 WatchGroundingOption = Annotated[
@@ -3471,7 +3477,7 @@ def watch_park(
     ctx: typer.Context,
     session_id: Annotated[str, typer.Argument()],
     level: Annotated[
-        _ParkLevel,
+        ContextWatchParkLevel,
         typer.Option(
             "--level",
             help="Which request: at the first threshold, at the second, or "

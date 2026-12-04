@@ -18,8 +18,8 @@ if TYPE_CHECKING:
 class CodexTransport(TransportAdapter):
     is_structured = True
     supports_resume = False
-    # Measured: Codex never leaves idle without input and rejects an early
-    # /compact cleanly.
+    # An idle Codex stays idle until it gets input, and rejects an early
+    # /compact.
     compaction = CompactionTransport(quiet_seconds=2, settle_seconds=2)
 
     def __init__(self, runtime: SessionRuntime, plugin: CodexPlugin) -> None:

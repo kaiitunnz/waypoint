@@ -13,7 +13,9 @@ from typing import Any
 from waypoint.context_watch.contracts import WatchConfig
 from waypoint.schemas import ContextWatchGrounding
 
+# The pointer an alert ends with.
 FOLLOW = "Follow the waypoint-context skill's references/alerts.md."
+# The longest override a watch accepts.
 MAX_PROMPT_CHARS = 2000
 
 
@@ -122,12 +124,7 @@ def _template(config: WatchConfig, name: str) -> str:
 
 
 def render(config: WatchConfig, name: str, **values: Any) -> str:
-    """A text with the watch's override, or the default when the override no
-    longer renders."""
-    try:
-        return _template(config, name).format(**values)
-    except (KeyError, IndexError, ValueError):
-        return PROMPTS[name].default.format(**values)
+    return _template(config, name).format(**values)
 
 
 def notes_phrase(config: WatchConfig) -> str:

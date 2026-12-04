@@ -20,7 +20,6 @@ from waypoint.context_watch.contracts import (
     PAIR_RECENT_SEC,
     REMINDER_SEC,
     Pair,
-    WatchConfig,
     WatchRecord,
 )
 from waypoint.context_watch.service import ContextWatchService
@@ -28,6 +27,7 @@ from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     ContextWatchGrounding,
     ContextWatchLevel,
+    ContextWatchParkLevel,
     ContextWatchPhase,
     EventKind,
     EventRecord,
@@ -205,12 +205,12 @@ class World:
         for _ in range(100):
             await asyncio.sleep(0)
             if (
-                not svc._pending
-                and not svc._wake.is_set()
+                not svc._index._pending
+                and not svc._index._wake.is_set()
                 and all(t.done() for t in svc._tasks)
             ):
                 await asyncio.sleep(0)
-                if not svc._pending and all(t.done() for t in svc._tasks):
+                if not svc._index._pending and all(t.done() for t in svc._tasks):
                     return
         raise AssertionError("the service never went idle")
 
@@ -283,10 +283,7 @@ async def test_a_started_watch_shows_on_the_session_and_publishes_once(
     status = world.service.get_watch(T)
     assert status.config.first == 0.6 and status.config.second == 0.7
     assert [p.name for p in status.prompts if p.overridden] == ["alert"]
-    assert (
-        world.service.list_watches(L) == [status]
-        or len(world.service.list_watches(L)) == 1
-    )
+    assert [w.target_id for w in world.service.list_watches(L)] == [T]
     assert world.service.list_watches("nobody") == []
 
 
@@ -436,7 +433,7 @@ async def test_an_unwatched_session_never_reaches_the_consumer(world: World) -> 
         world.usage("other", pct)
     world.status("other", SessionStatus.RUNNING)
     await world.idle()
-    assert evaluations == [] and world.service._queued == set()
+    assert evaluations == [] and world.service._index._queued == set()
 
 
 async def test_usage_far_below_the_threshold_is_dropped_in_the_listener(
@@ -451,6 +448,25 @@ async def test_usage_far_below_the_threshold_is_dropped_in_the_listener(
     world.usage(T, 0.61)
     await world.idle()
     assert evaluations[0] == T and world.deliver.levels() == ["first"]
+
+
+async def test_a_write_that_sets_focus_and_usage_together_reads_the_usage(
+    world: World,
+) -> None:
+    await world.start_watch()
+    evaluations = spy_evaluations(world)
+    world.runtime.storage.update_session(
+        T,
+        focus=True,
+        context_usage=SessionContextUsage(
+            used_tokens=650_000,
+            context_window_tokens=1_000_000,
+            updated_at=datetime.fromtimestamp(world.t, UTC),
+            source="codex",
+        ),
+    )
+    await world.idle()
+    assert evaluations and world.deliver.levels() == ["first"]
 
 
 async def test_what_an_idle_armed_watch_does_between_turns_costs_nothing(
@@ -582,7 +598,11 @@ async def test_a_send_a_restart_interrupted_is_reported_not_resent(
     await world.start_watch()
     record = world.watch()
     record.state.pair = Pair(
-        grounding=PROCEED, step="compact", deadline_at=world.t + 600, sending=True
+        grounding=PROCEED,
+        command="/compact",
+        step="compact",
+        deadline_at=world.t + 600,
+        sending=True,
     )
     machine.write_phase(record, PARKING, world.t, PROCEED)
     world.runtime.storage.context_watches.save(record)
@@ -627,17 +647,17 @@ async def test_stopping_a_watch_during_a_send_does_not_resurrect_it(
     await world.idle()
     assert world.runtime.storage.context_watches.get(T) is None
     assert world.runtime.get_session(T).context_watch is None
-    assert T not in world.service._live
-    assert world.service._roles.get(T) is None
+    assert T not in world.service._index.live
+    assert world.service._index._roles.get(T) is None
 
 
 async def test_deleting_the_target_drops_its_watch(world: World) -> None:
     await world.start_watch()
     world.runtime.storage.delete_session(T)
     await world.idle()
-    assert T not in world.service._live
+    assert T not in world.service._index.live
     assert world.runtime.storage.context_watches.load_all() == []
-    assert world.service._roles.get(T) is None
+    assert world.service._index._roles.get(T) is None
 
 
 async def test_stopping_the_service_unregisters_the_listener(world: World) -> None:
@@ -646,7 +666,7 @@ async def test_stopping_the_service_unregisters_the_listener(world: World) -> No
     await world.service.stop()
     assert world.runtime.storage.session_write_listener is None
     world.usage(T, 0.9)
-    assert world.service._queued == set()
+    assert world.service._index._queued == set()
 
 
 async def test_phase_and_config_commands_take_effect_without_a_new_write(
@@ -719,7 +739,7 @@ async def test_a_deferred_compaction_sends_compact_then_the_grounding(
     assert "follows once it is idle" in result.message
     await world.idle()
     assert world.deliver.texts(T) == ["/compact"]
-    assert world.deliver.calls[0][2:] == (L, world.deliver.calls[0][3])
+    assert world.deliver.calls[0][2] == L
     await world.fire()
     assert world.deliver.texts(T) == ["/compact", G]
     assert world.watch().state.pair is None
@@ -735,16 +755,18 @@ async def test_a_busy_target_is_waited_for(world: World) -> None:
     assert world.deliver.texts(T) == []
     world.status(T, SessionStatus.IDLE)
     await world.idle()
-    assert world.timers.due() or world.deliver.texts(T)
+    assert world.deliver.texts(T)[:1] == ["/compact"]
 
 
-async def test_compact_refusals_use_the_scripts_words(world: World) -> None:
+async def test_compact_refuses_a_session_it_cannot_compact_and_one_that_needs_a_person(
+    world: World,
+) -> None:
     await world.start_watch()
     world.session("tmux-one", backend="codex", transport="tmux")
     await world.service.start_watch("tmux-one", L)
     with pytest.raises(HTTPException) as err:
         await world.service.compact("tmux-one", PROCEED)
-    assert err.value.status_code == 409 and "tmux session" in err.value.detail
+    assert err.value.status_code == 409 and "cannot be compacted" in err.value.detail
     world.status(T, SessionStatus.ERROR)
     with pytest.raises(HTTPException) as err:
         await world.service.compact(T, PROCEED)
@@ -844,6 +866,23 @@ async def test_a_held_claude_pair_queues_both_and_alerts(world: World) -> None:
     assert world.deliver.texts(sid) == ["/compact", G]
 
 
+@pytest.mark.parametrize(
+    "results",
+    [("held", "delivered"), ("delivered", "held")],
+    ids=["compact held", "grounding held"],
+)
+async def test_either_held_message_of_a_claude_pair_alerts_the_lead(
+    world: World, results: tuple[str, str]
+) -> None:
+    sid = claude(world)
+    await world.service.start_watch(sid, L)
+    world.deliver.results = list(results)
+    await world.service.compact(sid, PROCEED)
+    await world.idle()
+    assert world.deliver.levels() == ["pair-held"]
+    assert world.deliver.texts(sid) == ["/compact", G]
+
+
 async def test_a_refused_immediate_grounding_falls_back_to_the_turns_end(
     world: World,
 ) -> None:
@@ -915,7 +954,7 @@ async def test_park_sends_the_request_and_records_the_matching_phase(
     world.usage(T, 0.65)
     await world.idle()
     world.deliver.calls.clear()
-    result = await world.service.park(T, level)  # type: ignore[arg-type]
+    result = await world.service.park(T, ContextWatchParkLevel(level))
     to, text, sender, _ = world.deliver.calls[0]
     assert (to, sender) == (T, L)
     assert text.startswith(f"[wp-msg from={L} reply-to={L}] ") and needle in text
@@ -931,7 +970,7 @@ async def test_an_overridden_park_text_names_the_notes(world: World) -> None:
     await world.start_watch(
         handoff="n.md", prompts={"park_second": "Park now: {notes}"}
     )
-    await world.service.park(T, "second")
+    await world.service.park(T, ContextWatchParkLevel.SECOND)
     assert world.deliver.calls[0][1].endswith("] Park now: your notes (n.md)")
 
 
@@ -940,21 +979,23 @@ async def test_park_refuses_a_stopped_target_or_one_with_a_pair_in_flight(
 ) -> None:
     await world.start_watch()
     await world.service.set_phase(T, COMPACTING, PROCEED)
-    await world.service.park(T, "second")  # the pair finished: refill, park again
+    await world.service.park(
+        T, ContextWatchParkLevel.SECOND
+    )  # the pair finished: refill, park again
     assert world.deliver.calls and world.watch().effective_phase().phase is PARKING
     world.deliver.calls.clear()
     world.status(T, SessionStatus.RUNNING)
     await world.idle()
     await world.service.compact(T, PROCEED)
     with pytest.raises(HTTPException) as err:
-        await world.service.park(T, "first")
+        await world.service.park(T, ContextWatchParkLevel.FIRST)
     assert "already running" in err.value.detail
     await world.service.stop_watch(T)
     await world.service.start_watch(T, L)
     world.status(T, SessionStatus.ERROR)
     world.deliver.calls.clear()
     with pytest.raises(HTTPException) as err:
-        await world.service.park(T, "first")
+        await world.service.park(T, ContextWatchParkLevel.FIRST)
     assert "needs a person first" in err.value.detail
     assert world.deliver.calls == []
 
@@ -963,7 +1004,7 @@ async def test_an_unconfirmed_park_request_is_not_recorded(world: World) -> None
     await world.start_watch()
     world.deliver.results = ["hang"]
     with pytest.raises(HTTPException) as err:
-        await world.service.park(T, "first")
+        await world.service.park(T, ContextWatchParkLevel.FIRST)
     assert "not confirmed" in err.value.detail
     assert world.watch().effective_phase().phase is NORMAL
 
@@ -1007,7 +1048,33 @@ async def test_status_of_a_session_that_cannot_be_compacted_has_no_compaction(
     assert world.service.get_watch("tmux-one").compaction is None
 
 
-async def test_unreadable_state_does_not_stop_the_other_watches(world: World) -> None:
+async def test_deleting_a_session_through_the_runtime_drops_what_the_service_holds(
+    world: World,
+) -> None:
+    await world.start_watch()
+    world.status(L, SessionStatus.EXITED)
+    await world.runtime.delete(L)
+    await world.idle()
+    assert world.watch().state.lead_gone
+    world.status(T, SessionStatus.EXITED)
+    await world.runtime.delete(T)
+    await world.idle()
+    assert T not in world.service._index.live
+    assert world.runtime.storage.context_watches.get(T) is None
+
+
+def test_a_state_only_publish_leaves_the_session_list_alone(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path / "data")
+    settings.ensure_dirs()
+    runtime = SessionRuntime(settings, Storage(settings.database_path))
+    runtime.publish_session_state_only(T)
+    assert T in runtime._dirty_session_states and not runtime._session_list_dirty
+    assert runtime._broadcast_wake.is_set()
+
+
+async def test_a_failing_evaluation_does_not_stop_the_other_watches(
+    world: World,
+) -> None:
     world.session("other")
     await world.service.start_watch("other", L)
     await world.start_watch()
@@ -1025,18 +1092,7 @@ async def test_unreadable_state_does_not_stop_the_other_watches(world: World) ->
     assert world.deliver.levels() == ["second"]
 
 
-def test_a_watch_record_round_trips_through_the_store(tmp_path: Path) -> None:
-    storage = Storage(tmp_path / "w.db")
-    record = WatchRecord(
-        target_id="t", config=WatchConfig(lead_id="l", prompts={"alert": "x"})
-    )
-    machine.write_phase(record, COMPACTING, 5.0, PARK, pending=True, sent=True)
-    record.state.pair = Pair(grounding=PARK, deadline_at=9.0, after_compact=True)
-    storage.context_watches.save(record)
-    assert storage.context_watches.get("t") == record
-
-
-# ---- review follow-ups ------------------------------------------------------------------------
+# ---- commands, failed sends and shutdown ---------------------------------------------------------
 
 
 async def test_a_hold_is_refused_while_a_pair_is_in_flight_and_allowed_after(
@@ -1057,7 +1113,7 @@ async def test_a_hold_is_refused_while_a_pair_is_in_flight_and_allowed_after(
         await world.fire()
     # No pair, phase compacting: a lead holds after a second pair-stalled.
     status = await world.service.set_phase(T, USER_HELD)
-    assert status.summary.phase is USER_HELD
+    assert status.phase.phase is USER_HELD
 
 
 async def test_low_usage_is_still_dropped_after_a_compaction_re_armed_the_watch(
@@ -1093,8 +1149,28 @@ async def test_an_unexpected_failure_after_a_send_ends_the_pair(
     await world.idle()
     assert world.watch().state.pair is None
     assert world.deliver.levels() == ["pair-failed"]
-    assert "helper error" in world.deliver.calls[-1][1]
+    assert "the send failed unexpectedly" in world.deliver.calls[-1][1]
     assert world.deliver.texts(T) == ["/compact"], "nothing was sent again"
+
+
+async def test_the_alert_that_reports_a_failed_send_runs_inside_the_same_claim(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.start_watch()
+    world.quiet_since(T, 1000)
+    claimed: list[bool] = []
+
+    def watch_claim(sid: str, text: str) -> None:
+        if "level=pair-failed" in text:
+            claimed.append(world.service._index.live[T].inflight)
+
+    world.deliver.on_send = watch_claim
+    monkeypatch.setattr(
+        machine, "send_result", lambda *a, **k: (_ for _ in ()).throw(RuntimeError())
+    )
+    await world.service.compact(T, PROCEED)
+    await world.idle()
+    assert claimed == [True]
 
 
 async def test_a_timeout_raised_by_the_delivery_itself_is_a_refusal(
@@ -1114,7 +1190,7 @@ async def test_commands_refuse_while_the_backend_is_stopping(world: World) -> No
     for call in (
         world.service.set_phase(T, NORMAL),
         world.service.compact(T, PROCEED),
-        world.service.park(T, "first"),
+        world.service.park(T, ContextWatchParkLevel.FIRST),
         world.service.stop_watch(T),
     ):
         with pytest.raises(HTTPException) as err:
@@ -1131,7 +1207,7 @@ async def test_a_watch_whose_session_is_missing_loses_its_row_at_the_next_look(
     await world.start_watch()
     world.runtime.storage.connection.execute("DELETE FROM sessions WHERE id = ?", (T,))
     world.runtime.storage.connection.commit()
-    world.service._enqueue(T)
+    world.service._index.enqueue(T)
     await world.idle()
     assert world.runtime.storage.context_watches.get(T) is None
-    assert T not in world.service._live
+    assert T not in world.service._index.live

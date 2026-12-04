@@ -15,8 +15,7 @@ from waypoint.transports.base import CompactionTransport
 if TYPE_CHECKING:
     from waypoint.runtime import SessionRuntime
 
-# The transport timing of a session whose transport cannot be resolved, which
-# nothing is sent to anyway.
+# The timing a session that cannot be compacted is observed with.
 DEFAULT_TRANSPORT = CompactionTransport()
 
 
@@ -40,13 +39,3 @@ def resolve_compaction(
     if transport is None or not isinstance(agent, ContextCompaction):
         return None
     return Compaction(agent.compact_command, agent.compaction_note, transport)
-
-
-def transport_timing(
-    runtime: "SessionRuntime", session: SessionRecord
-) -> CompactionTransport:
-    """The quiet and settle seconds for the session's transport."""
-    try:
-        return runtime.transport_for(session).compaction or DEFAULT_TRANSPORT
-    except KeyError:
-        return DEFAULT_TRANSPORT

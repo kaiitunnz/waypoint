@@ -51,18 +51,16 @@ class InputOccupiedError(InputNotSubmittedError):
 
 @dataclass(frozen=True, slots=True)
 class CompactionTransport:
-    """How a transport takes a ``/compact`` for a context watch.
-
-    ``quiet_seconds`` is how long after its last event an idle target must have
-    been quiet before ``/compact`` is sent, and ``settle_seconds`` how long
-    before the grounding that follows it: a transport can read idle for a moment
-    between the steps of a turn.
-    """
+    """How a transport takes a ``/compact`` for a context watch."""
 
     # The transport queues ``/compact`` until the running turn ends, so it can
     # be sent at once.
     queues_during_turn: bool = False
+    # How long after its last event an idle target must have been quiet before
+    # ``/compact``: a transport can read idle for a moment between the steps of a
+    # turn.
     quiet_seconds: float = 30.0
+    # How long after a compaction ends before the grounding that follows it.
     settle_seconds: float = 5.0
 
 

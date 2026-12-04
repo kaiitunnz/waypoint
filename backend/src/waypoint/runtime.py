@@ -642,8 +642,6 @@ class SessionRuntime:
                 telemetry_hook=hook,
                 observer=self._project_provider_sessions,
             )
-        # Backend-owned context watches; reacts to the storage write listener
-        # once started (docs/context-watch.md).
         self.context_watch = ContextWatchService(self)
 
     def transport_for(self, session: SessionRecord) -> TransportAdapter:

@@ -8,8 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from waypoint.context_watch.contracts import WatchConfig, WatchRecord
+from waypoint.context_watch.contracts import Pair, WatchConfig, WatchRecord
 from waypoint.schemas import (
+    ContextWatchGrounding,
     ContextWatchPhase,
     EventKind,
     EventRecord,
@@ -79,6 +80,16 @@ def test_a_watch_round_trips_and_shows_on_the_session_record(tmp_path: Path) -> 
     assert storage.context_watches.get("t") == record
     assert [s.id for s in storage.list_sessions() if s.context_watch] == ["t"]
 
+    record.state.phase.phase = ContextWatchPhase.COMPACTING
+    record.state.pair = Pair(
+        grounding=ContextWatchGrounding.PARK,
+        command="/compact",
+        deadline_at=9.0,
+        after_compact=True,
+    )
+    storage.context_watches.save(record)
+    assert storage.context_watches.get("t") == record
+
 
 def test_a_watch_survives_reopening_the_database(tmp_path: Path) -> None:
     path = tmp_path / "w.db"
@@ -106,8 +117,7 @@ def test_save_replaces_and_delete_removes_the_row_and_its_summary(
     assert len(storage.context_watches.load_all()) == 1
     assert storage.get_session("t").context_watch.lead_id == "l2"  # type: ignore[union-attr]
 
-    assert storage.context_watches.delete("t") is True
-    assert storage.context_watches.delete("t") is False
+    storage.context_watches.delete("t")
     assert storage.get_session("t").context_watch is None  # type: ignore[union-attr]
 
 
@@ -130,7 +140,7 @@ def test_an_unreadable_row_is_skipped_not_fatal(tmp_path: Path) -> None:
     path = tmp_path / "w.db"
     storage = Storage(path)
     storage.connection.execute(
-        "INSERT INTO context_watches VALUES ('bad', 'l', '{}', 'nope', 'x', 'x')"
+        "INSERT INTO context_watches VALUES ('bad', '{}', 'nope', 'x', 'x')"
     )
     storage.connection.commit()
     assert Storage(path).context_watches.load_all() == []
@@ -207,6 +217,21 @@ def test_no_listener_costs_nothing_and_changes_nothing(tmp_path: Path) -> None:
     storage = Storage(tmp_path / "w.db")
     _session(storage, "t")
     storage.update_session("t", status=SessionStatus.RUNNING)
+    storage.append_event(_event("t", status="idle"))
+    session = storage.get_session("t")
+    assert session is not None and session.status is SessionStatus.IDLE
+
+
+def test_a_failing_listener_does_not_fail_the_write(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "w.db")
+    _session(storage, "t")
+
+    def boom(session_id: str, written: Mapping[str, Any]) -> None:
+        raise RuntimeError("boom")
+
+    storage.session_write_listener = boom
+    updated = storage.update_session("t", status=SessionStatus.RUNNING)
+    assert updated.status is SessionStatus.RUNNING
     storage.append_event(_event("t", status="idle"))
     session = storage.get_session("t")
     assert session is not None and session.status is SessionStatus.IDLE

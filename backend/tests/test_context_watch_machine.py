@@ -25,6 +25,7 @@ from waypoint.context_watch.contracts import (
 )
 from waypoint.context_watch.machine import (
     AlertEffect,
+    Effect,
     Observation,
     Plan,
     SendEffect,
@@ -35,6 +36,7 @@ from waypoint.schemas import (
     ContextWatchGrounding,
     ContextWatchLevel,
     ContextWatchPhase,
+    SessionStatus,
 )
 
 T, L = "target-1", "lead-1"
@@ -57,10 +59,8 @@ class Sim:
 
     def __init__(self, **cfg: Any) -> None:
         self.t = 1_000_000.0
-        self.watch = WatchRecord(
-            target_id=T, config=WatchConfig(lead_id=L, **cfg), state=machine_state()
-        )
-        self.status = "idle"
+        self.watch = WatchRecord(target_id=T, config=WatchConfig(lead_id=L, **cfg))
+        self.status = SessionStatus.IDLE
         self.awaiting = False
         self.focus = False
         self.last_event_at = self.t - 1000
@@ -116,7 +116,7 @@ class Sim:
                 self._dispatch(effect)
         raise AssertionError("the machine kept producing effects")
 
-    def _dispatch(self, effect: AlertEffect | SendEffect) -> None:
+    def _dispatch(self, effect: Effect) -> None:
         if isinstance(effect, AlertEffect):
             status = self.send(L, effect.text)
             if status is None:
@@ -171,16 +171,11 @@ class Sim:
         self.last_event_at = self.t - 1000
         machine.begin_deferred(
             self.watch,
+            "/compact",
             kw.pop("grounding", PROCEED),
             self.t,
             **{"grounding_only": False, **kw},
         )
-
-
-def machine_state() -> Any:
-    from waypoint.context_watch.contracts import WatchState
-
-    return WatchState()
 
 
 @pytest.fixture
@@ -276,10 +271,10 @@ def test_an_alert_that_fails_to_send_is_retried_and_not_recorded(sim: Sim) -> No
 
 def test_an_exited_target_sends_nothing_and_keeps_its_watch(sim: Sim) -> None:
     sim.usage(0.9)
-    sim.status = "exited"
+    sim.status = SessionStatus.EXITED
     plan = sim.run()
     assert sim.sent == [] and plan.wake_at is None
-    sim.status = "idle"
+    sim.status = SessionStatus.IDLE
     sim.run()
     assert sim.levels() == ["second"]
 
@@ -407,10 +402,10 @@ def test_a_stall_waits_for_the_target_to_be_idle(sim: Sim) -> None:
     in_first(sim)
     sim.usage(0.66, at=sim.t - 1)
     machine.write_phase(sim.watch, COMPACTING, sim.t, PROCEED)
-    sim.status = "running"
+    sim.status = SessionStatus.RUNNING
     sim.advance(STALL_SEC * 2)
     assert sim.sent == []
-    sim.status = "idle"
+    sim.status = SessionStatus.IDLE
     sim.run()
     assert sim.levels() == ["pair-stalled"]
 
@@ -477,15 +472,10 @@ def test_an_override_with_an_unknown_placeholder_is_refused() -> None:
     texts.validate_prompts({"alert": "{{braces}} {pct}", "grounding": "go {action}"})
 
 
-def test_a_broken_override_falls_back_to_the_default() -> None:
-    config = WatchConfig(lead_id=L, prompts={"grounding": "go {unknown}"})
-    assert texts.grounding_text(config, PROCEED) == G
-
-
 # ---- the compaction pair --------------------------------------------------------------------
 
 
-def codex_like(sim: Sim) -> None:
+def short_waits(sim: Sim) -> None:
     """``/compact`` starts a turn that ends a little later."""
 
     def on_send(sid: str, text: str) -> None:
@@ -517,14 +507,14 @@ def test_a_pair_sends_compact_then_stamps_then_grounds(sim: Sim) -> None:
 
 def test_a_pair_waits_for_the_turn_and_the_quiet(sim: Sim) -> None:
     sim.idle_pair()
-    codex_like(sim)
-    sim.status = "running"
+    short_waits(sim)
+    sim.status = SessionStatus.RUNNING
     sim.last_event_at = sim.t
     start = sim.t
     sim.run()
     assert sim.sent == []
     sim.t += 30
-    sim.status = "idle"
+    sim.status = SessionStatus.IDLE
     sim.last_event_at = sim.t
     plan = sim.run()
     assert sim.sent == [] and plan.wake_at == sim.t + sim.quiet
@@ -537,16 +527,16 @@ def test_the_grounding_waits_out_an_idle_flicker_during_the_compaction(
     sim: Sim,
 ) -> None:
     sim.idle_pair()
-    codex_like(sim)
+    short_waits(sim)
     sim.run()
     assert [text for _, text in sim.sent] == ["/compact"]
     sent_at = sim.t
     plan = sim.run()
     assert plan.wake_at == sent_at + sim.settle, "the grounding waits for the settle"
-    sim.status = "running"
+    sim.status = SessionStatus.RUNNING
     sim.run()
     sim.t += 10
-    sim.status = "idle"
+    sim.status = SessionStatus.IDLE
     sim.last_event_at = sim.t
     sim.run()
     assert len(sim.sent) == 1
@@ -555,7 +545,7 @@ def test_the_grounding_waits_out_an_idle_flicker_during_the_compaction(
 
 
 @pytest.mark.parametrize(
-    ("quiet", "settle"), [(2, 2), (5, 5), (30, 5)], ids=["codex", "opencode", "other"]
+    ("quiet", "settle"), [(2, 2), (5, 5), (30, 5)], ids=["2s", "5s", "default"]
 )
 def test_each_transport_waits_its_own_quiet_and_settle(
     sim: Sim, quiet: float, settle: float
@@ -563,7 +553,7 @@ def test_each_transport_waits_its_own_quiet_and_settle(
     sim.quiet, sim.settle = quiet, settle
     sim.idle_pair()
     sim.last_event_at = sim.t
-    codex_like(sim)
+    short_waits(sim)
     start = sim.t
     times: dict[str, float] = {}
     real_send = sim.send
@@ -581,9 +571,9 @@ def test_each_transport_waits_its_own_quiet_and_settle(
 @pytest.mark.parametrize(
     ("setup", "named"),
     [
-        (lambda s: setattr(s, "status", "waiting_input"), "waiting_input"),
+        (lambda s: setattr(s, "status", SessionStatus.WAITING_INPUT), "waiting_input"),
         (lambda s: setattr(s, "focus", True), "in Focus"),
-        (lambda s: setattr(s, "status", "running"), "running"),
+        (lambda s: setattr(s, "status", SessionStatus.RUNNING), "running"),
     ],
     ids=["dialog", "focus", "running"],
 )
@@ -604,7 +594,7 @@ def test_a_target_that_never_gets_ready_fails_the_pair_with_nothing_sent(
 @pytest.mark.parametrize("status", ["error", "interrupted"])
 def test_a_stopped_target_fails_the_pair_at_once(sim: Sim, status: str) -> None:
     sim.idle_pair()
-    sim.status = status
+    sim.status = SessionStatus(status)
     start = sim.t
     sim.run()
     assert sim.t == start and sim.levels() == ["pair-failed"]
@@ -614,7 +604,7 @@ def test_a_stopped_target_fails_the_pair_at_once(sim: Sim, status: str) -> None:
 def test_a_failed_pair_lets_reminders_resume(sim: Sim) -> None:
     in_first(sim)
     sim.idle_pair(pct=0.65)
-    sim.status = "running"
+    sim.status = SessionStatus.RUNNING
     sim.follow_wakes(PAIR_GIVE_UP_SEC)
     assert sim.levels() == ["pair-failed"]
     sim.sent.clear()
@@ -624,16 +614,16 @@ def test_a_failed_pair_lets_reminders_resume(sim: Sim) -> None:
 
 def test_a_gone_target_abandons_the_pair_with_no_alert(sim: Sim) -> None:
     sim.idle_pair()
-    sim.status = "exited"
+    sim.status = SessionStatus.EXITED
     sim.run()
     assert sim.sent == [] and sim.st.pair is None
 
 
-def test_the_pair_goes_out_during_a_stall_of_the_lead_notification(sim: Sim) -> None:
+def test_a_gone_lead_does_not_hold_up_the_pair(sim: Sim) -> None:
     sim.idle_pair()
     sim.lead_gone = True
     sim.follow_wakes()
-    assert [text for _, text in sim.sent][0] == "/compact"
+    assert sim.sent[0][1] == "/compact"
 
 
 def test_grounding_only_skips_compact_and_still_checks_the_phase(sim: Sim) -> None:
@@ -678,7 +668,7 @@ def test_a_refused_grounding_only_send_retries_after_its_stamp(sim: Sim) -> None
 def test_a_refused_send_is_not_repeated_while_the_target_is_busy(sim: Sim) -> None:
     sim.idle_pair()
     sim.results = [None]
-    sim.on_send = lambda sid, text: setattr(sim, "status", "running")
+    sim.on_send = lambda sid, text: setattr(sim, "status", SessionStatus.RUNNING)
     sim.run()
     assert len(sim.sent) == 1
     sim.follow_wakes(PAIR_POLL_SEC * 5)
@@ -687,7 +677,7 @@ def test_a_refused_send_is_not_repeated_while_the_target_is_busy(sim: Sim) -> No
 
 def test_a_refused_grounding_to_the_deadline_leaves_compacting(sim: Sim) -> None:
     sim.idle_pair()
-    codex_like(sim)
+    short_waits(sim)
     sim.results = ["delivered"] + [None] * 100
     sim.follow_wakes(PAIR_GIVE_UP_SEC + 100)
     assert "pair-failed" in sim.levels()
@@ -712,7 +702,7 @@ def test_a_held_compact_counts_as_sent_and_a_stall_can_follow(sim: Sim) -> None:
 
 def test_a_held_grounding_alerts_with_no_second_grounding(sim: Sim) -> None:
     sim.idle_pair()
-    codex_like(sim)
+    short_waits(sim)
     sim.results = ["delivered", "held"]
     sim.follow_wakes()
     assert [text for _, text in sim.sent][:2] == ["/compact", G]
@@ -726,7 +716,7 @@ def test_a_rearm_after_compact_still_sends_the_grounding_without_a_stamp(
 ) -> None:
     in_first(sim)
     sim.idle_pair(pct=0.65)
-    codex_like(sim)
+    short_waits(sim)
     sim.run()
     sim.usage(0.2)
     sim.run()
@@ -740,18 +730,14 @@ def test_the_self_prefix_comes_only_once_compact_has_gone_out() -> None:
     sim = Sim()
     sim.watch.config.lead_id = T
     sim.idle_pair()
-    sim.status = "running"
+    sim.status = SessionStatus.RUNNING
     sim.follow_wakes(PAIR_GIVE_UP_SEC)
     assert sim.sent[0][1].startswith("[ctx-watch"), "nothing went out: no prefix"
 
     sim = Sim()
     sim.watch.config.lead_id = T
     sim.idle_pair()
-    codex_like(sim)
-
-    def refuse_grounding(sid: str, text: str) -> None:
-        if text == G:
-            sim.results.append(None)
+    short_waits(sim)
 
     sim.results = ["delivered"] + [None] * 100
     sim.follow_wakes(PAIR_GIVE_UP_SEC + 100)
@@ -761,7 +747,7 @@ def test_the_self_prefix_comes_only_once_compact_has_gone_out() -> None:
 def test_no_alert_goes_to_a_gone_lead(sim: Sim) -> None:
     sim.idle_pair()
     sim.lead_gone = True
-    sim.status = "error"
+    sim.status = SessionStatus.ERROR
     sim.run()
     assert sim.sent == []
 
@@ -770,7 +756,7 @@ def test_a_stopped_lead_that_is_the_target_gets_no_pair_alert() -> None:
     sim = Sim()
     sim.watch.config.lead_id = T
     sim.idle_pair()
-    sim.status = "error"
+    sim.status = SessionStatus.ERROR
     sim.run()
     assert sim.sent == []
 
@@ -784,19 +770,19 @@ def refusal(sim: Sim, **kw: Any) -> str | None:
         sim.obs(),
         sim.t,
         own_turn=kw.get("own_turn", False),
-        compactable=kw.get("compactable", True),
     )
 
 
-def test_a_compaction_is_refused_for_the_reasons_the_script_gave(sim: Sim) -> None:
+def test_a_compaction_is_refused_while_the_target_is_gone_or_needs_a_person(
+    sim: Sim,
+) -> None:
     assert refusal(sim) is None
-    assert "tmux" in (refusal(sim, compactable=False) or "")
-    sim.status = "exited"
+    sim.status = SessionStatus.EXITED
     assert "is gone" in (refusal(sim) or "")
     for status in ("error", "interrupted"):
-        sim.status = status
+        sim.status = SessionStatus(status)
         assert f"is {status} and needs a person first" in (refusal(sim) or "")
-    sim.status = "waiting_input"
+    sim.status = SessionStatus.WAITING_INPUT
     assert "needs a person first" in (refusal(sim) or "")
     assert refusal(sim, own_turn=True) is None, "a Bash dialog answered in the terminal"
     sim.awaiting = True
@@ -828,14 +814,14 @@ def test_the_window_outlives_the_rearm_a_finished_pair_brings(sim: Sim) -> None:
 def test_the_window_does_not_refuse_recovery_right_after_a_pair_failed(
     sim: Sim,
 ) -> None:
-    sim.status = "running"
-    machine.begin_after_compact(sim.watch, PROCEED, sim.t)
-    assert "just now" in (refusal(sim) or "") or sim.st.pair is not None
-    sim.status = "error"
+    sim.status = SessionStatus.RUNNING
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
+    assert "already running" in (refusal(sim) or "")
+    sim.status = SessionStatus.ERROR
     sim.run()
     assert sim.levels() == ["pair-failed"]
     assert sim.st.phase.sent_at is None, "the failure's stamp drops the window"
-    sim.status = "idle"
+    sim.status = SessionStatus.IDLE
     assert refusal(sim) is None
 
 
@@ -843,7 +829,7 @@ def test_a_pair_the_machine_finished_refuses_another_until_the_window_passes(
     sim: Sim,
 ) -> None:
     sim.idle_pair()
-    codex_like(sim)
+    short_waits(sim)
     sim.follow_wakes()
     assert [text for _, text in sim.sent] == ["/compact", G]
     assert "just now" in (refusal(sim) or "")
@@ -867,18 +853,18 @@ def test_an_exit_lapses_the_phase_so_a_resume_starts_clean(
 ) -> None:
     sim.usage(0.66, at=sim.t - 1)
     machine.write_phase(sim.watch, phase, sim.t, PROCEED, pending=True)
-    sim.status = "exited"
+    sim.status = SessionStatus.EXITED
     plan = sim.run()
     assert plan.changed and sim.st.phase.phase is NORMAL
     assert not sim.st.phase.grounding_pending
-    sim.status = "idle"
+    sim.status = SessionStatus.IDLE
     sim.advance(STALL_SEC * 3)
     assert "pair-stalled" not in sim.levels()
 
 
 def test_an_exit_leaves_a_user_hold_alone(sim: Sim) -> None:
     machine.write_phase(sim.watch, USER_HELD, sim.t)
-    sim.status = "exited"
+    sim.status = SessionStatus.EXITED
     sim.run()
     assert sim.phase is USER_HELD
 
@@ -897,7 +883,7 @@ def test_a_restoring_target_is_not_sent_to_and_is_rechecked(sim: Sim) -> None:
 
 def pending(sim: Sim, cycle: ContextWatchLevel = FIRST, pct: float = 0.75) -> None:
     sim.st.cycle = cycle
-    machine.begin_after_compact(sim.watch, PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
     sim.t += 5
     sim.usage(pct)
 
@@ -906,7 +892,7 @@ def pending(sim: Sim, cycle: ContextWatchLevel = FIRST, pct: float = 0.75) -> No
 def test_the_last_turns_reading_is_stale_until_the_grounding_goes_out(
     sim: Sim, cycle: ContextWatchLevel
 ) -> None:
-    sim.status = "running"
+    sim.status = SessionStatus.RUNNING
     pending(sim, cycle)
     sim.run()
     assert sim.sent == [] and sim.phase is COMPACTING
@@ -915,7 +901,7 @@ def test_the_last_turns_reading_is_stale_until_the_grounding_goes_out(
 def test_a_low_reading_in_an_armed_cycle_waits_for_the_grounding_to_re_arm(
     sim: Sim,
 ) -> None:
-    sim.status = "running"
+    sim.status = SessionStatus.RUNNING
     pending(sim, ARMED, 0.2)
     sim.run()
     assert sim.st.cycle_id == 1
@@ -927,7 +913,7 @@ def test_a_low_reading_in_an_armed_cycle_waits_for_the_grounding_to_re_arm(
 
 
 def test_after_the_grounding_a_high_reading_is_a_real_refill(sim: Sim) -> None:
-    sim.status = "running"
+    sim.status = SessionStatus.RUNNING
     pending(sim)
     machine.write_phase(sim.watch, COMPACTING, sim.t, PROCEED)
     sim.t += 5
@@ -937,9 +923,9 @@ def test_after_the_grounding_a_high_reading_is_a_real_refill(sim: Sim) -> None:
 
 
 def test_a_stall_still_fires_while_the_grounding_is_pending(sim: Sim) -> None:
-    sim.status = "running"
+    sim.status = SessionStatus.RUNNING
     pending(sim)
-    sim.status = "idle"
+    sim.status = SessionStatus.IDLE
     sim.usage(0.75, at=sim.t - 1)
     sim.t += STALL_SEC
     plan = machine.evaluate(sim.watch, sim.obs(), sim.t)
@@ -949,12 +935,12 @@ def test_a_stall_still_fires_while_the_grounding_is_pending(sim: Sim) -> None:
 
 
 def test_after_compact_sends_only_the_grounding_once_the_turn_ends(sim: Sim) -> None:
-    sim.status = "running"
-    machine.begin_after_compact(sim.watch, PROCEED, sim.t)
+    sim.status = SessionStatus.RUNNING
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
     sim.results = [None, "delivered"]
     sim.run()
     assert sim.sent == []
-    sim.status = "idle"
+    sim.status = SessionStatus.IDLE
     sim.last_event_at = sim.t
     sim.follow_wakes()
     assert sim.sent == [(T, G), (T, G)]
@@ -963,7 +949,7 @@ def test_after_compact_sends_only_the_grounding_once_the_turn_ends(sim: Sim) -> 
 
 
 def test_the_stamp_is_written_once_not_on_every_attempt(sim: Sim) -> None:
-    machine.begin_after_compact(sim.watch, PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
     sim.results = [None, None, "delivered"]
     sim.follow_wakes()
     assert [t for _, t in sim.sent] == [G, G, G]
@@ -974,7 +960,7 @@ def test_after_compact_sends_during_focus_and_alerts() -> None:
     sim = Sim()
     sim.watch.config.lead_id = T
     sim.focus = True
-    machine.begin_after_compact(sim.watch, PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
     sim.results = ["held"]
     sim.follow_wakes()
     assert sim.sent[0] == (T, G)
@@ -983,19 +969,19 @@ def test_after_compact_sends_during_focus_and_alerts() -> None:
 
 
 def test_after_compact_outlasts_a_long_turn(sim: Sim) -> None:
-    sim.status = "running"
-    machine.begin_after_compact(sim.watch, PROCEED, sim.t)
+    sim.status = SessionStatus.RUNNING
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
     sim.follow_wakes(2 * PAIR_GIVE_UP_SEC)
     assert sim.sent == []
-    sim.status = "idle"
+    sim.status = SessionStatus.IDLE
     sim.last_event_at = sim.t - 100
     sim.run()
     assert sim.sent == [(T, G)]
 
 
 def test_after_compact_gives_up_after_its_cap_and_clears_the_flag(sim: Sim) -> None:
-    sim.status = "running"
-    machine.begin_after_compact(sim.watch, PROCEED, sim.t)
+    sim.status = SessionStatus.RUNNING
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
     start = sim.t
     sim.follow_wakes(PAIR_TURN_GIVE_UP_SEC + 10)
     assert sim.t - start >= PAIR_TURN_GIVE_UP_SEC
@@ -1005,7 +991,7 @@ def test_after_compact_gives_up_after_its_cap_and_clears_the_flag(sim: Sim) -> N
 
 
 def test_after_compact_uses_the_short_cap_once_the_target_is_ready(sim: Sim) -> None:
-    machine.begin_after_compact(sim.watch, PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
     sim.last_event_at = sim.t - 100
     real = sim.send
 
@@ -1022,13 +1008,13 @@ def test_after_compact_uses_the_short_cap_once_the_target_is_ready(sim: Sim) -> 
 
 @pytest.mark.parametrize("later", ["user-held", "lapsed"])
 def test_the_stamp_leaves_a_later_decision_alone(sim: Sim, later: str) -> None:
-    sim.status = "running"
+    sim.status = SessionStatus.RUNNING
     pending(sim)
     if later == "user-held":
         machine.write_phase(sim.watch, USER_HELD, sim.t)
     else:
         sim.st.cycle_id += 1
-    sim.status = "idle"
+    sim.status = SessionStatus.IDLE
     sim.last_event_at = sim.t - 100
     sim.usage(0.5)
     sim.sent.clear()
@@ -1039,7 +1025,7 @@ def test_the_stamp_leaves_a_later_decision_alone(sim: Sim, later: str) -> None:
 
 def test_a_gone_target_clears_the_flag(sim: Sim) -> None:
     pending(sim)
-    sim.status = "exited"
+    sim.status = SessionStatus.EXITED
     sim.run()
     assert sim.sent == [] and not sim.st.phase.grounding_pending
     assert sim.st.pair is None
@@ -1067,7 +1053,36 @@ def test_a_pair_interrupted_mid_grounding_is_reported(sim: Sim) -> None:
     machine.evaluate(sim.watch, sim.obs(), sim.t)
     plan = machine.recover(sim.watch, sim.obs(), sim.t)
     assert isinstance(plan.effects[0], AlertEffect)
-    assert "restarted while sending the grounding" in plan.effects[0].text
+    text = plan.effects[0].text
+    assert "restarted while sending the grounding" in text
+    assert "the grounding may or may not have gone out" in text
+
+
+def test_a_command_an_agent_declares_is_the_one_a_deferred_pair_sends(
+    sim: Sim,
+) -> None:
+    sim.usage(0.5, at=sim.t - 1000)
+    machine.begin_deferred(sim.watch, "/condense", PROCEED, sim.t, grounding_only=False)
+    sim.follow_wakes()
+    assert sim.sent[0][1] == "/condense"
+
+
+def test_a_target_waiting_on_its_own_question_is_ready_for_the_pair(sim: Sim) -> None:
+    sim.idle_pair()
+    sim.status = SessionStatus.WAITING_INPUT
+    sim.awaiting = True
+    sim.follow_wakes()
+    assert [text for _, text in sim.sent] == ["/compact", G]
+
+
+def test_a_compact_with_no_answer_counts_as_sent_and_is_not_sent_again(
+    sim: Sim,
+) -> None:
+    sim.idle_pair()
+    sim.results = ["unknown"]
+    sim.follow_wakes(PAIR_GIVE_UP_SEC)
+    assert [text for _, text in sim.sent].count("/compact") == 1
+    assert sim.st.pair is None or sim.st.pair.compact_sent
 
 
 def test_an_in_flight_pair_resumes_from_its_persisted_step(sim: Sim) -> None:
@@ -1099,7 +1114,7 @@ def test_the_summary_reports_what_the_ui_shows(sim: Sim) -> None:
         FIRST,
         False,
     )
-    machine.begin_deferred(sim.watch, PROCEED, sim.t, grounding_only=False)
+    machine.begin_deferred(sim.watch, "/compact", PROCEED, sim.t, grounding_only=False)
     assert sim.watch.summary().pair_running
     sim.lead_gone = True
     sim.run()

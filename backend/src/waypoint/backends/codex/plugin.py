@@ -173,8 +173,6 @@ class CodexLaunchTargetConfig(PluginLaunchTargetConfig):
 class CodexPlugin(DefaultLaunchContract):
     id = "codex"
     transport_id = "codex_app_server"
-    # ContextCompaction: a context watch compacts this agent with /compact, and
-    # the note an ended compaction leaves starts with this text.
     compact_command = "/compact"
     compaction_note = "Context compacted"
     # Driven over its native App Server adapter by default, or the generic

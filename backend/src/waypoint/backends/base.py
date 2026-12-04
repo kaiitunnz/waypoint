@@ -236,9 +236,8 @@ class ContextUsageRebasing(Protocol):
 
 @runtime_checkable
 class ContextCompaction(Protocol):
-    """An agent that compacts its own context on a slash command, which a context
-    watch sends. Dispatched on the agent plugin (``registry.get(session.backend)``)
-    so one implementation covers every transport the agent runs over; an agent
+    """An agent that compacts its own context on a command a context watch sends.
+    One implementation covers every transport the agent runs over; an agent
     without it cannot be compacted by a watch."""
 
     # The message that starts a compaction.

@@ -6,7 +6,7 @@ seconds (``time.time()``), so a restart resumes them.
 """
 
 from datetime import UTC, datetime
-from typing import Literal, Self
+from typing import Literal, NamedTuple, Self
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -15,6 +15,7 @@ from waypoint.schemas import (
     ContextWatchLevel,
     ContextWatchPhase,
     ContextWatchSummary,
+    SessionStatus,
 )
 
 DEFAULT_FIRST = 0.60
@@ -40,13 +41,20 @@ ALERT_RETRY_SEC = 60
 LOG_LINES = 5
 
 # The target stopped on an error or an interrupt and needs a person.
-STOPPED = frozenset({"error", "interrupted"})
+STOPPED = frozenset({SessionStatus.ERROR, SessionStatus.INTERRUPTED})
 # A turn has ended: the target is idle or waiting only on its own question.
-IDLE = frozenset({"idle", "waiting_input"})
+IDLE = frozenset({SessionStatus.IDLE, SessionStatus.WAITING_INPUT})
 # The target's process is gone.
-GONE = frozenset({"exited"})
+GONE = frozenset({SessionStatus.EXITED})
 
 type Step = Literal["compact", "grounding"]
+
+
+class CycleStamp(NamedTuple):
+    """The phase an alert was sent for."""
+
+    cycle_id: int
+    phase_at: float
 
 
 class WatchConfig(BaseModel):
@@ -87,6 +95,8 @@ class Pair(BaseModel):
     # The ``/compact`` is already queued behind the target's turn.
     after_compact: bool = False
     step: Step = "compact"
+    # The message that starts the compaction.
+    command: str
     compact_sent: bool = False
     deadline_at: float
     # Not before: a refused send waits this long.
@@ -107,10 +117,10 @@ class WatchState(BaseModel):
     alert_retry_at: float = 0.0
     last_compaction_at: float | None = None
     refill_fast: bool = False
-    # ``[cycle_id, phase_at]`` of the refill already alerted.
-    refill_key: list[float] | None = None
-    # ``[cycle_id, phase_at]`` of the stall already alerted.
-    stalled_key: list[float] | None = None
+    # The phase whose refill was already alerted.
+    refill_key: CycleStamp | None = None
+    # The phase whose stall was already alerted.
+    stalled_key: CycleStamp | None = None
     lead_gone: bool = False
     pair: Pair | None = None
     log: list[str] = Field(default_factory=list)

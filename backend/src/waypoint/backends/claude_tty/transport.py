@@ -102,6 +102,7 @@ class _Clearing(Enum):
 class ClaudeTtyTransport(TmuxTransport):
     is_structured = True
     supports_resume = True
+    # The CLI queues /compact until the turn ends.
     compaction = CompactionTransport(queues_during_turn=True)
 
     def __init__(self, runtime: "SessionRuntime", plugin: "ClaudeTtyPlugin") -> None:

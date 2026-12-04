@@ -11,8 +11,6 @@ import sqlite3
 import threading
 from datetime import UTC, datetime
 
-from pydantic import ValidationError
-
 from waypoint.context_watch.contracts import WatchConfig, WatchRecord, WatchState
 from waypoint.schemas import ContextWatchSummary
 
@@ -32,7 +30,6 @@ class ContextWatchStore:
             self._conn.executescript("""
                 CREATE TABLE IF NOT EXISTS context_watches (
                   target_id  TEXT PRIMARY KEY,
-                  lead_id    TEXT NOT NULL,
                   config     TEXT NOT NULL,
                   state      TEXT NOT NULL,
                   created_at TEXT NOT NULL,
@@ -62,7 +59,7 @@ class ContextWatchStore:
         for row in rows:
             try:
                 records.append(self._from_row(row))
-            except (ValidationError, ValueError):
+            except ValueError:
                 log.warning(
                     "skipping unreadable context watch", extra={"id": row["target_id"]}
                 )
@@ -81,17 +78,15 @@ class ContextWatchStore:
             self._conn.execute(
                 """
                 INSERT INTO context_watches
-                    (target_id, lead_id, config, state, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (target_id, config, state, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(target_id) DO UPDATE SET
-                    lead_id = excluded.lead_id,
                     config = excluded.config,
                     state = excluded.state,
                     updated_at = excluded.updated_at
                 """,
                 (
                     record.target_id,
-                    record.config.lead_id,
                     record.config.model_dump_json(),
                     record.state.model_dump_json(),
                     record.created_at.isoformat(),
@@ -101,14 +96,10 @@ class ContextWatchStore:
             self._conn.commit()
             self.summaries[record.target_id] = record.summary()
 
-    def delete(self, target_id: str) -> bool:
+    def delete(self, target_id: str) -> None:
         with self._lock:
-            cursor = self._conn.execute(
-                "DELETE FROM context_watches WHERE target_id = ?", (target_id,)
-            )
+            self.delete_session(target_id)
             self._conn.commit()
-            self.summaries.pop(target_id, None)
-            return bool(cursor.rowcount)
 
     def compaction_noted_at(
         self, session_id: str, note: str, after: float

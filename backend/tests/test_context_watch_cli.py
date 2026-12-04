@@ -352,3 +352,21 @@ def test_watch_flags_need_the_watch_and_a_spawner(
     )
     assert orphan.exit_code == 2
     assert server.sent() == []
+
+
+def test_thresholds_that_cannot_work_are_refused_before_the_session_starts(
+    tmp_path: Path, server: Server
+) -> None:
+    start_server(server)
+    result = run(
+        tmp_path,
+        "start",
+        "--backend",
+        "codex",
+        "--watch-context",
+        "--watch-first",
+        "0.8",
+        env={"WAYPOINT_SESSION_ID": "spawner"},
+    )
+    assert result.exit_code == 2
+    assert server.sent() == []

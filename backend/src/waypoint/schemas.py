@@ -210,6 +210,14 @@ class ContextWatchGrounding(StrEnum):
     PARK = "park"
 
 
+class ContextWatchParkLevel(StrEnum):
+    """Which park request a lead sends."""
+
+    FIRST = "first"
+    SECOND = "second"
+    REDRIVE = "redrive"
+
+
 class ContextWatchSummary(BaseModel):
     """The slice of a watch that rides on every session record.
 

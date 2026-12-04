@@ -15,8 +15,7 @@ if TYPE_CHECKING:
 class OpenCodeTransport(TransportAdapter):
     is_structured = True
     supports_resume = False
-    # Measured: opencode reads idle between the steps of a turn for under a
-    # second.
+    # opencode reads idle for under a second between the steps of a turn.
     compaction = CompactionTransport(quiet_seconds=5, settle_seconds=5)
 
     def __init__(self, runtime: "SessionRuntime", plugin: "OpenCodePlugin") -> None:

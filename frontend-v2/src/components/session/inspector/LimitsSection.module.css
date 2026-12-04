@@ -1,3 +1,15 @@
+/* Level with the Usage button's text, without growing the heading. */
+.actions {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.actions .refresh {
+  align-self: center;
+  margin-block: -4px;
+}
+
 .bars {
   display: flex;
   flex-direction: column;

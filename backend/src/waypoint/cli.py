@@ -3448,7 +3448,7 @@ def watch_compact(
         ),
     ] = False,
 ) -> None:
-    """Compact a session: send `/compact`, then the grounding message."""
+    """Compact a session: send its compact command, then the grounding message."""
     if session_id == _own_session_id():
         raise typer.BadParameter("that is this session; use self-compact")
     _emit(

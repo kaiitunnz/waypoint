@@ -334,8 +334,10 @@ def alert_sent(watch: WatchRecord, effect: AlertEffect, now: float, sent: str) -
 
 
 def alert_failed(watch: WatchRecord, effect: AlertEffect, now: float) -> None:
-    """A threshold alert that could not be sent is tried again later."""
-    log_line(watch, now, f"alert {effect.level} failed to send; retrying")
+    """A threshold alert that could not be sent is tried again later; a pair
+    alert is not."""
+    retry = "retrying" if effect.recorded else "not retried"
+    log_line(watch, now, f"alert {effect.level} failed to send; {retry}")
     if effect.recorded:
         watch.state.alert_retry_at = now + ALERT_RETRY_SEC
 

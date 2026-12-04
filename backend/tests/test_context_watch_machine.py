@@ -1069,6 +1069,22 @@ def test_a_pair_interrupted_after_its_compact_reports_both_messages(sim: Sim) ->
     assert "/condense went out; the grounding may or may not have gone out" in text
 
 
+def test_a_restart_mid_compact_names_the_agents_command(sim: Sim) -> None:
+    sim.idle_pair()
+    pair = sim.st.pair
+    pair.command, pair.sending = "/condense", True
+    plan = machine.recover(sim.watch, sim.obs(), sim.t)
+    assert "restarted while sending /condense" in plan.effects[0].text
+
+
+def test_a_pair_alert_that_cannot_be_sent_is_logged_as_not_retried(sim: Sim) -> None:
+    sim.idle_pair()
+    effect = AlertEffect(level="pair-failed", text="x", recorded=False)
+    machine.alert_failed(sim.watch, effect, sim.t)
+    assert sim.st.log[-1].endswith("failed to send; not retried")
+    assert sim.st.alert_retry_at == 0.0
+
+
 def test_a_held_compact_names_the_agents_command(sim: Sim) -> None:
     sim.idle_pair()
     sim.st.pair.command = "/condense"

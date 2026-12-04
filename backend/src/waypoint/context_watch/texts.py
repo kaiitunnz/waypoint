@@ -54,7 +54,7 @@ PROMPTS: dict[str, Prompt] = {
         f"{{reason}}. {FOLLOW}",
     ),
     "grounding": Prompt(
-        "the message that follows /compact",
+        "the message that follows the compact command",
         frozenset({"action", "notes_path", "target", "title"}),
         "Ground yourself comprehensively and {action}",
     ),

@@ -1082,6 +1082,21 @@ async def test_an_agents_own_compact_command_is_the_one_sent(
     assert world.deliver.texts(sid)[0] == "/condense"
 
 
+async def test_a_running_targets_failed_pair_names_the_agents_command(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        world.runtime.registry.get("claude_code"), "compact_command", "/condense"
+    )
+    sid = claude(world, status=SessionStatus.RUNNING)
+    await world.service.start_watch(sid, L)
+    await world.service.compact(sid, PROCEED)
+    world.status(sid, SessionStatus.ERROR)
+    await world.idle()
+    assert world.deliver.levels() == ["pair-failed"]
+    assert "/condense went out" in world.deliver.calls[-1][1]
+
+
 def test_a_state_only_publish_leaves_the_session_list_alone(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path / "data")
     settings.ensure_dirs()

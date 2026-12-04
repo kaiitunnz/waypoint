@@ -77,6 +77,7 @@ from waypoint.backends.transcripts import (
     unpersisted_thread_error,
 )
 from waypoint.builtin_completions import waypoint_builtin_completions
+from waypoint.context_watch.service import ContextWatchService
 from waypoint.git_meta import resolve_git_meta
 from waypoint.held import HeldQueue, UnsentMessageKeptError
 from waypoint.launch_targets import SshLaunchTargetConfig
@@ -641,6 +642,9 @@ class SessionRuntime:
                 telemetry_hook=hook,
                 observer=self._project_provider_sessions,
             )
+        # Backend-owned context watches; reacts to the storage write listener
+        # once started (docs/context-watch.md).
+        self.context_watch = ContextWatchService(self)
 
     def transport_for(self, session: SessionRecord) -> TransportAdapter:
         return self._transports[session.transport]
@@ -742,6 +746,7 @@ class SessionRuntime:
             await self.notifications.start()
         if self.usage_providers is not None:
             await self.usage_providers.start()
+        await self.context_watch.start()
         self._reconcile_provider_selections()
         # A crash can pin an attachment ref before its inbox row commits; drop
         # memberships whose item no longer exists.
@@ -803,6 +808,9 @@ class SessionRuntime:
                 )
 
     async def stop(self) -> None:
+        # Context watches stop before anything on the way down writes statuses
+        # or stops a queue they send through.
+        await self.context_watch.stop()
         # Whatever delivers messages stops first: a cancelled restore hands its
         # session a deliverable status that nothing has restored.
         await self.held.stop()
@@ -4240,6 +4248,7 @@ class SessionRuntime:
         # doesn't grow unbounded over a long-lived server's session churn.
         self._session_locks.pop(session_id, None)
         self.session_presence.drop_session(session_id)
+        self.context_watch.forget(session_id)
         if session.worktree_path is not None:
             self._remove_worktree(session.worktree_path, prune_branches=prune_branches)
         # Reclaim the session's uploaded blobs, which can be large.
@@ -5590,6 +5599,12 @@ class SessionRuntime:
         # directly when they need an immediate update.
         self._dirty_session_states.add(session_id)
         self._session_list_dirty = True
+        self._broadcast_wake.set()
+
+    def publish_session_state_only(self, session_id: str) -> None:
+        """Publish one session's state without republishing the session list, for
+        a change only that session's own view shows."""
+        self._dirty_session_states.add(session_id)
         self._broadcast_wake.set()
 
     def wake_session_flusher(self) -> None:

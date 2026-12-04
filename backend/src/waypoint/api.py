@@ -47,6 +47,16 @@ from waypoint.backends.tmux.renderer import (
     SyncFrameTracker,
     make_renderer,
 )
+from waypoint.context_watch.api_models import (
+    WatchActionResult,
+    WatchCompactRequest,
+    WatchList,
+    WatchParkRequest,
+    WatchPhaseRequest,
+    WatchStartRequest,
+    WatchStatus,
+    WatchUpdateRequest,
+)
 from waypoint.notifications.contracts import NotificationStatus
 from waypoint.presets import (
     redact_preset,
@@ -2199,6 +2209,109 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="wake subscription not found",
             )
         return {"deleted": True}
+
+    # ── Context watches ──────────────────────────────────────────────────
+    # docs/context-watch.md
+    @app.post(
+        "/api/sessions/{session_id}/context-watch",
+        response_model=WatchStatus,
+        status_code=status.HTTP_201_CREATED,
+    )
+    async def context_watch_start(
+        session_id: str,
+        body: WatchStartRequest,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> WatchStatus:
+        return await context.runtime.context_watch.start_watch(
+            session_id,
+            body.lead_id,
+            first=body.first,
+            second=body.second,
+            handoff=body.handoff,
+            prompts=body.prompts,
+        )
+
+    @app.get("/api/sessions/{session_id}/context-watch", response_model=WatchStatus)
+    async def context_watch_get(
+        session_id: str,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> WatchStatus:
+        return context.runtime.context_watch.get_watch(session_id)
+
+    @app.patch("/api/sessions/{session_id}/context-watch", response_model=WatchStatus)
+    async def context_watch_update(
+        session_id: str,
+        body: WatchUpdateRequest,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> WatchStatus:
+        fields = body.model_fields_set
+        return await context.runtime.context_watch.update_watch(
+            session_id,
+            lead_id=body.lead_id,
+            first=body.first,
+            second=body.second,
+            handoff=body.handoff,
+            handoff_set="handoff" in fields,
+            prompts=body.prompts,
+        )
+
+    @app.delete(
+        "/api/sessions/{session_id}/context-watch",
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    async def context_watch_stop(
+        session_id: str,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> Response:
+        await context.runtime.context_watch.stop_watch(session_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.put(
+        "/api/sessions/{session_id}/context-watch/phase",
+        response_model=WatchStatus,
+    )
+    async def context_watch_phase(
+        session_id: str,
+        body: WatchPhaseRequest,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> WatchStatus:
+        return await context.runtime.context_watch.set_phase(
+            session_id, body.phase, body.grounding
+        )
+
+    @app.post(
+        "/api/sessions/{session_id}/context-watch/compact",
+        response_model=WatchActionResult,
+    )
+    async def context_watch_compact(
+        session_id: str,
+        body: WatchCompactRequest,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> WatchActionResult:
+        return await context.runtime.context_watch.compact(
+            session_id,
+            body.grounding,
+            grounding_only=body.grounding_only,
+            own_turn=body.own_turn,
+        )
+
+    @app.post(
+        "/api/sessions/{session_id}/context-watch/park",
+        response_model=WatchActionResult,
+    )
+    async def context_watch_park(
+        session_id: str,
+        body: WatchParkRequest,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> WatchActionResult:
+        return await context.runtime.context_watch.park(session_id, body.level)
+
+    @app.get("/api/context-watches", response_model=WatchList)
+    async def context_watch_list(
+        _: Annotated[str, Depends(token_dependency())],
+        lead: Annotated[str | None, Query()] = None,
+    ) -> WatchList:
+        return WatchList(watches=context.runtime.context_watch.list_watches(lead))
 
     # ── Waypoint Manager ─────────────────────────────────────────────────
     @app.get("/api/manager", response_model=ManagerListResponse)

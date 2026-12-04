@@ -660,9 +660,9 @@ def begin_deferred(
     command: str,
     grounding: Grounding,
     now: float,
+    began: float,
     *,
     grounding_only: bool,
-    began: float | None = None,
 ) -> None:
     """A target that cannot queue ``/compact``: park, and let ``evaluate`` send
     the pair once the target is idle and quiet."""
@@ -671,7 +671,7 @@ def begin_deferred(
         Phase.PARKING,
         now,
         grounding,
-        compaction_began_at=now if began is None else began,
+        compaction_began_at=began,
     )
     watch.state.pair = Pair(
         grounding=grounding,
@@ -683,7 +683,7 @@ def begin_deferred(
 
 
 def stamp_queued_pair(
-    watch: WatchRecord, grounding: Grounding, now: float, began: float | None = None
+    watch: WatchRecord, grounding: Grounding, now: float, began: float
 ) -> None:
     """A queueing target's ``/compact`` is out and its grounding goes out next."""
     write_phase(
@@ -692,7 +692,7 @@ def stamp_queued_pair(
         now,
         grounding,
         sent=True,
-        compaction_began_at=now if began is None else began,
+        compaction_began_at=began,
     )
 
 
@@ -701,7 +701,7 @@ def begin_after_compact(
     command: str,
     grounding: Grounding,
     now: float,
-    began: float | None = None,
+    began: float,
 ) -> None:
     """A queueing target still running its turn: the grounding goes out once the
     turn ends. ``/compact`` is already out (or the target was compacted by hand),
@@ -713,7 +713,7 @@ def begin_after_compact(
         grounding,
         pending=True,
         sent=True,
-        compaction_began_at=now if began is None else began,
+        compaction_began_at=began,
     )
     watch.state.pair = Pair(
         grounding=grounding,

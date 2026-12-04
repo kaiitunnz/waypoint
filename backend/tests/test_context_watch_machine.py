@@ -174,6 +174,7 @@ class Sim:
             "/compact",
             kw.pop("grounding", PROCEED),
             self.t,
+            self.t,
             **{"grounding_only": False, **kw},
         )
 
@@ -649,6 +650,10 @@ def test_a_compacting_phase_keeps_when_its_compaction_began_within_a_cycle(
     machine.write_phase(sim.watch, COMPACTING, sim.t + 60)
     phase = sim.watch.effective_phase()
     assert (phase.phase_at, phase.noted_since) == (sim.t + 60, sim.t - 30)
+    machine.write_phase(sim.watch, PARKING, sim.t + 80)
+    phase = sim.watch.effective_phase()
+    assert phase.compaction_began_at is None and phase.noted_since == sim.t + 80
+    machine.write_phase(sim.watch, COMPACTING, sim.t + 85, compaction_began_at=sim.t)
     sim.watch.state.cycle_id += 1
     machine.write_phase(sim.watch, COMPACTING, sim.t + 90)
     assert sim.watch.state.phase.compaction_began_at is None
@@ -828,7 +833,7 @@ def test_the_window_does_not_refuse_recovery_right_after_a_pair_failed(
     sim: Sim,
 ) -> None:
     sim.status = SessionStatus.RUNNING
-    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t, sim.t)
     assert "already running" in (refusal(sim) or "")
     sim.status = SessionStatus.ERROR
     sim.run()
@@ -896,7 +901,7 @@ def test_a_restoring_target_is_not_sent_to_and_is_rechecked(sim: Sim) -> None:
 
 def pending(sim: Sim, cycle: ContextWatchLevel = FIRST, pct: float = 0.75) -> None:
     sim.st.cycle = cycle
-    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t, sim.t)
     sim.t += 5
     sim.usage(pct)
 
@@ -949,7 +954,7 @@ def test_a_stall_still_fires_while_the_grounding_is_pending(sim: Sim) -> None:
 
 def test_after_compact_sends_only_the_grounding_once_the_turn_ends(sim: Sim) -> None:
     sim.status = SessionStatus.RUNNING
-    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t, sim.t)
     sim.results = [None, "delivered"]
     sim.run()
     assert sim.sent == []
@@ -962,7 +967,7 @@ def test_after_compact_sends_only_the_grounding_once_the_turn_ends(sim: Sim) -> 
 
 
 def test_the_stamp_is_written_once_not_on_every_attempt(sim: Sim) -> None:
-    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t, sim.t)
     sim.results = [None, None, "delivered"]
     sim.follow_wakes()
     assert [t for _, t in sim.sent] == [G, G, G]
@@ -973,7 +978,7 @@ def test_after_compact_sends_during_focus_and_alerts() -> None:
     sim = Sim()
     sim.watch.config.lead_id = T
     sim.focus = True
-    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t, sim.t)
     sim.results = ["held"]
     sim.follow_wakes()
     assert sim.sent[0] == (T, G)
@@ -983,7 +988,7 @@ def test_after_compact_sends_during_focus_and_alerts() -> None:
 
 def test_after_compact_outlasts_a_long_turn(sim: Sim) -> None:
     sim.status = SessionStatus.RUNNING
-    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t, sim.t)
     sim.follow_wakes(2 * PAIR_GIVE_UP_SEC)
     assert sim.sent == []
     sim.status = SessionStatus.IDLE
@@ -994,7 +999,7 @@ def test_after_compact_outlasts_a_long_turn(sim: Sim) -> None:
 
 def test_after_compact_gives_up_after_its_cap_and_clears_the_flag(sim: Sim) -> None:
     sim.status = SessionStatus.RUNNING
-    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t, sim.t)
     start = sim.t
     sim.follow_wakes(PAIR_TURN_GIVE_UP_SEC + 10)
     assert sim.t - start >= PAIR_TURN_GIVE_UP_SEC
@@ -1004,7 +1009,7 @@ def test_after_compact_gives_up_after_its_cap_and_clears_the_flag(sim: Sim) -> N
 
 
 def test_after_compact_uses_the_short_cap_once_the_target_is_ready(sim: Sim) -> None:
-    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t)
+    machine.begin_after_compact(sim.watch, "/compact", PROCEED, sim.t, sim.t)
     sim.last_event_at = sim.t - 100
     real = sim.send
 
@@ -1119,7 +1124,9 @@ def test_a_command_an_agent_declares_is_the_one_a_deferred_pair_sends(
     sim: Sim,
 ) -> None:
     sim.usage(0.5, at=sim.t - 1000)
-    machine.begin_deferred(sim.watch, "/condense", PROCEED, sim.t, grounding_only=False)
+    machine.begin_deferred(
+        sim.watch, "/condense", PROCEED, sim.t, sim.t, grounding_only=False
+    )
     sim.follow_wakes()
     assert sim.sent[0][1] == "/condense"
 
@@ -1171,7 +1178,9 @@ def test_the_summary_reports_what_the_ui_shows(sim: Sim) -> None:
         FIRST,
         False,
     )
-    machine.begin_deferred(sim.watch, "/compact", PROCEED, sim.t, grounding_only=False)
+    machine.begin_deferred(
+        sim.watch, "/compact", PROCEED, sim.t, sim.t, grounding_only=False
+    )
     assert sim.watch.summary().pair_running
     sim.lead_gone = True
     sim.run()

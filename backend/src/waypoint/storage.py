@@ -1029,10 +1029,10 @@ class Storage:
 
     def _notify_event_status(self, event: EventRecord) -> None:
         """Report an appended event that carried a status."""
-        if (listener := self.session_write_listener) is not None and event.metadata.get(
-            "status"
-        ) is not None:
-            self._call_listener(listener.on_event, event.session_id, event.metadata)
+        listener = self.session_write_listener
+        if listener is None or event.metadata.get("status") is None:
+            return
+        self._call_listener(listener.on_event, event.session_id, event.metadata)
 
     @staticmethod
     def _call_listener(

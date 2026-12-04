@@ -53,7 +53,7 @@ A template takes bare `{name}` placeholders (listed by `status`) and `{{`, `}}` 
 
 `park` sends one of the three park requests and records the phase `parking` with its grounding. It is refused while a pair is in flight, and for a stopped or exited target. A hold (`phase user-held`) is refused with 409 while a pair is in flight. `compact`, `park` and a hold are also refused while another `compact` or `park` is still running.
 
-`compaction.noted_at` is the time of the newest compaction note among the session's newest 2000 events, counted from when the compaction began (for a park alone, from when the target parked); empty means no such note, or only one older than those events.
+`compaction.noted_at` is the time of the newest compaction note among the session's newest 2000 events, counted from when the compaction began (for a park alone, from when the target parked; with no decision in force, any note among those events); empty means no such note, or only one older than those events.
 
 A pair the backend drives is persisted before each message it sends. A restart that finds a send in flight reports `pair-failed` and does not resend.
 

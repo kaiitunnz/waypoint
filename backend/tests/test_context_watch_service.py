@@ -1391,7 +1391,7 @@ async def test_a_command_during_a_running_command_says_so(
     await world.settle()
     assert world.service._index.live[sid].command_running
     with pytest.raises(HTTPException) as err:
-        await _commands(world, sid)[command]()
+        await asyncio.wait_for(_commands(world, sid)[command](), 5)
     assert err.value.status_code == 409 and f"command on {sid}" in err.value.detail
     world.deliver.gate.set()
     await first
@@ -1467,3 +1467,27 @@ async def test_a_grounding_only_compact_of_a_claude_target_keeps_that_note_too(
     await world.idle()
     assert world.deliver.texts(sid)[-1] == G
     assert world.service.get_watch(sid).compaction.noted_at is not None  # type: ignore[union-attr]
+
+
+async def test_a_grounding_only_compact_of_a_running_claude_target_keeps_that_note(
+    world: World,
+) -> None:
+    sid = claude(world, status=SessionStatus.RUNNING)
+    await world.service.start_watch(sid, L)
+    await world.service.park(sid, ContextWatchParkLevel.FIRST)
+    world.t += 50
+    _compaction_note(world, sid, world.t)
+    world.t += 50
+    await world.service.compact(sid, PROCEED, grounding_only=True)
+    pair = world.watch(sid).state.pair
+    assert pair is not None and pair.after_compact
+    world.status(sid, SessionStatus.IDLE)
+    world.quiet_since(sid, 1000)
+    await world.idle()
+    assert world.deliver.texts(sid)[-1] == G
+    assert world.watch(sid).state.pair is None
+    noted = world.service.get_watch(sid).compaction
+    assert noted is not None and noted.noted_at is not None
+    await world.reopen()
+    reopened = world.service.get_watch(sid).compaction
+    assert reopened is not None and reopened.noted_at == noted.noted_at

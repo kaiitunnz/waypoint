@@ -384,7 +384,7 @@ class ContextWatchService:
         return HTTPException(422, str(exc))
 
     @contextmanager
-    def _claimed(self, live: Live) -> Iterator[None]:
+    def _running_command(self, live: Live) -> Iterator[None]:
         """Own the watch while a command sends: a second caller is refused."""
         live.command_running = True
         try:
@@ -536,7 +536,7 @@ class ContextWatchService:
         ) is not None:
             raise _conflict(refusal)
         began = machine.compaction_began(live.record, now, grounding_only)
-        with self._claimed(live):
+        with self._running_command(live):
             if compaction.transport.queues_during_turn:
                 return await self._compact_queued(
                     live,
@@ -634,7 +634,7 @@ class ContextWatchService:
             else ContextWatchGrounding.PROCEED
         )
         lead = live.record.config.lead_id
-        with self._claimed(live):
+        with self._running_command(live):
             sent = await self._send(
                 target_id, machine.park_message(live.record, obs, level.value), lead
             )

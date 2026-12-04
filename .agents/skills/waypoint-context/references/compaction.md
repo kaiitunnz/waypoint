@@ -8,7 +8,7 @@ A compaction is a pair of messages: `/compact` (the compact command the agent de
 waypoint sessions watch compact <sid> --grounding proceed|park
 ```
 
-Use `phase.grounding` as recorded by `phase` or `park`. If `compaction.noted_at` shows a compaction note since the target parked, the human already compacted it: pass `--grounding-only`.
+Use `phase.grounding` as recorded by `phase` or `park`. If `compaction.noted_at` is set, the target has compacted since the compaction began (since it parked, when only a park was sent): pass `--grounding-only`.
 
 `compact` refuses a target at `interrupted` or `error`, or at `waiting_input` unless `awaiting_answer` is true; that target counts as idle below. Otherwise the pair goes out by what the target's transport can do:
 

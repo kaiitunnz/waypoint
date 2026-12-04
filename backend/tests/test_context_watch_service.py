@@ -5,7 +5,7 @@ tasks finish, and ``World.fire`` runs the next timer."""
 import asyncio
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -132,7 +132,6 @@ class World:
         self.service: ContextWatchService = self.runtime.context_watch
         self.service._clock = lambda: self.t
         self.service._call_later = self.timers.call_later
-        self.service._send_timeout = 1.0
         self.runtime.held.deliver = self.deliver  # type: ignore[method-assign]
         self.runtime.publish_session_state_only = self.published.append  # type: ignore[assignment]
 
@@ -474,12 +473,40 @@ async def test_a_write_that_sets_focus_and_usage_together_reads_the_usage(
     assert evaluations and world.deliver.levels() == ["first"]
 
 
+class Untouched(Mapping[str, Any]):
+    """A metadata mapping that fails on any read."""
+
+    def __getitem__(self, key: str) -> Any:
+        raise AssertionError(f"read {key!r}")
+
+    def __iter__(self) -> Iterator[str]:
+        raise AssertionError("iterated")
+
+    def __len__(self) -> int:
+        raise AssertionError("measured")
+
+
 async def test_a_status_event_of_an_unwatched_session_is_dropped_at_the_lookup(
     world: World,
 ) -> None:
-    world.service._index.on_event("nobody", {})
-    world.service._index.on_write("nobody", {})
+    world.service._index.on_event("nobody", Untouched())
+    world.service._index.on_write("nobody", Untouched())
     assert world.service._index._queued == set()
+
+
+async def test_an_event_that_awaits_an_answer_wakes_a_watch_that_has_alerted(
+    world: World,
+) -> None:
+    await world.start_watch()
+    world.usage(T, 0.65)
+    await world.idle()
+    evaluations = spy_evaluations(world)
+    world.service._index.on_event(T, {"status": "idle"})
+    assert world.service._index._queued == set()
+    world.service._index.on_event(T, {"status": "idle", "awaiting_answer": True})
+    assert world.service._index._queued == {T}
+    await world.idle()
+    assert evaluations == [T]
 
 
 async def test_what_an_idle_armed_watch_does_between_turns_costs_nothing(
@@ -1034,6 +1061,7 @@ async def test_status_reports_usage_phase_and_the_compaction_note(world: World) 
         "Context compacted",
     )
     assert status.compaction.noted_at is None
+    assert status.compaction.self_compact_allow_rule is None
     world.usage(T, 0.5)
     await world.service.set_phase(T, PARKING, PROCEED)
     world.t += 5
@@ -1051,6 +1079,14 @@ async def test_status_reports_usage_phase_and_the_compaction_note(world: World) 
     assert status.usage is not None and status.usage.pct == 0.5
     assert status.compaction is not None and status.compaction.noted_at is not None
     assert status.phase.phase is PARKING and status.status == "idle"
+
+
+async def test_status_carries_the_allow_rule_the_agent_declares(world: World) -> None:
+    sid = claude(world)
+    await world.service.start_watch(sid, L)
+    compaction = world.service.get_watch(sid).compaction
+    assert compaction is not None
+    assert compaction.self_compact_allow_rule == "Bash({command}:*)"
 
 
 async def test_status_of_a_session_that_cannot_be_compacted_has_no_compaction(
@@ -1296,6 +1332,9 @@ async def test_the_note_of_a_deferred_pair_counts_after_its_grounding_restamps_t
     assert world.deliver.texts(T) == ["/compact", G]
     noted = world.service.get_watch(T).compaction
     assert noted is not None and noted.noted_at is not None
+    await world.reopen()
+    reopened = world.service.get_watch(T).compaction
+    assert reopened is not None and reopened.noted_at == noted.noted_at
 
 
 async def test_the_note_of_a_running_claude_target_counts_after_its_grounding(
@@ -1314,33 +1353,46 @@ async def test_the_note_of_a_running_claude_target_counts_after_its_grounding(
     assert noted is not None and noted.noted_at is not None
 
 
-async def test_a_hold_and_a_park_are_not_refused_while_only_an_alert_is_being_sent(
-    world: World,
+def _commands(world: World, sid: str) -> dict[str, Callable[[], Awaitable[Any]]]:
+    return {
+        "hold": lambda: world.service.set_phase(sid, USER_HELD),
+        "park": lambda: world.service.park(sid, ContextWatchParkLevel.FIRST),
+        "compact": lambda: world.service.compact(sid, PROCEED),
+    }
+
+
+@pytest.mark.parametrize("command", ["hold", "park", "compact"])
+async def test_a_command_is_not_refused_while_only_an_alert_is_being_sent(
+    world: World, command: str
 ) -> None:
     await world.start_watch()
     world.deliver.gate = asyncio.Event()
     world.usage(T, 0.65)
     await world.settle()
     assert world.service._index.live[T].effects_running
-    status = await world.service.set_phase(T, USER_HELD)
-    assert status.pair_running is False and status.phase.phase is USER_HELD
-    await world.service.set_phase(T, NORMAL)
-    park = asyncio.ensure_future(world.service.park(T, ContextWatchParkLevel.FIRST))
+    world.quiet_since(T, 1000)
+    running = asyncio.ensure_future(_commands(world, T)[command]())
     await world.settle()
     world.deliver.gate.set()
-    assert (await park).park == "delivered"
+    await running
     await world.idle()
+    expected = {"hold": USER_HELD, "park": PARKING, "compact": COMPACTING}[command]
+    assert world.watch().effective_phase().phase is expected
 
 
-async def test_a_hold_during_a_running_command_says_so(world: World) -> None:
+@pytest.mark.parametrize("command", ["hold", "park", "compact"])
+async def test_a_command_during_a_running_command_says_so(
+    world: World, command: str
+) -> None:
     sid = claude(world)
     await world.service.start_watch(sid, L)
     world.deliver.gate = asyncio.Event()
     first = asyncio.ensure_future(world.service.compact(sid, PROCEED))
-    await asyncio.sleep(0.01)
+    await world.settle()
+    assert world.service._index.live[sid].command_running
     with pytest.raises(HTTPException) as err:
-        await world.service.set_phase(sid, USER_HELD)
-    assert err.value.status_code == 409 and "command on claude-1" in err.value.detail
+        await _commands(world, sid)[command]()
+    assert err.value.status_code == 409 and f"command on {sid}" in err.value.detail
     world.deliver.gate.set()
     await first
 
@@ -1379,8 +1431,8 @@ async def test_the_status_phase_shows_iso_times_and_no_internals(world: World) -
     status = await world.service.set_phase(T, ContextWatchPhase.DEFERRED)
     dumped = status.model_dump(mode="json")["phase"]
     assert set(dumped) == {"phase", "grounding", "phase_at"}
-    assert dumped["phase_at"].startswith(
-        datetime.fromtimestamp(world.t, UTC).strftime("%Y-%m-%d")
+    assert datetime.fromisoformat(dumped["phase_at"]) == datetime.fromtimestamp(
+        world.t, UTC
     )
 
 

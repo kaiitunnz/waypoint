@@ -271,6 +271,7 @@ def test_the_compaction_note_is_the_newest_one_after_the_given_time(
     assert found == datetime.fromtimestamp(200, UTC)
     assert store.compaction_noted_at("t", "Context compacted", 250) is None
     assert store.compaction_noted_at("t", "Session compacted", 0) is None
+    assert store.compaction_noted_at("t", "Context compacted", 0) == found
 
 
 def test_the_note_search_stops_at_the_newest_events(

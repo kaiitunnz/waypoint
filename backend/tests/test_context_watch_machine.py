@@ -641,6 +641,19 @@ def test_grounding_only_skips_compact_and_still_checks_the_phase(sim: Sim) -> No
     assert sim.phase is DEFERRED
 
 
+def test_a_compacting_phase_keeps_when_its_compaction_began_within_a_cycle(
+    sim: Sim,
+) -> None:
+    machine.write_phase(sim.watch, PARKING, sim.t, PROCEED)
+    machine.write_phase(sim.watch, COMPACTING, sim.t, compaction_began_at=sim.t - 30)
+    machine.write_phase(sim.watch, COMPACTING, sim.t + 60)
+    phase = sim.watch.effective_phase()
+    assert (phase.phase_at, phase.noted_since) == (sim.t + 60, sim.t - 30)
+    sim.watch.state.cycle_id += 1
+    machine.write_phase(sim.watch, COMPACTING, sim.t + 90)
+    assert sim.watch.state.phase.compaction_began_at is None
+
+
 def test_a_phase_changed_before_compact_sends_nothing(sim: Sim) -> None:
     sim.idle_pair()
     machine.write_phase(sim.watch, DEFERRED, sim.t)

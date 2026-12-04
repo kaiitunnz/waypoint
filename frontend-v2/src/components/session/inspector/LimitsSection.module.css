@@ -61,3 +61,52 @@
   grid-column: 1 / -1;
   width: 100%;
 }
+
+/* The watch belongs to the context bar it follows, so it sits closer than the bars do to each other. */
+.watch {
+  display: flex;
+  flex-direction: column;
+  row-gap: 4px;
+  font-size: var(--f-body);
+}
+
+.watch.attached {
+  margin-top: -4px;
+}
+
+.watchTop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 12px;
+}
+
+/* The title takes the width the chips leave. */
+.watchLead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.leadText {
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}
+
+.leadKey {
+  flex: none;
+  color: var(--faint);
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .watchLead {
+    min-height: 44px;
+  }
+}

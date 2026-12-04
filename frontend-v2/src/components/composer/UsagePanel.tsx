@@ -3,7 +3,10 @@
 import { useState } from "react";
 
 import { humaniseBackend, type BackendCatalog } from "@waypoint/web-core/backends";
+import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
+import { thresholdMarks } from "@waypoint/web-core/session/contextWatch";
 import { sessionCoverageLabel, type TokenCount, type UsagePanelModel } from "@waypoint/web-core/session/usagePanel";
+import type { SessionRecord } from "@waypoint/web-core/types";
 import {
   formatRateLimitWindowReset,
   formatRateLimitWindowTokens,
@@ -13,6 +16,7 @@ import {
   usageTone,
 } from "@waypoint/web-core/usage";
 
+import type { WatchControlsApi } from "@/components/session/watch/useWatchControls";
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
@@ -20,6 +24,7 @@ import { Meter, meterTone } from "@/components/ui/Meter";
 import { cx } from "@/lib/cx";
 
 import styles from "./Usage.module.css";
+import { WatchBlock } from "./WatchBlock";
 
 function Chips({ items }: { items: TokenCount[] }) {
   return (
@@ -39,10 +44,16 @@ interface UsagePanelProps {
   catalog: BackendCatalog;
   onRefresh: () => void;
   refreshing: boolean;
+  // Where the session's context watch shows, with the means to hold or stop it.
+  session: SessionRecord;
+  controls: WatchControlsApi;
 }
 
-export function UsagePanel({ model, catalog, onRefresh, refreshing }: UsagePanelProps) {
+export function UsagePanel({ model, catalog, onRefresh, refreshing, session, controls }: UsagePanelProps) {
   const [explained, setExplained] = useState(false);
+  const now = useServerNow(60_000);
+  const watch = session.context_watch ?? null;
+  const marks = watch ? thresholdMarks(watch, model.contextUsage) : undefined;
   const { contextUsage, tokenUsage, rateLimitUsage } = model;
   const windowSize = model.contextWindowTokens !== null ? formatTokens(model.contextWindowTokens) : "—";
 
@@ -132,6 +143,7 @@ export function UsagePanel({ model, catalog, onRefresh, refreshing }: UsagePanel
               value={model.contextPercent}
               tone={meterTone(model.contextTone, "working")}
               label="Context window"
+              marks={marks}
               className={styles.meter}
             />
           )}
@@ -146,6 +158,8 @@ export function UsagePanel({ model, catalog, onRefresh, refreshing }: UsagePanel
           ) : null}
         </section>
       ) : null}
+
+      {watch ? <WatchBlock summary={watch} now={now} controls={controls} /> : null}
 
       {tokenUsage ? (
         <section className={styles.block}>

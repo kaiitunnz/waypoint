@@ -207,3 +207,34 @@
     padding: 14px 14px 4px;
   }
 }
+
+/* The watch block reuses the panel's own head, line, muted and meta. */
+.watchState {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.watchState.partial {
+  color: var(--warn);
+}
+
+.watchWhen {
+  margin-left: auto;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}
+
+.watchMeta dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.watchMeta .full {
+  flex-basis: 100%;
+}
+
+.code {
+  font-family: var(--mono);
+  font-size: var(--f-code);
+  letter-spacing: -0.01em;
+}

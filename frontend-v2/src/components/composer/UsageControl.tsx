@@ -6,6 +6,8 @@ import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { USAGE_POPOVER_SIZE_KEY, usagePanelModel } from "@waypoint/web-core/session/usagePanel";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
+import { WatchStopDialog } from "@/components/session/watch/WatchControls";
+import { useWatchControls } from "@/components/session/watch/useWatchControls";
 import { Flyout } from "@/components/ui/Flyout";
 import { cx } from "@/lib/cx";
 
@@ -28,8 +30,9 @@ export function UsageControl({ session, catalog, onSession }: UsageControlProps)
   const trigger = useRef<HTMLButtonElement>(null);
   const model = usagePanelModel(session, catalog);
   const { refresh, refreshing } = useUsageRefresh(session, onSession);
+  const controls = useWatchControls(session, onSession);
 
-  if (!model.hasUsage) return null;
+  if (!session || !model.hasUsage) return null;
   const { contextPercent: percent, tone } = model;
   const summary = model.summary.join(". ");
 
@@ -70,8 +73,16 @@ export function UsageControl({ session, catalog, onSession }: UsageControlProps)
         align="right"
         resizeKey={USAGE_POPOVER_SIZE_KEY}
       >
-        <UsagePanel model={model} catalog={catalog} onRefresh={() => void refresh()} refreshing={refreshing} />
+        <UsagePanel
+          model={model}
+          catalog={catalog}
+          session={session}
+          controls={controls}
+          onRefresh={() => void refresh()}
+          refreshing={refreshing}
+        />
       </Flyout>
+      <WatchStopDialog controls={controls} />
     </>
   );
 }

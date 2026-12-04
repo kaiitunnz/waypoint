@@ -26,3 +26,32 @@
 .danger > i {
   background: var(--error);
 }
+
+/* The ticks stand proud of the bar, so they cannot live inside the track that clips its fill. */
+.box {
+  position: relative;
+  display: block;
+  height: 4px;
+}
+
+.box .meter {
+  width: 100%;
+}
+
+.mark {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--text) 52%, transparent);
+}
+
+.mark.crossed {
+  background: var(--text-strong);
+}
+
+.mark.quiet {
+  background: color-mix(in srgb, var(--text) 30%, transparent);
+}

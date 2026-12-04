@@ -1,0 +1,36 @@
+.controls {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The lead's title, then the reason alerts do not reach it. */
+.lead {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.truncate {
+  display: flex;
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+.truncate .name {
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+}
+
+.gone {
+  flex: none;
+  color: var(--warn);
+}

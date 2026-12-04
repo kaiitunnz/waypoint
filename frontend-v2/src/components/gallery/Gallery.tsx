@@ -193,6 +193,24 @@ export function Gallery() {
         <Meter label="Approaching the limit" value={77} tone="warn" className={styles.meter} />
         <Meter label="At the limit" value={96} tone="danger" className={styles.meter} />
         <Meter label="Unknown" value={null} className={styles.meter} />
+        <Meter
+          label="Thresholds reached"
+          value={63}
+          marks={[
+            { at: 60, state: "crossed", label: "Alert at 60%" },
+            { at: 70, state: "ahead", label: "Alert at 70%" },
+          ]}
+          className={styles.meter}
+        />
+        <Meter
+          label="Thresholds muted"
+          value={63}
+          marks={[
+            { at: 60, state: "quiet" },
+            { at: 70, state: "quiet" },
+          ]}
+          className={styles.meter}
+        />
       </div>
 
       <SectionHeading title="List rows" count={7} action="See all" />

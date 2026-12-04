@@ -1,8 +1,16 @@
-/* Level with the Usage button's text, without growing the heading. */
+/* Level with the Usage button's text, without growing the heading. The Usage button
+   is the tallest part, so the heading keeps its height where there is none. */
 .actions {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
+  min-height: 44px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .actions {
+    min-height: 32px;
+  }
 }
 
 .actions .refresh {

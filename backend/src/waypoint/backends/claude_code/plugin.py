@@ -280,6 +280,9 @@ class ClaudeCodeLaunchTargetConfig(PluginLaunchTargetConfig):
 class ClaudeCodePlugin(DefaultLaunchContract):
     id = "claude_code"
     transport_id = "claude_cli"
+    compact_command = "/compact"
+    compaction_note = "Context compacted"
+    self_compact_allow_rule: str | None = "Bash({command}:*)"
     # Defaults to the tty-tail driver (the faithful TUI), with the native
     # stream-json adapter and the generic tmux pane wrapper also available; the
     # wrapper doubles as the managed-launch fallback.

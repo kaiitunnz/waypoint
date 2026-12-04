@@ -39,6 +39,8 @@ _UNSET: Any = _Unset()
 # The server waits for a booting pane and confirms the submit before answering a
 # request that types into one.
 _SEND_TIMEOUT_SECONDS = 120.0
+# A compaction command sends up to two messages and one alert in the request.
+_COMPACT_TIMEOUT_SECONDS = 3 * _SEND_TIMEOUT_SECONDS + 30
 
 
 class WaypointError(RuntimeError):
@@ -1078,6 +1080,78 @@ class WaypointClient:
         data: dict[str, Any] = self._request(
             "DELETE", f"/api/sessions/{session_id}/wake-subscriptions/{sub_id}"
         ).json()
+        return data
+
+    # ── context watches ─────────────────────────────────────────────────
+
+    def start_context_watch(
+        self, session_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        data: dict[str, Any] = self._request(
+            "POST", f"/api/sessions/{session_id}/context-watch", json=body
+        ).json()
+        return data
+
+    def get_context_watch(self, session_id: str) -> dict[str, Any]:
+        data: dict[str, Any] = self._request(
+            "GET", f"/api/sessions/{session_id}/context-watch"
+        ).json()
+        return data
+
+    def update_context_watch(
+        self, session_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        data: dict[str, Any] = self._request(
+            "PATCH", f"/api/sessions/{session_id}/context-watch", json=body
+        ).json()
+        return data
+
+    def stop_context_watch(self, session_id: str) -> None:
+        self._request("DELETE", f"/api/sessions/{session_id}/context-watch")
+
+    def set_context_watch_phase(
+        self, session_id: str, phase: str, grounding: str | None = None
+    ) -> dict[str, Any]:
+        data: dict[str, Any] = self._request(
+            "PUT",
+            f"/api/sessions/{session_id}/context-watch/phase",
+            json={"phase": phase, "grounding": grounding},
+        ).json()
+        return data
+
+    def compact_context_watch(
+        self,
+        session_id: str,
+        grounding: str,
+        *,
+        grounding_only: bool = False,
+        own_turn: bool = False,
+    ) -> dict[str, Any]:
+        data: dict[str, Any] = self._request(
+            "POST",
+            f"/api/sessions/{session_id}/context-watch/compact",
+            json={
+                "grounding": grounding,
+                "grounding_only": grounding_only,
+                "own_turn": own_turn,
+            },
+            timeout=_COMPACT_TIMEOUT_SECONDS,
+        ).json()
+        return data
+
+    def park_context_watch(self, session_id: str, level: str) -> dict[str, Any]:
+        data: dict[str, Any] = self._request(
+            "POST",
+            f"/api/sessions/{session_id}/context-watch/park",
+            json={"level": level},
+            timeout=_SEND_TIMEOUT_SECONDS + 30,
+        ).json()
+        return data
+
+    def list_context_watches(self, lead: str | None = None) -> list[dict[str, Any]]:
+        data: list[dict[str, Any]] = self._request(
+            "GET", "/api/context-watches", params={"lead": lead} if lead else None
+        ).json()["watches"]
         return data
 
     # ── schedules ───────────────────────────────────────────────────────

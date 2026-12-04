@@ -176,6 +176,9 @@ class ClaudeTtyPluginConfig(PluginConfig):
 class ClaudeTtyPlugin:
     id = "claude_tty"
     transport_id = "claude_tty"
+    compact_command = ClaudeCodePlugin.compact_command
+    compaction_note = ClaudeCodePlugin.compaction_note
+    self_compact_allow_rule = ClaudeCodePlugin.self_compact_allow_rule
     # The Claude agent composed over a single tty-tail transport; it pairs
     # with nothing else.
     supported_transports = ("claude_tty",)

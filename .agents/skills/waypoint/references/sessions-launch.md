@@ -9,6 +9,7 @@ waypoint sessions start --backend <agent-id> --cwd <path> --model <model>
 waypoint sessions start --backend <agent-id> --cwd <path> --effort <effort>
 waypoint sessions start --backend <agent-id> --cwd <path> --permission-mode <mode>
 waypoint sessions start --backend <agent-id> --cwd <path> --transport <transport-id>
+waypoint sessions start --backend <agent-id> --cwd <path> --watch-context
 ```
 
 `--backend` selects the **agent** (`claude_code`, `codex`, `opencode`);
@@ -18,6 +19,8 @@ waypoint sessions start --backend <agent-id> --cwd <path> --transport <transport
 claude_code --transport claude_tty`, not `--backend claude_tty` (a legacy
 alias). Omitting `--transport` uses the agent's default transport, which for a
 local `claude_code` launch is Emulated (`claude_tty`).
+
+`--watch-context` arms a context watch on the new session with you as lead, so the backend alerts you before its context fills (`waypoint-context`).
 
 Use `waypoint backends` to discover registered agent ids, their
 `supported_transports` / `default_transport`, and capabilities. Use `waypoint

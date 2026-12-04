@@ -717,6 +717,41 @@ dialog. On tmux both come from the agent plugin (`pane_composer_holds_input`,
 to the transport. Claude implements both. `claude_tty` has its own resume, which
 reads the Claude pane directly and also refuses while the composer is not drawn.
 
+### Context compaction (optional)
+
+A [context watch](context-watch.md) compacts a session by sending its agent's
+compaction command, so an agent opts in with the `ContextCompaction` protocol
+from [`base.py`](../backend/src/waypoint/backends/base.py):
+
+```python
+compact_command: str                  # the message that starts a compaction, e.g. "/compact"
+compaction_note: str                  # what the transcript note of an ended compaction starts with
+self_compact_allow_rule: str | None   # the permission rule for a session's own self-compact command
+```
+
+The three are class attributes on the agent plugin, so one declaration covers
+every transport the agent runs over. `self_compact_allow_rule` is a template with
+`{command}` for the command, or `None` for an agent without permission rules. An
+agent without the protocol cannot be compacted by a watch: `compact` refuses it.
+
+How a transport takes the command is the transport's `compaction` attribute, a
+`CompactionTransport` from
+[`transports/base.py`](../backend/src/waypoint/transports/base.py):
+
+- `queues_during_turn`: the transport holds `/compact` until the running turn
+  ends, so a watch sends it at once. Otherwise the watch waits for an idle
+  target.
+- `quiet_seconds`: how long an idle target must have been quiet before `/compact`
+  (or the grounding of a grounding-only pair) goes out.
+- `settle_seconds`: how long after the compaction ends before the grounding goes
+  out.
+
+The defaults are 30 s quiet and 5 s settle. `claude_cli` and `claude_tty` queue;
+`codex_app_server` uses 2 s and 2 s, `opencode_http` 5 s and 5 s. `tmux` sets
+`compaction = None`: its pane has no idle signal a watch can trust, so a watch
+never compacts it. Shared code reads both through
+`context_watch/capabilities.py` and never names a backend.
+
 ### Submit confirmation
 
 A transport that can tell typed input was not submitted raises

@@ -31,6 +31,9 @@ waypoint sessions start \
   should inherit your own working directory.
 - Always set the `subagent:` title prefix so the session is recognizable as one
   you own.
+- For a long-running child, add `--watch-context` (with `--watch-handoff <notes>`
+  when it keeps a notes file): the backend then alerts you, as lead, before its
+  context fills. See the `waypoint-context` skill.
 - A child on the **same backend** inherits your permission mode automatically;
   cross-backend children fall back to that backend's default. Pass
   `--permission-mode` only to override this. A child on the same backend, launch

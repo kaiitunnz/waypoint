@@ -34,6 +34,7 @@ from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.transport import TmuxTransport
 from waypoint.schemas import SessionRecord, SessionStatus
 from waypoint.transports import (
+    CompactionTransport,
     InputBlockedError,
     InputNotSubmittedError,
     InputOccupiedError,
@@ -101,6 +102,8 @@ class _Clearing(Enum):
 class ClaudeTtyTransport(TmuxTransport):
     is_structured = True
     supports_resume = True
+    # The CLI queues /compact until the turn ends.
+    compaction = CompactionTransport(queues_during_turn=True)
 
     def __init__(self, runtime: "SessionRuntime", plugin: "ClaudeTtyPlugin") -> None:
         super().__init__(runtime)

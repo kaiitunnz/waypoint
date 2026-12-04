@@ -6,14 +6,15 @@ import secrets
 import sqlite3
 import threading
 import uuid
-from collections.abc import Callable, Collection, Iterable, Sequence
-from contextlib import closing
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from waypoint.context_watch.store import ContextWatchStore
 from waypoint.perf import debug_timer
 from waypoint.questions import (
     ASK_QUESTION_ANSWER,
@@ -242,6 +243,20 @@ def _inbox_is_no_action(blocks: list[InboxBlock]) -> bool:
     )
 
 
+class SessionWriteListener(Protocol):
+    """Told after each committed write that can change a session's status,
+    awaiting flag, focus or context usage. A call may come from any thread, with
+    the storage lock held: it must only look up, update its own state and hand
+    off."""
+
+    def on_write(self, session_id: str, written: Mapping[str, Any]) -> None:
+        """A session row was updated (``written`` holds the fields), seeded with
+        history, or deleted (``{"deleted": True}``)."""
+
+    def on_event(self, session_id: str, metadata: Mapping[str, Any]) -> None:
+        """An appended event carried a ``status`` in its metadata."""
+
+
 class Storage:
     def __init__(self, database_path: Path) -> None:
         self.database_path = database_path
@@ -265,6 +280,8 @@ class Storage:
         self.usage_providers = UsageProviderStore(
             self.connection, self._lock, self.database_path.parent
         )
+        self.context_watches = ContextWatchStore(self.connection, self._lock)
+        self.session_write_listener: SessionWriteListener | None = None
         self._init_db()
 
     def _init_db(self) -> None:
@@ -691,6 +708,7 @@ class Storage:
             """)
         self.telemetry.init_schema()
         self.usage_providers.init_schema()
+        self.context_watches.init_schema()
         if token_usage_column_is_new:
             self._mark_sessions_pretracked()
         self._strip_launch_target_from_session_presets()
@@ -989,6 +1007,7 @@ class Storage:
                 self.connection.commit()
                 if row is None:
                     raise KeyError(session_id)
+                self._notify_session_write(session_id, fields)
                 return self._session_from_row(row)
             if self.get_session(session_id) is None:
                 raise KeyError(session_id)
@@ -997,9 +1016,42 @@ class Storage:
                 values,
             )
             self.connection.commit()
+            self._notify_session_write(session_id, fields)
             updated = self.get_session(session_id)
             assert updated is not None
             return updated
+
+    def _notify_session_write(
+        self, session_id: str, written: Mapping[str, Any]
+    ) -> None:
+        if (listener := self.session_write_listener) is not None:
+            self._call_listener(listener.on_write, session_id, written)
+
+    def _notify_event_status(self, event: EventRecord) -> None:
+        """Report an appended event that carried a status."""
+        listener = self.session_write_listener
+        if listener is None or event.metadata.get("status") is None:
+            return
+        self._call_listener(listener.on_event, event.session_id, event.metadata)
+
+    @staticmethod
+    def _call_listener(
+        call: Callable[[str, Mapping[str, Any]], None],
+        session_id: str,
+        payload: Mapping[str, Any],
+    ) -> None:
+        try:
+            call(session_id, payload)
+        except Exception:
+            # A listener bug must never fail the write it observes.
+            log.exception("session write listener failed", extra={"id": session_id})
+
+    @contextmanager
+    def exclusive(self) -> Iterator[None]:
+        """Hold the storage lock: no write, and so no write-listener call, runs
+        meanwhile. A listener's mirrors are seeded under it."""
+        with self._lock:
+            yield
 
     @_synchronized
     def mark_session_read(self, session_id: str, at: datetime) -> bool:
@@ -1051,12 +1103,14 @@ class Storage:
             (session_id,),
         )
         self.telemetry.delete_session(session_id)
+        self.context_watches.delete_session(session_id)
         cursor = self.connection.execute(
             "DELETE FROM sessions WHERE id = ?",
             (session_id,),
         )
         sessions_deleted = cursor.rowcount or 0
         self.connection.commit()
+        self._notify_session_write(session_id, {"deleted": True})
         return sessions_deleted > 0 or events_deleted > 0
 
     @_synchronized
@@ -2120,6 +2174,7 @@ class Storage:
         with debug_timer(log, "Storage.append_event", session=event.session_id):
             persisted = self._insert_event(event)
             self.connection.commit()
+            self._notify_event_status(persisted)
             return persisted
 
     @_synchronized
@@ -2137,6 +2192,7 @@ class Storage:
             persisted = self._insert_event(event)
             self._insert_delivery_rows(deliveries, event.ts)
             self.connection.commit()
+            self._notify_event_status(persisted)
             return persisted
 
     def _insert_event(self, event: EventRecord) -> EventRecord:
@@ -2287,6 +2343,8 @@ class Storage:
             ),
         )
         self.connection.commit()
+        if last_status is not None:
+            self._notify_session_write(session_id, {"status": last_status})
         persisted = self.connection.execute(
             """
             SELECT * FROM events
@@ -3873,6 +3931,7 @@ class Storage:
             else None
         )
         payload["status"] = SessionStatus(payload["status"])
+        payload["context_watch"] = self.context_watches.summaries.get(payload["id"])
         payload["focus"] = bool(payload.get("focus", 0))
         payload["awaiting_answer"] = bool(payload.get("awaiting_answer", 0))
         payload["launch_mode"] = payload.get("launch_mode") or "auto"

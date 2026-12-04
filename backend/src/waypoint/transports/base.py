@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from enum import Enum, auto
 
 from fastapi import HTTPException, status
@@ -48,6 +49,21 @@ class InputOccupiedError(InputNotSubmittedError):
         super().__init__(detail, Leftover.UNTYPED)
 
 
+@dataclass(frozen=True, slots=True)
+class CompactionTransport:
+    """How a transport takes a ``/compact`` for a context watch."""
+
+    # The transport queues ``/compact`` until the running turn ends, so it can
+    # be sent at once.
+    queues_during_turn: bool = False
+    # How long after its last event an idle target must have been quiet before
+    # ``/compact``: a transport can read idle for a moment between the steps of a
+    # turn.
+    quiet_seconds: float = 30.0
+    # How long after a compaction ends before the grounding that follows it.
+    settle_seconds: float = 5.0
+
+
 class TransportAdapter(ABC):
     """Routes runtime operations to the underlying session backend.
 
@@ -58,6 +74,8 @@ class TransportAdapter(ABC):
 
     is_structured: bool = False
     supports_resume: bool = False
+    # ``None``: no reliable idle status, so a context watch cannot compact it.
+    compaction: CompactionTransport | None = CompactionTransport()
 
     @abstractmethod
     async def send_input(

@@ -235,6 +235,22 @@ class ContextUsageRebasing(Protocol):
 
 
 @runtime_checkable
+class ContextCompaction(Protocol):
+    """An agent that compacts its own context on a command a context watch sends.
+    One implementation covers every transport the agent runs over; an agent
+    without it cannot be compacted by a watch."""
+
+    # The message that starts a compaction.
+    compact_command: str
+    # What the note an ended compaction leaves in the transcript starts with.
+    compaction_note: str
+    # The rule that lets a session run its own self-compact command without
+    # asking, with ``{command}`` for that command; ``None`` when the agent has no
+    # permission rules.
+    self_compact_allow_rule: str | None
+
+
+@runtime_checkable
 class DefaultConfigDirProviding(Protocol):
     """An agent that knows its local config directory when no env override exists."""
 

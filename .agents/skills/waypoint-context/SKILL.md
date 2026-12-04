@@ -1,42 +1,51 @@
 ---
 name: waypoint-context
-description: Use when a Waypoint session — your own, one you spawned, or one the user named — is long-running and should compact its context at a checkpoint, before the harness's auto-compaction fires. A detached watcher alerts a lead at usage thresholds; the lead parks the session and compacts it.
+description: Use when a Waypoint session — your own, one you spawned, or one the human named — is long-running and should compact its context at a checkpoint, before the harness's auto-compaction fires. A context watch kept by the Waypoint backend alerts a lead at usage thresholds; the lead parks the session and compacts it.
 ---
 
 # Waypoint Context
 
-A detached watcher reads one session's context usage from `waypoint sessions list` and messages its **lead** when usage crosses the first threshold, then the second (defaults 60% / 70% of the window). The lead parks the **target** at a checkpoint with its notes written, then compacts it.
+The Waypoint backend keeps a **context watch** on a session, the **target**. It messages the watch's **lead** when the target's context usage crosses the first threshold, then the second (defaults 60% / 70% of the window). The lead parks the target at a checkpoint with its notes written, then compacts it.
 
 **Notes** are whatever durable record the target needs to resume: its project's handoff or plan file, or the file named with `--handoff`. A target with no notes still has its compaction summary.
 
-One watcher per target; a replacement session needs its own. A watcher survives compactions and restarts of either session, and exits on `stop` or once its target has been gone for 10 minutes. A host reboot ends every watcher: `status` shows them `running: false`, and `start` brings them back with their settings.
+One watch per target. A fork, a clone or a replacement session needs its own; a reattached or resumed session keeps its id and its watch. The watch lives in the backend's database, so it survives compactions, restarts of either session, backend restarts and box moves. It ends with `stop`, or when its target is deleted. If the lead exits or is deleted, the watch stays: `lead_gone` is true, alerts are not delivered, and `set --lead` re-points it (a lead that returns gets the alert it missed).
 
 ## Ownership
 
-Compacting interrupts a session's work. Watch only your own session, a session you spawned, or one the user named; to manage anyone else's context, ask the user first. Stop a watcher early only when the user asks.
+Compacting interrupts a session's work. Watch only your own session, a session you spawned, or one the human named; to manage anyone else's context, ask the human first. Stop a watch early only when the human asks.
 
 ## Commands
 
-`$W` stands for `python3 <this skill's directory>/scripts/ctx_watch.py`. It needs Python 3.11 and the `waypoint` CLI, and keeps its state in `~/.waypoint/context-watch` (`CTX_WATCH_DIR` overrides).
+`waypoint sessions watch …` prints JSON. `<sid>` is the target.
 
 ```
-$W start --target <sid> [--lead <sid>] [--first 0.6 --second 0.7] [--handoff <notes>]
-$W status [--target <sid>] [--all-leads]
-$W set --target <sid> [--first X --second Y] [--lead <sid>] [--handoff <notes>]
-$W phase --target <sid> <normal|deferred|parking|compacting|user-held> [--grounding proceed|park]
-$W compact --target <sid> --grounding proceed|park [--grounding-only]
-$W stop --target <sid>          # or --all, which covers the watchers you lead
+waypoint sessions watch start <sid> [--lead <sid>] [--first 0.6 --second 0.7] [--handoff <notes>] [--prompt NAME=TEXT|@file ...]
+waypoint sessions watch status [<sid>] [--all-leads]
+waypoint sessions watch set <sid> [--lead <sid>] [--first X --second Y] [--handoff <notes> | --no-handoff] [--prompt NAME=TEXT|@file ...] [--clear-prompt NAME ...]
+waypoint sessions watch phase <sid> <normal|deferred|parking|compacting|user-held> [--grounding proceed|park]
+waypoint sessions watch park <sid> --level first|second|redrive
+waypoint sessions watch compact <sid> --grounding proceed|park [--grounding-only]
+waypoint sessions watch self-compact --grounding proceed|park
+waypoint sessions watch stop <sid>          # or --all, which covers the watches you lead
+waypoint sessions start ... --watch-context [--watch-first X --watch-second Y --watch-handoff <notes>]
 ```
 
-`--lead` defaults to your own session. `status` and `stop --all` cover the watchers you lead unless you pass `--all-leads`. `status` prints one JSON document: an object for `--target`, else an array; `recent_log` holds the watcher's last log lines.
+`--lead` defaults to your own session. `status` without a `<sid>` and `stop --all` cover the watches you lead unless you pass `--all-leads`. `status <sid>` prints one object, else an array. Fields you act on: `phase.phase`, `phase.grounding`, `level`, `cycle_id`, `pair_running`, `lead_gone`, `status`, `awaiting_answer`, `usage.pct`, `config`, `compaction.noted_at` and `recent_log`.
 
-Watching your own session on Claude Code: `start` prints an `allow_rule`. Show it to the user right away, because auto mode denies `self-compact` until they add it.
+`--watch-context` on `sessions start` arms a watch on the new session with you as lead. A relative `--watch-handoff` resolves against the new session's working directory. If the watch cannot be armed, the session is already running: the command prints its id and exits non-zero; arm it with `start`.
 
-Record every decision with `phase`: it is what a compacted lead resumes from. A phase lapses on its own once the watcher re-arms after a compaction; `user-held` lasts until you clear it.
+Watching your own session on Claude Code: `status` prints a `self_compact_command` and an `allow_rule`, the rule that allows it. Show the rule to the human right away, because auto mode denies `self-compact` until they add it.
+
+Record every decision with `phase`, or with `park`, which sends the request and records it in one step: the phase is what a compacted lead resumes from. A phase lapses on its own once the watch re-arms after a compaction, or when the target exits; `user-held` lasts until you clear it with `phase normal`. A hold is refused while a compaction pair is in flight (`pair_running`).
+
+## Prompts
+
+Override a text per watch with `--prompt NAME=TEXT` (or `NAME=@file`); `--clear-prompt NAME` restores the default. `status` lists each prompt's name, description and placeholders (`{name}`; `{{` and `}}` escape braces). The `[ctx-watch ...]` header of an alert is always the backend's.
 
 ## Backends
 
-Claude Code, Codex and opencode sessions can all be targets. tmux sessions rarely report usage, and `compact` refuses them. Lead a sandboxed Codex session from another session: its shell can't reach the `waypoint` API or the state directory.
+Claude Code, Codex and opencode sessions can all be targets. tmux sessions rarely report usage, and `compact` refuses them. Lead a sandboxed Codex session from another session: its shell can't reach the `waypoint` API.
 
 ## Next
 

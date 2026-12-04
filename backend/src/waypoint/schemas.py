@@ -187,6 +187,56 @@ class SessionContextUsage(BaseModel):
     breakdown: dict[str, int] = Field(default_factory=dict)
 
 
+class ContextWatchPhase(StrEnum):
+    """What the lead decided about a watched session (docs/context-watch.md)."""
+
+    NORMAL = "normal"
+    DEFERRED = "deferred"
+    PARKING = "parking"
+    COMPACTING = "compacting"
+    USER_HELD = "user-held"
+
+
+class ContextWatchLevel(StrEnum):
+    """The highest threshold the watch has alerted for in the current cycle."""
+
+    ARMED = "armed"
+    FIRST = "first"
+    SECOND = "second"
+
+
+class ContextWatchGrounding(StrEnum):
+    PROCEED = "proceed"
+    PARK = "park"
+
+
+class ContextWatchParkLevel(StrEnum):
+    """Which park request a lead sends."""
+
+    FIRST = "first"
+    SECOND = "second"
+    REDRIVE = "redrive"
+
+
+class ContextWatchSummary(BaseModel):
+    """The slice of a watch that rides on every session record.
+
+    Prompt texts stay out: only the names of the overridden ones are listed.
+    """
+
+    lead_id: str
+    first: float
+    second: float
+    handoff: str | None = None
+    phase: ContextWatchPhase
+    level: ContextWatchLevel
+    pair_running: bool = False
+    # The lead is gone, so alerts are held.
+    lead_gone: bool = False
+    overrides: list[str] = Field(default_factory=list)
+    alerted_at: datetime | None = None
+
+
 # The 5 disjoint category buckets an aggregate (API-facing totals dict) may
 # carry. The ledger itself keeps storing each backend's raw, overlapping
 # native keys (``input_tokens``/``cachedInputTokens``/``cache.read``/…,
@@ -524,6 +574,9 @@ class SessionRecord(BaseModel):
     # runtime still uses the field internally for restore/relaunch.
     launch_env: LaunchEnv = Field(default_factory=dict, exclude=True)
     context_usage: SessionContextUsage | None = None
+    # The context watch on this session, filled from the watch store when the
+    # record is read; ``None`` when unwatched (docs/context-watch.md).
+    context_watch: ContextWatchSummary | None = None
     session_token_usage: SessionTokenUsage | None = None
     rate_limit_usage: SessionRateLimitUsage | None = None
     # Free-form user/agent labels for grouping and selective teardown, e.g.

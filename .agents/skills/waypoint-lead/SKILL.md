@@ -12,7 +12,7 @@ The **runbook** is your memory: a reader with no other context must be able to r
 
 Your records (runbook, briefs, worker archives) live in one folder of your own checkout, `tmp/lead/<effort>/` unless the project says otherwise: ignored by git, outside any worker's worktree or scratch folder. If its `runbook.md` exists, go to [resume](#compaction-and-resume).
 
-Read each sibling skill when its step comes up, and tell the human if one is missing: `waypoint-subagents` (CLI preflight; spawning, steering and reaping workers), `waypoint-comms` (messages between sessions), `waypoint-context` (context watchers and compaction), `waypoint` (session CLI and inbox), `waypoint-worktree` (git in a shared tree). `<this skill>` is the directory holding this file.
+Read each sibling skill when its step comes up, and tell the human if one is missing: `waypoint-subagents` (CLI preflight; spawning, steering and reaping workers), `waypoint-comms` (messages between sessions), `waypoint-context` (context watches and compaction), `waypoint` (session CLI and inbox), `waypoint-worktree` (git in a shared tree). `<this skill>` is the directory holding this file.
 
 ## 1. Confirm the setup
 
@@ -32,9 +32,9 @@ Done when you have every answer and slot.
 
 ## 2. Start the runbook
 
-Create `runbook.md` in your records folder from the same template, with the setup, slots, rulings (quoted with dates) and queue. Start a context watcher on your own session with the runbook as `--handoff` (`waypoint-context`, "Commands").
+Create `runbook.md` in your records folder from the same template, with the setup, slots, rulings (quoted with dates) and queue. Start a context watch on your own session with the runbook as `--handoff` (`waypoint-context`, "Commands").
 
-Done when the runbook holds the setup, the queue and a NOW snapshot, and your watcher runs.
+Done when the runbook holds the setup, the queue and a NOW snapshot, and your watch runs.
 
 ## 3. Ship each item
 
@@ -48,12 +48,9 @@ Done when every block is filled and each acceptance line names evidence you can 
 
 ### 3b. Spawn
 
-Fetch, then spawn the worker in its own worktree on the remote main branch (`waypoint-subagents` with `--cwd <repo> --worktree <branch> --worktree-base origin/<main>`; git in a shared tree: `waypoint-worktree`) and send the brief's pointer message. Then arm both safety nets:
+Fetch, then spawn the worker in its own worktree on the remote main branch (`waypoint-subagents` with `--cwd <repo> --worktree <branch> --worktree-base origin/<main> --watch-context --watch-handoff <the worker's notes file>`, which arms a context watch with you as lead; git in a shared tree: `waypoint-worktree`) and send the brief's pointer message. Then arm the **backstop**, `<this skill>/scripts/backstop.sh <sid> <label> 20`, as a background job whose exit wakes you (without such jobs: `environment.md`, "Waking"). It returns once the worker has been stopped with no new events for that many minutes. Run it only while the worker should be working: stop it when the worker reports or waits on someone, and arm it again when you send work.
 
-- a **context watcher**, with you as lead and the worker's notes file as `--handoff`;
-- a **backstop**, `<this skill>/scripts/backstop.sh <sid> <label> 20`, as a background job whose exit wakes you (without such jobs: `environment.md`, "Waking"). It returns once the worker has been stopped with no new events for that many minutes. Run it only while the worker should be working: stop it when the worker reports or waits on someone, and arm it again when you send work.
-
-Done when the worker is `running`, its watcher and backstop run, and the runbook records its session, worktree, brief and backstop job.
+Done when the worker is `running`, its watch and backstop run, and the runbook records its session, worktree, brief and backstop job.
 
 ### 3c. Answer
 
@@ -95,7 +92,7 @@ Done when the pull request shows merged and the deployed services are healthy on
 
 Follow the reap order in [`references/review-and-merge.md`](references/review-and-merge.md).
 
-Done when the worker's records are archived and its session, worktree, branches, watcher, backstop and files are gone, or the item's row stays open with why the reap waits.
+Done when the worker's records are archived and its session, worktree, branches, backstop and files are gone, or the item's row stays open with why the reap waits.
 
 ### 3j. Report and continue
 
@@ -105,16 +102,16 @@ Done when the runbook shows the item closed, or its reap waiting, and names the 
 
 ## Park and go
 
-**Park** when the human says so, now or after a named point, or when the pace says so. Finish up to that point. Tell running workers to stop at a checkpoint with their notes written and nothing running. Stop the backstops, write PARKED, what is mid-flight and the queue into the NOW snapshot, and compact yourself with `park` grounding when your context is high. From then until **go**, take no action: no spawns, sends, merges or restarts. A wake from a watcher or a message is noted in the runbook and left there. On go, [resume](#compaction-and-resume).
+**Park** when the human says so, now or after a named point, or when the pace says so. Finish up to that point. Tell running workers to stop at a checkpoint with their notes written and nothing running. Stop the backstops, write PARKED, what is mid-flight and the queue into the NOW snapshot, and compact yourself with `park` grounding when your context is high. From then until **go**, take no action: no spawns, sends, merges or restarts. A wake from a watch alert or a message is noted in the runbook and left there. On go, [resume](#compaction-and-resume).
 
 ## Compaction and resume
 
-Rewrite the NOW snapshot before every compaction. Compact a worker by asking it to park and then compacting it. Compact yourself between steps, with your watcher's `self_compact_command` (`waypoint-context`, `references/compaction.md`).
+Rewrite the NOW snapshot before every compaction. Compact a worker by asking it to park and then compacting it. Compact yourself between steps, with your watch's `self_compact_command` (`waypoint-context`, `references/compaction.md`).
 
 **Resume** after a compaction, restart, reattach or machine move, and on go, before anything else:
 
 1. Read this file again from disk (you cannot invoke this skill yourself), then [`references/environment.md`](references/environment.md) and the whole runbook, NOW first.
 2. If it says PARKED and the human has not said go, wait.
-3. Check the runbook against reality: `waypoint sessions list --mine`, open pull requests, worktrees, the watchers (`waypoint-context`, `status`), what serves each leased service, each worker's latest report, and the inbox items, including answers given while you were away. Observed state wins; correct the runbook.
-4. Re-arm what died: watchers, inbox waits, and backstops for workers that should be working. Reattach only sessions that are `exited` or `error` (reattaching a live one restarts it), and message only workers that should be working.
+3. Check the runbook against reality: `waypoint sessions list --mine`, open pull requests, worktrees, the watches (`waypoint-context`, `status`), what serves each leased service, each worker's latest report, and the inbox items, including answers given while you were away. Observed state wins; correct the runbook.
+4. Re-arm what died: inbox waits and backstops for workers that should be working, and any context watch `status` does not list (watches live in the backend, so they survive restarts and box moves). Reattach only sessions that are `exited` or `error` (reattaching a live one restarts it), and message only workers that should be working.
 5. Carry each open item on from the step its Status row records; redo nothing a check shows done.

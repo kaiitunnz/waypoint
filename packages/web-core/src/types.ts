@@ -87,6 +87,31 @@ export interface SessionRateLimitUsage {
   notes?: string[];
 }
 
+export type ContextWatchPhase =
+  | "normal"
+  | "deferred"
+  | "parking"
+  | "compacting"
+  | "user-held";
+
+export type ContextWatchLevel = "armed" | "first" | "second";
+
+// The slice of a context watch that rides on the watched session's record.
+export interface ContextWatchSummary {
+  lead_id: string;
+  first: number;
+  second: number;
+  handoff?: string | null;
+  phase: ContextWatchPhase;
+  level: ContextWatchLevel;
+  pair_running?: boolean;
+  // The lead is gone, so alerts are held.
+  lead_gone?: boolean;
+  // Names of the prompt texts the watch overrides.
+  overrides?: string[];
+  alerted_at?: string | null;
+}
+
 export interface SessionUsageDashboardBucket {
   origin: "session";
   backend: Backend;
@@ -245,6 +270,8 @@ export interface SessionRecord {
   context_usage?: SessionContextUsage | null;
   session_token_usage?: SessionTokenUsage | null;
   rate_limit_usage?: SessionRateLimitUsage | null;
+  // Set while the backend watches this session's context window.
+  context_watch?: ContextWatchSummary | null;
   args: string[];
   config_overrides: string[];
   // The account/config profile the session launched under (and resumes under

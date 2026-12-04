@@ -3,6 +3,7 @@ import fnmatch
 import importlib.metadata
 import json
 import os
+import posixpath
 import re
 import shutil
 import sqlite3
@@ -38,8 +39,13 @@ from waypoint.client import (
     session_status_from_envelope,
     write_cli_token,
 )
+from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
+from waypoint.context_watch.texts import PROMPTS
 from waypoint.launch_env import validate_launch_env
 from waypoint.schemas import (
+    ContextWatchGrounding,
+    ContextWatchParkLevel,
+    ContextWatchPhase,
     LaunchMode,
     PlanDecision,
     SessionSource,
@@ -125,6 +131,11 @@ sessions_app = typer.Typer(
     help="Manage sessions on a running Waypoint server over HTTP.",
     no_args_is_help=True,
 )
+watch_app = typer.Typer(
+    help="Watch a session's context usage: alert its lead at two thresholds and "
+    "deliver the compaction the lead asks for (see the waypoint-context skill).",
+    no_args_is_help=True,
+)
 attachments_app = typer.Typer(
     help="Manage a session's file attachments on a running Waypoint server.",
     no_args_is_help=True,
@@ -203,6 +214,7 @@ app.add_typer(backends_app, name="backends")
 app.add_typer(sessions_app, name="sessions")
 sessions_app.add_typer(attachments_app, name="attachments")
 sessions_app.add_typer(held_app, name="held")
+sessions_app.add_typer(watch_app, name="watch")
 app.add_typer(board_app, name="board")
 app.add_typer(inbox_app, name="inbox")
 app.add_typer(schedule_app, name="schedule")
@@ -1916,9 +1928,59 @@ def sessions_start(
     ] = None,
     usage_provider: _UsageProviderOption = None,
     usage_provider_account: _UsageProviderAccountOption = None,
+    watch_context: Annotated[
+        bool,
+        typer.Option(
+            "--watch-context",
+            help="Start a context watch on the new session with the spawner as "
+            "its lead (needs $WAYPOINT_SESSION_ID). If the watch cannot be "
+            "started the session still runs: its id is printed and the exit "
+            "code is non-zero.",
+        ),
+    ] = False,
+    watch_first: Annotated[
+        float | None,
+        typer.Option("--watch-first", help="First threshold of --watch-context."),
+    ] = None,
+    watch_second: Annotated[
+        float | None,
+        typer.Option("--watch-second", help="Second threshold of --watch-context."),
+    ] = None,
+    watch_handoff: Annotated[
+        str | None,
+        typer.Option(
+            "--watch-handoff",
+            help="The new session's notes for --watch-context; a relative path "
+            "resolves against its working directory.",
+        ),
+    ] = None,
     args: Annotated[list[str] | None, typer.Argument()] = None,
 ) -> None:
     """Launch a new session on the running server."""
+    if watch_context and spawner_session_id is None:
+        raise typer.BadParameter(
+            "--watch-context needs the spawner as the lead: set "
+            "$WAYPOINT_SESSION_ID or --spawner-session-id",
+            param_hint="--watch-context",
+        )
+    if not watch_context and any(
+        v is not None for v in (watch_first, watch_second, watch_handoff)
+    ):
+        raise typer.BadParameter(
+            "--watch-first, --watch-second and --watch-handoff need --watch-context"
+        )
+    if watch_context:
+        # Checked before the session starts: an invalid pair would leave it unwatched.
+        try:
+            WatchConfig(
+                lead_id=spawner_session_id,
+                first=DEFAULT_FIRST if watch_first is None else watch_first,
+                second=DEFAULT_SECOND if watch_second is None else watch_second,
+            )
+        except ValueError as exc:
+            raise typer.BadParameter(
+                str(exc), param_hint="--watch-first/--watch-second"
+            ) from exc
     usage_source, usage_provider_id, usage_account_key = _resolve_usage_selection(
         usage_limit_source, usage_provider, usage_provider_account
     )
@@ -1948,32 +2010,58 @@ def sessions_start(
                 _validate_launch_permission_mode(c, eff_backend, eff_permission)
             if eff_model is not None:
                 _warn_unknown_model(c, eff_backend, eff_model, launch_target_id)
-        return {
-            "session": c.create_session(
-                backend=backend,
-                cwd=effective_cwd,
-                launch_target_id=launch_target_id,
-                launch_mode=launch_mode.value if launch_mode is not None else None,
-                transport=transport,
-                title=title,
-                model=model,
-                effort=effort,
-                permission_mode=permission_mode,
-                spawner_session_id=spawner_session_id,
-                worktree_path=worktree_path,
-                args=list(args or []),
-                tags=tags,
-                launch_env=launch_env_map,
-                account_profile_id=account_profile,
-                usage_limit_source=usage_source,
-                usage_provider_id=usage_provider_id,
-                usage_provider_account_key=usage_account_key,
-                preset_id=preset,
-                use_default_preset=use_default,
+        created = c.create_session(
+            backend=backend,
+            cwd=effective_cwd,
+            launch_target_id=launch_target_id,
+            launch_mode=launch_mode.value if launch_mode is not None else None,
+            transport=transport,
+            title=title,
+            model=model,
+            effort=effort,
+            permission_mode=permission_mode,
+            spawner_session_id=spawner_session_id,
+            worktree_path=worktree_path,
+            args=list(args or []),
+            tags=tags,
+            launch_env=launch_env_map,
+            account_profile_id=account_profile,
+            usage_limit_source=usage_source,
+            usage_provider_id=usage_provider_id,
+            usage_provider_account_key=usage_account_key,
+            preset_id=preset,
+            use_default_preset=use_default,
+        )
+        if not watch_context:
+            return {"session": created}
+        # The new session's working directory is known only now (a worktree is
+        # created for it), so a relative notes path resolves against it here.
+        handoff = watch_handoff
+        if handoff is not None and not posixpath.isabs(handoff):
+            handoff = posixpath.join(created["cwd"], handoff)
+        try:
+            watch = c.start_context_watch(
+                created["id"],
+                {
+                    "lead_id": spawner_session_id,
+                    "first": watch_first,
+                    "second": watch_second,
+                    "handoff": handoff,
+                },
             )
-        }
+        except WaypointError as exc:
+            return {"session": created, "watch_error": str(exc)}
+        return {"session": created, "context_watch": watch}
 
-    _emit(_settings_from_ctx(ctx), _run)
+    result = _run_client(_settings_from_ctx(ctx), _run)
+    typer.echo(json.dumps(result, indent=2))
+    if "watch_error" in result:
+        typer.echo(
+            f"error: session {result['session']['id']} started without its "
+            f"context watch: {result['watch_error']}",
+            err=True,
+        )
+        raise typer.Exit(code=1)
 
 
 @sessions_app.command("attach-tmux")
@@ -3144,6 +3232,303 @@ def sessions_wake_off(
         return c.unregister_wake(session_id, sub_id)
 
     _emit(_settings_from_ctx(ctx), run)
+
+
+# ── context watches ───────────────────────────────────────────────────────
+
+_WATCH_PROMPT_NAMES = ", ".join(PROMPTS)
+_SELF_COMPACT = "waypoint sessions watch self-compact"
+_NO_USAGE = (
+    "this session has reported no context usage yet. A first turn normally "
+    "reports it, and without it this watch never alerts. Check `watch status` "
+    "after its first turn."
+)
+
+
+def _parse_watch_prompts(raw: list[str] | None) -> dict[str, str]:
+    """``NAME=TEXT`` entries; a TEXT of ``@path`` is read from that file."""
+    prompts: dict[str, str] = {}
+    for entry in raw or []:
+        name, sep, text = entry.partition("=")
+        if not sep or not name:
+            raise typer.BadParameter(
+                f"expected NAME=TEXT (names: {_WATCH_PROMPT_NAMES}), got {entry!r}",
+                param_hint="--prompt",
+            )
+        if text.startswith("@"):
+            try:
+                text = Path(text[1:]).expanduser().read_text().rstrip("\n")
+            except OSError as exc:
+                raise typer.BadParameter(
+                    f"cannot read {text[1:]}: {exc}", param_hint="--prompt"
+                ) from exc
+        prompts[name] = text
+    return prompts
+
+
+def _own_session_id() -> str | None:
+    return os.environ.get("WAYPOINT_SESSION_ID") or None
+
+
+def _lead_scope(all_leads: bool) -> str | None:
+    """The lead whose watches a command covers: the caller, or every lead with
+    ``--all-leads``."""
+    if all_leads:
+        return None
+    if (own := _own_session_id()) is None:
+        raise typer.BadParameter(
+            "no $WAYPOINT_SESSION_ID; pass --all-leads to cover every watch",
+            param_hint="--all-leads",
+        )
+    return own
+
+
+def _watch_with_hints(watch: dict[str, Any]) -> dict[str, Any]:
+    """A watch's status; the watch on the caller's own session also carries the
+    exact command it compacts itself with, and the rule that allows it when the
+    agent has permission rules."""
+    if watch.get("target_id") != _own_session_id():
+        return watch
+    hints = {"self_compact_command": f"{_SELF_COMPACT} --grounding proceed"}
+    if rule := (watch.get("compaction") or {}).get("self_compact_allow_rule"):
+        hints["allow_rule"] = rule.replace("{command}", _SELF_COMPACT)
+    return {**watch, **hints}
+
+
+WatchGroundingOption = Annotated[
+    ContextWatchGrounding,
+    typer.Option(
+        "--grounding",
+        help="What the target does once compacted: proceed with its work, or "
+        "park and wait.",
+    ),
+]
+
+
+@watch_app.command("start")
+def watch_start(
+    ctx: typer.Context,
+    session_id: Annotated[str, typer.Argument(help="The session to watch.")],
+    lead: Annotated[
+        str | None,
+        typer.Option(
+            "--lead",
+            envvar="WAYPOINT_SESSION_ID",
+            help="The session alerted at each threshold; defaults to $WAYPOINT_SESSION_ID.",
+        ),
+    ] = None,
+    first: Annotated[
+        float | None, typer.Option("--first", help="First threshold (default 0.6).")
+    ] = None,
+    second: Annotated[
+        float | None, typer.Option("--second", help="Second threshold (default 0.7).")
+    ] = None,
+    handoff: Annotated[
+        str | None,
+        typer.Option(
+            "--handoff", help="Where the target keeps the notes it resumes from."
+        ),
+    ] = None,
+    prompt: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--prompt",
+            help=f"Override a text as NAME=TEXT or NAME=@file (repeatable). Names: "
+            f"{_WATCH_PROMPT_NAMES}.",
+        ),
+    ] = None,
+) -> None:
+    """Start watching a session's context usage."""
+    if lead is None:
+        raise typer.BadParameter("no --lead and no $WAYPOINT_SESSION_ID")
+    body: dict[str, Any] = {
+        "lead_id": lead,
+        "first": first,
+        "second": second,
+        "handoff": handoff,
+        "prompts": _parse_watch_prompts(prompt),
+    }
+
+    def _run(c: WaypointClient) -> dict[str, Any]:
+        watch = c.start_context_watch(session_id, body)
+        if watch.get("usage") is None:
+            watch["warning"] = _NO_USAGE
+        return _watch_with_hints(watch)
+
+    _emit(_settings_from_ctx(ctx), _run)
+
+
+@watch_app.command("status")
+def watch_status(
+    ctx: typer.Context,
+    session_id: Annotated[
+        str | None,
+        typer.Argument(help="One watch; omit for the watches you lead."),
+    ] = None,
+    all_leads: Annotated[
+        bool, typer.Option("--all-leads", help="List every watch, whoever leads it.")
+    ] = False,
+) -> None:
+    """Print a watch (one JSON object) or the watches you lead (an array)."""
+    lead = _lead_scope(all_leads) if session_id is None else None
+
+    def _run(c: WaypointClient) -> Any:
+        if session_id is not None:
+            return _watch_with_hints(c.get_context_watch(session_id))
+        return [_watch_with_hints(w) for w in c.list_context_watches(lead)]
+
+    _emit(_settings_from_ctx(ctx), _run)
+
+
+@watch_app.command("set")
+def watch_set(
+    ctx: typer.Context,
+    session_id: Annotated[str, typer.Argument()],
+    lead: Annotated[
+        str | None, typer.Option("--lead", help="Re-point alerts to another session.")
+    ] = None,
+    first: Annotated[float | None, typer.Option("--first")] = None,
+    second: Annotated[float | None, typer.Option("--second")] = None,
+    handoff: Annotated[str | None, typer.Option("--handoff")] = None,
+    no_handoff: Annotated[
+        bool, typer.Option("--no-handoff", help="Forget the notes path.")
+    ] = False,
+    prompt: Annotated[
+        list[str] | None,
+        typer.Option("--prompt", help="Override a text as NAME=TEXT or NAME=@file."),
+    ] = None,
+    clear_prompt: Annotated[
+        list[str] | None,
+        typer.Option("--clear-prompt", help="Go back to the default text of NAME."),
+    ] = None,
+) -> None:
+    """Change a watch's settings; only the flags given change."""
+    if handoff is not None and no_handoff:
+        raise typer.BadParameter("--handoff and --no-handoff are mutually exclusive")
+    body: dict[str, Any] = {}
+    if lead is not None:
+        body["lead_id"] = lead
+    if first is not None:
+        body["first"] = first
+    if second is not None:
+        body["second"] = second
+    if handoff is not None or no_handoff:
+        body["handoff"] = handoff
+    prompts: dict[str, str | None] = dict(_parse_watch_prompts(prompt))
+    prompts.update({name: None for name in clear_prompt or []})
+    if prompts:
+        body["prompts"] = prompts
+    if not body:
+        raise typer.BadParameter("nothing to change")
+    _emit(
+        _settings_from_ctx(ctx),
+        lambda c: _watch_with_hints(c.update_context_watch(session_id, body)),
+    )
+
+
+@watch_app.command("phase")
+def watch_phase(
+    ctx: typer.Context,
+    session_id: Annotated[str, typer.Argument()],
+    phase: Annotated[ContextWatchPhase, typer.Argument(help="The decision to record.")],
+    grounding: Annotated[
+        ContextWatchGrounding | None, typer.Option("--grounding")
+    ] = None,
+) -> None:
+    """Record what the lead decided about a watched session."""
+    _emit(
+        _settings_from_ctx(ctx),
+        lambda c: _watch_with_hints(
+            c.set_context_watch_phase(
+                session_id, phase.value, grounding.value if grounding else None
+            )
+        ),
+    )
+
+
+@watch_app.command("compact")
+def watch_compact(
+    ctx: typer.Context,
+    session_id: Annotated[str, typer.Argument()],
+    grounding: WatchGroundingOption,
+    grounding_only: Annotated[
+        bool,
+        typer.Option(
+            "--grounding-only",
+            help="The target was already compacted: send only the grounding.",
+        ),
+    ] = False,
+) -> None:
+    """Compact a session: send its compact command, then the grounding message."""
+    if session_id == _own_session_id():
+        raise typer.BadParameter("that is this session; use self-compact")
+    _emit(
+        _settings_from_ctx(ctx),
+        lambda c: c.compact_context_watch(
+            session_id, grounding.value, grounding_only=grounding_only
+        ),
+    )
+
+
+@watch_app.command("self-compact")
+def watch_self_compact(ctx: typer.Context, grounding: WatchGroundingOption) -> None:
+    """Compact this session once its turn ends. Run it as the last tool call of
+    the turn."""
+    own = _own_session_id()
+    if own is None:
+        raise typer.BadParameter("no $WAYPOINT_SESSION_ID")
+    _emit(
+        _settings_from_ctx(ctx),
+        lambda c: c.compact_context_watch(own, grounding.value, own_turn=True),
+    )
+
+
+@watch_app.command("park")
+def watch_park(
+    ctx: typer.Context,
+    session_id: Annotated[str, typer.Argument()],
+    level: Annotated[
+        ContextWatchParkLevel,
+        typer.Option(
+            "--level",
+            help="Which request: at the first threshold, at the second, or "
+            "before follow-up work.",
+        ),
+    ],
+) -> None:
+    """Ask a watched session to park for compaction and record that."""
+    _emit(
+        _settings_from_ctx(ctx),
+        lambda c: c.park_context_watch(session_id, level.value),
+    )
+
+
+@watch_app.command("stop")
+def watch_stop(
+    ctx: typer.Context,
+    session_id: Annotated[str | None, typer.Argument()] = None,
+    all_watches: Annotated[
+        bool, typer.Option("--all", help="Stop every watch you lead.")
+    ] = False,
+    all_leads: Annotated[
+        bool, typer.Option("--all-leads", help="With --all: whoever leads them.")
+    ] = False,
+) -> None:
+    """Stop a watch."""
+    if (session_id is None) == (not all_watches):
+        raise typer.BadParameter("give a session id or --all, not both")
+    lead = _lead_scope(all_leads) if all_watches else None
+
+    def _run(c: WaypointClient) -> dict[str, Any]:
+        if session_id is not None:
+            targets = [session_id]
+        else:
+            targets = [w["target_id"] for w in c.list_context_watches(lead)]
+        for target in targets:
+            c.stop_context_watch(target)
+        return {"stopped": targets}
+
+    _emit(_settings_from_ctx(ctx), _run)
 
 
 @sessions_app.command("reap")

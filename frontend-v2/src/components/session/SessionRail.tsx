@@ -23,7 +23,7 @@ import { useShowExited } from "@/lib/show-exited";
 import { cx } from "@/lib/cx";
 import { useSessionsData } from "@/lib/shell-data";
 
-import { PanelButton } from "./PanelButton";
+import { PanelButton, type PanelControl } from "./PanelButton";
 import styles from "./SessionRail.module.css";
 
 const SECTIONS: SwitcherSection[] = ["needs", "pinned", "live"];
@@ -108,12 +108,12 @@ interface SessionRailProps {
   catalog: BackendCatalog;
   // A row's menu choice; the caller renders the dialogs, which outlive a drawer.
   onAction: (action: SessionAction, session: SessionRecord) => void;
-  // For the rail drawn as a drawer: closing it, and a session picked in it.
-  onClose?: () => void;
+  control: PanelControl;
+  // For the rail drawn as a drawer: a session picked in it.
   onPick?: (anotherSession: boolean) => void;
 }
 
-export function SessionRail({ currentId, catalog, onAction, onClose, onPick }: SessionRailProps) {
+export function SessionRail({ currentId, catalog, onAction, control, onPick }: SessionRailProps) {
   const feed = useSessionsData();
   const switcher = useSwitcher();
   const now = useServerNow();
@@ -175,8 +175,8 @@ export function SessionRail({ currentId, catalog, onAction, onClose, onPick }: S
 
   return (
     <aside className={styles.rail} aria-label="Sessions">
-      <div className={cx(styles.top, onClose && styles.closable)}>
-        {onClose ? <PanelButton panel="rail" size="sm" control={{ open: true, toggle: onClose }} /> : null}
+      <div className={styles.top}>
+        <PanelButton panel="rail" control={control} />
         <h2 className={styles.heading}>Sessions</h2>
         <IconButton label="Search sessions" size="sm" onClick={switcher.open}>
           <Icon name="search" size={18} />

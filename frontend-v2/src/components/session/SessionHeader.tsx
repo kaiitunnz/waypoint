@@ -27,7 +27,7 @@ export function SessionHeader({ title, standing, agent, onTitle, rail, pane, vie
   return (
     <GlassBar>
       <div className={styles.bar}>
-        <PanelButton panel="rail" size="sm" control={rail} />
+        <PanelButton panel="rail" control={rail} inHeader />
         <div className={styles.ttl}>
           <button
             type="button"
@@ -43,8 +43,8 @@ export function SessionHeader({ title, standing, agent, onTitle, rail, pane, vie
         </div>
         {density}
         {view}
-        <PanelButton panel="pane" size="sm" control={pane} />
         {overflow}
+        <PanelButton panel="pane" control={pane} inHeader />
       </div>
     </GlassBar>
   );

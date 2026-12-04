@@ -13,7 +13,8 @@
   display: flex;
   flex: none;
   align-items: center;
-  height: calc(var(--bar-height) + var(--safe-top));
+  /* The session header's height, its 1px border included, so its toggle and the pane's share a centre line. */
+  height: calc(var(--bar-height) + var(--safe-top) + 1px);
   padding-top: var(--safe-top);
   border-bottom: 1px solid var(--line);
 }
@@ -35,9 +36,17 @@
   display: none;
 }
 
-.close {
+/* The toggle sits at the session header's inset from the pane's edge: GlassBar's 4px, plus
+   SessionHeader's 12px under a pointer. */
+.trailing {
   display: inline-flex;
-  margin-right: 8px;
+  margin-right: 4px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .trailing {
+    margin-right: 16px;
+  }
 }
 
 .tab {

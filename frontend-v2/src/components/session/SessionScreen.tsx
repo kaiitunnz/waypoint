@@ -313,12 +313,17 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const terminalViewRef = useRef<HTMLElement>(null);
   const title = session?.title || "Session";
   const columns = panels.mode === "columns";
-  const railColumn = columns && panels.rail.open && !railFolded;
+  const railColumn = panels.rail.inColumn;
   const sidePane: PanelControl =
     columns && terminalView
-      ? { open: paneBesideTerminal, toggle: () => setPaneBesideTerminal((open) => !open), show: () => setPaneBesideTerminal(true) }
+      ? {
+          open: paneBesideTerminal,
+          inColumn: paneBesideTerminal,
+          toggle: () => setPaneBesideTerminal((open) => !open),
+          show: () => setPaneBesideTerminal(true),
+        }
       : panels.pane;
-  const paneColumn = columns && sidePane.open;
+  const paneColumn = sidePane.inColumn;
   const paneWide = isWidePaneTab(paneTab);
   const { railColumnOpen } = panels;
   // The rail folds by how much of the screen the open pane leaves the conversation, judged where the screen is measured.
@@ -335,7 +340,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   );
   const [measureScreen, folds] = useElementWidth(railFoldsAt, railFoldsAt(typeof window === "undefined" ? 1200 : window.innerWidth - NAV_RAIL_WIDTH));
   if (railFolded !== folds) setRailFolded(folds);
-  const paneControl: PanelControl = settingsBusy ? { ...sidePane, toggle: () => undefined } : sidePane;
   const closePaneDrawer = settingsBusy ? () => undefined : panels.closeDrawer;
   // Leaving the Settings tab keeps the form only while it holds a draft; a clean one reloads the
   // session's values on the next visit.
@@ -455,6 +459,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const paneProps = {
     tab: paneTab,
     onTab: selectPaneTab,
+    control: sidePane,
     tabsLocked: settingsBusy,
     settings: paneSettingsView,
     settingsStaged,
@@ -531,7 +536,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
         >
           <PaneWidthProvider wide={paneWide} onSettled={setWorkspacePaneWidth}>
             <div ref={measureScreen} className={cx(styles.screen, railColumn && styles.railOpen, paneColumn && styles.paneOpen)}>
-              {railColumn ? <SessionRail currentId={id} catalog={catalog} onAction={onAction} /> : null}
+              {railColumn ? <SessionRail currentId={id} catalog={catalog} onAction={onAction} control={panels.rail} /> : null}
               <section ref={conversationRef} className={cx(styles.conv, terminalView && styles.terminal)} aria-label="Conversation">
                 {pointer ? (
                   <SessionHeader
@@ -540,7 +545,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                     agent={agent}
                     onTitle={switcher.open}
                     rail={panels.rail}
-                    pane={paneControl}
+                    pane={sidePane}
                     view={viewSwitch}
                     density={inlineDensity}
                     overflow={overflow}
@@ -553,7 +558,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                     othersNeedYou={othersNeedYou}
                     onTitle={switcher.open}
                     rail={columns ? panels.rail : undefined}
-                    pane={columns ? paneControl : undefined}
+                    pane={columns ? sidePane : undefined}
                     view={viewSwitch}
                     overflow={overflow}
                   />
@@ -615,23 +620,21 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                   }
                 />
               </section>
-              {paneColumn ? (
-                <SidePane {...paneProps} onClose={paneControl.toggle} column />
-              ) : null}
+              {paneColumn ? <SidePane {...paneProps} column /> : null}
               {panels.drawer === "rail" ? (
                 <SideDrawer side="left" label="Sessions" onClose={panels.closeDrawer}>
                   <SessionRail
                     currentId={id}
                     catalog={catalog}
                     onAction={onAction}
-                    onClose={panels.closeDrawer}
+                    control={panels.rail}
                     onPick={panels.pickFromDrawer}
                   />
                 </SideDrawer>
               ) : null}
               {panels.drawer === "pane" ? (
                 <SideDrawer side="right" label="Session details" onClose={closePaneDrawer}>
-                  <SidePane {...paneProps} onClose={closePaneDrawer} />
+                  <SidePane {...paneProps} />
                 </SideDrawer>
               ) : null}
             </div>

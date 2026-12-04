@@ -1,0 +1,711 @@
+"""The context watch state machine: pure functions of a watch, what was
+observed of its sessions, and the time.
+
+``evaluate`` decides what a watch should do now: an alert to its lead, the next
+message of a compaction pair, and when to look again. It changes ``watch.state``
+in place and reports whether anything worth persisting changed. It sends
+nothing: the service runs the effects and reports their results back through
+``alert_sent``, ``alert_failed`` and ``send_result``.
+"""
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from waypoint.context_watch import texts
+from waypoint.context_watch.contracts import (
+    ALERT_RETRY_SEC,
+    GONE,
+    IDLE,
+    LOG_LINES,
+    PAIR_GIVE_UP_SEC,
+    PAIR_POLL_SEC,
+    PAIR_RECENT_SEC,
+    PAIR_TURN_GIVE_UP_SEC,
+    REFILL_SEC,
+    REMINDER_SEC,
+    STALL_SEC,
+    STOPPED,
+    Pair,
+    PhaseRecord,
+    Step,
+    WatchRecord,
+)
+from waypoint.schemas import (
+    ContextWatchGrounding,
+    ContextWatchLevel,
+    ContextWatchPhase,
+)
+
+Phase = ContextWatchPhase
+Level = ContextWatchLevel
+Grounding = ContextWatchGrounding
+
+
+@dataclass(frozen=True, slots=True)
+class UsageObs:
+    used_tokens: int
+    window_tokens: int
+    updated_at: float
+
+
+@dataclass(frozen=True, slots=True)
+class TargetObs:
+    id: str
+    title: str
+    status: str
+    awaiting_answer: bool
+    focus: bool
+    last_event_at: float
+    usage: UsageObs | None
+    # Its session is being restored, so a message to it would be queued.
+    restoring: bool = False
+
+    @property
+    def at_rest(self) -> bool:
+        """The turn ended with nothing parking it: idle, or waiting only on its
+        own question."""
+        return self.status == "idle" or (
+            self.status == "waiting_input" and self.awaiting_answer
+        )
+
+    @property
+    def fraction(self) -> float | None:
+        usage = self.usage
+        if usage is None or not usage.used_tokens or not usage.window_tokens:
+            return None
+        return usage.used_tokens / usage.window_tokens
+
+
+@dataclass(frozen=True, slots=True)
+class Observation:
+    """What the machine reads: ``None`` for a target that does not exist, whether
+    the lead is gone (exited or deleted), and the target's transport timing."""
+
+    target: TargetObs | None
+    lead_gone: bool
+    quiet_sec: float
+    settle_sec: float
+
+
+@dataclass(slots=True)
+class AlertEffect:
+    """A message to the lead. A threshold alert is recorded once it has gone
+    out and tried again otherwise; a pair alert is told once."""
+
+    level: str
+    text: str
+    # The cycle the watch moves to once a threshold alert has gone out.
+    cycle: Level | None = None
+    key: tuple[str, list[float]] | None = None
+    recorded: bool = True
+
+
+@dataclass(slots=True)
+class SendEffect:
+    """The next message of a pair, to the target."""
+
+    step: Step
+    text: str
+
+
+@dataclass(slots=True)
+class Plan:
+    effects: list[AlertEffect | SendEffect] = field(default_factory=list)
+    # Look again at this wall time (``None``: only a change wakes the watch).
+    wake_at: float | None = None
+    changed: bool = False
+
+    def wake(self, at: float) -> None:
+        if self.wake_at is None or at < self.wake_at:
+            self.wake_at = at
+
+
+def log_line(watch: WatchRecord, now: float, message: str) -> None:
+    stamp = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%d %H:%M:%SZ")
+    watch.state.log = [*watch.state.log, f"{stamp} {message}"][-LOG_LINES:]
+
+
+def write_phase(
+    watch: WatchRecord,
+    phase: Phase,
+    now: float,
+    grounding: Grounding | None = None,
+    *,
+    pending: bool = False,
+    sent: bool = False,
+) -> PhaseRecord:
+    """Record a decision. An omitted grounding keeps the one recorded in this
+    cycle."""
+    st = watch.state
+    old = st.phase
+    record = PhaseRecord(
+        phase=phase,
+        phase_at=now,
+        cycle_id=st.cycle_id,
+        grounding_pending=pending,
+        sent_at=now if sent else None,
+    )
+    if grounding is not None:
+        record.grounding = grounding
+    elif old.cycle_id == st.cycle_id:
+        record.grounding = old.grounding
+    st.phase = record
+    return record
+
+
+def _stamp_compacting(watch: WatchRecord, now: float, *, sent: bool = False) -> None:
+    """Move a parked pair (or one whose grounding is pending) to compacting. A
+    later decision of the lead is left alone."""
+    ph = watch.effective_phase()
+    if ph.phase is Phase.PARKING or ph.grounding_pending:
+        write_phase(watch, Phase.COMPACTING, now, ph.grounding, sent=sent)
+
+
+# ---- alerts and cycles --------------------------------------------------------------
+
+
+def _alert_text(
+    watch: WatchRecord, target: TargetObs, level: str, pct: float, refill_fast: bool
+) -> str:
+    usage = target.usage
+    assert usage is not None
+    cfg = watch.config
+    header = texts.alert_header(
+        target.id, target.title, watch.state.cycle_id, level, refill_fast
+    )
+    body = texts.render(
+        cfg,
+        "alert",
+        target=target.id,
+        title=target.title,
+        level=level,
+        pct=texts.percent(pct),
+        used_k=usage.used_tokens // 1000,
+        window_k=usage.window_tokens // 1000,
+        first=texts.percent(cfg.first),
+        second=texts.percent(cfg.second),
+        notes=texts.notes_phrase(cfg),
+        notes_sentence=f" notes: {cfg.handoff}." if cfg.handoff else "",
+    )
+    text = f"{header} {body}"
+    if level == "pair-stalled" and target.id == cfg.lead_id:
+        text = f"{_self_grounding(watch, target)}, then handle this: {text}"
+    return text
+
+
+def _self_grounding(watch: WatchRecord, target: TargetObs) -> str:
+    return texts.grounding_text(
+        watch.config, Grounding.PROCEED, target=target.id, title=target.title
+    )
+
+
+def _poll(
+    watch: WatchRecord, obs: Observation, now: float, plan: Plan
+) -> AlertEffect | None:
+    """The threshold, reminder and stall rules."""
+    cfg, st = watch.config, watch.state
+    target = obs.target
+    if target is None or target.status in GONE:
+        return None
+    if obs.lead_gone:
+        if not st.lead_gone:
+            st.lead_gone = True
+            plan.changed = True
+            log_line(
+                watch,
+                now,
+                f"lead {cfg.lead_id} gone; holding alerts (set the lead to re-point)",
+            )
+        return None
+    if st.lead_gone:
+        st.lead_gone = False
+        plan.changed = True
+    pct = target.fraction
+    if pct is None or target.usage is None:
+        return None
+    prev_pct, st.last_pct = st.last_pct, round(pct, 4)
+
+    ph = watch.effective_phase()
+    compacting = ph.phase is Phase.COMPACTING
+    # Usage updates only at the target's next turn, so a reading from before the
+    # pair would look like a refill, as would the last turn's before its grounding.
+    fresh = not compacting or (
+        not ph.grounding_pending and target.usage.updated_at > ph.phase_at
+    )
+
+    if pct < cfg.first and (st.cycle is not Level.ARMED or (compacting and fresh)):
+        st.cycle = Level.ARMED
+        st.cycle_id += 1
+        st.refill_fast = False
+        if prev_pct is None or pct < prev_pct:
+            st.last_compaction_at = now
+        plan.changed = True
+        log_line(
+            watch,
+            now,
+            f"usage {pct:.0%} below first threshold; re-armed cycle {st.cycle_id}",
+        )
+        return None
+
+    if ph.phase is Phase.USER_HELD:
+        return None
+
+    level: str | None = None
+    cycle = st.cycle
+    if fresh and pct >= cfg.second and cycle in (Level.ARMED, Level.FIRST):
+        level, cycle = "second", Level.SECOND
+    elif fresh and pct >= cfg.first and cycle is Level.ARMED:
+        level, cycle = "first", Level.FIRST
+    elif (
+        compacting
+        and fresh
+        and pct >= cfg.first
+        and st.refill_key != [st.cycle_id, ph.phase_at]
+    ):
+        level = "second" if pct >= cfg.second else "first"
+    if level:
+        refill_fast = compacting or (
+            st.last_compaction_at is not None
+            and now - st.last_compaction_at < REFILL_SEC
+        )
+        if st.refill_fast != refill_fast:
+            plan.changed = True
+        st.refill_fast = refill_fast
+    elif (
+        cycle is not Level.ARMED
+        and ph.phase is Phase.NORMAL
+        and now - st.last_alert_at >= REMINDER_SEC
+    ):
+        level = "reminder-second" if cycle is Level.SECOND else "reminder-first"
+    elif (
+        compacting
+        and target.status in IDLE
+        and now - ph.phase_at >= STALL_SEC
+        and st.stalled_key != [st.cycle_id, ph.phase_at]
+    ):
+        level = "pair-stalled"
+
+    if not level:
+        # Time alone makes a reminder or a stall due.
+        if cycle is not Level.ARMED and ph.phase is Phase.NORMAL:
+            plan.wake(st.last_alert_at + REMINDER_SEC)
+        if (
+            compacting
+            and target.status in IDLE
+            and st.stalled_key != [st.cycle_id, ph.phase_at]
+        ):
+            plan.wake(ph.phase_at + STALL_SEC)
+        return None
+    if now < st.alert_retry_at:
+        plan.wake(st.alert_retry_at)
+        return None
+
+    key = (
+        ("stalled_key", [st.cycle_id, ph.phase_at])
+        if level == "pair-stalled"
+        else ("refill_key", [st.cycle_id, ph.phase_at]) if compacting else None
+    )
+    return AlertEffect(
+        level=level,
+        text=_alert_text(watch, target, level, pct, st.refill_fast),
+        cycle=cycle,
+        key=key,
+    )
+
+
+def alert_sent(watch: WatchRecord, effect: AlertEffect, now: float, sent: str) -> None:
+    """Record a threshold alert that went out."""
+    st = watch.state
+    log_line(
+        watch,
+        now,
+        f"alert {effect.level} at {st.last_pct or 0:.0%} (send: {sent})",
+    )
+    if not effect.recorded:
+        return
+    if effect.cycle is not None:
+        st.cycle = effect.cycle
+    st.last_alert_at = now
+    st.alert_retry_at = 0.0
+    if effect.key is not None:
+        name, value = effect.key
+        setattr(st, name, value)
+
+
+def alert_failed(watch: WatchRecord, effect: AlertEffect, now: float) -> None:
+    """A threshold alert that could not be sent is tried again later."""
+    log_line(watch, now, f"alert {effect.level} failed to send; retrying")
+    if effect.recorded:
+        watch.state.alert_retry_at = now + ALERT_RETRY_SEC
+
+
+# ---- the compaction pair -----------------------------------------------------------
+
+
+def _pair_alert(
+    watch: WatchRecord,
+    obs: Observation,
+    now: float,
+    level: str,
+    reason: str,
+    compact_sent: bool,
+) -> AlertEffect | None:
+    """Tell a live lead how a pair ended."""
+    log_line(watch, now, f"{level}: {reason}")
+    cfg = watch.config
+    target = obs.target
+    if obs.lead_gone:
+        return None
+    # A send would start a session working again that stopped for a person.
+    if (
+        watch.target_id == cfg.lead_id
+        and target is not None
+        and target.status in STOPPED
+    ):
+        return None
+    title = target.title if target else ""
+    header = texts.alert_header(
+        watch.target_id, title, watch.state.cycle_id, level, False
+    )
+    body = texts.render(
+        cfg,
+        "pair_alert",
+        target=watch.target_id,
+        title=title,
+        level=level,
+        reason=reason,
+    )
+    text = f"{header} {body}"
+    if compact_sent and watch.target_id == cfg.lead_id and target is not None:
+        text = f"{_self_grounding(watch, target)}, then handle this: {text}"
+    return AlertEffect(level=level, text=text, recorded=False)
+
+
+def _grounding_message(watch: WatchRecord, pair: Pair, obs: Observation) -> str:
+    target = obs.target
+    return texts.grounding_text(
+        watch.config,
+        pair.grounding,
+        target=watch.target_id,
+        title=target.title if target else "",
+    )
+
+
+def _fail_pair(
+    watch: WatchRecord,
+    obs: Observation,
+    now: float,
+    reason: str,
+    went_out: str | None = None,
+) -> AlertEffect | None:
+    pair = watch.state.pair
+    assert pair is not None
+    if pair.compact_sent:
+        _stamp_compacting(watch, now)
+    elif watch.effective_phase().phase is Phase.PARKING:
+        write_phase(watch, Phase.NORMAL, now)
+    if went_out is None:
+        went_out = "/compact went out" if pair.compact_sent else "nothing went out"
+    effect = _pair_alert(
+        watch, obs, now, "pair-failed", f"{reason}; {went_out}", pair.compact_sent
+    )
+    watch.state.pair = None
+    return effect
+
+
+def _abandon_pair(watch: WatchRecord, now: float) -> None:
+    log_line(watch, now, "target gone; pair abandoned")
+    if watch.effective_phase().grounding_pending:
+        _stamp_compacting(watch, now)
+    watch.state.pair = None
+
+
+def _before_send(watch: WatchRecord, pair: Pair, now: float) -> str | None:
+    """The check the old helper made just before a send; the reason it fails."""
+    phase = watch.effective_phase().phase
+    if pair.step == "compact":
+        return None if phase is Phase.PARKING else f"the phase changed to {phase.value}"
+    if pair.grounding_only and phase is not Phase.COMPACTING:
+        if phase is not Phase.PARKING:
+            return f"the phase changed to {phase.value}"
+    return None
+
+
+def _progress_pair(
+    watch: WatchRecord, obs: Observation, now: float, plan: Plan
+) -> None:
+    pair = watch.state.pair
+    if pair is None or pair.sending:
+        return
+    target = obs.target
+    if target is None or target.status in GONE:
+        _abandon_pair(watch, now)
+        plan.changed = True
+        return
+    if now >= pair.deadline_at:
+        _finish_failed(watch, obs, now, plan, f"gave up with the target {pair.seen}")
+        return
+    pair.seen = target.status
+    if target.restoring:
+        plan.wake(min(now + PAIR_POLL_SEC, pair.deadline_at))
+        return
+    if target.status in STOPPED:
+        _finish_failed(watch, obs, now, plan, f"the target is {target.status}")
+        return
+    send_in_focus = pair.after_compact and pair.step == "grounding"
+    if target.focus and not send_in_focus:
+        # Releasing Focus is a write the watch sees; only the give-up needs a timer.
+        pair.seen = "in Focus"
+        plan.wake(pair.deadline_at)
+        return
+    if not target.focus:
+        if not target.at_rest:
+            # A status change wakes the watch; only the give-up needs a timer.
+            plan.wake(pair.deadline_at)
+            return
+        quiet_for = (
+            obs.settle_sec
+            if pair.step == "grounding" and not pair.grounding_only
+            else obs.quiet_sec
+        )
+        quiet_left = quiet_for - (now - target.last_event_at)
+        if quiet_left > 0:
+            plan.wake(min(now + quiet_left, pair.deadline_at))
+            return
+    if now < pair.retry_at:
+        plan.wake(min(pair.retry_at, pair.deadline_at))
+        return
+    if (reason := _before_send(watch, pair, now)) is not None:
+        _finish_failed(watch, obs, now, plan, reason)
+        return
+    if pair.step == "grounding":
+        # A refused send comes back here with the phase already stamped.
+        _stamp_compacting(watch, now, sent=True)
+        text = _grounding_message(watch, pair, obs)
+    else:
+        text = "/compact"
+    pair.sending = True
+    plan.changed = True
+    plan.effects.append(SendEffect(step=pair.step, text=text))
+    plan.wake(pair.deadline_at)
+
+
+def _finish_failed(
+    watch: WatchRecord,
+    obs: Observation,
+    now: float,
+    plan: Plan,
+    reason: str,
+    went_out: str | None = None,
+) -> None:
+    plan.changed = True
+    if (effect := _fail_pair(watch, obs, now, reason, went_out)) is not None:
+        plan.effects.append(effect)
+
+
+def send_result(
+    watch: WatchRecord,
+    effect: SendEffect,
+    status: str | None,
+    obs: Observation,
+    now: float,
+) -> Plan:
+    """Apply what sending a pair message came to: ``delivered``, ``held``, or
+    ``None`` for a refusal."""
+    plan = Plan(changed=True)
+    pair = watch.state.pair
+    if pair is None:
+        return plan
+    pair.sending = False
+    if status is None:
+        log_line(watch, now, f"{effect.text!r} refused; retrying")
+        pair.deadline_at = min(pair.deadline_at, now + PAIR_GIVE_UP_SEC)
+        pair.retry_at = now + PAIR_POLL_SEC
+        return plan
+    if effect.step == "compact":
+        log_line(watch, now, f"/compact sent (send: {status})")
+        pair.compact_sent = True
+        if status == "held":
+            _stamp_compacting(watch, now)
+            watch.state.pair = None
+            if (
+                alert := _pair_alert(
+                    watch,
+                    obs,
+                    now,
+                    "pair-held",
+                    "/compact is held in the target's queue",
+                    True,
+                )
+            ) is not None:
+                plan.effects.append(alert)
+            return plan
+        pair.step = "grounding"
+        pair.deadline_at = now + (
+            PAIR_TURN_GIVE_UP_SEC if pair.after_compact else PAIR_GIVE_UP_SEC
+        )
+        pair.retry_at = 0.0
+        pair.seen = "unreadable"
+        return plan
+    log_line(watch, now, f"grounding sent (send: {status})")
+    watch.state.pair = None
+    if status == "held":
+        # The grounding is queued, so the lead needs no second one.
+        if (
+            alert := _pair_alert(
+                watch,
+                obs,
+                now,
+                "pair-held",
+                "the grounding is held in the target's queue",
+                False,
+            )
+        ) is not None:
+            plan.effects.append(alert)
+    return plan
+
+
+def recover(watch: WatchRecord, obs: Observation, now: float) -> Plan:
+    """Settle a pair a restart interrupted mid-send: whether the message went
+    out is unknown, so it is reported, not sent again."""
+    pair = watch.state.pair
+    if pair is None or not pair.sending:
+        return Plan()
+    what = "/compact" if pair.step == "compact" else "the grounding"
+    return fail_sending(watch, obs, now, f"the backend restarted while sending {what}")
+
+
+def fail_sending(watch: WatchRecord, obs: Observation, now: float, reason: str) -> Plan:
+    """End a pair whose send did not come back cleanly. A ``/compact`` may have
+    gone out, so the lead is told to read the events; nothing is sent again."""
+    plan = Plan(changed=True)
+    pair = watch.state.pair
+    if pair is None:
+        return plan
+    pair.sending = False
+    went_out = None
+    if pair.step == "compact":
+        pair.compact_sent = True
+        went_out = "/compact may or may not have gone out"
+    _finish_failed(watch, obs, now, plan, reason, went_out)
+    return plan
+
+
+# ---- starting a pair -----------------------------------------------------------------
+
+
+def begin_refusal(
+    watch: WatchRecord,
+    obs: Observation,
+    now: float,
+    *,
+    own_turn: bool,
+    compactable: bool,
+) -> str | None:
+    """Why a compaction cannot start now, or ``None``."""
+    target = obs.target
+    if watch.state.pair is not None:
+        return f"a compaction of {watch.target_id} is already running"
+    sent_at = watch.state.phase.sent_at or 0.0
+    if (left := PAIR_RECENT_SEC - (now - sent_at)) > 0:
+        return (
+            f"a compaction pair went to {watch.target_id} just now; "
+            f"wait {left:.0f}s and re-run only if it is still needed"
+        )
+    if target is None or target.status in GONE:
+        return f"session {watch.target_id} is gone"
+    if not compactable:
+        return (
+            "a tmux session has no reliable idle status; "
+            "send it /compact and the grounding message yourself"
+        )
+    # A Bash dialog answered in the terminal leaves the caller at waiting_input
+    # until the tool returns, and a real dialog comes back held.
+    if target.status in STOPPED or (
+        target.status == "waiting_input" and not own_turn and not target.at_rest
+    ):
+        return f"session {watch.target_id} is {target.status} and needs a person first"
+    return None
+
+
+def begin_deferred(
+    watch: WatchRecord,
+    grounding: Grounding,
+    now: float,
+    *,
+    grounding_only: bool,
+) -> None:
+    """A target that cannot queue ``/compact``: park, and let ``evaluate`` send
+    the pair once the target is idle and quiet."""
+    write_phase(watch, Phase.PARKING, now, grounding)
+    watch.state.pair = Pair(
+        grounding=grounding,
+        grounding_only=grounding_only,
+        step="grounding" if grounding_only else "compact",
+        deadline_at=now + PAIR_GIVE_UP_SEC,
+    )
+
+
+def stamp_queued_pair(watch: WatchRecord, grounding: Grounding, now: float) -> None:
+    """A queueing target's ``/compact`` is out and its grounding goes out next."""
+    write_phase(watch, Phase.COMPACTING, now, grounding, sent=True)
+
+
+def begin_after_compact(watch: WatchRecord, grounding: Grounding, now: float) -> None:
+    """A queueing target still running its turn: the grounding goes out once the
+    turn ends. ``/compact`` is already out (or the target was compacted by hand),
+    so a failure reports it as sent."""
+    write_phase(watch, Phase.COMPACTING, now, grounding, pending=True, sent=True)
+    watch.state.pair = Pair(
+        grounding=grounding,
+        after_compact=True,
+        step="grounding",
+        compact_sent=True,
+        deadline_at=now + PAIR_TURN_GIVE_UP_SEC,
+    )
+
+
+def queued_grounding_text(
+    watch: WatchRecord, grounding: Grounding, obs: Observation
+) -> str:
+    return texts.grounding_text(
+        watch.config,
+        grounding,
+        target=watch.target_id,
+        title=obs.target.title if obs.target else "",
+    )
+
+
+def queued_held_alert(
+    watch: WatchRecord, obs: Observation, now: float
+) -> AlertEffect | None:
+    return _pair_alert(
+        watch, obs, now, "pair-held", "the pair is held in the target's queue", False
+    )
+
+
+def _lapse_on_exit(watch: WatchRecord, now: float, plan: Plan) -> None:
+    """An exited target keeps its watch, but whatever the lead decided about its
+    running turn is over: a session resumed hours later starts from ``normal``."""
+    ph = watch.state.phase
+    if ph.phase not in (Phase.NORMAL, Phase.USER_HELD):
+        write_phase(watch, Phase.NORMAL, now)
+        plan.changed = True
+    if ph.grounding_pending and ph.phase is Phase.NORMAL:
+        ph.grounding_pending = False
+        plan.changed = True
+
+
+# ---- evaluation ------------------------------------------------------------------------
+
+
+def evaluate(watch: WatchRecord, obs: Observation, now: float) -> Plan:
+    """What the watch should do now."""
+    plan = Plan()
+    target = obs.target
+    if target is not None and target.status in GONE:
+        _lapse_on_exit(watch, now, plan)
+    if (alert := _poll(watch, obs, now, plan)) is not None:
+        plan.effects.append(alert)
+    _progress_pair(watch, obs, now, plan)
+    return plan

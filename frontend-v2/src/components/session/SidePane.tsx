@@ -124,7 +124,7 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
     <aside className={styles.pane} aria-label="Session details" data-side-pane="">
       {wide && column ? <PaneSeam /> : null}
       <div className={styles.top}>
-        <div ref={tablist} role="tablist" aria-label="Side pane" className={styles.tabs} onKeyDown={onKeyDown}>
+        <div ref={tablist} role="tablist" aria-label="Pane tabs" className={styles.tabs} onKeyDown={onKeyDown}>
           {TABS.map((item) => (
             <button
               key={item.id}

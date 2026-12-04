@@ -313,7 +313,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const terminalViewRef = useRef<HTMLElement>(null);
   const title = session?.title || "Session";
   const columns = panels.mode === "columns";
-  const railColumn = columns && panels.rail.open && !railFolded;
+  const railColumn = panels.rail.inColumn;
   const sidePane: PanelControl =
     columns && terminalView
       ? {
@@ -323,7 +323,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
           show: () => setPaneBesideTerminal(true),
         }
       : panels.pane;
-  const paneColumn = columns && sidePane.open;
+  const paneColumn = sidePane.inColumn;
   const paneWide = isWidePaneTab(paneTab);
   const { railColumnOpen } = panels;
   // The rail folds by how much of the screen the open pane leaves the conversation, judged where the screen is measured.

@@ -41,6 +41,7 @@ export function PanelButton({ panel, control, disabled }: PanelButtonProps) {
       aria-pressed={control.open}
       disabled={disabled}
       data-panel-toggle={panel}
+      // A drawer focuses its toggle on open.
       data-autofocus=""
       onClick={(event) => {
         const button = event.currentTarget;

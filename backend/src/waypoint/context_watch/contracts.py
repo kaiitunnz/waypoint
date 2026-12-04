@@ -20,25 +20,33 @@ from waypoint.schemas import (
 DEFAULT_FIRST = 0.60
 DEFAULT_SECOND = 0.70
 
+# A level that holds with no phase recorded is alerted again this often.
 REMINDER_SEC = 900
+# A compacting phase with an idle target for this long is a stall.
 STALL_SEC = 600
+# A reading at the first threshold this soon after a compaction is a refill.
 REFILL_SEC = 1800
 # A pair that went out this recently refuses another.
 PAIR_RECENT_SEC = 60
+# A refused send is tried again this much later.
 PAIR_POLL_SEC = 10
+# A pair that cannot go out gives up after this long.
 PAIR_GIVE_UP_SEC = 600
+# A pair whose ``/compact`` is queued behind a turn gives up after this long.
 PAIR_TURN_GIVE_UP_SEC = 6 * 3600
 # A failed alert is tried again this much later.
 ALERT_RETRY_SEC = 60
+# How many lines the watch's log keeps.
 LOG_LINES = 5
 
-# The statuses the machine reads. A turn has ended once the target is idle or
-# waiting only on its own question; ``error`` and ``interrupted`` need a person.
+# The target stopped on an error or an interrupt and needs a person.
 STOPPED = frozenset({"error", "interrupted"})
+# A turn has ended: the target is idle or waiting only on its own question.
 IDLE = frozenset({"idle", "waiting_input"})
+# The target's process is gone.
 GONE = frozenset({"exited"})
 
-Step = Literal["compact", "grounding"]
+type Step = Literal["compact", "grounding"]
 
 
 class WatchConfig(BaseModel):
@@ -99,8 +107,9 @@ class WatchState(BaseModel):
     alert_retry_at: float = 0.0
     last_compaction_at: float | None = None
     refill_fast: bool = False
-    # ``[cycle_id, phase_at]`` of the refill / stall already alerted.
+    # ``[cycle_id, phase_at]`` of the refill already alerted.
     refill_key: list[float] | None = None
+    # ``[cycle_id, phase_at]`` of the stall already alerted.
     stalled_key: list[float] | None = None
     lead_gone: bool = False
     pair: Pair | None = None

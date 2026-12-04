@@ -30,15 +30,9 @@ from waypoint.context_watch.contracts import (
     Step,
     WatchRecord,
 )
-from waypoint.schemas import (
-    ContextWatchGrounding,
-    ContextWatchLevel,
-    ContextWatchPhase,
-)
-
-Phase = ContextWatchPhase
-Level = ContextWatchLevel
-Grounding = ContextWatchGrounding
+from waypoint.schemas import ContextWatchGrounding as Grounding
+from waypoint.schemas import ContextWatchLevel as Level
+from waypoint.schemas import ContextWatchPhase as Phase
 
 
 @dataclass(frozen=True, slots=True)

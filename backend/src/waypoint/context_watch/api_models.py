@@ -13,7 +13,7 @@ from waypoint.schemas import (
     ContextWatchSummary,
 )
 
-ParkLevel = Literal["first", "second", "redrive"]
+type ParkLevel = Literal["first", "second", "redrive"]
 
 
 class WatchStartRequest(BaseModel):

@@ -66,7 +66,6 @@ log = logging.getLogger(__name__)
 SEND_TIMEOUT_SEC = 120.0
 STOP_GRACE_SEC = 3.0
 EXITED = SessionStatus.EXITED.value
-Phase = ContextWatchPhase
 
 
 @dataclass(slots=True, eq=False)
@@ -138,7 +137,7 @@ class ContextWatchService:
             for record in self._store.load_all():
                 self._register(_Live(record))
             self._runtime.storage.session_write_listener = self.on_session_write
-        for live in list(self._live.values()):
+        for live in self._live.values():
             self._recover(live)
         self._consumer = asyncio.create_task(self._run(), name="context-watch")
         for sid in self._live:
@@ -265,7 +264,7 @@ class ContextWatchService:
         return (
             st.cycle is ContextWatchLevel.ARMED
             and st.pair is None
-            and live.record.effective_phase().phase is Phase.NORMAL
+            and live.record.effective_phase().phase is ContextWatchPhase.NORMAL
         )
 
     @staticmethod
@@ -276,7 +275,7 @@ class ContextWatchService:
         st = live.record.state
         if (
             st.cycle is not ContextWatchLevel.ARMED
-            or live.record.effective_phase().phase is Phase.COMPACTING
+            or live.record.effective_phase().phase is ContextWatchPhase.COMPACTING
             or st.pair is not None
             or not isinstance(usage, SessionContextUsage)
             or not usage.context_window_tokens
@@ -631,7 +630,7 @@ class ContextWatchService:
             data["second"] = second
         if handoff_set:
             data["handoff"] = handoff or None
-        merged = dict(cfg.prompts)
+        merged = cfg.prompts.copy()
         for name, text in (prompts or {}).items():
             if text is None:
                 merged.pop(name, None)
@@ -664,7 +663,7 @@ class ContextWatchService:
         grounding: ContextWatchGrounding | None = None,
     ) -> WatchStatus:
         live = self._need(target_id)
-        if phase is Phase.USER_HELD and (
+        if phase is ContextWatchPhase.USER_HELD and (
             live.inflight or live.record.state.pair is not None
         ):
             raise HTTPException(
@@ -848,7 +847,9 @@ class ContextWatchService:
                     "read its events before sending again",
                 )
             if not live.dead:
-                machine.write_phase(record, Phase.PARKING, self._clock(), grounding)
+                machine.write_phase(
+                    record, ContextWatchPhase.PARKING, self._clock(), grounding
+                )
                 self._save(live)
             return WatchActionResult(
                 target_id=target_id,
@@ -917,7 +918,7 @@ class ContextWatchService:
                 )
                 for name, prompt in texts.PROMPTS.items()
             ],
-            recent_log=list(st.log),
+            recent_log=st.log,
             created_at=record.created_at,
             updated_at=record.updated_at,
         )

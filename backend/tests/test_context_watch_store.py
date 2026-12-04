@@ -12,6 +12,7 @@ import pytest
 
 from waypoint.context_watch.contracts import Pair, WatchConfig, WatchRecord
 from waypoint.schemas import (
+    AWAITING_ANSWER_KEY,
     ContextWatchGrounding,
     ContextWatchPhase,
     EventKind,
@@ -59,14 +60,18 @@ class Listener:
 
     def __init__(self, storage: Storage) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        # Which method each call came through.
+        self.methods: list[str] = []
         storage.session_write_listener = self
 
     def on_write(self, session_id: str, written: Mapping[str, Any]) -> None:
+        self.methods.append("on_write")
         self.calls.append((session_id, dict(written)))
 
     def on_event(self, session_id: str, metadata: Mapping[str, Any]) -> None:
+        self.methods.append("on_event")
         written: dict[str, Any] = {"status": metadata["status"]}
-        if metadata.get("awaiting_answer"):
+        if metadata.get(AWAITING_ANSWER_KEY):
             written["awaiting_answer"] = True
         self.calls.append((session_id, written))
 
@@ -227,6 +232,7 @@ def test_an_event_that_carries_a_status_is_reported(tmp_path: Path) -> None:
         ("t", {"status": "waiting_input", "awaiting_answer": True}),
         ("t", {"status": "idle"}),
     ]
+    assert listener.methods == ["on_event"] * 3
 
 
 def test_seeded_history_reports_its_last_status(tmp_path: Path) -> None:

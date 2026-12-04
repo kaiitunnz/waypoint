@@ -51,7 +51,7 @@ A template takes bare `{name}` placeholders (listed by `status`) and `{{`, `}}` 
 - Any other transport gets both messages from the backend: `/compact` once the target is idle and quiet, then the grounding once the compaction has ended.
 - A pair that cannot go out gives up after 10 minutes (6 hours once `/compact` is queued behind a turn), and the lead gets `pair-failed`.
 
-`park` sends one of the three park requests and records the phase `parking` with its grounding. It is refused while a pair is in flight, and for a stopped or exited target. A hold (`phase user-held`) is refused with 409 while a pair is in flight. `compact`, `park` and a hold are also refused while another `compact` or `park` is still running, and are not affected by an alert being sent.
+`park` sends one of the three park requests and records the phase `parking` with its grounding. It is refused while a pair is in flight, and for a stopped or exited target. A hold (`phase user-held`) is refused with 409 while a pair is in flight. `compact`, `park` and a hold are also refused while another `compact` or `park` is still running.
 
 A pair the backend drives is persisted before each message it sends. A restart that finds a send in flight reports `pair-failed` and does not resend.
 

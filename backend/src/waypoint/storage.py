@@ -1024,25 +1024,27 @@ class Storage:
     def _notify_session_write(
         self, session_id: str, written: Mapping[str, Any]
     ) -> None:
-        if (listener := self.session_write_listener) is None:
-            return
-        try:
-            listener.on_write(session_id, written)
-        except Exception:
-            # A listener bug must never fail the write it observes.
-            log.exception("session write listener failed", extra={"id": session_id})
+        if (listener := self.session_write_listener) is not None:
+            self._call_listener(listener.on_write, session_id, written)
 
     def _notify_event_status(self, event: EventRecord) -> None:
         """Report an appended event that carried a status."""
-        listener = self.session_write_listener
-        if listener is None or event.metadata.get("status") is None:
-            return
+        if (listener := self.session_write_listener) is not None and event.metadata.get(
+            "status"
+        ) is not None:
+            self._call_listener(listener.on_event, event.session_id, event.metadata)
+
+    @staticmethod
+    def _call_listener(
+        call: Callable[[str, Mapping[str, Any]], None],
+        session_id: str,
+        payload: Mapping[str, Any],
+    ) -> None:
         try:
-            listener.on_event(event.session_id, event.metadata)
+            call(session_id, payload)
         except Exception:
-            log.exception(
-                "session write listener failed", extra={"id": event.session_id}
-            )
+            # A listener bug must never fail the write it observes.
+            log.exception("session write listener failed", extra={"id": session_id})
 
     @contextmanager
     def exclusive(self) -> Iterator[None]:

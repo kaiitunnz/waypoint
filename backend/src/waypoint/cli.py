@@ -3290,9 +3290,8 @@ def _watch_with_hints(watch: dict[str, Any]) -> dict[str, Any]:
     if watch.get("target_id") != _own_session_id():
         return watch
     hints = {"self_compact_command": f"{_SELF_COMPACT} --grounding proceed"}
-    rule = (watch.get("compaction") or {}).get("self_compact_allow_rule")
-    if rule:
-        hints["allow_rule"] = rule.format(command=_SELF_COMPACT)
+    if rule := (watch.get("compaction") or {}).get("self_compact_allow_rule"):
+        hints["allow_rule"] = rule.replace("{command}", _SELF_COMPACT)
     return {**watch, **hints}
 
 

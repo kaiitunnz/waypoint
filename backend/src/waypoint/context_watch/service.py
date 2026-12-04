@@ -67,12 +67,12 @@ SEND_TIMEOUT_SEC = 120.0
 STOP_GRACE_SEC = 3.0
 
 
-# The 409 detail for a command that meets another compact or park still running.
-_COMMAND_RUNNING = "a compact or park command on {} is still running"
-
-
 def _conflict(detail: str) -> HTTPException:
     return HTTPException(status.HTTP_409_CONFLICT, detail)
+
+
+def _command_running(target_id: str) -> HTTPException:
+    return _conflict(f"a compact or park command on {target_id} is still running")
 
 
 class ContextWatchService:
@@ -149,7 +149,13 @@ class ContextWatchService:
 
     def _evaluate(self, sid: str) -> None:
         live = self._index.live.get(sid)
-        if live is None or live.dead or live.sending or live.claimed or self._stopping:
+        if (
+            live is None
+            or live.dead
+            or live.effects_running
+            or live.command_running
+            or self._stopping
+        ):
             return
         obs = self._observe(live)
         if obs is None:
@@ -264,7 +270,7 @@ class ContextWatchService:
         return task
 
     def _start_effects(self, live: Live, effects: list[Effect]) -> None:
-        live.sending = True
+        live.effects_running = True
         self._spawn(self._run_effects(live, effects))
 
     async def _run_effects(self, live: Live, effects: list[Effect]) -> None:
@@ -281,7 +287,7 @@ class ContextWatchService:
                     if isinstance(effect, SendEffect):
                         queue.extend(self._abort_send(live, exc))
         finally:
-            live.sending = False
+            live.effects_running = False
             if not live.dead and not self._stopping:
                 self._index.enqueue(live.sid)
 
@@ -380,11 +386,11 @@ class ContextWatchService:
     @contextmanager
     def _claimed(self, live: Live) -> Iterator[None]:
         """Own the watch while a command sends: a second caller is refused."""
-        live.claimed = True
+        live.command_running = True
         try:
             yield
         finally:
-            live.claimed = False
+            live.command_running = False
             if not live.dead:
                 self._index.enqueue(live.sid)
 
@@ -487,8 +493,8 @@ class ContextWatchService:
     ) -> WatchStatus:
         live = self._need(target_id)
         if phase is ContextWatchPhase.USER_HELD:
-            if live.claimed:
-                raise _conflict(_COMMAND_RUNNING.format(target_id))
+            if live.command_running:
+                raise _command_running(target_id)
             if live.record.state.pair is not None:
                 raise _conflict(
                     f"a compaction of {target_id} is in flight; hold the watch "
@@ -515,8 +521,8 @@ class ContextWatchService:
     ) -> WatchActionResult:
         live = self._need(target_id)
         session = self._require_session(target_id, "target")
-        if live.claimed:
-            raise _conflict(_COMMAND_RUNNING.format(target_id))
+        if live.command_running:
+            raise _command_running(target_id)
         compaction = resolve_compaction(self._runtime, session)
         if compaction is None:
             raise _conflict(
@@ -529,6 +535,7 @@ class ContextWatchService:
             refusal := machine.begin_refusal(live.record, obs, now, own_turn=own_turn)
         ) is not None:
             raise _conflict(refusal)
+        began = machine.compaction_began(live.record, now, grounding_only)
         with self._claimed(live):
             if compaction.transport.queues_during_turn:
                 return await self._compact_queued(
@@ -537,6 +544,7 @@ class ContextWatchService:
                     compaction.command,
                     grounding,
                     grounding_only=grounding_only,
+                    began=began,
                     # Read before the first send: it flips the target to running.
                     target_idle=obs.target.at_rest and not own_turn,
                 )
@@ -546,6 +554,7 @@ class ContextWatchService:
                 grounding,
                 now,
                 grounding_only=grounding_only,
+                began=began,
             )
             self._save(live)
             return WatchActionResult(
@@ -565,6 +574,7 @@ class ContextWatchService:
         grounding: ContextWatchGrounding,
         *,
         grounding_only: bool,
+        began: float,
         target_idle: bool,
     ) -> WatchActionResult:
         """A transport that queues ``/compact`` behind a running turn: send it
@@ -584,7 +594,7 @@ class ContextWatchService:
         if live.dead:
             return result
         if held or target_idle:
-            machine.stamp_queued_pair(live.record, grounding, self._clock())
+            machine.stamp_queued_pair(live.record, grounding, self._clock(), began)
             self._save(live)
             text = machine.grounding_message(live.record, grounding, obs)
             sent = await self._send(sid, text, lead)
@@ -601,7 +611,9 @@ class ContextWatchService:
                 return result
         if live.dead:
             return result
-        machine.begin_after_compact(live.record, command, grounding, self._clock())
+        machine.begin_after_compact(
+            live.record, command, grounding, self._clock(), began
+        )
         self._save(live)
         result.message = "the grounding follows once the turn has ended"
         return result
@@ -611,8 +623,8 @@ class ContextWatchService:
     ) -> WatchActionResult:
         live = self._need(target_id)
         session = self._require_session(target_id, "target")
-        if live.claimed:
-            raise _conflict(_COMMAND_RUNNING.format(target_id))
+        if live.command_running:
+            raise _command_running(target_id)
         obs = self._observation(live, session)
         if (refusal := machine.park_refusal(live.record, obs)) is not None:
             raise _conflict(refusal)

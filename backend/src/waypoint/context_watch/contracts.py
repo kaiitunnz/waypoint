@@ -87,12 +87,13 @@ class PhaseRecord(BaseModel):
     sent_at: float | None = None
     # When the compaction this phase belongs to began, which a re-stamp of the
     # phase keeps: a compaction note after it is that compaction's.
-    compaction_at: float | None = None
+    compaction_began_at: float | None = None
 
     @property
     def noted_since(self) -> float:
         """The time a compaction note must be newer than to belong to this phase."""
-        return self.phase_at if self.compaction_at is None else self.compaction_at
+        began = self.compaction_began_at
+        return self.phase_at if began is None else began
 
 
 class Pair(BaseModel):

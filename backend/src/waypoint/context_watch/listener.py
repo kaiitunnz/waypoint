@@ -31,9 +31,9 @@ class Live:
     record: WatchRecord
     dead: bool = False
     # A task is sending the watch's messages; the consumer leaves it alone.
-    sending: bool = False
+    effects_running: bool = False
     # A compact or park command owns the watch; the consumer leaves it alone.
-    claimed: bool = False
+    command_running: bool = False
     timer: asyncio.TimerHandle | None = None
     wake_at: float | None = None
 

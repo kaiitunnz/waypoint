@@ -138,11 +138,11 @@ def write_phase(
     *,
     pending: bool = False,
     sent: bool = False,
-    started: bool = False,
+    compaction_began_at: float | None = None,
 ) -> PhaseRecord:
     """Record a decision. An omitted grounding keeps the one recorded in this
-    cycle. ``started`` marks the beginning of a compaction; a later compacting
-    phase of the same cycle keeps that time."""
+    cycle. ``compaction_began_at`` marks the beginning of a compaction; a later
+    compacting phase of the same cycle keeps it."""
     st = watch.state
     old = st.phase
     record = PhaseRecord(
@@ -156,10 +156,10 @@ def write_phase(
         record.grounding = grounding
     elif old.cycle_id == st.cycle_id:
         record.grounding = old.grounding
-    if started:
-        record.compaction_at = now
+    if compaction_began_at is not None:
+        record.compaction_began_at = compaction_began_at
     elif phase is Phase.COMPACTING and old.cycle_id == st.cycle_id:
-        record.compaction_at = old.compaction_at
+        record.compaction_began_at = old.compaction_began_at
     st.phase = record
     return record
 
@@ -649,6 +649,12 @@ def park_message(watch: WatchRecord, obs: Observation, level: str) -> str:
     return f"[wp-msg from={cfg.lead_id} reply-to={cfg.lead_id}] {body}"
 
 
+def compaction_began(watch: WatchRecord, now: float, grounding_only: bool) -> float:
+    """When the compaction a command starts began: now, or for a pair that sends
+    only the grounding, when the compaction the lead found already done did."""
+    return watch.effective_phase().noted_since if grounding_only else now
+
+
 def begin_deferred(
     watch: WatchRecord,
     command: str,
@@ -656,10 +662,17 @@ def begin_deferred(
     now: float,
     *,
     grounding_only: bool,
+    began: float | None = None,
 ) -> None:
     """A target that cannot queue ``/compact``: park, and let ``evaluate`` send
     the pair once the target is idle and quiet."""
-    write_phase(watch, Phase.PARKING, now, grounding, started=True)
+    write_phase(
+        watch,
+        Phase.PARKING,
+        now,
+        grounding,
+        compaction_began_at=now if began is None else began,
+    )
     watch.state.pair = Pair(
         grounding=grounding,
         command=command,
@@ -669,13 +682,26 @@ def begin_deferred(
     )
 
 
-def stamp_queued_pair(watch: WatchRecord, grounding: Grounding, now: float) -> None:
+def stamp_queued_pair(
+    watch: WatchRecord, grounding: Grounding, now: float, began: float | None = None
+) -> None:
     """A queueing target's ``/compact`` is out and its grounding goes out next."""
-    write_phase(watch, Phase.COMPACTING, now, grounding, sent=True, started=True)
+    write_phase(
+        watch,
+        Phase.COMPACTING,
+        now,
+        grounding,
+        sent=True,
+        compaction_began_at=now if began is None else began,
+    )
 
 
 def begin_after_compact(
-    watch: WatchRecord, command: str, grounding: Grounding, now: float
+    watch: WatchRecord,
+    command: str,
+    grounding: Grounding,
+    now: float,
+    began: float | None = None,
 ) -> None:
     """A queueing target still running its turn: the grounding goes out once the
     turn ends. ``/compact`` is already out (or the target was compacted by hand),
@@ -687,7 +713,7 @@ def begin_after_compact(
         grounding,
         pending=True,
         sent=True,
-        started=True,
+        compaction_began_at=now if began is None else began,
     )
     watch.state.pair = Pair(
         grounding=grounding,

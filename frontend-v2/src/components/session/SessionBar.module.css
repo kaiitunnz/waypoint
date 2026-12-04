@@ -17,10 +17,15 @@
   inset: 0 -7px;
 }
 
-/* A toggle beside it covers that reach. */
-.beforeToggle {
+/* Where the panels' toggles sit beside it, in the bar or at the edge of the rail, it fills its own
+   44px and has no reach past them. */
+.fullTarget {
   justify-content: center;
   min-width: 44px;
+}
+
+.fullTarget::after {
+  inset: 0;
 }
 
 .badge {

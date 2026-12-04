@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { sessionFilesHref } from "@waypoint/web-core/shellNav";
 
 import { Icon } from "@/components/ui/Icon";
-import { IconButton, IconLink } from "@/components/ui/IconButton";
+import { IconLink } from "@/components/ui/IconButton";
 import { StagedDot } from "@/components/ui/StagedDot";
 import { ChangesTab } from "@/components/workspace/ChangesTab";
 import { FilesTab } from "@/components/workspace/FilesTab";
@@ -15,6 +15,7 @@ import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
 import { cx } from "@/lib/cx";
 
 import { Inspector, type InspectorProps } from "./inspector/Inspector";
+import { PanelButton } from "./PanelButton";
 import styles from "./SidePane.module.css";
 
 export type PaneTab = "overview" | "changes" | "files" | "settings";
@@ -41,7 +42,7 @@ interface SidePaneProps {
   settingsStaged: boolean;
   // Null until the session has loaded.
   inspector: Omit<InspectorProps, "surface"> | null;
-  // Closes the pane the way its toggle does, waiting while a change applies.
+  // What the pane's toggle does, waiting while a change applies.
   onClose: () => void;
   // The pane is a column of the screen, which its seam resizes; a drawer has the width it is given.
   column?: boolean;
@@ -116,9 +117,7 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
   const close = (
     <span className={styles.close}>
       {wide ? <FullPageLink tab={tab} /> : null}
-      <IconButton label="Close side pane" size="sm" disabled={tabsLocked} onClick={onClose}>
-        <Icon name="close" size={18} />
-      </IconButton>
+      <PanelButton panel="pane" control={{ open: true, toggle: onClose }} disabled={tabsLocked} />
     </span>
   );
   return (

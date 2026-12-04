@@ -13,12 +13,14 @@
   align-items: center;
   gap: 4px;
   height: calc(var(--bar-height) + var(--safe-top));
-  padding: var(--safe-top) 8px 0 16px;
+  /* The panel button sits where the session header's does: a bar's own 2px and the header's 12px. */
+  padding: var(--safe-top) 8px 0 2px;
 }
 
-/* In a drawer the panel button sits where the header's is. */
-.closable {
-  padding-left: 14px;
+@media (hover: hover) and (pointer: fine) {
+  .top {
+    padding-left: 14px;
+  }
 }
 
 .heading {

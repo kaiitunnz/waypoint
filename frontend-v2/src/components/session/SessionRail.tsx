@@ -108,8 +108,9 @@ interface SessionRailProps {
   catalog: BackendCatalog;
   // A row's menu choice; the caller renders the dialogs, which outlive a drawer.
   onAction: (action: SessionAction, session: SessionRecord) => void;
-  // For the rail drawn as a drawer: closing it, and a session picked in it.
-  onClose?: () => void;
+  // Closes the rail, as its toggle does.
+  onClose: () => void;
+  // For the rail drawn as a drawer: a session picked in it.
   onPick?: (anotherSession: boolean) => void;
 }
 
@@ -175,8 +176,8 @@ export function SessionRail({ currentId, catalog, onAction, onClose, onPick }: S
 
   return (
     <aside className={styles.rail} aria-label="Sessions">
-      <div className={cx(styles.top, onClose && styles.closable)}>
-        {onClose ? <PanelButton panel="rail" size="sm" control={{ open: true, toggle: onClose }} /> : null}
+      <div className={styles.top}>
+        <PanelButton panel="rail" control={{ open: true, toggle: onClose }} />
         <h2 className={styles.heading}>Sessions</h2>
         <IconButton label="Search sessions" size="sm" onClick={switcher.open}>
           <Icon name="search" size={18} />

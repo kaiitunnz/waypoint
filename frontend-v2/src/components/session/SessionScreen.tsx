@@ -316,7 +316,12 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const railColumn = columns && panels.rail.open && !railFolded;
   const sidePane: PanelControl =
     columns && terminalView
-      ? { open: paneBesideTerminal, toggle: () => setPaneBesideTerminal((open) => !open), show: () => setPaneBesideTerminal(true) }
+      ? {
+          open: paneBesideTerminal,
+          inColumn: paneBesideTerminal,
+          toggle: () => setPaneBesideTerminal((open) => !open),
+          show: () => setPaneBesideTerminal(true),
+        }
       : panels.pane;
   const paneColumn = columns && sidePane.open;
   const paneWide = isWidePaneTab(paneTab);
@@ -531,7 +536,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
         >
           <PaneWidthProvider wide={paneWide} onSettled={setWorkspacePaneWidth}>
             <div ref={measureScreen} className={cx(styles.screen, railColumn && styles.railOpen, paneColumn && styles.paneOpen)}>
-              {railColumn ? <SessionRail currentId={id} catalog={catalog} onAction={onAction} /> : null}
+              {railColumn ? <SessionRail currentId={id} catalog={catalog} onAction={onAction} onClose={panels.rail.toggle} /> : null}
               <section ref={conversationRef} className={cx(styles.conv, terminalView && styles.terminal)} aria-label="Conversation">
                 {pointer ? (
                   <SessionHeader

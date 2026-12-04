@@ -37,8 +37,8 @@ export function useSessionPanels(railFolded = false) {
 
   const control = (panel: SidePanel, [columnOpen, setColumnOpen]: ReturnType<typeof usePanelOpen>): PanelControl =>
     mode === "columns" && !(foldedRail && panel === "rail")
-      ? { open: columnOpen, toggle: () => setColumnOpen(!columnOpen), show: () => setColumnOpen(true) }
-      : { open: drawer === panel, toggle: () => setDrawer(drawer === panel ? null : panel), show: () => setDrawer(panel) };
+      ? { open: columnOpen, inColumn: columnOpen, toggle: () => setColumnOpen(!columnOpen), show: () => setColumnOpen(true) }
+      : { open: drawer === panel, inColumn: false, toggle: () => setDrawer(drawer === panel ? null : panel), show: () => setDrawer(panel) };
 
   return {
     mode,

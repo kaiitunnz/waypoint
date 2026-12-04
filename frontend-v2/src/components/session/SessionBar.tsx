@@ -31,15 +31,15 @@ interface SessionBarProps {
 export function SessionBar({ title, standing, agent, othersNeedYou, onTitle, rail, pane, view, overflow }: SessionBarProps) {
   return (
     <GlassBar>
+      {rail && !rail.inColumn ? <PanelButton panel="rail" control={rail} /> : null}
       <Link
         href="/"
-        className={cx(styles.back, rail && styles.beforeToggle)}
+        className={cx(styles.back, rail && styles.fullTarget)}
         aria-label={othersNeedYou > 0 ? `All sessions, ${othersNeedYou} other${othersNeedYou === 1 ? "" : "s"} need you` : "All sessions"}
       >
         <Icon name="chevron-left" size={22} />
         <Badge count={othersNeedYou} className={styles.badge} />
       </Link>
-      {rail ? <PanelButton panel="rail" control={rail} /> : null}
       <button type="button" className={styles.title} onClick={onTitle} aria-label={standing ? `${title}. ${standing.word}. Switch session` : `${title}. Switch session`}>
         <span className={styles.nameRow}>
           <span className={styles.name}>{title}</span>
@@ -48,8 +48,8 @@ export function SessionBar({ title, standing, agent, othersNeedYou, onTitle, rai
         {standing ? <SessionStatusLine standing={standing} agent={agent} className={styles.sub} /> : null}
       </button>
       {view}
-      {pane ? <PanelButton panel="pane" control={pane} /> : null}
       {overflow}
+      {pane && !pane.inColumn ? <PanelButton panel="pane" control={pane} /> : null}
     </GlassBar>
   );
 }

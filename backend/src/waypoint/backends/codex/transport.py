@@ -7,7 +7,7 @@ from fastapi import HTTPException, status
 from waypoint.attachments import ResolvedAttachment, append_attachment_paths
 from waypoint.backends.codex.adapter import CodexCompactingError
 from waypoint.schemas import SessionRecord
-from waypoint.transports.base import TransportAdapter
+from waypoint.transports.base import CompactionTransport, TransportAdapter
 
 if TYPE_CHECKING:
     from waypoint.backends.codex.adapter import CodexAppServerAdapter
@@ -18,6 +18,9 @@ if TYPE_CHECKING:
 class CodexTransport(TransportAdapter):
     is_structured = True
     supports_resume = False
+    # Measured: Codex never leaves idle without input and rejects an early
+    # /compact cleanly.
+    compaction = CompactionTransport(quiet_seconds=2, settle_seconds=2)
 
     def __init__(self, runtime: SessionRuntime, plugin: CodexPlugin) -> None:
         self._runtime = runtime

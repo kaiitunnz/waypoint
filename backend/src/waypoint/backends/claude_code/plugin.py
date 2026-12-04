@@ -280,6 +280,10 @@ class ClaudeCodeLaunchTargetConfig(PluginLaunchTargetConfig):
 class ClaudeCodePlugin(DefaultLaunchContract):
     id = "claude_code"
     transport_id = "claude_cli"
+    # ContextCompaction: a context watch compacts this agent with /compact, and
+    # the note an ended compaction leaves starts with this text.
+    compact_command = "/compact"
+    compaction_note = "Context compacted"
     # Defaults to the tty-tail driver (the faithful TUI), with the native
     # stream-json adapter and the generic tmux pane wrapper also available; the
     # wrapper doubles as the managed-launch fallback.

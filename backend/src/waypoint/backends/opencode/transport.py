@@ -5,7 +5,7 @@ from fastapi import HTTPException, status
 from waypoint.attachments import ResolvedAttachment
 from waypoint.backends.opencode.adapter import OpenCodeError
 from waypoint.schemas import SessionRecord
-from waypoint.transports.base import TransportAdapter
+from waypoint.transports.base import CompactionTransport, TransportAdapter
 
 if TYPE_CHECKING:
     from waypoint.backends.opencode.plugin import OpenCodePlugin
@@ -15,6 +15,9 @@ if TYPE_CHECKING:
 class OpenCodeTransport(TransportAdapter):
     is_structured = True
     supports_resume = False
+    # Measured: opencode reads idle between the steps of a turn for under a
+    # second.
+    compaction = CompactionTransport(quiet_seconds=5, settle_seconds=5)
 
     def __init__(self, runtime: "SessionRuntime", plugin: "OpenCodePlugin") -> None:
         self._runtime = runtime

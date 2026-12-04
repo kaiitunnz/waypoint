@@ -31,7 +31,11 @@ from waypoint.schemas import (
     SessionRecord,
     SessionSource,
 )
-from waypoint.transports.base import InputBlockedError, TransportAdapter
+from waypoint.transports.base import (
+    CompactionTransport,
+    InputBlockedError,
+    TransportAdapter,
+)
 
 if TYPE_CHECKING:
     from waypoint.runtime import SessionRuntime
@@ -49,6 +53,8 @@ _FLUSH_SETTLE_STABLE_TICKS = 2
 class TmuxTransport(TransportAdapter):
     is_structured = False
     supports_resume = True
+    # No reliable idle status, so a watch cannot compact it.
+    compaction: CompactionTransport | None = None
 
     def __init__(self, runtime: SessionRuntime) -> None:
         self._runtime = runtime

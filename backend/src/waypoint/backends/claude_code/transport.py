@@ -7,7 +7,7 @@ from fastapi import HTTPException, status
 from waypoint.attachments import ResolvedAttachment
 from waypoint.backends.claude_code.adapter import ClaudeCliError
 from waypoint.schemas import SessionRecord
-from waypoint.transports.base import TransportAdapter
+from waypoint.transports.base import CompactionTransport, TransportAdapter
 
 if TYPE_CHECKING:
     from waypoint.backends.claude_code.adapter import ClaudeCliAdapter
@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 class ClaudeTransport(TransportAdapter):
     is_structured = True
     supports_resume = False
+    # The CLI queues /compact until the turn ends.
+    compaction = CompactionTransport(queues_during_turn=True)
 
     def __init__(self, runtime: SessionRuntime, plugin: ClaudeCodePlugin) -> None:
         self._runtime = runtime

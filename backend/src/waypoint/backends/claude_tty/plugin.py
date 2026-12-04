@@ -176,6 +176,10 @@ class ClaudeTtyPluginConfig(PluginConfig):
 class ClaudeTtyPlugin:
     id = "claude_tty"
     transport_id = "claude_tty"
+    # ContextCompaction: a context watch compacts this agent with /compact, and
+    # the note an ended compaction leaves starts with this text.
+    compact_command = "/compact"
+    compaction_note = "Context compacted"
     # The Claude agent composed over a single tty-tail transport; it pairs
     # with nothing else.
     supported_transports = ("claude_tty",)

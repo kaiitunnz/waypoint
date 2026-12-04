@@ -7,7 +7,7 @@ import { PANE_AUTO_QUERY, RAIL_AUTO_QUERY, sidePanelMode } from "@waypoint/web-c
 import { useMultiColumn, usePointerUI } from "@/lib/layout";
 import { usePanelOpen } from "@/lib/local-setting";
 
-import { panelToggle, type PanelControl, type SidePanel } from "./PanelButton";
+import { focusPanelToggle, type PanelControl, type SidePanel } from "./PanelButton";
 
 // The toggle to focus on the next session screen: a session picked in a drawer
 // replaces the screen the drawer was opened from.
@@ -31,7 +31,7 @@ export function useSessionPanels(railFolded = false) {
 
   useEffect(() => {
     if (refocus === null) return;
-    document.querySelector<HTMLElement>(panelToggle(refocus))?.focus();
+    focusPanelToggle(refocus);
     refocus = null;
   }, []);
 

@@ -36,14 +36,15 @@
   display: none;
 }
 
-/* The pane's toggle sits where the session header's does: a bar's own 4px and the header's 12px. */
-.close {
+/* The toggle sits at the session header's inset from the pane's edge: GlassBar's 4px, plus
+   SessionHeader's 12px under a pointer. */
+.trailing {
   display: inline-flex;
   margin-right: 4px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .close {
+  .trailing {
     margin-right: 16px;
   }
 }

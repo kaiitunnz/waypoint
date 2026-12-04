@@ -8,8 +8,7 @@ export type SidePanel = "rail" | "pane";
 
 export interface PanelControl {
   open: boolean;
-  // Open as a column of the screen: its own top row holds the toggle, so the session header omits it.
-  // As a drawer the header's toggle stays, under the drawer's, which sits at the same place.
+  // Open as a column of the screen, whose top row holds the toggle in place of the header's. A drawer keeps the header's.
   inColumn: boolean;
   toggle: () => void;
   // Opens it, and does nothing where it is already open: what a request that arrives later calls.
@@ -21,19 +20,22 @@ const PANELS: Record<SidePanel, { label: string; icon: IconName }> = {
   pane: { label: "Side pane", icon: "panel-right" },
 };
 
-export const panelToggle = (panel: SidePanel) => `[data-panel-toggle="${panel}"]`;
+const toggleSelector = (panel: SidePanel) => `[data-panel-toggle="${panel}"]`;
+
+export const focusPanelToggle = (panel: SidePanel) => document.querySelector<HTMLElement>(toggleSelector(panel))?.focus();
 
 interface PanelButtonProps {
   panel: SidePanel;
-  control: Pick<PanelControl, "open" | "toggle">;
+  control: Pick<PanelControl, "open" | "toggle" | "inColumn">;
+  // In the session header, which a panel open as a column leaves to its own top row.
+  inHeader?: boolean;
   disabled?: boolean;
 }
 
-// A panel's toggle has one place on the screen, in the session header while the panel is closed and
-// in the panel's own top row while it is open, so it never moves as the panel opens and closes.
-export function PanelButton({ panel, control, disabled }: PanelButtonProps) {
+export function PanelButton({ panel, control, inHeader, disabled }: PanelButtonProps) {
   const { label, icon } = PANELS[panel];
   const small = usePointerUI();
+  if (inHeader && control.inColumn) return null;
   return (
     <IconButton
       label={label}
@@ -49,7 +51,7 @@ export function PanelButton({ panel, control, disabled }: PanelButtonProps) {
         button.focus();
         flushSync(control.toggle);
         // A column swaps this button for its counterpart in the other place; focus goes with it.
-        if (!button.isConnected) document.querySelector<HTMLElement>(panelToggle(panel))?.focus();
+        if (!button.isConnected) focusPanelToggle(panel);
       }}
     >
       <Icon name={icon} size={small ? 18 : 20} />

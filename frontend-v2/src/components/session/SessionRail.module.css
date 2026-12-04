@@ -13,7 +13,8 @@
   align-items: center;
   gap: 4px;
   height: calc(var(--bar-height) + var(--safe-top));
-  /* The panel button sits where the session header's does: a bar's own 2px and the header's 12px. */
+  /* The toggle sits at the session header's inset: GlassBar's 2px, plus SessionHeader's 12px under
+     a pointer. */
   padding: var(--safe-top) 8px 0 2px;
 }
 

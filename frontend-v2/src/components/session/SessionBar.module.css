@@ -17,8 +17,7 @@
   inset: 0 -7px;
 }
 
-/* Where the panels' toggles sit beside it, in the bar or at the edge of the rail, it fills its own
-   44px and has no reach past them. */
+/* Beside the rail's toggle or the rail's column it fills its own 44px and reaches no further. */
 .fullTarget {
   justify-content: center;
   min-width: 44px;

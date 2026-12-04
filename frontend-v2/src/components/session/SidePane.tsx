@@ -15,7 +15,7 @@ import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
 import { cx } from "@/lib/cx";
 
 import { Inspector, type InspectorProps } from "./inspector/Inspector";
-import { PanelButton } from "./PanelButton";
+import { PanelButton, type PanelControl } from "./PanelButton";
 import styles from "./SidePane.module.css";
 
 export type PaneTab = "overview" | "changes" | "files" | "settings";
@@ -42,8 +42,7 @@ interface SidePaneProps {
   settingsStaged: boolean;
   // Null until the session has loaded.
   inspector: Omit<InspectorProps, "surface"> | null;
-  // What the pane's toggle does, waiting while a change applies.
-  onClose: () => void;
+  control: PanelControl;
   // The pane is a column of the screen, which its seam resizes; a drawer has the width it is given.
   column?: boolean;
 }
@@ -66,7 +65,7 @@ function FullPageLink({ tab }: { tab: PaneTab }) {
 }
 
 // The terminal is a main-pane view, never a tab here.
-export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, inspector, onClose, column = false }: SidePaneProps) {
+export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, inspector, control, column = false }: SidePaneProps) {
   const tabs = useRef<Record<PaneTab, HTMLButtonElement | null>>({ overview: null, changes: null, files: null, settings: null });
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -114,10 +113,10 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
     },
     [openTarget],
   );
-  const close = (
-    <span className={styles.close}>
+  const trailing = (
+    <span className={styles.trailing}>
       {wide ? <FullPageLink tab={tab} /> : null}
-      <PanelButton panel="pane" control={{ open: true, toggle: onClose }} disabled={tabsLocked} />
+      <PanelButton panel="pane" control={control} disabled={tabsLocked} />
     </span>
   );
   return (
@@ -147,7 +146,7 @@ export function SidePane({ tab, onTab, tabsLocked, settings, settingsStaged, ins
             </button>
           ))}
         </div>
-        {close}
+        {trailing}
       </div>
       <div
         role="tabpanel"

@@ -31,7 +31,7 @@ interface SessionBarProps {
 export function SessionBar({ title, standing, agent, othersNeedYou, onTitle, rail, pane, view, overflow }: SessionBarProps) {
   return (
     <GlassBar>
-      {rail && !rail.inColumn ? <PanelButton panel="rail" control={rail} /> : null}
+      {rail ? <PanelButton panel="rail" control={rail} inHeader /> : null}
       <Link
         href="/"
         className={cx(styles.back, rail && styles.fullTarget)}
@@ -49,7 +49,7 @@ export function SessionBar({ title, standing, agent, othersNeedYou, onTitle, rai
       </button>
       {view}
       {overflow}
-      {pane && !pane.inColumn ? <PanelButton panel="pane" control={pane} /> : null}
+      {pane ? <PanelButton panel="pane" control={pane} inHeader /> : null}
     </GlassBar>
   );
 }

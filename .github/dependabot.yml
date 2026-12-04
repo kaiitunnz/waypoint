@@ -27,6 +27,9 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: eslint
         update-types: ["version-update:semver-major"]
+      # rehype-katex renders with katex 0.16, and the apps' KaTeX stylesheet must come from the same release.
+      - dependency-name: katex
+        versions: [">=0.17.0"]
     commit-message:
       prefix: "build"
 

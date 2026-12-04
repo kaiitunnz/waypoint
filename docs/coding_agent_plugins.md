@@ -739,8 +739,8 @@ How a transport takes the command is the transport's `compaction` attribute, a
 - `queues_during_turn`: the transport holds `/compact` until the running turn
   ends, so a watch sends it at once. Otherwise the watch waits for an idle
   target.
-- `quiet_seconds`: how long an idle target must have been quiet before
-  `/compact` goes out.
+- `quiet_seconds`: how long an idle target must have been quiet before `/compact`
+  (or the grounding of a grounding-only pair) goes out.
 - `settle_seconds`: how long after the compaction ends before the grounding goes
   out.
 

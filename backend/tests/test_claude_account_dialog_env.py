@@ -3,7 +3,7 @@ on an existing thread, and a session's launch env can still turn it back on."""
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -14,7 +14,7 @@ from waypoint.backends.claude_code.threads import ClaudeThreadInfo
 from waypoint.backends.claude_tty import plugin as tty_mod
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.launch_targets import SshLaunchTargetConfig
-from waypoint.runtime import SessionRuntime, _default_env
+from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     SessionCreateRequest,
     SessionRecord,
@@ -70,8 +70,23 @@ def _session(
     )
 
 
-def _tty_runtime(tmp_path: Path) -> tuple[MagicMock, list[list[str]]]:
-    """A mocked runtime whose launch command is built by a real one."""
+class _Tty(NamedTuple):
+    plugin: ClaudeTtyPlugin
+    runtime: MagicMock
+    commands: list[list[str]]
+
+
+@pytest.fixture
+def tty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Tty:
+    """A plugin with its tailer and probes stubbed, over a mocked runtime whose
+    launch command is built by a real one."""
+    plugin = ClaudeTtyPlugin()
+    monkeypatch.setattr(plugin, "_start_tailer", MagicMock())
+    monkeypatch.setattr(plugin, "_spawn_rate_limit_watcher", MagicMock())
+    monkeypatch.setattr(plugin, "_cancel_tailer", AsyncMock())
+    monkeypatch.setattr(plugin, "drop_pending_approval", AsyncMock())
+    monkeypatch.setattr(plugin, "_conversation_exists", AsyncMock(return_value=True))
+
     real = _real_runtime(tmp_path)
     commands: list[list[str]] = []
 
@@ -91,15 +106,7 @@ def _tty_runtime(tmp_path: Path) -> tuple[MagicMock, list[list[str]]]:
     runtime._record_system_event = AsyncMock()
     runtime.storage.list_sessions.return_value = []
     runtime.drop_pending_approval = AsyncMock()
-    return runtime, commands
-
-
-def _stub(plugin: ClaudeTtyPlugin) -> None:
-    plugin._start_tailer = MagicMock()  # type: ignore[method-assign]
-    plugin._spawn_rate_limit_watcher = MagicMock()  # type: ignore[method-assign]
-    plugin._cancel_tailer = AsyncMock()  # type: ignore[method-assign]
-    plugin.drop_pending_approval = AsyncMock()  # type: ignore[method-assign]
-    plugin._conversation_exists = AsyncMock(return_value=True)  # type: ignore[method-assign]
+    return _Tty(plugin, runtime, commands)
 
 
 def _opted_out(command: list[str]) -> bool:
@@ -110,16 +117,22 @@ def _opted_out(command: list[str]) -> bool:
 
 
 @pytest.mark.parametrize("backend", ["claude_code", "claude_tty"])
-def test_claude_process_env_opts_out_of_the_account_dialog(
+def test_claude_process_env_opts_out_unless_the_launch_env_says_otherwise(
     tmp_path: Path, backend: str
 ) -> None:
     runtime = _real_runtime(tmp_path)
 
     env = runtime._agent_process_env(backend, dict(TOKEN_ENV), session_id="s1")
-
     assert env[OPT_OUT] == "1"
     assert env["ANTHROPIC_AUTH_TOKEN"] == "not-a-token"
     assert env["CLAUDE_CODE_NO_FLICKER"] == "1"
+
+    # The launch env overrides the default, not the env the agent requires.
+    off = runtime._agent_process_env(
+        backend, {OPT_OUT: "0", "CLAUDE_CODE_NO_FLICKER": "0"}
+    )
+    assert off[OPT_OUT] == "0"
+    assert off["CLAUDE_CODE_NO_FLICKER"] == "1"
 
 
 @pytest.mark.parametrize("backend", ["codex", "opencode", "tmux"])
@@ -130,44 +143,7 @@ def test_other_agents_get_no_claude_default(tmp_path: Path, backend: str) -> Non
     assert OPT_OUT not in runtime.account_lookup_env(backend, {})
 
 
-def test_launch_env_overrides_the_opt_out_but_not_required_env(
-    tmp_path: Path,
-) -> None:
-    runtime = _real_runtime(tmp_path)
-
-    env = runtime._agent_process_env(
-        "claude_tty", {OPT_OUT: "0", "CLAUDE_CODE_NO_FLICKER": "0"}
-    )
-
-    assert env[OPT_OUT] == "0"
-    assert env["CLAUDE_CODE_NO_FLICKER"] == "1"
-
-
 def test_account_lookup_env_carries_the_opt_out_locally_and_remotely(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv(OPT_OUT, raising=False)
-    runtime = _real_runtime(tmp_path)
-
-    assert runtime.account_lookup_env("claude_code", {})[OPT_OUT] == "1"
-    remote = runtime.account_lookup_env("claude_code", {}, launch_target=_ssh_target())
-    assert remote[OPT_OUT] == "1"
-    overridden = runtime.account_lookup_env("claude_code", {OPT_OUT: "0"})
-    assert overridden[OPT_OUT] == "0"
-
-
-def test_a_plugin_without_a_default_env_still_registers_and_launches(
-    tmp_path: Path,
-) -> None:
-    # Plugins written before ``default_env`` have only ``extra_env``.
-    class Older:
-        extra_env = {"KEEP": "1"}
-
-    assert _default_env(Older()) == {}  # type: ignore[arg-type]
-    assert _default_env(ClaudeCodePlugin()) == {OPT_OUT: "1"}
-
-
-def test_a_backend_environment_value_does_not_beat_the_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Waypoint's own default decides, not whatever the backend process inherited.
@@ -175,6 +151,10 @@ def test_a_backend_environment_value_does_not_beat_the_default(
     runtime = _real_runtime(tmp_path)
 
     assert runtime.account_lookup_env("claude_code", {})[OPT_OUT] == "1"
+    remote = runtime.account_lookup_env("claude_code", {}, launch_target=_ssh_target())
+    assert remote[OPT_OUT] == "1"
+    overridden = runtime.account_lookup_env("claude_code", {OPT_OUT: "0"})
+    assert overridden[OPT_OUT] == "0"
 
 
 def test_tmux_command_carries_the_opt_out_local_and_remote(tmp_path: Path) -> None:
@@ -204,14 +184,11 @@ def test_tmux_command_carries_the_opt_out_local_and_remote(tmp_path: Path) -> No
 # ── every claude_tty path that starts claude on a thread ──────────────────────
 
 
-async def test_tty_create_session_opts_out(tmp_path: Path) -> None:
-    plugin = ClaudeTtyPlugin()
-    _stub(plugin)
-    runtime, commands = _tty_runtime(tmp_path)
-    runtime.get_session.side_effect = lambda _id: _session()
+async def test_tty_create_session_opts_out(tty: _Tty, tmp_path: Path) -> None:
+    tty.runtime.get_session.side_effect = lambda _id: _session()
 
-    await plugin.create_session(
-        runtime,
+    await tty.plugin.create_session(
+        tty.runtime,
         SessionCreateRequest(
             backend="claude_code", cwd="/tmp", args=[], launch_env=dict(TOKEN_ENV)
         ),
@@ -226,44 +203,39 @@ async def test_tty_create_session_opts_out(tmp_path: Path) -> None:
         resolved_effort=None,
     )
 
-    assert _opted_out(commands[-1])
+    assert _opted_out(tty.commands[-1])
 
 
-async def test_tty_reattach_opts_out(tmp_path: Path) -> None:
-    plugin = ClaudeTtyPlugin()
-    _stub(plugin)
-    runtime, commands = _tty_runtime(tmp_path)
+async def test_tty_reattach_opts_out(tty: _Tty) -> None:
     session = _session(launch_env=dict(TOKEN_ENV))
-    runtime.get_session.return_value = session
+    tty.runtime.get_session.return_value = session
 
-    await plugin.restore_session(runtime, session)
+    await tty.plugin.restore_session(tty.runtime, session)
 
-    assert "--resume" in commands[-1] and _opted_out(commands[-1])
+    assert "--resume" in tty.commands[-1] and _opted_out(tty.commands[-1])
 
 
-async def test_tty_control_swap_opts_out(tmp_path: Path) -> None:
-    plugin = ClaudeTtyPlugin()
-    _stub(plugin)
-    runtime, commands = _tty_runtime(tmp_path)
+async def test_tty_control_swap_opts_out(tty: _Tty) -> None:
     session = _session(status=SessionStatus.IDLE, launch_env=dict(TOKEN_ENV))
-    runtime.get_session.return_value = session
+    tty.runtime.get_session.return_value = session
 
-    await plugin.apply_model(runtime, session, model="opus")
+    await tty.plugin.apply_model(tty.runtime, session, model="opus")
 
-    assert _opted_out(commands[-1])
+    assert _opted_out(tty.commands[-1])
 
 
-async def test_tty_fork_opts_out(tmp_path: Path) -> None:
-    plugin = ClaudeTtyPlugin()
-    _stub(plugin)
-    plugin._materialize_forked_transcript = AsyncMock(return_value=False)  # type: ignore[method-assign]
-    runtime, commands = _tty_runtime(tmp_path)
+async def test_tty_fork_opts_out(
+    tty: _Tty, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        tty.plugin, "_materialize_forked_transcript", AsyncMock(return_value=False)
+    )
     source = _session(status=SessionStatus.IDLE, launch_env=dict(TOKEN_ENV))
-    runtime.get_session.side_effect = lambda _id: source
-    runtime.storage.create_session = MagicMock()
+    tty.runtime.get_session.side_effect = lambda _id: source
+    tty.runtime.storage.create_session = MagicMock()
 
-    await plugin.fork_session(
-        runtime,
+    await tty.plugin.fork_session(
+        tty.runtime,
         source,
         new_session_id="fork-1",
         title="f",
@@ -271,24 +243,21 @@ async def test_tty_fork_opts_out(tmp_path: Path) -> None:
         structured_log=tmp_path / "events.jsonl",
     )
 
-    assert "--fork-session" in commands[-1] and _opted_out(commands[-1])
+    assert "--fork-session" in tty.commands[-1] and _opted_out(tty.commands[-1])
 
 
-async def test_tty_side_question_promotion_opts_out(tmp_path: Path) -> None:
-    plugin = ClaudeTtyPlugin()
-    _stub(plugin)
-    runtime, commands = _tty_runtime(tmp_path)
+async def test_tty_side_question_promotion_opts_out(tty: _Tty) -> None:
     parent = _session(status=SessionStatus.IDLE, launch_env=dict(TOKEN_ENV))
     promoted = _session(status=SessionStatus.IDLE, launch_env=dict(TOKEN_ENV))
     promoted.id = "aside-1"
 
-    await plugin._launch_resumed_pane(runtime, parent, promoted, "fork-thread")
+    await tty.plugin._launch_resumed_pane(tty.runtime, parent, promoted, "fork-thread")
 
-    assert _opted_out(commands[-1])
+    assert _opted_out(tty.commands[-1])
 
 
 async def test_tty_import_opts_out(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tty: _Tty, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     now = datetime.now(UTC)
     info = ClaudeThreadInfo(
@@ -304,9 +273,7 @@ async def test_tty_import_opts_out(
     monkeypatch.setattr(
         tty_mod, "find_local_claude_thread", lambda thread_id, config_dir=None: info
     )
-    plugin = ClaudeTtyPlugin()
-    _stub(plugin)
-    runtime, commands = _tty_runtime(tmp_path)
+    runtime = tty.runtime
     runtime._generate_session_id.return_value = "claude_tty-abcd"
     runtime._session_dir.return_value = tmp_path
     runtime.seed_thread_history = AsyncMock(return_value=0)
@@ -314,12 +281,12 @@ async def test_tty_import_opts_out(
     runtime.storage.create_session.side_effect = lambda s: created.update(s=s)
     runtime.get_session.side_effect = lambda _id: created["s"]
 
-    await plugin.import_thread(
+    await tty.plugin.import_thread(
         runtime,
         ClaudeThreadImportRequest(thread_id="imp-1", launch_env=dict(TOKEN_ENV)),
     )
 
-    assert "--resume" in commands[-1] and _opted_out(commands[-1])
+    assert "--resume" in tty.commands[-1] and _opted_out(tty.commands[-1])
 
 
 # ── the structured transport and side questions ───────────────────────────────

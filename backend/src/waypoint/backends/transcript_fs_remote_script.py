@@ -22,8 +22,8 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
       | {"error": str}
     {"ids": [str, ...]} | {"error": str}        # find_clear_successors
     {"copies": [{"id": str, "mtime": float}, ...]}   # find_copy_successors
-    {"found": false} | {"found": true, "path": str,  # thread_lineage
-     "mtime": float, "copied": bool | null, "lineage": [[str, str], ...] | null}
+    {"found": false} | {"found": true,           # thread_lineage
+     "copied": bool | null, "lineage": [[str, str], ...] | null}
     {"size": int, "device": int, "inode": int,  # read_range
      "data_b64": str} | {"missing": true} | {"error": str}
 
@@ -52,13 +52,13 @@ SENTINEL = "__WP_FS_BEGIN__"
 # A Claude transcript's ``derived-from`` link sits in its first few records.
 _HEADER_LINES = 16
 _HEADER_BYTES = 64 * 1024
-# The ``derived-from`` edges that make a transcript a copy to follow: the one
-# an account copy and a terminal ``/branch`` write. A native fork writes
-# ``fork`` alone and a ``/clear`` writes ``clear``.
+# The ``derived-from`` edge an account copy and a terminal ``/branch`` write; a
+# native fork writes ``fork`` alone and a ``/clear`` writes ``clear``.
 FOLLOWED_COPY_VIAS = ("branch",)
-# A copy's copied records are tagged ``forkedFrom`` from its first lines, so its
-# head names the parent. Bounded: a first record bigger than this hides it.
+# How much of a transcript's start is searched for copied records; a first record
+# bigger than this hides them.
 _COPY_HEAD_BYTES = 1024 * 1024
+# A copy's copied records are tagged ``forkedFrom`` from its first lines.
 _ANY_TAG = re.compile(rb'"forkedFrom"\s*:')
 # Bounds the scan for ``derived-from`` records, which sit after the copied prefix.
 _LINEAGE_SCAN_BYTES = 64 * 1024 * 1024
@@ -229,11 +229,10 @@ def op_find_clear_successors(root, pattern, parent_id, max_age_seconds):
     emit({"ids": find_clear_successors(root, pattern, parent_id, max_age)})
 
 
+# The entries of the last ``derived-from`` record written under ``thread_id``, as
+# ``[id, via]`` pairs, or None. A Waypoint fork is a byte copy whose records carry
+# the source's id, so it has none under its own.
 def own_lineage(path, thread_id):
-    """The lineage a transcript records for itself: the entries of the last
-    ``derived-from`` record written under ``thread_id``, as ``[id, via]`` pairs,
-    or ``None`` when it has none. A byte copy of another transcript (a Waypoint
-    fork) carries that transcript's records, written under its id."""
     lineage = None
     scanned = 0
     try:
@@ -265,16 +264,14 @@ def own_lineage(path, thread_id):
     return lineage
 
 
+# The thread a transcript copies: its lineage's last entry, when the lineage
+# records a followed edge to it.
 def copy_parent(lineage):
-    """The thread a transcript is a copy of, from its lineage, or ``None``: its
-    last entry names the parent and records a followed edge to it."""
     if not lineage:
         return None
     parent = lineage[-1][0]
-    for entry_id, via in lineage:
-        if entry_id == parent and via in FOLLOWED_COPY_VIAS:
-            return parent
-    return None
+    followed = any(i == parent and via in FOLLOWED_COPY_VIAS for i, via in lineage)
+    return parent if followed else None
 
 
 def _find_thread_file(root, pattern, thread_id):
@@ -288,10 +285,10 @@ def _find_thread_file(root, pattern, thread_id):
         return None
 
 
+# Whether a transcript's head shows copied records: True for one, False once it
+# shows a conversation record that is not, None while it shows neither (the first
+# prompt may lie past the head, or not be written).
 def copied_head(head):
-    """Whether a transcript's head shows copied records: ``True`` for one,
-    ``False`` once it shows a conversation record that is not, ``None`` while it
-    shows neither (the first prompt may lie past the head, or not be written)."""
     if _ANY_TAG.search(head):
         return True
     for line in head.split(b"\n")[:-1]:
@@ -304,28 +301,24 @@ def copied_head(head):
     return None
 
 
+# The lineage is read unless the head shows the transcript is not a copy, since
+# only a copy is one to follow.
 def thread_lineage(root, pattern, thread_id):
-    """``{"path", "mtime", "copied", "lineage"}`` for a thread's transcript, or
-    ``None`` when it has none. ``copied`` is :func:`copied_head`'s answer, and the
-    lineage is read unless it is ``False``, since only a copy is one to follow.
-    ``pattern`` is the transcript glob, as for the clear lookup."""
     path = _find_thread_file(root, pattern, thread_id)
     if path is None:
-        return None
+        return {"found": False}
     try:
-        mtime = os.stat(path).st_mtime
         with open(path, "rb") as fh:
             copied = copied_head(fh.read(_COPY_HEAD_BYTES))
     except OSError:
-        return None
+        return {"found": False}
     lineage = None if copied is False else own_lineage(path, thread_id)
-    return {"path": path, "mtime": mtime, "copied": copied, "lineage": lineage}
+    return {"found": True, "copied": copied, "lineage": lineage}
 
 
+# The transcripts in the parent's project folder, written after it, that tag their
+# copied records with it and record a followed edge to it. Never raises.
 def find_copy_successors(root, pattern, parent_id):
-    """The copies of ``parent_id``, newest written first: transcripts in the
-    parent's own project folder, written after the parent, that tag their copied
-    records with the parent and record a followed edge to it. Never raises."""
     parent_path = _find_thread_file(root, pattern, parent_id)
     if parent_path is None:
         return []
@@ -341,8 +334,6 @@ def find_copy_successors(root, pattern, parent_id):
     found = []
     for path in _glob.glob(os.path.join(os.path.dirname(parent_path), "*.jsonl")):
         candidate = os.path.splitext(os.path.basename(path))[0]
-        if candidate == parent_id:
-            continue
         try:
             mtime = os.stat(path).st_mtime
             if mtime <= since:
@@ -353,12 +344,11 @@ def find_copy_successors(root, pattern, parent_id):
             continue
         if tag.search(head) and copy_parent(own_lineage(path, candidate)) == parent_id:
             found.append({"id": candidate, "mtime": mtime})
-    return sorted(found, key=lambda entry: entry["mtime"], reverse=True)
+    return found
 
 
 def op_thread_lineage(root, pattern, thread_id):
-    info = thread_lineage(root, pattern, thread_id)
-    emit({"found": False} if info is None else dict(info, found=True))
+    emit(thread_lineage(root, pattern, thread_id))
 
 
 def op_find_copy_successors(root, pattern, parent_id):

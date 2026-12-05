@@ -55,7 +55,6 @@ _MAX_PARTIAL_BYTES = 8 * 1024 * 1024
 # The CLI re-appends ``relocated`` about every 32 KB it writes, so the tail of an
 # existing transcript holds the latest one. One remote read covers it.
 _RELOCATION_TAIL_BYTES = READ_LIMIT
-# Seconds between checks of the process registry for a move onto a copy.
 _REGISTRY_CHECK_INTERVAL = 2.0
 
 
@@ -136,7 +135,7 @@ class TranscriptTailer:
         self._stop_requested = False
         self._copy_thread = copy_thread
         self._own_records = copy_thread is None
-        self._replay_hops = tuple(replay_hops)
+        self._replay_hops = replay_hops
         self._quiet_history = quiet_history
         # Only a Claude transcript source can say where its process has moved.
         self._moves = (
@@ -185,7 +184,7 @@ class TranscriptTailer:
         if not self._primed:
             self._primed = True
             self._identity = read.identity
-            if self._quiet_history and not self._start_at_end:
+            if self._quiet_history:
                 self._history_end = read.size or 0
             if self._start_at_end:
                 self._fetch_offset = read.size or 0
@@ -263,11 +262,10 @@ class TranscriptTailer:
                 # Before the normalizer, so the divider precedes the new-model turn.
                 await self._maybe_observe_model(record)
             for ev in self._normalizer.process_record(record):
-                status = None if quiet else ev.status
                 if ev.kind is EventKind.STATUS_UPDATE and ev.status is not None:
-                    if status is not None:
+                    if not quiet:
                         await self._runtime.update_session_fields(
-                            self._session_id, status=status
+                            self._session_id, status=ev.status
                         )
                     continue
                 await self._runtime._emit_adapter_event(
@@ -275,7 +273,7 @@ class TranscriptTailer:
                     ev.kind,
                     ev.text,
                     ev.metadata,
-                    status,
+                    None if quiet else ev.status,
                 )
             if record.get("type") == "assistant":
                 await self._maybe_publish_context_usage(record)
@@ -287,14 +285,6 @@ class TranscriptTailer:
         # follow would drop any not yet emitted.
         if relocated is not None:
             await follow_relocation(self._runtime, self._session_id, relocated)
-
-    async def replay(self) -> None:
-        """Emit the transcript's records once, up to its current end, and stop."""
-        while True:
-            before = self._fetch_offset
-            await self._drain(force=True)
-            if self._fetch_offset == before:
-                return
 
     async def _catch_up(self) -> None:
         """Read a copy to its end at once, which a remote source's poll cadence
@@ -316,7 +306,7 @@ class TranscriptTailer:
                 copy_thread=thread_id,
                 quiet_history=True,
             )
-            await hop.replay()
+            await hop._catch_up()
 
     async def _follow_earlier_move(self, end: int) -> None:
         """Follow a move made before this tailer started, as after a restart or

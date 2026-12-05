@@ -86,17 +86,13 @@ class RemoteStat:
 
 @dataclass(frozen=True)
 class ThreadLineage:
-    """A transcript's own ``derived-from`` lineage and when it was last written.
+    """What a transcript's head and own ``derived-from`` records say about its copying."""
 
-    ``copied`` says the transcript begins with records copied from another one,
-    ``False`` when its first conversation record is not, ``None`` when its head
-    shows neither; its lineage is not read when it is ``False``. ``lineage`` is the
-    ``(thread id, via)`` entries of the last ``derived-from`` record the transcript
-    wrote under its own id, ``None`` when it wrote none.
-    """
-
-    mtime: float
+    # Whether it begins with copied records: ``False`` once its first conversation
+    # record is not one, ``None`` while its head shows neither.
     copied: bool | None
+    # The ``(thread id, via)`` entries of the last ``derived-from`` record it wrote
+    # under its own id; ``None`` when it wrote none, or when ``copied`` is ``False``.
     lineage: tuple[tuple[str, str], ...] | None
 
 
@@ -112,9 +108,6 @@ def thread_lineage_from(payload: dict[str, Any]) -> ThreadLineage | None:
     """Read a ``thread_lineage`` result, as the script or the local import emits it."""
     if not payload.get("found"):
         return None
-    mtime = payload.get("mtime")
-    if not isinstance(mtime, int | float):
-        return None
     raw = payload.get("lineage")
     lineage = None
     if isinstance(raw, list):
@@ -126,12 +119,10 @@ def thread_lineage_from(payload: dict[str, Any]) -> ThreadLineage | None:
             and isinstance(entry[0], str)
         )
     copied = payload.get("copied")
-    return ThreadLineage(
-        float(mtime), copied if isinstance(copied, bool) else None, lineage
-    )
+    return ThreadLineage(copied if isinstance(copied, bool) else None, lineage)
 
 
-def copy_candidates_from(items: object) -> list[CopyCandidate]:
+def copy_candidates_from(items: Any) -> list[CopyCandidate]:
     """Read a ``copies`` list, as the script or the local import emits it."""
     if not isinstance(items, list):
         return []

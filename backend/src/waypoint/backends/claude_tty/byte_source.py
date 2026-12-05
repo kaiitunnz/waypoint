@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from waypoint.backends.claude_code.session_folder import launch_folder
+from waypoint.backends.claude_code.thread_copies import CopySource
 from waypoint.backends.claude_code.threads import (
     UUID_RE,
     claude_projects_root,
@@ -292,9 +293,8 @@ class TailedTranscript(TranscriptByteSource, TranscriptTreeReader, Protocol):
 
 
 @runtime_checkable
-class ClaudeTranscriptSource(TailedTranscript, Protocol):
-    # Whether ``live_thread_id`` can answer, so a tailer asks it and a restore
-    # takes its word over the copies' lineage.
+class ClaudeTranscriptSource(TailedTranscript, CopySource, Protocol):
+    # Whether ``live_thread_id`` can answer.
     follows_live: bool
 
     def find_clear_successor(
@@ -302,20 +302,6 @@ class ClaudeTranscriptSource(TailedTranscript, Protocol):
     ) -> str | None:
         """The thread id of the transcript a ``/clear`` on ``parent_thread_id``
         started, if one was written within ``max_age_seconds``. Never raises."""
-        ...
-
-    def thread_lineage(self, thread_id: str) -> ThreadLineage | None:
-        """When ``thread_id``'s transcript was last written and the lineage it
-        records for itself; ``None`` when there is no such transcript. Never raises."""
-        ...
-
-    def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]:
-        """The copies of ``parent_thread_id``, newest written first. Never raises."""
-        ...
-
-    def live_thread_id(self, pid: int | None, pane: str | None) -> str | None:
-        """The thread the claude process ``pid`` in tmux pane ``pane`` is writing
-        now, when the host says so cheaply; ``None`` otherwise. Never raises."""
         ...
 
 
@@ -334,8 +320,9 @@ class LocalTranscriptByteSource:
         self._next_search_at = 0.0
         # Backoff after an empty search, which scans every project folder.
         self._search_delay = 0.0
-        # The registry file last read: its (mtime_ns, size) and the thread it named.
+        # The (mtime_ns, size) of the registry file last read.
         self._registry_key: tuple[int, int] | None = None
+        # The thread that file named.
         self._registry_thread: str | None = None
 
     def read_from(
@@ -473,10 +460,11 @@ class LocalTranscriptByteSource:
         )
 
     def thread_lineage(self, thread_id: str) -> ThreadLineage | None:
-        found = thread_lineage(
-            str(claude_projects_root(self._config_dir)), "*/*.jsonl", thread_id
+        return thread_lineage_from(
+            thread_lineage(
+                str(claude_projects_root(self._config_dir)), "*/*.jsonl", thread_id
+            )
         )
-        return thread_lineage_from(dict(found, found=True) if found else {})
 
     def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]:
         return copy_candidates_from(
@@ -487,10 +475,8 @@ class LocalTranscriptByteSource:
             )
         )
 
-    def live_thread_id(self, pid: int | None, pane: str | None) -> str | None:
+    def live_thread_id(self, pid: int, pane: str | None) -> str | None:
         # One stat per call; the file is read only when it changed.
-        if pid is None:
-            return None
         path = claude_sessions_root(self._config_dir) / f"{pid}.json"
         st = _stat(path)
         if st is None:
@@ -502,8 +488,10 @@ class LocalTranscriptByteSource:
                 record = json.loads(path.read_bytes())
             except (OSError, ValueError):
                 return None
-            thread = record.get("sessionId") if isinstance(record, dict) else None
-            where = record.get("tmux") if isinstance(record, dict) else None
+            if not isinstance(record, dict):
+                record = {}
+            thread = record.get("sessionId")
+            where = record.get("tmux")
             # The file says which tmux pane the process runs in: another pane's,
             # or none, means the pid was reused.
             if pane and not (isinstance(where, str) and where.endswith(f".{pane}")):
@@ -592,16 +580,15 @@ class RemoteClaudeTranscriptByteSource:
         return self._fs.thread_lineage(root, "projects/*/*.jsonl", thread_id)
 
     def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]:
-        root = self._lineage_root("copy-lookup")
+        root = self._lineage_root("copy")
         if root is None:
             return []
         return self._fs.find_copy_successors(
             root, "projects/*/*.jsonl", parent_thread_id
         )
 
-    def live_thread_id(self, pid: int | None, pane: str | None) -> str | None:
-        # A remote claude is not in a pane Waypoint can name by pid, so there is
-        # no cheap live answer; a restore or relaunch re-points instead.
+    def live_thread_id(self, pid: int, pane: str | None) -> str | None:
+        # A remote claude is not in a pane Waypoint can name by pid.
         return None
 
     def _lineage_root(self, category: str) -> str | None:

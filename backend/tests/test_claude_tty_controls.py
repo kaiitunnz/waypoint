@@ -107,7 +107,7 @@ def _stub_lifecycle(plugin: ClaudeTtyPlugin) -> dict[str, object]:
         config_dir: str | None = None,
         launch_target: object = None,
         after: object = None,
-        **copy: object,
+        copy: object = None,
     ) -> None:
         captured["tailer_thread_id"] = thread_id
         captured["start_at_end"] = start_at_end

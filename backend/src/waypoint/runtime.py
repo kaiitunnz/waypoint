@@ -246,9 +246,10 @@ def local_dir_exists(path: str) -> bool:
     return Path(path).expanduser().is_dir()
 
 
-def _default_env(plugin: BackendPlugin) -> dict[str, str]:
-    """The env the agent runs better with, which a session's launch env overrides."""
-    return getattr(plugin, "default_env", {})
+def _plugin_env(plugin: BackendPlugin, launch_env: dict[str, str]) -> dict[str, str]:
+    """The plugin's ``default_env``, overridden by ``launch_env``, under its
+    required ``extra_env``."""
+    return {**getattr(plugin, "default_env", {}), **launch_env, **plugin.extra_env}
 
 
 def require_existing_local_dir(cwd: str) -> str:
@@ -1303,7 +1304,7 @@ class SessionRuntime:
         session_id: str | None = None,
     ) -> dict[str, str]:
         plugin = self.registry.get(backend)
-        env = {**_default_env(plugin), **launch_env, **plugin.extra_env}
+        env = _plugin_env(plugin, launch_env)
         if session_id:
             # Runtime-owned keys win even if a user-supplied launch env tried
             # to shadow them.
@@ -1332,15 +1333,14 @@ class SessionRuntime:
           explicit ``env=`` dict, so fold ``os.environ`` under the plugin's
           ``default_env``, ``launch_env`` and ``extra_env``.
         - **Remote** (SSH target): the command runs through the target's login
-          shell, so send only ``default_env``, ``launch_env`` and
-          ``extra_env``. Folding
-          ``os.environ`` here would splice the local ``PATH`` into the remote
-          command and resolve the wrong remote binary.
+          shell, so send only those three. Folding ``os.environ`` here would
+          splice the local ``PATH`` into the remote command and resolve the
+          wrong remote binary.
         """
         plugin = self.registry.get(backend)
         if launch_target is not None:
-            return {**_default_env(plugin), **launch_env, **plugin.extra_env}
-        return {**os.environ, **_default_env(plugin), **launch_env, **plugin.extra_env}
+            return _plugin_env(plugin, launch_env)
+        return {**os.environ, **_plugin_env(plugin, launch_env)}
 
     async def discovery_env(
         self,

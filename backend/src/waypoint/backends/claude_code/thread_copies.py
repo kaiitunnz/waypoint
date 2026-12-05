@@ -7,42 +7,109 @@ the copy afterwards.
 """
 
 import asyncio
+import time
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import NamedTuple, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol, Self
 
-from waypoint.backends.transcript_fs_remote import CopyCandidate
+from waypoint.backends.transcript_fs_remote import CopyCandidate, ThreadLineage
 from waypoint.backends.transcript_fs_remote_script import FOLLOWED_COPY_VIAS
 
-# Bounds on a walk over copies of copies.
-_MAX_DEPTH = 8
+if TYPE_CHECKING:
+    from waypoint.storage import Storage
+
+# The most copies a walk over copies of copies visits.
 _MAX_COPIES = 64
+# The first wait before a copy whose lineage is not written yet is asked about again.
+_RETRY_SECONDS = 2.0
+# The wait doubles up to this cap, then the copy is given up.
+_RETRY_CAP_SECONDS = 60.0
 
 
 class CopyRead(NamedTuple):
-    """How a tailer reads the copy a session moved onto: ``thread`` is the copy,
-    ``earlier`` the copies passed through to reach it, whose own records come
-    first, and ``quiet_history`` sets no session status from what is on disk when
-    it is first read."""
+    """The copy a session's tailer starts on."""
 
     thread: str
+    # Copies passed through to reach ``thread``; their own records come first.
     earlier: tuple[str, ...] = ()
+    # Whether the records already on disk set no session status.
     quiet_history: bool = False
+
+    @classmethod
+    def through(cls, hops: Sequence[str], quiet_history: bool = False) -> Self | None:
+        """The copy ending ``hops``, or ``None`` for no hops."""
+        return cls(hops[-1], tuple(hops[:-1]), quiet_history) if hops else None
+
+
+class Retry(NamedTuple):
+    # Monotonic time before which the candidate is not asked about again.
+    at: float
+    # The wait after that one.
+    wait: float
 
 
 @dataclass
 class CopyWatch:
-    """What a tailer's checks of its process's thread have settled."""
-
-    # Candidates whose lineage was not written yet: when to look again, and the
-    # wait after that.
-    retry: dict[str, tuple[float, float]] = field(default_factory=dict)
+    # Candidates whose lineage was not written yet.
+    retry: dict[str, Retry] = field(default_factory=dict)
     # Candidates that are not copies to follow, for as long as the tailer lives.
     rejected: set[str] = field(default_factory=set)
 
+    def skips(self, thread: str, now: float) -> bool:
+        return thread in self.rejected or (
+            (retry := self.retry.get(thread)) is not None and now < retry.at
+        )
+
+    def defer(self, thread: str, now: float) -> None:
+        """Ask about ``thread`` again after a longer wait, or give it up once the
+        wait has reached its cap."""
+        if (retry := self.retry.get(thread)) is None:
+            wait = _RETRY_SECONDS
+        elif retry.wait >= _RETRY_CAP_SECONDS:
+            self.rejected.add(thread)
+            return
+        else:
+            wait = min(retry.wait * 2, _RETRY_CAP_SECONDS)
+        self.retry[thread] = Retry(now + wait, wait)
+
 
 class CopyLookup(Protocol):
-    def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]: ...
+    def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]:
+        """The copies of ``parent_thread_id``. Never raises."""
+        ...
+
+
+class CopySource(CopyLookup, Protocol):
+    def thread_lineage(self, thread_id: str) -> ThreadLineage | None:
+        """The lineage ``thread_id``'s transcript records for itself; ``None`` when
+        there is no such transcript. Never raises."""
+        ...
+
+    def live_thread_id(self, pid: int, pane: str | None) -> str | None:
+        """The thread the claude process ``pid`` in tmux pane ``pane`` is writing
+        now, when the host says so cheaply; ``None`` otherwise. Never raises."""
+        ...
+
+
+class OwnedThreads:
+    """Whether a thread is the one another Waypoint session runs on, so not this
+    one's to follow. Reads the sessions on first use."""
+
+    def __init__(self, storage: "Storage", session_id: str) -> None:
+        self._storage = storage
+        self._session_id = session_id
+        self._threads: set[str] | None = None
+
+    def __call__(self, thread_id: str) -> bool:
+        if self._threads is None:
+            self._threads = {
+                thread
+                for other in self._storage.list_sessions()
+                if other.id != self._session_id
+                and isinstance(thread := other.transport_state.get("thread_id"), str)
+            }
+        return thread_id in self._threads
 
 
 def copy_hops(
@@ -56,9 +123,38 @@ def copy_hops(
         return []
     chain = ancestors[ancestors.index(thread_id) :]
     followed = {entry for entry, via in lineage if via in FOLLOWED_COPY_VIAS}
-    if not all(entry in followed for entry in chain):
+    if not followed.issuperset(chain):
         return []
     return [*chain[1:], tip]
+
+
+async def process_hops(
+    source: CopySource,
+    parent: str,
+    pid: int,
+    pane: str | None,
+    watch: CopyWatch,
+    owned: Callable[[str], bool],
+) -> list[str]:
+    """The copies the session's claude process has moved through, by its registry
+    entry and the lineage, or ``[]``. ``watch`` spaces out repeat lookups of one
+    candidate."""
+    live = await asyncio.to_thread(source.live_thread_id, pid, pane)
+    if live is None or live == parent:
+        return []
+    now = time.monotonic()
+    if watch.skips(live, now):
+        return []
+    found = await asyncio.to_thread(source.thread_lineage, live)
+    if found is None or (found.lineage is None and found.copied is not False):
+        # The copy's lineage is written a moment after the copy, so ask again.
+        watch.defer(live, now)
+        return []
+    hops = copy_hops(found.lineage or (), parent, live)
+    if not hops or any(owned(hop) for hop in hops):
+        watch.rejected.add(live)
+        return []
+    return hops
 
 
 async def newest_copy_hops(
@@ -74,11 +170,9 @@ async def newest_copy_hops(
     best: list[str] = []
     best_mtime = float("-inf")
     seen = {thread_id}
-    frontier: list[tuple[str, list[str]]] = [(thread_id, [])]
+    frontier: deque[tuple[str, list[str]]] = deque([(thread_id, [])])
     while frontier and len(seen) <= _MAX_COPIES:
-        parent, path = frontier.pop(0)
-        if len(path) >= _MAX_DEPTH:
-            continue
+        parent, path = frontier.popleft()
         for copy in await asyncio.to_thread(source.find_copy_successors, parent):
             if copy.id in seen or owned(copy.id):
                 continue

@@ -734,9 +734,8 @@ async def test_bg_task_one_shot_runs_with_the_account_dialog_opt_out(
     with patch.object(sq_module, "_run_one_shot_local", new=one_shot):
         await sq_module._run_side_question_bg(runtime, plugin, session.id, "sq-env")
 
-    one_shot.assert_awaited_once()
-    env = one_shot.await_args.kwargs["env"]  # type: ignore[union-attr]
-    assert env["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"] == "1"
+    (call,) = one_shot.await_args_list
+    assert call.kwargs["env"]["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"] == "1"
 
 
 async def test_bg_task_runs_in_the_launch_folder_when_the_folder_is_gone(

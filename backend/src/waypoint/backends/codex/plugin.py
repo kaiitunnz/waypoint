@@ -185,7 +185,6 @@ class CodexPlugin(DefaultLaunchContract):
     config_schema: type[PluginConfig] = CodexPluginConfig
     launch_target_schema: type[PluginLaunchTargetConfig] = CodexLaunchTargetConfig
     extra_env: dict[str, str] = {}
-    default_env: dict[str, str] = {}
     question_parks_turn = False
     capabilities = BackendCapabilities(
         is_structured=True,

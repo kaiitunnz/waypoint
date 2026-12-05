@@ -26,7 +26,6 @@ import asyncio
 import logging
 import posixpath
 import shutil
-import time
 import uuid
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -84,8 +83,9 @@ from waypoint.backends.claude_code.session_folder import (
 from waypoint.backends.claude_code.thread_copies import (
     CopyRead,
     CopyWatch,
-    copy_hops,
+    OwnedThreads,
     newest_copy_hops,
+    process_hops,
 )
 from waypoint.backends.claude_code.threads import (
     ClaudeThreadInfo,
@@ -145,10 +145,6 @@ _UNSET: Any = object()
 _CLEAR_SUCCESSOR_MAX_AGE_SECONDS = 120.0
 _CLEAR_LOOKUP_DEADLINE_SECONDS = 5.0
 _CLEAR_LOOKUP_INTERVAL_SECONDS = 0.5
-# The wait before a copy whose lineage is not written yet is looked at again,
-# doubling to the cap.
-_COPY_RETRY_SECONDS = 2.0
-_COPY_RETRY_CAP_SECONDS = 60.0
 # How long a cancel waits for a tailer that started on a copy to read it.
 _CANCEL_GRACE_SECONDS = 10.0
 
@@ -186,82 +182,11 @@ class ClaudeTtyPluginConfig(PluginConfig):
         return self
 
 
-_COPY_NOTE = "Claude moved this session to a copy of its conversation (thread {thread})"
-
-
-class _OwnedThreads:
-    """Whether a thread is the one another Waypoint session runs on, so not this
-    one's to follow. Reads the sessions on first use."""
-
-    def __init__(self, runtime: "SessionRuntime", session_id: str) -> None:
-        self._runtime = runtime
-        self._session_id = session_id
-        self._threads: set[str] | None = None
-
-    def __call__(self, thread_id: str) -> bool:
-        if self._threads is None:
-            self._threads = {
-                thread
-                for other in self._runtime.storage.list_sessions()
-                if other.id != self._session_id
-                and isinstance(thread := other.transport_state.get("thread_id"), str)
-            }
-        return thread_id in self._threads
-
-
 async def _note_copy(runtime: "SessionRuntime", session_id: str, tip: str) -> None:
-    await runtime._record_system_event(session_id, _COPY_NOTE.format(thread=tip))
-
-
-async def _process_hops(
-    runtime: "SessionRuntime",
-    session_id: str,
-    source: ClaudeTranscriptSource,
-    parent: str,
-    pid: int,
-    pane: str | None,
-    watch: CopyWatch | None,
-) -> list[str]:
-    """The copies a session's claude process has moved through, as its registry
-    entry and the lineage say, or ``[]``. With a ``watch``, a candidate whose
-    lineage is not written yet is asked again after a growing wait, until the wait
-    reaches its cap, and one that is not a copy to follow is not asked about
-    again."""
-    live = await asyncio.to_thread(source.live_thread_id, pid, pane)
-    if live is None or live == parent:
-        return []
-    now = time.monotonic()
-    retry = watch.retry.get(live) if watch is not None else None
-    if watch is not None and (
-        live in watch.rejected or (retry is not None and now < retry[0])
-    ):
-        return []
-    found = await asyncio.to_thread(source.thread_lineage, live)
-    if found is not None and found.copied is False:
-        hops: list[str] | None = []
-    elif found is None or found.lineage is None:
-        hops = None
-    else:
-        hops = copy_hops(found.lineage, parent, live)
-        owned = _OwnedThreads(runtime, session_id)
-        if any(owned(hop) for hop in hops):
-            hops = []
-    if hops is None:
-        # The copy's lineage is written a moment after the copy, so ask again.
-        if watch is not None:
-            if retry is not None and retry[1] >= _COPY_RETRY_CAP_SECONDS:
-                watch.rejected.add(live)
-            else:
-                delay = (
-                    min(retry[1] * 2, _COPY_RETRY_CAP_SECONDS)
-                    if retry
-                    else _COPY_RETRY_SECONDS
-                )
-                watch.retry[live] = (now + delay, delay)
-        return []
-    if not hops and watch is not None:
-        watch.rejected.add(live)
-    return hops
+    await runtime._record_system_event(
+        session_id,
+        f"Claude moved this session to a copy of its conversation (thread {tip})",
+    )
 
 
 class ClaudeTtyPlugin:
@@ -697,14 +622,14 @@ class ClaudeTtyPlugin:
         source = self._byte_source(
             runtime, session_id, thread_id, cwd, config_dir, launch_target
         )
-        hops = [
+        earlier = [
             (
                 hop,
                 self._byte_source(
                     runtime, session_id, hop, cwd, config_dir, launch_target
                 ),
             )
-            for hop in (copy.earlier if copy else ())
+            for hop in (copy.earlier if copy is not None else ())
         ]
         session = runtime.storage.get_session(session_id)
         backend_id = session.backend if session is not None else self.id
@@ -713,13 +638,15 @@ class ClaudeTtyPlugin:
             source=source,
             runtime=runtime,
             plugin=self,
-            start_at_end=start_at_end,
+            # A copy's own records are not in the event DB yet, so it is read from
+            # its start.
+            start_at_end=start_at_end and copy is None,
             context_window_resolver=self._context_window_resolver_for(
                 runtime, backend_id
             ),
-            copy_thread=copy.thread if copy else None,
-            replay_hops=hops,
-            quiet_history=copy.quiet_history if copy else False,
+            copy_thread=copy.thread if copy is not None else None,
+            replay_hops=earlier,
+            quiet_history=copy.quiet_history if copy is not None else False,
         )
         run = tailer.run() if after is None else _run_tailer_after(after, tailer)
         self._tailers[session_id] = _TailerRun(tailer, asyncio.create_task(run))
@@ -732,10 +659,7 @@ class ClaudeTtyPlugin:
                 # Started on a copy and not through it yet: stopping lets it emit
                 # the copy's records, which cancelling would lose.
                 run.tailer.stop()
-                with suppress(Exception):
-                    await asyncio.wait_for(
-                        asyncio.shield(run.task), _CANCEL_GRACE_SECONDS
-                    )
+                await asyncio.wait({run.task}, timeout=_CANCEL_GRACE_SECONDS)
             with suppress(Exception):
                 await cancel_and_wait(run.task)
 
@@ -767,7 +691,6 @@ class ClaudeTtyPlugin:
         parent = session.transport_state.get("thread_id")
         if not isinstance(parent, str) or not parent:
             return False
-        pane = session.transport_state.get("tmux_pane")
         launch_target = runtime._find_launch_target(session.launch_target_id)
         config_dir = self._config_dir(session)
         source = self._byte_source(
@@ -787,9 +710,7 @@ class ClaudeTtyPlugin:
             return False
         return await self._swap_thread(
             runtime,
-            session_id,
-            parent=parent,
-            pane=pane,
+            session,
             tip=successor,
             closed="Question closed: /clear started a new conversation",
         )
@@ -797,39 +718,38 @@ class ClaudeTtyPlugin:
     async def _swap_thread(
         self,
         runtime: "SessionRuntime",
-        session_id: str,
+        seen: SessionRecord,
         *,
-        parent: str,
-        pane: str | None,
         tip: str,
         closed: str,
         copy: CopyRead | None = None,
     ) -> bool:
-        """Move the session's tailer and thread id from ``parent`` to ``tip``, which
-        a copy reads through the copies before it. False when the session no
-        longer runs on ``parent`` in ``pane``."""
+        """Move the session's tailer and thread id to ``tip``, reading ``copy`` when
+        given. False when the session no longer runs on the thread and pane ``seen``
+        shows."""
         # Check and swap without yielding to the loop, so no relaunch or
         # terminate interleaves: one in flight has popped the tailer, and one
         # that finished has replaced the pane, even when it resumed this thread.
-        session = runtime.storage.get_session(session_id)
-        old = self._tailers.get(session_id)
+        session = runtime.storage.get_session(seen.id)
+        old = self._tailers.get(seen.id)
         if (
             session is None
             or old is None
             or old.task.done()
-            or session.transport_state.get("thread_id") != parent
-            or session.transport_state.get("tmux_pane") != pane
+            or any(
+                session.transport_state.get(key) != seen.transport_state.get(key)
+                for key in ("thread_id", "tmux_pane")
+            )
         ):
             return False
-        config_dir = self._config_dir(session)
         old.tailer.stop()
-        del self._tailers[session_id]
+        del self._tailers[seen.id]
         self._start_tailer(
             runtime,
-            session_id,
+            seen.id,
             tip,
             session.cwd,
-            config_dir=config_dir,
+            config_dir=self._config_dir(session),
             launch_target=runtime._find_launch_target(session.launch_target_id),
             # Starts after the old tailer's final drain, so events stay in
             # transcript order.
@@ -837,18 +757,38 @@ class ClaudeTtyPlugin:
             copy=copy,
         )
         await runtime.update_session_fields(
-            session_id,
+            seen.id,
             transport_state={**session.transport_state, "thread_id": tip},
             context_usage=None,
         )
-        await runtime.questions.close_open(session_id, closed)
+        await runtime.questions.close_open(seen.id, closed)
         if copy is not None:
-            await _note_copy(runtime, session_id, tip)
+            await _note_copy(runtime, seen.id, tip)
         log.info(
             "following onto a new thread",
-            extra={"session_id": session_id, "thread_id": tip},
+            extra={"session_id": seen.id, "thread_id": tip},
         )
         return True
+
+    async def _process_hops(
+        self,
+        runtime: "SessionRuntime",
+        session: SessionRecord,
+        source: ClaudeTranscriptSource,
+        watch: CopyWatch,
+    ) -> list[str]:
+        state = session.transport_state
+        parent, pid = state.get("thread_id"), state.get("pid")
+        if not isinstance(parent, str) or not isinstance(pid, int):
+            return []
+        return await process_hops(
+            source,
+            parent,
+            pid,
+            state.get("tmux_pane"),
+            watch,
+            OwnedThreads(runtime.storage, session.id),
+        )
 
     async def follow_process_thread(
         self,
@@ -857,52 +797,33 @@ class ClaudeTtyPlugin:
         source: ClaudeTranscriptSource,
         watch: CopyWatch,
     ) -> bool:
-        """Follow the session onto the copy its claude process has moved to, as
-        the process's registry entry says. ``session`` is the caller's read of
-        it, so a tick that finds nothing reads nothing else. Returns whether it
-        did, in which case the calling tailer has been stopped."""
-        state = session.transport_state
-        parent, pid, pane = (
-            state.get("thread_id"),
-            state.get("pid"),
-            state.get("tmux_pane"),
+        """Move the session onto the copy its claude process's registry entry names,
+        when the lineage shows it to be a copy of the session's thread. True when it
+        moved, in which case the tailer that asked has been stopped."""
+        copy = CopyRead.through(
+            await self._process_hops(runtime, session, source, watch)
         )
-        if not isinstance(parent, str) or not isinstance(pid, int):
-            return False
-        hops = await _process_hops(
+        return copy is not None and await self._swap_thread(
             runtime,
-            session.id,
-            source,
-            parent,
-            pid,
-            pane if isinstance(pane, str) else None,
-            watch,
-        )
-        if not hops:
-            return False
-        return await self._swap_thread(
-            runtime,
-            session.id,
-            parent=parent,
-            pane=pane if isinstance(pane, str) else None,
-            tip=hops[-1],
-            copy=CopyRead(hops[-1], tuple(hops[:-1])),
+            session,
+            tip=copy.thread,
+            copy=copy,
             closed="Question closed: the session moved to a copy of its conversation",
         )
 
-    async def _copied_hops(
+    async def _restore_hops(
         self, runtime: "SessionRuntime", session: SessionRecord, *, live_pane: bool
-    ) -> list[str]:
-        """The copies the session's conversation has continued in, ending with the
-        thread to run on, or ``[]`` to stay on its own. Call only where no tailer
-        is live on the session's thread.
+    ) -> CopyRead | None:
+        """The copy the session's conversation has continued in, or ``None`` to
+        stay on its own thread. Call only where no tailer is live on the session's
+        thread.
 
         A pane that may be alive (``live_pane``) on a host that can say which
         thread its process writes is asked; otherwise the copies' own lineage
         decides, and the most recently written thread wins."""
         parent = session.transport_state.get("thread_id")
         if not isinstance(parent, str) or not parent:
-            return []
+            return None
         launch_target = runtime._find_launch_target(session.launch_target_id)
         source = self._byte_source(
             runtime,
@@ -912,37 +833,27 @@ class ClaudeTtyPlugin:
             self._config_dir(session),
             launch_target,
         )
-        pid = session.transport_state.get("pid")
-        pane = session.transport_state.get("tmux_pane")
         try:
             if live_pane and source.follows_live:
-                if not isinstance(pid, int):
-                    return []
-                return await _process_hops(
-                    runtime,
-                    session.id,
-                    source,
-                    parent,
-                    pid,
-                    pane if isinstance(pane, str) else None,
-                    None,
+                hops = await self._process_hops(runtime, session, source, CopyWatch())
+            else:
+                hops = await newest_copy_hops(
+                    source, parent, OwnedThreads(runtime.storage, session.id)
                 )
-            hops = await newest_copy_hops(
-                source, parent, _OwnedThreads(runtime, session.id)
-            )
-            # A relaunch resumes the tip, which the CLI must be able to find.
-            if hops and not await self._conversation_exists(
-                hops[-1], session.cwd, launch_target, self._config_dir(session)
-            ):
-                return []
-            return hops
-        except Exception:  # noqa: BLE001
+                # A relaunch resumes the tip, which the CLI must be able to find.
+                if hops and not await self._conversation_exists(
+                    hops[-1], session.cwd, launch_target, self._config_dir(session)
+                ):
+                    hops = []
+        except Exception:
             log.warning(
                 "copy lookup failed",
                 extra={"session_id": session.id, "thread_id": parent},
                 exc_info=True,
             )
-            return []
+            return None
+        # A relaunched process sets the status itself, so what is on disk sets none.
+        return CopyRead.through(hops, quiet_history=not live_pane)
 
     def expected_interrupt(self, session_id: str) -> ExpectedInterrupt | None:
         run = self._tailers.get(session_id)
@@ -1116,9 +1027,9 @@ class ClaudeTtyPlugin:
             # records that are already in the event DB, unless the process has
             # moved onto a copy whose own records are not.
             launch_target = runtime._find_launch_target(session.launch_target_id)
-            hops = await self._copied_hops(runtime, session, live_pane=True)
-            if hops:
-                thread_id = hops[-1]
+            copy = await self._restore_hops(runtime, session, live_pane=True)
+            if copy is not None:
+                thread_id = copy.thread
                 await runtime.update_session_fields(
                     session.id,
                     transport_state={**state, "thread_id": thread_id},
@@ -1131,10 +1042,10 @@ class ClaudeTtyPlugin:
                     session.id,
                     thread_id,
                     session.cwd,
-                    start_at_end=not hops,
+                    start_at_end=True,
                     config_dir=self._config_dir(session),
                     launch_target=launch_target,
-                    copy=CopyRead(hops[-1], tuple(hops[:-1])) if hops else None,
+                    copy=copy,
                 )
             else:
                 log.warning(
@@ -1170,16 +1081,16 @@ class ClaudeTtyPlugin:
             permission_mode=session.permission_mode,
         )
 
-        # The pane is gone, so the copies' own lineage says where the
-        # conversation went on.
-        hops = await self._copied_hops(runtime, session, live_pane=False)
-        if hops:
-            thread_id = hops[-1]
+        copy = await self._restore_hops(runtime, session, live_pane=False)
+        if copy is not None:
+            thread_id = copy.thread
         effective_thread_id: str | None = None
         if thread_id and await self._conversation_exists(
             thread_id, session.cwd, launch_target, self._config_dir(session)
         ):
             effective_thread_id = thread_id
+        else:
+            copy = None
 
         if effective_thread_id:
             new_thread_id = effective_thread_id
@@ -1247,29 +1158,23 @@ class ClaudeTtyPlugin:
             if effective_thread_id
             else "Session reconnected (new thread)"
         )
-        copied = bool(hops) and effective_thread_id is not None
         await runtime._record_system_event(
             session.id, message, status=SessionStatus.IDLE
         )
-        if copied:
+        if copy is not None:
             await _note_copy(runtime, session.id, new_thread_id)
         # Resuming an existing thread reopens its already-populated transcript,
         # whose records are already in the event DB; tail from the end so they
-        # are not replayed. A new thread starts an empty file, so read from 0, as
-        # does a copy, whose own records are not in the DB yet.
+        # are not replayed. A new thread starts an empty file, so read from 0.
         self._start_tailer(
             runtime,
             session.id,
             new_thread_id,
             session.cwd,
-            start_at_end=effective_thread_id is not None and not copied,
+            start_at_end=effective_thread_id is not None,
             config_dir=self._config_dir(session),
             launch_target=launch_target,
-            copy=(
-                CopyRead(hops[-1], tuple(hops[:-1]), quiet_history=True)
-                if copied
-                else None
-            ),
+            copy=copy,
         )
         self._spawn_rate_limit_watcher(runtime, session)
 
@@ -1567,11 +1472,9 @@ class ClaudeTtyPlugin:
         session = runtime.get_session(session.id)
         session = await leave_removed_folder(runtime, session)
         state = session.transport_state
-        # The pane is gone, so the copies' own lineage says where the
-        # conversation went on.
-        hops = await self._copied_hops(runtime, session, live_pane=False)
-        if hops:
-            thread_id = hops[-1]
+        copy = await self._restore_hops(runtime, session, live_pane=False)
+        if copy is not None:
+            thread_id = copy.thread
 
         stored_args = state.get("launch_args")
         base_args = _scrub_session_args(
@@ -1649,23 +1552,18 @@ class ClaudeTtyPlugin:
         )
         # A resumed thread reopens its already-populated transcript (records are
         # in the event DB) so tail from the end; a fresh --session-id thread
-        # starts an empty file, so read from byte 0, as does a copy.
-        copied = bool(hops) and resumed
-        if copied:
+        # starts an empty file, so read from byte 0.
+        if copy is not None and resumed:
             await _note_copy(runtime, session.id, thread_id)
         self._start_tailer(
             runtime,
             session.id,
             thread_id,
             session.cwd,
-            start_at_end=resumed and not copied,
+            start_at_end=resumed,
             config_dir=self._config_dir(session),
             launch_target=launch_target,
-            copy=(
-                CopyRead(hops[-1], tuple(hops[:-1]), quiet_history=True)
-                if copied
-                else None
-            ),
+            copy=copy if resumed else None,
         )
         return True
 

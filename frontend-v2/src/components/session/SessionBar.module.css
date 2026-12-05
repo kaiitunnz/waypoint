@@ -44,6 +44,26 @@
   min-height: 44px;
   padding: 2px 4px;
   border-radius: var(--r);
+  /* A long press renames, so it must not select text or raise the system's callout. */
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.held {
+  background: var(--fill-raised);
+}
+
+/* The field takes the title's place and width. */
+.field {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+.field input {
+  height: 44px;
+  padding: 0 3px;
 }
 
 .nameRow {

@@ -28,13 +28,78 @@
   color: var(--faint);
 }
 
+/* Where the title renames: the title edits and the chevron switches. */
+.titleRow {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  margin: 0 -4px 0 -6px;
+}
+
+.rename {
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  cursor: text;
+}
+
+.switcher {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  border-radius: var(--r-sm);
+  color: var(--faint);
+}
+
+/* The field takes the title's width and grows with the draft, up to the room there is. The sizer
+   holds the draft in the field's type; both sit in one grid cell. */
+.field {
+  display: inline-grid;
+  flex: 0 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: min(160px, 100%);
+}
+
+.field > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.sizer {
+  visibility: hidden;
+  overflow: hidden;
+  padding: 0 8px;
+  font-family: var(--serif);
+  font-size: var(--f-head);
+  font-weight: 600;
+  line-height: 22px;
+  white-space: pre;
+}
+
+/* The border sits outside the title's line, so opening the field moves nothing. */
+.field input {
+  margin: -1px 0;
+}
+
 @media (hover: hover) and (pointer: fine) {
-  .switch:hover {
+  .switch:hover,
+  .rename:hover,
+  .switcher:hover {
     background: var(--fill-quiet);
+  }
+
+  .switcher:hover {
+    color: var(--text-strong);
   }
 }
 
-.switch:active {
+.switch:active,
+.switcher:active {
   background: var(--fill-raised);
 }
 
@@ -71,13 +136,22 @@
     gap: 0;
   }
 
-  /* A column item takes its text's width; cap it, allowing for the -6px side margins. */
+  /* A column item takes its text's width; cap it, allowing for the side margins. */
   .switch {
     max-width: calc(100% + 12px);
   }
 
+  .titleRow {
+    max-width: calc(100% + 10px);
+  }
+
   .name {
     max-width: 100%;
+    line-height: 20px;
+  }
+
+  .sizer,
+  .field input {
     line-height: 20px;
   }
 

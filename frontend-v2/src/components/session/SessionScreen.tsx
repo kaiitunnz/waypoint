@@ -18,6 +18,7 @@ import { useElementWidth } from "@waypoint/web-core/hooks/useElementWidth";
 import { useOptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
 import { useSessionScheduledMessages } from "@waypoint/web-core/hooks/useSessionScheduledMessages";
 import { useSessionStream } from "@waypoint/web-core/hooks/useSessionStream";
+import { useTitleEdit } from "@waypoint/web-core/hooks/useTitleEdit";
 import { useTurnStart } from "@waypoint/web-core/hooks/useTurnStart";
 import { COMPACT_HEADER_WIDTH, NAV_RAIL_WIDTH, railFolds } from "@waypoint/web-core/layoutRules";
 import { renderedPaneWidth } from "@waypoint/web-core/paneResize";
@@ -141,7 +142,10 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     },
     [id, setSession],
   );
-  const { onAction, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated });
+  const { onAction, rename, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated });
+  const titleEdit = useTitleEdit(session, rename);
+  // The title as the page shows it: the one being saved, until the server answers.
+  const shownTitle = titleEdit.title;
   // A second reattach, from the menu or the question form, would restart the session the
   // first one restored; the ref stops a second tap before the next render.
   const [reconnecting, setReconnecting] = useState(false);
@@ -174,11 +178,11 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   useEffect(() => {
     if (!session) return;
     const previous = document.title;
-    document.title = `${agentName} · ${session.title}`;
+    document.title = `${agentName} · ${shownTitle}`;
     return () => {
       document.title = previous;
     };
-  }, [session, agentName]);
+  }, [session, shownTitle, agentName]);
 
   // The chip's state is deferred with the turns: the transcript keeps its place only across a
   // change of turns, so a chip leaving on its own would shift the view.
@@ -311,7 +315,8 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   });
   const terminalMenu = <ActionMenu label="Terminal actions" title="Terminal" subtitle={agent} items={menus.terminal} />;
   const terminalViewRef = useRef<HTMLElement>(null);
-  const title = session?.title || "Session";
+  const title = shownTitle || "Session";
+  const edit = session ? titleEdit : null;
   const columns = panels.mode === "columns";
   const railColumn = panels.rail.inColumn;
   const sidePane: PanelControl =
@@ -543,7 +548,8 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                     title={title}
                     standing={standing}
                     agent={agent}
-                    onTitle={switcher.open}
+                    edit={edit}
+                    onSwitch={switcher.open}
                     rail={panels.rail}
                     pane={sidePane}
                     view={viewSwitch}
@@ -556,7 +562,8 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                     standing={standing}
                     agent={agent}
                     othersNeedYou={othersNeedYou}
-                    onTitle={switcher.open}
+                    edit={edit}
+                    onSwitch={switcher.open}
                     rail={columns ? panels.rail : undefined}
                     pane={columns ? sidePane : undefined}
                     view={viewSwitch}

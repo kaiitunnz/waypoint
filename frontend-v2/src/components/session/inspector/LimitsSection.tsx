@@ -36,7 +36,6 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
   const model = usagePanelModel(session, catalog);
   const bars = usageBars(model, now);
   const watch = model.contextWatch;
-  // A watch shows its row even before the first reading.
   if (bars.length === 0 && !watch) return null;
 
   return (

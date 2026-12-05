@@ -1,5 +1,5 @@
 /* Level with the Usage button's text, without growing the heading. The minimum height is the
-   Usage button's (`Button` size sm), so the heading keeps its height where there is none. */
+   Usage button's (`Button` size sm), so the heading keeps its height when the button is absent. */
 .actions {
   display: inline-flex;
   align-items: baseline;
@@ -70,7 +70,6 @@
   width: 100%;
 }
 
-/* The watch belongs to the context bar it follows, so it sits closer than the bars do to each other. */
 .watch {
   display: flex;
   flex-direction: column;
@@ -78,6 +77,7 @@
   font-size: var(--f-body);
 }
 
+/* Closer to the Context bar it follows. */
 .watch.attached {
   margin-top: -4px;
 }
@@ -89,7 +89,6 @@
   column-gap: 12px;
 }
 
-/* The title takes the width the chips leave. */
 .watchLead {
   display: flex;
   align-items: center;

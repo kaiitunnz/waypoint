@@ -19,18 +19,17 @@ interface LeadProps {
   truncate?: boolean;
 }
 
-// The lead's title, and why alerts do not reach it when they do not. A lead that is gone is
-// named by its id, a machine string.
+// The lead's title, and why alerts do not reach it when they do not.
 export function Lead({ summary, truncate = false }: LeadProps) {
   const { title, machine, suffix } = leadLine(summary, useWatchLead(summary));
   return (
     <span className={cx(styles.lead, truncate && styles.truncate)}>
       {truncate ? (
-        <Cut className={cx(styles.name, machine && styles.mono)} text={title} mono={machine}>
+        <Cut className={cx(styles.name, machine && "mono")} text={title} mono={machine}>
           {machine ? <FileName name={title} keep={ID_TAIL} /> : undefined}
         </Cut>
       ) : (
-        <span className={cx(styles.name, styles.wrap, machine && styles.mono)}>{title}</span>
+        <span className={cx(styles.name, styles.wrap, machine && "mono")}>{title}</span>
       )}
       {suffix ? <span className={styles.gone}>· {suffix}</span> : null}
     </span>

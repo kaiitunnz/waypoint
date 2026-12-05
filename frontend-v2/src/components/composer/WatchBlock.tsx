@@ -1,5 +1,6 @@
 "use client";
 
+import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { watchDetail } from "@waypoint/web-core/session/contextWatch";
 import type { ContextWatchSummary } from "@waypoint/web-core/types";
 import { splitPath } from "@waypoint/web-core/workspacePaths";
@@ -14,12 +15,11 @@ import styles from "./Usage.module.css";
 
 interface WatchBlockProps {
   summary: ContextWatchSummary;
-  now: number;
   controls: WatchControlsApi;
 }
 
-export function WatchBlock({ summary, now, controls }: WatchBlockProps) {
-  const detail = watchDetail(summary, now);
+export function WatchBlock({ summary, controls }: WatchBlockProps) {
+  const detail = watchDetail(summary, useServerNow(60_000));
   return (
     <section className={styles.block}>
       <header className={styles.head}>
@@ -59,7 +59,7 @@ export function WatchBlock({ summary, now, controls }: WatchBlockProps) {
         {detail.prompts.length > 0 ? (
           <div className={styles.full}>
             <dt>Custom prompts</dt>
-            <dd className={styles.code}>{detail.prompts.join(", ")}</dd>
+            <dd className="mono">{detail.prompts.join(", ")}</dd>
           </div>
         ) : null}
       </dl>

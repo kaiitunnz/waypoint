@@ -32,7 +32,7 @@ export function UsageControl({ session, catalog, onSession }: UsageControlProps)
   const { refresh, refreshing } = useUsageRefresh(session, onSession);
   const controls = useWatchControls(session, onSession);
 
-  if (!session || !model.hasUsage) return null;
+  if (!model.hasUsage) return null;
   const { contextPercent: percent, tone } = model;
   const summary = model.summary.join(". ");
 

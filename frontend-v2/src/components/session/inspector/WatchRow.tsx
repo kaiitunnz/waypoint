@@ -14,7 +14,7 @@ interface WatchRowProps {
   summary: ContextWatchSummary;
   now: number;
   controls: WatchControlsApi;
-  // It follows the Context bar, which it belongs to, so it sits closer to it.
+  // Whether the Context bar precedes it.
   attached: boolean;
 }
 

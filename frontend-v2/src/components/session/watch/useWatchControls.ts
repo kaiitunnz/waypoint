@@ -13,15 +13,14 @@ export interface WatchControlsApi {
   busy: boolean;
   hold: () => Promise<void>;
   release: () => Promise<void>;
-  // The Stop confirmation, owned by whatever stays mounted when a popover closes.
+  // The Stop confirmation is open.
   confirming: boolean;
   askStop: () => void;
   cancelStop: () => void;
   stop: () => Promise<void>;
 }
 
-// Hold, release and stop a session's context watch. A failure is a toast; a
-// success reads the session again, so the surface does not wait on the socket.
+// A success reads the session again, so the surface does not wait on the socket.
 export function useWatchControls(
   session: SessionRecord | null,
   onSession: (session: SessionRecord) => void,

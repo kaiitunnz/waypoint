@@ -12,7 +12,7 @@ export function meterTone(tone: UsageTone, calm: MeterTone): MeterTone {
 }
 
 // A tick on the bar: ahead of the fill, reached by it, or muted.
-export interface MeterMark {
+interface MeterMark {
   // 0 to 100.
   at: number;
   state: "ahead" | "crossed" | "quiet";
@@ -41,20 +41,17 @@ export function Meter({ value, tone = "working", label, className, marks }: Mete
       <Fill value={value} tone={tone} label={label} className={ticked ? undefined : className} />
     );
   if (!ticked) return track;
-  // The track clips its fill, so the ticks sit beside it in a box that does not.
   return (
     <span className={cx(styles.box, className)}>
       {track}
-      {value === null
-        ? null
-        : marks?.map((mark, index) => (
-            <i
-              key={index}
-              aria-hidden="true"
-              className={cx(styles.mark, styles[mark.state])}
-              style={{ left: `${Math.min(100, Math.max(0, mark.at))}%` }}
-            />
-          ))}
+      {marks?.map((mark, index) => (
+        <i
+          key={index}
+          aria-hidden="true"
+          className={cx(styles.mark, styles[mark.state])}
+          style={{ left: `${Math.min(100, Math.max(0, mark.at))}%` }}
+        />
+      ))}
     </span>
   );
 }

@@ -3,7 +3,6 @@
 import { useState } from "react";
 
 import { humaniseBackend, type BackendCatalog } from "@waypoint/web-core/backends";
-import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { sessionCoverageLabel, type TokenCount, type UsagePanelModel } from "@waypoint/web-core/session/usagePanel";
 import {
   formatRateLimitWindowReset,
@@ -42,15 +41,12 @@ interface UsagePanelProps {
   catalog: BackendCatalog;
   onRefresh: () => void;
   refreshing: boolean;
-  // The means to hold or stop the context watch the model carries.
   controls: WatchControlsApi;
 }
 
 export function UsagePanel({ model, catalog, onRefresh, refreshing, controls }: UsagePanelProps) {
   const [explained, setExplained] = useState(false);
-  const now = useServerNow(60_000);
-  const { contextWatch: watch } = model;
-  const { contextUsage, tokenUsage, rateLimitUsage } = model;
+  const { contextUsage, tokenUsage, rateLimitUsage, contextWatch } = model;
   const windowSize = model.contextWindowTokens !== null ? formatTokens(model.contextWindowTokens) : "—";
 
   return (
@@ -155,7 +151,7 @@ export function UsagePanel({ model, catalog, onRefresh, refreshing, controls }: 
         </section>
       ) : null}
 
-      {watch ? <WatchBlock summary={watch} now={now} controls={controls} /> : null}
+      {contextWatch ? <WatchBlock summary={contextWatch} controls={controls} /> : null}
 
       {tokenUsage ? (
         <section className={styles.block}>

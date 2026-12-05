@@ -11,8 +11,7 @@ interface FileNameProps {
   positions?: ReadonlyArray<number>;
   title?: string;
   className?: string;
-  // How many characters before the extension stay with it: 6, or more for a name with no
-  // extension whose end tells it apart, such as an id.
+  // How many characters before the extension stay with it; an id keeps more.
   keep?: number;
 }
 

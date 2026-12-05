@@ -12,8 +12,6 @@ import { useSessionsData, useShellData } from "@/lib/shell-data";
 // unmount a lead line, so a reopened popover names the lead at once while it reads again.
 const READ = new Map<string, SessionRecord | null>();
 
-// The live feed lists live and pinned sessions only, so a lead that has exited is read once by
-// id: it exists (exited) or it is gone (deleted).
 export function useWatchLead(summary: ContextWatchSummary): LeadLookup {
   const { host, token } = useShellData();
   const { sessions } = useSessionsData();

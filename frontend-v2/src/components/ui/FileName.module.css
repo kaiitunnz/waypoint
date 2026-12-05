@@ -16,7 +16,7 @@
 }
 
 /* The box that draws the ellipsis takes no pointer, so Safari shows no tooltip of its own for the
-   cut text beside the name's own. */
+   cut text; a reveal or a title around the name is the only one. */
 .head {
   min-width: 0;
   overflow: hidden;

@@ -17,9 +17,12 @@ const MAX_WIDTH = 448;
 const MARGIN = 8;
 
 // Whether the element, or anything inside it, is wider than the room it was given. A box a pixel
-// wide holds text for assistive technology (`FileName`'s whole name), not for the eye.
+// across holds text for assistive technology (`FileName`'s whole name), not for the eye; a box
+// that has collapsed to nothing in width keeps its height, so it still counts.
 function isCut(root: HTMLElement): boolean {
-  return [root, ...root.querySelectorAll<HTMLElement>("*")].some((node) => node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1);
+  return [root, ...root.querySelectorAll<HTMLElement>("*")].some(
+    (node) => (node.clientWidth > 1 || node.clientHeight > 1) && node.scrollWidth > node.clientWidth + 1,
+  );
 }
 
 interface RevealOptions {

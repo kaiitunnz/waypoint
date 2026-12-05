@@ -18,7 +18,7 @@ export function useWatchLead(summary: ContextWatchSummary, sessionId: string | n
   const [fetched, setFetched] = useState<ReadonlyMap<string, SessionRecord | null>>(() => new Map(READ));
   const leadId = summary.lead_id;
   const gone = Boolean(summary.lead_gone);
-  const needsRead = leadId !== sessionId && leadNeedsRead(sessions, leadId);
+  const needsRead = leadNeedsRead(sessions, leadId, sessionId);
 
   // Read again when the lead goes and when the history changes: a lead that exited may since
   // have been deleted.

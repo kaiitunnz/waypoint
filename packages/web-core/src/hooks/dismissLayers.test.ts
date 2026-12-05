@@ -1,15 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { dialogOpenAbove, nextLayer, registerDialogLayer } from "./dismissLayers";
-
-const panel = { current: null };
+import { dialogOpenAbove, nextLayer, openDialogLayer } from "./dismissLayers";
 
 describe("dismiss layers", () => {
-  it("sees a dialog opened after a layer, and none opened before it", () => {
+  it("sees a dialog opened after a layer until it is forgotten", () => {
     const before = nextLayer();
     const popover = nextLayer();
     expect(dialogOpenAbove(popover)).toBe(false);
-    const forget = registerDialogLayer(nextLayer(), panel);
+    const forget = openDialogLayer();
     expect(dialogOpenAbove(popover)).toBe(true);
     expect(dialogOpenAbove(before)).toBe(true);
     forget();
@@ -17,17 +15,16 @@ describe("dismiss layers", () => {
   });
 
   it("does not count a dialog the layer opened over", () => {
-    const dialog = nextLayer();
-    const forget = registerDialogLayer(dialog, panel);
+    const forget = openDialogLayer();
     const popover = nextLayer();
     expect(dialogOpenAbove(popover)).toBe(false);
     forget();
   });
 
-  it("keeps a dialog until it is forgotten", () => {
+  it("keeps a dialog until its own forget", () => {
     const layer = nextLayer();
-    const first = registerDialogLayer(nextLayer(), panel);
-    const second = registerDialogLayer(nextLayer(), panel);
+    const first = openDialogLayer();
+    const second = openDialogLayer();
     first();
     expect(dialogOpenAbove(layer)).toBe(true);
     second();

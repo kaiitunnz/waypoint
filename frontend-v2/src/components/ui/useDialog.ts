@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, type RefObject } from "react";
 
-import { nextLayer, registerDialogLayer } from "@waypoint/web-core/hooks/dismissLayers";
+import { openDialogLayer } from "@waypoint/web-core/hooks/dismissLayers";
 import { isDialogSubmitKey, trapTabFocus } from "@waypoint/web-core/keyboard";
 
 // Open dialogs, topmost last: only the topmost answers Escape, so a sheet opened
@@ -14,9 +14,8 @@ let scrollLocks = 0;
 // close, Tab stays inside, Escape closes the topmost, and the page behind does
 // not scroll. With `onSubmit`, Enter runs the dialog's primary action: from a
 // single-line field, or with no field focused; Cmd/Ctrl+Enter from a multi-line
-// one; never while another control has focus. An opener that has gone, as a
-// button does once what it acted on is removed, gives the focus to the dialog
-// under this one, else to `returnFocus`.
+// one; never while another control has focus. See `focusAfter` for an opener
+// that has gone.
 export function useDialog(
   open: boolean,
   onClose: () => void,
@@ -39,7 +38,7 @@ export function useDialog(
     }
     const opener = document.activeElement as HTMLElement | null;
     stack.push(panel);
-    const forget = registerDialogLayer(nextLayer(), panel);
+    const forget = openDialogLayer();
     if (scrollLocks++ === 0) {
       document.body.style.overflow = "hidden";
     }

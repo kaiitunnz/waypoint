@@ -203,9 +203,9 @@ export function thresholdMarks(summary: ContextWatchSummary, fraction: number | 
 export type LeadLookup = { kind: "unknown" } | { kind: "found"; title: string } | { kind: "missing" };
 
 // Whether the lead is outside the live feed, which lists live and pinned sessions only, so
-// it has to be read by id.
-export function leadNeedsRead(sessions: readonly SessionRecord[] | null, leadId: string): boolean {
-  return sessions !== null && !sessions.some((session) => session.id === leadId);
+// it has to be read by id. The watched session, as its own lead, is never read.
+export function leadNeedsRead(sessions: readonly SessionRecord[] | null, leadId: string, sessionId: string | null): boolean {
+  return leadId !== sessionId && sessions !== null && !sessions.some((session) => session.id === leadId);
 }
 
 // The lead among the sessions the feed holds, else among the ones read by id.

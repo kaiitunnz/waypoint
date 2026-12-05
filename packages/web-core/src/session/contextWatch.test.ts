@@ -43,8 +43,8 @@ describe("watchState", () => {
 
   it("rounds a threshold tie to the even percent, as the backend's alert text does", () => {
     const at = (threshold: number) => watchState(summary({ level: "first", first: threshold })).alertedAt;
-    expect([0.625, 0.125, 0.675, 0.825].map(at)).toEqual([62, 12, 68, 82]);
-    expect([0.615, 0.635, 0.605].map(at)).toEqual([62, 64, 60]);
+    expect([0.625, 0.125, 0.675, 0.825, 0.615, 0.635, 0.605].map(at)).toEqual([62, 12, 68, 82, 62, 64, 60]);
+    expect([0.62500001, 0.62499999].map(at)).toEqual([63, 62]);
   });
 
   it("puts a hold, a compaction and a park before everything else", () => {
@@ -304,9 +304,13 @@ describe("lead lookup", () => {
   });
 
   it("needs a read only for a lead the loaded feed does not list", () => {
-    expect(leadNeedsRead(null, "lead-1")).toBe(false);
-    expect(leadNeedsRead([record("lead-1", "Lead")], "lead-1")).toBe(false);
-    expect(leadNeedsRead([record("other", "Other")], "lead-1")).toBe(true);
+    expect(leadNeedsRead(null, "lead-1", "target-1")).toBe(false);
+    expect(leadNeedsRead([record("lead-1", "Lead")], "lead-1", "target-1")).toBe(false);
+    expect(leadNeedsRead([record("other", "Other")], "lead-1", "target-1")).toBe(true);
+  });
+
+  it("never reads the watched session, which can be its own lead", () => {
+    expect(leadNeedsRead([record("other", "Other")], "target-1", "target-1")).toBe(false);
   });
 });
 

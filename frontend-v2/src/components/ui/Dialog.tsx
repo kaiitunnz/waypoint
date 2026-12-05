@@ -36,7 +36,7 @@ interface DialogProps {
   // The dialog's primary action, run by Enter (see `useDialog`). Omit it for a
   // dialog without one, whose Enter then does nothing.
   onSubmit?: () => void;
-  // Where the focus goes on close when the element that opened the dialog has gone.
+  // Takes the focus on close when the opener has gone (see `useDialog`).
   returnFocus?: RefObject<HTMLElement | null>;
 }
 

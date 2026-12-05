@@ -497,7 +497,7 @@ class TranscriptTailer:
             ):
                 self._registry_elapsed = 0.0
                 if await self._plugin.follow_process_thread(
-                    self._runtime, self._session_id, self._moves, self._copy_watch
+                    self._runtime, session, self._moves, self._copy_watch
                 ):
                     # This tailer was replaced; it finishes with a last drain.
                     continue

@@ -812,15 +812,16 @@ class ClaudeTtyPlugin:
     async def follow_process_thread(
         self,
         runtime: "SessionRuntime",
-        session_id: str,
+        session: SessionRecord,
         source: ClaudeTranscriptSource,
         watch: CopyWatch,
     ) -> bool:
         """Follow the session onto the copy its claude process has moved to, as
-        the process's registry entry says. Returns whether it did, in which case
-        the calling tailer has been stopped."""
-        session = runtime.storage.get_session(session_id)
-        if session is None or session.launch_target_id:
+        the process's registry entry says. ``session`` is the caller's read of
+        it, so a tick that finds nothing reads nothing else. Returns whether it
+        did, in which case the calling tailer has been stopped."""
+        session_id = session.id
+        if session.launch_target_id:
             return False
         state = session.transport_state
         parent, pid, pane = (

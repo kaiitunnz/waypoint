@@ -323,7 +323,10 @@ async def test_the_tick_follows_a_process_that_moved_onto_a_copy(
     source = _source(C, ThreadLineage(1.0, LINEAGE_C))
 
     assert (
-        await plugin.follow_process_thread(runtime, "s1", source, CopyWatch()) is True
+        await plugin.follow_process_thread(
+            runtime, runtime.storage.session, source, CopyWatch()
+        )
+        is True
     )
 
     source.live_thread_id.assert_called_once_with(PID, "%0")
@@ -344,7 +347,9 @@ async def test_the_tick_walks_a_chain_through_the_middle_copy(
     old = _old_tailer(plugin)
     source = _source(D, ThreadLineage(1.0, LINEAGE_D))
 
-    assert await plugin.follow_process_thread(runtime, "s1", source, CopyWatch())
+    assert await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, CopyWatch()
+    )
 
     new: Any = plugin._tailers["s1"].tailer
     assert new.kwargs["copy_thread"] == D
@@ -360,7 +365,9 @@ async def test_the_tick_does_nothing_while_the_process_is_on_its_thread(
     old = _old_tailer(plugin)
     source = _source(live, None)
 
-    assert not await plugin.follow_process_thread(runtime, "s1", source, CopyWatch())
+    assert not await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, CopyWatch()
+    )
 
     source.thread_lineage.assert_not_called()
     old.cancel()
@@ -370,7 +377,9 @@ async def test_the_tick_skips_remote_sessions(plugin: ClaudeTtyPlugin) -> None:
     runtime = _tick_runtime(_session(launch_target_id="box"))
     source = _source(C, ThreadLineage(1.0, LINEAGE_C))
 
-    assert not await plugin.follow_process_thread(runtime, "s1", source, CopyWatch())
+    assert not await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, CopyWatch()
+    )
 
     source.live_thread_id.assert_not_called()
 
@@ -384,8 +393,12 @@ async def test_the_tick_rejects_a_lineage_that_is_not_a_followed_copy_once(
     source = _source(D, fork)
     watch = CopyWatch()
 
-    assert not await plugin.follow_process_thread(runtime, "s1", source, watch)
-    assert not await plugin.follow_process_thread(runtime, "s1", source, watch)
+    assert not await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, watch
+    )
+    assert not await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, watch
+    )
 
     source.thread_lineage.assert_called_once_with(D)
     old.cancel()
@@ -399,7 +412,9 @@ async def test_the_tick_does_not_take_a_thread_another_session_runs_on(
     old = _old_tailer(plugin)
     source = _source(C, ThreadLineage(1.0, LINEAGE_C))
 
-    assert not await plugin.follow_process_thread(runtime, "s1", source, CopyWatch())
+    assert not await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, CopyWatch()
+    )
 
     source.thread_lineage.assert_not_called()
     old.cancel()
@@ -415,19 +430,27 @@ async def test_the_tick_retries_a_missing_lineage_with_backoff(
     clock = [100.0]
     monkeypatch.setattr(plugin_mod.time, "monotonic", lambda: clock[0])
 
-    assert not await plugin.follow_process_thread(runtime, "s1", source, watch)
+    assert not await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, watch
+    )
     clock[0] += 1
-    assert not await plugin.follow_process_thread(runtime, "s1", source, watch)
+    assert not await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, watch
+    )
     assert source.thread_lineage.call_count == 1  # inside the wait
 
     clock[0] += 2
-    assert not await plugin.follow_process_thread(runtime, "s1", source, watch)
+    assert not await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, watch
+    )
     assert source.thread_lineage.call_count == 2
     assert watch.retry[C][1] == 4.0  # the wait doubles
 
     source.thread_lineage.return_value = ThreadLineage(1.0, LINEAGE_C)
     clock[0] += 5
-    assert await plugin.follow_process_thread(runtime, "s1", source, watch)
+    assert await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, watch
+    )
     old.cancel()
 
 
@@ -444,7 +467,9 @@ async def test_the_tick_yields_to_a_relaunch_during_its_lookup(
 
     source.thread_lineage.side_effect = relaunch
 
-    assert not await plugin.follow_process_thread(runtime, "s1", source, CopyWatch())
+    assert not await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, CopyWatch()
+    )
 
     runtime.update_session_fields.assert_not_called()
     old.cancel()

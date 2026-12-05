@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 import { cx } from "@/lib/cx";
@@ -36,6 +36,8 @@ interface DialogProps {
   // The dialog's primary action, run by Enter (see `useDialog`). Omit it for a
   // dialog without one, whose Enter then does nothing.
   onSubmit?: () => void;
+  // Where the focus goes on close when the element that opened the dialog has gone.
+  returnFocus?: RefObject<HTMLElement | null>;
 }
 
 // Opaque with a scrim: dialogs carry text, so they are never glass.
@@ -54,12 +56,13 @@ function Surface({
   tall,
   hideClose,
   onSubmit,
+  returnFocus,
   variant,
 }: DialogProps & { variant: "sheet" | "modal" }) {
   const panel = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState(0);
   const dragStart = useRef<number | null>(null);
-  useDialog(open, onClose, panel, onSubmit);
+  useDialog(open, onClose, panel, onSubmit, returnFocus);
 
   if (!open || typeof document === "undefined") {
     return null;

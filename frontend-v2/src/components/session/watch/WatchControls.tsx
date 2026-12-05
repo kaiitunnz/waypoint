@@ -1,5 +1,7 @@
 "use client";
 
+import type { RefObject } from "react";
+
 import { holdAction } from "@waypoint/web-core/session/contextWatch";
 import type { ContextWatchSummary } from "@waypoint/web-core/types";
 
@@ -45,15 +47,16 @@ export function WatchControls({ summary, controls }: WatchControlsProps) {
 
 // Rendered by the surface that owns the controls: a popover that opened Stop is
 // closed by the first click in the dialog, and would take its own dialog with it.
-export function WatchStopDialog({ controls }: { controls: WatchControlsApi }) {
+export function WatchStopDialog({ controls, returnFocus }: { controls: WatchControlsApi; returnFocus: RefObject<HTMLElement | null> }) {
   return (
     <ConfirmDialog
       open={controls.confirming}
       title="Stop watching this session?"
-      detail="Its lead stops getting context alerts. Only a lead can start a new watch."
+      detail="Its lead stops getting context alerts."
       confirmLabel="Stop watch"
       onConfirm={controls.stop}
       onClose={controls.cancelStop}
+      returnFocus={returnFocus}
     />
   );
 }

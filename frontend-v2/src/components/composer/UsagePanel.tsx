@@ -151,7 +151,7 @@ export function UsagePanel({ model, catalog, onRefresh, refreshing, controls }: 
         </section>
       ) : null}
 
-      {contextWatch ? <WatchBlock summary={contextWatch} controls={controls} /> : null}
+      {contextWatch ? <WatchBlock summary={contextWatch} sessionId={model.sessionId} controls={controls} /> : null}
 
       {tokenUsage ? (
         <section className={styles.block}>

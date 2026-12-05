@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
@@ -33,6 +33,7 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
   const [open, setOpen] = useState(false);
   const { refresh, refreshing } = useUsageRefresh(session, onSession);
   const controls = useWatchControls(session, onSession);
+  const refreshButton = useRef<HTMLButtonElement>(null);
   const model = usagePanelModel(session, catalog);
   const bars = usageBars(model, now);
   const watch = model.contextWatch;
@@ -45,6 +46,7 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
         action={
           <span className={styles.actions}>
             <IconButton
+              ref={refreshButton}
               label={refreshing ? "Refreshing usage" : "Refresh usage"}
               size="sm"
               className={styles.refresh}
@@ -78,7 +80,7 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
               />
             </li>
           ))}
-          {watch ? <WatchRow summary={watch} now={now} controls={controls} attached={bars.some((bar) => bar.kind === "context")} /> : null}
+          {watch ? <WatchRow summary={watch} sessionId={session.id} now={now} controls={controls} attached={bars.some((bar) => bar.kind === "context")} /> : null}
         </ul>
       </Section>
       <Dialog open={open} onClose={() => setOpen(false)} title="Usage">
@@ -90,7 +92,7 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
           refreshing={refreshing}
         />
       </Dialog>
-      <WatchStopDialog controls={controls} />
+      <WatchStopDialog controls={controls} returnFocus={refreshButton} />
     </>
   );
 }

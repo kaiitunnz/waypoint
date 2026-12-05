@@ -15,13 +15,15 @@ const ID_TAIL = 8;
 
 interface LeadProps {
   summary: ContextWatchSummary;
+  // The watched session, which can be its own lead.
+  sessionId: string | null;
   // One line, cut with a reveal; the reason alerts do not arrive stays visible after the cut.
   truncate?: boolean;
 }
 
 // The lead's title, and why alerts do not reach it when they do not.
-export function Lead({ summary, truncate = false }: LeadProps) {
-  const { title, machine, suffix } = leadLine(summary, useWatchLead(summary));
+export function Lead({ summary, sessionId, truncate = false }: LeadProps) {
+  const { title, machine, suffix } = leadLine(summary, useWatchLead(summary, sessionId), sessionId);
   return (
     <span className={cx(styles.lead, truncate && styles.truncate)}>
       {truncate ? (

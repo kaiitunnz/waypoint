@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -12,9 +12,10 @@ interface ConfirmDialogProps {
   confirmLabel: string;
   onConfirm: () => void | Promise<void>;
   onClose: () => void;
+  returnFocus?: RefObject<HTMLElement | null>;
 }
 
-export function ConfirmDialog({ open, title, detail, confirmLabel, onConfirm, onClose }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, title, detail, confirmLabel, onConfirm, onClose, returnFocus }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
 
   async function confirm() {
@@ -33,6 +34,7 @@ export function ConfirmDialog({ open, title, detail, confirmLabel, onConfirm, on
       open={open}
       onClose={onClose}
       title={title}
+      returnFocus={returnFocus}
       onSubmit={busy ? undefined : () => void confirm()}
       footer={
         <>

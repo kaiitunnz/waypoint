@@ -12,15 +12,16 @@ import { useSessionsData, useShellData } from "@/lib/shell-data";
 // unmount a lead line, so a reopened popover names the lead at once while it reads again.
 const READ = new Map<string, SessionRecord | null>();
 
-export function useWatchLead(summary: ContextWatchSummary): LeadLookup {
+export function useWatchLead(summary: ContextWatchSummary, sessionId: string | null): LeadLookup {
   const { host, token } = useShellData();
-  const { sessions } = useSessionsData();
+  const { sessions, historyRevision } = useSessionsData();
   const [fetched, setFetched] = useState<ReadonlyMap<string, SessionRecord | null>>(() => new Map(READ));
   const leadId = summary.lead_id;
   const gone = Boolean(summary.lead_gone);
-  const needsRead = leadNeedsRead(sessions, leadId);
+  const needsRead = leadId !== sessionId && leadNeedsRead(sessions, leadId);
 
-  // Read again when the lead goes: a lead that exited may since have been deleted.
+  // Read again when the lead goes and when the history changes: a lead that exited may since
+  // have been deleted.
   useEffect(() => {
     if (!needsRead) return;
     let cancelled = false;
@@ -33,7 +34,7 @@ export function useWatchLead(summary: ContextWatchSummary): LeadLookup {
     return () => {
       cancelled = true;
     };
-  }, [host, token, leadId, gone, needsRead]);
+  }, [host, token, leadId, gone, needsRead, historyRevision]);
 
   return useMemo(() => lookupLead(sessions, leadId, fetched), [sessions, leadId, fetched]);
 }

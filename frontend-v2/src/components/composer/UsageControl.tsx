@@ -81,7 +81,7 @@ export function UsageControl({ session, catalog, onSession }: UsageControlProps)
           refreshing={refreshing}
         />
       </Flyout>
-      <WatchStopDialog controls={controls} />
+      <WatchStopDialog controls={controls} returnFocus={trigger} />
     </>
   );
 }

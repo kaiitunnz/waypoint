@@ -3,6 +3,7 @@ import { splitFileName } from "@waypoint/web-core/workspacePaths";
 import { cx } from "@/lib/cx";
 
 import { HighlightedText } from "./HighlightedText";
+import { VisuallyHidden } from "./VisuallyHidden";
 import styles from "./FileName.module.css";
 
 interface FileNameProps {
@@ -30,7 +31,7 @@ export function FileName({ name, positions = [], title, className, keep }: FileN
       <span className={styles.tail} aria-hidden="true">
         <HighlightedText text={tail} positions={positions.map((position) => position - head.length)} />
       </span>
-      <span className={styles.whole}>{name}</span>
+      <VisuallyHidden>{name}</VisuallyHidden>
     </span>
   );
 }

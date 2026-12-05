@@ -9,16 +9,18 @@ import { PathLabel } from "@/components/session/cards/PathLabel";
 import { Lead } from "@/components/session/watch/Lead";
 import { WatchControls } from "@/components/session/watch/WatchControls";
 import type { WatchControlsApi } from "@/components/session/watch/useWatchControls";
+import { VisuallyHidden } from "@/components/ui/VisuallyHidden";
 import { cx } from "@/lib/cx";
 
 import styles from "./Usage.module.css";
 
 interface WatchBlockProps {
   summary: ContextWatchSummary;
+  sessionId: string | null;
   controls: WatchControlsApi;
 }
 
-export function WatchBlock({ summary, controls }: WatchBlockProps) {
+export function WatchBlock({ summary, sessionId, controls }: WatchBlockProps) {
   const detail = watchDetail(summary, useServerNow(60_000));
   return (
     <section className={styles.block}>
@@ -28,14 +30,19 @@ export function WatchBlock({ summary, controls }: WatchBlockProps) {
       </header>
       <p className={styles.line}>
         <span className={cx(styles.watchState, detail.state.warn && styles.warn)}>{detail.line}</span>
-        {detail.when ? <span className={styles.watchWhen}>{detail.when}</span> : null}
+        {detail.when ? (
+          <>
+            <VisuallyHidden>, </VisuallyHidden>
+            <span className={styles.watchWhen}>{detail.when}</span>
+          </>
+        ) : null}
       </p>
       {detail.gloss ? <p className={styles.muted}>{detail.gloss}</p> : null}
       <dl className={cx(styles.meta, styles.watchMeta)}>
         <div>
           <dt>Lead</dt>
           <dd>
-            <Lead summary={summary} />
+            <Lead summary={summary} sessionId={sessionId} />
           </dd>
         </div>
         <div>

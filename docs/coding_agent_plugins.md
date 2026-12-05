@@ -1001,13 +1001,12 @@ closes its open questions.
   conversation record. The copy is resumed when the CLI can find it, otherwise
   its parent.
 - Copies are followed live for local sessions. A remote launch target finds its
-  copies at restore and relaunch, since its process is not in a pane Waypoint can
-  name. Thread import, forks, side questions, the structured transport and the
-  generic `tmux` transport keep the thread the session records, as does a
-  `/resume` onto an unrelated thread. An exited session switched to an account
-  profile finds its copy when the profile shares the transcript store. A backend
-  restart while a copy's own records are unread resumes at the copy's end, so
-  those records do not appear in the session.
+  copies at restore and relaunch. Thread import, forks, side questions, the
+  structured transport and the generic `tmux` transport keep the thread the
+  session records, as does a `/resume` onto an unrelated thread. An exited
+  session switched to an account profile finds its copy when the profile shares
+  the transcript store. A backend restart while a copy's own records are unread
+  resumes at the copy's end, so those records do not appear in the session.
 
 Claude moves a session's transcript into another project folder when the
 session changes its working folder (`EnterWorktree`, `ExitWorktree`, `/cd`) and

@@ -3303,15 +3303,26 @@ WatchGroundingOption = Annotated[
         "park and wait.",
     ),
 ]
-WatchForceOption = Annotated[
-    bool,
-    typer.Option(
+
+
+def _force_option(overrides: str) -> Any:
+    return typer.Option(
         "--force",
-        help="After inspecting the target: go ahead though it is interrupted, "
-        "errored or waiting, a compaction went out in the last minute, or the "
-        "last send is unconfirmed, replacing a compaction in flight.",
+        help=f"After inspecting the target: go ahead though {overrides}, replacing "
+        "a pair in flight, and take this command's own unconfirmed send as sent.",
+    )
+
+
+CompactForceOption = Annotated[
+    bool,
+    _force_option(
+        "it is interrupted, errored or waiting, or a pair went out in the last minute"
     ),
 ]
+SelfCompactForceOption = Annotated[
+    bool, _force_option("a pair went out in the last minute")
+]
+ParkForceOption = Annotated[bool, _force_option("it is interrupted or errored")]
 
 
 @watch_app.command("start")
@@ -3467,7 +3478,7 @@ def watch_compact(
             help="The target was already compacted: send only the grounding.",
         ),
     ] = False,
-    force: WatchForceOption = False,
+    force: CompactForceOption = False,
 ) -> None:
     """Compact a session: send its compact command, then the grounding message."""
     if session_id == _own_session_id():
@@ -3484,7 +3495,7 @@ def watch_compact(
 def watch_self_compact(
     ctx: typer.Context,
     grounding: WatchGroundingOption,
-    force: WatchForceOption = False,
+    force: SelfCompactForceOption = False,
 ) -> None:
     """Compact this session once its turn ends. Run it as the last tool call of
     the turn."""
@@ -3511,7 +3522,7 @@ def watch_park(
             "before follow-up work.",
         ),
     ],
-    force: WatchForceOption = False,
+    force: ParkForceOption = False,
 ) -> None:
     """Ask a watched session to park for compaction and record that."""
     _emit(

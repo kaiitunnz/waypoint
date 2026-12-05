@@ -1056,9 +1056,7 @@ async def test_force_compacts_an_interrupted_target_and_logs_what_it_overrode(
     await world.service.start_watch(sid, L)
     with pytest.raises(HTTPException) as err:
         await world.service.compact(sid, PROCEED)
-    assert "needs a person first; inspect it, then re-run with --force" in (
-        err.value.detail
-    )
+    assert "needs a person first; force overrides this" in err.value.detail
     assert world.deliver.texts(sid) == []
     result = await world.service.compact(sid, PROCEED, force=True)
     assert world.deliver.texts(sid) == ["/compact", G]
@@ -1099,9 +1097,66 @@ async def test_force_replaces_a_compaction_in_flight_but_not_one_mid_send(
     pair.sending, live.effects_running = False, False
     await world.service.compact(T, PARK, force=True)
     replaced = world.watch().state.pair
-    assert replaced is not None and replaced.forced and replaced is not pair
-    assert replaced.grounding is PARK
-    assert "dropped for a forced command" in world.watch().state.log[-1]
+    assert replaced is not None and replaced.grounding is PARK
+    assert replaced.forced_status is None, "a running target is not forced past"
+    assert any(
+        "replaced by a forced command" in line for line in world.watch().state.log
+    )
+
+
+async def test_a_forced_compact_of_a_running_target_still_fails_on_a_later_stop(
+    world: World,
+) -> None:
+    sid = claude(world, SessionStatus.RUNNING)
+    await world.service.start_watch(sid, L)
+    await world.service.compact(sid, PROCEED, force=True)
+    assert world.deliver.texts(sid) == ["/compact"]
+    pair = world.watch(sid).state.pair
+    assert pair is not None and pair.forced_status is None
+    world.status(sid, SessionStatus.INTERRUPTED)
+    await world.idle()
+    assert world.deliver.texts(sid) == ["/compact"]
+    assert world.watch(sid).state.pair is None
+    assert any("pair-failed" in text for text in world.deliver.texts(L))
+
+
+async def test_a_refused_forced_compact_keeps_the_pair_in_flight(world: World) -> None:
+    sid = claude(world, SessionStatus.RUNNING)
+    await world.service.start_watch(sid, L)
+    await world.service.compact(sid, PROCEED)
+    world.deliver.results = [HTTPException(409, "no")]
+    with pytest.raises(HTTPException) as err:
+        await world.service.compact(sid, PROCEED, force=True)
+    assert "send: refused" in err.value.detail
+    assert world.service._index.live[sid].record.state.pair is not None
+    assert world.watch(sid).state.pair is not None
+
+
+async def test_a_forced_park_replaces_a_pair_in_flight(world: World) -> None:
+    await world.start_watch()
+    world.status(T, SessionStatus.RUNNING)
+    await world.idle()
+    await world.service.compact(T, PROCEED)
+    assert world.watch().state.pair is not None
+    await world.service.park(T, ContextWatchParkLevel.FIRST, force=True)
+    assert world.watch().state.pair is None
+    assert world.watch().effective_phase().phase is PARKING
+    assert any(
+        "replaced by a forced command" in line for line in world.watch().state.log
+    )
+
+
+async def test_a_forced_self_compact_replaces_its_pending_pair(world: World) -> None:
+    sid = claude(world, SessionStatus.RUNNING)
+    await world.service.start_watch(sid, sid)
+    await world.service.compact(sid, PROCEED, own_turn=True)
+    with pytest.raises(HTTPException):
+        await world.service.compact(sid, PROCEED, own_turn=True)
+    await world.service.compact(sid, PROCEED, own_turn=True, force=True)
+    assert world.deliver.texts(sid) == ["/compact", "/compact"]
+    world.status(sid, SessionStatus.IDLE)
+    await world.idle()
+    assert world.deliver.texts(sid) == ["/compact", "/compact", G]
 
 
 async def test_force_does_not_reach_a_gone_target(world: World) -> None:
@@ -1152,7 +1207,7 @@ async def test_force_parks_a_stopped_target_and_records_an_unconfirmed_request(
     result = await world.service.park(T, ContextWatchParkLevel.FIRST, force=True)
     assert result.park == "unknown"
     assert world.watch().effective_phase().phase is PARKING
-    assert "unconfirmed park request" in world.watch().state.log[-1]
+    assert any("unconfirmed park request" in line for line in world.watch().state.log)
 
 
 # ---- status --------------------------------------------------------------------------------------------

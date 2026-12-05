@@ -427,7 +427,10 @@ def _progress_pair(
     if target.restoring:
         plan.wake(min(now + PAIR_POLL_SEC, pair.deadline_at))
         return
-    if target.status in STOPPED and not pair.forced:
+    if pair.forced_status is not None and target.status != pair.forced_status:
+        pair.forced_status = None
+        plan.changed = True
+    if target.status in STOPPED and target.status != pair.forced_status:
         _finish_failed(watch, obs, now, plan, f"the target is {target.status}")
         return
     send_in_focus = pair.after_compact and pair.step == "grounding"
@@ -437,7 +440,7 @@ def _progress_pair(
         plan.wake(pair.deadline_at)
         return
     if not target.focus:
-        if not counts_at_rest(target, pair.forced):
+        if not (target.at_rest or target.status == pair.forced_status):
             # A status change wakes the watch; only the give-up needs a timer.
             plan.wake(pair.deadline_at)
             return
@@ -589,10 +592,12 @@ def fail_sending(watch: WatchRecord, obs: Observation, now: float, reason: str) 
 # ---- starting a pair -----------------------------------------------------------------
 
 
-def counts_at_rest(target: TargetObs, forced: bool) -> bool:
-    """Whether a pair may send to the target now: at rest, or, for a forced
-    pair, stopped or waiting."""
-    return target.at_rest or (forced and target.status in FORCED_REST)
+def forced_status(target: TargetObs, force: bool) -> SessionStatus | None:
+    """The status a forced command counts as at rest: the stopped or waiting
+    status the lead inspected, or ``None``."""
+    if force and not target.at_rest and target.status in FORCED_REST:
+        return target.status
+    return None
 
 
 def gone_refusal(watch: WatchRecord, obs: Observation) -> str | None:
@@ -645,12 +650,13 @@ def park_refusal(watch: WatchRecord, obs: Observation) -> str | None:
     return None
 
 
-def force_past(watch: WatchRecord, refusal: str | None, now: float) -> None:
-    """Record a forced command: what it overrode, and the pair in flight it ends."""
-    if refusal is not None:
-        log_line(watch, now, f"forced past: {refusal}")
+def take_effect(watch: WatchRecord, overridden: str | None, now: float) -> None:
+    """A command has taken effect: log what forcing it overrode, and end the
+    pair in flight it replaces."""
+    if overridden is not None:
+        log_line(watch, now, f"forced past: {overridden}")
     if watch.state.pair is not None:
-        log_line(watch, now, "the pair in flight was dropped for a forced command")
+        log_line(watch, now, "the pair in flight was replaced by a forced command")
         watch.state.pair = None
 
 
@@ -685,7 +691,7 @@ def begin_deferred(
     began: float,
     *,
     grounding_only: bool,
-    forced: bool = False,
+    forced_status: SessionStatus | None = None,
 ) -> None:
     """A target that cannot queue ``/compact``: park, and let ``evaluate`` send
     the pair once the target is idle and quiet."""
@@ -702,7 +708,7 @@ def begin_deferred(
         grounding_only=grounding_only,
         step="grounding" if grounding_only else "compact",
         deadline_at=now + PAIR_GIVE_UP_SEC,
-        forced=forced,
+        forced_status=forced_status,
     )
 
 
@@ -727,7 +733,7 @@ def begin_after_compact(
     now: float,
     began: float,
     *,
-    forced: bool = False,
+    forced_status: SessionStatus | None = None,
 ) -> None:
     """A queueing target still running its turn: the grounding goes out once the
     turn ends. ``/compact`` is already out (or the target was compacted by hand),
@@ -748,7 +754,7 @@ def begin_after_compact(
         step="grounding",
         compact_sent=True,
         deadline_at=now + PAIR_TURN_GIVE_UP_SEC,
-        forced=forced,
+        forced_status=forced_status,
     )
 
 

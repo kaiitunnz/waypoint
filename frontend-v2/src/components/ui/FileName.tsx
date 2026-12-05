@@ -11,13 +11,14 @@ interface FileNameProps {
   positions?: ReadonlyArray<number>;
   title?: string;
   className?: string;
-  // How many characters before the extension stay with it.
+  // How many characters before the extension stay with it: 6, or more for a name with no
+  // extension whose end tells it apart, such as an id.
   keep?: number;
 }
 
 // A file name, or any name whose end tells it apart, on one line that gives up the middle first:
-// the extension and the characters before it stay. The two parts are flex items, which read and copy as separate
-// blocks, so the whole name is carried once for assistive technology.
+// the extension and the characters before it stay. The two parts are flex items, which read and
+// copy as separate blocks, so the whole name is carried once for assistive technology.
 export function FileName({ name, positions = [], title, className, keep }: FileNameProps) {
   const { head, tail } = splitFileName(name, keep);
   return (

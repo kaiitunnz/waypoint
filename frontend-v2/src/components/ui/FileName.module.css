@@ -15,10 +15,13 @@
   user-select: none;
 }
 
+/* The box that draws the ellipsis takes no pointer, so Safari shows no tooltip of its own for the
+   cut text beside the name's own. */
 .head {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  pointer-events: none;
 }
 
 .tail {

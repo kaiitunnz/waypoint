@@ -247,8 +247,8 @@ def local_dir_exists(path: str) -> bool:
 
 
 def _plugin_env(plugin: BackendPlugin, launch_env: dict[str, str]) -> dict[str, str]:
-    """The plugin's ``default_env``, overridden by ``launch_env``, under its
-    required ``extra_env``."""
+    """The plugin's ``default_env``, then ``launch_env`` over it, then its required
+    ``extra_env`` over both."""
     return {**getattr(plugin, "default_env", {}), **launch_env, **plugin.extra_env}
 
 

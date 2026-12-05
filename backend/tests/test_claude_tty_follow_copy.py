@@ -844,6 +844,28 @@ async def test_exited_reattach_stays_when_the_cli_cannot_find_the_copy(
     assert run.started[0]["copy"] is None
 
 
+@pytest.mark.parametrize("swap", [False, True], ids=["exited reattach", "control swap"])
+async def test_a_copy_that_vanishes_before_the_resume_is_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swap: bool
+) -> None:
+    # The CLI finds the copy while the lookup runs and not when the launch checks.
+    monkeypatch.setattr(
+        ClaudeTtyPlugin,
+        "_conversation_exists",
+        AsyncMock(side_effect=[True, False]),
+    )
+
+    run = await _restore(
+        tmp_path,
+        monkeypatch,
+        status=SessionStatus.IDLE if swap else SessionStatus.EXITED,
+        swap=swap,
+    )
+
+    assert _resumed(run.runtime)[0] == "--session-id"
+    assert run.started[0]["copy"] is None and run.started[0]["start_at_end"] is False
+
+
 async def test_boot_restore_of_a_remote_session_finds_its_copy_by_lineage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

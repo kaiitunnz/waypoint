@@ -11,13 +11,11 @@ import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, NamedTuple, Protocol, Self
+from typing import NamedTuple, Protocol, Self
 
 from waypoint.backends.transcript_fs_remote import CopyCandidate, ThreadLineage
 from waypoint.backends.transcript_fs_remote_script import FOLLOWED_COPY_VIAS
-
-if TYPE_CHECKING:
-    from waypoint.storage import Storage
+from waypoint.storage import Storage
 
 # The most copies a walk over copies of copies visits.
 _MAX_COPIES = 64
@@ -96,7 +94,7 @@ class OwnedThreads:
     """Whether a thread is the one another Waypoint session runs on, so not this
     one's to follow. Reads the sessions on first use."""
 
-    def __init__(self, storage: "Storage", session_id: str) -> None:
+    def __init__(self, storage: Storage, session_id: str) -> None:
         self._storage = storage
         self._session_id = session_id
         self._threads: set[str] | None = None

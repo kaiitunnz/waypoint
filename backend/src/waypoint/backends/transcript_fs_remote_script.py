@@ -264,8 +264,6 @@ def own_lineage(path, thread_id):
     return lineage
 
 
-# The thread a transcript copies: its lineage's last entry, when the lineage
-# records a followed edge to it.
 def copy_parent(lineage):
     if not lineage:
         return None
@@ -316,8 +314,8 @@ def thread_lineage(root, pattern, thread_id):
     return {"found": True, "copied": copied, "lineage": lineage}
 
 
-# The transcripts in the parent's project folder, written after it, that tag their
-# copied records with it and record a followed edge to it. Never raises.
+# Only transcripts written after the parent are candidates, since a copy is. Never
+# raises.
 def find_copy_successors(root, pattern, parent_id):
     parent_path = _find_thread_file(root, pattern, parent_id)
     if parent_path is None:

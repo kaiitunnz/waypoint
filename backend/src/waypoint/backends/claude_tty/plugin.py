@@ -1026,7 +1026,6 @@ class ClaudeTtyPlugin:
             # tailer at the current end of the transcript so we don't replay
             # records that are already in the event DB, unless the process has
             # moved onto a copy whose own records are not.
-            launch_target = runtime._find_launch_target(session.launch_target_id)
             copy = await self._restore_hops(runtime, session, live_pane=True)
             if copy is not None:
                 thread_id = copy.thread
@@ -1044,7 +1043,7 @@ class ClaudeTtyPlugin:
                     session.cwd,
                     start_at_end=True,
                     config_dir=self._config_dir(session),
-                    launch_target=launch_target,
+                    launch_target=runtime._find_launch_target(session.launch_target_id),
                     copy=copy,
                 )
             else:

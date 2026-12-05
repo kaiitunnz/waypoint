@@ -9,12 +9,12 @@ the copy afterwards.
 import asyncio
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple, Protocol, Self, runtime_checkable
 
 from waypoint.backends.transcript_fs_remote_script import FOLLOWED_COPY_VIAS
-from waypoint.storage import Storage
+from waypoint.schemas import SessionRecord
 
 # The most copies a walk over copies of copies visits.
 _MAX_COPIES = 64
@@ -53,6 +53,9 @@ class CopyWatch:
     # Candidates that are not copies to follow, for as long as the tailer lives.
     rejected: set[str] = field(default_factory=set)
 
+    def reject(self, thread: str) -> None:
+        self.rejected.add(thread)
+
     def skips(self, thread: str, now: float) -> bool:
         return thread in self.rejected or (
             (retry := self.retry.get(thread)) is not None and now < retry.at
@@ -64,7 +67,7 @@ class CopyWatch:
         if (retry := self.retry.get(thread)) is None:
             wait = _RETRY_SECONDS
         elif retry.wait >= _RETRY_CAP_SECONDS:
-            self.rejected.add(thread)
+            self.reject(thread)
             return
         else:
             wait = min(retry.wait * 2, _RETRY_CAP_SECONDS)
@@ -149,8 +152,10 @@ class OwnedThreads:
     """Whether a thread is the one another Waypoint session runs on, so not this
     one's to follow. Reads the sessions on first use."""
 
-    def __init__(self, storage: Storage, session_id: str) -> None:
-        self._storage = storage
+    def __init__(
+        self, sessions: Callable[[], Iterable[SessionRecord]], session_id: str
+    ) -> None:
+        self._sessions = sessions
         self._session_id = session_id
         self._threads: set[str] | None = None
 
@@ -158,7 +163,7 @@ class OwnedThreads:
         if self._threads is None:
             self._threads = {
                 thread
-                for other in self._storage.list_sessions()
+                for other in self._sessions()
                 if other.id != self._session_id
                 and isinstance(thread := other.transport_state.get("thread_id"), str)
             }
@@ -206,7 +211,7 @@ async def process_hops(
         return []
     hops = copy_hops(found.lineage or (), parent, live)
     if not hops or any(owned(hop) for hop in hops):
-        watch.rejected.add(live)
+        watch.reject(live)
         return []
     return hops
 

@@ -51,6 +51,7 @@ _MAX_PARTIAL_BYTES = 8 * 1024 * 1024
 # The CLI re-appends ``relocated`` about every 32 KB it writes, so the tail of an
 # existing transcript holds the latest one. One remote read covers it.
 _RELOCATION_TAIL_BYTES = READ_LIMIT
+# Seconds between checks of the process registry, each one stat.
 _REGISTRY_CHECK_INTERVAL = 2.0
 
 
@@ -131,9 +132,13 @@ class TranscriptTailer:
         self._quiet_history = quiet_history
         # Only a source on the process's host can say where the process has moved.
         self._live = source if isinstance(source, LiveCopySource) else None
+        # The file size at the first read: records up to it are history.
         self._history_end = 0
+        # The file size at the last observed read.
         self._last_size: int | None = None
+        # Seconds since the registry was last checked.
         self._registry_elapsed = 0.0
+        # What the registry checks have settled about their candidates.
         self._copy_watch = CopyWatch()
 
     def stop(self) -> None:
@@ -489,9 +494,18 @@ class TranscriptTailer:
                 self._registry_elapsed += _POLL_INTERVAL
                 if self._registry_elapsed >= _REGISTRY_CHECK_INTERVAL:
                     self._registry_elapsed = 0.0
-                    if await self._plugin.follow_process_thread(
-                        self._runtime, session, self._live, self._copy_watch
-                    ):
+                    try:
+                        moved = await self._plugin.follow_process_thread(
+                            self._runtime, session, self._live, self._copy_watch
+                        )
+                    except Exception:
+                        log.warning(
+                            "process thread check failed",
+                            extra={"session_id": self._session_id},
+                            exc_info=True,
+                        )
+                        moved = False
+                    if moved:
                         # This tailer was replaced; it finishes with a last drain.
                         continue
 

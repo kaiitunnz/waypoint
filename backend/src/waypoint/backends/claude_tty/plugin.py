@@ -757,11 +757,13 @@ class ClaudeTtyPlugin:
             after=old.task,
             copy=copy,
         )
-        await runtime.update_session_fields(
-            seen.id,
-            transport_state={**session.transport_state, "thread_id": tip},
-            context_usage=None,
-        )
+        fields: dict[str, Any] = {
+            "transport_state": {**session.transport_state, "thread_id": tip}
+        }
+        if copy is None:
+            # A copy carries the conversation, and so its context.
+            fields["context_usage"] = None
+        await runtime.update_session_fields(seen.id, **fields)
         await runtime.questions.close_open(seen.id, closed)
         if copy is not None:
             await _note_copy(runtime, seen.id, tip)
@@ -788,7 +790,7 @@ class ClaudeTtyPlugin:
             pid,
             state.get("tmux_pane"),
             watch,
-            OwnedThreads(runtime.storage, session.id),
+            OwnedThreads(runtime.storage.list_sessions, session.id),
         )
 
     async def follow_process_thread(
@@ -812,7 +814,7 @@ class ClaudeTtyPlugin:
             closed="Question closed: the session moved to a copy of its conversation",
         )
 
-    async def _restore_hops(
+    async def _restore_copy(
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
@@ -843,7 +845,9 @@ class ClaudeTtyPlugin:
                 hops = await self._process_hops(runtime, session, source, CopyWatch())
             else:
                 hops = await newest_copy_hops(
-                    source, parent, OwnedThreads(runtime.storage, session.id)
+                    source,
+                    parent,
+                    OwnedThreads(runtime.storage.list_sessions, session.id),
                 )
         except Exception:
             log.warning(
@@ -1041,15 +1045,13 @@ class ClaudeTtyPlugin:
             # tailer at the current end of the transcript so we don't replay
             # records that are already in the event DB, unless the process has
             # moved onto a copy whose own records are not.
-            copy = await self._restore_hops(
+            copy = await self._restore_copy(
                 runtime, session, live_pane=True, quiet_history=False
             )
             if copy is not None:
                 thread_id = copy.thread
                 await runtime.update_session_fields(
-                    session.id,
-                    transport_state={**state, "thread_id": thread_id},
-                    context_usage=None,
+                    session.id, transport_state={**state, "thread_id": thread_id}
                 )
                 await _note_copy(runtime, session.id, thread_id)
             if thread_id:
@@ -1101,7 +1103,7 @@ class ClaudeTtyPlugin:
             session,
             launch_target,
             thread_id,
-            await self._restore_hops(
+            await self._restore_copy(
                 runtime, session, live_pane=False, quiet_history=True
             ),
         )
@@ -1179,7 +1181,8 @@ class ClaudeTtyPlugin:
             await _note_copy(runtime, session.id, new_thread_id)
         # Resuming an existing thread reopens its already-populated transcript,
         # whose records are already in the event DB; tail from the end so they
-        # are not replayed. A new thread starts an empty file, so read from 0.
+        # are not replayed, unless it is a copy, whose own records are not. A new
+        # thread starts an empty file, so read from 0.
         self._start_tailer(
             runtime,
             session.id,
@@ -1475,7 +1478,7 @@ class ClaudeTtyPlugin:
             # session.
             runtime._require_pane_folder(None, await relaunch_folder(runtime, session))
         # The registry entry goes with the process, so ask it before the kill.
-        copy = await self._restore_hops(
+        copy = await self._restore_copy(
             runtime, session, live_pane=True, quiet_history=True
         )
         old_tmux_session = state.get("tmux_session")
@@ -1572,11 +1575,12 @@ class ClaudeTtyPlugin:
             note,
             status=SessionStatus.IDLE,
         )
-        # A resumed thread reopens its already-populated transcript (records are
-        # in the event DB) so tail from the end; a fresh --session-id thread
-        # starts an empty file, so read from byte 0.
         if copy is not None:
             await _note_copy(runtime, session.id, thread_id)
+        # A resumed thread reopens its already-populated transcript (records are
+        # in the event DB) so tail from the end, unless it is a copy, whose own
+        # records are not; a fresh --session-id thread starts an empty file, so
+        # read from byte 0.
         self._start_tailer(
             runtime,
             session.id,

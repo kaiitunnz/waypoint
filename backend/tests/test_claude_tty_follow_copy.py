@@ -2,8 +2,10 @@
 session whose conversation went on in a copy while Waypoint was not tailing."""
 
 import asyncio
+import inspect
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -447,6 +449,26 @@ async def test_a_chunk_that_straddles_the_end_of_the_history_is_quiet_only_up_to
     assert [status is None for _, status in trace] == [True, True, False, False]
 
 
+def _queued(text: str) -> dict[str, Any]:
+    """A human prompt the CLI queued while a turn ran."""
+    return prompt(text, origin={"kind": "human"}, promptSource="queued")
+
+
+async def test_a_queued_prompt_in_the_history_sets_no_status() -> None:
+    runtime = _runtime()
+    trace = _trace(runtime)
+    source = _FileSource()
+    _copy_of_p(source, *_turn("history"), _queued("queued in the history"))
+    tailer = _copy_tailer(source, runtime, quiet_history=True)
+    await tailer._drain()  # notes where the history ends
+    source.append(_queued("queued after it"))
+
+    await tailer._drain()
+
+    updates = [status for what, status in trace if what == "status update"]
+    assert updates == [SessionStatus.RUNNING]
+
+
 async def test_quiet_records_do_not_observe_the_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -636,8 +658,11 @@ async def test_a_lineage_that_never_arrives_is_given_up(clock: list[float]) -> N
 
 
 class _FakeTailer:
-    def __init__(self, **kwargs: Any) -> None:
-        self.kwargs = kwargs
+    """Takes the arguments a ``TranscriptTailer`` does, and no others."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        bound = inspect.signature(TranscriptTailer).bind(*args, **kwargs)
+        self.kwargs = dict(bound.arguments)
         self.catching_up = False
 
     def stop(self) -> None: ...
@@ -707,8 +732,12 @@ def test_only_the_local_source_is_asked_where_its_process_is(tmp_path: Path) -> 
     assert not isinstance(FedSource(), LiveCopySource)
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["checks", "a check fails"])
 async def test_the_tailer_loop_asks_the_plugin_where_its_process_is(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    fails: bool,
 ) -> None:
     monkeypatch.setattr(tailer_mod, "_POLL_INTERVAL", 0.005)
     monkeypatch.setattr(tailer_mod, "_REGISTRY_CHECK_INTERVAL", 0.02)
@@ -720,6 +749,8 @@ async def test_the_tailer_loop_asks_the_plugin_where_its_process_is(
 
     async def follow(*args: Any) -> bool:
         calls.append(args)
+        if fails and len(calls) == 1:
+            raise OSError("the registry is gone")
         if len(calls) < 3:
             return False
         tailer.stop()  # what a swap does to the tailer that asked
@@ -727,9 +758,12 @@ async def test_the_tailer_loop_asks_the_plugin_where_its_process_is(
 
     plugin.follow_process_thread = follow
 
-    await asyncio.wait_for(tailer.run(), 5)
+    with caplog.at_level(logging.WARNING):
+        await asyncio.wait_for(tailer.run(), 5)
 
+    # A failed check is logged, and the next one still happens.
     assert len(calls) == 3
+    assert ("process thread check failed" in caplog.text) is fails
     asked_runtime, session, asked_source, watch = calls[0]
     assert asked_runtime is runtime and session.id == "s1"
     assert asked_source is source and isinstance(watch, CopyWatch)
@@ -768,8 +802,27 @@ async def test_the_tick_follows_a_process_that_moved_onto_a_copy(
     new: Any = plugin._tailers["s1"].tailer
     assert new.kwargs["copy_boundary"] == new.kwargs["source"].copy_boundary
     assert not new.kwargs["replay_hops"]
-    assert runtime.storage.session.context_usage is None
+    assert new.kwargs["quiet_history"] is False
+    # The copy carries the conversation and its context.
+    assert "context_usage" not in runtime.update_session_fields.await_args.kwargs
     runtime._record_system_event.assert_awaited_once()
+
+
+async def test_a_clear_still_clears_the_context_usage(
+    plugin: ClaudeTtyPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _tick_runtime(_session())
+    _run_old_tailer(plugin)
+    monkeypatch.setattr(
+        LocalTranscriptByteSource, "find_clear_successor", lambda self, *args: OTHER
+    )
+
+    assert await plugin.follow_clear(runtime, "s1")
+
+    written = runtime.update_session_fields.await_args.kwargs
+    assert written["transport_state"]["thread_id"] == OTHER
+    assert written["context_usage"] is None
+    runtime._record_system_event.assert_not_called()
 
 
 async def test_the_tick_walks_a_chain_through_the_middle_copy(
@@ -855,6 +908,21 @@ async def test_a_tailer_started_by_a_follow_is_stopped_not_cancelled(
     assert finished
 
 
+async def test_a_tailer_that_does_not_finish_in_the_grace_is_cancelled(
+    plugin: ClaudeTtyPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(plugin_mod, "_CANCEL_GRACE_SECONDS", 0.05)
+    tailer = MagicMock()
+    tailer.catching_up = True
+    task = asyncio.create_task(asyncio.sleep(3600))
+    plugin._tailers["s1"] = plugin_mod._TailerRun(tailer, task)
+
+    await asyncio.wait_for(plugin._cancel_tailer("s1"), 2)
+
+    tailer.stop.assert_called_once_with()
+    assert task.cancelled()
+
+
 async def test_a_settled_tailer_is_cancelled_at_once(plugin: ClaudeTtyPlugin) -> None:
     tailer = MagicMock()
     tailer.catching_up = False
@@ -919,16 +987,20 @@ def _restore_runtime(
 def _recording_plugin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[ClaudeTtyPlugin, list[dict[str, Any]], AsyncMock]:
-    """A plugin that records the tailers it would start and the cancels it makes."""
+    """A plugin that records the tailers it starts, which are fakes, and the cancels
+    it makes."""
     plugin = ClaudeTtyPlugin()
     started: list[dict[str, Any]] = []
     cancel = AsyncMock()
+    start_tailer = plugin._start_tailer
 
     def start(
         runtime: Any, session_id: str, thread_id: str, cwd: str, **kwargs: Any
     ) -> None:
         started.append({"thread_id": thread_id, **kwargs})
+        start_tailer(runtime, session_id, thread_id, cwd, **kwargs)
 
+    monkeypatch.setattr(plugin_mod, "TranscriptTailer", _FakeTailer)
     monkeypatch.setattr(plugin, "_start_tailer", start)
     monkeypatch.setattr(plugin, "_spawn_rate_limit_watcher", MagicMock())
     monkeypatch.setattr(plugin, "_cancel_tailer", cancel)
@@ -958,6 +1030,13 @@ class _Relaunch(NamedTuple):
     runtime: MagicMock
     started: list[dict[str, Any]]
     cancel: AsyncMock
+    plugin: ClaudeTtyPlugin
+
+    @property
+    def tailer(self) -> dict[str, Any]:
+        """What the plugin built the tailer with."""
+        tailer: Any = self.plugin._tailers["s1"].tailer
+        return tailer.kwargs
 
 
 async def _restore(
@@ -999,11 +1078,23 @@ async def _restore(
         await plugin.apply_model(runtime, session, model="opus")
     else:
         await plugin.restore_session(runtime, session)
-    return _Relaunch(runtime, started, cancel)
+    return _Relaunch(runtime, started, cancel, plugin)
 
 
 def _resumed(runtime: MagicMock) -> list[str]:
     return runtime._command_for_backend.call_args.args[1][:2]
+
+
+def _copy_notes(runtime: MagicMock) -> list[str]:
+    """The notes recorded about a move onto a copy."""
+    return [
+        text
+        for call in runtime._record_system_event.call_args_list
+        if "copy of its conversation" in (text := call.args[1])
+    ]
+
+
+COPY_NOTE = f"Claude moved this session to a copy of its conversation (thread {C})"
 
 
 async def test_boot_restore_follows_a_live_process_onto_its_copy(
@@ -1016,6 +1107,9 @@ async def test_boot_restore_follows_a_live_process_onto_its_copy(
     written = run.runtime.update_session_fields.await_args.kwargs
     assert written["transport_state"]["thread_id"] == C
     assert written["transport_state"]["pid"] == PID
+    # The copy carries the conversation and its context.
+    assert "context_usage" not in written
+    assert _copy_notes(run.runtime) == [COPY_NOTE]
 
 
 @pytest.mark.parametrize(
@@ -1042,6 +1136,7 @@ async def test_boot_restore_stays_on_its_thread(
     assert tailer["thread_id"] == P and tailer["copy"] is None
     assert tailer["start_at_end"] is True
     run.runtime.update_session_fields.assert_not_called()
+    assert _copy_notes(run.runtime) == []
 
 
 @pytest.mark.parametrize("swap", [False, True], ids=["exited reattach", "control swap"])
@@ -1064,6 +1159,7 @@ async def test_a_relaunch_resumes_the_copy_and_reads_its_own_records(
     (tailer,) = run.started
     assert tailer["thread_id"] == C and tailer["copy"] == CopyRead(C, (), True)
     assert _asked(exists) == [C]  # the one check, of the thread it resumes
+    assert _copy_notes(run.runtime) == [COPY_NOTE]
     # A control swap resolves the copy after the old tailer was cancelled, so
     # nothing followed under it.
     assert run.cancel.await_count == int(swap)
@@ -1086,6 +1182,7 @@ async def test_a_restore_re_points_a_copy_that_compacted(
 
     (tailer,) = run.started
     assert tailer["thread_id"] == C and tailer["copy"] is not None
+    assert _copy_notes(run.runtime) == [COPY_NOTE]
 
 
 async def test_exited_reattach_stays_on_a_thread_written_after_its_copy(
@@ -1097,6 +1194,7 @@ async def test_exited_reattach_stays_on_a_thread_written_after_its_copy(
 
     assert _resumed(run.runtime) == ["--resume", P]
     assert run.started[0]["start_at_end"] is True and run.started[0]["copy"] is None
+    assert _copy_notes(run.runtime) == []
 
 
 async def test_exited_reattach_does_not_take_a_copy_another_session_runs_on(
@@ -1108,6 +1206,7 @@ async def test_exited_reattach_does_not_take_a_copy_another_session_runs_on(
 
     assert _resumed(run.runtime) == ["--resume", P]
     assert run.started[0]["copy"] is None
+    assert _copy_notes(run.runtime) == []
 
 
 @pytest.mark.parametrize("swap", [False, True], ids=["exited reattach", "control swap"])
@@ -1129,8 +1228,7 @@ async def test_a_copy_the_cli_cannot_resume_falls_back_to_its_parent(
     assert tailer["thread_id"] == P and tailer["copy"] is None
     assert tailer["start_at_end"] is True
     assert _asked(exists) == [C, P]  # each thread checked once
-    notes = [c.args[1] for c in run.runtime._record_system_event.call_args_list]
-    assert not any("copy of its conversation" in note for note in notes)
+    assert _copy_notes(run.runtime) == []
 
 
 def _exit_process(runtime: MagicMock, session: SessionRecord) -> None:
@@ -1176,8 +1274,7 @@ async def test_a_control_swap_resumes_the_thread_a_live_follow_moved_to(
     assert stored["thread_id"] == C
     # The follow noted the copy; the relaunch has nothing more to say about it.
     assert run.started[0]["copy"] is None
-    notes = [c.args[1] for c in run.runtime._record_system_event.call_args_list]
-    assert not any("copy of its conversation" in note for note in notes)
+    assert _copy_notes(run.runtime) == []
 
 
 async def test_a_control_swap_on_a_remote_target_searches_the_folder(
@@ -1190,6 +1287,7 @@ async def test_a_control_swap_on_a_remote_target_searches_the_folder(
 
     assert _resumed(run.runtime) == ["--resume", C]
     assert run.started[0]["copy"] == CopyRead(C, (), True)
+    assert _copy_notes(run.runtime) == [COPY_NOTE]
 
 
 async def test_boot_restore_of_a_remote_session_finds_its_copy_by_lineage(
@@ -1200,3 +1298,133 @@ async def test_boot_restore_of_a_remote_session_finds_its_copy_by_lineage(
     run = await _restore(tmp_path, monkeypatch, remote=True)
 
     assert run.started[0]["thread_id"] == C and run.started[0]["copy"] == CopyRead(C)
+
+
+@pytest.mark.parametrize(
+    ("status", "registry", "swap", "quiet"),
+    [
+        (SessionStatus.IDLE, (C, TMUX), False, False),
+        (SessionStatus.EXITED, None, False, True),
+        (SessionStatus.IDLE, (C, TMUX), True, True),
+    ],
+    ids=["boot restore", "exited reattach", "control swap"],
+)
+async def test_a_restore_starts_the_tailer_on_the_copys_own_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: SessionStatus,
+    registry: tuple[str, str] | None,
+    swap: bool,
+    quiet: bool,
+) -> None:
+    run = await _restore(
+        tmp_path, monkeypatch, status=status, registry=registry, swap=swap
+    )
+
+    tailer = run.tailer
+    assert tailer["start_at_end"] is False
+    # A relaunched process sets the status itself, so what is on disk sets none.
+    assert tailer["quiet_history"] is quiet
+    assert tailer["replay_hops"] == []
+    assert tailer["source"]._path.name == f"{C}.jsonl"
+    assert tailer["copy_boundary"] == tailer["source"].copy_boundary
+
+
+@pytest.mark.parametrize(
+    ("status", "registry", "swap", "lookup"),
+    [
+        (SessionStatus.EXITED, None, False, "find_copy_successors"),
+        (SessionStatus.IDLE, (C, TMUX), False, "live_thread_id"),
+        (SessionStatus.IDLE, (C, TMUX), True, "live_thread_id"),
+    ],
+    ids=["exited reattach", "boot restore", "control swap"],
+)
+async def test_a_copy_lookup_that_fails_leaves_the_session_on_its_thread(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    status: SessionStatus,
+    registry: tuple[str, str] | None,
+    swap: bool,
+    lookup: str,
+) -> None:
+    def fails(self: Any, *args: Any) -> None:
+        raise OSError("the config dir is gone")
+
+    monkeypatch.setattr(LocalTranscriptByteSource, lookup, fails)
+
+    with caplog.at_level(logging.WARNING):
+        run = await _restore(
+            tmp_path, monkeypatch, status=status, registry=registry, swap=swap
+        )
+
+    (tailer,) = run.started
+    assert tailer["thread_id"] == P and tailer["copy"] is None
+    assert "copy lookup failed" in caplog.text
+    assert _copy_notes(run.runtime) == []
+
+
+async def test_a_walk_over_copies_of_copies_stops_at_the_most_it_visits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(thread_copies, "_MAX_COPIES", 3)
+    threads = [P, *(f"{i:08d}-0000-0000-0000-000000000000" for i in range(10))]
+
+    class _Chain:
+        def __init__(self) -> None:
+            self.asked: list[str] = []
+
+        def find_copy_successors(self, parent: str) -> list[CopyCandidate]:
+            self.asked.append(parent)
+            at = threads.index(parent)
+            return [CopyCandidate(threads[at + 1], float(at))]
+
+    chain = _Chain()
+
+    assert await newest_copy_hops(chain, P, _never) == threads[1:4]
+    assert chain.asked == threads[:3]
+
+
+class _ThreadSource:
+    """A copy source that records the threads its lookups run on."""
+
+    def __init__(self) -> None:
+        self.threads: dict[str, int] = {}
+
+    def live_thread_id(self, pid: int, pane: str | None) -> str | None:
+        self.threads["live_thread_id"] = threading.get_ident()
+        return C
+
+    def thread_lineage(self, thread_id: str) -> ThreadLineage | None:
+        self.threads["thread_lineage"] = threading.get_ident()
+        return ThreadLineage(True, LINEAGE_C)
+
+    def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]:
+        self.threads["find_copy_successors"] = threading.get_ident()
+        return []
+
+
+async def test_the_copy_lookups_run_off_the_event_loop() -> None:
+    source = _ThreadSource()
+    seen = source.threads
+    loop_thread = threading.get_ident()
+    file = _FileSource()
+    file.append(*_turn("old", tag=P), derived(C, (P, "branch")))
+
+    def boundary() -> int:
+        seen["copy_boundary"] = threading.get_ident()
+        return file.size
+
+    await process_hops(source, P, PID, "%0", CopyWatch(), _never)
+    await newest_copy_hops(source, P, _never)
+    await TranscriptTailer(
+        "s1", file, _runtime(), MagicMock(), copy_boundary=boundary
+    )._drain()
+
+    assert seen.keys() == {
+        "live_thread_id",
+        "thread_lineage",
+        "find_copy_successors",
+        "copy_boundary",
+    }
+    assert loop_thread not in seen.values()

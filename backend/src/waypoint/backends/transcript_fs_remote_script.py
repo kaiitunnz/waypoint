@@ -63,8 +63,8 @@ _HEAD_BYTES = 64 * 1024
 _COPY_HEAD_BYTES = 1024 * 1024
 # A copy's copied records are tagged ``forkedFrom`` from its first lines.
 _ANY_TAG = re.compile(rb'"forkedFrom"\s*:')
-# How much of a transcript's end is searched for its own lineage, which the CLI
-# re-appends about every 40 KB it writes.
+# How much of a transcript's end is searched for its own lineage; the CLI appends
+# it again on a compaction or a resume, which can be megabytes apart.
 _LINEAGE_TAIL_BYTES = 1024 * 1024
 # How much of a transcript is read at a time looking for where a copy's own
 # records start.
@@ -239,6 +239,17 @@ def op_find_clear_successors(root, pattern, parent_id, max_age_seconds):
 # The entries of the last ``derived-from`` record written under ``thread_id`` among
 # ``lines``, as ``[id, via]`` pairs, or None. A Waypoint fork is a byte copy whose
 # records carry the source's id, so it has none under its own.
+def _entries(record):
+    sessions = record.get("sessions")
+    if not isinstance(sessions, list):
+        return None
+    return [
+        [entry["id"], entry.get("via")]
+        for entry in sessions
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+    ]
+
+
 def _last_own_lineage(lines, thread_id):
     lineage = None
     for line in lines:
@@ -252,27 +263,35 @@ def _last_own_lineage(lines, thread_id):
             not isinstance(record, dict)
             or record.get("type") != "derived-from"
             or record.get("sessionId") != thread_id
-            or not isinstance(record.get("sessions"), list)
         ):
             continue
-        lineage = [
-            [entry["id"], entry.get("via")]
-            for entry in record["sessions"]
-            if isinstance(entry, dict) and isinstance(entry.get("id"), str)
-        ]
+        lineage = _entries(record) or lineage
     return lineage
 
 
+# The last lineage in the end of the transcript, else the one the copy wrote when
+# it started: its parents never change after that. The search from the start only
+# runs for a transcript that names itself, since a byte copy of a copy carries its
+# source's id and has no record of its own to find.
 def own_lineage(path, thread_id):
     try:
         with open(path, "rb") as fh:
             start = max(0, fh.seek(0, 2) - _LINEAGE_TAIL_BYTES)
             fh.seek(start)
             lines = fh.read().split(b"\n")
+            # The window may begin inside a line.
+            found = _last_own_lineage(lines[1:] if start else lines, thread_id)
+            if found is not None or not start:
+                return found
+            fh.seek(0)
+            head = fh.read(_HEAD_BYTES)
     except OSError:
         return None
-    # The window may begin inside a line.
-    return _last_own_lineage(lines[1:] if start else lines, thread_id)
+    own = rb'"sessionId"\s*:\s*"' + re.escape(thread_id.encode("utf-8")) + rb'"'
+    if not re.search(own, head):
+        return None
+    first = _first_own_record(path, thread_id)
+    return None if first is None else _entries(first[1])
 
 
 # The thread a transcript copies: its lineage's last entry other than itself (the
@@ -287,10 +306,11 @@ def copy_parent(lineage, thread_id):
     return parent if followed else None
 
 
-# Where a copy's own records start: just past its first ``derived-from`` record
-# under its own id, found by a raw search that parses only the lines holding the
-# id, or None while it is not written. The copied prefix before it can be large.
-def copy_boundary(path, thread_id):
+# The first ``derived-from`` record under ``thread_id``, as (offset just past it,
+# record), or None while it is not written. It marks where a copy's own records
+# start, after the copied prefix, which can be large; the raw search parses only
+# the lines holding the id.
+def _first_own_record(path, thread_id):
     own = thread_id.encode("utf-8")
     offset = 0
     carry = b""
@@ -325,9 +345,14 @@ def copy_boundary(path, thread_id):
                         and record.get("type") == "derived-from"
                         and record.get("sessionId") == thread_id
                     ):
-                        return base + end + 1
+                        return base + end + 1, record
     except OSError:
         return None
+
+
+def copy_boundary(path, thread_id):
+    found = _first_own_record(path, thread_id)
+    return None if found is None else found[0]
 
 
 def _find_thread_file(root, pattern, thread_id):

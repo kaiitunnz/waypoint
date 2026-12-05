@@ -15,7 +15,7 @@ Verifies:
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -961,7 +961,7 @@ async def _run_exited_reconnect(
         config_dir: str | None = None,
         launch_target: object = None,
         after: object = None,
-        copy: object = None,
+        copy: Any = None,
     ) -> None:
         captured["start_at_end"] = start_at_end
 

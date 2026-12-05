@@ -24,7 +24,7 @@ Their sessions, presets, schedules and uncommitted work are read-only. In their 
 
 ## Waking
 
-Your harness's own background jobs wake you when they finish; add no timer for them. A harness without such jobs uses Waypoint instead: `waypoint sessions wake-on-board <you> --wake-on-inbox` for inbox answers, and a recurring `waypoint schedule message create` to yourself, telling you to check your workers, in place of the backstops, and for inbox items posted from a worker's session, which don't wake you. Delete that message on park.
+Your harness's own background jobs wake you when they finish; add no timer for them. A harness without such jobs uses Waypoint instead: `waypoint sessions wake-on-board <you> --wake-on-inbox` for inbox answers (on each such wake, the exit code of a short `waypoint inbox wait <id> --until resolved --timeout 10s >/dev/null` per item tells you which have resolved: 0 resolved, 124 not yet), and a recurring `waypoint schedule message create` to yourself, telling you to check your workers, in place of the backstops, and for inbox items posted from a worker's session, which don't wake you. Delete that message on park.
 
 ## Machine
 

@@ -310,7 +310,9 @@ class TranscriptTailer:
         return len(read.data) >= READ_LIMIT
 
     async def _drain_rest(self) -> None:
-        """Read what the transcript holds now, as many reads as that takes."""
+        """Read what the transcript holds now, as many reads as that takes. Each is
+        forced, since a remote source's poll cadence would skip a tail written in
+        the last second."""
         while await self._drain(force=True):
             pass
 
@@ -524,8 +526,7 @@ class TranscriptTailer:
 
             if session.status in (SessionStatus.EXITED, SessionStatus.ERROR):
                 # One final drain in case records landed between the status
-                # check and this point. ``force`` bypasses a remote source's
-                # poll cadence so a tail written in the last second isn't lost.
+                # check and this point.
                 await self._drain_rest()
                 return
 

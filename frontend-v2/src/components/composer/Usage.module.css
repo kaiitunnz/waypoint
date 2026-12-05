@@ -213,7 +213,19 @@
   color: var(--text-strong);
 }
 
-.watchState.warn {
+.watchState[data-tone="muted"] {
+  color: var(--muted);
+}
+
+.watchState[data-tone="working"] {
+  color: var(--working);
+}
+
+.watchState[data-tone="faint"] {
+  color: var(--faint);
+}
+
+.watchState[data-tone="warn"] {
   color: var(--warn);
 }
 

@@ -64,6 +64,22 @@
   color: var(--error);
 }
 
+.value b[data-tone="muted"] {
+  color: var(--muted);
+}
+
+.value b[data-tone="working"] {
+  color: var(--working);
+}
+
+.value b[data-tone="faint"] {
+  color: var(--faint);
+}
+
+.value b[data-tone="warn"] {
+  color: var(--warn);
+}
+
 /* Over the shared meter's own width. */
 .bar .meter {
   grid-column: 1 / -1;

@@ -31,7 +31,7 @@ const record = (id: string, title: string) => ({ id, title }) as SessionRecord;
 
 describe("watchState", () => {
   it("reads the cycle's level when nothing else applies", () => {
-    expect(watchState(summary())).toMatchObject({ id: "armed", label: "Armed", warn: false, alertedAt: null });
+    expect(watchState(summary())).toMatchObject({ id: "armed", label: "Armed", tone: "muted", alertedAt: null });
     expect(watchState(summary({ level: "first" }))).toMatchObject({ id: "alerted", label: "Alerted", alertedAt: 60 });
     expect(watchState(summary({ level: "second" }))).toMatchObject({ id: "alerted", alertedAt: 70 });
   });
@@ -57,7 +57,7 @@ describe("watchState", () => {
     expect(watchState(summary({ lead_gone: true, phase: "deferred", level: "first" }))).toMatchObject({
       id: "lead-gone",
       label: "Lead gone",
-      warn: true,
+      tone: "warn",
     });
     expect(watchState(summary({ lead_gone: true, level: "second" })).id).toBe("lead-gone");
   });
@@ -66,16 +66,16 @@ describe("watchState", () => {
     expect(watchState(summary({ phase: "deferred", level: "second" })).id).toBe("deferred");
   });
 
-  it("is warn only for a lost lead", () => {
-    const states = [
-      summary({ phase: "user-held" }),
-      summary({ phase: "compacting" }),
-      summary({ phase: "parking" }),
-      summary({ phase: "deferred" }),
-      summary({ level: "first" }),
-      summary(),
-    ].map((value) => watchState(value).warn);
-    expect(states).toEqual([false, false, false, false, false, false]);
+  it("gives each state the colour of the session lamp's family", () => {
+    const tone = (patch: Partial<ContextWatchSummary>) => watchState(summary(patch)).tone;
+    expect(tone({})).toBe("muted");
+    expect(tone({ phase: "deferred" })).toBe("muted");
+    expect(tone({ level: "first" })).toBe("working");
+    expect(tone({ level: "second" })).toBe("working");
+    expect(tone({ phase: "parking" })).toBe("working");
+    expect(tone({ phase: "compacting" })).toBe("working");
+    expect(tone({ phase: "user-held" })).toBe("faint");
+    expect(tone({ lead_gone: true })).toBe("warn");
   });
 });
 

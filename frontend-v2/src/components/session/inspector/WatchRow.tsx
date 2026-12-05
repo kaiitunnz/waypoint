@@ -27,7 +27,7 @@ export function WatchRow({ summary, sessionId, now, controls, attached }: WatchR
       <div className={styles.watchTop}>
         <span className={styles.label}>Watch</span>
         <span className={styles.value}>
-          <b className={cx(state.warn && styles.warn)}>{state.label}</b>
+          <b data-tone={state.tone}>{state.label}</b>
           {tail ? (
             <>
               <VisuallyHidden>,</VisuallyHidden>

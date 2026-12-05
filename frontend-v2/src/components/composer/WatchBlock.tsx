@@ -29,7 +29,9 @@ export function WatchBlock({ summary, sessionId, controls }: WatchBlockProps) {
         <WatchControls summary={summary} controls={controls} />
       </header>
       <p className={styles.line}>
-        <span className={cx(styles.watchState, detail.state.warn && styles.warn)}>{detail.line}</span>
+        <span className={styles.watchState} data-tone={detail.state.tone}>
+          {detail.line}
+        </span>
         {detail.when ? (
           <>
             <VisuallyHidden>, </VisuallyHidden>

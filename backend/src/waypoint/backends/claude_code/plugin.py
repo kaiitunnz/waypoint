@@ -298,6 +298,10 @@ class ClaudeCodePlugin(DefaultLaunchContract):
     # and no mouse-tracking. The flag is safe locally too: the fullscreen
     # renderer is what claude picks when detection succeeds.
     extra_env = {"CLAUDE_CODE_NO_FLICKER": "1"}
+    # Resuming a thread under another credential would stop on a dialog that
+    # copies the thread to the new account, so the process would leave the
+    # thread Waypoint tails.
+    default_env = {"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"}
     question_parks_turn = True
     capabilities = BackendCapabilities(
         is_structured=True,

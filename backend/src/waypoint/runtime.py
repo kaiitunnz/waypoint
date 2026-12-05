@@ -1297,7 +1297,7 @@ class SessionRuntime:
         session_id: str | None = None,
     ) -> dict[str, str]:
         plugin = self.registry.get(backend)
-        env = {**launch_env, **plugin.extra_env}
+        env = {**plugin.default_env, **launch_env, **plugin.extra_env}
         if session_id:
             # Runtime-owned keys win even if a user-supplied launch env tried
             # to shadow them.
@@ -1332,8 +1332,8 @@ class SessionRuntime:
         """
         plugin = self.registry.get(backend)
         if launch_target is not None:
-            return {**launch_env, **plugin.extra_env}
-        return {**os.environ, **launch_env, **plugin.extra_env}
+            return {**plugin.default_env, **launch_env, **plugin.extra_env}
+        return {**os.environ, **plugin.default_env, **launch_env, **plugin.extra_env}
 
     async def discovery_env(
         self,

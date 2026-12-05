@@ -199,6 +199,7 @@ class OpenCodePlugin(DefaultLaunchContract):
     config_schema: type[PluginConfig] = OpenCodePluginConfig
     launch_target_schema: type[PluginLaunchTargetConfig] = PluginLaunchTargetConfig
     extra_env: dict[str, str] = {}
+    default_env: dict[str, str] = {}
 
     question_parks_turn = True
     capabilities = BackendCapabilities(

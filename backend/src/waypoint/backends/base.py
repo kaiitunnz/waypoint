@@ -447,6 +447,9 @@ class BackendPlugin(Protocol):
     # ``_command_for_backend``; the user-supplied target ``remote_env``
     # overrides on key collision so explicit yaml config still wins.
     extra_env: dict[str, str]
+    # Env vars the agent runs better with, which a session's ``launch_env`` can
+    # override. Merged under ``launch_env`` wherever ``extra_env`` is.
+    default_env: dict[str, str]
 
     def transport_view(self, runtime: "SessionRuntime") -> TransportAdapter:
         """Return a TransportAdapter routing send/interrupt/etc. for this plugin."""

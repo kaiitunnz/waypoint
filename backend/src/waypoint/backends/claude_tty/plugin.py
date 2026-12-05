@@ -188,6 +188,7 @@ class ClaudeTtyPlugin:
     config_schema: type[PluginConfig] = ClaudeTtyPluginConfig
     launch_target_schema: type[PluginLaunchTargetConfig] = PluginLaunchTargetConfig
     extra_env = {"CLAUDE_CODE_NO_FLICKER": "1"}
+    default_env = ClaudeCodePlugin.default_env
     question_parks_turn = False
     # Catalogues are the claude agent's, sourced from its capabilities so the
     # two backends can't drift; the flags below are this transport's own.

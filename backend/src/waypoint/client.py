@@ -1126,6 +1126,7 @@ class WaypointClient:
         *,
         grounding_only: bool = False,
         own_turn: bool = False,
+        force: bool = False,
     ) -> dict[str, Any]:
         data: dict[str, Any] = self._request(
             "POST",
@@ -1134,16 +1135,19 @@ class WaypointClient:
                 "grounding": grounding,
                 "grounding_only": grounding_only,
                 "own_turn": own_turn,
+                "force": force,
             },
             timeout=_COMPACT_TIMEOUT_SECONDS,
         ).json()
         return data
 
-    def park_context_watch(self, session_id: str, level: str) -> dict[str, Any]:
+    def park_context_watch(
+        self, session_id: str, level: str, *, force: bool = False
+    ) -> dict[str, Any]:
         data: dict[str, Any] = self._request(
             "POST",
             f"/api/sessions/{session_id}/context-watch/park",
-            json={"level": level},
+            json={"level": level, "force": force},
             timeout=_SEND_TIMEOUT_SECONDS + 30,
         ).json()
         return data

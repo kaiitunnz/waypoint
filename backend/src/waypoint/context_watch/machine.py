@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from waypoint.context_watch import texts
 from waypoint.context_watch.contracts import (
     ALERT_RETRY_SEC,
+    FORCED_REST,
     GONE,
     IDLE,
     LOG_LINES,
@@ -426,7 +427,10 @@ def _progress_pair(
     if target.restoring:
         plan.wake(min(now + PAIR_POLL_SEC, pair.deadline_at))
         return
-    if target.status in STOPPED:
+    if pair.forced_status is not None and target.status != pair.forced_status:
+        pair.forced_status = None
+        plan.changed = True
+    if target.status in STOPPED and target.status != pair.forced_status:
         _finish_failed(watch, obs, now, plan, f"the target is {target.status}")
         return
     send_in_focus = pair.after_compact and pair.step == "grounding"
@@ -436,7 +440,7 @@ def _progress_pair(
         plan.wake(pair.deadline_at)
         return
     if not target.focus:
-        if not target.at_rest:
+        if not (target.at_rest or target.status == pair.forced_status):
             # A status change wakes the watch; only the give-up needs a timer.
             plan.wake(pair.deadline_at)
             return
@@ -513,6 +517,9 @@ def send_result(
         pair.deadline_at = min(pair.deadline_at, now + PAIR_GIVE_UP_SEC)
         pair.retry_at = now + PAIR_POLL_SEC
         return plan
+    if status != "held":
+        # The target took the message: the status the lead inspected is over.
+        pair.forced_status = None
     if effect.step == "compact":
         log_line(watch, now, f"{effect.text} sent (send: {status})")
         pair.compact_sent = True
@@ -588,6 +595,21 @@ def fail_sending(watch: WatchRecord, obs: Observation, now: float, reason: str) 
 # ---- starting a pair -----------------------------------------------------------------
 
 
+def forced_status(target: TargetObs, force: bool) -> SessionStatus | None:
+    """The status a forced command counts as at rest: the stopped or waiting
+    status the lead inspected, or ``None``."""
+    if force and not target.at_rest and target.status in FORCED_REST:
+        return target.status
+    return None
+
+
+def gone_refusal(watch: WatchRecord, obs: Observation) -> str | None:
+    """Why no command can reach the target, whatever ``force`` says."""
+    if obs.target.status in GONE:
+        return f"session {watch.target_id} is gone"
+    return None
+
+
 def begin_refusal(
     watch: WatchRecord,
     obs: Observation,
@@ -595,7 +617,7 @@ def begin_refusal(
     *,
     own_turn: bool,
 ) -> str | None:
-    """Why a compaction cannot start now, or ``None``."""
+    """Why a compaction should not start now, or ``None``; ``force`` overrides it."""
     target = obs.target
     if watch.state.pair is not None:
         return f"a compaction of {watch.target_id} is already running"
@@ -605,8 +627,6 @@ def begin_refusal(
             f"a compaction pair went to {watch.target_id} just now; "
             f"wait {left:.0f}s and re-run only if it is still needed"
         )
-    if target.status in GONE:
-        return f"session {watch.target_id} is gone"
     # A Bash dialog answered in the terminal leaves the caller at waiting_input
     # until the tool returns, and a real dialog comes back held.
     if target.status in STOPPED or (
@@ -623,13 +643,21 @@ def needs_a_person(session_id: str, target: TargetObs) -> str:
 
 
 def park_refusal(watch: WatchRecord, obs: Observation) -> str | None:
-    """Why a park request cannot go out now, or ``None``."""
+    """Why a park request should not go out now, or ``None``; ``force``
+    overrides it."""
     target = obs.target
     if watch.state.pair is not None:
         return f"a compaction of {watch.target_id} is already running"
-    if target.status in GONE or target.status in STOPPED:
+    if target.status in STOPPED:
         return needs_a_person(watch.target_id, target)
     return None
+
+
+def take_effect(watch: WatchRecord, now: float) -> None:
+    """A command has taken effect: end the pair in flight it replaces."""
+    if watch.state.pair is not None:
+        log_line(watch, now, "the pair in flight was replaced by a forced command")
+        watch.state.pair = None
 
 
 def park_message(watch: WatchRecord, obs: Observation, level: str) -> str:
@@ -663,6 +691,7 @@ def begin_deferred(
     began: float,
     *,
     grounding_only: bool,
+    forced_status: SessionStatus | None = None,
 ) -> None:
     """A target that cannot queue ``/compact``: park, and let ``evaluate`` send
     the pair once the target is idle and quiet."""
@@ -679,6 +708,7 @@ def begin_deferred(
         grounding_only=grounding_only,
         step="grounding" if grounding_only else "compact",
         deadline_at=now + PAIR_GIVE_UP_SEC,
+        forced_status=forced_status,
     )
 
 
@@ -702,6 +732,8 @@ def begin_after_compact(
     grounding: Grounding,
     now: float,
     began: float,
+    *,
+    forced_status: SessionStatus | None = None,
 ) -> None:
     """A queueing target still running its turn: the grounding goes out once the
     turn ends. ``/compact`` is already out (or the target was compacted by hand),
@@ -722,6 +754,7 @@ def begin_after_compact(
         step="grounding",
         compact_sent=True,
         deadline_at=now + PAIR_TURN_GIVE_UP_SEC,
+        forced_status=forced_status,
     )
 
 

@@ -218,13 +218,23 @@ def test_phase_and_park_post_what_they_were_given(
 ) -> None:
     run(tmp_path, "watch", "phase", "t1", "parking", "--grounding", "park")
     run(tmp_path, "watch", "park", "t1", "--level", "redrive")
+    run(tmp_path, "watch", "park", "t1", "--level", "first", "--force")
     assert [(m, p, b) for m, p, b in server.sent()] == [
         (
             "PUT",
             "/api/sessions/t1/context-watch/phase",
             {"phase": "parking", "grounding": "park"},
         ),
-        ("POST", "/api/sessions/t1/context-watch/park", {"level": "redrive"}),
+        (
+            "POST",
+            "/api/sessions/t1/context-watch/park",
+            {"level": "redrive", "force": False},
+        ),
+        (
+            "POST",
+            "/api/sessions/t1/context-watch/park",
+            {"level": "first", "force": True},
+        ),
     ]
     assert run(tmp_path, "watch", "phase", "t1", "nope").exit_code == 2
     assert run(tmp_path, "watch", "park", "t1", "--level", "third").exit_code == 2
@@ -246,15 +256,35 @@ def test_compact_refuses_the_callers_own_session_and_self_compact_uses_it(
         "--grounding-only",
         env=own,
     )
+    run(tmp_path, "watch", "compact", "t1", "--grounding", "proceed", "--force")
     run(tmp_path, "watch", "self-compact", "--grounding", "proceed", env=own)
     assert [(p, b) for _, p, b in server.sent()] == [
         (
             "/api/sessions/t1/context-watch/compact",
-            {"grounding": "park", "grounding_only": True, "own_turn": False},
+            {
+                "grounding": "park",
+                "grounding_only": True,
+                "own_turn": False,
+                "force": False,
+            },
+        ),
+        (
+            "/api/sessions/t1/context-watch/compact",
+            {
+                "grounding": "proceed",
+                "grounding_only": False,
+                "own_turn": False,
+                "force": True,
+            },
         ),
         (
             "/api/sessions/me/context-watch/compact",
-            {"grounding": "proceed", "grounding_only": False, "own_turn": True},
+            {
+                "grounding": "proceed",
+                "grounding_only": False,
+                "own_turn": True,
+                "force": False,
+            },
         ),
     ]
     assert (

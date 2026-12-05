@@ -219,6 +219,12 @@ async def test_compact_and_park_send_through_the_agent_path(api: Api) -> None:
         json={"grounding": "proceed"},
     )
     assert again.status_code == 409 and "just now" in again.json()["detail"]
+    forced = await api.call(
+        "POST",
+        f"/api/sessions/{T}/context-watch/compact",
+        json={"grounding": "proceed", "force": True},
+    )
+    assert forced.status_code == 200 and forced.json()["compact"] == "delivered"
     bad_level = await api.call(
         "POST", f"/api/sessions/{T}/context-watch/park", json={"level": "third"}
     )

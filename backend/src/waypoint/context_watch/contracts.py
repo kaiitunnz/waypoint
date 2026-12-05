@@ -42,6 +42,8 @@ LOG_LINES = 5
 
 # The target stopped on an error or an interrupt and needs a person.
 STOPPED = frozenset({SessionStatus.ERROR, SessionStatus.INTERRUPTED})
+# States a forced command may count as at rest: the lead inspected the target.
+FORCED_REST = STOPPED | {SessionStatus.WAITING_INPUT}
 # A turn has ended: the target is idle or waiting only on its own question.
 IDLE = frozenset({SessionStatus.IDLE, SessionStatus.WAITING_INPUT})
 # The target's process is gone.
@@ -114,6 +116,9 @@ class Pair(BaseModel):
     sending: bool = False
     # What the target was last seen doing, for the failure reason.
     seen: str = "unreadable"
+    # The status a forced command was run against: it counts as at rest until
+    # the target is seen in any other status.
+    forced_status: SessionStatus | None = None
 
 
 class WatchState(BaseModel):

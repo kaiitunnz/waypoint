@@ -3,11 +3,15 @@
 import { leadLine } from "@waypoint/web-core/session/contextWatch";
 import type { ContextWatchSummary } from "@waypoint/web-core/types";
 
+import { FileName } from "@/components/ui/FileName";
 import { Cut } from "@/components/ui/Reveal";
 import { cx } from "@/lib/cx";
 
 import styles from "./Watch.module.css";
 import { useWatchLead } from "./useWatchLead";
+
+// A session id differs from the next one in its last characters, so those stay when it is cut.
+const ID_TAIL = 8;
 
 interface LeadProps {
   summary: ContextWatchSummary;
@@ -22,7 +26,9 @@ export function Lead({ summary, truncate = false }: LeadProps) {
   return (
     <span className={cx(styles.lead, truncate && styles.truncate)}>
       {truncate ? (
-        <Cut className={cx(styles.name, machine && styles.mono)} text={title} mono={machine} />
+        <Cut className={cx(styles.name, machine && styles.mono)} text={title} mono={machine}>
+          {machine ? <FileName name={title} keep={ID_TAIL} /> : undefined}
+        </Cut>
       ) : (
         <span className={cx(styles.name, styles.wrap, machine && styles.mono)}>{title}</span>
       )}

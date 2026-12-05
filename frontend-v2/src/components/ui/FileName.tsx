@@ -11,13 +11,15 @@ interface FileNameProps {
   positions?: ReadonlyArray<number>;
   title?: string;
   className?: string;
+  // How many characters before the extension stay with it.
+  keep?: number;
 }
 
-// A file name on one line that gives up the middle of its name first: the extension and the
-// characters before it stay. The two parts are flex items, which read and copy as separate
+// A file name, or any name whose end tells it apart, on one line that gives up the middle first:
+// the extension and the characters before it stay. The two parts are flex items, which read and copy as separate
 // blocks, so the whole name is carried once for assistive technology.
-export function FileName({ name, positions = [], title, className }: FileNameProps) {
-  const { head, tail } = splitFileName(name);
+export function FileName({ name, positions = [], title, className, keep }: FileNameProps) {
+  const { head, tail } = splitFileName(name, keep);
   return (
     <span className={cx(styles.name, className)} title={title}>
       {head ? (

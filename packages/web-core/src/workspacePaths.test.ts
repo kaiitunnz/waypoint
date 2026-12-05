@@ -206,6 +206,9 @@ describe("splitFileName", () => {
 
   it("puts a short name, a dotfile and an over-long extension into the tail by length", () => {
     expect(splitFileName("a.py")).toEqual({ head: "", tail: "a.py" });
+    expect(splitFileName("claude_code-1aa54fee", 8)).toEqual({ head: "claude_code-", tail: "1aa54fee" });
+    expect(splitFileName("report-final-draft.md", 3)).toEqual({ head: "report-final-dr", tail: "aft.md" });
+    expect(splitFileName("short", 8)).toEqual({ head: "", tail: "short" });
     expect(splitFileName(".gitignore")).toEqual({ head: ".git", tail: "ignore" });
     expect(splitFileName("notes.somethingverylong")).toEqual({ head: "notes.somethingve", tail: "rylong" });
   });

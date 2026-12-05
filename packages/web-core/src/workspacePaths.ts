@@ -116,13 +116,13 @@ const NAME_TAIL = 6;
 const MAX_EXTENSION = 10;
 
 // A file name as a head that may be cut short and a tail that stays: the extension
-// and the characters before it.
-export function splitFileName(name: string): { head: string; tail: string } {
+// and the `keep` characters before it.
+export function splitFileName(name: string, keep: number = NAME_TAIL): { head: string; tail: string } {
   // By code point, so no character is cut in half.
   const chars = Array.from(name);
   const dot = chars.lastIndexOf(".");
   const extension = dot > 0 && chars.length - dot <= MAX_EXTENSION ? chars.length - dot : 0;
-  const at = Math.max(0, chars.length - extension - NAME_TAIL);
+  const at = Math.max(0, chars.length - extension - keep);
   return { head: chars.slice(0, at).join(""), tail: chars.slice(at).join("") };
 }
 

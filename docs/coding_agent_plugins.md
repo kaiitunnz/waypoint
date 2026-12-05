@@ -121,8 +121,9 @@ class MyPlugin:
 ```
 
 A plugin may also set `default_env: dict[str, str]`, optional env the agent runs
-better with. An SSH target's `remote_env` overrides it, and a session's launch
-env overrides both.
+better with. A launch's env is `default_env`, then the SSH target's `remote_env`,
+then the session's launch env, then the plugin's required `extra_env`, each
+overriding the ones before.
 
 `BackendCapabilities` (frozen model; see
 [`capabilities.py`](../backend/src/waypoint/backends/capabilities.py)) is the
@@ -983,9 +984,9 @@ closes its open questions.
   successor `clear`, and a Waypoint fork is a byte copy whose records carry the
   source's id, so none of them is a copy. A thread another Waypoint session runs
   on is never followed. The lineage is read from the last MiB of the transcript;
-  when that holds copied records, the copy has written none yet. Otherwise the
-  first record the copy wrote is searched for from the start of the file, reading
-  through the copied prefix.
+  when that holds copied records and no lineage, the copy has written none yet.
+  Otherwise the first record the copy wrote is searched for from the start of the
+  file, reading through the copied prefix.
 - A local session's tailer checks the process's registry entry,
   `<config dir>/sessions/<pid>.json`, which must name the session's tmux pane.
   When it names a thread that the lineage shows to be a copy of the session's

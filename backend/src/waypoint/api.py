@@ -2293,6 +2293,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             body.grounding,
             grounding_only=body.grounding_only,
             own_turn=body.own_turn,
+            force=body.force,
         )
 
     @app.post(
@@ -2304,7 +2305,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         body: WatchParkRequest,
         _: Annotated[str, Depends(token_dependency())],
     ) -> WatchActionResult:
-        return await context.runtime.context_watch.park(session_id, body.level)
+        return await context.runtime.context_watch.park(
+            session_id, body.level, force=body.force
+        )
 
     @app.get("/api/context-watches", response_model=WatchList)
     async def context_watch_list(

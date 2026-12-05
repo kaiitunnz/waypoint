@@ -3305,6 +3305,26 @@ WatchGroundingOption = Annotated[
 ]
 
 
+def _force_option(overrides: str) -> Any:
+    return typer.Option(
+        "--force",
+        help=f"After inspecting the target: go ahead though {overrides}, replacing "
+        "a pair in flight, and take this command's own unconfirmed send as sent.",
+    )
+
+
+CompactForceOption = Annotated[
+    bool,
+    _force_option(
+        "it is interrupted, errored or waiting, or a pair went out in the last minute"
+    ),
+]
+SelfCompactForceOption = Annotated[
+    bool, _force_option("a pair went out in the last minute")
+]
+ParkForceOption = Annotated[bool, _force_option("it is interrupted or errored")]
+
+
 @watch_app.command("start")
 def watch_start(
     ctx: typer.Context,
@@ -3458,6 +3478,7 @@ def watch_compact(
             help="The target was already compacted: send only the grounding.",
         ),
     ] = False,
+    force: CompactForceOption = False,
 ) -> None:
     """Compact a session: send its compact command, then the grounding message."""
     if session_id == _own_session_id():
@@ -3465,13 +3486,17 @@ def watch_compact(
     _emit(
         _settings_from_ctx(ctx),
         lambda c: c.compact_context_watch(
-            session_id, grounding.value, grounding_only=grounding_only
+            session_id, grounding.value, grounding_only=grounding_only, force=force
         ),
     )
 
 
 @watch_app.command("self-compact")
-def watch_self_compact(ctx: typer.Context, grounding: WatchGroundingOption) -> None:
+def watch_self_compact(
+    ctx: typer.Context,
+    grounding: WatchGroundingOption,
+    force: SelfCompactForceOption = False,
+) -> None:
     """Compact this session once its turn ends. Run it as the last tool call of
     the turn."""
     own = _own_session_id()
@@ -3479,7 +3504,9 @@ def watch_self_compact(ctx: typer.Context, grounding: WatchGroundingOption) -> N
         raise typer.BadParameter("no $WAYPOINT_SESSION_ID")
     _emit(
         _settings_from_ctx(ctx),
-        lambda c: c.compact_context_watch(own, grounding.value, own_turn=True),
+        lambda c: c.compact_context_watch(
+            own, grounding.value, own_turn=True, force=force
+        ),
     )
 
 
@@ -3495,11 +3522,12 @@ def watch_park(
             "before follow-up work.",
         ),
     ],
+    force: ParkForceOption = False,
 ) -> None:
     """Ask a watched session to park for compaction and record that."""
     _emit(
         _settings_from_ctx(ctx),
-        lambda c: c.park_context_watch(session_id, level.value),
+        lambda c: c.park_context_watch(session_id, level.value, force=force),
     )
 
 

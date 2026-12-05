@@ -796,7 +796,7 @@ def test_a_compaction_is_refused_while_the_target_is_gone_or_needs_a_person(
 ) -> None:
     assert refusal(sim) is None
     sim.status = SessionStatus.EXITED
-    assert "is gone" in (refusal(sim) or "")
+    assert "is gone" in (machine.gone_refusal(sim.watch, sim.obs()) or "")
     for status in ("error", "interrupted"):
         sim.status = SessionStatus(status)
         assert f"is {status} and needs a person first" in (refusal(sim) or "")
@@ -805,6 +805,57 @@ def test_a_compaction_is_refused_while_the_target_is_gone_or_needs_a_person(
     assert refusal(sim, own_turn=True) is None, "a Bash dialog answered in the terminal"
     sim.awaiting = True
     assert refusal(sim) is None, "awaiting its own answer counts as idle"
+
+
+def test_a_forced_pair_sends_to_the_stopped_or_waiting_status_it_was_forced_past() -> (
+    None
+):
+    for status in (
+        SessionStatus.INTERRUPTED,
+        SessionStatus.ERROR,
+        SessionStatus.WAITING_INPUT,
+    ):
+        sim = Sim()
+        sim.idle_pair(forced_status=status)
+        sim.status = status
+        sim.run()
+        texts = [text for _, text in sim.sent]
+        assert texts[0] == "/compact" and len(texts) == 2, status
+        assert sim.st.pair is None, status
+
+
+def test_a_forced_pair_fails_on_a_stop_after_the_target_moved_on() -> None:
+    sim = Sim()
+    sim.idle_pair(forced_status=SessionStatus.INTERRUPTED)
+    sim.status = SessionStatus.RUNNING
+    sim.run()
+    pair = sim.st.pair
+    assert pair is not None and pair.forced_status is None
+    sim.status = SessionStatus.INTERRUPTED
+    sim.run()
+    assert sim.st.pair is None
+    assert [to for to, _ in sim.sent] == [L]
+    assert "pair-failed" in sim.sent[0][1]
+
+
+def test_only_a_stopped_or_waiting_target_not_at_rest_is_forced_past(sim: Sim) -> None:
+    sim.status = SessionStatus.INTERRUPTED
+    assert machine.forced_status(sim.obs().target, True) is SessionStatus.INTERRUPTED
+    assert machine.forced_status(sim.obs().target, False) is None
+    for status in (SessionStatus.RUNNING, SessionStatus.IDLE):
+        sim.status = status
+        assert machine.forced_status(sim.obs().target, True) is None, status
+    sim.status = SessionStatus.WAITING_INPUT
+    sim.awaiting = True
+    assert machine.forced_status(sim.obs().target, True) is None
+
+
+def test_take_effect_logs_what_it_overrode_and_ends_the_pair(sim: Sim) -> None:
+    sim.idle_pair()
+    machine.take_effect(sim.watch, "a compaction of the target is running", sim.t)
+    assert sim.st.pair is None
+    assert "forced past: a compaction of the target is running" in sim.st.log[-2]
+    assert "replaced by a forced command" in sim.st.log[-1]
 
 
 def test_a_pair_in_flight_or_just_sent_refuses_another(sim: Sim) -> None:

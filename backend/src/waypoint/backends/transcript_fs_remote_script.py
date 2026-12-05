@@ -21,6 +21,9 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
     {"files": [[str, int, int], ...]}           # glob_stat: path, size, mtime_ns
       | {"error": str}
     {"ids": [str, ...]} | {"error": str}        # find_clear_successors
+    {"copies": [{"id": str, "mtime": float}, ...]}   # find_copy_successors
+    {"found": false} | {"found": true, "path": str,  # thread_lineage
+     "mtime": float, "lineage": [[str, str], ...] | null}
     {"size": int, "device": int, "inode": int,  # read_range
      "data_b64": str} | {"missing": true} | {"error": str}
 
@@ -38,6 +41,7 @@ import base64
 import glob as _glob
 import json
 import os
+import re
 import shutil
 import stat as _stat
 import sys
@@ -48,6 +52,15 @@ SENTINEL = "__WP_FS_BEGIN__"
 # A Claude transcript's ``derived-from`` link sits in its first few records.
 _HEADER_LINES = 16
 _HEADER_BYTES = 64 * 1024
+# The ``derived-from`` edges that make a transcript a copy to follow: the one
+# an account copy and a terminal ``/branch`` write. A native fork writes
+# ``fork`` alone and a ``/clear`` writes ``clear``.
+FOLLOWED_COPY_VIAS = ("branch",)
+# A copy's copied records are tagged ``forkedFrom`` from its first lines, so its
+# head names the parent. Bounded: a first record bigger than this hides it.
+_COPY_HEAD_BYTES = 256 * 1024
+# Bounds the scan for ``derived-from`` records, which sit after the copied prefix.
+_LINEAGE_SCAN_BYTES = 64 * 1024 * 1024
 
 
 def emit(payload):
@@ -215,6 +228,121 @@ def op_find_clear_successors(root, pattern, parent_id, max_age_seconds):
     emit({"ids": find_clear_successors(root, pattern, parent_id, max_age)})
 
 
+def own_lineage(path, thread_id):
+    """The lineage a transcript records for itself: the entries of the last
+    ``derived-from`` record written under ``thread_id``, as ``[id, via]`` pairs,
+    or ``None`` when it has none. A byte copy of another transcript (a Waypoint
+    fork) carries that transcript's records, written under its id."""
+    lineage = None
+    scanned = 0
+    try:
+        with open(path, "rb") as fh:
+            for line in fh:
+                scanned += len(line)
+                if scanned > _LINEAGE_SCAN_BYTES:
+                    break
+                if b"derived-from" not in line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if (
+                    not isinstance(record, dict)
+                    or record.get("type") != "derived-from"
+                    or record.get("sessionId") != thread_id
+                    or not isinstance(record.get("sessions"), list)
+                ):
+                    continue
+                lineage = [
+                    [entry["id"], entry.get("via")]
+                    for entry in record["sessions"]
+                    if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+                ]
+    except OSError:
+        return None
+    return lineage
+
+
+def copy_parent(lineage):
+    """The thread a transcript is a copy of, from its lineage, or ``None``: its
+    last entry names the parent and records a followed edge to it."""
+    if not lineage:
+        return None
+    parent = lineage[-1][0]
+    for entry_id, via in lineage:
+        if entry_id == parent and via in FOLLOWED_COPY_VIAS:
+            return parent
+    return None
+
+
+def _find_thread_file(root, pattern, thread_id):
+    folder = os.path.dirname(pattern)
+    paths = _glob.glob(os.path.join(_u(root), folder, thread_id + ".jsonl"))
+    if not paths:
+        return None
+    try:
+        return max(paths, key=lambda path: os.stat(path).st_mtime)
+    except OSError:
+        return None
+
+
+def thread_lineage(root, pattern, thread_id):
+    """``{"path", "mtime", "lineage"}`` for a thread's transcript, or ``None``
+    when it has none. ``pattern`` is the transcript glob, as for the clear lookup."""
+    path = _find_thread_file(root, pattern, thread_id)
+    if path is None:
+        return None
+    try:
+        mtime = os.stat(path).st_mtime
+    except OSError:
+        return None
+    return {"path": path, "mtime": mtime, "lineage": own_lineage(path, thread_id)}
+
+
+def find_copy_successors(root, pattern, parent_id):
+    """The copies of ``parent_id``, newest written first: transcripts in the
+    parent's own project folder, written after the parent, that tag their copied
+    records with the parent and record a followed edge to it. Never raises."""
+    parent_path = _find_thread_file(root, pattern, parent_id)
+    if parent_path is None:
+        return []
+    try:
+        since = os.stat(parent_path).st_mtime
+    except OSError:
+        return []
+    tag = re.compile(
+        rb'"forkedFrom"\s*:\s*\{[^}]*"sessionId"\s*:\s*"'
+        + re.escape(parent_id.encode("utf-8"))
+        + rb'"'
+    )
+    found = []
+    for path in _glob.glob(os.path.join(os.path.dirname(parent_path), "*.jsonl")):
+        candidate = os.path.splitext(os.path.basename(path))[0]
+        if candidate == parent_id:
+            continue
+        try:
+            mtime = os.stat(path).st_mtime
+            if mtime <= since:
+                continue
+            with open(path, "rb") as fh:
+                head = fh.read(_COPY_HEAD_BYTES)
+        except OSError:
+            continue
+        if tag.search(head) and copy_parent(own_lineage(path, candidate)) == parent_id:
+            found.append({"id": candidate, "mtime": mtime})
+    return sorted(found, key=lambda entry: entry["mtime"], reverse=True)
+
+
+def op_thread_lineage(root, pattern, thread_id):
+    info = thread_lineage(root, pattern, thread_id)
+    emit({"found": False} if info is None else dict(info, found=True))
+
+
+def op_find_copy_successors(root, pattern, parent_id):
+    emit({"copies": find_copy_successors(root, pattern, parent_id)})
+
+
 def op_read_range(path, offset, limit):
     # Bounded, read-only tail: seek to ``offset`` and read at most ``limit``
     # bytes of a regular file, returning the file's size and stable identity
@@ -279,6 +407,8 @@ OPS: dict[str, Callable[..., None]] = {
     "glob_stat": op_glob_stat,
     "read_range": op_read_range,
     "find_clear_successors": op_find_clear_successors,
+    "find_copy_successors": op_find_copy_successors,
+    "thread_lineage": op_thread_lineage,
     "expanduser": op_expanduser,
 }
 

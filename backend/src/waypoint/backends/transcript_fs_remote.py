@@ -10,7 +10,8 @@ implements every operation, so there is one remote command surface to reason
 about instead of a bespoke ``ssh`` invocation per op.
 
 Fail-before-destroy: read-only queries (``exists``/``is_dir``/``is_symlink``/
-``listdir``/``glob``/``glob_artifacts``/``find_clear_successors``) degrade to
+``listdir``/``glob``/``glob_artifacts``/``find_clear_successors``/
+``find_copy_successors``/``thread_lineage``) degrade to
 a "not found" answer when the round-trip itself fails (timeout, dropped
 connection, bad output) rather than raising — the worst outcome is a wrong turn
 that itself degrades to a clean, non-destructive
@@ -81,6 +82,59 @@ class RemoteStat:
     path: str
     size: int
     mtime_ns: int
+
+
+@dataclass(frozen=True)
+class ThreadLineage:
+    """A transcript's own ``derived-from`` lineage and when it was last written.
+
+    ``lineage`` is the ``(thread id, via)`` entries of the last ``derived-from``
+    record the transcript wrote under its own id, ``None`` when it wrote none.
+    """
+
+    mtime: float
+    lineage: tuple[tuple[str, str], ...] | None
+
+
+@dataclass(frozen=True)
+class CopyCandidate:
+    """A transcript that continues another thread's conversation as a copy."""
+
+    id: str
+    mtime: float
+
+
+def thread_lineage_from(payload: dict[str, Any]) -> ThreadLineage | None:
+    """Read a ``thread_lineage`` result, as the script or the local import emits it."""
+    if not payload.get("found"):
+        return None
+    mtime = payload.get("mtime")
+    if not isinstance(mtime, int | float):
+        return None
+    raw = payload.get("lineage")
+    lineage = None
+    if isinstance(raw, list):
+        lineage = tuple(
+            (entry[0], entry[1] if isinstance(entry[1], str) else "")
+            for entry in raw
+            if isinstance(entry, list | tuple)
+            and len(entry) == 2
+            and isinstance(entry[0], str)
+        )
+    return ThreadLineage(float(mtime), lineage)
+
+
+def copy_candidates_from(items: object) -> list[CopyCandidate]:
+    """Read a ``copies`` list, as the script or the local import emits it."""
+    if not isinstance(items, list):
+        return []
+    return [
+        CopyCandidate(item["id"], float(item["mtime"]))
+        for item in items
+        if isinstance(item, dict)
+        and isinstance(item.get("id"), str)
+        and isinstance(item.get("mtime"), int | float)
+    ]
 
 
 _SCRIPT_BYTES: bytes | None = None
@@ -166,6 +220,19 @@ class RemoteTranscriptFilesystem:
         if not isinstance(ids, list):
             return []
         return [item for item in ids if isinstance(item, str)]
+
+    def thread_lineage(
+        self, root: str, pattern: str, thread_id: str
+    ) -> ThreadLineage | None:
+        return thread_lineage_from(
+            self._run("thread_lineage", root, pattern, thread_id)
+        )
+
+    def find_copy_successors(
+        self, root: str, pattern: str, parent_id: str
+    ) -> list[CopyCandidate]:
+        result = self._run("find_copy_successors", root, pattern, parent_id)
+        return copy_candidates_from(result.get("copies"))
 
     def read_range(
         self, path: str, offset: int, limit: int

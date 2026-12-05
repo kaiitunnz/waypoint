@@ -9,6 +9,8 @@ and has its ``DialogWatcher`` read the pane's dialogs.
 import asyncio
 import json
 import logging
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from waypoint.backends.claude_code.adapter import (
@@ -23,7 +25,11 @@ from waypoint.backends.claude_code.models import (
 )
 from waypoint.backends.claude_code.session_folder import follow_relocation
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
-from waypoint.backends.claude_tty.byte_source import READ_LIMIT, TailedTranscript
+from waypoint.backends.claude_tty.byte_source import (
+    READ_LIMIT,
+    ClaudeTranscriptSource,
+    TailedTranscript,
+)
 from waypoint.backends.claude_tty.dialog_watch import DialogWatcher, pane_target
 from waypoint.backends.claude_tty.normalize import (
     SYNTHETIC_MODEL_ID,
@@ -49,6 +55,8 @@ _MAX_PARTIAL_BYTES = 8 * 1024 * 1024
 # The CLI re-appends ``relocated`` about every 32 KB it writes, so the tail of an
 # existing transcript holds the latest one. One remote read covers it.
 _RELOCATION_TAIL_BYTES = READ_LIMIT
+# Seconds between checks of the process registry for a move onto a copy.
+_REGISTRY_CHECK_INTERVAL = 2.0
 
 
 def _relocated_folder(record: dict[str, Any]) -> str | None:
@@ -60,6 +68,23 @@ def _relocated_folder(record: dict[str, Any]) -> str | None:
     return folder or None
 
 
+@dataclass
+class CopyWatch:
+    """What the registry checks of one tailer have settled."""
+
+    # Candidates whose lineage was not readable yet: when to look again, and the
+    # wait after that.
+    retry: dict[str, tuple[float, float]] = field(default_factory=dict)
+    # Candidates that are not copies to follow, until the registry names another.
+    rejected: set[str] = field(default_factory=set)
+
+
+def _own_header(record: dict[str, Any], thread_id: str) -> bool:
+    """Whether ``record`` is the lineage a copy writes under its own id, after
+    the records it copied and before its own."""
+    return record.get("type") == "derived-from" and record.get("sessionId") == thread_id
+
+
 class TranscriptTailer:
     """Background task that tails a Claude TUI transcript and emits events.
 
@@ -67,6 +92,13 @@ class TranscriptTailer:
     already-emitted records are not replayed).  The default (``False``) reads
     from byte 0, which is correct for fresh sessions where the transcript file
     will be created on first user input.
+
+    ``copy_thread`` names a transcript that is a copy of an earlier thread: its
+    copied records come first, and are already in the session, so only the
+    records after its own lineage record are emitted. ``replay_hops`` are the
+    copies it was reached through, whose own records are emitted first.
+    ``quiet_history`` sets no session status from the records already on disk when
+    it first reads them, for a transcript read before a fresh process resumes it.
     """
 
     def __init__(
@@ -81,6 +113,9 @@ class TranscriptTailer:
         context_window_resolver: ClaudeContextWindowResolver = (
             claude_context_window_for_model
         ),
+        copy_thread: str | None = None,
+        replay_hops: Sequence[tuple[str, TailedTranscript]] = (),
+        quiet_history: bool = False,
     ) -> None:
         self._session_id = session_id
         self._source = source
@@ -110,11 +145,26 @@ class TranscriptTailer:
         self._last_observed_base: str | None = None
         self._model_seen_ids: set[str] = set()
         self._stop_requested = False
+        self._copy_thread = copy_thread
+        self._own_records = copy_thread is None
+        self._replay_hops = tuple(replay_hops)
+        self._quiet_history = quiet_history
+        # Only a Claude transcript source can say where its process has moved.
+        self._moves = source if isinstance(source, ClaudeTranscriptSource) else None
+        self._history_end = 0
+        self._caught_up = copy_thread is None
+        self._registry_elapsed = 0.0
+        self._copy_watch = CopyWatch()
 
     def stop(self) -> None:
         """Finish after one last forced drain, leaving dialog state for the next
         tailer to adopt."""
         self._stop_requested = True
+
+    @property
+    def catching_up(self) -> bool:
+        """Whether a copy's tailer has not yet read what the copy holds."""
+        return not self._caught_up
 
     @property
     def expected_interrupt(self) -> ExpectedInterrupt:
@@ -139,6 +189,8 @@ class TranscriptTailer:
         if not self._primed:
             self._primed = True
             self._identity = read.identity
+            if self._quiet_history and not self._start_at_end:
+                self._history_end = read.size or 0
             if self._start_at_end:
                 self._fetch_offset = read.size or 0
                 self._partial = b""
@@ -190,6 +242,7 @@ class TranscriptTailer:
             )
             self._partial = b""
 
+        quiet = self._quiet_history and self._fetch_offset <= self._history_end
         relocated: str | None = None
         for raw_line in lines:
             line = raw_line.strip()
@@ -203,22 +256,30 @@ class TranscriptTailer:
                     extra={"session_id": self._session_id, "line": raw_line[:200]},
                 )
                 continue
+            if self._copy_thread is not None:
+                if not self._own_records:
+                    self._own_records = _own_header(record, self._copy_thread)
+                    continue
+                if "forkedFrom" in record:
+                    continue
             relocated = _relocated_folder(record) or relocated
             if record.get("type") == "assistant":
                 # Before the normalizer, so the divider precedes the new-model turn.
                 await self._maybe_observe_model(record)
             for ev in self._normalizer.process_record(record):
+                status = None if quiet else ev.status
                 if ev.kind is EventKind.STATUS_UPDATE and ev.status is not None:
-                    await self._runtime.update_session_fields(
-                        self._session_id, status=ev.status
-                    )
+                    if status is not None:
+                        await self._runtime.update_session_fields(
+                            self._session_id, status=status
+                        )
                     continue
                 await self._runtime._emit_adapter_event(
                     self._session_id,
                     ev.kind,
                     ev.text,
                     ev.metadata,
-                    ev.status,
+                    status,
                 )
             if record.get("type") == "assistant":
                 await self._maybe_publish_context_usage(record)
@@ -230,6 +291,27 @@ class TranscriptTailer:
         # follow would drop any not yet emitted.
         if relocated is not None:
             await follow_relocation(self._runtime, self._session_id, relocated)
+
+    async def replay(self) -> None:
+        """Emit the transcript's records once, up to its current end, and stop."""
+        while True:
+            before = self._fetch_offset
+            await self._drain(force=True)
+            if self._fetch_offset == before:
+                return
+
+    async def _replay_earlier_hops(self) -> None:
+        for thread_id, source in self._replay_hops:
+            hop = TranscriptTailer(
+                self._session_id,
+                source,
+                self._runtime,
+                self._plugin,
+                context_window_resolver=self._context_window_resolver,
+                copy_thread=thread_id,
+                quiet_history=True,
+            )
+            await hop.replay()
 
     async def _follow_earlier_move(self, end: int) -> None:
         """Follow a move made before this tailer started, as after a restart or
@@ -369,6 +451,7 @@ class TranscriptTailer:
     async def run(self) -> None:
         try:
             self.dialogs.adopt_open_cards()
+            await self._replay_earlier_hops()
             await self._loop()
             if self._stop_requested:
                 return
@@ -385,12 +468,14 @@ class TranscriptTailer:
         while True:
             if self._stop_requested:
                 await self._drain(force=True)
+                self._caught_up = True
                 return
             session = self._runtime.storage.get_session(self._session_id)
             if session is None:
                 return
 
             await self._drain()
+            self._caught_up = True
 
             if session.status not in (SessionStatus.EXITED, SessionStatus.ERROR):
                 self._dialog_check_elapsed += _POLL_INTERVAL
@@ -404,6 +489,18 @@ class TranscriptTailer:
                 # poll cadence so a tail written in the last second isn't lost.
                 await self._drain(force=True)
                 return
+
+            self._registry_elapsed += _POLL_INTERVAL
+            if (
+                self._moves is not None
+                and self._registry_elapsed >= _REGISTRY_CHECK_INTERVAL
+            ):
+                self._registry_elapsed = 0.0
+                if await self._plugin.follow_process_thread(
+                    self._runtime, self._session_id, self._moves, self._copy_watch
+                ):
+                    # This tailer was replaced; it finishes with a last drain.
+                    continue
 
             self._pane_check_elapsed += _POLL_INTERVAL
             if self._pane_check_elapsed >= _PANE_CHECK_INTERVAL:

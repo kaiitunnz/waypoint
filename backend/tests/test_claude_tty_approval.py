@@ -961,6 +961,7 @@ async def _run_exited_reconnect(
         config_dir: str | None = None,
         launch_target: object = None,
         after: object = None,
+        **copy: object,
     ) -> None:
         captured["start_at_end"] = start_at_end
 

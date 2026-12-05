@@ -16,9 +16,13 @@ const TOUCH_MS = 4000;
 const MAX_WIDTH = 448;
 const MARGIN = 8;
 
-// Whether the element, or anything inside it, is wider than the room it was given.
+// Whether the element, or anything inside it, is wider than the room it was given. A box a pixel
+// across holds text for assistive technology (`VisuallyHidden`), not for the eye; a box
+// that has collapsed to nothing in width keeps its height, so it still counts.
 function isCut(root: HTMLElement): boolean {
-  return [root, ...root.querySelectorAll<HTMLElement>("*")].some((node) => node.scrollWidth > node.clientWidth + 1);
+  return [root, ...root.querySelectorAll<HTMLElement>("*")].some(
+    (node) => (node.clientWidth > 1 || node.clientHeight > 1) && node.scrollWidth > node.clientWidth + 1,
+  );
 }
 
 interface RevealOptions {
@@ -139,7 +143,8 @@ interface CutProps {
 }
 
 // A span of text that is cut to one line with an ellipsis, with the reveal. `className` places
-// the span (its width and colour); the cut is drawn by the box inside it.
+// the span (its width and colour); the cut is drawn by the box inside it, or by the `children`
+// where they draw their own, as `FileName` does.
 export function Cut({ text, mono, always, title, className, children }: CutProps) {
   const ref = useRef<HTMLSpanElement>(null);
   const reveal = useReveal(ref, text, { mono, always });

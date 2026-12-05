@@ -121,6 +121,44 @@ describe("sessionCoverageLabel", () => {
   });
 });
 
+describe("usagePanelModel and a context watch", () => {
+  const watch = { lead_id: "lead-1", first: 0.6, second: 0.7, phase: "normal", level: "armed" } as const;
+
+  it("names the session it describes", () => {
+    expect(usagePanelModel(session({ id: "s-1" })).sessionId).toBe("s-1");
+    expect(usagePanelModel(null).sessionId).toBeNull();
+  });
+
+  it("carries the watch and its thresholds on the context bar", () => {
+    const model = usagePanelModel(session({ context_usage: context({ used_tokens: 650_000 }), context_watch: { ...watch } }));
+    expect(model.contextWatch).toMatchObject({ lead_id: "lead-1" });
+    expect(model.contextMarks.map((mark) => [mark.at, mark.state])).toEqual([
+      [60, "crossed"],
+      [70, "ahead"],
+    ]);
+  });
+
+  it("compares the fill unrounded, though the bar shows it rounded", () => {
+    const model = usagePanelModel(session({ context_usage: context({ used_tokens: 596_000 }), context_watch: { ...watch } }));
+    expect(model.contextPercent).toBe(60);
+    expect(model.contextMarks.map((mark) => mark.state)).toEqual(["ahead", "ahead"]);
+  });
+
+  it("draws no ticks where the fill is unknown", () => {
+    for (const patch of [{ used_tokens: 0 }, { context_window_tokens: null }, { context_window_tokens: 0 }]) {
+      const model = usagePanelModel(session({ context_usage: context(patch), context_watch: { ...watch } }));
+      expect(model.contextMarks).toEqual([]);
+    }
+  });
+
+  it("has neither for a session without a watch, or a watch without a reading", () => {
+    expect(usagePanelModel(session({ context_usage: context() }))).toMatchObject({ contextWatch: null, contextMarks: [] });
+    const unread = usagePanelModel(session({ context_watch: { ...watch } }));
+    expect(unread.contextWatch).not.toBeNull();
+    expect(unread.contextMarks).toEqual([]);
+  });
+});
+
 describe("usageBars", () => {
   const NOW = Date.parse("2026-01-01T00:00:00Z");
   const bars = (patch: Partial<SessionRecord>) => usageBars(usagePanelModel(session(patch)), NOW);
@@ -129,7 +167,7 @@ describe("usageBars", () => {
     expect(bars({})).toEqual([]);
   });
 
-  it("leads with the context window, then each rate-limit window", () => {
+  it("lists each rate-limit window, then the context window", () => {
     const shown = bars({
       context_usage: context(),
       rate_limit_usage: limits({
@@ -139,11 +177,11 @@ describe("usageBars", () => {
         ],
       }),
     });
-    expect(shown.map((bar) => bar.id)).toEqual(["context", "window-5h", "window-wk"]);
-    expect(shown.map((bar) => bar.kind)).toEqual(["context", "window", "window"]);
-    expect(shown[0]).toMatchObject({ label: "Context", percent: 62, tone: "good", detail: "620K of 1M" });
-    expect(shown[1]).toMatchObject({ percent: 77, tone: "warn", detail: "resets in 1h 12m" });
-    expect(shown[2]).toMatchObject({ percent: 16, tone: "good", detail: null });
+    expect(shown.map((bar) => bar.id)).toEqual(["window-5h", "window-wk", "context"]);
+    expect(shown.map((bar) => bar.kind)).toEqual(["window", "window", "context"]);
+    expect(shown[0]).toMatchObject({ percent: 77, tone: "warn", detail: "resets in 1h 12m" });
+    expect(shown[1]).toMatchObject({ percent: 16, tone: "good", detail: null });
+    expect(shown[2]).toMatchObject({ label: "Context", percent: 62, tone: "good", detail: "620K of 1M" });
   });
 
   it("falls back to the backend's reset description when a window gives no time", () => {

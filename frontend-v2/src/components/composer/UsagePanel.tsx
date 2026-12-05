@@ -13,6 +13,7 @@ import {
   usageTone,
 } from "@waypoint/web-core/usage";
 
+import type { WatchControlsApi } from "@/components/session/watch/useWatchControls";
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
@@ -20,6 +21,7 @@ import { Meter, meterTone } from "@/components/ui/Meter";
 import { cx } from "@/lib/cx";
 
 import styles from "./Usage.module.css";
+import { WatchBlock } from "./WatchBlock";
 
 function Chips({ items }: { items: TokenCount[] }) {
   return (
@@ -39,11 +41,12 @@ interface UsagePanelProps {
   catalog: BackendCatalog;
   onRefresh: () => void;
   refreshing: boolean;
+  controls: WatchControlsApi;
 }
 
-export function UsagePanel({ model, catalog, onRefresh, refreshing }: UsagePanelProps) {
+export function UsagePanel({ model, catalog, onRefresh, refreshing, controls }: UsagePanelProps) {
   const [explained, setExplained] = useState(false);
-  const { contextUsage, tokenUsage, rateLimitUsage } = model;
+  const { contextUsage, tokenUsage, rateLimitUsage, contextWatch } = model;
   const windowSize = model.contextWindowTokens !== null ? formatTokens(model.contextWindowTokens) : "—";
 
   return (
@@ -132,6 +135,7 @@ export function UsagePanel({ model, catalog, onRefresh, refreshing }: UsagePanel
               value={model.contextPercent}
               tone={meterTone(model.contextTone, "working")}
               label="Context window"
+              marks={model.contextMarks}
               className={styles.meter}
             />
           )}
@@ -146,6 +150,8 @@ export function UsagePanel({ model, catalog, onRefresh, refreshing }: UsagePanel
           ) : null}
         </section>
       ) : null}
+
+      {contextWatch ? <WatchBlock summary={contextWatch} sessionId={model.sessionId} controls={controls} /> : null}
 
       {tokenUsage ? (
         <section className={styles.block}>

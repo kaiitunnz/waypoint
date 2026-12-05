@@ -1,5 +1,5 @@
 import type { WorkspaceFile } from "../api";
-import { ageOf } from "../age";
+import { MONTH_DAY, ageOf } from "../age";
 import type { HighlightToken } from "../highlight";
 
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp", ".avif"]);
@@ -48,8 +48,6 @@ export function lineNumberWidth(count: number): string {
 export function mtimeLabel(mtimeSeconds: number): string {
   return new Date(mtimeSeconds * 1000).toLocaleString();
 }
-
-const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
 // When a file was last edited: "edited 2 min ago", then hours and days, then the date. `nowMs` is the
 // server's clock, since the time is the server's.

@@ -1,13 +1,16 @@
 "use client";
 
-import { RefObject, useEffect } from "react";
+import { RefObject, useEffect, useRef } from "react";
+
+import { dialogOpenAbove, nextLayer } from "./dismissLayers";
 
 // Open popover panels, innermost last.
 const openPanels: RefObject<HTMLElement | null>[] = [];
 
 // Closes a popover on an outside mousedown or Escape. The panel is checked
 // separately from the wrapper because a portaled panel isn't its descendant, and
-// a popover opened from inside this one counts as inside it.
+// a popover opened from inside this one counts as inside it. A dialog opened over
+// the popover answers Escape instead.
 export function usePopoverDismiss(
   open: boolean,
   setOpen: (open: boolean) => void,
@@ -18,9 +21,11 @@ export function usePopoverDismiss(
   // unless it has since moved into the panel.
   { keepOutsideFocus = false }: { keepOutsideFocus?: boolean } = {},
 ): void {
+  const layer = useRef(0);
   // Its own effect, so re-renders keep the order popovers opened in.
   useEffect(() => {
     if (!open) return;
+    layer.current = nextLayer();
     openPanels.push(panelRef);
     return () => {
       openPanels.splice(openPanels.indexOf(panelRef), 1);
@@ -44,6 +49,7 @@ export function usePopoverDismiss(
     function onKey(event: KeyboardEvent) {
       // Only the innermost open popover answers Escape.
       if (event.key !== "Escape" || openPanels[openPanels.length - 1] !== panelRef) return;
+      if (dialogOpenAbove(layer.current)) return;
       const stays = keepOutsideFocus && !panelRef.current?.contains(document.activeElement);
       setOpen(false);
       if (!stays) triggerRef.current?.focus();

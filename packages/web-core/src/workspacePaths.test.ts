@@ -204,6 +204,13 @@ describe("splitFileName", () => {
     expect(splitFileName("2026-08-21_dynamic-workflow-architecture.md")).toEqual({ head: "2026-08-21_dynamic-workflow-archit", tail: "ecture.md" });
   });
 
+  it("keeps as many characters before the extension as it is asked to", () => {
+    expect(splitFileName("claude_code-1aa54fee", 8)).toEqual({ head: "claude_code-", tail: "1aa54fee" });
+    expect(splitFileName("report-final-draft.md", 3)).toEqual({ head: "report-final-dr", tail: "aft.md" });
+    expect(splitFileName("short", 8)).toEqual({ head: "", tail: "short" });
+    expect(splitFileName("claude_code-1aa54fee", 0)).toEqual({ head: "claude_code-1aa54fee", tail: "" });
+  });
+
   it("puts a short name, a dotfile and an over-long extension into the tail by length", () => {
     expect(splitFileName("a.py")).toEqual({ head: "", tail: "a.py" });
     expect(splitFileName(".gitignore")).toEqual({ head: ".git", tail: "ignore" });

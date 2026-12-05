@@ -101,7 +101,7 @@
   color: var(--text-strong);
 }
 
-.meter {
+.fields .meter {
   width: 240px;
 }
 

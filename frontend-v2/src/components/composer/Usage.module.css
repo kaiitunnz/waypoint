@@ -207,3 +207,38 @@
     padding: 14px 14px 4px;
   }
 }
+
+.watchState {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.watchState[data-tone="muted"] {
+  color: var(--muted);
+}
+
+.watchState[data-tone="working"] {
+  color: var(--working);
+}
+
+.watchState[data-tone="faint"] {
+  color: var(--faint);
+}
+
+.watchState[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.watchWhen {
+  margin-left: auto;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}
+
+.watchMeta dd {
+  min-width: 0;
+}
+
+.watchMeta .full {
+  flex-basis: 100%;
+}

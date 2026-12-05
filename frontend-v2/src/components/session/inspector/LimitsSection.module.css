@@ -1,8 +1,16 @@
-/* Level with the Usage button's text, without growing the heading. */
+/* Level with the Usage button's text, without growing the heading. The minimum height is the
+   Usage button's (`Button` size sm), so the heading keeps its height when the button is absent. */
 .actions {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
+  min-height: 44px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .actions {
+    min-height: 32px;
+  }
 }
 
 .actions .refresh {
@@ -56,8 +64,72 @@
   color: var(--error);
 }
 
+.value b[data-tone="muted"] {
+  color: var(--muted);
+}
+
+.value b[data-tone="working"] {
+  color: var(--working);
+}
+
+.value b[data-tone="faint"] {
+  color: var(--faint);
+}
+
+.value b[data-tone="warn"] {
+  color: var(--warn);
+}
+
 /* Over the shared meter's own width. */
 .bar .meter {
   grid-column: 1 / -1;
   width: 100%;
+}
+
+.watch {
+  display: flex;
+  flex-direction: column;
+  row-gap: 4px;
+  font-size: var(--f-body);
+}
+
+/* Closer to the Context bar it follows. */
+.watch.attached {
+  margin-top: -4px;
+}
+
+.watchTop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 12px;
+}
+
+.watchLead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.leadText {
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}
+
+.leadKey {
+  flex: none;
+  color: var(--faint);
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .watchLead {
+    min-height: 44px;
+  }
 }

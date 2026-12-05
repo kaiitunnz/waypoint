@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
@@ -16,8 +16,11 @@ import { IconButton } from "@/components/ui/IconButton";
 import { Meter, meterTone } from "@/components/ui/Meter";
 import { cx } from "@/lib/cx";
 
+import { WatchStopDialog } from "../watch/WatchControls";
+import { useWatchControls } from "../watch/useWatchControls";
 import { Section } from "./Section";
 import styles from "./LimitsSection.module.css";
+import { WatchRow } from "./WatchRow";
 
 interface LimitsSectionProps {
   session: SessionRecord;
@@ -29,9 +32,12 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
   const now = useServerNow(60_000);
   const [open, setOpen] = useState(false);
   const { refresh, refreshing } = useUsageRefresh(session, onSession);
+  const controls = useWatchControls(session, onSession);
+  const refreshButton = useRef<HTMLButtonElement>(null);
   const model = usagePanelModel(session, catalog);
   const bars = usageBars(model, now);
-  if (bars.length === 0) return null;
+  const watch = model.contextWatch;
+  if (bars.length === 0 && !watch) return null;
 
   return (
     <>
@@ -40,6 +46,7 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
         action={
           <span className={styles.actions}>
             <IconButton
+              ref={refreshButton}
               label={refreshing ? "Refreshing usage" : "Refresh usage"}
               size="sm"
               className={styles.refresh}
@@ -48,9 +55,11 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
             >
               <Icon name="refresh" size={16} />
             </IconButton>
-            <Button variant="text" size="sm" onClick={() => setOpen(true)} aria-haspopup="dialog">
-              Usage
-            </Button>
+            {model.hasUsage ? (
+              <Button variant="text" size="sm" onClick={() => setOpen(true)} aria-haspopup="dialog">
+                Usage
+              </Button>
+            ) : null}
           </span>
         }
       >
@@ -66,15 +75,24 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
                 value={bar.percent}
                 tone={meterTone(bar.tone, bar.kind === "context" ? "working" : "calm")}
                 label={bar.label}
+                marks={bar.kind === "context" ? model.contextMarks : undefined}
                 className={styles.meter}
               />
             </li>
           ))}
+          {watch ? <WatchRow summary={watch} sessionId={session.id} now={now} controls={controls} attached={bars.some((bar) => bar.kind === "context")} /> : null}
         </ul>
       </Section>
       <Dialog open={open} onClose={() => setOpen(false)} title="Usage">
-        <UsagePanel model={model} catalog={catalog} onRefresh={() => void refresh()} refreshing={refreshing} />
+        <UsagePanel
+          model={model}
+          catalog={catalog}
+          controls={controls}
+          onRefresh={() => void refresh()}
+          refreshing={refreshing}
+        />
       </Dialog>
+      <WatchStopDialog controls={controls} returnFocus={refreshButton} />
     </>
   );
 }

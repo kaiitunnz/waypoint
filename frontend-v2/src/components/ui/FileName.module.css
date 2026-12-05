@@ -5,20 +5,13 @@
   white-space: pre;
 }
 
-/* Out of the layout and the selection; read by assistive technology. */
-.whole {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  user-select: none;
-}
-
+/* The box that draws the ellipsis takes no pointer, so Safari shows no tooltip of its own for the
+   cut text; a reveal or a title around the name is the only one. */
 .head {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  pointer-events: none;
 }
 
 .tail {

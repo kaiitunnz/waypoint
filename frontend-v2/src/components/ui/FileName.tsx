@@ -3,6 +3,7 @@ import { splitFileName } from "@waypoint/web-core/workspacePaths";
 import { cx } from "@/lib/cx";
 
 import { HighlightedText } from "./HighlightedText";
+import { VisuallyHidden } from "./VisuallyHidden";
 import styles from "./FileName.module.css";
 
 interface FileNameProps {
@@ -11,13 +12,15 @@ interface FileNameProps {
   positions?: ReadonlyArray<number>;
   title?: string;
   className?: string;
+  // How many characters before the extension stay with it; an id keeps more.
+  keep?: number;
 }
 
-// A file name on one line that gives up the middle of its name first: the extension and the
-// characters before it stay. The two parts are flex items, which read and copy as separate
-// blocks, so the whole name is carried once for assistive technology.
-export function FileName({ name, positions = [], title, className }: FileNameProps) {
-  const { head, tail } = splitFileName(name);
+// A file name, or any name whose end tells it apart, on one line that gives up the middle first:
+// the extension and the characters before it stay. The two parts are flex items, which read and
+// copy as separate blocks, so the whole name is carried once for assistive technology.
+export function FileName({ name, positions = [], title, className, keep }: FileNameProps) {
+  const { head, tail } = splitFileName(name, keep);
   return (
     <span className={cx(styles.name, className)} title={title}>
       {head ? (
@@ -28,7 +31,7 @@ export function FileName({ name, positions = [], title, className }: FileNamePro
       <span className={styles.tail} aria-hidden="true">
         <HighlightedText text={tail} positions={positions.map((position) => position - head.length)} />
       </span>
-      <span className={styles.whole}>{name}</span>
+      <VisuallyHidden>{name}</VisuallyHidden>
     </span>
   );
 }

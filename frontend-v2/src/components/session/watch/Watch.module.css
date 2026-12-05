@@ -1,0 +1,33 @@
+.controls {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.lead {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.name {
+  min-width: 0;
+}
+
+.wrap {
+  overflow-wrap: anywhere;
+}
+
+/* One line: the title gives way, and the reason stays where the cut leaves it. */
+.truncate {
+  display: flex;
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+.gone {
+  flex: none;
+  color: var(--warn);
+}

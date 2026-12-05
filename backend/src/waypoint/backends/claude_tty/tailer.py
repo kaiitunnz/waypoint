@@ -9,6 +9,7 @@ and has its ``DialogWatcher`` read the pane's dialogs.
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +35,7 @@ from waypoint.backends.claude_tty.normalize import (
 )
 from waypoint.backends.claude_tty.pending_calls import CallSource
 from waypoint.backends.tmux.adapter import TmuxError
+from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.schemas import EventKind, SessionStatus
 
 if TYPE_CHECKING:
@@ -53,6 +55,8 @@ _MAX_PARTIAL_BYTES = 8 * 1024 * 1024
 _RELOCATION_TAIL_BYTES = READ_LIMIT
 # Seconds between checks of the process registry, each one stat.
 _REGISTRY_CHECK_INTERVAL = 2.0
+# Seconds before a copy's boundary is asked for again after the host could not be.
+_BOUNDARY_RETRY_SECONDS = 5.0
 
 
 def _relocated_folder(record: dict[str, Any]) -> str | None:
@@ -128,6 +132,8 @@ class TranscriptTailer:
         self._copy_boundary = copy_boundary
         # The file size when the copy's boundary was last looked for and not found.
         self._boundary_missing_at: int | None = None
+        # Monotonic time before which the boundary is not asked for again.
+        self._boundary_retry_at = 0.0
         self._replay_hops = replay_hops
         self._quiet_history = quiet_history
         # Only a source on the process's host can say where the process has moved.
@@ -157,7 +163,9 @@ class TranscriptTailer:
     def expected_interrupt(self) -> ExpectedInterrupt:
         return self._normalizer.expected_interrupt
 
-    async def _drain(self, *, force: bool = False) -> None:
+    async def _drain(self, *, force: bool = False) -> bool:
+        """Read and emit what the transcript gained. True when the read was full,
+        so more may wait."""
         # The priming tick fetches size + identity only (no body).
         metadata_only = (
             self._start_at_end or self._copy_boundary is not None
@@ -169,7 +177,7 @@ class TranscriptTailer:
             force=force,
         )
         if not read.observed:
-            return
+            return False
         self._last_size = read.size
 
         # First observation: record identity and, for start-at-end, jump to the
@@ -178,15 +186,23 @@ class TranscriptTailer:
         # construction time, so a transient boot-time miss never replays history.
         if not self._primed:
             if self._copy_boundary is not None:
-                # The search reads the copied prefix, so it waits for the file to
-                # grow before looking again.
-                if read.size == self._boundary_missing_at:
-                    return
-                boundary = await asyncio.to_thread(self._copy_boundary)
+                # A search that found none reads the copied prefix, so it waits for
+                # the file to grow before looking again; one that could not ask the
+                # host waits for the clock.
+                if (
+                    read.size == self._boundary_missing_at
+                    or time.monotonic() < self._boundary_retry_at
+                ):
+                    return False
+                try:
+                    boundary = await asyncio.to_thread(self._copy_boundary)
+                except TranscriptUnavailableError:
+                    self._boundary_retry_at = time.monotonic() + _BOUNDARY_RETRY_SECONDS
+                    return False
                 # One written after the size was read is looked at again.
                 if boundary is None or boundary > (read.size or 0):
                     self._boundary_missing_at = read.size
-                    return
+                    return False
                 self._fetch_offset = boundary
             self._primed = True
             self._identity = read.identity
@@ -196,7 +212,7 @@ class TranscriptTailer:
                 self._fetch_offset = read.size or 0
                 self._partial = b""
                 await self._follow_earlier_move(self._fetch_offset)
-                return
+                return False
 
         # Truncation (size shrank below the cursor) or replacement (file identity
         # changed): the store cannot dedup a replay, so skip the ambiguous bytes,
@@ -222,11 +238,11 @@ class TranscriptTailer:
                 self._session_id,
                 "Transcript was replaced or truncated; resuming from its end.",
             )
-            return
+            return False
 
         self._identity = read.identity or self._identity
         if not read.data:
-            return
+            return False
 
         buf = self._partial + read.data
         buf_start = self._fetch_offset - len(self._partial)
@@ -291,6 +307,7 @@ class TranscriptTailer:
         # follow would drop any not yet emitted.
         if relocated is not None:
             await follow_relocation(self._runtime, self._session_id, relocated)
+        return len(read.data) >= READ_LIMIT
 
     async def _catch_up(self) -> None:
         """Read a copy to its end at once, which a remote source's poll cadence
@@ -312,7 +329,20 @@ class TranscriptTailer:
                 copy_boundary=boundary,
                 quiet_history=True,
             )
-            await hop._catch_up()
+            try:
+                await hop._catch_up()
+            except Exception:
+                log.warning(
+                    "replaying an earlier copy failed",
+                    extra={"session_id": self._session_id},
+                    exc_info=True,
+                )
+                continue
+            if hop.catching_up:
+                log.warning(
+                    "an earlier copy was not read to its end",
+                    extra={"session_id": self._session_id},
+                )
 
     async def _follow_earlier_move(self, end: int) -> None:
         """Follow a move made before this tailer started, as after a restart or
@@ -475,7 +505,11 @@ class TranscriptTailer:
             if session is None:
                 return
 
-            await self._drain()
+            if await self._drain():
+                # A full read: the rest is waiting. The loop is not held between
+                # reads, so a large backlog does not starve it.
+                await asyncio.sleep(0)
+                continue
 
             if session.status not in (SessionStatus.EXITED, SessionStatus.ERROR):
                 self._dialog_check_elapsed += _POLL_INTERVAL

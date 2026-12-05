@@ -24,19 +24,32 @@ _RETRY_SECONDS = 2.0
 _RETRY_CAP_SECONDS = 60.0
 
 
+class Hop(NamedTuple):
+    """A copy in a chain of them."""
+
+    thread: str
+    # Where its own records start, when the lookup that found it saw that.
+    boundary: int | None = None
+
+
 class CopyRead(NamedTuple):
     """The copy a session's tailer starts on."""
 
     thread: str
     # Copies passed through to reach ``thread``; their own records come first.
-    earlier: tuple[str, ...] = ()
+    earlier: tuple[Hop, ...] = ()
     # Whether the records already on disk set no session status.
     quiet_history: bool = False
+    # Where ``thread``'s own records start, when a lookup saw that.
+    boundary: int | None = None
 
     @classmethod
-    def through(cls, hops: Sequence[str], quiet_history: bool = False) -> Self | None:
+    def through(cls, hops: Sequence[Hop], quiet_history: bool = False) -> Self | None:
         """The copy ending ``hops``, or ``None`` for no hops."""
-        return cls(hops[-1], tuple(hops[:-1]), quiet_history) if hops else None
+        if not hops:
+            return None
+        tip = hops[-1]
+        return cls(tip.thread, tuple(hops[:-1]), quiet_history, tip.boundary)
 
 
 class Retry(NamedTuple):
@@ -84,6 +97,8 @@ class ThreadLineage:
     # The ``(thread id, via)`` entries of its ``derived-from`` record under its own
     # id; ``None`` when it wrote none, or when ``copied`` is ``False``.
     lineage: tuple[tuple[str, str], ...] | None
+    # Where its own records start, when the read that found the lineage saw that.
+    boundary: int | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +107,12 @@ class CopyCandidate:
 
     id: str
     mtime: float
+    # Where its own records start, when the read that found it saw that.
+    boundary: int | None = None
+
+
+def _offset(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def thread_lineage_from(payload: dict[str, Any]) -> ThreadLineage | None:
@@ -109,7 +130,11 @@ def thread_lineage_from(payload: dict[str, Any]) -> ThreadLineage | None:
             and isinstance(entry[0], str)
         )
     copied = payload.get("copied")
-    return ThreadLineage(copied if isinstance(copied, bool) else None, lineage)
+    return ThreadLineage(
+        copied if isinstance(copied, bool) else None,
+        lineage,
+        _offset(payload.get("boundary")),
+    )
 
 
 def copy_candidates_from(items: Any) -> list[CopyCandidate]:
@@ -117,7 +142,7 @@ def copy_candidates_from(items: Any) -> list[CopyCandidate]:
     if not isinstance(items, list):
         return []
     return [
-        CopyCandidate(item["id"], float(item["mtime"]))
+        CopyCandidate(item["id"], float(item["mtime"]), _offset(item.get("boundary")))
         for item in items
         if isinstance(item, dict)
         and isinstance(item.get("id"), str)
@@ -131,16 +156,14 @@ class CopyLookup(Protocol):
         ...
 
 
-class CopySource(CopyLookup, Protocol):
+@runtime_checkable
+class LiveCopySource(CopyLookup, Protocol):
+    """A copy source on the host the claude process runs on."""
+
     def thread_lineage(self, thread_id: str) -> ThreadLineage | None:
         """The lineage ``thread_id``'s transcript records for itself; ``None`` when
         there is no such transcript. Never raises."""
         ...
-
-
-@runtime_checkable
-class LiveCopySource(CopySource, Protocol):
-    """A copy source on the host the claude process runs on."""
 
     def live_thread_id(self, pid: int, pane: str | None) -> str | None:
         """The thread the claude process ``pid`` in tmux pane ``pane`` is writing
@@ -171,11 +194,14 @@ class OwnedThreads:
 
 
 def copy_hops(
-    lineage: Sequence[tuple[str, str]], thread_id: str, tip: str
-) -> list[str]:
-    """The copies from ``thread_id`` to ``tip`` (``tip`` last) by ``tip``'s
-    lineage, or ``[]`` when ``tip`` is not reached from ``thread_id`` by followed
-    edges alone."""
+    lineage: Sequence[tuple[str, str]],
+    thread_id: str,
+    tip: str,
+    boundary: int | None = None,
+) -> list[Hop]:
+    """The copies from ``thread_id`` to ``tip`` (``tip`` last, starting its own
+    records at ``boundary``) by ``tip``'s lineage, or ``[]`` when ``tip`` is not
+    reached from ``thread_id`` by followed edges alone."""
     # The CLI adds a ``compact`` edge from the tip to itself.
     ancestors = list(dict.fromkeys(entry for entry, _ in lineage if entry != tip))
     if thread_id not in ancestors:
@@ -184,7 +210,7 @@ def copy_hops(
     followed = {entry for entry, via in lineage if via in FOLLOWED_COPY_VIAS}
     if not followed.issuperset(chain):
         return []
-    return [*chain[1:], tip]
+    return [*(Hop(thread) for thread in chain[1:]), Hop(tip, boundary)]
 
 
 async def process_hops(
@@ -194,7 +220,7 @@ async def process_hops(
     pane: str | None,
     watch: CopyWatch,
     owned: Callable[[str], bool],
-) -> list[str]:
+) -> list[Hop]:
     """The copies the session's claude process has moved through, by its registry
     entry and the lineage, or ``[]``. ``watch`` spaces out repeat lookups of one
     candidate."""
@@ -209,8 +235,8 @@ async def process_hops(
         # The copy's lineage is written a moment after the copy, so ask again.
         watch.defer(live, now)
         return []
-    hops = copy_hops(found.lineage or (), parent, live)
-    if not hops or any(owned(hop) for hop in hops):
+    hops = copy_hops(found.lineage or (), parent, live, found.boundary)
+    if not hops or any(owned(hop.thread) for hop in hops):
         watch.reject(live)
         return []
     return hops
@@ -218,7 +244,7 @@ async def process_hops(
 
 async def newest_copy_hops(
     source: CopyLookup, thread_id: str, owned: Callable[[str], bool]
-) -> list[str]:
+) -> list[Hop]:
     """The copies to follow from ``thread_id``, or ``[]`` to stay on it.
 
     Walks the copies of the thread, and of each copy in turn, and takes the path
@@ -226,17 +252,17 @@ async def newest_copy_hops(
     one found always outranks the thread it came from. A thread another Waypoint
     session owns is not a copy to follow. ``owned`` runs on the caller's thread.
     """
-    best: list[str] = []
+    best: list[Hop] = []
     best_mtime = float("-inf")
     seen = {thread_id}
-    frontier: deque[tuple[str, list[str]]] = deque([(thread_id, [])])
+    frontier: deque[tuple[str, list[Hop]]] = deque([(thread_id, [])])
     while frontier and len(seen) <= _MAX_COPIES:
         parent, path = frontier.popleft()
         for copy in await asyncio.to_thread(source.find_copy_successors, parent):
             if copy.id in seen or owned(copy.id):
                 continue
             seen.add(copy.id)
-            hops = [*path, copy.id]
+            hops = [*path, Hop(copy.id, copy.boundary)]
             if copy.mtime > best_mtime:
                 best, best_mtime = hops, copy.mtime
             frontier.append((copy.id, hops))

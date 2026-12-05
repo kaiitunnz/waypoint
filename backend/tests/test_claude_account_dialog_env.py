@@ -34,8 +34,10 @@ def _real_runtime(tmp_path: Path) -> SessionRuntime:
     return SessionRuntime(settings, Storage(settings.database_path))
 
 
-def _ssh_target() -> SshLaunchTargetConfig:
-    return SshLaunchTargetConfig(id="box", name="Box", ssh_destination="me@example.com")
+def _ssh_target(**remote_env: str) -> SshLaunchTargetConfig:
+    return SshLaunchTargetConfig(
+        id="box", name="Box", ssh_destination="me@example.com", remote_env=remote_env
+    )
 
 
 def _session(
@@ -181,6 +183,77 @@ def test_tmux_command_carries_the_opt_out_local_and_remote(tmp_path: Path) -> No
     assert f"{OPT_OUT}=0" in off and not _opted_out(off)
 
 
+def test_a_launch_targets_remote_env_sits_between_the_default_and_the_launch_env(
+    tmp_path: Path,
+) -> None:
+    runtime = _real_runtime(tmp_path)
+    target = _ssh_target(
+        **{OPT_OUT: "0", "REMOTE_ONLY": "1", "CLAUDE_CODE_NO_FLICKER": "0"}
+    )
+
+    env = runtime._agent_process_env(
+        "claude_tty", dict(TOKEN_ENV), launch_target=target
+    )
+    assert env[OPT_OUT] == "0" and env["REMOTE_ONLY"] == "1"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "not-a-token"
+    # The agent's required env beats the target's.
+    assert env["CLAUDE_CODE_NO_FLICKER"] == "1"
+
+    # A session's launch env beats the target's.
+    mine = runtime._agent_process_env(
+        "claude_tty", {OPT_OUT: "1"}, launch_target=target
+    )
+    assert mine[OPT_OUT] == "1" and mine["REMOTE_ONLY"] == "1"
+
+    # A local launch has no target, so it keeps the default.
+    assert runtime._agent_process_env("claude_tty", {})[OPT_OUT] == "1"
+
+
+def test_the_account_lookup_layers_a_remote_target_the_same_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCAL_ONLY", "1")
+    runtime = _real_runtime(tmp_path)
+    target = _ssh_target(**{OPT_OUT: "0", "REMOTE_ONLY": "1"})
+
+    env = runtime.account_lookup_env(
+        "claude_code", dict(TOKEN_ENV), launch_target=target
+    )
+    assert env[OPT_OUT] == "0" and env["REMOTE_ONLY"] == "1"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "not-a-token"
+    assert "LOCAL_ONLY" not in env
+
+    mine = runtime.account_lookup_env(
+        "claude_code", {OPT_OUT: "1"}, launch_target=target
+    )
+    assert mine[OPT_OUT] == "1"
+    # A lookup on this host has no target, so the target's env is not in it.
+    local = runtime.account_lookup_env("claude_code", {})
+    assert local[OPT_OUT] == "1" and "REMOTE_ONLY" not in local
+
+
+def test_a_remote_command_carries_the_launch_targets_remote_env(
+    tmp_path: Path,
+) -> None:
+    runtime = _real_runtime(tmp_path)
+    target = _ssh_target(**{OPT_OUT: "0", "REMOTE_ONLY": "1"})
+
+    def command(launch_env: dict[str, str]) -> str:
+        return runtime._command_for_backend(
+            "claude_tty",
+            ["--resume", "t"],
+            launch_target=target,
+            cwd="~/work",
+            allocate_tty=True,
+            launch_env=launch_env,
+        )[-1]
+
+    theirs = command({})
+    assert f"{OPT_OUT}=0" in theirs and "REMOTE_ONLY=1" in theirs
+    assert f"{OPT_OUT}=1" not in theirs
+    assert f"{OPT_OUT}=1" in command({OPT_OUT: "1"})
+
+
 # ── every claude_tty path that starts claude on a thread ──────────────────────
 
 
@@ -290,6 +363,34 @@ async def test_tty_import_opts_out(
 
 
 # ── the structured transport and side questions ───────────────────────────────
+
+
+async def test_structured_restore_on_a_remote_target_layers_its_remote_env(
+    tmp_path: Path,
+) -> None:
+    plugin = ClaudeCodePlugin()
+    real = _real_runtime(tmp_path)
+    runtime = MagicMock()
+    runtime._agent_process_env.side_effect = real._agent_process_env
+    runtime.questions.reconcile = AsyncMock()
+    runtime._record_system_event = AsyncMock()
+    runtime._find_launch_target.return_value = _ssh_target(
+        **{OPT_OUT: "0", "REMOTE_ONLY": "1"}
+    )
+    runtime.settings = real.settings
+    session = _session(launch_env=dict(TOKEN_ENV))
+    session.transport = "claude_cli"
+    session.transport_state = {"thread_id": "thread-1", "slash_commands": ["/x"]}
+    adapter = MagicMock()
+    adapter.restore_session = AsyncMock()
+    adapter.register_rate_limit_probe = AsyncMock()
+    plugin.adapter = adapter
+
+    await plugin.restore_session(runtime, session)
+
+    env = adapter.restore_session.await_args.kwargs["launch_env"]
+    assert env[OPT_OUT] == "0" and env["REMOTE_ONLY"] == "1"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "not-a-token"
 
 
 async def test_structured_restore_passes_the_opt_out(tmp_path: Path) -> None:

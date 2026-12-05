@@ -24,11 +24,13 @@ from claude_tty_transcripts import (
     prompt,
     write_jsonl,
 )
+from waypoint.backends import transcript_fs_remote_script as script
 from waypoint.backends.claude_code import thread_copies
 from waypoint.backends.claude_code.thread_copies import (
     CopyCandidate,
     CopyRead,
     CopyWatch,
+    Hop,
     LiveCopySource,
     ThreadLineage,
     copy_hops,
@@ -39,12 +41,14 @@ from waypoint.backends.claude_code.threads import encode_project_dir
 from waypoint.backends.claude_tty import plugin as plugin_mod
 from waypoint.backends.claude_tty import tailer as tailer_mod
 from waypoint.backends.claude_tty.byte_source import (
+    READ_LIMIT,
     LocalTranscriptByteSource,
     RemoteClaudeTranscriptByteSource,
     TranscriptRead,
 )
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
+from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
     EventKind,
@@ -118,9 +122,14 @@ def _other(thread_id: str) -> SessionRecord:
 
 
 def test_hops_from_a_copy_of_a_copy_pass_through_the_middle_copy() -> None:
-    assert copy_hops(LINEAGE_C, P, C) == [C]
-    assert copy_hops(LINEAGE_D, P, D) == [C, D]
-    assert copy_hops(LINEAGE_D, C, D) == [D]
+    assert copy_hops(LINEAGE_C, P, C) == [Hop(C)]
+    assert copy_hops(LINEAGE_D, P, D) == [Hop(C), Hop(D)]
+    assert copy_hops(LINEAGE_D, C, D) == [Hop(D)]
+
+
+def test_only_the_tip_of_the_hops_carries_the_boundary() -> None:
+    assert copy_hops(LINEAGE_C, P, C, 40) == [Hop(C, 40)]
+    assert copy_hops(LINEAGE_D, P, D, 40) == [Hop(C), Hop(D, 40)]
 
 
 def test_hops_refuse_what_is_not_a_followed_copy_of_the_thread() -> None:
@@ -135,24 +144,24 @@ def test_hops_refuse_a_chain_with_an_unfollowed_edge_in_the_middle() -> None:
     # P was /cleared into C and C branched into D: the first edge is not followed.
     through_clear = ((P, "clear"), (C, "branch"), (C, "fork"))
     assert copy_hops(through_clear, P, D) == []
-    assert copy_hops(through_clear, C, D) == [D]
+    assert copy_hops(through_clear, C, D) == [Hop(D)]
 
 
 def test_hops_ignore_the_edge_a_compacted_tip_has_to_itself() -> None:
-    assert copy_hops(LINEAGE_C + COMPACT_C, P, C) == [C]
-    assert copy_hops(LINEAGE_D + COMPACT_D, P, D) == [C, D]
-    assert copy_hops(COMPACT_MIDDLE, P, D) == [C, D]
+    assert copy_hops(LINEAGE_C + COMPACT_C, P, C) == [Hop(C)]
+    assert copy_hops(LINEAGE_D + COMPACT_D, P, D) == [Hop(C), Hop(D)]
+    assert copy_hops(COMPACT_MIDDLE, P, D) == [Hop(C), Hop(D)]
     assert copy_hops(COMPACT_C, P, C) == []
 
 
 class _Tree:
     """The copies each thread has, each written after its parent."""
 
-    def __init__(self, tree: dict[str, list[tuple[str, float]]]) -> None:
+    def __init__(self, tree: dict[str, list[tuple[Any, ...]]]) -> None:
         self.tree = tree
 
     def find_copy_successors(self, parent: str) -> list[CopyCandidate]:
-        return [CopyCandidate(i, m) for i, m in self.tree.get(parent, [])]
+        return [CopyCandidate(*candidate) for candidate in self.tree.get(parent, [])]
 
 
 def _never(_: str) -> bool:
@@ -161,13 +170,28 @@ def _never(_: str) -> bool:
 
 async def test_the_newest_written_member_wins_through_a_chain() -> None:
     tree = _Tree({P: [(C, 2)], C: [(D, 3)]})
-    assert await newest_copy_hops(tree, P, _never) == [C, D]
+    assert await newest_copy_hops(tree, P, _never) == [Hop(C), Hop(D)]
+
+
+async def test_each_hop_of_a_walk_carries_the_boundary_its_candidate_had() -> None:
+    tree = _Tree({P: [(C, 2, 11)], C: [(D, 3, 22)]})
+
+    assert await newest_copy_hops(tree, P, _never) == [Hop(C, 11), Hop(D, 22)]
+
+
+def test_a_copy_to_read_takes_the_boundary_of_the_hop_it_ends_with() -> None:
+    hops = [Hop(C), Hop(D, 22)]
+
+    assert CopyRead.through(hops, quiet_history=True) == CopyRead(
+        D, (Hop(C),), True, 22
+    )
+    assert CopyRead.through([]) is None
 
 
 async def test_sibling_copies_pick_the_newest_and_owned_ones_are_skipped() -> None:
     tree = _Tree({P: [(D, 4), (C, 2)]})
-    assert await newest_copy_hops(tree, P, _never) == [D]
-    assert await newest_copy_hops(tree, P, lambda thread: thread == D) == [C]
+    assert await newest_copy_hops(tree, P, _never) == [Hop(D)]
+    assert await newest_copy_hops(tree, P, lambda thread: thread == D) == [Hop(C)]
 
 
 # ── the tailer reads a copy's own records ────────────────────────────────────
@@ -183,11 +207,12 @@ def _runtime() -> MagicMock:
     return runtime
 
 
-def _turn(text: str, *, tag: str | None = None) -> list[dict[str, Any]]:
+def _turn(text: str, *, tag: str | None = None, pad: int = 0) -> list[dict[str, Any]]:
     extra = {"forkedFrom": {"sessionId": tag}} if tag else {}
     return [
         prompt(text, **extra),
         {
+            "pad": "x" * pad,
             "type": "assistant",
             "message": {
                 "id": f"m-{text}",
@@ -247,6 +272,14 @@ class _FileSource(FedSource):
 
 def _copy_tailer(
     source: _FileSource, runtime: MagicMock, **kwargs: Any
+) -> TranscriptTailer:
+    return TranscriptTailer(
+        "s1", source, runtime, MagicMock(), copy_boundary=source.copy_boundary, **kwargs
+    )
+
+
+def _copy_tailer_over(
+    source: LocalTranscriptByteSource, runtime: MagicMock, **kwargs: Any
 ) -> TranscriptTailer:
     return TranscriptTailer(
         "s1", source, runtime, MagicMock(), copy_boundary=source.copy_boundary, **kwargs
@@ -486,6 +519,164 @@ async def test_quiet_records_do_not_observe_the_model(
     assert [c.args[0]["message"]["id"] for c in observe.await_args_list] == ["m-live"]
 
 
+async def test_a_failing_earlier_copy_does_not_stop_the_ones_after_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    runtime = _runtime()
+    broken = MagicMock()
+    broken.read_from.side_effect = OSError("the copy is gone")
+    hop, tip = _FileSource(), _FileSource()
+    hop.append(*_turn("before-d"), derived(D, (C, "branch")))
+    hop.mark_boundary()
+    hop.append(*_turn("in-d"))
+    tip.append(derived(OTHER, (D, "branch")))
+    tip.mark_boundary()
+    tip.append(*_turn("in-tip"))
+    tailer = _copy_tailer(
+        tip,
+        runtime,
+        replay_hops=[(broken, lambda: 0), (hop, hop.copy_boundary)],
+    )
+    tailer.stop()
+
+    with caplog.at_level(logging.WARNING):
+        await tailer.run()
+
+    assert _texts(runtime) == ["re in-d", "re in-tip"]
+    assert "replaying an earlier copy failed" in caplog.text
+    assert "crashed" not in caplog.text
+
+
+async def test_an_earlier_copy_that_could_not_be_read_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    runtime = _runtime()
+    hop, tip = _FileSource(), _FileSource()
+    hop.append(*_turn("before-d"), derived(D, (C, "branch")))
+    hop.mark_boundary()
+    hop.append(*_turn("in-d"))
+    tip.append(derived(OTHER, (D, "branch")))
+    tip.mark_boundary()
+    tip.append(*_turn("in-tip"))
+
+    def unreachable() -> int | None:
+        raise TranscriptUnavailableError("the host could not be reached")
+
+    tailer = _copy_tailer(tip, runtime, replay_hops=[(hop, unreachable)])
+    tailer.stop()
+
+    with caplog.at_level(logging.WARNING):
+        await tailer.run()
+
+    assert _texts(runtime) == ["re in-tip"]
+    assert "an earlier copy was not read to its end" in caplog.text
+
+
+async def test_a_boundary_the_host_could_not_give_is_asked_for_again_after_a_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [100.0]
+    monkeypatch.setattr(tailer_mod, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    runtime = _runtime()
+    source = _copy_of_p(_FileSource(), *_turn("new"))
+    asked: list[int] = []
+
+    def boundary() -> int | None:
+        asked.append(len(asked))
+        if len(asked) == 1:
+            raise TranscriptUnavailableError("the host could not be reached")
+        return source.copy_boundary()
+
+    tailer = TranscriptTailer(
+        "s1", source, runtime, MagicMock(), copy_boundary=boundary
+    )
+
+    await tailer._drain()
+    assert len(asked) == 1 and _texts(runtime) == []
+
+    # The file has not grown, and the wait is not over.
+    now[0] += tailer_mod._BOUNDARY_RETRY_SECONDS - 1
+    await tailer._drain()
+    assert len(asked) == 1
+
+    now[0] += 2
+    await tailer._catch_up()
+    assert len(asked) == 2
+    assert _texts(runtime) == ["re new"]
+
+
+async def test_a_drain_says_whether_it_read_a_full_chunk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tailer_mod, "READ_LIMIT", 300)
+    source = _FileSource(chunk=300)
+    source.append(*_turn("a"), *_turn("b"))
+    tailer = TranscriptTailer("s1", source, _runtime(), MagicMock())
+
+    reads = [await tailer._drain() for _ in range(source.size // 300 + 2)]
+
+    assert reads == [True] * (source.size // 300) + [False, False]
+
+
+async def test_the_loop_reads_on_at_once_after_a_full_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tailer_mod, "READ_LIMIT", 300)
+    runtime = _runtime()
+    source = _FileSource(chunk=300)
+    source.append(*[record for i in range(6) for record in _turn(f"t{i}")])
+    tailer = TranscriptTailer("s1", source, runtime, MagicMock())
+    sleeps: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(delay: float) -> None:
+        sleeps.append(delay)
+        if delay == tailer_mod._POLL_INTERVAL:
+            tailer.stop()
+        await real_sleep(0)
+
+    monkeypatch.setattr(tailer_mod.asyncio, "sleep", sleep)
+
+    await asyncio.wait_for(tailer.run(), 5)
+
+    # The poll interval is waited out once the backlog is read, not between reads.
+    full = source.size // 300
+    assert sleeps[: full + 1] == [0] * full + [tailer_mod._POLL_INTERVAL]
+    assert _texts(runtime) == [f"re t{i}" for i in range(6)]
+
+
+async def test_a_copy_of_several_reads_is_emitted_once_each_and_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _runtime()
+    own = [record for i in range(12) for record in _turn(f"t{i}", pad=90_000)]
+    prefix = [*_turn("old", tag=P), derived(C, (P, "branch"))]
+    project = tmp_path / "projects" / encode_project_dir(CWD)
+    write_jsonl(project / f"{C}.jsonl", [*prefix, *own])
+    ends = [len(jsonl(*prefix, *own[: n + 1])) for n in range(len(own))]
+    # Some record starts in one read and ends in the next.
+    assert any(
+        start // READ_LIMIT != (end - 1) // READ_LIMIT
+        for start, end in zip(ends, ends[1:], strict=False)
+    )
+    source = LocalTranscriptByteSource(CWD, C, str(tmp_path))
+    read_from = source.read_from
+    sizes: list[int] = []
+
+    def counting(offset: int, **kwargs: Any) -> TranscriptRead:
+        read = read_from(offset, **kwargs)
+        sizes.append(len(read.data))
+        return read
+
+    monkeypatch.setattr(source, "read_from", counting)
+    tailer = _copy_tailer_over(source, runtime)
+
+    await tailer._catch_up()
+
+    assert _texts(runtime) == [f"re t{i}" for i in range(12)]
+    assert max(sizes) <= READ_LIMIT and len(sizes) > 4
+
+
 async def test_a_stopped_copy_tailer_still_reads_the_whole_copy() -> None:
     runtime = _runtime()
     source = _FileSource(chunk=300)
@@ -531,7 +722,7 @@ async def _process(
     source: MagicMock,
     watch: CopyWatch | None = None,
     owned: Callable[[str], bool] = _never,
-) -> list[str]:
+) -> list[Hop]:
     return await process_hops(source, P, PID, "%0", watch or CopyWatch(), owned)
 
 
@@ -558,14 +749,14 @@ async def test_nothing_follows_while_the_process_is_on_its_thread(
 @pytest.mark.parametrize(
     ("live", "lineage", "hops"),
     [
-        (C, ThreadLineage(True, LINEAGE_C), [C]),
-        (D, ThreadLineage(True, LINEAGE_D), [C, D]),
+        (C, ThreadLineage(True, LINEAGE_C, 7), [Hop(C, 7)]),
+        (D, ThreadLineage(True, LINEAGE_D, 7), [Hop(C), Hop(D, 7)]),
         # The first prompt lay past the head the lookup read, so `copied` is unknown.
-        (C, ThreadLineage(None, LINEAGE_C), [C]),
+        (C, ThreadLineage(None, LINEAGE_C), [Hop(C)]),
         # The CLI adds an edge from a copy to itself when it compacts.
-        (C, ThreadLineage(True, LINEAGE_C + COMPACT_C), [C]),
-        (D, ThreadLineage(True, LINEAGE_D + COMPACT_D), [C, D]),
-        (D, ThreadLineage(True, COMPACT_MIDDLE), [C, D]),
+        (C, ThreadLineage(True, LINEAGE_C + COMPACT_C), [Hop(C)]),
+        (D, ThreadLineage(True, LINEAGE_D + COMPACT_D), [Hop(C), Hop(D)]),
+        (D, ThreadLineage(True, COMPACT_MIDDLE), [Hop(C), Hop(D)]),
     ],
     ids=[
         "a copy",
@@ -577,7 +768,7 @@ async def test_nothing_follows_while_the_process_is_on_its_thread(
     ],
 )
 async def test_a_process_on_a_copy_is_followed_through_the_copies_before_it(
-    live: str, lineage: ThreadLineage, hops: list[str]
+    live: str, lineage: ThreadLineage, hops: list[Hop]
 ) -> None:
     assert await _process(_source(live, lineage)) == hops
 
@@ -636,7 +827,7 @@ async def test_a_missing_lineage_is_asked_again_with_a_growing_wait(
 
     source.thread_lineage.return_value = ThreadLineage(True, LINEAGE_C)
     clock[0] += 5
-    assert await _process(source, watch) == [C]
+    assert await _process(source, watch) == [Hop(C)]
 
 
 async def test_a_lineage_that_never_arrives_is_given_up(clock: list[float]) -> None:
@@ -886,6 +1077,33 @@ async def test_only_a_copy_is_read_from_its_start(
     assert (tailer.kwargs["copy_boundary"] is None) is (copy is None)
 
 
+async def test_a_boundary_a_lookup_saw_is_not_searched_for_again(
+    plugin: ClaudeTtyPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def searched(self: LocalTranscriptByteSource) -> int | None:
+        raise AssertionError("searched for a boundary a lookup had seen")
+
+    monkeypatch.setattr(LocalTranscriptByteSource, "copy_boundary", searched)
+    runtime = _tick_runtime(_session())
+
+    plugin._start_tailer(
+        runtime,
+        "s1",
+        D,
+        CWD,
+        copy=CopyRead(D, (Hop(C), Hop(OTHER, 5)), False, 42),
+    )
+
+    tailer: Any = plugin._tailers["s1"].tailer
+    assert tailer.kwargs["copy_boundary"]() == 42
+    (searching, searching_boundary), (known, known_boundary) = tailer.kwargs[
+        "replay_hops"
+    ]
+    # An earlier copy a lookup saw nothing of is searched for, as the tip would be.
+    assert searching_boundary == searching.copy_boundary
+    assert known_boundary() == 5
+
+
 async def test_a_tailer_started_by_a_follow_is_stopped_not_cancelled(
     plugin: ClaudeTtyPlugin,
 ) -> None:
@@ -1018,11 +1236,16 @@ def _asked(exists: AsyncMock) -> list[str]:
     return [call.args[0] for call in exists.await_args_list]
 
 
+REMOTE_BOUNDARY = 77
+
+
 def _remote_copy_of_p(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         RemoteClaudeTranscriptByteSource,
         "find_copy_successors",
-        lambda self, parent: [CopyCandidate(C, 5.0)] if parent == P else [],
+        lambda self, parent: (
+            [CopyCandidate(C, 5.0, REMOTE_BOUNDARY)] if parent == P else []
+        ),
     )
 
 
@@ -1031,6 +1254,8 @@ class _Relaunch(NamedTuple):
     started: list[dict[str, Any]]
     cancel: AsyncMock
     plugin: ClaudeTtyPlugin
+    # Where C's own records start, as the lookups that find it see.
+    boundary: int | None
 
     @property
     def tailer(self) -> dict[str, Any]:
@@ -1078,7 +1303,9 @@ async def _restore(
         await plugin.apply_model(runtime, session, model="opus")
     else:
         await plugin.restore_session(runtime, session)
-    return _Relaunch(runtime, started, cancel, plugin)
+    copy_file = config / "projects" / encode_project_dir(CWD) / f"{C}.jsonl"
+    boundary = script.copy_boundary(str(copy_file), C)
+    return _Relaunch(runtime, started, cancel, plugin, boundary)
 
 
 def _resumed(runtime: MagicMock) -> list[str]:
@@ -1103,13 +1330,39 @@ async def test_boot_restore_follows_a_live_process_onto_its_copy(
     run = await _restore(tmp_path, monkeypatch, registry=(C, TMUX))
 
     (tailer,) = run.started
-    assert tailer["thread_id"] == C and tailer["copy"] == CopyRead(C)
+    assert run.boundary is not None
+    assert tailer["thread_id"] == C
+    assert tailer["copy"] == CopyRead(C, boundary=run.boundary)
     written = run.runtime.update_session_fields.await_args.kwargs
     assert written["transport_state"]["thread_id"] == C
     assert written["transport_state"]["pid"] == PID
     # The copy carries the conversation and its context.
     assert "context_usage" not in written
     assert _copy_notes(run.runtime) == [COPY_NOTE]
+
+
+async def test_boot_restore_keeps_what_another_writer_added_during_the_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _config(tmp_path)
+    session = _session(launch_env={"CLAUDE_CONFIG_DIR": str(config)})
+    runtime = _restore_runtime(session)
+    plugin, started, _ = _recording_plugin(monkeypatch)
+
+    async def lookup(*args: Any, **kwargs: Any) -> CopyRead:
+        state = {**session.transport_state, "added_meanwhile": "yes"}
+        runtime.get_session.return_value = session.model_copy(
+            update={"transport_state": state}
+        )
+        return CopyRead(C)
+
+    monkeypatch.setattr(plugin, "_restore_copy", lookup)
+
+    await plugin.restore_session(runtime, session)
+
+    written = runtime.update_session_fields.await_args.kwargs["transport_state"]
+    assert written["added_meanwhile"] == "yes"
+    assert written["thread_id"] == C
 
 
 @pytest.mark.parametrize(
@@ -1157,7 +1410,8 @@ async def test_a_relaunch_resumes_the_copy_and_reads_its_own_records(
     stored = run.runtime.storage.update_session.call_args.kwargs["transport_state"]
     assert stored["thread_id"] == C
     (tailer,) = run.started
-    assert tailer["thread_id"] == C and tailer["copy"] == CopyRead(C, (), True)
+    assert tailer["thread_id"] == C
+    assert tailer["copy"] == CopyRead(C, (), True, run.boundary)
     assert _asked(exists) == [C]  # the one check, of the thread it resumes
     assert _copy_notes(run.runtime) == [COPY_NOTE]
     # A control swap resolves the copy after the old tailer was cancelled, so
@@ -1245,7 +1499,7 @@ async def test_a_control_swap_reads_the_registry_before_the_process_exits(
     )
 
     assert _resumed(run.runtime) == ["--resume", C]
-    assert run.started[0]["copy"] == CopyRead(C, (), True)
+    assert run.started[0]["copy"] == CopyRead(C, (), True, run.boundary)
 
 
 @pytest.mark.parametrize(
@@ -1286,7 +1540,7 @@ async def test_a_control_swap_on_a_remote_target_searches_the_folder(
     run = await _restore(tmp_path, monkeypatch, swap=True, remote=True)
 
     assert _resumed(run.runtime) == ["--resume", C]
-    assert run.started[0]["copy"] == CopyRead(C, (), True)
+    assert run.started[0]["copy"] == CopyRead(C, (), True, REMOTE_BOUNDARY)
     assert _copy_notes(run.runtime) == [COPY_NOTE]
 
 
@@ -1297,7 +1551,8 @@ async def test_boot_restore_of_a_remote_session_finds_its_copy_by_lineage(
 
     run = await _restore(tmp_path, monkeypatch, remote=True)
 
-    assert run.started[0]["thread_id"] == C and run.started[0]["copy"] == CopyRead(C)
+    assert run.started[0]["thread_id"] == C
+    assert run.started[0]["copy"] == CopyRead(C, boundary=REMOTE_BOUNDARY)
 
 
 @pytest.mark.parametrize(
@@ -1327,7 +1582,9 @@ async def test_a_restore_starts_the_tailer_on_the_copys_own_records(
     assert tailer["quiet_history"] is quiet
     assert tailer["replay_hops"] == []
     assert tailer["source"]._path.name == f"{C}.jsonl"
-    assert tailer["copy_boundary"] == tailer["source"].copy_boundary
+    # The lookup that found the copy saw where its own records start.
+    assert run.boundary is not None
+    assert tailer["copy_boundary"]() == run.boundary
 
 
 @pytest.mark.parametrize(
@@ -1381,7 +1638,9 @@ async def test_a_walk_over_copies_of_copies_stops_at_the_most_it_visits(
 
     chain = _Chain()
 
-    assert await newest_copy_hops(chain, P, _never) == threads[1:4]
+    assert await newest_copy_hops(chain, P, _never) == [
+        Hop(thread) for thread in threads[1:4]
+    ]
     assert chain.asked == threads[:3]
 
 

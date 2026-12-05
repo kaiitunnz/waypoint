@@ -27,6 +27,7 @@ import logging
 import posixpath
 import shutil
 import uuid
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -83,6 +84,7 @@ from waypoint.backends.claude_code.session_folder import (
 from waypoint.backends.claude_code.thread_copies import (
     CopyRead,
     CopyWatch,
+    Hop,
     LiveCopySource,
     OwnedThreads,
     newest_copy_hops,
@@ -181,6 +183,14 @@ class ClaudeTtyPluginConfig(PluginConfig):
     def _warn_extra_model_overrides(self) -> Self:
         log_extra_model_overrides(self.extra_models)
         return self
+
+
+def _boundary_lookup(
+    source: ClaudeTranscriptSource, known: int | None
+) -> Callable[[], int | None]:
+    """Where a copy's own records start: what the lookup that found it saw, else
+    the source's own search."""
+    return source.copy_boundary if known is None else lambda: known
 
 
 async def _note_copy(runtime: "SessionRuntime", session_id: str, tip: str) -> None:
@@ -623,15 +633,12 @@ class ClaudeTtyPlugin:
         source = self._byte_source(
             runtime, session_id, thread_id, cwd, config_dir, launch_target
         )
-        earlier = [
-            (hop_source, hop_source.copy_boundary)
-            for hop_source in (
-                self._byte_source(
-                    runtime, session_id, hop, cwd, config_dir, launch_target
-                )
-                for hop in (copy.earlier if copy is not None else ())
+        earlier = []
+        for hop in copy.earlier if copy is not None else ():
+            hop_source = self._byte_source(
+                runtime, session_id, hop.thread, cwd, config_dir, launch_target
             )
-        ]
+            earlier.append((hop_source, _boundary_lookup(hop_source, hop.boundary)))
         session = runtime.storage.get_session(session_id)
         backend_id = session.backend if session is not None else self.id
         tailer = TranscriptTailer(
@@ -645,7 +652,9 @@ class ClaudeTtyPlugin:
             context_window_resolver=self._context_window_resolver_for(
                 runtime, backend_id
             ),
-            copy_boundary=source.copy_boundary if copy is not None else None,
+            copy_boundary=(
+                _boundary_lookup(source, copy.boundary) if copy is not None else None
+            ),
             replay_hops=earlier,
             quiet_history=copy.quiet_history if copy is not None else False,
         )
@@ -779,7 +788,7 @@ class ClaudeTtyPlugin:
         session: SessionRecord,
         source: LiveCopySource,
         watch: CopyWatch,
-    ) -> list[str]:
+    ) -> list[Hop]:
         state = session.transport_state
         parent, pid = state.get("thread_id"), state.get("pid")
         if not isinstance(parent, str) or not isinstance(pid, int):
@@ -1050,6 +1059,8 @@ class ClaudeTtyPlugin:
             )
             if copy is not None:
                 thread_id = copy.thread
+                # The lookup yielded; another writer may have changed the state.
+                state = runtime.get_session(session.id).transport_state
                 await runtime.update_session_fields(
                     session.id, transport_state={**state, "thread_id": thread_id}
                 )

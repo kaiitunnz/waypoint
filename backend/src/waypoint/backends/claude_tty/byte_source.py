@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Protocol
 from waypoint.backends.claude_code.session_folder import launch_folder
 from waypoint.backends.claude_code.thread_copies import (
     CopyCandidate,
-    CopySource,
+    CopyLookup,
     ThreadLineage,
     copy_candidates_from,
     thread_lineage_from,
@@ -72,7 +72,7 @@ log = logging.getLogger("waypoint.backends.claude_tty")
 
 _STEADY_INTERVAL = 1.0  # seconds between remote reads at steady state
 _MAX_BACKOFF = 10.0  # cap on the exponential error backoff
-READ_LIMIT = 256 * 1024  # max bytes fetched per remote read
+READ_LIMIT = 256 * 1024  # max bytes fetched per read
 # Seconds before a local search that found nothing is first repeated.
 _SEARCH_BACKOFF = 1.0
 # Cap on that wait, which doubles.
@@ -295,7 +295,7 @@ class TailedTranscript(TranscriptByteSource, TranscriptTreeReader, Protocol):
     """What a tailer reads: the transcript by offset, and the files around it."""
 
 
-class ClaudeTranscriptSource(TailedTranscript, CopySource, Protocol):
+class ClaudeTranscriptSource(TailedTranscript, CopyLookup, Protocol):
     def find_clear_successor(
         self, parent_thread_id: str, max_age_seconds: float
     ) -> str | None:
@@ -306,7 +306,7 @@ class ClaudeTranscriptSource(TailedTranscript, CopySource, Protocol):
     def copy_boundary(self) -> int | None:
         """Where this transcript's own records start, when it is a copy: the offset
         just past its first lineage record. ``None`` while it is not written.
-        Never raises."""
+        Raises ``TranscriptUnavailableError`` when the host could not be asked."""
         ...
 
 
@@ -348,7 +348,7 @@ class LocalTranscriptByteSource:
                     # Renamed and reused since the stat: locate it again.
                     return TranscriptRead(observed=False)
                 fh.seek(offset)
-                data = fh.read()
+                data = fh.read(READ_LIMIT)
         except OSError:
             return TranscriptRead(observed=False)
         self._identity = identity
@@ -579,16 +579,12 @@ class RemoteClaudeTranscriptByteSource:
             )
         )
 
-    def thread_lineage(self, thread_id: str) -> ThreadLineage | None:
-        root = self._lineage_root("lineage")
-        if root is None:
-            return None
-        return thread_lineage_from(
-            self._fs.thread_lineage(root, "projects/*/*.jsonl", thread_id)
-        )
-
     def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]:
-        root = self._lineage_root("copy")
+        try:
+            root = self._resolved_config_root()
+        except Exception:
+            self._warn_once("copy", "remote copy lookup failed")
+            return []
         if root is None:
             return []
         return copy_candidates_from(
@@ -599,13 +595,6 @@ class RemoteClaudeTranscriptByteSource:
         if (path := self.transcript_file()) is None:
             return None
         return self._fs.copy_boundary(path, self._thread_id)
-
-    def _lineage_root(self, category: str) -> str | None:
-        try:
-            return self._resolved_config_root()
-        except Exception:
-            self._warn_once(category, f"remote {category} lookup failed")
-            return None
 
     def transcript_file(self) -> str | None:
         if self._path is not None:

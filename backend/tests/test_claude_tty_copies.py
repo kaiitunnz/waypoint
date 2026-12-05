@@ -4,6 +4,7 @@ it."""
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -20,11 +21,12 @@ from claude_tty_transcripts import (
     prompt,
     write_jsonl,
 )
+from waypoint.backends import transcript_fs_remote as remote_mod
 from waypoint.backends import transcript_fs_remote_script as script
 from waypoint.backends.claude_code.thread_copies import (
     CopyCandidate,
     CopyWatch,
-    LiveCopySource,
+    Hop,
     ThreadLineage,
     copy_candidates_from,
     newest_copy_hops,
@@ -37,6 +39,7 @@ from waypoint.backends.claude_tty.byte_source import (
     RemoteClaudeTranscriptByteSource,
 )
 from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
+from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.launch_targets import SshLaunchTargetConfig
 
 P = "11111111-1111-1111-1111-111111111111"
@@ -364,11 +367,12 @@ def test_the_last_lineage_in_the_tail_wins(
         ],
     )
 
-    assert script.own_lineage(str(path), C) == [
-        [P, "branch"],
-        [P, "fork"],
-        [C, "compact"],
-    ]
+    # No copied record comes before the first own one in the window, so the
+    # boundary is not known from it.
+    assert script.own_lineage(str(path), C) == (
+        [[P, "branch"], [P, "fork"], [C, "compact"]],
+        None,
+    )
 
 
 def _far_copy(project: Path, now: float) -> Path:
@@ -392,14 +396,15 @@ def test_a_lineage_before_the_window_is_read_from_the_first_own_record(
     boundary = script.copy_boundary(path, C)
     bytes_read[0] = 0
 
-    assert script.own_lineage(path, C) == [[P, "branch"]]
     assert boundary is not None
+    assert script.own_lineage(path, C) == ([[P, "branch"]], boundary)
     # The window, the head that names the copy, then the file up to the record.
     assert bytes_read[0] <= window + script._HEAD_BYTES + boundary + chunk
     assert script.thread_lineage(str(tmp_path), "*/*.jsonl", C) == {
         "found": True,
         "copied": True,
         "lineage": [[P, "branch"]],
+        "boundary": boundary,
     }
 
 
@@ -423,9 +428,10 @@ async def test_a_copy_whose_lineage_is_before_the_window_is_followed(
     (tmp_path / "sessions" / "5.json").write_text(json.dumps({"sessionId": C}))
     source = _local_source(tmp_path)
 
+    boundary = script.copy_boundary(str(project / f"{C}.jsonl"), C)
     hops = await process_hops(source, P, 5, None, CopyWatch(), lambda _: False)
-    assert hops == [C]
-    assert await newest_copy_hops(source, P, lambda _: False) == [C]
+    assert hops == [Hop(C, boundary)]
+    assert await newest_copy_hops(source, P, lambda _: False) == [Hop(C, boundary)]
 
 
 def test_a_byte_copy_of_a_copy_is_not_searched_for_a_record_of_its_own(
@@ -447,11 +453,11 @@ def test_a_byte_copy_of_a_copy_is_not_searched_for_a_record_of_its_own(
     assert _successors(tmp_path) == []
     assert bytes_read[0] <= bound
     bytes_read[0] = 0
-    assert script.own_lineage(path, F) is None
+    assert script.own_lineage(path, F) == (None, None)
     assert bytes_read[0] <= bound
     bytes_read[0] = 0
     found = script.thread_lineage(str(tmp_path), "*/*.jsonl", F)
-    assert found["copied"] and found["lineage"] is None
+    assert found["copied"] and found["lineage"] is None and found["boundary"] is None
     assert bytes_read[0] <= bound
 
 
@@ -460,7 +466,7 @@ def test_a_file_smaller_than_the_window_is_read_once(
 ) -> None:
     path = write_jsonl(tmp_path / f"{C}.jsonl", [prompt("hi")])
 
-    assert script.own_lineage(str(path), C) is None
+    assert script.own_lineage(str(path), C) == (None, None)
     assert bytes_read[0] == path.stat().st_size
 
 
@@ -477,7 +483,7 @@ def test_a_file_with_no_own_record_has_no_lineage(
         ],
     )
 
-    assert script.own_lineage(str(path), C) is None
+    assert script.own_lineage(str(path), C) == (None, None)
 
 
 @pytest.mark.parametrize("sessions", ["none", []], ids=["not a list", "empty"])
@@ -492,7 +498,61 @@ def test_a_lineage_record_without_entries_keeps_the_one_before_it(
         ],
     )
 
-    assert script.own_lineage(str(path), C) == [[P, "branch"]]
+    assert script.own_lineage(str(path), C) == ([[P, "branch"]], None)
+
+
+def test_an_end_that_holds_copied_records_means_the_copy_has_written_no_lineage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bytes_read: list[int]
+) -> None:
+    searched: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        script, "_first_own_record", lambda *args: searched.append(args)
+    )
+    path = write_jsonl(
+        tmp_path / f"{C}.jsonl",
+        [{"type": "session-owner", "sessionId": C}, *copied_turns(P, count=6000)],
+    )
+    assert path.stat().st_size > script._LINEAGE_TAIL_BYTES
+
+    assert script.own_lineage(str(path), C) == (None, None)
+
+    assert searched == []
+    # The last MiB once: the head that would name the copy is not read.
+    assert bytes_read[0] == script._LINEAGE_TAIL_BYTES
+
+
+def test_a_lineage_read_from_the_end_brings_the_boundary_after_the_copied_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(script, "_LINEAGE_TAIL_BYTES", 8 * 1024)
+    first = derived(C, (P, "branch"))
+    path = write_jsonl(
+        tmp_path / f"{C}.jsonl",
+        [
+            *_filler(30),
+            *copied_turns(P, count=2),
+            first,
+            derived(C, (P, "branch"), (P, "fork")),
+            prompt("own message"),
+        ],
+    )
+    boundary = script.copy_boundary(str(path), C)
+
+    assert boundary is not None
+    assert script.own_lineage(str(path), C) == ([[P, "branch"], [P, "fork"]], boundary)
+
+
+def test_a_copy_found_in_its_head_comes_with_its_boundary(tmp_path: Path) -> None:
+    project, now = _tree(tmp_path)
+    path = str(write_jsonl(project / f"{C}.jsonl", copy_records(C, P), now - 60))
+    boundary = script.copy_boundary(path, C)
+
+    (found,) = script.find_copy_successors(str(tmp_path), "*/*.jsonl", P)
+
+    assert boundary is not None
+    assert (found["id"], found["boundary"]) == (C, boundary)
+    lineage = script.thread_lineage(str(tmp_path), "*/*.jsonl", C)
+    assert lineage["boundary"] == boundary
 
 
 def test_a_window_that_starts_inside_a_line_does_not_read_that_line(
@@ -507,8 +567,8 @@ def test_a_window_that_starts_inside_a_line_does_not_read_that_line(
     cut.write_bytes(b'{"junk": 1}' + lineage + b"\n" + filler)
     monkeypatch.setattr(script, "_LINEAGE_TAIL_BYTES", len(lineage) + 1 + len(filler))
 
-    assert script.own_lineage(str(whole), C) == [[P, "branch"]]
-    assert script.own_lineage(str(cut), C) is None
+    assert script.own_lineage(str(whole), C) == ([[P, "branch"]], None)
+    assert script.own_lineage(str(cut), C) == (None, None)
 
 
 # ── where a copy's own records start ─────────────────────────────────────────
@@ -572,13 +632,8 @@ def test_the_ops_are_dispatched_by_name(
         return json.loads(line.removeprefix(script.SENTINEL))
 
     copies = run("find_copy_successors", str(tmp_path), "*/*.jsonl", P)
-    lineage = run("thread_lineage", str(tmp_path), "*/*.jsonl", C)
-    absent = run("thread_lineage", str(tmp_path), "*/*.jsonl", D)
 
     assert [c["id"] for c in copies["copies"]] == [C]
-    assert lineage["found"] and lineage["copied"]
-    assert lineage["lineage"][-1] == [P, "fork"]
-    assert absent == {"found": False}
     assert run("copy_boundary", str(path), C) == {"offset": boundary}
     assert run("copy_boundary", str(path), C2) == {"offset": None}
 
@@ -670,19 +725,18 @@ def test_the_local_source_answers_lineage_and_copies(tmp_path: Path) -> None:
 def test_the_local_source_keeps_a_head_that_shows_nothing_unknown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(script, "_HEAD_BYTES", 600)
     monkeypatch.setattr(script, "_COPY_HEAD_BYTES", 600)
     project, now = _tree(tmp_path / "projects")
     big_first_prompt = prompt("x" * 2000, forkedFrom={"sessionId": P})
-    write_jsonl(
-        project / f"{C}.jsonl",
-        [big_first_prompt, derived(C, (P, "branch"))],
-        now - 60,
-    )
+    records = [big_first_prompt, derived(C, (P, "branch"))]
+    write_jsonl(project / f"{C}.jsonl", records, now - 60)
 
     found = _local_source(tmp_path).thread_lineage(C)
 
     assert found is not None and found.copied is None
     assert found.lineage == ((P, "branch"),)
+    assert found.boundary == len(jsonl(*records))
 
 
 def test_the_local_source_finds_where_a_copys_own_records_start(
@@ -784,30 +838,16 @@ def _remote_source(
     return source
 
 
-def test_only_the_local_source_can_name_the_thread_its_process_writes() -> None:
-    assert isinstance(_local_source(Path("/x")), LiveCopySource)
-    assert not isinstance(
-        RemoteClaudeTranscriptByteSource(MagicMock(), "s1", P, _target(), None),
-        LiveCopySource,
-    )
-
-
 def test_the_remote_source_reads_the_raw_answers_and_delegates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fs = MagicMock()
-    fs.find_copy_successors.return_value = [{"id": C, "mtime": 1.0}]
-    fs.thread_lineage.return_value = {
-        "found": True,
-        "copied": True,
-        "lineage": [[P, "branch"]],
-    }
+    fs.find_copy_successors.return_value = [{"id": C, "mtime": 1.0, "boundary": 7}]
     fs.copy_boundary.return_value = 99
     source = _remote_source(monkeypatch, fs)
     source._path = "/h/.claude/projects/-repo-app/p.jsonl"
 
-    assert source.find_copy_successors(P) == [CopyCandidate(C, 1.0)]
-    assert source.thread_lineage(C) == ThreadLineage(True, ((P, "branch"),))
+    assert source.find_copy_successors(P) == [CopyCandidate(C, 1.0, 7)]
     assert source.copy_boundary() == 99
     fs.find_copy_successors.assert_called_once_with(
         "~/.claude", "projects/*/*.jsonl", P
@@ -823,7 +863,18 @@ def test_the_remote_source_degrades_without_a_config_root(
     )
 
     assert source.find_copy_successors(P) == []
-    assert source.thread_lineage(C) is None
+
+
+def test_the_remote_source_lets_a_host_that_could_not_be_asked_surface(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fs = MagicMock()
+    fs.copy_boundary.side_effect = TranscriptUnavailableError("ssh is down")
+    source = _remote_source(monkeypatch, fs)
+    source._path = "/h/.claude/projects/-repo-app/p.jsonl"
+
+    with pytest.raises(TranscriptUnavailableError):
+        source.copy_boundary()
 
 
 def test_the_remote_fs_returns_the_script_answers_as_they_are(
@@ -834,10 +885,8 @@ def test_the_remote_fs_returns_the_script_answers_as_they_are(
     replies: list[dict[str, Any]] = [
         {"copies": [{"id": C, "mtime": 5}, {"id": 7}]},
         {"error": "boom"},
-        {"found": True, "copied": True, "lineage": [[P, "branch"]]},
         {"offset": 12},
         {"offset": None},
-        {"error": "boom"},
     ]
 
     def fake_run(op: str, *args: str) -> dict[str, Any]:
@@ -852,12 +901,51 @@ def test_the_remote_fs_returns_the_script_answers_as_they_are(
         {"id": 7},
     ]
     assert fs.find_copy_successors("~/.claude", pattern, P) == []
-    assert fs.thread_lineage("~/.claude", pattern, C)["lineage"] == [[P, "branch"]]
     assert fs.copy_boundary("/p.jsonl", C) == 12
-    assert fs.copy_boundary("/p.jsonl", C) is None
-    assert fs.copy_boundary("/p.jsonl", C) is None
+    assert fs.copy_boundary("/p.jsonl", C) is None  # a miss, not a failure
     assert calls[0] == ("find_copy_successors", "~/.claude", pattern, P)
-    assert calls[3] == ("copy_boundary", "/p.jsonl", C)
+    assert calls[2] == ("copy_boundary", "/p.jsonl", C)
+
+
+def _run_as(
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: subprocess.CompletedProcess[bytes] | Exception,
+) -> None:
+    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(remote_mod.subprocess, "run", fake_run)
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        subprocess.CompletedProcess([], 255, stdout=b"", stderr=b"connection refused"),
+        subprocess.CompletedProcess([], 0, stdout=b"no sentinel here", stderr=b""),
+        subprocess.TimeoutExpired("ssh", 20),
+        OSError("no ssh"),
+    ],
+    ids=["a failed exit", "bad output", "a timeout", "no ssh binary"],
+)
+def test_a_copy_boundary_the_host_could_not_give_raises(
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: subprocess.CompletedProcess[bytes] | Exception,
+) -> None:
+    _run_as(monkeypatch, outcome)
+
+    with pytest.raises(TranscriptUnavailableError):
+        RemoteTranscriptFilesystem(_target()).copy_boundary("/p.jsonl", C)
+
+
+def test_a_copy_boundary_the_host_reports_missing_is_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stdout = script.SENTINEL.encode() + json.dumps({"offset": None}).encode() + b"\n"
+    _run_as(monkeypatch, subprocess.CompletedProcess([], 0, stdout=stdout, stderr=b""))
+
+    assert RemoteTranscriptFilesystem(_target()).copy_boundary("/p.jsonl", C) is None
 
 
 def test_the_script_answers_are_read_defensively() -> None:
@@ -876,3 +964,27 @@ def test_the_script_answers_are_read_defensively() -> None:
         None, None
     )
     assert thread_lineage_from({"found": False}) is None
+
+
+def test_a_boundary_survives_the_parse_and_only_an_offset_is_one() -> None:
+    assert copy_candidates_from(
+        [
+            {"id": C, "mtime": 5, "boundary": 9},
+            {"id": D, "mtime": 1, "boundary": 1.5},
+            {"id": F, "mtime": 2, "boundary": True},
+            {"id": C2, "mtime": 3, "boundary": "7"},
+        ]
+    ) == [
+        CopyCandidate(C, 5.0, 9),
+        CopyCandidate(D, 1.0),
+        CopyCandidate(F, 2.0),
+        CopyCandidate(C2, 3.0),
+    ]
+    found = {"found": True, "copied": True, "lineage": [[P, "branch"]]}
+    assert thread_lineage_from({**found, "boundary": 12}) == ThreadLineage(
+        True, ((P, "branch"),), 12
+    )
+    for bad in (True, 1.5, "12", None):
+        assert thread_lineage_from({**found, "boundary": bad}) == ThreadLineage(
+            True, ((P, "branch"),)
+        )

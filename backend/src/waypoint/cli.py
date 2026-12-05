@@ -3303,6 +3303,15 @@ WatchGroundingOption = Annotated[
         "park and wait.",
     ),
 ]
+WatchForceOption = Annotated[
+    bool,
+    typer.Option(
+        "--force",
+        help="After inspecting the target: go ahead though it is interrupted, "
+        "errored or waiting, a compaction went out in the last minute, or the "
+        "last send is unconfirmed, replacing a compaction in flight.",
+    ),
+]
 
 
 @watch_app.command("start")
@@ -3458,6 +3467,7 @@ def watch_compact(
             help="The target was already compacted: send only the grounding.",
         ),
     ] = False,
+    force: WatchForceOption = False,
 ) -> None:
     """Compact a session: send its compact command, then the grounding message."""
     if session_id == _own_session_id():
@@ -3465,13 +3475,17 @@ def watch_compact(
     _emit(
         _settings_from_ctx(ctx),
         lambda c: c.compact_context_watch(
-            session_id, grounding.value, grounding_only=grounding_only
+            session_id, grounding.value, grounding_only=grounding_only, force=force
         ),
     )
 
 
 @watch_app.command("self-compact")
-def watch_self_compact(ctx: typer.Context, grounding: WatchGroundingOption) -> None:
+def watch_self_compact(
+    ctx: typer.Context,
+    grounding: WatchGroundingOption,
+    force: WatchForceOption = False,
+) -> None:
     """Compact this session once its turn ends. Run it as the last tool call of
     the turn."""
     own = _own_session_id()
@@ -3479,7 +3493,9 @@ def watch_self_compact(ctx: typer.Context, grounding: WatchGroundingOption) -> N
         raise typer.BadParameter("no $WAYPOINT_SESSION_ID")
     _emit(
         _settings_from_ctx(ctx),
-        lambda c: c.compact_context_watch(own, grounding.value, own_turn=True),
+        lambda c: c.compact_context_watch(
+            own, grounding.value, own_turn=True, force=force
+        ),
     )
 
 
@@ -3495,11 +3511,12 @@ def watch_park(
             "before follow-up work.",
         ),
     ],
+    force: WatchForceOption = False,
 ) -> None:
     """Ask a watched session to park for compaction and record that."""
     _emit(
         _settings_from_ctx(ctx),
-        lambda c: c.park_context_watch(session_id, level.value),
+        lambda c: c.park_context_watch(session_id, level.value, force=force),
     )
 
 

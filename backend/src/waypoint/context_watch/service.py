@@ -518,6 +518,7 @@ class ContextWatchService:
         *,
         grounding_only: bool = False,
         own_turn: bool = False,
+        force: bool = False,
     ) -> WatchActionResult:
         live = self._need(target_id)
         session = self._require_session(target_id, "target")
@@ -531,10 +532,13 @@ class ContextWatchService:
             )
         obs = self._observation(live, session)
         now = self._clock()
-        if (
-            refusal := machine.begin_refusal(live.record, obs, now, own_turn=own_turn)
-        ) is not None:
-            raise _conflict(refusal)
+        self._gate(
+            live,
+            obs,
+            machine.begin_refusal(live.record, obs, now, own_turn=own_turn),
+            force,
+            now,
+        )
         began = machine.compaction_began(live.record, now, grounding_only)
         with self._running_command(live):
             if compaction.transport.queues_during_turn:
@@ -546,7 +550,9 @@ class ContextWatchService:
                     grounding_only=grounding_only,
                     began=began,
                     # Read before the first send: it flips the target to running.
-                    target_idle=obs.target.at_rest and not own_turn,
+                    target_idle=machine.counts_at_rest(obs.target, force)
+                    and not own_turn,
+                    force=force,
                 )
             machine.begin_deferred(
                 live.record,
@@ -555,6 +561,7 @@ class ContextWatchService:
                 now,
                 grounding_only=grounding_only,
                 began=began,
+                forced=force,
             )
             self._save(live)
             return WatchActionResult(
@@ -576,6 +583,7 @@ class ContextWatchService:
         grounding_only: bool,
         began: float,
         target_idle: bool,
+        force: bool,
     ) -> WatchActionResult:
         """A transport that queues ``/compact`` behind a running turn: send it
         now, then the grounding when the target is idle, else once its turn ends."""
@@ -584,10 +592,14 @@ class ContextWatchService:
         held = False
         if not grounding_only:
             sent = await self._send(sid, command, lead)
-            if sent in (None, "unknown"):
+            if sent is None or (sent == "unknown" and not force):
                 raise _conflict(
                     f"{command} not confirmed (send: {sent or 'refused'}); "
                     "grounding not scheduled"
+                )
+            if sent == "unknown":
+                machine.log_line(
+                    live.record, self._clock(), f"forced past an unconfirmed {command}"
                 )
             result.compact = sent
             held = sent == "held"
@@ -612,22 +624,50 @@ class ContextWatchService:
         if live.dead:
             return result
         machine.begin_after_compact(
-            live.record, command, grounding, self._clock(), began
+            live.record, command, grounding, self._clock(), began, forced=force
         )
         self._save(live)
         result.message = "the grounding follows once the turn has ended"
         return result
 
+    def _gate(
+        self,
+        live: Live,
+        obs: Observation,
+        refusal: str | None,
+        force: bool,
+        now: float,
+    ) -> None:
+        """Refuse a command that cannot go ahead, or one whose ``refusal`` was not
+        forced; record a forced one."""
+        if (gone := machine.gone_refusal(live.record, obs)) is not None:
+            raise _conflict(gone)
+        if not force:
+            if refusal is not None:
+                raise _conflict(
+                    f"{refusal}; inspect it, then re-run with --force if it is safe"
+                )
+            return
+        pair = live.record.state.pair
+        if pair is not None and pair.sending and live.effects_running:
+            raise _conflict(
+                f"a message of the compaction of {live.sid} is being sent; "
+                "retry in a few seconds"
+            )
+        machine.force_past(live.record, refusal, now)
+        self._save(live)
+
     async def park(
-        self, target_id: str, level: ContextWatchParkLevel
+        self, target_id: str, level: ContextWatchParkLevel, *, force: bool = False
     ) -> WatchActionResult:
         live = self._need(target_id)
         session = self._require_session(target_id, "target")
         if live.command_running:
             raise _command_running(target_id)
         obs = self._observation(live, session)
-        if (refusal := machine.park_refusal(live.record, obs)) is not None:
-            raise _conflict(refusal)
+        self._gate(
+            live, obs, machine.park_refusal(live.record, obs), force, self._clock()
+        )
         grounding = (
             ContextWatchGrounding.PARK
             if level is ContextWatchParkLevel.REDRIVE
@@ -640,10 +680,16 @@ class ContextWatchService:
             )
             if sent is None:
                 raise _conflict(f"the park request to {target_id} was refused")
-            if sent == "unknown":
+            if sent == "unknown" and not force:
                 raise _conflict(
                     f"the park request to {target_id} is not confirmed "
                     "(send: unknown); read its events before sending again"
+                )
+            if sent == "unknown":
+                machine.log_line(
+                    live.record,
+                    self._clock(),
+                    "forced past an unconfirmed park request",
                 )
             if not live.dead:
                 machine.write_phase(

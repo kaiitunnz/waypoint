@@ -45,10 +45,13 @@ class WatchCompactRequest(BaseModel):
     grounding_only: bool = False
     # The caller is the target, inside its own turn.
     own_turn: bool = False
+    # Go ahead past the checks a lead may override after inspecting the target.
+    force: bool = False
 
 
 class WatchParkRequest(BaseModel):
     level: ContextWatchParkLevel
+    force: bool = False
 
 
 class WatchUsage(BaseModel):

@@ -1049,6 +1049,112 @@ async def test_an_unconfirmed_park_request_is_not_recorded(world: World) -> None
     assert world.watch().effective_phase().phase is NORMAL
 
 
+async def test_force_compacts_an_interrupted_target_and_logs_what_it_overrode(
+    world: World,
+) -> None:
+    sid = claude(world, SessionStatus.INTERRUPTED)
+    await world.service.start_watch(sid, L)
+    with pytest.raises(HTTPException) as err:
+        await world.service.compact(sid, PROCEED)
+    assert "needs a person first; inspect it, then re-run with --force" in (
+        err.value.detail
+    )
+    assert world.deliver.texts(sid) == []
+    result = await world.service.compact(sid, PROCEED, force=True)
+    assert world.deliver.texts(sid) == ["/compact", G]
+    assert (result.compact, result.grounding) == ("delivered", "delivered")
+    assert any(
+        "forced past" in line and "interrupted" in line
+        for line in world.watch(sid).state.log
+    )
+
+
+async def test_a_forced_deferred_pair_reaches_an_interrupted_target(
+    world: World,
+) -> None:
+    await world.start_watch()
+    world.status(T, SessionStatus.INTERRUPTED)
+    await world.service.compact(T, PROCEED, force=True)
+    await world.idle()
+    assert world.deliver.texts(T) == ["/compact", G]
+
+
+async def test_force_replaces_a_compaction_in_flight_but_not_one_mid_send(
+    world: World,
+) -> None:
+    await world.start_watch()
+    world.status(T, SessionStatus.RUNNING)
+    await world.idle()
+    await world.service.compact(T, PROCEED)
+    with pytest.raises(HTTPException) as err:
+        await world.service.compact(T, PROCEED)
+    assert "already running" in err.value.detail
+    live = world.service._index.live[T]
+    pair = live.record.state.pair
+    assert pair is not None
+    pair.sending, live.effects_running = True, True
+    with pytest.raises(HTTPException) as err:
+        await world.service.compact(T, PROCEED, force=True)
+    assert "is being sent; retry" in err.value.detail
+    pair.sending, live.effects_running = False, False
+    await world.service.compact(T, PARK, force=True)
+    replaced = world.watch().state.pair
+    assert replaced is not None and replaced.forced and replaced is not pair
+    assert replaced.grounding is PARK
+    assert "dropped for a forced command" in world.watch().state.log[-1]
+
+
+async def test_force_does_not_reach_a_gone_target(world: World) -> None:
+    await world.start_watch()
+    world.status(T, SessionStatus.EXITED)
+    for command in (
+        world.service.compact(T, PROCEED, force=True),
+        world.service.park(T, ContextWatchParkLevel.FIRST, force=True),
+    ):
+        with pytest.raises(HTTPException) as err:
+            await command
+        assert "is gone" in err.value.detail
+    assert world.deliver.calls == []
+
+
+async def test_force_goes_ahead_inside_the_window_after_a_pair(world: World) -> None:
+    sid = claude(world)
+    await world.service.start_watch(sid, L)
+    await world.service.compact(sid, PROCEED)
+    with pytest.raises(HTTPException) as err:
+        await world.service.compact(sid, PROCEED)
+    assert "just now" in err.value.detail
+    await world.service.compact(sid, PROCEED, force=True)
+    assert world.deliver.texts(sid) == ["/compact", G, "/compact", G]
+
+
+async def test_force_schedules_the_grounding_past_an_unconfirmed_compact(
+    world: World,
+) -> None:
+    sid = claude(world)
+    await world.service.start_watch(sid, L)
+    world.hang_the_next_send()
+    result = await world.service.compact(sid, PROCEED, force=True)
+    assert (result.compact, result.grounding) == ("unknown", "delivered")
+    assert any("unconfirmed /compact" in line for line in world.watch(sid).state.log)
+
+
+async def test_force_parks_a_stopped_target_and_records_an_unconfirmed_request(
+    world: World,
+) -> None:
+    await world.start_watch()
+    world.status(T, SessionStatus.ERROR)
+    await world.service.park(T, ContextWatchParkLevel.FIRST, force=True)
+    assert world.deliver.calls
+    assert world.watch().effective_phase().phase is PARKING
+    await world.service.set_phase(T, NORMAL)
+    world.hang_the_next_send()
+    result = await world.service.park(T, ContextWatchParkLevel.FIRST, force=True)
+    assert result.park == "unknown"
+    assert world.watch().effective_phase().phase is PARKING
+    assert "unconfirmed park request" in world.watch().state.log[-1]
+
+
 # ---- status --------------------------------------------------------------------------------------------
 
 

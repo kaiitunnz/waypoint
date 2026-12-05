@@ -133,6 +133,19 @@ describe("usagePanelModel and a context watch", () => {
     ]);
   });
 
+  it("compares the fill unrounded, though the bar shows it rounded", () => {
+    const model = usagePanelModel(session({ context_usage: context({ used_tokens: 596_000 }), context_watch: { ...watch } }));
+    expect(model.contextPercent).toBe(60);
+    expect(model.contextMarks.map((mark) => mark.state)).toEqual(["ahead", "ahead"]);
+  });
+
+  it("draws no ticks where the fill is unknown", () => {
+    for (const patch of [{ used_tokens: 0 }, { context_window_tokens: null }, { context_window_tokens: 0 }]) {
+      const model = usagePanelModel(session({ context_usage: context(patch), context_watch: { ...watch } }));
+      expect(model.contextMarks).toEqual([]);
+    }
+  });
+
   it("has neither for a session without a watch, or a watch without a reading", () => {
     expect(usagePanelModel(session({ context_usage: context() }))).toMatchObject({ contextWatch: null, contextMarks: [] });
     const unread = usagePanelModel(session({ context_watch: { ...watch } }));

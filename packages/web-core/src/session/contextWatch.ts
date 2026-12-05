@@ -1,5 +1,5 @@
 import { AGE_SUFFIX, MONTH_DAY, ageOf } from "../age";
-import type { ContextWatchSummary, SessionContextUsage, SessionRecord } from "../types";
+import type { ContextWatchSummary, SessionRecord } from "../types";
 import { formatRelativeTime } from "../usage";
 
 export type WatchStateId = "held" | "compacting" | "parking" | "lead-gone" | "deferred" | "armed" | "alerted";
@@ -31,8 +31,7 @@ function state(id: WatchStateId, alertedAt: number | null = null): WatchState {
   return { id, label: LABELS[id], warn: id === "lead-gone", alertedAt };
 }
 
-// The one word a watch reads as. A hold, a compaction and a park outrank a lead that
-// cannot be reached, which outranks a deferral and the cycle's level.
+// The one word a watch reads as.
 export function watchState(summary: ContextWatchSummary): WatchState {
   if (isHeld(summary)) return state("held");
   if (summary.phase === "compacting") return state("compacting");
@@ -186,12 +185,10 @@ export interface WatchMark {
   state: "ahead" | "crossed" | "quiet";
 }
 
-// The two thresholds on the context bar. None where the fill is unknown. The reading is
-// compared whole, as the backend does, not as the rounded percent the bar shows.
-export function thresholdMarks(summary: ContextWatchSummary, usage: SessionContextUsage | null): WatchMark[] {
-  const window = usage?.context_window_tokens;
-  if (!usage || !window || window <= 0 || usage.used_tokens <= 0) return [];
-  const fraction = usage.used_tokens / window;
+// The two thresholds on the context bar, for a fill from 0 to 1 that is compared unrounded, as
+// the backend compares it. None where the fill is unknown.
+export function thresholdMarks(summary: ContextWatchSummary, fraction: number | null): WatchMark[] {
+  if (fraction === null) return [];
   const quiet = isHeld(summary) || Boolean(summary.lead_gone);
   return [summary.first, summary.second].map((threshold) => ({
     at: percent(threshold),
@@ -225,7 +222,8 @@ export function lookupLead(
 
 export interface LeadLine {
   title: string;
-  // The title is the lead's id, a machine string, for a lead that is gone or not yet read.
+  // The title is the lead's id, a machine string, for a lead that was deleted, is not yet read,
+  // or has no title.
   machine: boolean;
   // Why alerts do not reach the lead: it exited, or it no longer exists.
   suffix: "exited" | "deleted" | null;

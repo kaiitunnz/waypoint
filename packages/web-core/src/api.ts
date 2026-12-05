@@ -603,8 +603,6 @@ export async function refreshSessionRateLimitUsage(
   return body.session as SessionRecord;
 }
 
-// Hold a session's context watch, or release it. The backend refuses a hold
-// while a compaction is being sent.
 export async function setContextWatchPhase(
   host: string,
   token: string,

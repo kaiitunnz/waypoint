@@ -17,7 +17,8 @@ import { thresholdMarks, type WatchMark } from "./contextWatch";
 // Versioned so a future shape change can coexist with an old saved value.
 export const USAGE_POPOVER_SIZE_KEY = "waypoint.usage-popover-size.v1";
 
-function contextUsagePercent(usage: SessionContextUsage): number | null {
+// The fill of the window from 0 to 1, or null when it is unknown.
+function contextFraction(usage: SessionContextUsage): number | null {
   const windowTokens = usage.context_window_tokens;
   if (!windowTokens || windowTokens <= 0) {
     return null;
@@ -28,7 +29,7 @@ function contextUsagePercent(usage: SessionContextUsage): number | null {
   if (usage.used_tokens <= 0) {
     return null;
   }
-  return Math.round((usage.used_tokens / windowTokens) * 100);
+  return usage.used_tokens / windowTokens;
 }
 
 export function sessionCoverageLabel(usage: SessionTokenUsage): string {
@@ -111,7 +112,8 @@ export function usagePanelModel(session: SessionRecord | null, catalog?: Backend
   const rateLimitUsage = session?.rate_limit_usage ?? null;
   const contextWatch = session?.context_watch ?? null;
 
-  const percent = contextUsage ? contextUsagePercent(contextUsage) : null;
+  const fraction = contextUsage ? contextFraction(contextUsage) : null;
+  const percent = fraction === null ? null : Math.round(fraction * 100);
   const contextPercent = clampPercent(percent);
   const contextTone = usageTone(percent);
   const windowTokens = contextUsage?.context_window_tokens ?? 0;
@@ -163,7 +165,7 @@ export function usagePanelModel(session: SessionRecord | null, catalog?: Backend
     tokenUsage,
     rateLimitUsage,
     contextWatch,
-    contextMarks: contextWatch ? thresholdMarks(contextWatch, contextUsage) : [],
+    contextMarks: contextWatch ? thresholdMarks(contextWatch, fraction) : [],
     hasUsage: contextUsage !== null || tokenUsage !== null || rateLimitUsage !== null,
     contextPercent,
     contextTone,
@@ -200,8 +202,6 @@ export interface UsageBar {
 
 export function usageBars(model: UsagePanelModel, now: number): UsageBar[] {
   const bars: UsageBar[] = [];
-  // The rate limits change slowly, so they come first; the context window moves
-  // with every turn and sits beside what watches it.
   for (const window of model.rateLimitUsage?.windows ?? []) {
     const percent = rateLimitWindowPercent(window);
     const resets = formatResetsIn(window.resets_at, now);

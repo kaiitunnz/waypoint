@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ContextWatchSummary, SessionContextUsage, SessionRecord } from "../types";
+import type { ContextWatchSummary, SessionRecord } from "../types";
 import {
   agoShort,
   holdAction,
@@ -24,14 +24,6 @@ const summary = (patch: Partial<ContextWatchSummary> = {}): ContextWatchSummary 
   second: 0.7,
   phase: "normal",
   level: "armed",
-  ...patch,
-});
-
-const usage = (usedTokens: number, patch: Partial<SessionContextUsage> = {}): SessionContextUsage => ({
-  used_tokens: usedTokens,
-  context_window_tokens: 1000,
-  updated_at: "2026-01-01T00:00:00Z",
-  source: "claude_code",
   ...patch,
 });
 
@@ -87,7 +79,7 @@ describe("agoShort", () => {
   const DAY = 24 * HOUR;
   const at = (ms: number) => agoShort(ago(ms), NOW);
 
-  it("is terse in the Overview", () => {
+  it("gives the age in its coarsest unit", () => {
     expect(at(5 * SECOND)).toBe("just now");
     expect(at(2 * MINUTE)).toBe("2m ago");
     expect(at(3 * HOUR)).toBe("3h ago");
@@ -177,7 +169,6 @@ describe("watchDetail", () => {
       expect(detail({ ...patch, alerted_at: ago(9 * MINUTE) })).toMatchObject({ lastAlert: "9 minutes ago", when: null });
       expect(detail(patch).lastAlert).toBeNull();
     }
-    expect(detail({ phase: "deferred", alerted_at: ago(9 * MINUTE) }).line).toBe("Deferred until it stops");
   });
 
   it("reads an alert time after the surface's clock as now, not as the future", () => {
@@ -192,6 +183,7 @@ describe("watchDetail", () => {
   });
 
   it("carries what a deferral or a park is waiting for in the state line, and nothing in the others", () => {
+    expect(detail({ phase: "deferred" }).line).toBe("Deferred until it stops");
     expect(detail({ phase: "parking" }).line).toBe("Parking for compaction");
     expect(detail({ level: "second" }).line).toBe("Alerted at 70%");
     expect(detail({ phase: "compacting" }).line).toBe("Compacting");
@@ -200,6 +192,7 @@ describe("watchDetail", () => {
   });
 
   it("explains each state", () => {
+    expect(detail({ phase: "deferred" }).gloss).toBe("Waiting for a natural stop.");
     expect(detail({ phase: "parking" }).gloss).toBe("Waiting for it to stop at a checkpoint.");
     expect(detail({ phase: "user-held" }).gloss).toBe("Alerts are off until released.");
     expect(detail({ lead_gone: true }).gloss).toBe("Alerts are not delivered until a new lead is set.");
@@ -240,47 +233,41 @@ describe("holding", () => {
 });
 
 describe("thresholdMarks", () => {
+  const states = (patch: Partial<ContextWatchSummary>, fraction: number) =>
+    thresholdMarks(summary(patch), fraction).map((mark) => mark.state);
+
   it("marks both thresholds, bright once the reading has reached them", () => {
-    expect(thresholdMarks(summary(), usage(450)).map((mark) => [mark.at, mark.state])).toEqual([
+    expect(thresholdMarks(summary(), 0.45).map((mark) => [mark.at, mark.state])).toEqual([
       [60, "ahead"],
       [70, "ahead"],
     ]);
-    expect(thresholdMarks(summary(), usage(630)).map((mark) => mark.state)).toEqual(["crossed", "ahead"]);
-    expect(thresholdMarks(summary(), usage(720)).map((mark) => mark.state)).toEqual(["crossed", "crossed"]);
+    expect(states({}, 0.63)).toEqual(["crossed", "ahead"]);
+    expect(states({}, 0.72)).toEqual(["crossed", "crossed"]);
   });
 
-  it("compares the whole reading, not the rounded percent the bar shows", () => {
-    expect(thresholdMarks(summary(), usage(596)).map((mark) => mark.state)).toEqual(["ahead", "ahead"]);
-    expect(thresholdMarks(summary(), usage(600)).map((mark) => mark.state)).toEqual(["crossed", "ahead"]);
+  it("compares the fill as it is given, not rounded to a percent", () => {
+    expect(states({}, 0.596)).toEqual(["ahead", "ahead"]);
+    expect(states({}, 0.6)).toEqual(["crossed", "ahead"]);
   });
 
   it("puts each mark at its threshold, rounded to a whole percent", () => {
-    expect(thresholdMarks(summary({ first: 0.5, second: 0.85 }), usage(100)).map((mark) => mark.at)).toEqual([50, 85]);
-    expect(thresholdMarks(summary({ first: 0.604, second: 0.606 }), usage(100)).map((mark) => mark.at)).toEqual([60, 61]);
+    expect(thresholdMarks(summary({ first: 0.5, second: 0.85 }), 0.1).map((mark) => mark.at)).toEqual([50, 85]);
+    expect(thresholdMarks(summary({ first: 0.604, second: 0.606 }), 0.1).map((mark) => mark.at)).toEqual([60, 61]);
   });
 
   it("keeps the marks lit while a compaction or a deferral is under way", () => {
     for (const phase of ["compacting", "parking", "deferred"] as const) {
-      expect(thresholdMarks(summary({ phase }), usage(630)).map((mark) => mark.state)).toEqual(["crossed", "ahead"]);
+      expect(states({ phase }, 0.63)).toEqual(["crossed", "ahead"]);
     }
   });
 
   it("quiets the marks while held or without a lead", () => {
-    expect(thresholdMarks(summary({ phase: "user-held" }), usage(630)).map((mark) => mark.state)).toEqual([
-      "quiet",
-      "quiet",
-    ]);
-    expect(thresholdMarks(summary({ lead_gone: true }), usage(630)).map((mark) => mark.state)).toEqual([
-      "quiet",
-      "quiet",
-    ]);
+    expect(states({ phase: "user-held" }, 0.63)).toEqual(["quiet", "quiet"]);
+    expect(states({ lead_gone: true }, 0.63)).toEqual(["quiet", "quiet"]);
   });
 
   it("draws none where the fill is unknown", () => {
     expect(thresholdMarks(summary(), null)).toEqual([]);
-    expect(thresholdMarks(summary(), usage(0))).toEqual([]);
-    expect(thresholdMarks(summary(), usage(500, { context_window_tokens: null }))).toEqual([]);
-    expect(thresholdMarks(summary(), usage(500, { context_window_tokens: 0 }))).toEqual([]);
   });
 });
 

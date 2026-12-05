@@ -28,6 +28,7 @@ from waypoint.backends.claude_code.side_question import (
     start_side_question,
 )
 from waypoint.launch_targets import SshLaunchTargetConfig
+from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     SessionEnvelope,
     SessionRecord,
@@ -708,6 +709,33 @@ async def test_bg_task_success_updates_record(
     assert qs[0].status == SideQuestionStatus.ANSWERED
     assert qs[0].answer == "All green!"
     assert qs[0].fork_thread_id is not None
+
+
+async def test_bg_task_one_shot_runs_with_the_account_dialog_opt_out(
+    runtime: Any, plugin: Any, tmp_path: Path
+) -> None:
+    # The one-shot's env is built by the real runtime's lookup env.
+    settings = Settings(data_dir=tmp_path / "data")
+    settings.ensure_dirs()
+    runtime.account_lookup_env = SessionRuntime(
+        settings, runtime.storage
+    ).account_lookup_env
+    session = _make_session(runtime.storage, thread_id="thread-abc")
+    sq = SideQuestion(
+        id="sq-env",
+        question="Env?",
+        status=SideQuestionStatus.PENDING,
+        attempts=1,
+        created_at=datetime.now(UTC),
+    )
+    _write_side_questions(runtime, session.id, [sq])
+    one_shot = AsyncMock(return_value="ok")
+
+    with patch.object(sq_module, "_run_one_shot_local", new=one_shot):
+        await sq_module._run_side_question_bg(runtime, plugin, session.id, "sq-env")
+
+    (call,) = one_shot.await_args_list
+    assert call.kwargs["env"]["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"] == "1"
 
 
 async def test_bg_task_runs_in_the_launch_folder_when_the_folder_is_gone(

@@ -47,6 +47,17 @@ def forbid_agent_cli_processes(
 
 
 @pytest.fixture(autouse=True)
+def isolate_claude_config_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    # Transcript and registry lookups resolve the config dir from this variable
+    # when a session names none; a test must never read the host's own.
+    monkeypatch.setenv(
+        "CLAUDE_CONFIG_DIR", str(tmp_path_factory.mktemp("claude-config"))
+    )
+
+
+@pytest.fixture(autouse=True)
 def offline_account_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     # The runtime schedules a live verified-account probe on every
     # profile-scoped launch, import, reattach, and restore. Tests that cover

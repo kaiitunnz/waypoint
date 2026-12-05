@@ -120,6 +120,11 @@ class MyPlugin:
     capabilities: BackendCapabilities
 ```
 
+A plugin may also set `default_env: dict[str, str]`, optional env the agent runs
+better with. A launch's env is `default_env`, then the SSH target's `remote_env`,
+then the session's launch env, then the plugin's required `extra_env`, each
+overriding the ones before.
+
 `BackendCapabilities` (frozen model; see
 [`capabilities.py`](../backend/src/waypoint/backends/capabilities.py)) is the
 single flat descriptor a plugin declares and the API serialises. It is the
@@ -959,6 +964,52 @@ through Waypoint, the transport looks for that transcript for a few seconds and
 moves the session's `thread_id` and tailer onto it. A `/clear` typed into the
 attached pane, or still queued behind a turn when the lookup ends, is not
 followed.
+
+Claude copies a conversation into a new transcript when a resume meets another
+account (its "This session belongs to another account" dialog offers the copy)
+and when `/branch` runs in the pane, and the process then writes only the copy.
+Waypoint launches Claude with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, the Claude
+agent's `default_env`, on every launch path, SSH targets included, so a resume
+under another credential continues the same transcript. A session's launch env
+sets it to `0` to show the dialog.
+
+A process that moves onto a copy, from the dialog or a terminal `/branch`, takes
+the session's `thread_id` and tailer with it; the session records a note and
+closes its open questions.
+
+- A copy is a transcript whose own `derived-from` records, those written under
+  its own id, end with the thread it came from and record a `branch` edge to it.
+  The `compact` edge the CLI adds from a transcript to itself is ignored, so a
+  copy that has compacted is still one. A fork records `fork` alone, a `/clear`
+  successor `clear`, and a Waypoint fork is a byte copy whose records carry the
+  source's id, so none of them is a copy. A thread another Waypoint session runs
+  on is never followed. The lineage is read from the last MiB of the transcript;
+  when that holds copied records and no lineage, the copy has written none yet;
+  when it holds neither, the first record the copy wrote is searched for from the
+  start of the file, through the copied prefix.
+- A local session's tailer checks the process's registry entry,
+  `<config dir>/sessions/<pid>.json`, which must name the session's tmux pane.
+  When it names a thread that the lineage shows to be a copy of the session's
+  thread, directly or through other copies, the session moves onto it as after
+  `/clear`. The new tailer starts at the copy's own records, after those of the
+  copies passed through.
+- A restore moves the session onto the copy its conversation continued in, one
+  made outside Waypoint included. A boot restore of a local pane, and a model,
+  effort or permission swap of a local session, ask the process's registry entry,
+  the swap before the pane is killed. An exited reattach and a remote session
+  look in the thread's project folder for copies written after it, and for
+  copies of those, and take the most recently written thread, the session's own
+  included. That search finds a copy by the `forkedFrom` tags in the first 64 KiB
+  of its transcript, read up to 1 MiB while it shows neither a tag nor a
+  conversation record. The copy is resumed when the CLI can find it, otherwise
+  its parent.
+- Copies are followed live for local sessions. A remote launch target finds its
+  copies at restore and relaunch. Thread import, forks, side questions, the
+  structured transport and the generic `tmux` transport keep the thread the
+  session records, as does a `/resume` onto an unrelated thread. An exited
+  session switched to an account profile finds its copy when the profile shares
+  the transcript store. A backend restart while a copy's own records are unread
+  resumes at the copy's end, so those records do not appear in the session.
 
 Claude moves a session's transcript into another project folder when the
 session changes its working folder (`EnterWorktree`, `ExitWorktree`, `/cd`) and

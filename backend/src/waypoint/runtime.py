@@ -47,6 +47,7 @@ from waypoint.backends.account_profiles import (
 )
 from waypoint.backends.base import (
     AgentLaunchContract,
+    BackendPlugin,
     ConfigDirNotReadyError,
     ConfigDirValidating,
     ContextUsageRebasing,
@@ -243,6 +244,21 @@ log = logging.getLogger("waypoint.runtime")
 
 def local_dir_exists(path: str) -> bool:
     return Path(path).expanduser().is_dir()
+
+
+def _plugin_env(
+    plugin: BackendPlugin,
+    launch_env: dict[str, str],
+    launch_target: SshLaunchTargetConfig | None = None,
+) -> dict[str, str]:
+    """The plugin's ``default_env``, then the launch target's ``remote_env``, then
+    ``launch_env``, then its required ``extra_env`` over all of them."""
+    return {
+        **getattr(plugin, "default_env", {}),
+        **(launch_target.remote_env if launch_target is not None else {}),
+        **launch_env,
+        **plugin.extra_env,
+    }
 
 
 def require_existing_local_dir(cwd: str) -> str:
@@ -1295,9 +1311,10 @@ class SessionRuntime:
         launch_env: dict[str, str],
         *,
         session_id: str | None = None,
+        launch_target: SshLaunchTargetConfig | None = None,
     ) -> dict[str, str]:
         plugin = self.registry.get(backend)
-        env = {**launch_env, **plugin.extra_env}
+        env = _plugin_env(plugin, launch_env, launch_target)
         if session_id:
             # Runtime-owned keys win even if a user-supplied launch env tried
             # to shadow them.
@@ -1323,17 +1340,17 @@ class SessionRuntime:
         The overlay differs by where the probe runs:
 
         - **Local** (``launch_target is None``): the probe subprocess gets an
-          explicit ``env=`` dict, so fold ``os.environ`` under ``launch_env``
-          and ``extra_env``.
+          explicit ``env=`` dict, so fold ``os.environ`` under the plugin's
+          ``default_env``, ``launch_env`` and ``extra_env``.
         - **Remote** (SSH target): the command runs through the target's login
-          shell, so send only ``launch_env`` + ``extra_env``. Folding
-          ``os.environ`` here would splice the local ``PATH`` into the remote
-          command and resolve the wrong remote binary.
+          shell, so send the launch's layers (see ``_plugin_env``) without
+          ``os.environ``. Folding ``os.environ`` here would splice the local
+          ``PATH`` into the remote command and resolve the wrong remote binary.
         """
         plugin = self.registry.get(backend)
         if launch_target is not None:
-            return {**launch_env, **plugin.extra_env}
-        return {**os.environ, **launch_env, **plugin.extra_env}
+            return _plugin_env(plugin, launch_env, launch_target)
+        return {**os.environ, **_plugin_env(plugin, launch_env)}
 
     async def discovery_env(
         self,
@@ -6128,7 +6145,10 @@ class SessionRuntime:
     ) -> list[str]:
         plugin = self.registry.get(backend)
         extra_env = self._agent_process_env(
-            backend, dict(launch_env or {}), session_id=session_id
+            backend,
+            dict(launch_env or {}),
+            session_id=session_id,
+            launch_target=launch_target,
         )
         self._require_pane_folder(launch_target, cwd)
         if launch_target is None:

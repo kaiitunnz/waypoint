@@ -109,6 +109,7 @@ async def test_conversation_exists_local(
     # ~/.claude/projects/<cwd-with-/-replaced-by-->/<uuid>.jsonl. Pivot
     # HOME so the lookup hits our fixture tree.
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     cwd = "/Users/me/proj"
     project_dir = tmp_path / ".claude" / "projects" / cwd.replace("/", "-")
     project_dir.mkdir(parents=True)

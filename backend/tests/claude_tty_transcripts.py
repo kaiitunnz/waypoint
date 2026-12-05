@@ -1,6 +1,8 @@
 """Fake Claude transcripts, main and subagent, on disk for claude_tty tests."""
 
 import json
+import os
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -69,6 +71,66 @@ def prompt(text: str, **extra: Any) -> dict[str, Any]:
 
 def jsonl(*records: dict[str, Any]) -> bytes:
     return b"".join(json.dumps(record).encode() + b"\n" for record in records)
+
+
+def write_jsonl(
+    path: Path, records: Sequence[dict[str, Any]], mtime: float | None = None
+) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(jsonl(*records))
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+    return path
+
+
+def derived(owner: str, *pairs: tuple[str, str]) -> dict[str, Any]:
+    """The ``derived-from`` record ``owner`` writes, with ``(thread id, via)`` edges."""
+    return {
+        "type": "derived-from",
+        "v": 1,
+        "sessionId": owner,
+        "sessions": [
+            {"type": "claude_code_session", "id": thread, "via": via}
+            for thread, via in pairs
+        ],
+    }
+
+
+def copied_turns(parent: str, count: int = 3) -> list[dict[str, Any]]:
+    """User and assistant records tagged as copied from ``parent``."""
+    tag = {"sessionId": parent, "messageUuid": "m"}
+    return [
+        {"type": kind, "forkedFrom": tag, "message": {"content": f"{kind} {i}"}}
+        for i in range(count)
+        for kind in ("user", "assistant")
+    ]
+
+
+def copy_records(
+    child: str,
+    parent: str,
+    *,
+    ancestors: Sequence[tuple[str, str]] = (),
+    prefix_bytes: int = 0,
+) -> list[dict[str, Any]]:
+    """What an account Copy and a terminal ``/branch`` write: the owner, the copied
+    records, the lineage under the copy's own id, then its own records."""
+    padding = {
+        "type": "attachment",
+        "forkedFrom": {"sessionId": parent},
+        "blob": "x" * prefix_bytes,
+    }
+    return [
+        {"type": "session-owner", "sessionId": child},
+        {"type": "api-request-route", "sessionId": child},
+        *copied_turns(parent),
+        *([padding] if prefix_bytes else []),
+        {"type": "atis-latch", "sessionId": child},
+        derived(child, *ancestors, (parent, "branch")),
+        {"type": "session-owner", "sessionId": child},
+        derived(child, *ancestors, (parent, "branch"), (parent, "fork")),
+        prompt("own message"),
+    ]
 
 
 def session_tree(tmp_path: Path) -> tuple[LocalTranscriptByteSource, Path]:

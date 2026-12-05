@@ -10,13 +10,15 @@ implements every operation, so there is one remote command surface to reason
 about instead of a bespoke ``ssh`` invocation per op.
 
 Fail-before-destroy: read-only queries (``exists``/``is_dir``/``is_symlink``/
-``listdir``/``glob``/``glob_artifacts``/``find_clear_successors``) degrade to
-a "not found" answer when the round-trip itself fails (timeout, dropped
-connection, bad output) rather than raising — the worst outcome is a wrong turn
-that itself degrades to a clean, non-destructive
+``listdir``/``glob``/``glob_artifacts``/``find_clear_successors``/
+``find_copy_successors``) degrade to a "not found" answer when the round-trip
+itself fails (timeout, dropped connection, bad output) rather than raising — the
+worst outcome is a wrong turn that itself degrades to a clean, non-destructive
 :class:`~waypoint.backends.transcripts.TranscriptUnavailableError` further down
 the policy (a stale symlink target compares unequal, a copy finds
-no source, a final re-check reports the thread still unavailable). Mutating
+no source, a final re-check reports the thread still unavailable).
+``copy_boundary`` raises that error instead: its caller waits for a copy that is
+not written yet, and must not wait for a host that could not be asked. Mutating
 ops (``mkdir``/``chmod``/``rmdir``/``symlink``/``copy_file``/``readlink``)
 instead raise immediately on any failure — remote or transport — since there
 is no safe default for "did the write happen".
@@ -166,6 +168,26 @@ class RemoteTranscriptFilesystem:
         if not isinstance(ids, list):
             return []
         return [item for item in ids if isinstance(item, str)]
+
+    def find_copy_successors(
+        self, root: str, pattern: str, parent_id: str
+    ) -> list[Any]:
+        copies = self._run("find_copy_successors", root, pattern, parent_id).get(
+            "copies"
+        )
+        return copies if isinstance(copies, list) else []
+
+    def copy_boundary(self, path: str, thread_id: str) -> int | None:
+        """Where the copy ``thread_id``'s own records start, or ``None`` while it
+        has written none. Raises ``TranscriptUnavailableError`` when the host could
+        not be asked."""
+        result = self._run("copy_boundary", path, thread_id)
+        if "error" in result:
+            raise TranscriptUnavailableError(
+                f"remote copy boundary lookup failed: {result['error']}"
+            )
+        offset = result.get("offset")
+        return offset if isinstance(offset, int) else None
 
     def read_range(
         self, path: str, offset: int, limit: int

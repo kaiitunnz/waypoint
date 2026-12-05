@@ -17,9 +17,11 @@ actionable this tick" — a pre-first-turn missing file, an unresolved remote
 glob, a throttled poll, or a transport error backing off; the tailer does
 nothing (no offset advance, no discontinuity, no status change). ``observed=
 True`` (even with empty ``data``) means the tailer has a valid file observation
-and may parse and run its truncation checks. A source **never raises**: a
+and may parse and run its truncation checks. A read **never raises**: a
 background tailer loop treats a raised exception as fatal, so all remote failure
-modes degrade to an unobserved read that retries with backoff.
+modes degrade to an unobserved read that retries with backoff. The one lookup
+that raises is ``copy_boundary``, with ``TranscriptUnavailableError`` for a host
+that could not be asked; the tailer retries it.
 
 A source also reads the files around the transcript, off the tail loop's cursor:
 the transcript, its subagents' transcripts, and any file by path (the plan
@@ -37,9 +39,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from waypoint.backends.claude_code.session_folder import launch_folder
+from waypoint.backends.claude_code.thread_copies import (
+    CopyCandidate,
+    CopyLookup,
+    ThreadLineage,
+    copy_candidates_from,
+    thread_lineage_from,
+)
 from waypoint.backends.claude_code.threads import (
     UUID_RE,
     claude_projects_root,
+    claude_sessions_root,
     encode_project_dir,
     local_claude_thread_artifacts,
 )
@@ -49,7 +59,12 @@ from waypoint.backends.transcript_fs_remote import (
     RemoteStat,
     RemoteTranscriptFilesystem,
 )
-from waypoint.backends.transcript_fs_remote_script import find_clear_successors
+from waypoint.backends.transcript_fs_remote_script import (
+    copy_boundary,
+    find_clear_successors,
+    find_copy_successors,
+    thread_lineage,
+)
 from waypoint.launch_targets import SshLaunchTargetConfig
 
 if TYPE_CHECKING:
@@ -59,7 +74,7 @@ log = logging.getLogger("waypoint.backends.claude_tty")
 
 _STEADY_INTERVAL = 1.0  # seconds between remote reads at steady state
 _MAX_BACKOFF = 10.0  # cap on the exponential error backoff
-READ_LIMIT = 256 * 1024  # max bytes fetched per remote read
+READ_LIMIT = 256 * 1024  # max bytes fetched per read
 # Seconds before a local search that found nothing is first repeated.
 _SEARCH_BACKOFF = 1.0
 # Cap on that wait, which doubles.
@@ -235,7 +250,8 @@ class TranscriptByteSource(Protocol):
     def read_from(
         self, offset: int, *, metadata_only: bool = False, force: bool = False
     ) -> TranscriptRead:
-        """Read from ``offset``.
+        """Read from ``offset``, at most ``READ_LIMIT`` bytes: a full read means
+        more may follow.
 
         ``metadata_only`` asks for size + identity without fetching the body
         (start-at-end priming). ``force`` bypasses a source's poll cadence or
@@ -282,12 +298,18 @@ class TailedTranscript(TranscriptByteSource, TranscriptTreeReader, Protocol):
     """What a tailer reads: the transcript by offset, and the files around it."""
 
 
-class ClaudeTranscriptSource(TailedTranscript, Protocol):
+class ClaudeTranscriptSource(TailedTranscript, CopyLookup, Protocol):
     def find_clear_successor(
         self, parent_thread_id: str, max_age_seconds: float
     ) -> str | None:
         """The thread id of the transcript a ``/clear`` on ``parent_thread_id``
         started, if one was written within ``max_age_seconds``. Never raises."""
+        ...
+
+    def copy_boundary(self) -> int | None:
+        """Where this transcript's own records start, when it is a copy: the offset
+        just past its first lineage record. ``None`` while it is not written.
+        Raises ``TranscriptUnavailableError`` when the host could not be asked."""
         ...
 
 
@@ -304,6 +326,10 @@ class LocalTranscriptByteSource:
         self._next_search_at = 0.0
         # Backoff after an empty search, which scans every project folder.
         self._search_delay = 0.0
+        # The (mtime_ns, size) of the registry file last read.
+        self._registry_key: tuple[int, int] | None = None
+        # The thread that file named.
+        self._registry_thread: str | None = None
 
     def read_from(
         self, offset: int, *, metadata_only: bool = False, force: bool = False
@@ -325,7 +351,7 @@ class LocalTranscriptByteSource:
                     # Renamed and reused since the stat: locate it again.
                     return TranscriptRead(observed=False)
                 fh.seek(offset)
-                data = fh.read()
+                data = fh.read(READ_LIMIT)
         except OSError:
             return TranscriptRead(observed=False)
         self._identity = identity
@@ -439,6 +465,52 @@ class LocalTranscriptByteSource:
             )
         )
 
+    def thread_lineage(self, thread_id: str) -> ThreadLineage | None:
+        return thread_lineage_from(
+            thread_lineage(
+                str(claude_projects_root(self._config_dir)), "*/*.jsonl", thread_id
+            )
+        )
+
+    def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]:
+        return copy_candidates_from(
+            find_copy_successors(
+                str(claude_projects_root(self._config_dir)),
+                "*/*.jsonl",
+                parent_thread_id,
+            )
+        )
+
+    def copy_boundary(self) -> int | None:
+        if self._locate(True) is None:
+            return None
+        return copy_boundary(str(self._path), self._thread_id)
+
+    def live_thread_id(self, pid: int, pane: str | None) -> str | None:
+        # One stat per call; the file is read only when it changed.
+        path = claude_sessions_root(self._config_dir) / f"{pid}.json"
+        st = _stat(path)
+        if st is None:
+            self._registry_key = self._registry_thread = None
+            return None
+        key = (st.st_mtime_ns, st.st_size)
+        if key != self._registry_key:
+            try:
+                record = json.loads(path.read_bytes())
+            except (OSError, ValueError):
+                return None
+            if not isinstance(record, dict):
+                record = {}
+            thread = record.get("sessionId")
+            where = record.get("tmux")
+            # The file says which tmux pane the process runs in: another pane's,
+            # or none, means the pid was reused.
+            if pane and not (isinstance(where, str) and where.endswith(f".{pane}")):
+                thread = None
+            self._registry_key = key
+            self._registry_thread = thread if isinstance(thread, str) else None
+        return self._registry_thread
+
 
 class RemoteClaudeTranscriptByteSource:
     """Reads a remote Claude transcript over the SSH filesystem seam.
@@ -509,6 +581,23 @@ class RemoteClaudeTranscriptByteSource:
                 root, "projects/*/*.jsonl", parent_thread_id, max_age_seconds
             )
         )
+
+    def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]:
+        try:
+            root = self._resolved_config_root()
+        except Exception:
+            self._warn_once("copy", "remote copy lookup failed")
+            return []
+        if root is None:
+            return []
+        return copy_candidates_from(
+            self._fs.find_copy_successors(root, "projects/*/*.jsonl", parent_thread_id)
+        )
+
+    def copy_boundary(self) -> int | None:
+        if (path := self.transcript_file()) is None:
+            return None
+        return self._fs.copy_boundary(path, self._thread_id)
 
     def transcript_file(self) -> str | None:
         if self._path is not None:

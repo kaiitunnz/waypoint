@@ -298,6 +298,10 @@ class ClaudeCodePlugin(DefaultLaunchContract):
     # and no mouse-tracking. The flag is safe locally too: the fullscreen
     # renderer is what claude picks when detection succeeds.
     extra_env = {"CLAUDE_CODE_NO_FLICKER": "1"}
+    # Resuming a thread under another credential would stop on a dialog that
+    # copies the thread to the new account, so the process would leave the
+    # thread Waypoint tails.
+    default_env = {"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"}
     question_parks_turn = True
     capabilities = BackendCapabilities(
         is_structured=True,
@@ -1048,7 +1052,10 @@ class ClaudeCodePlugin(DefaultLaunchContract):
 
         async def _bring_up(new_session: SessionRecord, fork_thread_id: str) -> None:
             process_env = runtime._agent_process_env(
-                self.id, session.launch_env, session_id=new_session.id
+                self.id,
+                session.launch_env,
+                session_id=new_session.id,
+                launch_target=runtime._find_launch_target(session.launch_target_id),
             )
             await adapter.restore_session(
                 new_session.id,
@@ -1224,7 +1231,10 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         new_claude_session_id = self.generate_session_id()
         try:
             process_env = runtime._agent_process_env(
-                self.id, session.launch_env, session_id=new_session_id
+                self.id,
+                session.launch_env,
+                session_id=new_session_id,
+                launch_target=runtime._find_launch_target(session.launch_target_id),
             )
             await self.adapter.start_session(
                 new_session_id,
@@ -1334,7 +1344,10 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             return
         try:
             process_env = runtime._agent_process_env(
-                self.id, session.launch_env, session_id=session.id
+                self.id,
+                session.launch_env,
+                session_id=session.id,
+                launch_target=runtime._find_launch_target(session.launch_target_id),
             )
             await self.adapter.restore_session(
                 session.id,
@@ -1639,7 +1652,10 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         runtime.storage.create_session(session)
         try:
             process_env = runtime._agent_process_env(
-                self.id, session.launch_env, session_id=session.id
+                self.id,
+                session.launch_env,
+                session_id=session.id,
+                launch_target=runtime._find_launch_target(session.launch_target_id),
             )
             await self.adapter.start_session(
                 session_id,
@@ -1809,7 +1825,10 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         runtime.storage.create_session(session)
         try:
             process_env = runtime._agent_process_env(
-                self.id, session.launch_env, session_id=session.id
+                self.id,
+                session.launch_env,
+                session_id=session.id,
+                launch_target=runtime._find_launch_target(session.launch_target_id),
             )
             await self.adapter.restore_session(
                 session.id,

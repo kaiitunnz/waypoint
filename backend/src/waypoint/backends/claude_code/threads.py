@@ -68,6 +68,12 @@ def claude_projects_root(config_dir: str | None = None) -> Path:
     return root / "projects"
 
 
+def claude_sessions_root(config_dir: str | None = None) -> Path:
+    """Directory in which each running claude process keeps ``<pid>.json``, naming
+    the thread it is writing now. Resolved as :func:`claude_projects_root` is."""
+    return claude_projects_root(config_dir).parent / "sessions"
+
+
 def claude_config_file(config_dir: str) -> Path:
     """Path to the config file the CLI uses when ``CLAUDE_CONFIG_DIR`` is set.
 

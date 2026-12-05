@@ -10,6 +10,7 @@ from claude_tty_transcripts import jsonl, prompt, use
 from waypoint.backends.claude_tty import byte_source as bs
 from waypoint.backends.claude_tty import pending_calls as pending_calls_mod
 from waypoint.backends.claude_tty.byte_source import (
+    READ_LIMIT,
     LocalTranscriptByteSource,
     RemoteClaudeTranscriptByteSource,
 )
@@ -88,6 +89,22 @@ def test_local_honors_offset(tmp_path: Path) -> None:
     path.write_bytes(b"0123456789")
     read = src.read_from(4)
     assert read.data == b"456789"
+
+
+def test_local_reads_at_most_the_read_limit_and_the_next_read_continues(
+    tmp_path: Path,
+) -> None:
+    src, path = _local_source(tmp_path)
+    data = bytes(range(256)) * (READ_LIMIT * 5 // 2 // 256)
+    path.write_bytes(data)
+
+    chunks: list[bytes] = []
+    while (read := src.read_from(sum(map(len, chunks)))).data:
+        chunks.append(read.data)
+        assert read.size == len(data)
+
+    assert [len(chunk) for chunk in chunks] == [READ_LIMIT, READ_LIMIT, READ_LIMIT // 2]
+    assert b"".join(chunks) == data
 
 
 def test_local_metadata_only_does_not_read_body(tmp_path: Path) -> None:

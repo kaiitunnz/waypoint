@@ -11,6 +11,7 @@ resume-import path — all against fakes so no live TUI/tmux is needed.
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -107,6 +108,7 @@ def _stub_lifecycle(plugin: ClaudeTtyPlugin) -> dict[str, object]:
         config_dir: str | None = None,
         launch_target: object = None,
         after: object = None,
+        copy: Any = None,
     ) -> None:
         captured["tailer_thread_id"] = thread_id
         captured["start_at_end"] = start_at_end

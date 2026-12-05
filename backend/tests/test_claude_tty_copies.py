@@ -252,6 +252,8 @@ def test_the_head_says_whether_a_transcript_begins_with_copied_records() -> None
     assert script.copied_head(metadata_only) is None
     # A first record longer than the head leaves it unknown, not "not a copy".
     assert script.copied_head(cut_mid_record) is None
+    # The last line may still be growing, so a record with no newline yet is not read.
+    assert script.copied_head(b'{"type": "user"}') is None
 
 
 def test_a_copy_whose_first_record_lies_past_the_head_still_has_its_lineage_read(
@@ -346,6 +348,28 @@ def test_the_local_source_answers_lineage_and_copies(tmp_path: Path) -> None:
     assert found.lineage[-1] == (P, "fork")
     assert source.thread_lineage(D) is None
     assert source.find_copy_successors(D) == []
+
+
+def test_the_local_source_keeps_a_head_that_shows_nothing_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, now = _config_tree(tmp_path)
+    big_first_prompt = {
+        "type": "user",
+        "message": {"content": "x" * 2000},
+        "forkedFrom": {"sessionId": P},
+    }
+    _write(
+        project / f"{C}.jsonl",
+        [big_first_prompt, _derived(C, (P, "branch"))],
+        now - 60,
+    )
+    monkeypatch.setattr(script, "_COPY_HEAD_BYTES", 600)
+
+    found = _local_source(tmp_path).thread_lineage(C)
+
+    assert found is not None and found.copied is None
+    assert found.lineage == ((P, "branch"),)
 
 
 def test_the_registry_is_read_only_when_it_changes(

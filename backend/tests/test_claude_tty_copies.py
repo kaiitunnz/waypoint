@@ -36,6 +36,10 @@ def _edges(*pairs: tuple[str, str]) -> list[dict[str, str]]:
     return [{"type": "claude_code_session", "id": i, "via": v} for i, v in pairs]
 
 
+def _jsonl_bytes(*records: dict[str, Any]) -> bytes:
+    return b"".join(json.dumps(r).encode() + b"\n" for r in records)
+
+
 def _derived(owner: str, *pairs: tuple[str, str]) -> dict[str, Any]:
     return {
         "type": "derived-from",
@@ -232,6 +236,48 @@ def test_an_ordinary_thread_is_not_copied_and_its_lineage_is_not_read(
     found = script.thread_lineage(str(tmp_path), "*/*.jsonl", C)
 
     assert found["copied"] is False and found["lineage"] is None
+
+
+def test_the_head_says_whether_a_transcript_begins_with_copied_records() -> None:
+    tagged = _jsonl_bytes(
+        {"type": "session-owner"},
+        {"type": "user", "forkedFrom": {"sessionId": P}},
+    )
+    ordinary = _jsonl_bytes({"type": "session-owner"}, {"type": "user"})
+    metadata_only = _jsonl_bytes({"type": "session-owner"}, {"type": "mode"})
+    cut_mid_record = ordinary.rsplit(b"\n", 2)[0] + b"\n" + b'{"type": "use'
+
+    assert script.copied_head(tagged) is True
+    assert script.copied_head(ordinary) is False
+    assert script.copied_head(metadata_only) is None
+    # A first record longer than the head leaves it unknown, not "not a copy".
+    assert script.copied_head(cut_mid_record) is None
+
+
+def test_a_copy_whose_first_record_lies_past_the_head_still_has_its_lineage_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, now = _tree(tmp_path)
+    big_first_prompt = {
+        "type": "user",
+        "message": {"content": "x" * 2000},
+        "forkedFrom": {"sessionId": P},
+    }
+    _write(
+        project / f"{C}.jsonl",
+        [
+            {"type": "session-owner", "sessionId": C},
+            big_first_prompt,
+            _derived(C, (P, "branch"), (P, "fork")),
+        ],
+        now - 60,
+    )
+    monkeypatch.setattr(script, "_COPY_HEAD_BYTES", 600)
+
+    found = script.thread_lineage(str(tmp_path), "*/*.jsonl", C)
+
+    assert found["copied"] is None
+    assert script.copy_parent(found["lineage"]) == P
 
 
 def test_an_unknown_parent_has_no_copies(tmp_path: Path) -> None:

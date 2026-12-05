@@ -999,7 +999,8 @@ closes its open questions.
   written thread, the session's own included; a copy another process made of the
   thread is moved to the same way. The copy's own records are emitted once, by the
   tailer that resumes it, and a relaunched session takes no status from the
-  records already on disk.
+  records already on disk. A copy whose first copied record lies past the first
+  MiB of its transcript is followed live but not found by that search.
 - A remote launch target has no live follow; its copies are found at the next
   restore or relaunch, and a backend restart while a long remote copy is still
   being read starts its tailer at the end. A terminal `/clear` and a `/resume`

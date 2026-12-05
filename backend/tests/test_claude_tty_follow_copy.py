@@ -610,6 +610,41 @@ async def test_the_tick_retries_a_missing_lineage_with_backoff(
     old.cancel()
 
 
+async def test_the_tick_gives_up_on_a_lineage_that_never_arrives(
+    plugin: ClaudeTtyPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _tick_runtime(_session())
+    old = _old_tailer(plugin)
+    source = _source(C, ThreadLineage(1.0, None, None))
+    watch = CopyWatch()
+    clock = [0.0]
+    monkeypatch.setattr(plugin_mod, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    for _ in range(12):
+        clock[0] += 100
+        assert not await plugin.follow_process_thread(
+            runtime, runtime.storage.session, source, watch
+        )
+
+    assert C in watch.rejected
+    assert source.thread_lineage.call_count == 7  # 2 4 8 16 32 60 s, then it stops
+    old.cancel()
+
+
+async def test_the_tick_follows_a_copy_whose_head_shows_no_copied_record_yet(
+    plugin: ClaudeTtyPlugin,
+) -> None:
+    # The first prompt lay past the head the lookup read, so `copied` is unknown.
+    runtime = _tick_runtime(_session())
+    old = _old_tailer(plugin)
+    source = _source(C, ThreadLineage(1.0, None, LINEAGE_C))
+
+    assert await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, CopyWatch()
+    )
+    old.cancel()
+
+
 async def test_the_tick_yields_to_a_relaunch_during_its_lookup(
     plugin: ClaudeTtyPlugin,
 ) -> None:

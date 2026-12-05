@@ -88,14 +88,15 @@ class RemoteStat:
 class ThreadLineage:
     """A transcript's own ``derived-from`` lineage and when it was last written.
 
-    ``copied`` says the transcript begins with records copied from another one;
-    only then is its lineage read. ``lineage`` is the ``(thread id, via)`` entries
-    of the last ``derived-from`` record the transcript wrote under its own id,
-    ``None`` when it wrote none.
+    ``copied`` says the transcript begins with records copied from another one,
+    ``False`` when its first conversation record is not, ``None`` when its head
+    shows neither; its lineage is not read when it is ``False``. ``lineage`` is the
+    ``(thread id, via)`` entries of the last ``derived-from`` record the transcript
+    wrote under its own id, ``None`` when it wrote none.
     """
 
     mtime: float
-    copied: bool
+    copied: bool | None
     lineage: tuple[tuple[str, str], ...] | None
 
 
@@ -124,7 +125,10 @@ def thread_lineage_from(payload: dict[str, Any]) -> ThreadLineage | None:
             and len(entry) == 2
             and isinstance(entry[0], str)
         )
-    return ThreadLineage(float(mtime), bool(payload.get("copied")), lineage)
+    copied = payload.get("copied")
+    return ThreadLineage(
+        float(mtime), copied if isinstance(copied, bool) else None, lineage
+    )
 
 
 def copy_candidates_from(items: object) -> list[CopyCandidate]:

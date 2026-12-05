@@ -23,7 +23,7 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
     {"ids": [str, ...]} | {"error": str}        # find_clear_successors
     {"copies": [{"id": str, "mtime": float}, ...]}   # find_copy_successors
     {"found": false} | {"found": true, "path": str,  # thread_lineage
-     "mtime": float, "copied": bool, "lineage": [[str, str], ...] | null}
+     "mtime": float, "copied": bool | null, "lineage": [[str, str], ...] | null}
     {"size": int, "device": int, "inode": int,  # read_range
      "data_b64": str} | {"missing": true} | {"error": str}
 
@@ -288,10 +288,26 @@ def _find_thread_file(root, pattern, thread_id):
         return None
 
 
+def copied_head(head):
+    """Whether a transcript's head shows copied records: ``True`` for one,
+    ``False`` once it shows a conversation record that is not, ``None`` while it
+    shows neither (the first prompt may lie past the head, or not be written)."""
+    if _ANY_TAG.search(head):
+        return True
+    for line in head.split(b"\n")[:-1]:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get("type") in ("user", "assistant"):
+            return False
+    return None
+
+
 def thread_lineage(root, pattern, thread_id):
     """``{"path", "mtime", "copied", "lineage"}`` for a thread's transcript, or
-    ``None`` when it has none. ``copied`` says its head carries copied records,
-    and the lineage is read only then, since only a copy is one to follow.
+    ``None`` when it has none. ``copied`` is :func:`copied_head`'s answer, and the
+    lineage is read unless it is ``False``, since only a copy is one to follow.
     ``pattern`` is the transcript glob, as for the clear lookup."""
     path = _find_thread_file(root, pattern, thread_id)
     if path is None:
@@ -299,10 +315,10 @@ def thread_lineage(root, pattern, thread_id):
     try:
         mtime = os.stat(path).st_mtime
         with open(path, "rb") as fh:
-            copied = bool(_ANY_TAG.search(fh.read(_COPY_HEAD_BYTES)))
+            copied = copied_head(fh.read(_COPY_HEAD_BYTES))
     except OSError:
         return None
-    lineage = own_lineage(path, thread_id) if copied else None
+    lineage = None if copied is False else own_lineage(path, thread_id)
     return {"path": path, "mtime": mtime, "copied": copied, "lineage": lineage}
 
 

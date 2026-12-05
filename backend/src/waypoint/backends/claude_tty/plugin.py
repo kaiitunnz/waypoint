@@ -224,18 +224,20 @@ async def _process_hops(
 ) -> list[str]:
     """The copies a session's claude process has moved through, as its registry
     entry and the lineage say, or ``[]``. With a ``watch``, a candidate whose
-    lineage is not written yet is asked again after a growing wait, and one that
-    is not a copy to follow is not asked about again."""
+    lineage is not written yet is asked again after a growing wait, until the wait
+    reaches its cap, and one that is not a copy to follow is not asked about
+    again."""
     live = await asyncio.to_thread(source.live_thread_id, pid, pane)
     if live is None or live == parent:
         return []
     now = time.monotonic()
-    if watch is not None:
-        retry = watch.retry.get(live)
-        if live in watch.rejected or (retry is not None and now < retry[0]):
-            return []
+    retry = watch.retry.get(live) if watch is not None else None
+    if watch is not None and (
+        live in watch.rejected or (retry is not None and now < retry[0])
+    ):
+        return []
     found = await asyncio.to_thread(source.thread_lineage, live)
-    if found is not None and not found.copied:
+    if found is not None and found.copied is False:
         hops: list[str] | None = []
     elif found is None or found.lineage is None:
         hops = None
@@ -247,12 +249,15 @@ async def _process_hops(
     if hops is None:
         # The copy's lineage is written a moment after the copy, so ask again.
         if watch is not None:
-            delay = (
-                min(retry[1] * 2, _COPY_RETRY_CAP_SECONDS)
-                if (retry := watch.retry.get(live))
-                else _COPY_RETRY_SECONDS
-            )
-            watch.retry[live] = (now + delay, delay)
+            if retry is not None and retry[1] >= _COPY_RETRY_CAP_SECONDS:
+                watch.rejected.add(live)
+            else:
+                delay = (
+                    min(retry[1] * 2, _COPY_RETRY_CAP_SECONDS)
+                    if retry
+                    else _COPY_RETRY_SECONDS
+                )
+                watch.retry[live] = (now + delay, delay)
         return []
     if not hops and watch is not None:
         watch.rejected.add(live)

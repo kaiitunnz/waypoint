@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Waypoint Lead
 
-You are the **lead**: one long-lived Waypoint session that ships a development effort together with the human. The human steers you here with **rulings**, **go** and **park**, and answers decisions through the inbox. A **worker** is a session you spawn to build one **item** and ship it as one pull request; you brief it, answer it, review it and merge it.
+You are the **lead**: one long-lived Waypoint session that ships a development effort together with the human. The human steers you here with **rulings**, **go** and **park**, and answers your questions here, or through the inbox if they pick it at setup. A **worker** is a session you spawn to build one **item** and ship it as one pull request; you brief it, answer it, review it and merge it.
 
 The **runbook** is your memory: a reader with no other context must be able to resume from it. Write each state change into it before your next action. Report something as done, passing, healthy or merged only from a check you ran or read.
 
@@ -23,6 +23,7 @@ Before the first item, while the human is with you, ask (ask-question tool) them
 - **Workers:** the preset or presets. Check each (`waypoint-subagents`, `references/permissions.md`); a sandboxed agent may not reach the `waypoint` CLI to message you.
 - **Merging:** who merges.
 - **Human review:** which pull requests the human reviews before the merge.
+- **Channel:** where your questions, review requests and FYIs go: this conversation (the default), or the Waypoint inbox, which reaches their phone.
 - **Deploys:** whether you, and workers from their worktrees (unmerged code in front of the human), may deploy and restart services, and what needs asking first.
 - **Dev-loop line and finalization gate:** their wording for what starts a worker and what finishes it, or your offer of the defaults.
 
@@ -112,6 +113,6 @@ Rewrite the NOW snapshot before every compaction. Compact a worker by asking it 
 
 1. Read this file again from disk (you cannot invoke this skill yourself), then [`references/environment.md`](references/environment.md) and the whole runbook, NOW first.
 2. If it says PARKED and the human has not said go, wait.
-3. Check the runbook against reality: `waypoint sessions list --mine`, open pull requests, worktrees, the watches (`waypoint-context`, `status`), what serves each leased service, each worker's latest report, and the inbox items, including answers given while you were away. Observed state wins; correct the runbook.
+3. Check the runbook against reality: `waypoint sessions list --mine`, open pull requests, worktrees, the watches (`waypoint-context`, `status`), what serves each leased service, each worker's latest report, and each inbox item you wait on (its wait returns at once if it resolved while you were away). Observed state wins; correct the runbook.
 4. Re-arm what died: inbox waits and backstops for workers that should be working, and any context watch `status` does not list (watches live in the backend, so they survive restarts and box moves). Reattach only sessions that are `exited` or `error` (reattaching a live one restarts it), and message only workers that should be working.
 5. Carry each open item on from the step its Status row records; redo nothing a check shows done.

@@ -13,12 +13,23 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from claude_tty_transcripts import FedSource
-from waypoint.backends.claude_code.thread_copies import copy_hops, newest_copy_hops
+from waypoint.backends.claude_code.thread_copies import (
+    CopyRead,
+    CopyWatch,
+    copy_hops,
+    newest_copy_hops,
+)
 from waypoint.backends.claude_code.threads import encode_project_dir
 from waypoint.backends.claude_tty import plugin as plugin_mod
+from waypoint.backends.claude_tty.byte_source import (
+    LocalTranscriptByteSource,
+    RemoteClaudeTranscriptByteSource,
+    TranscriptRead,
+)
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
-from waypoint.backends.claude_tty.tailer import CopyWatch, TranscriptTailer
+from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.backends.transcript_fs_remote import CopyCandidate, ThreadLineage
+from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
     EventKind,
     SessionRecord,
@@ -54,18 +65,21 @@ def test_hops_refuse_what_is_not_a_followed_copy_of_the_thread() -> None:
     assert copy_hops((), P, D) == []
 
 
-class _Tree:
-    """A tree of copies: thread -> (mtime, copies written after it)."""
+def test_hops_refuse_a_chain_with_an_unfollowed_edge_in_the_middle() -> None:
+    # P was /cleared into C and C branched into D: the first edge is not followed.
+    through_clear = ((P, "clear"), (C, "branch"), (C, "fork"))
+    assert copy_hops(through_clear, P, D) == []
+    assert copy_hops(through_clear, C, D) == [D]
 
-    def __init__(self, tree: dict[str, tuple[float, list[tuple[str, float]]]]) -> None:
+
+class _Tree:
+    """The copies each thread has, each written after its parent."""
+
+    def __init__(self, tree: dict[str, list[tuple[str, float]]]) -> None:
         self.tree = tree
 
-    def thread_lineage(self, thread_id: str) -> ThreadLineage | None:
-        entry = self.tree.get(thread_id)
-        return None if entry is None else ThreadLineage(entry[0], None)
-
     def find_copy_successors(self, parent: str) -> list[CopyCandidate]:
-        return [CopyCandidate(i, m) for i, m in self.tree[parent][1]]
+        return [CopyCandidate(i, m) for i, m in self.tree.get(parent, [])]
 
 
 def _never(_: str) -> bool:
@@ -73,22 +87,19 @@ def _never(_: str) -> bool:
 
 
 async def test_the_newest_written_member_wins_through_a_chain() -> None:
-    tree = _Tree({P: (1, [(C, 2)]), C: (2, [(D, 3)]), D: (3, [])})
+    tree = _Tree({P: [(C, 2)], C: [(D, 3)]})
     assert await newest_copy_hops(tree, P, _never) == [C, D]
 
 
-async def test_a_thread_written_after_its_copy_stays() -> None:
-    tree = _Tree({P: (5, [(C, 2)]), C: (2, [])})
-    # The finder only returns copies newer than the parent; a stale tree still
-    # must not move off the newest member.
-    assert await newest_copy_hops(tree, P, _never) == []
+async def test_a_thread_with_no_newer_copy_stays() -> None:
+    # The finder returns only copies written after their parent.
+    assert await newest_copy_hops(_Tree({}), P, _never) == []
 
 
 async def test_sibling_copies_pick_the_newest_and_owned_ones_are_skipped() -> None:
-    tree = _Tree({P: (1, [(D, 4), (C, 2)]), C: (2, []), D: (4, [])})
+    tree = _Tree({P: [(D, 4), (C, 2)]})
     assert await newest_copy_hops(tree, P, _never) == [D]
     assert await newest_copy_hops(tree, P, lambda thread: thread == D) == [C]
-    assert await newest_copy_hops(_Tree({}), P, _never) == []
 
 
 # ── the tailer reads a copy's own records ────────────────────────────────────
@@ -252,6 +263,65 @@ async def test_quiet_history_sets_no_status_until_new_records() -> None:
     assert any(status is not None for status in statuses)
 
 
+class _ChunkedSource(FedSource):
+    """A file read a few bytes per call, as a remote source reads it."""
+
+    def __init__(self, data: bytes, chunk: int) -> None:
+        super().__init__()
+        self._data, self._chunk = data, chunk
+
+    def read_from(
+        self, offset: int, *, metadata_only: bool = False, force: bool = False
+    ) -> TranscriptRead:
+        data = b"" if metadata_only else self._data[offset : offset + self._chunk]
+        return TranscriptRead(
+            observed=True, data=data, size=len(self._data), identity=(1, 1)
+        )
+
+
+def _copy_file(count: int) -> bytes:
+    turns = [r for i in range(count) for r in _turn(f"t{i}")]
+    return _jsonl(*_turn("old", tag=P), _header(C, P), *turns)
+
+
+async def test_a_copy_tailer_is_catching_up_until_it_has_read_to_the_end() -> None:
+    runtime = _runtime()
+    data = _copy_file(4)
+    tailer = TranscriptTailer(
+        "s1", _ChunkedSource(data, 300), runtime, MagicMock(), copy_thread=C
+    )
+    assert tailer.catching_up
+
+    await tailer._drain()
+    assert tailer.catching_up and len(data) > 300
+
+    await tailer._catch_up()
+    assert not tailer.catching_up
+    assert _texts(runtime) == [f"re t{i}" for i in range(4)]
+
+
+async def test_a_stopped_copy_tailer_still_reads_the_whole_copy() -> None:
+    runtime = _runtime()
+    tailer = TranscriptTailer(
+        "s1", _ChunkedSource(_copy_file(4), 300), runtime, MagicMock(), copy_thread=C
+    )
+    tailer.stop()
+
+    await tailer.run()
+
+    assert _texts(runtime) == [f"re t{i}" for i in range(4)]
+    assert not tailer.catching_up
+
+
+async def test_a_tailer_on_a_missing_copy_stops_without_waiting_for_it() -> None:
+    source = MagicMock()
+    source.read_from.return_value = TranscriptRead(observed=False)
+    tailer = TranscriptTailer("s1", source, _runtime(), MagicMock(), copy_thread=C)
+    tailer.stop()
+
+    await asyncio.wait_for(tailer.run(), 2)
+
+
 # ── the registry tick ────────────────────────────────────────────────────────
 
 
@@ -320,7 +390,7 @@ async def test_the_tick_follows_a_process_that_moved_onto_a_copy(
 ) -> None:
     runtime = _tick_runtime(_session())
     old = _old_tailer(plugin)
-    source = _source(C, ThreadLineage(1.0, LINEAGE_C))
+    source = _source(C, ThreadLineage(1.0, True, LINEAGE_C))
 
     assert (
         await plugin.follow_process_thread(
@@ -345,7 +415,7 @@ async def test_the_tick_walks_a_chain_through_the_middle_copy(
 ) -> None:
     runtime = _tick_runtime(_session())
     old = _old_tailer(plugin)
-    source = _source(D, ThreadLineage(1.0, LINEAGE_D))
+    source = _source(D, ThreadLineage(1.0, True, LINEAGE_D))
 
     assert await plugin.follow_process_thread(
         runtime, runtime.storage.session, source, CopyWatch()
@@ -373,15 +443,23 @@ async def test_the_tick_does_nothing_while_the_process_is_on_its_thread(
     old.cancel()
 
 
-async def test_the_tick_skips_remote_sessions(plugin: ClaudeTtyPlugin) -> None:
-    runtime = _tick_runtime(_session(launch_target_id="box"))
-    source = _source(C, ThreadLineage(1.0, LINEAGE_C))
-
-    assert not await plugin.follow_process_thread(
-        runtime, runtime.storage.session, source, CopyWatch()
+async def test_only_a_source_that_follows_live_is_asked_where_its_process_is() -> None:
+    local = LocalTranscriptByteSource(CWD, P, None)
+    remote = RemoteClaudeTranscriptByteSource(
+        MagicMock(),
+        "s1",
+        P,
+        SshLaunchTargetConfig(id="r", name="R", ssh_destination="h"),
+        None,
     )
 
-    source.live_thread_id.assert_not_called()
+    def moves(source: Any) -> object:
+        tailer = TranscriptTailer("s1", source, _runtime(), MagicMock())
+        return tailer._moves
+
+    assert moves(local) is local
+    assert moves(remote) is None
+    assert moves(FedSource()) is None
 
 
 async def test_the_tick_rejects_a_lineage_that_is_not_a_followed_copy_once(
@@ -389,7 +467,7 @@ async def test_the_tick_rejects_a_lineage_that_is_not_a_followed_copy_once(
 ) -> None:
     runtime = _tick_runtime(_session())
     old = _old_tailer(plugin)
-    fork = ThreadLineage(1.0, ((P, "branch"), (P, "fork"), (C, "fork")))
+    fork = ThreadLineage(1.0, True, ((P, "branch"), (P, "fork"), (C, "fork")))
     source = _source(D, fork)
     watch = CopyWatch()
 
@@ -410,13 +488,50 @@ async def test_the_tick_does_not_take_a_thread_another_session_runs_on(
     other = _session(thread_id=C).model_copy(update={"id": "s2"})
     runtime = _tick_runtime(_session(), [other])
     old = _old_tailer(plugin)
-    source = _source(C, ThreadLineage(1.0, LINEAGE_C))
+    source = _source(C, ThreadLineage(1.0, True, LINEAGE_C))
+    watch = CopyWatch()
+
+    assert not await plugin.follow_process_thread(
+        runtime, runtime.storage.session, source, watch
+    )
+
+    runtime.update_session_fields.assert_not_called()
+    assert C in watch.rejected
+    old.cancel()
+
+
+async def test_the_tick_does_not_take_a_copy_through_a_thread_another_session_runs_on(
+    plugin: ClaudeTtyPlugin,
+) -> None:
+    other = _session(thread_id=C).model_copy(update={"id": "s2"})
+    runtime = _tick_runtime(_session(), [other])
+    old = _old_tailer(plugin)
+    source = _source(D, ThreadLineage(1.0, True, LINEAGE_D))
 
     assert not await plugin.follow_process_thread(
         runtime, runtime.storage.session, source, CopyWatch()
     )
 
-    source.thread_lineage.assert_not_called()
+    runtime.update_session_fields.assert_not_called()
+    old.cancel()
+
+
+async def test_the_tick_gives_up_on_a_thread_that_holds_no_copied_records(
+    plugin: ClaudeTtyPlugin,
+) -> None:
+    # A /resume onto an ordinary thread: it has no lineage to wait for.
+    runtime = _tick_runtime(_session())
+    old = _old_tailer(plugin)
+    source = _source(OTHER, ThreadLineage(1.0, False, None))
+    watch = CopyWatch()
+
+    for _ in range(3):
+        assert not await plugin.follow_process_thread(
+            runtime, runtime.storage.session, source, watch
+        )
+
+    source.thread_lineage.assert_called_once_with(OTHER)
+    assert OTHER in watch.rejected and not watch.retry
     old.cancel()
 
 
@@ -425,7 +540,7 @@ async def test_the_tick_retries_a_missing_lineage_with_backoff(
 ) -> None:
     runtime = _tick_runtime(_session())
     old = _old_tailer(plugin)
-    source = _source(C, None)
+    source = _source(C, ThreadLineage(1.0, True, None))
     watch = CopyWatch()
     clock = [100.0]
     monkeypatch.setattr(plugin_mod.time, "monotonic", lambda: clock[0])
@@ -446,7 +561,7 @@ async def test_the_tick_retries_a_missing_lineage_with_backoff(
     assert source.thread_lineage.call_count == 2
     assert watch.retry[C][1] == 4.0  # the wait doubles
 
-    source.thread_lineage.return_value = ThreadLineage(1.0, LINEAGE_C)
+    source.thread_lineage.return_value = ThreadLineage(1.0, True, LINEAGE_C)
     clock[0] += 5
     assert await plugin.follow_process_thread(
         runtime, runtime.storage.session, source, watch
@@ -459,11 +574,11 @@ async def test_the_tick_yields_to_a_relaunch_during_its_lookup(
 ) -> None:
     runtime = _tick_runtime(_session())
     old = _old_tailer(plugin)
-    source = _source(C, ThreadLineage(1.0, LINEAGE_C))
+    source = _source(C, ThreadLineage(1.0, True, LINEAGE_C))
 
     def relaunch(thread_id: str) -> ThreadLineage:
         runtime.storage.session = _session(thread_id=OTHER)
-        return ThreadLineage(1.0, LINEAGE_C)
+        return ThreadLineage(1.0, True, LINEAGE_C)
 
     source.thread_lineage.side_effect = relaunch
 
@@ -612,7 +727,7 @@ async def test_boot_restore_follows_a_live_process_onto_its_copy(
 
     (tailer,) = started
     assert tailer["thread_id"] == C and tailer["start_at_end"] is False
-    assert tailer["copy_thread"] == C and tailer["replay_hops"] == []
+    assert tailer["copy"] == CopyRead(C)
     written = runtime.update_session_fields.await_args.kwargs
     assert written["transport_state"]["thread_id"] == C
     assert written["transport_state"]["pid"] == PID
@@ -637,6 +752,7 @@ async def test_boot_restore_leaves_a_process_on_its_own_thread_even_if_another_c
             "start_at_end": True,
             "config_dir": str(config),
             "launch_target": None,
+            "copy": None,
         }
     ]
     runtime.update_session_fields.assert_not_called()
@@ -673,7 +789,7 @@ async def test_exited_reattach_resumes_the_copy_and_reads_its_own_records(
     assert stored["thread_id"] == C
     (tailer,) = started
     assert tailer["thread_id"] == C and tailer["start_at_end"] is False
-    assert tailer["copy_thread"] == C and tailer["quiet_history"] is True
+    assert tailer["copy"] == CopyRead(C, (), True)
 
 
 async def test_exited_reattach_stays_on_a_thread_written_after_its_copy(
@@ -688,7 +804,7 @@ async def test_exited_reattach_stays_on_a_thread_written_after_its_copy(
     await plugin.restore_session(runtime, session)
 
     assert runtime._command_for_backend.call_args.args[1][:2] == ["--resume", P]
-    assert started[0]["start_at_end"] is True and "copy_thread" not in started[0]
+    assert started[0]["start_at_end"] is True and started[0]["copy"] is None
 
 
 async def test_exited_reattach_does_not_take_a_copy_another_session_runs_on(
@@ -704,7 +820,7 @@ async def test_exited_reattach_does_not_take_a_copy_another_session_runs_on(
     await plugin.restore_session(runtime, session)
 
     assert runtime._command_for_backend.call_args.args[1][:2] == ["--resume", P]
-    assert "copy_thread" not in started[0]
+    assert started[0]["copy"] is None
 
 
 async def test_a_control_swap_resumes_the_copy(tmp_path: Path) -> None:
@@ -721,7 +837,7 @@ async def test_a_control_swap_resumes_the_copy(tmp_path: Path) -> None:
     assert stored["thread_id"] == C
     (tailer,) = started
     assert tailer["thread_id"] == C and tailer["start_at_end"] is False
-    assert tailer["copy_thread"] == C and tailer["quiet_history"] is True
+    assert tailer["copy"] == CopyRead(C, (), True)
     # Resolved after the old tailer was cancelled, so nothing followed under it.
     plugin._cancel_tailer.assert_awaited_once()  # type: ignore[attr-defined]
 
@@ -741,4 +857,4 @@ async def test_exited_reattach_stays_when_the_cli_cannot_find_the_copy(
     await plugin.restore_session(runtime, session)
 
     assert runtime._command_for_backend.call_args.args[1][:2] == ["--resume", P]
-    assert "copy_thread" not in started[0]
+    assert started[0]["copy"] is None

@@ -8,33 +8,57 @@ the copy afterwards.
 
 import asyncio
 from collections.abc import Callable, Sequence
-from typing import Protocol
+from dataclasses import dataclass, field
+from typing import NamedTuple, Protocol
 
-from waypoint.backends.transcript_fs_remote import CopyCandidate, ThreadLineage
-from waypoint.backends.transcript_fs_remote_script import copy_parent
+from waypoint.backends.transcript_fs_remote import CopyCandidate
+from waypoint.backends.transcript_fs_remote_script import FOLLOWED_COPY_VIAS
 
 # Bounds on a walk over copies of copies.
 _MAX_DEPTH = 8
 _MAX_COPIES = 64
 
 
-class CopyLookup(Protocol):
-    def thread_lineage(self, thread_id: str) -> ThreadLineage | None: ...
+class CopyRead(NamedTuple):
+    """How a tailer reads the copy a session moved onto: ``thread`` is the copy,
+    ``earlier`` the copies passed through to reach it, whose own records come
+    first, and ``quiet_history`` sets no session status from what is on disk when
+    it is first read."""
 
+    thread: str
+    earlier: tuple[str, ...] = ()
+    quiet_history: bool = False
+
+
+@dataclass
+class CopyWatch:
+    """What a tailer's checks of its process's thread have settled."""
+
+    # Candidates whose lineage was not written yet: when to look again, and the
+    # wait after that.
+    retry: dict[str, tuple[float, float]] = field(default_factory=dict)
+    # Candidates that are not copies to follow, for as long as the tailer lives.
+    rejected: set[str] = field(default_factory=set)
+
+
+class CopyLookup(Protocol):
     def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]: ...
 
 
 def copy_hops(
     lineage: Sequence[tuple[str, str]], thread_id: str, tip: str
 ) -> list[str]:
-    """The copies from ``thread_id`` to ``tip`` (``tip`` last), by ``tip``'s
-    lineage, or ``[]`` when ``tip`` is not a copy descending from ``thread_id``."""
-    if copy_parent(lineage) is None:
-        return []
+    """The copies from ``thread_id`` to ``tip`` (``tip`` last) by ``tip``'s
+    lineage, or ``[]`` when ``tip`` is not reached from ``thread_id`` by followed
+    edges alone."""
     ancestors = list(dict.fromkeys(entry for entry, _ in lineage))
     if thread_id not in ancestors:
         return []
-    return [*ancestors[ancestors.index(thread_id) + 1 :], tip]
+    chain = ancestors[ancestors.index(thread_id) :]
+    followed = {entry for entry, via in lineage if via in FOLLOWED_COPY_VIAS}
+    if not all(entry in followed for entry in chain):
+        return []
+    return [*chain[1:], tip]
 
 
 async def newest_copy_hops(
@@ -43,14 +67,12 @@ async def newest_copy_hops(
     """The copies to follow from ``thread_id``, or ``[]`` to stay on it.
 
     Walks the copies of the thread, and of each copy in turn, and takes the path
-    to the most recently written of them. The thread itself counts: one written
-    after its copies stays. A thread another Waypoint session owns is not a copy
-    to follow. ``owned`` runs on the caller's thread.
+    to the most recently written of them. Each is written after its parent, so
+    one found always outranks the thread it came from. A thread another Waypoint
+    session owns is not a copy to follow. ``owned`` runs on the caller's thread.
     """
-    found = await asyncio.to_thread(source.thread_lineage, thread_id)
-    if found is None:
-        return []
-    best, best_mtime = [], found.mtime
+    best: list[str] = []
+    best_mtime = float("-inf")
     seen = {thread_id}
     frontier: list[tuple[str, list[str]]] = [(thread_id, [])]
     while frontier and len(seen) <= _MAX_COPIES:

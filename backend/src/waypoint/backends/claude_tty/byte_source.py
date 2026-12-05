@@ -293,6 +293,10 @@ class TailedTranscript(TranscriptByteSource, TranscriptTreeReader, Protocol):
 
 @runtime_checkable
 class ClaudeTranscriptSource(TailedTranscript, Protocol):
+    # Whether ``live_thread_id`` can answer, so a tailer asks it and a restore
+    # takes its word over the copies' lineage.
+    follows_live: bool
+
     def find_clear_successor(
         self, parent_thread_id: str, max_age_seconds: float
     ) -> str | None:
@@ -317,6 +321,8 @@ class ClaudeTranscriptSource(TailedTranscript, Protocol):
 
 class LocalTranscriptByteSource:
     """Reads a transcript straight off the local filesystem."""
+
+    follows_live = True
 
     def __init__(self, cwd: str, thread_id: str, config_dir: str | None) -> None:
         self._path = transcript_path(cwd, thread_id, config_dir)
@@ -498,9 +504,9 @@ class LocalTranscriptByteSource:
                 return None
             thread = record.get("sessionId") if isinstance(record, dict) else None
             where = record.get("tmux") if isinstance(record, dict) else None
-            # The file says which tmux pane the process runs in: another pane's
-            # means the pid was reused.
-            if isinstance(where, str) and pane and not where.endswith(f".{pane}"):
+            # The file says which tmux pane the process runs in: another pane's,
+            # or none, means the pid was reused.
+            if pane and not (isinstance(where, str) and where.endswith(f".{pane}")):
                 thread = None
             self._registry_key = key
             self._registry_thread = thread if isinstance(thread, str) else None
@@ -518,6 +524,8 @@ class RemoteClaudeTranscriptByteSource:
     keeps ticking for its own pane/dialog work while this source no-ops between
     reads, so SSH stays to roughly one request per second per active tailer.
     """
+
+    follows_live = False
 
     def __init__(
         self,

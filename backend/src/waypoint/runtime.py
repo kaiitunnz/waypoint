@@ -47,6 +47,7 @@ from waypoint.backends.account_profiles import (
 )
 from waypoint.backends.base import (
     AgentLaunchContract,
+    BackendPlugin,
     ConfigDirNotReadyError,
     ConfigDirValidating,
     ContextUsageRebasing,
@@ -243,6 +244,11 @@ log = logging.getLogger("waypoint.runtime")
 
 def local_dir_exists(path: str) -> bool:
     return Path(path).expanduser().is_dir()
+
+
+def _default_env(plugin: BackendPlugin) -> dict[str, str]:
+    """The env the agent runs better with, which a session's launch env overrides."""
+    return getattr(plugin, "default_env", {})
 
 
 def require_existing_local_dir(cwd: str) -> str:
@@ -1297,7 +1303,7 @@ class SessionRuntime:
         session_id: str | None = None,
     ) -> dict[str, str]:
         plugin = self.registry.get(backend)
-        env = {**plugin.default_env, **launch_env, **plugin.extra_env}
+        env = {**_default_env(plugin), **launch_env, **plugin.extra_env}
         if session_id:
             # Runtime-owned keys win even if a user-supplied launch env tried
             # to shadow them.
@@ -1332,8 +1338,8 @@ class SessionRuntime:
         """
         plugin = self.registry.get(backend)
         if launch_target is not None:
-            return {**plugin.default_env, **launch_env, **plugin.extra_env}
-        return {**os.environ, **plugin.default_env, **launch_env, **plugin.extra_env}
+            return {**_default_env(plugin), **launch_env, **plugin.extra_env}
+        return {**os.environ, **_default_env(plugin), **launch_env, **plugin.extra_env}
 
     async def discovery_env(
         self,

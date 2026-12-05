@@ -119,8 +119,12 @@ class MyPlugin:
     label: str                  # human-readable, surfaced in pickers
     capabilities: BackendCapabilities
     extra_env: dict[str, str]   # env the agent needs on every launch; wins over a session's launch env
-    default_env: dict[str, str] # env the agent runs better with; a session's launch env overrides it
 ```
+
+A plugin may also set `default_env: dict[str, str]`, env the agent runs better
+with, which a session's launch env overrides. It sits off the Protocol, so plugins
+written without it still register; the runtime reads it where it builds a launch
+env. An SSH target's `remote_env` does not override it.
 
 `BackendCapabilities` (frozen model; see
 [`capabilities.py`](../backend/src/waypoint/backends/capabilities.py)) is the
@@ -995,9 +999,12 @@ from a terminal `/branch`.
   effort or permission swap look in the thread's project folder for copies
   written after it, and for copies of those, and move to the most recently
   written thread, the session's own included. The copy's own records are
-  emitted before the pane is resumed, with no session status set from them.
+  emitted once, by the tailer that resumes it, and a relaunched session takes no
+  status from the records already on disk.
 - A remote launch target has no live follow, since its process is not in a pane
-  Waypoint can name; its copies are found at the next restore or relaunch. A
+  Waypoint can name; its copies are found at the next restore or relaunch, and a
+  backend restart while a long remote copy is still being read starts its tailer
+  at the end. A
   terminal `/clear` and a `/resume` onto an unrelated thread are not followed.
   Thread import, forks, side questions, the structured transport's restore and
   the generic `tmux` transport use the thread the session records. An exited

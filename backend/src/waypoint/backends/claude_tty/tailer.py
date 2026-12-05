@@ -10,7 +10,6 @@ import asyncio
 import json
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from waypoint.backends.claude_code.adapter import (
@@ -24,6 +23,7 @@ from waypoint.backends.claude_code.models import (
     observe_claude_model,
 )
 from waypoint.backends.claude_code.session_folder import follow_relocation
+from waypoint.backends.claude_code.thread_copies import CopyWatch
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
 from waypoint.backends.claude_tty.byte_source import (
     READ_LIMIT,
@@ -66,17 +66,6 @@ def _relocated_folder(record: dict[str, Any]) -> str | None:
     if record.get("type") != "relocated" or not isinstance(folder, str):
         return None
     return folder or None
-
-
-@dataclass
-class CopyWatch:
-    """What the registry checks of one tailer have settled."""
-
-    # Candidates whose lineage was not readable yet: when to look again, and the
-    # wait after that.
-    retry: dict[str, tuple[float, float]] = field(default_factory=dict)
-    # Candidates that are not copies to follow, until the registry names another.
-    rejected: set[str] = field(default_factory=set)
 
 
 def _own_header(record: dict[str, Any], thread_id: str) -> bool:
@@ -150,9 +139,13 @@ class TranscriptTailer:
         self._replay_hops = tuple(replay_hops)
         self._quiet_history = quiet_history
         # Only a Claude transcript source can say where its process has moved.
-        self._moves = source if isinstance(source, ClaudeTranscriptSource) else None
+        self._moves = (
+            source
+            if isinstance(source, ClaudeTranscriptSource) and source.follows_live
+            else None
+        )
         self._history_end = 0
-        self._caught_up = copy_thread is None
+        self._last_size: int | None = None
         self._registry_elapsed = 0.0
         self._copy_watch = CopyWatch()
 
@@ -164,7 +157,9 @@ class TranscriptTailer:
     @property
     def catching_up(self) -> bool:
         """Whether a copy's tailer has not yet read what the copy holds."""
-        return not self._caught_up
+        return self._copy_thread is not None and not (
+            self._last_size is not None and self._fetch_offset >= self._last_size
+        )
 
     @property
     def expected_interrupt(self) -> ExpectedInterrupt:
@@ -181,6 +176,7 @@ class TranscriptTailer:
         )
         if not read.observed:
             return
+        self._last_size = read.size
 
         # First observation: record identity and, for start-at-end, jump to the
         # current end without emitting (records already on disk are in the DB).
@@ -295,6 +291,15 @@ class TranscriptTailer:
     async def replay(self) -> None:
         """Emit the transcript's records once, up to its current end, and stop."""
         while True:
+            before = self._fetch_offset
+            await self._drain(force=True)
+            if self._fetch_offset == before:
+                return
+
+    async def _catch_up(self) -> None:
+        """Read a copy to its end at once, which a remote source's poll cadence
+        would spread over many seconds."""
+        while self.catching_up:
             before = self._fetch_offset
             await self._drain(force=True)
             if self._fetch_offset == before:
@@ -452,6 +457,7 @@ class TranscriptTailer:
         try:
             self.dialogs.adopt_open_cards()
             await self._replay_earlier_hops()
+            await self._catch_up()
             await self._loop()
             if self._stop_requested:
                 return
@@ -468,14 +474,12 @@ class TranscriptTailer:
         while True:
             if self._stop_requested:
                 await self._drain(force=True)
-                self._caught_up = True
                 return
             session = self._runtime.storage.get_session(self._session_id)
             if session is None:
                 return
 
             await self._drain()
-            self._caught_up = True
 
             if session.status not in (SessionStatus.EXITED, SessionStatus.ERROR):
                 self._dialog_check_elapsed += _POLL_INTERVAL

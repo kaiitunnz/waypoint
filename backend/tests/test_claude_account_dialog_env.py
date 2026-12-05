@@ -14,7 +14,7 @@ from waypoint.backends.claude_code.threads import ClaudeThreadInfo
 from waypoint.backends.claude_tty import plugin as tty_mod
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.launch_targets import SshLaunchTargetConfig
-from waypoint.runtime import SessionRuntime
+from waypoint.runtime import SessionRuntime, _default_env
 from waypoint.schemas import (
     SessionCreateRequest,
     SessionRecord,
@@ -152,6 +152,17 @@ def test_account_lookup_env_carries_the_opt_out_locally_and_remotely(
     assert remote[OPT_OUT] == "1"
     overridden = runtime.account_lookup_env("claude_code", {OPT_OUT: "0"})
     assert overridden[OPT_OUT] == "0"
+
+
+def test_a_plugin_without_a_default_env_still_registers_and_launches(
+    tmp_path: Path,
+) -> None:
+    # Plugins written before ``default_env`` have only ``extra_env``.
+    class Older:
+        extra_env = {"KEEP": "1"}
+
+    assert _default_env(Older()) == {}  # type: ignore[arg-type]
+    assert _default_env(ClaudeCodePlugin()) == {OPT_OUT: "1"}
 
 
 def test_a_backend_environment_value_does_not_beat_the_default(

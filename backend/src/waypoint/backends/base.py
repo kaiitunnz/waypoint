@@ -417,6 +417,11 @@ class BackendPlugin(Protocol):
     # plugins that omit it fall back to a session-scoped dashboard bucket.
     # Kept off the Protocol surface for the same predating-plugin reason.
     #
+    # ``default_env: dict[str, str]`` is env the agent runs better with, which a
+    # session's ``launch_env`` overrides; the runtime merges it under
+    # ``launch_env`` wherever ``extra_env`` is, reading it with
+    # ``getattr(plugin, "default_env", {})``. Also kept off the Protocol surface.
+    #
     # ``validate_new_session_selection(runtime, model, effort, launch_target_id)
     # -> None`` is another optional method, mixed in via
     # :class:`DefaultLaunchContract` and read defensively by
@@ -447,9 +452,6 @@ class BackendPlugin(Protocol):
     # ``_command_for_backend``; the user-supplied target ``remote_env``
     # overrides on key collision so explicit yaml config still wins.
     extra_env: dict[str, str]
-    # Env vars the agent runs better with, which a session's ``launch_env`` can
-    # override. Merged under ``launch_env`` wherever ``extra_env`` is.
-    default_env: dict[str, str]
 
     def transport_view(self, runtime: "SessionRuntime") -> TransportAdapter:
         """Return a TransportAdapter routing send/interrupt/etc. for this plugin."""

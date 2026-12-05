@@ -23,7 +23,7 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
     {"ids": [str, ...]} | {"error": str}        # find_clear_successors
     {"copies": [{"id": str, "mtime": float}, ...]}   # find_copy_successors
     {"found": false} | {"found": true, "path": str,  # thread_lineage
-     "mtime": float, "lineage": [[str, str], ...] | null}
+     "mtime": float, "copied": bool, "lineage": [[str, str], ...] | null}
     {"size": int, "device": int, "inode": int,  # read_range
      "data_b64": str} | {"missing": true} | {"error": str}
 
@@ -58,7 +58,8 @@ _HEADER_BYTES = 64 * 1024
 FOLLOWED_COPY_VIAS = ("branch",)
 # A copy's copied records are tagged ``forkedFrom`` from its first lines, so its
 # head names the parent. Bounded: a first record bigger than this hides it.
-_COPY_HEAD_BYTES = 256 * 1024
+_COPY_HEAD_BYTES = 1024 * 1024
+_ANY_TAG = re.compile(rb'"forkedFrom"\s*:')
 # Bounds the scan for ``derived-from`` records, which sit after the copied prefix.
 _LINEAGE_SCAN_BYTES = 64 * 1024 * 1024
 
@@ -288,16 +289,21 @@ def _find_thread_file(root, pattern, thread_id):
 
 
 def thread_lineage(root, pattern, thread_id):
-    """``{"path", "mtime", "lineage"}`` for a thread's transcript, or ``None``
-    when it has none. ``pattern`` is the transcript glob, as for the clear lookup."""
+    """``{"path", "mtime", "copied", "lineage"}`` for a thread's transcript, or
+    ``None`` when it has none. ``copied`` says its head carries copied records,
+    and the lineage is read only then, since only a copy is one to follow.
+    ``pattern`` is the transcript glob, as for the clear lookup."""
     path = _find_thread_file(root, pattern, thread_id)
     if path is None:
         return None
     try:
         mtime = os.stat(path).st_mtime
+        with open(path, "rb") as fh:
+            copied = bool(_ANY_TAG.search(fh.read(_COPY_HEAD_BYTES)))
     except OSError:
         return None
-    return {"path": path, "mtime": mtime, "lineage": own_lineage(path, thread_id)}
+    lineage = own_lineage(path, thread_id) if copied else None
+    return {"path": path, "mtime": mtime, "copied": copied, "lineage": lineage}
 
 
 def find_copy_successors(root, pattern, parent_id):

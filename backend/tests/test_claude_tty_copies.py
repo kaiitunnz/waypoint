@@ -167,7 +167,8 @@ def test_a_byte_copy_of_a_copy_is_not_a_copy(tmp_path: Path) -> None:
     os.utime(project / f"{F}.jsonl", (now - 60, now - 60))
 
     assert _successors(tmp_path) == [C]
-    assert script.thread_lineage(str(tmp_path), "*/*.jsonl", F)["lineage"] is None
+    byte_copy = script.thread_lineage(str(tmp_path), "*/*.jsonl", F)
+    assert byte_copy["copied"] and byte_copy["lineage"] is None
 
 
 def test_a_clear_successor_is_not_a_copy(tmp_path: Path) -> None:
@@ -192,7 +193,9 @@ def test_a_copy_of_a_copy_belongs_to_its_immediate_parent(tmp_path: Path) -> Non
 
     assert _successors(tmp_path, P) == [C]
     assert _successors(tmp_path, C) == [D]
-    lineage = script.thread_lineage(str(tmp_path), "*/*.jsonl", D)["lineage"]
+    found = script.thread_lineage(str(tmp_path), "*/*.jsonl", D)
+    assert found["copied"]
+    lineage = found["lineage"]
     assert [entry[0] for entry in lineage] == [P, P, C, C]
     assert script.copy_parent(lineage) == C
 
@@ -213,6 +216,21 @@ def test_only_files_written_after_the_parent_in_its_folder_count(
     _write(_project(tmp_path, "-elsewhere") / f"{C2}.jsonl", _copy(C2, P), now - 30)
 
     assert _successors(tmp_path) == []
+
+
+def test_an_ordinary_thread_is_not_copied_and_its_lineage_is_not_read(
+    tmp_path: Path,
+) -> None:
+    project, now = _tree(tmp_path)
+    _write(
+        project / f"{C}.jsonl",
+        [_derived(C, (P, "clear")), {"type": "user", "message": {"content": "hi"}}],
+        now,
+    )
+
+    found = script.thread_lineage(str(tmp_path), "*/*.jsonl", C)
+
+    assert found["copied"] is False and found["lineage"] is None
 
 
 def test_an_unknown_parent_has_no_copies(tmp_path: Path) -> None:
@@ -346,11 +364,11 @@ def _remote_source(fs: MagicMock) -> RemoteClaudeTranscriptByteSource:
 def test_the_remote_source_delegates_and_has_no_live_answer() -> None:
     fs = MagicMock()
     fs.find_copy_successors.return_value = [CopyCandidate(C, 1.0)]
-    fs.thread_lineage.return_value = ThreadLineage(2.0, ((P, "branch"),))
+    fs.thread_lineage.return_value = ThreadLineage(2.0, True, ((P, "branch"),))
     source = _remote_source(fs)
 
     assert source.find_copy_successors(P) == [CopyCandidate(C, 1.0)]
-    assert source.thread_lineage(C) == ThreadLineage(2.0, ((P, "branch"),))
+    assert source.thread_lineage(C) == ThreadLineage(2.0, True, ((P, "branch"),))
     fs.find_copy_successors.assert_called_once_with(
         "~/.claude", "projects/*/*.jsonl", P
     )
@@ -380,6 +398,7 @@ def test_the_remote_fs_reads_the_script_answers(
             "found": True,
             "path": "/p",
             "mtime": 9.5,
+            "copied": True,
             "lineage": [[P, "branch"], [P, None]],
         },
         {"found": False},
@@ -396,7 +415,7 @@ def test_the_remote_fs_reads_the_script_answers(
     assert fs.find_copy_successors("~/.claude", pattern, P) == [CopyCandidate(C, 5.0)]
     assert fs.find_copy_successors("~/.claude", pattern, P) == []
     assert fs.thread_lineage("~/.claude", pattern, C) == ThreadLineage(
-        9.5, ((P, "branch"), (P, ""))
+        9.5, True, ((P, "branch"), (P, ""))
     )
     assert fs.thread_lineage("~/.claude", pattern, C) is None
     assert fs.thread_lineage("~/.claude", pattern, C) is None
@@ -411,4 +430,14 @@ def test_a_registry_file_for_another_pane_answers_nothing(tmp_path: Path) -> Non
 
     assert _local_source(tmp_path).live_thread_id(5, "%7") is None
     assert _local_source(tmp_path).live_thread_id(5, "%3") == C
+    assert _local_source(tmp_path).live_thread_id(5, None) == C
+
+
+def test_a_registry_file_that_names_no_pane_answers_nothing_for_a_pane(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "sessions").mkdir()
+    (tmp_path / "sessions" / "5.json").write_text(json.dumps({"sessionId": C}))
+
+    assert _local_source(tmp_path).live_thread_id(5, "%3") is None
     assert _local_source(tmp_path).live_thread_id(5, None) == C

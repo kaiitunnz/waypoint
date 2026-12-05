@@ -112,6 +112,6 @@ Rewrite the NOW snapshot before every compaction. Compact a worker by asking it 
 
 1. Read this file again from disk (you cannot invoke this skill yourself), then [`references/environment.md`](references/environment.md) and the whole runbook, NOW first.
 2. If it says PARKED and the human has not said go, wait.
-3. Check the runbook against reality: `waypoint sessions list --mine`, open pull requests, worktrees, the watches (`waypoint-context`, `status`), what serves each leased service, each worker's latest report, and the inbox items, including answers given while you were away. Observed state wins; correct the runbook.
+3. Check the runbook against reality: `waypoint sessions list --mine`, open pull requests, worktrees, the watches (`waypoint-context`, `status`), what serves each leased service, each worker's latest report, and each inbox item you wait on (its wait returns at once if it resolved while you were away). Observed state wins; correct the runbook.
 4. Re-arm what died: inbox waits and backstops for workers that should be working, and any context watch `status` does not list (watches live in the backend, so they survive restarts and box moves). Reattach only sessions that are `exited` or `error` (reattaching a live one restarts it), and message only workers that should be working.
 5. Carry each open item on from the step its Status row records; redo nothing a check shows done.

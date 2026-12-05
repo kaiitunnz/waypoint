@@ -10,9 +10,9 @@
 - Name work by what it does; replace internal codes with plain words.
 - One decision per question, with the options, your recommendation and why.
 - After setup, post through the inbox (`waypoint` skill, `references/inbox.md`): `required: true` on every question and approval, `--attach` for files.
-- At once, run `waypoint inbox wait <id> --until update --since <version>` as a background job (without such jobs: `environment.md`, "Waking"), and record the item and the job in the runbook. Tell the worker its question is with the human.
-- On each wake, read the item: each block's `answered_at`, and reply notes, which can arrive while it is open. Wait again until the answer is there.
-- `<version>` is always that of the item as you last read it (at first, as posted): without `--since`, an answer that lands between two waits is missed.
+- At once, run `waypoint inbox wait <id> --until resolved` as a background job (without such jobs: `environment.md`, "Waking"), and record the item and the job in the runbook. Tell the worker its question is with the human.
+- Read the item only once the wait returns `resolved`, then act on all its answers and reply notes together. Answers in one item can qualify each other, so a partly answered item is neither read nor acted on.
+- A wait that ends in a timeout or `gone` is reported as that; it is no reason to read the item early.
 - A question the human raises in your session is answered there.
 
 ## Relaying

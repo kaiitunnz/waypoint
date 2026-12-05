@@ -135,6 +135,15 @@ describe("useLongPress", () => {
     expect(onEnd).toHaveBeenCalledOnce();
   });
 
+  it("reports a held press as not lifted when another pointer goes down", () => {
+    const onEnd = vi.fn();
+    const handlers = press(vi.fn(), onEnd);
+    handlers.onPointerDown(down);
+    vi.advanceTimersByTime(HOLD_MS);
+    handlers.onPointerDown(down);
+    expect(onEnd.mock.calls).toEqual([[false]]);
+  });
+
   it("reports no end for a tap or a scroll before the hold", () => {
     const onEnd = vi.fn();
     const handlers = press(vi.fn(), onEnd);

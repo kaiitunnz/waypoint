@@ -7,7 +7,6 @@ import { HOLD_MS } from "./useHoldMenu";
 // A finger that drifts further than this is scrolling, not pressing.
 const SLOP_PX = 10;
 
-// Whether a lifting finger is still on the element it went down on.
 function liftedOn(event: TouchEvent): boolean {
   const { clientX, clientY } = event.changedTouches[0];
   const box = event.currentTarget.getBoundingClientRect();
@@ -39,7 +38,7 @@ export function useLongPress(onLongPress: (element: Element) => void, onEnd?: (l
   return {
     onPointerDown: (event: PointerEvent) => {
       pressed.current = false;
-      unended.current = false;
+      takenOver();
       if (event.pointerType !== "touch") return;
       cancel();
       origin.current = { x: event.clientX, y: event.clientY };

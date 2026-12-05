@@ -53,7 +53,6 @@
   background: var(--fill-raised);
 }
 
-/* The field takes the title's place and width. */
 .field {
   display: flex;
   flex: 1 1 auto;
@@ -74,13 +73,18 @@
   color: var(--faint);
 }
 
-.name {
-  min-width: 0;
-  overflow: hidden;
+/* The title's type, which its field takes too. */
+.name,
+.field {
   font-family: var(--serif);
   font-size: var(--f-head);
   font-weight: 600;
   line-height: 22px;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-strong);
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -17,7 +17,7 @@ interface SessionHeaderProps {
   title: string;
   standing: SessionStanding | null;
   agent: string;
-  // Renames the title where it shows; null where the session cannot be renamed.
+  // Renames the title where it shows; null until the session loads.
   edit: TitleEditControls | null;
   onSwitch: () => void;
   rail: PanelControl;
@@ -33,7 +33,6 @@ interface EditableTitleProps {
   onSwitch: () => void;
 }
 
-// The title renames and the chevron switches.
 function EditableTitle({ title, edit, onSwitch }: EditableTitleProps) {
   const { editing, start, triggerRef, inputProps } = edit;
   return (

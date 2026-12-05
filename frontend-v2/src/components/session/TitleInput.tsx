@@ -4,6 +4,8 @@ import { useLayoutEffect, useRef } from "react";
 
 import type { TitleEditControls } from "@waypoint/web-core/hooks/useTitleEdit";
 
+import { TextInput } from "@/components/ui/Field";
+
 import styles from "./TitleInput.module.css";
 
 // A title being renamed where it shows. It opens focused, with the whole title selected.
@@ -20,10 +22,10 @@ export function TitleInput(props: TitleEditControls["inputProps"]) {
     input.scrollLeft = 0;
   }, []);
   return (
-    <input
+    <TextInput
       ref={ref}
       {...props}
-      className={styles.input}
+      className={styles.title}
       size={1}
       aria-label="Session title"
       autoComplete="off"

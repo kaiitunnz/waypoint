@@ -23,7 +23,7 @@ interface SessionBarProps {
   standing: SessionStanding | null;
   agent: string;
   othersNeedYou: number;
-  // Renames the title where it shows; null where the session cannot be renamed.
+  // Renames the title where it shows; null until the session loads.
   edit: TitleEditControls | null;
   onSwitch: () => void;
   // Where there is room for the side panels beside the conversation.

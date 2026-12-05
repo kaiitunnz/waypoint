@@ -144,8 +144,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   );
   const { onAction, rename, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated });
   const titleEdit = useTitleEdit(session, rename);
-  // The title as the page shows it: the one being saved, until the server answers.
-  const shownTitle = titleEdit.title;
   // A second reattach, from the menu or the question form, would restart the session the
   // first one restored; the ref stops a second tap before the next render.
   const [reconnecting, setReconnecting] = useState(false);
@@ -178,11 +176,11 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   useEffect(() => {
     if (!session) return;
     const previous = document.title;
-    document.title = `${agentName} · ${shownTitle}`;
+    document.title = `${agentName} · ${titleEdit.title}`;
     return () => {
       document.title = previous;
     };
-  }, [session, shownTitle, agentName]);
+  }, [session, titleEdit.title, agentName]);
 
   // The chip's state is deferred with the turns: the transcript keeps its place only across a
   // change of turns, so a chip leaving on its own would shift the view.
@@ -315,7 +313,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   });
   const terminalMenu = <ActionMenu label="Terminal actions" title="Terminal" subtitle={agent} items={menus.terminal} />;
   const terminalViewRef = useRef<HTMLElement>(null);
-  const title = shownTitle || "Session";
+  const title = titleEdit.title || "Session";
   const edit = session ? titleEdit : null;
   const columns = panels.mode === "columns";
   const railColumn = panels.rail.inColumn;

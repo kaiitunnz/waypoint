@@ -1,20 +1,7 @@
-/* The title as a field: the title's own type, with a field's border and focus ring. */
-.input {
-  width: 100%;
+/* The title's field takes its wrapper's type; each surface gives it its box. */
+input.title {
   min-width: 0;
-  padding: 0 5px;
-  border: 1px solid var(--field-line);
+  min-height: 0;
   border-radius: var(--r-sm);
-  background: var(--field);
-  color: var(--text-strong);
-  font-family: var(--serif);
-  font-size: var(--f-head);
-  font-weight: 600;
-  line-height: 22px;
-  outline: none;
-}
-
-.input:focus-visible {
-  border-color: color-mix(in srgb, var(--text-strong) 70%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--text-strong) 10%, transparent);
+  font: inherit;
 }

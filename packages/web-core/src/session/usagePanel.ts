@@ -72,6 +72,7 @@ export interface TokenCount {
 }
 
 export interface UsagePanelModel {
+  sessionId: string | null;
   contextUsage: SessionContextUsage | null;
   tokenUsage: SessionTokenUsage | null;
   rateLimitUsage: SessionRecord["rate_limit_usage"] | null;
@@ -161,6 +162,7 @@ export function usagePanelModel(session: SessionRecord | null, catalog?: Backend
     : [];
 
   return {
+    sessionId: session?.id ?? null,
     contextUsage,
     tokenUsage,
     rateLimitUsage,

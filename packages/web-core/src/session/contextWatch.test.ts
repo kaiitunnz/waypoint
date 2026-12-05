@@ -37,8 +37,14 @@ describe("watchState", () => {
   });
 
   it("rounds a threshold to a whole percent", () => {
-    expect(watchState(summary({ level: "first", first: 0.585 })).alertedAt).toBe(59);
+    expect(watchState(summary({ level: "first", first: 0.586 })).alertedAt).toBe(59);
     expect(watchState(summary({ level: "second", second: 0.7000000001 })).alertedAt).toBe(70);
+  });
+
+  it("rounds a threshold tie to the even percent, as the backend's alert text does", () => {
+    const at = (threshold: number) => watchState(summary({ level: "first", first: threshold })).alertedAt;
+    expect([0.625, 0.125, 0.675, 0.825].map(at)).toEqual([62, 12, 68, 82]);
+    expect([0.615, 0.635, 0.605].map(at)).toEqual([62, 64, 60]);
   });
 
   it("puts a hold, a compaction and a park before everything else", () => {
@@ -195,7 +201,7 @@ describe("watchDetail", () => {
     expect(detail({ phase: "deferred" }).gloss).toBe("Waiting for a natural stop.");
     expect(detail({ phase: "parking" }).gloss).toBe("Waiting for it to stop at a checkpoint.");
     expect(detail({ phase: "user-held" }).gloss).toBe("Alerts are off until released.");
-    expect(detail({ lead_gone: true }).gloss).toBe("Alerts are not delivered until a new lead is set.");
+    expect(detail({ lead_gone: true }).gloss).toBe("Alerts wait until the lead returns or another is set.");
   });
 
   it("tells a compaction being sent from one waiting for the context to drop", () => {
@@ -306,7 +312,7 @@ describe("lead lookup", () => {
 
 describe("leadLine", () => {
   it("shows the title of a lead that is there", () => {
-    expect(leadLine(summary(), { kind: "found", title: "Backend lead" })).toEqual({
+    expect(leadLine(summary(), { kind: "found", title: "Backend lead" }, "target-1")).toEqual({
       title: "Backend lead",
       machine: false,
       suffix: null,
@@ -314,21 +320,32 @@ describe("leadLine", () => {
   });
 
   it("marks a lead that exited, and one that was deleted, which can only be named by its id", () => {
-    expect(leadLine(summary({ lead_gone: true }), { kind: "found", title: "Backend lead" })).toEqual({
+    expect(leadLine(summary({ lead_gone: true }), { kind: "found", title: "Backend lead" }, "target-1")).toEqual({
       title: "Backend lead",
       machine: false,
       suffix: "exited",
     });
-    expect(leadLine(summary({ lead_gone: true }), { kind: "missing" })).toEqual({ title: "lead-1", machine: true, suffix: "deleted" });
-    expect(leadLine(summary(), { kind: "missing" })).toEqual({ title: "lead-1", machine: true, suffix: "deleted" });
+    expect(leadLine(summary({ lead_gone: true }), { kind: "missing" }, "target-1")).toEqual({ title: "lead-1", machine: true, suffix: "deleted" });
+    expect(leadLine(summary(), { kind: "missing" }, "target-1")).toEqual({ title: "lead-1", machine: true, suffix: "deleted" });
   });
 
   it("shows the id, and no wrong word, until the lead is known", () => {
-    expect(leadLine(summary({ lead_gone: true }), { kind: "unknown" })).toEqual({ title: "lead-1", machine: true, suffix: null });
+    expect(leadLine(summary({ lead_gone: true }), { kind: "unknown" }, "target-1")).toEqual({ title: "lead-1", machine: true, suffix: null });
   });
 
   it("falls back to the id for an untitled lead, but not for a title that is the same text", () => {
-    expect(leadLine(summary(), { kind: "found", title: "  " })).toEqual({ title: "lead-1", machine: true, suffix: null });
-    expect(leadLine(summary(), { kind: "found", title: "lead-1" })).toEqual({ title: "lead-1", machine: false, suffix: null });
+    expect(leadLine(summary(), { kind: "found", title: "  " }, "target-1")).toEqual({ title: "lead-1", machine: true, suffix: null });
+    expect(leadLine(summary(), { kind: "found", title: "lead-1" }, "target-1")).toEqual({ title: "lead-1", machine: false, suffix: null });
+  });
+
+  it("names the session itself when it is its own lead", () => {
+    const own = (patch: Partial<ContextWatchSummary> = {}) => summary({ lead_id: "target-1", ...patch });
+    expect(leadLine(own(), { kind: "unknown" }, "target-1")).toEqual({ title: "This session", machine: false, suffix: null });
+    expect(leadLine(own({ lead_gone: true }), { kind: "found", title: "Backend lead" }, "target-1")).toEqual({
+      title: "This session",
+      machine: false,
+      suffix: "exited",
+    });
+    expect(leadLine(own(), { kind: "found", title: "Backend lead" }, "other")).toMatchObject({ title: "Backend lead" });
   });
 });

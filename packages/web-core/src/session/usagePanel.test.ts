@@ -124,6 +124,11 @@ describe("sessionCoverageLabel", () => {
 describe("usagePanelModel and a context watch", () => {
   const watch = { lead_id: "lead-1", first: 0.6, second: 0.7, phase: "normal", level: "armed" } as const;
 
+  it("names the session it describes", () => {
+    expect(usagePanelModel(session({ id: "s-1" })).sessionId).toBe("s-1");
+    expect(usagePanelModel(null).sessionId).toBeNull();
+  });
+
   it("carries the watch and its thresholds on the context bar", () => {
     const model = usagePanelModel(session({ context_usage: context({ used_tokens: 650_000 }), context_watch: { ...watch } }));
     expect(model.contextWatch).toMatchObject({ lead_id: "lead-1" });

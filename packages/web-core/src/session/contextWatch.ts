@@ -23,8 +23,11 @@ const LABELS: Record<WatchStateId, string> = {
   alerted: "Alerted",
 };
 
+// A tie goes to the even percent, as Python's `f"{fraction:.0%}"` does in the backend's alerts.
 function percent(fraction: number): number {
-  return Math.round(fraction * 100);
+  const scaled = fraction * 100;
+  const floor = Math.floor(scaled);
+  return scaled - floor === 0.5 ? floor + (floor % 2) : Math.round(scaled);
 }
 
 function state(id: WatchStateId, alertedAt: number | null = null): WatchState {
@@ -129,7 +132,7 @@ function gloss(current: WatchState, summary: ContextWatchSummary): string | null
     case "held":
       return "Alerts are off until released.";
     case "lead-gone":
-      return "Alerts are not delivered until a new lead is set.";
+      return "Alerts wait until the lead returns or another is set.";
   }
 }
 
@@ -229,7 +232,9 @@ export interface LeadLine {
   suffix: "exited" | "deleted" | null;
 }
 
-export function leadLine(summary: ContextWatchSummary, lookup: LeadLookup): LeadLine {
+// `sessionId` is the watched session: it can be its own lead.
+export function leadLine(summary: ContextWatchSummary, lookup: LeadLookup, sessionId: string | null): LeadLine {
+  if (summary.lead_id === sessionId) return { title: "This session", machine: false, suffix: summary.lead_gone ? "exited" : null };
   const id = { title: summary.lead_id, machine: true };
   if (lookup.kind === "missing") return { ...id, suffix: "deleted" };
   if (lookup.kind === "unknown") return { ...id, suffix: null };

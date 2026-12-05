@@ -4,8 +4,7 @@ import { formatRelativeTime } from "../usage";
 
 export type WatchStateId = "held" | "compacting" | "parking" | "lead-gone" | "deferred" | "armed" | "alerted";
 
-// The colour token a state's text takes, after the session lamp's family: muted at rest, working in
-// motion, faint when off, warn when the lead cannot be reached.
+// The colour token a state's text takes.
 export type WatchTone = "muted" | "working" | "faint" | "warn";
 
 export interface WatchState {
@@ -26,7 +25,6 @@ const LABELS: Record<WatchStateId, string> = {
   alerted: "Alerted",
 };
 
-// A tie goes to the even percent, as Python's `f"{fraction:.0%}"` does in the backend's alerts.
 const TONES: Record<WatchStateId, WatchTone> = {
   armed: "muted",
   deferred: "muted",
@@ -37,6 +35,7 @@ const TONES: Record<WatchStateId, WatchTone> = {
   "lead-gone": "warn",
 };
 
+// A tie goes to the even percent, as Python's `f"{fraction:.0%}"` does in the backend's alerts.
 function percent(fraction: number): number {
   const scaled = fraction * 100;
   const floor = Math.floor(scaled);

@@ -6,10 +6,10 @@ import { HOLD_MS } from "./useHoldMenu";
 import { useLongPress } from "./useLongPress";
 
 // The hook keeps its state in refs, so the handlers from one server render are enough.
-function press(onLongPress: () => void) {
+function press(onLongPress: () => void, onEnd?: (lifted: boolean) => void) {
   let handlers: ReturnType<typeof useLongPress> | undefined;
   function Probe() {
-    handlers = useLongPress(onLongPress);
+    handlers = useLongPress(onLongPress, onEnd);
     return null;
   }
   renderToStaticMarkup(createElement(Probe));
@@ -20,6 +20,13 @@ const down = { pointerType: "touch", clientX: 0, clientY: 0, currentTarget: {} }
 const moved = (clientX: number) => ({ clientX, clientY: 0 }) as PointerEvent;
 const release = () => ({ cancelable: true, preventDefault: vi.fn() });
 const click = () => ({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
+// A release at `x` over an element 200 by 40 at the origin.
+const lift = (x: number) =>
+  ({
+    ...release(),
+    changedTouches: [{ clientX: x, clientY: 20 }],
+    currentTarget: { getBoundingClientRect: () => ({ left: 0, right: 200, top: 0, bottom: 40 }) },
+  }) as unknown as TouchEvent;
 
 describe("useLongPress", () => {
   beforeEach(() => {
@@ -96,5 +103,41 @@ describe("useLongPress", () => {
     vi.advanceTimersByTime(HOLD_MS);
     expect(onLongPress).not.toHaveBeenCalled();
     expect(lifted.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["on the element", 120, true],
+    ["slid off it", 260, false],
+  ])("reports once whether the finger lifted %s", (_, x, lifted) => {
+    const onEnd = vi.fn();
+    const handlers = press(vi.fn(), onEnd);
+    handlers.onPointerDown(down);
+    vi.advanceTimersByTime(HOLD_MS);
+    handlers.onTouchEnd(lift(x));
+    handlers.onPointerCancel();
+    expect(onEnd.mock.calls).toEqual([[lifted]]);
+  });
+
+  it("reports a taken-over press as not lifted, and its later release as nothing more", () => {
+    const onEnd = vi.fn();
+    const handlers = press(vi.fn(), onEnd);
+    handlers.onPointerDown(down);
+    vi.advanceTimersByTime(HOLD_MS);
+    handlers.onPointerCancel();
+    handlers.onTouchCancel();
+    handlers.onTouchEnd(lift(120));
+    expect(onEnd.mock.calls).toEqual([[false]]);
+  });
+
+  it("reports no end for a tap or a scroll before the hold", () => {
+    const onEnd = vi.fn();
+    const handlers = press(vi.fn(), onEnd);
+    handlers.onPointerDown(down);
+    handlers.onPointerUp();
+    handlers.onTouchEnd(lift(120));
+    handlers.onPointerDown(down);
+    handlers.onPointerCancel();
+    vi.advanceTimersByTime(HOLD_MS);
+    expect(onEnd).not.toHaveBeenCalled();
   });
 });

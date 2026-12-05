@@ -49,7 +49,7 @@ export function watchState(summary: ContextWatchSummary): WatchState {
 export function agoShort(iso: string, now: number): string | null {
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return null;
-  const age = ageOf((now - at) / 1000);
+  const age = ageOf(Math.round((now - at) / 1000));
   switch (age.unit) {
     case "now":
       return "just now";

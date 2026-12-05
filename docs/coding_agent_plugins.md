@@ -995,11 +995,11 @@ closes its open questions.
   lies past the first MiB of its transcript is followed live but not found by
   that search.
 - A remote launch target finds copies at restore and relaunch only, and a
-  backend restart while a long remote copy is being read resumes at its end.
-  Thread import, forks, side questions, the structured transport and the generic
-  `tmux` transport keep the thread the session records, and an exited session
-  switched to an account profile finds a copy only where the profile shares the
-  transcript store.
+  backend restart while a long remote copy is being read resumes at its end. A
+  `/resume` onto an unrelated thread is not followed. Thread import, forks, side
+  questions, the structured transport and the generic `tmux` transport keep the
+  thread the session records, and an exited session switched to an account
+  profile finds a copy only where the profile shares the transcript store.
 
 Claude moves a session's transcript into another project folder when the
 session changes its working folder (`EnterWorktree`, `ExitWorktree`, `/cd`) and

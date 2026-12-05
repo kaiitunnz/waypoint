@@ -11,9 +11,8 @@ import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import NamedTuple, Protocol, Self
+from typing import Any, NamedTuple, Protocol, Self, runtime_checkable
 
-from waypoint.backends.transcript_fs_remote import CopyCandidate, ThreadLineage
 from waypoint.backends.transcript_fs_remote_script import FOLLOWED_COPY_VIAS
 from waypoint.storage import Storage
 
@@ -72,6 +71,57 @@ class CopyWatch:
         self.retry[thread] = Retry(now + wait, wait)
 
 
+@dataclass(frozen=True)
+class ThreadLineage:
+    """What a transcript's head and own ``derived-from`` records say about its copying."""
+
+    # Whether it begins with copied records: ``False`` once its first conversation
+    # record is not one, ``None`` while its head shows neither.
+    copied: bool | None
+    # The ``(thread id, via)`` entries of the last ``derived-from`` record it wrote
+    # under its own id; ``None`` when it wrote none, or when ``copied`` is ``False``.
+    lineage: tuple[tuple[str, str], ...] | None
+
+
+@dataclass(frozen=True)
+class CopyCandidate:
+    """A transcript that continues another thread's conversation as a copy."""
+
+    id: str
+    mtime: float
+
+
+def thread_lineage_from(payload: dict[str, Any]) -> ThreadLineage | None:
+    """Read a ``thread_lineage`` result, as the script emits it."""
+    if not payload.get("found"):
+        return None
+    raw = payload.get("lineage")
+    lineage = None
+    if isinstance(raw, list):
+        lineage = tuple(
+            (entry[0], entry[1] if isinstance(entry[1], str) else "")
+            for entry in raw
+            if isinstance(entry, list | tuple)
+            and len(entry) == 2
+            and isinstance(entry[0], str)
+        )
+    copied = payload.get("copied")
+    return ThreadLineage(copied if isinstance(copied, bool) else None, lineage)
+
+
+def copy_candidates_from(items: Any) -> list[CopyCandidate]:
+    """Read a ``copies`` list, as the script emits it."""
+    if not isinstance(items, list):
+        return []
+    return [
+        CopyCandidate(item["id"], float(item["mtime"]))
+        for item in items
+        if isinstance(item, dict)
+        and isinstance(item.get("id"), str)
+        and isinstance(item.get("mtime"), int | float)
+    ]
+
+
 class CopyLookup(Protocol):
     def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]:
         """The copies of ``parent_thread_id``. Never raises."""
@@ -84,9 +134,14 @@ class CopySource(CopyLookup, Protocol):
         there is no such transcript. Never raises."""
         ...
 
+
+@runtime_checkable
+class LiveCopySource(CopySource, Protocol):
+    """A copy source on the host the claude process runs on."""
+
     def live_thread_id(self, pid: int, pane: str | None) -> str | None:
         """The thread the claude process ``pid`` in tmux pane ``pane`` is writing
-        now, when the host says so cheaply; ``None`` otherwise. Never raises."""
+        now. Never raises."""
         ...
 
 
@@ -116,7 +171,8 @@ def copy_hops(
     """The copies from ``thread_id`` to ``tip`` (``tip`` last) by ``tip``'s
     lineage, or ``[]`` when ``tip`` is not reached from ``thread_id`` by followed
     edges alone."""
-    ancestors = list(dict.fromkeys(entry for entry, _ in lineage))
+    # The CLI adds a ``compact`` edge from the tip to itself.
+    ancestors = list(dict.fromkeys(entry for entry, _ in lineage if entry != tip))
     if thread_id not in ancestors:
         return []
     chain = ancestors[ancestors.index(thread_id) :]
@@ -127,7 +183,7 @@ def copy_hops(
 
 
 async def process_hops(
-    source: CopySource,
+    source: LiveCopySource,
     parent: str,
     pid: int,
     pane: str | None,

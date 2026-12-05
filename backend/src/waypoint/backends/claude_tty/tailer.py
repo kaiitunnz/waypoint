@@ -9,7 +9,7 @@ and has its ``DialogWatcher`` read the pane's dialogs.
 import asyncio
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from waypoint.backends.claude_code.adapter import (
@@ -23,13 +23,9 @@ from waypoint.backends.claude_code.models import (
     observe_claude_model,
 )
 from waypoint.backends.claude_code.session_folder import follow_relocation
-from waypoint.backends.claude_code.thread_copies import CopyWatch
+from waypoint.backends.claude_code.thread_copies import CopyWatch, LiveCopySource
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
-from waypoint.backends.claude_tty.byte_source import (
-    READ_LIMIT,
-    ClaudeTranscriptSource,
-    TailedTranscript,
-)
+from waypoint.backends.claude_tty.byte_source import READ_LIMIT, TailedTranscript
 from waypoint.backends.claude_tty.dialog_watch import DialogWatcher, pane_target
 from waypoint.backends.claude_tty.normalize import (
     SYNTHETIC_MODEL_ID,
@@ -67,12 +63,6 @@ def _relocated_folder(record: dict[str, Any]) -> str | None:
     return folder or None
 
 
-def _own_header(record: dict[str, Any], thread_id: str) -> bool:
-    """Whether ``record`` is the lineage a copy writes under its own id, after
-    the records it copied and before its own."""
-    return record.get("type") == "derived-from" and record.get("sessionId") == thread_id
-
-
 class TranscriptTailer:
     """Background task that tails a Claude TUI transcript and emits events.
 
@@ -81,12 +71,13 @@ class TranscriptTailer:
     from byte 0, which is correct for fresh sessions where the transcript file
     will be created on first user input.
 
-    ``copy_thread`` names a transcript that is a copy of an earlier thread: its
-    copied records come first, and are already in the session, so only the
-    records after its own lineage record are emitted. ``replay_hops`` are the
-    copies it was reached through, whose own records are emitted first.
-    ``quiet_history`` sets no session status from the records already on disk when
-    it first reads them, for a transcript read before a fresh process resumes it.
+    ``copy_boundary`` marks a transcript that is a copy of an earlier thread: it
+    says where the copy's own records start, since the copied ones before it are
+    already in the session. ``replay_hops`` are the copies it was reached through,
+    each with its boundary, whose own records are emitted first.
+    ``quiet_history`` sets no session status and no model from the records already
+    on disk when it first reads them, for a transcript read before a fresh process
+    resumes it.
     """
 
     def __init__(
@@ -101,8 +92,8 @@ class TranscriptTailer:
         context_window_resolver: ClaudeContextWindowResolver = (
             claude_context_window_for_model
         ),
-        copy_thread: str | None = None,
-        replay_hops: Sequence[tuple[str, TailedTranscript]] = (),
+        copy_boundary: Callable[[], int | None] | None = None,
+        replay_hops: Sequence[tuple[TailedTranscript, Callable[[], int | None]]] = (),
         quiet_history: bool = False,
     ) -> None:
         self._session_id = session_id
@@ -133,16 +124,13 @@ class TranscriptTailer:
         self._last_observed_base: str | None = None
         self._model_seen_ids: set[str] = set()
         self._stop_requested = False
-        self._copy_thread = copy_thread
-        self._own_records = copy_thread is None
+        self._copy_boundary = copy_boundary
+        # The file size when the copy's boundary was last looked for and not found.
+        self._boundary_missing_at: int | None = None
         self._replay_hops = replay_hops
         self._quiet_history = quiet_history
-        # Only a Claude transcript source can say where its process has moved.
-        self._moves = (
-            source
-            if isinstance(source, ClaudeTranscriptSource) and source.follows_live
-            else None
-        )
+        # Only a source on the process's host can say where the process has moved.
+        self._live = source if isinstance(source, LiveCopySource) else None
         self._history_end = 0
         self._last_size: int | None = None
         self._registry_elapsed = 0.0
@@ -156,7 +144,7 @@ class TranscriptTailer:
     @property
     def catching_up(self) -> bool:
         """Whether a copy's tailer has not yet read what the copy holds."""
-        return self._copy_thread is not None and not (
+        return self._copy_boundary is not None and not (
             self._last_size is not None and self._fetch_offset >= self._last_size
         )
 
@@ -166,7 +154,9 @@ class TranscriptTailer:
 
     async def _drain(self, *, force: bool = False) -> None:
         # The priming tick fetches size + identity only (no body).
-        metadata_only = self._start_at_end and not self._primed
+        metadata_only = (
+            self._start_at_end or self._copy_boundary is not None
+        ) and not self._primed
         read = await asyncio.to_thread(
             self._source.read_from,
             self._fetch_offset,
@@ -182,6 +172,17 @@ class TranscriptTailer:
         # This is correct regardless of whether the source resolved at
         # construction time, so a transient boot-time miss never replays history.
         if not self._primed:
+            if self._copy_boundary is not None:
+                # The search reads the copied prefix, so it waits for the file to
+                # grow before looking again.
+                if read.size == self._boundary_missing_at:
+                    return
+                boundary = await asyncio.to_thread(self._copy_boundary)
+                # One written after the size was read is looked at again.
+                if boundary is None or boundary > (read.size or 0):
+                    self._boundary_missing_at = read.size
+                    return
+                self._fetch_offset = boundary
             self._primed = True
             self._identity = read.identity
             if self._quiet_history:
@@ -223,6 +224,7 @@ class TranscriptTailer:
             return
 
         buf = self._partial + read.data
+        buf_start = self._fetch_offset - len(self._partial)
         self._fetch_offset += len(read.data)
         parts = buf.split(b"\n")
         # A trailing element without a newline is an incomplete record; keep it
@@ -237,9 +239,12 @@ class TranscriptTailer:
             )
             self._partial = b""
 
-        quiet = self._quiet_history and self._fetch_offset <= self._history_end
         relocated: str | None = None
+        end = buf_start
         for raw_line in lines:
+            end += len(raw_line) + 1
+            # A record already on disk when this tailer first read the file.
+            quiet = self._quiet_history and end <= self._history_end
             line = raw_line.strip()
             if not line:
                 continue
@@ -251,14 +256,10 @@ class TranscriptTailer:
                     extra={"session_id": self._session_id, "line": raw_line[:200]},
                 )
                 continue
-            if self._copy_thread is not None:
-                if not self._own_records:
-                    self._own_records = _own_header(record, self._copy_thread)
-                    continue
-                if "forkedFrom" in record:
-                    continue
+            if self._copy_boundary is not None and "forkedFrom" in record:
+                continue
             relocated = _relocated_folder(record) or relocated
-            if record.get("type") == "assistant":
+            if record.get("type") == "assistant" and not quiet:
                 # Before the normalizer, so the divider precedes the new-model turn.
                 await self._maybe_observe_model(record)
             for ev in self._normalizer.process_record(record):
@@ -296,14 +297,14 @@ class TranscriptTailer:
                 return
 
     async def _replay_earlier_hops(self) -> None:
-        for thread_id, source in self._replay_hops:
+        for source, boundary in self._replay_hops:
             hop = TranscriptTailer(
                 self._session_id,
                 source,
                 self._runtime,
                 self._plugin,
                 context_window_resolver=self._context_window_resolver,
-                copy_thread=thread_id,
+                copy_boundary=boundary,
                 quiet_history=True,
             )
             await hop._catch_up()
@@ -484,17 +485,15 @@ class TranscriptTailer:
                 await self._drain(force=True)
                 return
 
-            self._registry_elapsed += _POLL_INTERVAL
-            if (
-                self._moves is not None
-                and self._registry_elapsed >= _REGISTRY_CHECK_INTERVAL
-            ):
-                self._registry_elapsed = 0.0
-                if await self._plugin.follow_process_thread(
-                    self._runtime, session, self._moves, self._copy_watch
-                ):
-                    # This tailer was replaced; it finishes with a last drain.
-                    continue
+            if self._live is not None:
+                self._registry_elapsed += _POLL_INTERVAL
+                if self._registry_elapsed >= _REGISTRY_CHECK_INTERVAL:
+                    self._registry_elapsed = 0.0
+                    if await self._plugin.follow_process_thread(
+                        self._runtime, session, self._live, self._copy_watch
+                    ):
+                        # This tailer was replaced; it finishes with a last drain.
+                        continue
 
             self._pane_check_elapsed += _POLL_INTERVAL
             if self._pane_check_elapsed >= _PANE_CHECK_INTERVAL:

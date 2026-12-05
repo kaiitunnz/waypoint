@@ -3,6 +3,7 @@ session whose conversation went on in a copy while Waypoint was not tailing."""
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -23,8 +24,11 @@ from claude_tty_transcripts import (
 )
 from waypoint.backends.claude_code import thread_copies
 from waypoint.backends.claude_code.thread_copies import (
+    CopyCandidate,
     CopyRead,
     CopyWatch,
+    LiveCopySource,
+    ThreadLineage,
     copy_hops,
     newest_copy_hops,
     process_hops,
@@ -33,14 +37,12 @@ from waypoint.backends.claude_code.threads import encode_project_dir
 from waypoint.backends.claude_tty import plugin as plugin_mod
 from waypoint.backends.claude_tty import tailer as tailer_mod
 from waypoint.backends.claude_tty.byte_source import (
-    ClaudeTranscriptSource,
     LocalTranscriptByteSource,
     RemoteClaudeTranscriptByteSource,
     TranscriptRead,
 )
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
-from waypoint.backends.transcript_fs_remote import CopyCandidate, ThreadLineage
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
     EventKind,
@@ -58,6 +60,17 @@ PID = 4321
 
 LINEAGE_C = ((P, "branch"), (P, "fork"))
 LINEAGE_D = ((P, "branch"), (P, "fork"), (C, "branch"), (C, "fork"))
+# The edge the CLI adds from a copy to itself when it compacts.
+COMPACT_C = ((C, "compact"),)
+COMPACT_D = ((D, "compact"),)
+# D copied C after C compacted, then D compacted.
+COMPACT_MIDDLE = (
+    (P, "branch"),
+    (P, "fork"),
+    (C, "compact"),
+    (C, "branch"),
+    (D, "compact"),
+)
 
 
 def _session(
@@ -121,6 +134,13 @@ def test_hops_refuse_a_chain_with_an_unfollowed_edge_in_the_middle() -> None:
     through_clear = ((P, "clear"), (C, "branch"), (C, "fork"))
     assert copy_hops(through_clear, P, D) == []
     assert copy_hops(through_clear, C, D) == [D]
+
+
+def test_hops_ignore_the_edge_a_compacted_tip_has_to_itself() -> None:
+    assert copy_hops(LINEAGE_C + COMPACT_C, P, C) == [C]
+    assert copy_hops(LINEAGE_D + COMPACT_D, P, D) == [C, D]
+    assert copy_hops(COMPACT_MIDDLE, P, D) == [C, D]
+    assert copy_hops(COMPACT_C, P, C) == []
 
 
 class _Tree:
@@ -187,52 +207,172 @@ def _texts(runtime: MagicMock) -> list[str]:
     ]
 
 
-async def test_a_copy_tailer_emits_only_the_records_after_its_own_lineage() -> None:
-    runtime = _runtime()
-    source = FedSource()
-    tailer = TranscriptTailer("s1", source, runtime, MagicMock(), copy_thread=C)
-    assert tailer.catching_up
-    # An untagged compaction boundary and a tagged turn precede the lineage.
-    source.feed(
-        jsonl(
-            {
-                "type": "system",
-                "subtype": "compact_boundary",
-                "compactMetadata": {"trigger": "manual"},
-            },
-            *_turn("old", tag=P),
-            derived(C, (P, "branch")),
-        )
-    )
-    await tailer._drain()
-    assert runtime._emit_adapter_event.await_count == 0
+class _FileSource(FedSource):
+    """A transcript file read by offset, a ``chunk`` of bytes at a time, with the
+    boundary where a copy's own records start."""
 
-    source.feed(jsonl(*_turn("new"), *_turn("stray", tag=P), *_turn("later")))
-    await tailer._drain()
+    def __init__(self, chunk: int = 1 << 30) -> None:
+        super().__init__()
+        self._data = b""
+        self._chunk = chunk
+        self._boundary: int | None = None
+
+    @property
+    def size(self) -> int:
+        return len(self._data)
+
+    def append(self, *records: dict[str, Any]) -> None:
+        self._data += jsonl(*records)
+
+    def append_raw(self, data: bytes) -> None:
+        self._data += data
+
+    def mark_boundary(self) -> None:
+        """The records appended from now on are the copy's own."""
+        self._boundary = len(self._data)
+
+    def copy_boundary(self) -> int | None:
+        return self._boundary
+
+    def read_from(
+        self, offset: int, *, metadata_only: bool = False, force: bool = False
+    ) -> TranscriptRead:
+        data = b"" if metadata_only else self._data[offset : offset + self._chunk]
+        return TranscriptRead(
+            observed=True, data=data, size=len(self._data), identity=(1, 1)
+        )
+
+
+def _copy_tailer(
+    source: _FileSource, runtime: MagicMock, **kwargs: Any
+) -> TranscriptTailer:
+    return TranscriptTailer(
+        "s1", source, runtime, MagicMock(), copy_boundary=source.copy_boundary, **kwargs
+    )
+
+
+def _copy_of_p(source: _FileSource, *own: dict[str, Any]) -> _FileSource:
+    """``source`` holding what a copy of P copies, its lineage, then ``own``."""
+    source.append(
+        {"type": "system", "subtype": "compact_boundary"},
+        *_turn("untagged"),
+        *_turn("old", tag=P),
+        derived(C, (P, "branch")),
+    )
+    source.mark_boundary()
+    source.append(*own)
+    return source
+
+
+async def test_a_copy_tailer_starts_at_its_boundary(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    runtime = _runtime()
+    source = _FileSource()
+    # A line that is not JSON sits in the copied records: it is never read.
+    source.append_raw(b"not json\n")
+    _copy_of_p(source, *_turn("new"), *_turn("stray", tag=P), *_turn("later"))
+    tailer = _copy_tailer(source, runtime)
+    assert tailer.catching_up
+
+    with caplog.at_level(logging.WARNING):
+        await tailer._catch_up()
 
     assert _texts(runtime) == ["re new", "re later"]
+    assert "decode error" not in caplog.text
+    assert not tailer.catching_up
 
 
-async def test_a_copy_tailer_ignores_another_threads_lineage_record() -> None:
+async def test_a_copy_tailer_over_a_file_on_disk_reads_from_its_boundary(
+    tmp_path: Path,
+) -> None:
     runtime = _runtime()
-    source = FedSource()
-    tailer = TranscriptTailer("s1", source, runtime, MagicMock(), copy_thread=C)
-    # A byte copy of another transcript carries that transcript's record.
-    source.feed(jsonl(derived(OTHER, (P, "branch")), *_turn("old", tag=P)))
+    project = tmp_path / "projects" / encode_project_dir(CWD)
+    write_jsonl(
+        project / f"{C}.jsonl",
+        [
+            *_turn("untagged"),
+            *_turn("old", tag=P),
+            derived(C, (P, "branch")),
+            *_turn("new"),
+        ],
+    )
+    source = LocalTranscriptByteSource(CWD, C, str(tmp_path))
+    tailer = TranscriptTailer(
+        "s1", source, runtime, MagicMock(), copy_boundary=source.copy_boundary
+    )
+
+    await tailer._catch_up()
+
+    assert _texts(runtime) == ["re new"]
+
+
+async def test_a_copy_tailer_waits_for_its_boundary_and_asks_again_as_the_file_grows() -> (
+    None
+):
+    runtime = _runtime()
+    source = _FileSource()
+    source.append(*_turn("old", tag=P))
+    boundary = MagicMock(return_value=None)
+    tailer = TranscriptTailer(
+        "s1", source, runtime, MagicMock(), copy_boundary=boundary
+    )
 
     await tailer._drain()
+    await tailer._drain()
+    assert boundary.call_count == 1  # the file has not grown since it was asked
+    assert tailer.catching_up and _texts(runtime) == []
 
-    assert _texts(runtime) == []
+    source.append(*_turn("more", tag=P))
+    await tailer._drain()
+    await tailer._drain()
+    assert boundary.call_count == 2
+
+    source.append(derived(C, (P, "branch")))
+    boundary.return_value = source.size
+    source.append(*_turn("new"))
+    await tailer._catch_up()
+
+    assert boundary.call_count == 3
+    assert _texts(runtime) == ["re new"]
+    assert not tailer.catching_up
 
 
-async def test_earlier_hops_are_replayed_before_the_tip() -> None:
+async def test_a_boundary_written_after_the_size_was_read_is_asked_for_again() -> None:
     runtime = _runtime()
-    hop, tip = FedSource(), FedSource()
-    hop.feed(jsonl(*_turn("p", tag=P), derived(C, (P, "branch")), *_turn("in-c")))
-    tip.feed(jsonl(*_turn("in-c", tag=C), derived(D, (C, "branch")), *_turn("in-d")))
+    source = _FileSource()
+    source.append(*_turn("old", tag=P))
+    found: list[int] = []
+
+    def boundary() -> int | None:
+        # The copy's lineage lands between the tailer's size read and the search.
+        if not found:
+            source.append(derived(C, (P, "branch")))
+            found.append(source.size)
+            source.append(*_turn("new"))
+        return found[0]
+
     tailer = TranscriptTailer(
-        "s1", tip, runtime, MagicMock(), copy_thread=D, replay_hops=[(C, hop)]
+        "s1", source, runtime, MagicMock(), copy_boundary=boundary
     )
+
+    await tailer._drain()
+    await tailer._catch_up()
+
+    assert _texts(runtime) == ["re new"]
+    runtime._record_system_event.assert_not_awaited()
+
+
+async def test_earlier_hops_are_replayed_from_their_boundaries_before_the_tip() -> None:
+    runtime = _runtime()
+    hop, tip = _FileSource(), _FileSource()
+    hop.append(*_turn("before-c"), derived(C, (P, "branch")))
+    hop.mark_boundary()
+    hop.append(*_turn("in-c"))
+    tip.append(*_turn("in-c", tag=C), derived(D, (C, "branch")))
+    tip.mark_boundary()
+    tip.append(*_turn("in-d"))
+    tailer = _copy_tailer(tip, runtime, replay_hops=[(hop, hop.copy_boundary)])
     tailer.stop()
 
     await tailer.run()
@@ -246,14 +386,30 @@ async def test_earlier_hops_are_replayed_before_the_tip() -> None:
     assert any(status is not None for _, status in calls[tip_at:])
 
 
+def _trace(runtime: MagicMock) -> list[tuple[str, Any]]:
+    """The events emitted and the statuses updated, in order, as (what, status)."""
+    trace: list[tuple[str, Any]] = []
+
+    async def emit(
+        session_id: str, kind: Any, text: str, metadata: Any, status: Any
+    ) -> None:
+        trace.append((text, status))
+
+    async def update(session_id: str, **fields: Any) -> None:
+        if "status" in fields:
+            trace.append(("status update", fields["status"]))
+
+    runtime._emit_adapter_event = AsyncMock(side_effect=emit)
+    runtime.update_session_fields = AsyncMock(side_effect=update)
+    return trace
+
+
 async def test_quiet_history_sets_no_status_until_new_records() -> None:
     runtime = _runtime()
-    source = FedSource()
-    tailer = TranscriptTailer(
-        "s1", source, runtime, MagicMock(), copy_thread=C, quiet_history=True
-    )
-    source.feed(jsonl(derived(C, (P, "branch")), *_turn("history")))
-    await tailer._drain()
+    source = _FileSource()
+    _copy_of_p(source, *_turn("history"))
+    tailer = _copy_tailer(source, runtime, quiet_history=True)
+    await tailer._catch_up()
     assert _texts(runtime) == ["re history"]
     # The reply and the turn's end, neither setting a status.
     assert {c.args[4] for c in runtime._emit_adapter_event.call_args_list} == {None}
@@ -261,36 +417,58 @@ async def test_quiet_history_sets_no_status_until_new_records() -> None:
         c for c in runtime.update_session_fields.call_args_list if "status" in c.kwargs
     ]
 
-    source.feed(jsonl(*_turn("live")))
+    source.append(*_turn("live"))
     await tailer._drain()
 
     statuses = [c.args[4] for c in runtime._emit_adapter_event.call_args_list]
     assert any(status is not None for status in statuses)
 
 
-class _ChunkedSource(FedSource):
-    """A file read a few bytes per call, as a remote source reads it."""
+async def test_a_chunk_that_straddles_the_end_of_the_history_is_quiet_only_up_to_it() -> (
+    None
+):
+    runtime = _runtime()
+    trace = _trace(runtime)
+    source = _FileSource()
+    _copy_of_p(source, *_turn("history"))
+    tailer = _copy_tailer(source, runtime, quiet_history=True)
+    await tailer._drain()  # notes where the history ends
+    source.append(*_turn("live"))
 
-    def __init__(self, data: bytes, chunk: int) -> None:
-        super().__init__()
-        self._data, self._chunk = data, chunk
+    await tailer._drain()  # one read holds the history and the live turn
 
-    def read_from(
-        self, offset: int, *, metadata_only: bool = False, force: bool = False
-    ) -> TranscriptRead:
-        data = b"" if metadata_only else self._data[offset : offset + self._chunk]
-        return TranscriptRead(
-            observed=True, data=data, size=len(self._data), identity=(1, 1)
-        )
+    assert [
+        (text, status is None) for text, status in trace if text.startswith("re")
+    ] == [
+        ("re history", True),
+        ("re live", False),
+    ]
+    # The turn's end after each reply follows its status.
+    assert [status is None for _, status in trace] == [True, True, False, False]
+
+
+async def test_quiet_records_do_not_observe_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = _runtime()
+    source = _FileSource()
+    _copy_of_p(source, *_turn("history"))
+    tailer = _copy_tailer(source, runtime, quiet_history=True)
+    observe = AsyncMock()
+    monkeypatch.setattr(tailer, "_maybe_observe_model", observe)
+    await tailer._drain()
+    source.append(*_turn("live"))
+
+    await tailer._drain()
+
+    assert [c.args[0]["message"]["id"] for c in observe.await_args_list] == ["m-live"]
 
 
 async def test_a_stopped_copy_tailer_still_reads_the_whole_copy() -> None:
     runtime = _runtime()
-    turns = [r for i in range(4) for r in _turn(f"t{i}")]
-    data = jsonl(*_turn("old", tag=P), derived(C, (P, "branch")), *turns)
-    tailer = TranscriptTailer(
-        "s1", _ChunkedSource(data, 300), runtime, MagicMock(), copy_thread=C
-    )
+    source = _FileSource(chunk=300)
+    _copy_of_p(source, *[r for i in range(4) for r in _turn(f"t{i}")])
+    tailer = _copy_tailer(source, runtime)
     assert tailer.catching_up
     tailer.stop()
 
@@ -301,12 +479,20 @@ async def test_a_stopped_copy_tailer_still_reads_the_whole_copy() -> None:
 
 
 async def test_a_tailer_on_a_missing_copy_stops_without_waiting_for_it() -> None:
-    source = MagicMock()
-    source.read_from.return_value = TranscriptRead(observed=False)
-    tailer = TranscriptTailer("s1", source, _runtime(), MagicMock(), copy_thread=C)
-    tailer.stop()
+    missing = MagicMock()
+    missing.read_from.return_value = TranscriptRead(observed=False)
+    unwritten = _FileSource()  # a file whose own lineage is not written yet
+    unwritten.append(*_turn("old", tag=P))
+    tailers = [
+        TranscriptTailer(
+            "s1", missing, _runtime(), MagicMock(), copy_boundary=MagicMock()
+        ),
+        _copy_tailer(unwritten, _runtime()),
+    ]
 
-    await asyncio.wait_for(tailer.run(), 2)
+    for tailer in tailers:
+        tailer.stop()
+        await asyncio.wait_for(tailer.run(), 2)
 
 
 # ── the registry check ───────────────────────────────────────────────────────
@@ -354,6 +540,18 @@ async def test_nothing_follows_while_the_process_is_on_its_thread(
         (D, ThreadLineage(True, LINEAGE_D), [C, D]),
         # The first prompt lay past the head the lookup read, so `copied` is unknown.
         (C, ThreadLineage(None, LINEAGE_C), [C]),
+        # The CLI adds an edge from a copy to itself when it compacts.
+        (C, ThreadLineage(True, LINEAGE_C + COMPACT_C), [C]),
+        (D, ThreadLineage(True, LINEAGE_D + COMPACT_D), [C, D]),
+        (D, ThreadLineage(True, COMPACT_MIDDLE), [C, D]),
+    ],
+    ids=[
+        "a copy",
+        "a copy of a copy",
+        "a head that shows nothing",
+        "a copy that compacted",
+        "a copy of a copy that compacted",
+        "a middle copy that compacted",
     ],
 )
 async def test_a_process_on_a_copy_is_followed_through_the_copies_before_it(
@@ -494,8 +692,8 @@ async def _tick(plugin: ClaudeTtyPlugin, runtime: MagicMock, source: MagicMock) 
     )
 
 
-async def test_only_a_source_that_follows_live_is_asked_where_its_process_is() -> None:
-    local = LocalTranscriptByteSource(CWD, P, None)
+def test_only_the_local_source_is_asked_where_its_process_is(tmp_path: Path) -> None:
+    local = LocalTranscriptByteSource(CWD, P, str(tmp_path))
     remote = RemoteClaudeTranscriptByteSource(
         MagicMock(),
         "s1",
@@ -504,15 +702,9 @@ async def test_only_a_source_that_follows_live_is_asked_where_its_process_is() -
         None,
     )
 
-    def moves(source: Any) -> object:
-        tailer = TranscriptTailer("s1", source, _runtime(), MagicMock())
-        return tailer._moves
-
-    assert isinstance(local, ClaudeTranscriptSource)
-    assert isinstance(remote, ClaudeTranscriptSource)
-    assert moves(local) is local
-    assert moves(remote) is None
-    assert moves(FedSource()) is None
+    assert isinstance(local, LiveCopySource)
+    assert not isinstance(remote, LiveCopySource)
+    assert not isinstance(FedSource(), LiveCopySource)
 
 
 async def test_the_tailer_loop_asks_the_plugin_where_its_process_is(
@@ -543,6 +735,24 @@ async def test_the_tailer_loop_asks_the_plugin_where_its_process_is(
     assert asked_source is source and isinstance(watch, CopyWatch)
 
 
+async def test_a_source_that_cannot_name_its_process_thread_is_never_ticked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tailer_mod, "_POLL_INTERVAL", 0.001)
+    monkeypatch.setattr(tailer_mod, "_REGISTRY_CHECK_INTERVAL", 0.002)
+    plugin = MagicMock()
+    plugin.follow_process_thread = AsyncMock(return_value=False)
+    tailer = TranscriptTailer("s1", FedSource(), _runtime(), plugin)
+    task = asyncio.create_task(tailer.run())
+    await asyncio.sleep(0.05)
+    tailer.stop()
+
+    await asyncio.wait_for(task, 5)
+
+    plugin.follow_process_thread.assert_not_called()
+    assert tailer._registry_elapsed == 0.0
+
+
 async def test_the_tick_follows_a_process_that_moved_onto_a_copy(
     plugin: ClaudeTtyPlugin,
 ) -> None:
@@ -556,7 +766,8 @@ async def test_the_tick_follows_a_process_that_moved_onto_a_copy(
     state = runtime.storage.session.transport_state
     assert state["thread_id"] == C and state["pid"] == PID
     new: Any = plugin._tailers["s1"].tailer
-    assert new.kwargs["copy_thread"] == C and not new.kwargs["replay_hops"]
+    assert new.kwargs["copy_boundary"] == new.kwargs["source"].copy_boundary
+    assert not new.kwargs["replay_hops"]
     assert runtime.storage.session.context_usage is None
     runtime._record_system_event.assert_awaited_once()
 
@@ -571,11 +782,12 @@ async def test_the_tick_walks_a_chain_through_the_middle_copy(
     assert await _tick(plugin, runtime, source)
 
     new: Any = plugin._tailers["s1"].tailer
-    assert new.kwargs["copy_thread"] == D
-    assert [hop for hop, _ in new.kwargs["replay_hops"]] == [C]
-    # Each source reads its own thread's transcript.
-    assert new.kwargs["replay_hops"][0][1]._path.name == f"{C}.jsonl"
+    ((hop_source, hop_boundary),) = new.kwargs["replay_hops"]
+    # Each source reads its own thread's transcript, from its own boundary.
+    assert hop_source._path.name == f"{C}.jsonl"
+    assert hop_boundary == hop_source.copy_boundary
     assert new.kwargs["source"]._path.name == f"{D}.jsonl"
+    assert new.kwargs["copy_boundary"] == new.kwargs["source"].copy_boundary
 
 
 async def test_the_tick_does_not_take_a_thread_another_session_runs_on(
@@ -618,6 +830,7 @@ async def test_only_a_copy_is_read_from_its_start(
 
     tailer: Any = plugin._tailers["s1"].tailer
     assert tailer.kwargs["start_at_end"] is start_at_end
+    assert (tailer.kwargs["copy_boundary"] is None) is (copy is None)
 
 
 async def test_a_tailer_started_by_a_follow_is_stopped_not_cancelled(
@@ -656,13 +869,23 @@ async def test_a_settled_tailer_is_cancelled_at_once(plugin: ClaudeTtyPlugin) ->
 
 # ── restore and relaunch resolve the copy ────────────────────────────────────
 
+TMUX = "s1:@0.%0"
 
-def _config(tmp_path: Path, *, copy_age: float = 60.0) -> Path:
-    """A config dir with thread P written an hour ago and its copy C after."""
+
+def _config(tmp_path: Path, *, copy_age: float = 60.0, compacted: bool = False) -> Path:
+    """A config dir with thread P written an hour ago and its copy C after, which
+    has compacted when ``compacted``."""
     project = tmp_path / "projects" / encode_project_dir(CWD)
     now = time.time()
     write_jsonl(project / f"{P}.jsonl", [prompt("hi")], now - 3600)
-    write_jsonl(project / f"{C}.jsonl", copy_records(C, P), now - copy_age)
+    write_jsonl(
+        project / f"{C}.jsonl",
+        [
+            *copy_records(C, P),
+            *([derived(C, *LINEAGE_C, *COMPACT_C)] if compacted else []),
+        ],
+        now - copy_age,
+    )
     return tmp_path
 
 
@@ -712,6 +935,25 @@ def _recording_plugin(
     return plugin, started, cancel
 
 
+def _cli_finds(monkeypatch: pytest.MonkeyPatch, *threads: str) -> AsyncMock:
+    """Lets the CLI resume only ``threads``; the mock records what it was asked."""
+    exists = AsyncMock(side_effect=lambda thread, *args: thread in threads)
+    monkeypatch.setattr(ClaudeTtyPlugin, "_conversation_exists", exists)
+    return exists
+
+
+def _asked(exists: AsyncMock) -> list[str]:
+    return [call.args[0] for call in exists.await_args_list]
+
+
+def _remote_copy_of_p(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        RemoteClaudeTranscriptByteSource,
+        "find_copy_successors",
+        lambda self, parent: [CopyCandidate(C, 5.0)] if parent == P else [],
+    )
+
+
 class _Relaunch(NamedTuple):
     runtime: MagicMock
     started: list[dict[str, Any]]
@@ -726,16 +968,32 @@ async def _restore(
     registry: tuple[str, str] | None = None,
     others: list[SessionRecord] | None = None,
     copy_age: float = 60.0,
+    compacted: bool = False,
     swap: bool = False,
+    remote: bool = False,
+    on_kill: Callable[[MagicMock, SessionRecord], None] | None = None,
 ) -> _Relaunch:
     """Restore a session on thread P whose copy C is in the config dir, or apply a
-    control change to it when ``swap``; ``registry`` is the (thread, tmux target)
-    its process's registry entry holds."""
-    config = _config(tmp_path, copy_age=copy_age)
+    control change to it when ``swap``. ``registry`` is the (thread, tmux target)
+    its process's registry entry holds, and ``on_kill`` runs as its pane is
+    killed."""
+    config = _config(tmp_path, copy_age=copy_age, compacted=compacted)
     if registry:
         _registry(config, registry[0], tmux=registry[1])
-    session = _session(status=status, launch_env={"CLAUDE_CONFIG_DIR": str(config)})
+    session = _session(
+        status=status,
+        launch_env={"CLAUDE_CONFIG_DIR": str(config)},
+        launch_target_id="box" if remote else None,
+    )
     runtime = _restore_runtime(session, others)
+    if remote:
+        runtime._find_launch_target.return_value = SshLaunchTargetConfig(
+            id="box", name="Box", ssh_destination="h"
+        )
+    if on_kill is not None:
+        runtime.tmux.kill_session = AsyncMock(
+            side_effect=lambda *_: on_kill(runtime, session)
+        )
     plugin, started, cancel = _recording_plugin(monkeypatch)
     if swap:
         await plugin.apply_model(runtime, session, model="opus")
@@ -751,7 +1009,7 @@ def _resumed(runtime: MagicMock) -> list[str]:
 async def test_boot_restore_follows_a_live_process_onto_its_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = await _restore(tmp_path, monkeypatch, registry=(C, "s1:@0.%0"))
+    run = await _restore(tmp_path, monkeypatch, registry=(C, TMUX))
 
     (tailer,) = run.started
     assert tailer["thread_id"] == C and tailer["copy"] == CopyRead(C)
@@ -764,9 +1022,9 @@ async def test_boot_restore_follows_a_live_process_onto_its_copy(
     ("registry", "owned"),
     [
         # Another copy exists, but the registry says this pane still writes P.
-        ((P, "s1:@0.%0"), False),
+        ((P, TMUX), False),
         ((C, "other:@3.%7"), False),
-        ((C, "s1:@0.%0"), True),
+        ((C, TMUX), True),
     ],
     ids=["own thread", "another pane's entry", "a copy another session runs on"],
 )
@@ -790,10 +1048,13 @@ async def test_boot_restore_stays_on_its_thread(
 async def test_a_relaunch_resumes_the_copy_and_reads_its_own_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swap: bool
 ) -> None:
+    exists = _cli_finds(monkeypatch, P, C)
+
     run = await _restore(
         tmp_path,
         monkeypatch,
         status=SessionStatus.IDLE if swap else SessionStatus.EXITED,
+        registry=(C, TMUX) if swap else None,
         swap=swap,
     )
 
@@ -802,9 +1063,29 @@ async def test_a_relaunch_resumes_the_copy_and_reads_its_own_records(
     assert stored["thread_id"] == C
     (tailer,) = run.started
     assert tailer["thread_id"] == C and tailer["copy"] == CopyRead(C, (), True)
+    assert _asked(exists) == [C]  # the one check, of the thread it resumes
     # A control swap resolves the copy after the old tailer was cancelled, so
     # nothing followed under it.
     assert run.cancel.await_count == int(swap)
+
+
+@pytest.mark.parametrize(
+    ("status", "registry"),
+    [(SessionStatus.EXITED, None), (SessionStatus.IDLE, (C, TMUX))],
+    ids=["exited reattach", "boot restore"],
+)
+async def test_a_restore_re_points_a_copy_that_compacted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: SessionStatus,
+    registry: tuple[str, str] | None,
+) -> None:
+    run = await _restore(
+        tmp_path, monkeypatch, status=status, registry=registry, compacted=True
+    )
+
+    (tailer,) = run.started
+    assert tailer["thread_id"] == C and tailer["copy"] is not None
 
 
 async def test_exited_reattach_stays_on_a_thread_written_after_its_copy(
@@ -829,61 +1110,93 @@ async def test_exited_reattach_does_not_take_a_copy_another_session_runs_on(
     assert run.started[0]["copy"] is None
 
 
-async def test_exited_reattach_stays_when_the_cli_cannot_find_the_copy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        ClaudeTtyPlugin,
-        "_conversation_exists",
-        AsyncMock(side_effect=lambda thread, *args: thread == P),
-    )
-
-    run = await _restore(tmp_path, monkeypatch, status=SessionStatus.EXITED)
-
-    assert _resumed(run.runtime) == ["--resume", P]
-    assert run.started[0]["copy"] is None
-
-
 @pytest.mark.parametrize("swap", [False, True], ids=["exited reattach", "control swap"])
-async def test_a_copy_that_vanishes_before_the_resume_is_not_followed(
+async def test_a_copy_the_cli_cannot_resume_falls_back_to_its_parent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swap: bool
 ) -> None:
-    # The CLI finds the copy while the lookup runs and not when the launch checks.
-    monkeypatch.setattr(
-        ClaudeTtyPlugin,
-        "_conversation_exists",
-        AsyncMock(side_effect=[True, False]),
-    )
+    exists = _cli_finds(monkeypatch, P)
 
     run = await _restore(
         tmp_path,
         monkeypatch,
         status=SessionStatus.IDLE if swap else SessionStatus.EXITED,
+        registry=(C, TMUX) if swap else None,
         swap=swap,
     )
 
-    assert _resumed(run.runtime)[0] == "--session-id"
-    assert run.started[0]["copy"] is None and run.started[0]["start_at_end"] is False
+    assert _resumed(run.runtime) == ["--resume", P]
+    (tailer,) = run.started
+    assert tailer["thread_id"] == P and tailer["copy"] is None
+    assert tailer["start_at_end"] is True
+    assert _asked(exists) == [C, P]  # each thread checked once
+    notes = [c.args[1] for c in run.runtime._record_system_event.call_args_list]
+    assert not any("copy of its conversation" in note for note in notes)
+
+
+def _exit_process(runtime: MagicMock, session: SessionRecord) -> None:
+    """What killing the pane does to the process's registry entry."""
+    config = Path(session.launch_env["CLAUDE_CONFIG_DIR"])
+    (config / "sessions" / f"{PID}.json").unlink()
+
+
+async def test_a_control_swap_reads_the_registry_before_the_process_exits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = await _restore(
+        tmp_path, monkeypatch, swap=True, registry=(C, TMUX), on_kill=_exit_process
+    )
+
+    assert _resumed(run.runtime) == ["--resume", C]
+    assert run.started[0]["copy"] == CopyRead(C, (), True)
+
+
+@pytest.mark.parametrize(
+    "registry",
+    [None, (C, TMUX)],
+    ids=["registry on the parent", "registry on the copy"],
+)
+async def test_a_control_swap_resumes_the_thread_a_live_follow_moved_to(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    registry: tuple[str, str] | None,
+) -> None:
+    def follow(runtime: MagicMock, session: SessionRecord) -> None:
+        """The tailer's tick moves the session while the pane is being killed."""
+        state = {**session.transport_state, "thread_id": C}
+        runtime.get_session.return_value = session.model_copy(
+            update={"transport_state": state}
+        )
+
+    run = await _restore(
+        tmp_path, monkeypatch, swap=True, registry=registry, on_kill=follow
+    )
+
+    assert _resumed(run.runtime) == ["--resume", C]
+    stored = run.runtime.storage.update_session.call_args.kwargs["transport_state"]
+    assert stored["thread_id"] == C
+    # The follow noted the copy; the relaunch has nothing more to say about it.
+    assert run.started[0]["copy"] is None
+    notes = [c.args[1] for c in run.runtime._record_system_event.call_args_list]
+    assert not any("copy of its conversation" in note for note in notes)
+
+
+async def test_a_control_swap_on_a_remote_target_searches_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _remote_copy_of_p(monkeypatch)
+    _cli_finds(monkeypatch, P, C)
+
+    run = await _restore(tmp_path, monkeypatch, swap=True, remote=True)
+
+    assert _resumed(run.runtime) == ["--resume", C]
+    assert run.started[0]["copy"] == CopyRead(C, (), True)
 
 
 async def test_boot_restore_of_a_remote_session_finds_its_copy_by_lineage(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    session = _session(launch_target_id="box")
-    runtime = _restore_runtime(session)
-    runtime._find_launch_target.return_value = SshLaunchTargetConfig(
-        id="box", name="Box", ssh_destination="h"
-    )
-    monkeypatch.setattr(
-        RemoteClaudeTranscriptByteSource,
-        "find_copy_successors",
-        lambda self, parent: [CopyCandidate(C, 5.0)] if parent == P else [],
-    )
-    monkeypatch.setattr(
-        ClaudeTtyPlugin, "_conversation_exists", AsyncMock(return_value=True)
-    )
-    plugin, started, _ = _recording_plugin(monkeypatch)
+    _remote_copy_of_p(monkeypatch)
 
-    await plugin.restore_session(runtime, session)
+    run = await _restore(tmp_path, monkeypatch, remote=True)
 
-    assert started[0]["thread_id"] == C and started[0]["copy"] == CopyRead(C)
+    assert run.started[0]["thread_id"] == C and run.started[0]["copy"] == CopyRead(C)

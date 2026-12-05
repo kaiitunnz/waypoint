@@ -24,6 +24,7 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
     {"copies": [{"id": str, "mtime": float}, ...]}   # find_copy_successors
     {"found": false} | {"found": true,           # thread_lineage
      "copied": bool | null, "lineage": [[str, str], ...] | null}
+    {"offset": int | null}                      # copy_boundary
     {"size": int, "device": int, "inode": int,  # read_range
      "data_b64": str} | {"missing": true} | {"error": str}
 
@@ -55,13 +56,19 @@ _HEADER_BYTES = 64 * 1024
 # The ``derived-from`` edge an account copy and a terminal ``/branch`` write; a
 # native fork writes ``fork`` alone and a ``/clear`` writes ``clear``.
 FOLLOWED_COPY_VIAS = ("branch",)
-# How much of a transcript's start is searched for copied records; a first record
-# bigger than this hides them.
+# The first read of a transcript's start, searched for copied records.
+_HEAD_BYTES = 64 * 1024
+# The read it widens to when the first shows neither a copied nor an ordinary
+# record; a first record bigger than this hides them.
 _COPY_HEAD_BYTES = 1024 * 1024
 # A copy's copied records are tagged ``forkedFrom`` from its first lines.
 _ANY_TAG = re.compile(rb'"forkedFrom"\s*:')
-# Bounds the scan for ``derived-from`` records, which sit after the copied prefix.
-_LINEAGE_SCAN_BYTES = 64 * 1024 * 1024
+# How much of a transcript's end is searched for its own lineage, which the CLI
+# re-appends about every 40 KB it writes.
+_LINEAGE_TAIL_BYTES = 1024 * 1024
+# How much of a transcript is read at a time looking for where a copy's own
+# records start.
+_BOUNDARY_CHUNK_BYTES = 4 * 1024 * 1024
 
 
 def emit(payload):
@@ -229,47 +236,98 @@ def op_find_clear_successors(root, pattern, parent_id, max_age_seconds):
     emit({"ids": find_clear_successors(root, pattern, parent_id, max_age)})
 
 
-# The entries of the last ``derived-from`` record written under ``thread_id``, as
-# ``[id, via]`` pairs, or None. A Waypoint fork is a byte copy whose records carry
-# the source's id, so it has none under its own.
-def own_lineage(path, thread_id):
+# The entries of the last ``derived-from`` record written under ``thread_id`` among
+# ``lines``, as ``[id, via]`` pairs, or None. A Waypoint fork is a byte copy whose
+# records carry the source's id, so it has none under its own.
+def _last_own_lineage(lines, thread_id):
     lineage = None
-    scanned = 0
-    try:
-        with open(path, "rb") as fh:
-            for line in fh:
-                scanned += len(line)
-                if scanned > _LINEAGE_SCAN_BYTES:
-                    break
-                if b"derived-from" not in line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                if (
-                    not isinstance(record, dict)
-                    or record.get("type") != "derived-from"
-                    or record.get("sessionId") != thread_id
-                    or not isinstance(record.get("sessions"), list)
-                ):
-                    continue
-                lineage = [
-                    [entry["id"], entry.get("via")]
-                    for entry in record["sessions"]
-                    if isinstance(entry, dict) and isinstance(entry.get("id"), str)
-                ]
-    except OSError:
-        return None
+    for line in lines:
+        if b"derived-from" not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            not isinstance(record, dict)
+            or record.get("type") != "derived-from"
+            or record.get("sessionId") != thread_id
+            or not isinstance(record.get("sessions"), list)
+        ):
+            continue
+        lineage = [
+            [entry["id"], entry.get("via")]
+            for entry in record["sessions"]
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+        ]
     return lineage
 
 
-def copy_parent(lineage):
-    if not lineage:
+def own_lineage(path, thread_id):
+    try:
+        with open(path, "rb") as fh:
+            start = max(0, fh.seek(0, 2) - _LINEAGE_TAIL_BYTES)
+            fh.seek(start)
+            lines = fh.read().split(b"\n")
+    except OSError:
         return None
-    parent = lineage[-1][0]
-    followed = any(i == parent and via in FOLLOWED_COPY_VIAS for i, via in lineage)
+    # The window may begin inside a line.
+    return _last_own_lineage(lines[1:] if start else lines, thread_id)
+
+
+# The thread a transcript copies: its lineage's last entry other than itself (the
+# CLI adds a ``compact`` edge to its own id), when the lineage records a followed
+# edge to it.
+def copy_parent(lineage, thread_id):
+    others = [entry for entry in lineage or () if entry[0] != thread_id]
+    if not others:
+        return None
+    parent = others[-1][0]
+    followed = any(i == parent and via in FOLLOWED_COPY_VIAS for i, via in others)
     return parent if followed else None
+
+
+# Where a copy's own records start: just past its first ``derived-from`` record
+# under its own id, found by a raw search that parses only the lines holding the
+# id, or None while it is not written. The copied prefix before it can be large.
+def copy_boundary(path, thread_id):
+    own = thread_id.encode("utf-8")
+    offset = 0
+    carry = b""
+    try:
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.read(_BOUNDARY_CHUNK_BYTES)
+                if not chunk:
+                    return None
+                data = carry + chunk
+                base = offset - len(carry)
+                offset += len(chunk)
+                cut = data.rfind(b"\n") + 1
+                carry = data[cut:]
+                pos = 0
+                while True:
+                    hit = data.find(b'"derived-from"', pos, cut)
+                    if hit < 0:
+                        break
+                    start = data.rfind(b"\n", 0, hit) + 1
+                    end = data.find(b"\n", hit)
+                    pos = end + 1
+                    line = data[start:end]
+                    if own not in line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    if (
+                        isinstance(record, dict)
+                        and record.get("type") == "derived-from"
+                        and record.get("sessionId") == thread_id
+                    ):
+                        return base + end + 1
+    except OSError:
+        return None
 
 
 def _find_thread_file(root, pattern, thread_id):
@@ -299,6 +357,15 @@ def copied_head(head):
     return None
 
 
+# The start of an open transcript: a small read, widened when it shows neither a
+# copied nor an ordinary record.
+def _read_head(fh):
+    head = fh.read(min(_HEAD_BYTES, _COPY_HEAD_BYTES))
+    if len(head) == _HEAD_BYTES and copied_head(head) is None:
+        head += fh.read(_COPY_HEAD_BYTES - len(head))
+    return head
+
+
 # The lineage is read unless the head shows the transcript is not a copy, since
 # only a copy is one to follow.
 def thread_lineage(root, pattern, thread_id):
@@ -307,7 +374,7 @@ def thread_lineage(root, pattern, thread_id):
         return {"found": False}
     try:
         with open(path, "rb") as fh:
-            copied = copied_head(fh.read(_COPY_HEAD_BYTES))
+            copied = copied_head(_read_head(fh))
     except OSError:
         return {"found": False}
     lineage = None if copied is False else own_lineage(path, thread_id)
@@ -337,10 +404,17 @@ def find_copy_successors(root, pattern, parent_id):
             if mtime <= since:
                 continue
             with open(path, "rb") as fh:
-                head = fh.read(_COPY_HEAD_BYTES)
+                head = _read_head(fh)
         except OSError:
             continue
-        if tag.search(head) and copy_parent(own_lineage(path, candidate)) == parent_id:
+        if not tag.search(head):
+            continue
+        # A fork or a /clear successor writes its lineage first, so the head
+        # settles it; a copy's sits after the copied records.
+        lineage = _last_own_lineage(head.split(b"\n")[:-1], candidate)
+        if lineage is None:
+            lineage = own_lineage(path, candidate)
+        if copy_parent(lineage, candidate) == parent_id:
             found.append({"id": candidate, "mtime": mtime})
     return found
 
@@ -351,6 +425,10 @@ def op_thread_lineage(root, pattern, thread_id):
 
 def op_find_copy_successors(root, pattern, parent_id):
     emit({"copies": find_copy_successors(root, pattern, parent_id)})
+
+
+def op_copy_boundary(path, thread_id):
+    emit({"offset": copy_boundary(_u(path), thread_id)})
 
 
 def op_read_range(path, offset, limit):
@@ -419,6 +497,7 @@ OPS: dict[str, Callable[..., None]] = {
     "find_clear_successors": op_find_clear_successors,
     "find_copy_successors": op_find_copy_successors,
     "thread_lineage": op_thread_lineage,
+    "copy_boundary": op_copy_boundary,
     "expanduser": op_expanduser,
 }
 

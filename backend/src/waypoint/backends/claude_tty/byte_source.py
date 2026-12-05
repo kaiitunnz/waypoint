@@ -34,10 +34,16 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol
 
 from waypoint.backends.claude_code.session_folder import launch_folder
-from waypoint.backends.claude_code.thread_copies import CopySource
+from waypoint.backends.claude_code.thread_copies import (
+    CopyCandidate,
+    CopySource,
+    ThreadLineage,
+    copy_candidates_from,
+    thread_lineage_from,
+)
 from waypoint.backends.claude_code.threads import (
     UUID_RE,
     claude_projects_root,
@@ -46,16 +52,13 @@ from waypoint.backends.claude_code.threads import (
     local_claude_thread_artifacts,
 )
 from waypoint.backends.transcript_fs_remote import (
-    CopyCandidate,
     RemoteMissing,
     RemoteRead,
     RemoteStat,
     RemoteTranscriptFilesystem,
-    ThreadLineage,
-    copy_candidates_from,
-    thread_lineage_from,
 )
 from waypoint.backends.transcript_fs_remote_script import (
+    copy_boundary,
     find_clear_successors,
     find_copy_successors,
     thread_lineage,
@@ -292,11 +295,7 @@ class TailedTranscript(TranscriptByteSource, TranscriptTreeReader, Protocol):
     """What a tailer reads: the transcript by offset, and the files around it."""
 
 
-@runtime_checkable
 class ClaudeTranscriptSource(TailedTranscript, CopySource, Protocol):
-    # Whether ``live_thread_id`` can answer.
-    follows_live: bool
-
     def find_clear_successor(
         self, parent_thread_id: str, max_age_seconds: float
     ) -> str | None:
@@ -304,11 +303,15 @@ class ClaudeTranscriptSource(TailedTranscript, CopySource, Protocol):
         started, if one was written within ``max_age_seconds``. Never raises."""
         ...
 
+    def copy_boundary(self) -> int | None:
+        """Where this transcript's own records start, when it is a copy: the offset
+        just past its first lineage record. ``None`` while it is not written.
+        Never raises."""
+        ...
+
 
 class LocalTranscriptByteSource:
     """Reads a transcript straight off the local filesystem."""
-
-    follows_live = True
 
     def __init__(self, cwd: str, thread_id: str, config_dir: str | None) -> None:
         self._path = transcript_path(cwd, thread_id, config_dir)
@@ -475,6 +478,11 @@ class LocalTranscriptByteSource:
             )
         )
 
+    def copy_boundary(self) -> int | None:
+        if self._locate(True) is None:
+            return None
+        return copy_boundary(str(self._path), self._thread_id)
+
     def live_thread_id(self, pid: int, pane: str | None) -> str | None:
         # One stat per call; the file is read only when it changed.
         path = claude_sessions_root(self._config_dir) / f"{pid}.json"
@@ -512,8 +520,6 @@ class RemoteClaudeTranscriptByteSource:
     keeps ticking for its own pane/dialog work while this source no-ops between
     reads, so SSH stays to roughly one request per second per active tailer.
     """
-
-    follows_live = False
 
     def __init__(
         self,
@@ -577,19 +583,22 @@ class RemoteClaudeTranscriptByteSource:
         root = self._lineage_root("lineage")
         if root is None:
             return None
-        return self._fs.thread_lineage(root, "projects/*/*.jsonl", thread_id)
+        return thread_lineage_from(
+            self._fs.thread_lineage(root, "projects/*/*.jsonl", thread_id)
+        )
 
     def find_copy_successors(self, parent_thread_id: str) -> list[CopyCandidate]:
         root = self._lineage_root("copy")
         if root is None:
             return []
-        return self._fs.find_copy_successors(
-            root, "projects/*/*.jsonl", parent_thread_id
+        return copy_candidates_from(
+            self._fs.find_copy_successors(root, "projects/*/*.jsonl", parent_thread_id)
         )
 
-    def live_thread_id(self, pid: int, pane: str | None) -> str | None:
-        # A remote claude is not in a pane Waypoint can name by pid.
-        return None
+    def copy_boundary(self) -> int | None:
+        if (path := self.transcript_file()) is None:
+            return None
+        return self._fs.copy_boundary(path, self._thread_id)
 
     def _lineage_root(self, category: str) -> str | None:
         try:

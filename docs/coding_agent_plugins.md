@@ -118,13 +118,11 @@ class MyPlugin:
     transport_id: str           # storage column value, e.g. "opencode_http"
     label: str                  # human-readable, surfaced in pickers
     capabilities: BackendCapabilities
-    extra_env: dict[str, str]   # env the agent needs on every launch; wins over a session's launch env
 ```
 
-A plugin may also set `default_env: dict[str, str]`, env the agent runs better
-with, which a session's launch env overrides. It sits off the Protocol, so plugins
-written without it still register; the runtime reads it where it builds a launch
-env. An SSH target's `remote_env` does not override it.
+A plugin may also set `default_env: dict[str, str]`, optional env the agent runs
+better with. A session's launch env overrides it; an SSH target's `remote_env`
+does not.
 
 `BackendCapabilities` (frozen model; see
 [`capabilities.py`](../backend/src/waypoint/backends/capabilities.py)) is the
@@ -968,13 +966,11 @@ followed.
 
 Claude copies a conversation into a new transcript when a resume meets another
 account (its "This session belongs to another account" dialog offers the copy)
-and when `/branch` runs in the pane, and the process writes only the copy
-afterwards. Waypoint launches Claude with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`,
-the Claude agent's `default_env`, so a resume under another credential continues
-the same transcript on every launch path: creation, relaunch, reattach, settings
-and account switches, forks, side questions, the structured transport and SSH
-targets. Only a session's launch env overrides it, for a session that should show
-the dialog.
+and when `/branch` runs in the pane, and the process then writes only the copy.
+Waypoint launches Claude with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, the Claude
+agent's `default_env`, on every launch path, SSH targets included, so a resume
+under another credential continues the same transcript. A session's launch env
+sets it to `0` to show the dialog.
 
 A process that moves onto a copy, from the dialog or a terminal `/branch`, takes
 the session's `thread_id` and tailer with it; the session records a note and
@@ -987,27 +983,23 @@ closes its open questions.
   A thread another Waypoint session runs on is never followed.
 - A local session's tailer checks the process's registry entry,
   `<config dir>/sessions/<pid>.json`, which must name the session's tmux pane.
-  When it names another thread that the lineage shows to be a copy of the
-  session's thread, directly or through other copies, the tailer is replaced as
-  after `/clear`. The new tailer reads the copy from its first byte and emits the
-  records after the copy's own `derived-from` record, after first reading the
-  copies passed through the same way.
+  When it names a thread that the lineage shows to be a copy of the session's
+  thread, directly or through other copies, the session moves onto it as after
+  `/clear`, and emits the records the copy wrote itself after those of the copies
+  passed through.
 - A restore finds copies made while Waypoint was not following. A boot restore
   of a local pane asks its registry entry. An exited reattach and a model,
   effort or permission swap look in the thread's project folder for copies
   written after it, and for copies of those, and move to the most recently
-  written thread, the session's own included; a copy another process made of the
-  thread is moved to the same way. The copy's own records are emitted once, by the
-  tailer that resumes it, and a relaunched session takes no status from the
-  records already on disk. A copy whose first copied record lies past the first
-  MiB of its transcript is followed live but not found by that search.
-- A remote launch target has no live follow; its copies are found at the next
-  restore or relaunch, and a backend restart while a long remote copy is still
-  being read starts its tailer at the end. A terminal `/clear` and a `/resume`
-  onto an unrelated thread are not followed. Thread import, forks, side
-  questions, the structured transport's restore and the generic `tmux` transport
-  use the thread the session records. An exited session switched to an account
-  profile finds a copy only where the profile shares the transcript store.
+  written thread, the session's own included. A copy whose first copied record
+  lies past the first MiB of its transcript is followed live but not found by
+  that search.
+- A remote launch target finds copies at restore and relaunch only, and a
+  backend restart while a long remote copy is being read resumes at its end.
+  Thread import, forks, side questions, the structured transport and the generic
+  `tmux` transport keep the thread the session records, and an exited session
+  switched to an account profile finds a copy only where the profile shares the
+  transcript store.
 
 Claude moves a session's transcript into another project folder when the
 session changes its working folder (`EnterWorktree`, `ExitWorktree`, `/cd`) and

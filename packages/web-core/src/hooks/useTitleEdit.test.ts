@@ -1,6 +1,6 @@
-import { createElement, type ChangeEvent, type FocusEvent, type KeyboardEvent } from "react";
+import { createElement, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { SessionRecord } from "../types";
 import { useTitleEdit, type TitleEditControls } from "./useTitleEdit";
@@ -15,19 +15,26 @@ vi.mock("react", async (importOriginal) => ({
 
 const session = { id: "s1", title: "Old" } as SessionRecord;
 
-// The handlers read a ref, so those of one server render follow the edit.
+// The record arrives after the first render, as a session's does. The handlers read a ref, so those
+// of the last render follow the edit.
 function mount(rename: (record: SessionRecord, title: string) => Promise<void>) {
+  captured.layout.length = 0;
+  captured.effect.length = 0;
   let controls: TitleEditControls | undefined;
   function Probe() {
-    controls = useTitleEdit(session, rename);
+    const [record, setRecord] = useState<SessionRecord | null>(null);
+    controls = useTitleEdit(record, rename);
+    if (!record) setRecord(session);
     return null;
   }
   renderToStaticMarkup(createElement(Probe));
   const edit = controls as TitleEditControls;
   const focus = vi.fn();
   edit.triggerRef.current = { focus } as unknown as HTMLButtonElement;
-  const [refocus] = captured.layout;
+  const [refocus, refresh] = captured.layout.slice(-2);
   const unmount = captured.effect[0]() as () => void;
+  // What the last render's other layout effect does.
+  refresh();
   return {
     edit,
     focus,
@@ -52,11 +59,6 @@ function mount(rename: (record: SessionRecord, title: string) => Promise<void>) 
 const pending = () => new Promise<void>(() => undefined);
 
 describe("useTitleEdit", () => {
-  beforeEach(() => {
-    captured.layout.length = 0;
-    captured.effect.length = 0;
-  });
-
   it("saves once when a blur follows Enter, and returns the focus to the title", () => {
     const rename = vi.fn(pending);
     const field = mount(rename);
@@ -151,8 +153,6 @@ describe("useTitleEdit", () => {
     open.unmount();
     expect(rename.mock.calls).toEqual([[session, "One"]]);
 
-    captured.layout.length = 0;
-    captured.effect.length = 0;
     mount(rename).unmount();
     expect(rename).toHaveBeenCalledOnce();
   });

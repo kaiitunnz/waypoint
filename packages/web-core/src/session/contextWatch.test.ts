@@ -66,7 +66,7 @@ describe("watchState", () => {
     expect(watchState(summary({ phase: "deferred", level: "second" })).id).toBe("deferred");
   });
 
-  it("gives each state the colour of the session lamp's family", () => {
+  it("gives each state its colour tone", () => {
     const tone = (patch: Partial<ContextWatchSummary>) => watchState(summary(patch)).tone;
     expect(tone({})).toBe("muted");
     expect(tone({ phase: "deferred" })).toBe("muted");

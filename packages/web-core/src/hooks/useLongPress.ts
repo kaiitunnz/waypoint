@@ -14,9 +14,9 @@ function liftedOn(event: TouchEvent): boolean {
   return clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom;
 }
 
-// A held touch on an element; the release that ends it does nothing, and a tap is left alone.
+// A held touch on an element; the release that ends it clicks nothing, and a tap is left alone.
 // `onEnd` runs once for a press that fired: `lifted` is true when the finger lifts on the element,
-// false when it slid off first or the touch was taken over.
+// false when it lifts off it or the touch is taken over.
 export function useLongPress(onLongPress: (element: Element) => void, onEnd?: (lifted: boolean) => void) {
   const timer = useRef<number | null>(null);
   const origin = useRef<{ x: number; y: number } | null>(null);

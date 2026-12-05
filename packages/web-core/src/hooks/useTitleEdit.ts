@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent, type RefObject } from "react";
 
 import { cancelTitleEdit, commitTitleEdit, NO_TITLE_EDIT, openTitleEdit, settleTitleEdit, shownTitle, titleEditKey, typeTitle, type TitleEdit } from "../session/titleEdit";
 import type { SessionRecord } from "../types";
@@ -43,13 +43,19 @@ export function useTitleEdit(session: SessionRecord | null, rename: (session: Se
 
   const commit = () => {
     if (!session) return;
-    const before = latest.current;
-    const { edit: next, save } = commitTitleEdit(session, before);
+    const { edit: next, save } = commitTitleEdit(session, latest.current);
     apply(next);
     if (!save) return;
-    const shown = { ...session, title: shownTitle(session.title, before) };
-    void rename(shown, save.title).finally(() => apply(settleTitleEdit(latest.current, save)));
+    // The record, not the title shown: a failed save restores the last title the server confirmed.
+    void rename(session, save.title).finally(() => apply(settleTitleEdit(latest.current, save)));
   };
+
+  // Navigating away unmounts the field without a blur; that is leaving it too.
+  const leave = useRef(commit);
+  useLayoutEffect(() => {
+    leave.current = commit;
+  });
+  useEffect(() => () => leave.current(), []);
 
   return {
     title: session ? shownTitle(session.title, edit) : null,

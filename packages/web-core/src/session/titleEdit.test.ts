@@ -67,6 +67,19 @@ describe("title edit", () => {
     expect(shownTitle("Old", settleTitleEdit(settled, second.save!))).toBe("Old");
   });
 
+  it("keeps the title being saved when a reopened field is cancelled", () => {
+    const first = commitTitleEdit(session(), typed("One"));
+    expect(shownTitle("Old", cancelTitleEdit(typed("Two", first.edit)))).toBe("One");
+  });
+
+  it("settles a save by which one it is, not by its title", () => {
+    const first = commitTitleEdit(session(), typed("One"));
+    const second = commitTitleEdit(session(), typed("Two", first.edit));
+    const third = commitTitleEdit(session(), typed("One", second.edit));
+    expect(shownTitle("Old", settleTitleEdit(third.edit, first.save!))).toBe("One");
+    expect(settleTitleEdit(third.edit, first.save!)).toBe(third.edit);
+  });
+
   it("can send the old title back while another is being saved", () => {
     const first = commitTitleEdit(session(), typed("One"));
     expect(commitTitleEdit(session(), typed("Old", first.edit)).save).toEqual({ title: "Old" });

@@ -20,11 +20,11 @@ const down = { pointerType: "touch", clientX: 0, clientY: 0, currentTarget: {} }
 const moved = (clientX: number) => ({ clientX, clientY: 0 }) as PointerEvent;
 const release = () => ({ cancelable: true, preventDefault: vi.fn() });
 const click = () => ({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
-// A release at `x` over an element 200 by 40 at the origin.
-const lift = (x: number) =>
+// A release at `x`, `y` over an element 200 by 40 at the origin.
+const lift = (x: number, y = 20) =>
   ({
     ...release(),
-    changedTouches: [{ clientX: x, clientY: 20 }],
+    changedTouches: [{ clientX: x, clientY: y }],
     currentTarget: { getBoundingClientRect: () => ({ left: 0, right: 200, top: 0, bottom: 40 }) },
   }) as unknown as TouchEvent;
 
@@ -106,27 +106,33 @@ describe("useLongPress", () => {
   });
 
   it.each([
-    ["on the element", 120, true],
-    ["slid off it", 260, false],
-  ])("reports once whether the finger lifted %s", (_, x, lifted) => {
+    ["on the element", 120, 20, true],
+    ["right of it", 260, 20, false],
+    ["left of it", -5, 20, false],
+    ["above it", 120, -5, false],
+    ["below it", 120, 45, false],
+  ])("reports once whether the finger lifted %s", (_, x, y, lifted) => {
     const onEnd = vi.fn();
     const handlers = press(vi.fn(), onEnd);
     handlers.onPointerDown(down);
     vi.advanceTimersByTime(HOLD_MS);
-    handlers.onTouchEnd(lift(x));
+    handlers.onTouchEnd(lift(x, y));
     handlers.onPointerCancel();
     expect(onEnd.mock.calls).toEqual([[lifted]]);
   });
 
-  it("reports a taken-over press as not lifted, and its later release as nothing more", () => {
+  it.each([
+    ["its pointer is cancelled", (handlers: ReturnType<typeof useLongPress>) => handlers.onPointerCancel()],
+    ["its touch is cancelled", (handlers: ReturnType<typeof useLongPress>) => handlers.onTouchCancel()],
+  ])("reports a press as not lifted when %s, and its later release as nothing more", (_, takeOver) => {
     const onEnd = vi.fn();
     const handlers = press(vi.fn(), onEnd);
     handlers.onPointerDown(down);
     vi.advanceTimersByTime(HOLD_MS);
-    handlers.onPointerCancel();
-    handlers.onTouchCancel();
-    handlers.onTouchEnd(lift(120));
+    takeOver(handlers);
     expect(onEnd.mock.calls).toEqual([[false]]);
+    handlers.onTouchEnd(lift(120));
+    expect(onEnd).toHaveBeenCalledOnce();
   });
 
   it("reports no end for a tap or a scroll before the hold", () => {

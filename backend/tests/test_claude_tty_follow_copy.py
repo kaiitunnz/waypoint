@@ -7,6 +7,7 @@ import os
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -21,7 +22,9 @@ from waypoint.backends.claude_code.thread_copies import (
 )
 from waypoint.backends.claude_code.threads import encode_project_dir
 from waypoint.backends.claude_tty import plugin as plugin_mod
+from waypoint.backends.claude_tty import tailer as tailer_mod
 from waypoint.backends.claude_tty.byte_source import (
+    ClaudeTranscriptSource,
     LocalTranscriptByteSource,
     RemoteClaudeTranscriptByteSource,
     TranscriptRead,
@@ -205,7 +208,7 @@ async def test_a_copy_tailer_emits_only_the_records_after_its_own_lineage() -> N
         )
     )
     await tailer._drain()
-    assert _texts(runtime) == []
+    assert runtime._emit_adapter_event.await_count == 0
 
     source.feed(_jsonl(*_turn("new"), *_turn("stray", tag=P), *_turn("later")))
     await tailer._drain()
@@ -239,6 +242,11 @@ async def test_earlier_hops_are_replayed_before_the_tip() -> None:
 
     assert _texts(runtime) == ["re in-c", "re in-d"]
     assert not tailer.catching_up
+    calls = [(c.args[2], c.args[4]) for c in runtime._emit_adapter_event.call_args_list]
+    tip_at = [text for text, _ in calls].index("re in-d")
+    # The copy passed through sets no status, the one reached does.
+    assert all(status is None for _, status in calls[:tip_at])
+    assert any(status is not None for _, status in calls[tip_at:])
 
 
 async def test_quiet_history_sets_no_status_until_new_records() -> None:
@@ -424,6 +432,9 @@ async def test_the_tick_walks_a_chain_through_the_middle_copy(
     new: Any = plugin._tailers["s1"].tailer
     assert new.kwargs["copy_thread"] == D
     assert [hop for hop, _ in new.kwargs["replay_hops"]] == [C]
+    # Each source reads its own thread's transcript.
+    assert new.kwargs["replay_hops"][0][1]._path.name == f"{C}.jsonl"
+    assert new.kwargs["source"]._path.name == f"{D}.jsonl"
     old.cancel()
 
 
@@ -457,9 +468,39 @@ async def test_only_a_source_that_follows_live_is_asked_where_its_process_is() -
         tailer = TranscriptTailer("s1", source, _runtime(), MagicMock())
         return tailer._moves
 
+    assert isinstance(local, ClaudeTranscriptSource)
+    assert isinstance(remote, ClaudeTranscriptSource)
     assert moves(local) is local
     assert moves(remote) is None
     assert moves(FedSource()) is None
+
+
+async def test_the_tailer_loop_asks_the_plugin_where_its_process_is(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(tailer_mod, "_POLL_INTERVAL", 0.005)
+    monkeypatch.setattr(tailer_mod, "_REGISTRY_CHECK_INTERVAL", 0.02)
+    runtime = _runtime()
+    source = LocalTranscriptByteSource(CWD, P, str(tmp_path))
+    plugin = MagicMock()
+    tailer = TranscriptTailer("s1", source, runtime, plugin)
+    calls: list[tuple[Any, ...]] = []
+
+    async def follow(*args: Any) -> bool:
+        calls.append(args)
+        if len(calls) < 3:
+            return False
+        tailer.stop()  # what a swap does to the tailer that asked
+        return True
+
+    plugin.follow_process_thread = follow
+
+    await asyncio.wait_for(tailer.run(), 5)
+
+    assert len(calls) == 3
+    asked_runtime, session, asked_source, watch = calls[0]
+    assert asked_runtime is runtime and session.id == "s1"
+    assert asked_source is source and watch is tailer._copy_watch
 
 
 async def test_the_tick_rejects_a_lineage_that_is_not_a_followed_copy_once(
@@ -543,7 +584,7 @@ async def test_the_tick_retries_a_missing_lineage_with_backoff(
     source = _source(C, ThreadLineage(1.0, True, None))
     watch = CopyWatch()
     clock = [100.0]
-    monkeypatch.setattr(plugin_mod.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(plugin_mod, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
     assert not await plugin.follow_process_thread(
         runtime, runtime.storage.session, source, watch
@@ -858,3 +899,42 @@ async def test_exited_reattach_stays_when_the_cli_cannot_find_the_copy(
 
     assert runtime._command_for_backend.call_args.args[1][:2] == ["--resume", P]
     assert started[0]["copy"] is None
+
+
+async def test_boot_restore_does_not_take_a_copy_another_session_runs_on(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    _registry(config, C)
+    session = _in(config)
+    other = _session(thread_id=C).model_copy(update={"id": "s2"})
+    runtime = _restore_runtime(session, [other])
+    plugin = ClaudeTtyPlugin()
+    started = _stubbed(plugin)
+
+    await plugin.restore_session(runtime, session)
+
+    assert started[0]["thread_id"] == P and started[0]["copy"] is None
+
+
+async def test_boot_restore_of_a_remote_session_finds_its_copy_by_lineage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _session(launch_target_id="box")
+    runtime = _restore_runtime(session)
+    runtime._find_launch_target.return_value = SshLaunchTargetConfig(
+        id="box", name="Box", ssh_destination="h"
+    )
+    monkeypatch.setattr(
+        RemoteClaudeTranscriptByteSource,
+        "find_copy_successors",
+        lambda self, parent: [CopyCandidate(C, 5.0)] if parent == P else [],
+    )
+    plugin = ClaudeTtyPlugin()
+    started = _stubbed(plugin)
+    plugin._conversation_exists = AsyncMock(return_value=True)  # type: ignore[method-assign]
+
+    await plugin.restore_session(runtime, session)
+
+    assert started[0]["thread_id"] == C and started[0]["start_at_end"] is False
+    assert started[0]["copy"] == CopyRead(C)

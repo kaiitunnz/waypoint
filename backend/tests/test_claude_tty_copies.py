@@ -3,6 +3,7 @@ the host answers (lineage, copy lookup, the live process registry) behind it."""
 
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -293,7 +294,7 @@ def test_the_local_source_answers_lineage_and_copies(tmp_path: Path) -> None:
     source = _local_source(tmp_path)
 
     (copy,) = source.find_copy_successors(P)
-    assert copy.id == C and copy.mtime == pytest.approx(now - 60)
+    assert copy.id == C and copy.mtime == pytest.approx(now - 60, abs=1)
     found = source.thread_lineage(C)
     assert isinstance(found, ThreadLineage) and found.lineage is not None
     assert found.lineage[-1] == (P, "fork")
@@ -441,3 +442,24 @@ def test_a_registry_file_that_names_no_pane_answers_nothing_for_a_pane(
 
     assert _local_source(tmp_path).live_thread_id(5, "%3") is None
     assert _local_source(tmp_path).live_thread_id(5, None) == C
+
+
+def test_the_new_ops_are_dispatched_by_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    project, now = _tree(tmp_path)
+    _write(project / f"{C}.jsonl", _copy(C, P), now - 60)
+
+    def run(*argv: str) -> dict[str, Any]:
+        monkeypatch.setattr(sys, "argv", ["script", *argv])
+        script.main()
+        line = capsys.readouterr().out.strip()
+        return json.loads(line.removeprefix(script.SENTINEL))
+
+    copies = run("find_copy_successors", str(tmp_path), "*/*.jsonl", P)
+    lineage = run("thread_lineage", str(tmp_path), "*/*.jsonl", C)
+
+    assert [c["id"] for c in copies["copies"]] == [C]
+    assert lineage["found"] and lineage["copied"]

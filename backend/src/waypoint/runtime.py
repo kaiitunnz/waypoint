@@ -1329,10 +1329,11 @@ class SessionRuntime:
         The overlay differs by where the probe runs:
 
         - **Local** (``launch_target is None``): the probe subprocess gets an
-          explicit ``env=`` dict, so fold ``os.environ`` under ``launch_env``
-          and ``extra_env``.
+          explicit ``env=`` dict, so fold ``os.environ`` under the plugin's
+          ``default_env``, ``launch_env`` and ``extra_env``.
         - **Remote** (SSH target): the command runs through the target's login
-          shell, so send only ``launch_env`` + ``extra_env``. Folding
+          shell, so send only ``default_env``, ``launch_env`` and
+          ``extra_env``. Folding
           ``os.environ`` here would splice the local ``PATH`` into the remote
           command and resolve the wrong remote binary.
         """

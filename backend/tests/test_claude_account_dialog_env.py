@@ -43,6 +43,8 @@ def _session(
     status: SessionStatus = SessionStatus.EXITED,
     launch_env: dict[str, str] | None = None,
 ) -> SessionRecord:
+    # A config dir of its own keeps the thread lookups off the real home.
+    env = {"CLAUDE_CONFIG_DIR": "/nonexistent/claude-config", **(launch_env or {})}
     now = datetime.now(UTC)
     return SessionRecord(
         id="sess-1",
@@ -64,7 +66,7 @@ def _session(
             "tmux_pane": "%0",
             "launch_args": ["--resume", "thread-1"],
         },
-        launch_env=launch_env or {},
+        launch_env=env,
     )
 
 
@@ -344,13 +346,3 @@ async def test_structured_restore_passes_the_opt_out(tmp_path: Path) -> None:
 
     env = adapter.restore_session.await_args.kwargs["launch_env"]
     assert env[OPT_OUT] == "1" and env["ANTHROPIC_AUTH_TOKEN"] == "not-a-token"
-
-
-def test_side_question_env_is_the_lookup_env(tmp_path: Path) -> None:
-    # fork_aside builds its one-shot env with account_lookup_env (see
-    # side_question.py), so the funnel test above is the one-shot's guarantee.
-    runtime = _real_runtime(tmp_path)
-
-    env = runtime.account_lookup_env("claude_code", dict(TOKEN_ENV))
-
-    assert env[OPT_OUT] == "1"

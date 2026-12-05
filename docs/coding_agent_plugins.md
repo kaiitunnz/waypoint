@@ -970,15 +970,15 @@ Claude copies a conversation into a new transcript when a resume meets another
 account (its "This session belongs to another account" dialog offers the copy)
 and when `/branch` runs in the pane, and the process writes only the copy
 afterwards. Waypoint launches Claude with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`,
-the Claude agent's `default_env`, so a resume under another credential goes
-past the owner mismatch and continues the same transcript on every launch path:
-creation, relaunch, reattach, settings and account switches, forks, side
-questions, the structured transport and SSH targets. A session's launch env
-overrides it, for a session that should show the dialog.
+the Claude agent's `default_env`, so a resume under another credential continues
+the same transcript on every launch path: creation, relaunch, reattach, settings
+and account switches, forks, side questions, the structured transport and SSH
+targets. Only a session's launch env overrides it, for a session that should show
+the dialog.
 
-When a process moves onto a copy anyway, the transport moves the session's
-`thread_id` and tailer onto the copy, whether the copy comes from the dialog or
-from a terminal `/branch`.
+A process that moves onto a copy, from the dialog or a terminal `/branch`, takes
+the session's `thread_id` and tailer with it; the session records a note and
+closes its open questions.
 
 - A copy is a transcript whose own `derived-from` records, those written under
   its own id, end with the thread it came from and record a `branch` edge to it.
@@ -986,30 +986,27 @@ from a terminal `/branch`.
   is a byte copy whose records carry the source's id, so none of them is a copy.
   A thread another Waypoint session runs on is never followed.
 - A local session's tailer checks the process's registry entry,
-  `<config dir>/sessions/<pid>.json`, every two seconds with one `stat`, and
-  reads it when it changes. It must name the session's tmux pane. When it names
-  another thread that the lineage shows to be a copy of the session's thread,
-  directly or through other copies, the tailer is replaced as after `/clear`. The
-  new tailer reads the copy from its first byte and emits the records after the
-  copy's own `derived-from` record, since the copied records before it are
-  already in the session; copies passed through are read the same way first. A
-  lineage not written yet is asked for again after a growing wait.
+  `<config dir>/sessions/<pid>.json`, which must name the session's tmux pane.
+  When it names another thread that the lineage shows to be a copy of the
+  session's thread, directly or through other copies, the tailer is replaced as
+  after `/clear`. The new tailer reads the copy from its first byte and emits the
+  records after the copy's own `derived-from` record, after first reading the
+  copies passed through the same way.
 - A restore finds copies made while Waypoint was not following. A boot restore
   of a local pane asks its registry entry. An exited reattach and a model,
   effort or permission swap look in the thread's project folder for copies
   written after it, and for copies of those, and move to the most recently
-  written thread, the session's own included. The copy's own records are
-  emitted once, by the tailer that resumes it, and a relaunched session takes no
-  status from the records already on disk.
-- A remote launch target has no live follow, since its process is not in a pane
-  Waypoint can name; its copies are found at the next restore or relaunch, and a
-  backend restart while a long remote copy is still being read starts its tailer
-  at the end. A
-  terminal `/clear` and a `/resume` onto an unrelated thread are not followed.
-  Thread import, forks, side questions, the structured transport's restore and
-  the generic `tmux` transport use the thread the session records. An exited
-  session switched to an account profile finds a copy only where the profile
-  shares the transcript store.
+  written thread, the session's own included; a copy another process made of the
+  thread is moved to the same way. The copy's own records are emitted once, by the
+  tailer that resumes it, and a relaunched session takes no status from the
+  records already on disk.
+- A remote launch target has no live follow; its copies are found at the next
+  restore or relaunch, and a backend restart while a long remote copy is still
+  being read starts its tailer at the end. A terminal `/clear` and a `/resume`
+  onto an unrelated thread are not followed. Thread import, forks, side
+  questions, the structured transport's restore and the generic `tmux` transport
+  use the thread the session records. An exited session switched to an account
+  profile finds a copy only where the profile shares the transcript store.
 
 Claude moves a session's transcript into another project folder when the
 session changes its working folder (`EnterWorktree`, `ExitWorktree`, `/cd`) and

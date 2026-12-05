@@ -49,7 +49,7 @@ describe("watchState", () => {
     expect(watchState(summary({ level: "second", second: 0.7000000001 })).alertedAt).toBe(70);
   });
 
-  it("names the lead's decision before anything else", () => {
+  it("puts a hold, a compaction and a park before everything else", () => {
     expect(watchState(summary({ phase: "user-held", level: "second", lead_gone: true })).id).toBe("held");
     expect(watchState(summary({ phase: "compacting", level: "first", lead_gone: true })).id).toBe("compacting");
     expect(watchState(summary({ phase: "parking", level: "first", lead_gone: true })).id).toBe("parking");
@@ -180,6 +180,12 @@ describe("watchDetail", () => {
     expect(detail({ phase: "deferred", alerted_at: ago(9 * MINUTE) }).line).toBe("Deferred until it stops");
   });
 
+  it("reads an alert time after the surface's clock as now, not as the future", () => {
+    const ahead = new Date(NOW + 20_000).toISOString();
+    expect(detail({ level: "first", alerted_at: ahead })).toMatchObject({ when: "now", lastAlert: null });
+    expect(detail({ phase: "deferred", alerted_at: ahead }).lastAlert).toBe("now");
+  });
+
   it("says nothing of an alert time it cannot read", () => {
     expect(detail({ level: "first", alerted_at: "not a time" })).toMatchObject({ when: null, lastAlert: null });
     expect(detail({ phase: "deferred", alerted_at: "not a time" }).lastAlert).toBeNull();
@@ -216,15 +222,15 @@ describe("watchDetail", () => {
 
 describe("holding", () => {
   it("offers Hold, disabled only while a pair is running", () => {
-    expect(holdAction(summary())).toEqual({ label: "Hold", disabled: false });
-    expect(holdAction(summary({ phase: "compacting", pair_running: false }))).toEqual({ label: "Hold", disabled: false });
-    expect(holdAction(summary({ phase: "compacting", pair_running: true }))).toEqual({ label: "Hold", disabled: true });
-    expect(holdAction(summary({ pair_running: true, lead_gone: true }))).toEqual({ label: "Hold", disabled: true });
+    expect(holdAction(summary())).toEqual({ action: "hold", label: "Hold", disabled: false });
+    expect(holdAction(summary({ phase: "compacting", pair_running: false }))).toEqual({ action: "hold", label: "Hold", disabled: false });
+    expect(holdAction(summary({ phase: "compacting", pair_running: true }))).toEqual({ action: "hold", label: "Hold", disabled: true });
+    expect(holdAction(summary({ pair_running: true, lead_gone: true }))).toEqual({ action: "hold", label: "Hold", disabled: true });
   });
 
   it("offers Release while held, and never blocks it", () => {
-    expect(holdAction(summary({ phase: "user-held" }))).toEqual({ label: "Release", disabled: false });
-    expect(holdAction(summary({ phase: "user-held", pair_running: true }))).toEqual({ label: "Release", disabled: false });
+    expect(holdAction(summary({ phase: "user-held" }))).toEqual({ action: "release", label: "Release", disabled: false });
+    expect(holdAction(summary({ phase: "user-held", pair_running: true }))).toEqual({ action: "release", label: "Release", disabled: false });
   });
 
   it("is held in the user-held phase alone", () => {

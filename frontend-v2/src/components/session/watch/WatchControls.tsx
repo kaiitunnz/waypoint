@@ -24,7 +24,7 @@ export function WatchControls({ summary, controls }: WatchControlsProps) {
         aria-label={`${hold.label} context watch`}
         aria-disabled={holdDisabled}
         onClick={() => {
-          if (!holdDisabled) void (hold.label === "Release" ? controls.release() : controls.hold());
+          if (!holdDisabled) void (hold.action === "release" ? controls.release() : controls.hold());
         }}
       >
         {hold.label}

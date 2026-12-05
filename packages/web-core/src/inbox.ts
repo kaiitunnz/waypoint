@@ -1,5 +1,5 @@
 import type { InboxBlockSubmit, InboxListPage } from "./api";
-import { AGE_SUFFIX, ageOf } from "./age";
+import { AGE_SUFFIX, MONTH_DAY, ageOf } from "./age";
 import { serverNow } from "./serverClock";
 import { toggleSelection } from "./session/askQuestion";
 import type {
@@ -121,8 +121,6 @@ export function inboxRelativeTime(value: string, now: number = serverNow()): str
       return `${age.count}${AGE_SUFFIX[age.unit]}`;
   }
 }
-
-const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
 // "Today at 08:30", "Yesterday at 17:05", "Nov 3 at 09:00".
 export function formatInboxTime(value: string, now: number = serverNow()): string {

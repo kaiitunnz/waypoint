@@ -1,4 +1,4 @@
-import { AGE_SUFFIX, ageOf } from "../age";
+import { AGE_SUFFIX, MONTH_DAY, ageOf } from "../age";
 import type { ContextWatchSummary, SessionContextUsage, SessionRecord } from "../types";
 import { formatRelativeTime } from "../usage";
 
@@ -44,14 +44,12 @@ export function watchState(summary: ContextWatchSummary): WatchState {
   return state("armed");
 }
 
-const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
-
 // "just now", "2m ago", "3h ago", "1d ago", "2w ago", then the date. A time a little ahead
 // of the server's clock reads as just now.
 export function agoShort(iso: string, now: number): string | null {
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return null;
-  const age = ageOf(Math.round(Math.max(0, now - at) / 1000));
+  const age = ageOf((now - at) / 1000);
   switch (age.unit) {
     case "now":
       return "just now";
@@ -62,9 +60,11 @@ export function agoShort(iso: string, now: number): string | null {
   }
 }
 
-// "12 seconds ago", "2 minutes ago", "yesterday".
+// "12 seconds ago", "2 minutes ago", "yesterday". `now` is read when a surface last ticked, so a
+// time after it is the present, not the future.
 function agoLong(iso: string, now: number): string | null {
-  return Number.isFinite(Date.parse(iso)) ? formatRelativeTime(iso, now) : null;
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? formatRelativeTime(iso, Math.max(now, at)) : null;
 }
 
 function thresholds(summary: ContextWatchSummary): string {
@@ -168,13 +168,16 @@ export function isHeld(summary: ContextWatchSummary): boolean {
 }
 
 export interface HoldAction {
+  action: "hold" | "release";
   label: "Hold" | "Release";
   // The backend refuses a hold while a compaction is being sent; a release is never refused.
   disabled: boolean;
 }
 
 export function holdAction(summary: ContextWatchSummary): HoldAction {
-  return isHeld(summary) ? { label: "Release", disabled: false } : { label: "Hold", disabled: Boolean(summary.pair_running) };
+  return isHeld(summary)
+    ? { action: "release", label: "Release", disabled: false }
+    : { action: "hold", label: "Hold", disabled: Boolean(summary.pair_running) };
 }
 
 export interface WatchMark {

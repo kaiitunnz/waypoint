@@ -1,8 +1,6 @@
 import { isComposingKeyEvent, isSwitcherShortcut } from "../keyboard";
 import { renameTarget } from "../sessionActions";
-import type { SessionRecord } from "../types";
 
-// A title renamed in place: the open field, and a saved title the server has not answered.
 export interface TitleEdit {
   // `from` is the title the field opened with.
   field: { draft: string; from: string } | null;
@@ -26,33 +24,29 @@ export function typeTitle(edit: TitleEdit, draft: string): TitleEdit {
 }
 
 export function cancelTitleEdit(edit: TitleEdit): TitleEdit {
-  return edit.field ? { ...edit, field: null } : edit;
+  return { ...edit, field: null };
 }
 
-// Closes the field; `save` is the title to send, or null. A closed field saves nothing, so a blur
-// after Enter does not save twice. A draft left as the field opened it saves nothing either, so a
-// rename made elsewhere meanwhile stands.
-export function commitTitleEdit(session: SessionRecord, edit: TitleEdit): { edit: TitleEdit; save: { title: string } | null } {
+// A closed field saves nothing, so a blur after Enter sends once. An untouched draft saves
+// nothing, so a rename made elsewhere stands.
+export function commitTitleEdit(title: string, edit: TitleEdit): { edit: TitleEdit; save: { title: string } | null } {
   const { field } = edit;
   if (!field) return { edit, save: null };
-  const title =
-    field.draft.trim() === field.from.trim()
-      ? null
-      : renameTarget({ ...session, title: shownTitle(session.title, edit) }, field.draft);
-  const save = title === null ? null : { title };
+  const target =
+    field.draft.trim() === field.from.trim() ? null : renameTarget({ title: shownTitle(title, edit) }, field.draft);
+  const save = target === null ? null : { title: target };
   return { edit: { field: null, saving: save ?? edit.saving }, save };
 }
 
-// A save that a later one replaced leaves that one shown.
+// By identity: two saves can carry the same title.
 export function settleTitleEdit(edit: TitleEdit, save: { title: string }): TitleEdit {
   return edit.saving === save ? { ...edit, saving: null } : edit;
 }
 
 type TitleKeyEvent = Parameters<typeof isSwitcherShortcut>[0] & { keyCode?: number };
 
-// Enter saves and Escape cancels, except while an input method is composing. Safari reports the Enter
-// that ends a composition after it, with key code 229. "yield" is the switcher's shortcut: the field
-// saves and the key goes on.
+// Safari sends the Enter that ends a composition after it, with key code 229. "yield": the field
+// saves and the key goes on to the switcher.
 export function titleEditKey(event: TitleKeyEvent): "commit" | "cancel" | "yield" | null {
   if (isComposingKeyEvent(event) || event.keyCode === 229) return null;
   if (isSwitcherShortcut(event)) return "yield";

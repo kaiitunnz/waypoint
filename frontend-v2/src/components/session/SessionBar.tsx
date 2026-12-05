@@ -16,15 +16,13 @@ import { cx } from "@/lib/cx";
 import { PanelButton, type PanelControl } from "./PanelButton";
 import { SessionStatusLine } from "./SessionStatusLine";
 import { TitleInput } from "./TitleInput";
+import { useSessionTitle, type SessionTitleSource } from "./useSessionTitle";
 import styles from "./SessionBar.module.css";
 
-interface SessionBarProps {
-  title: string;
+interface SessionBarProps extends SessionTitleSource {
   standing: SessionStanding | null;
   agent: string;
   othersNeedYou: number;
-  // Renames the title where it shows; null until the session loads.
-  edit: TitleEditControls | null;
   onSwitch: () => void;
   // Where there is room for the side panels beside the conversation.
   rail?: PanelControl;
@@ -33,26 +31,15 @@ interface SessionBarProps {
   overflow: ReactNode;
 }
 
-type TitleTextProps = Pick<SessionBarProps, "title" | "standing" | "agent">;
-
-const switchLabel = (title: string, standing: SessionStanding | null) =>
-  standing ? `${title}. ${standing.word}. Switch session` : `${title}. Switch session`;
-
-function TitleText({ title, standing, agent }: TitleTextProps) {
-  return (
-    <>
-      <span className={styles.nameRow}>
-        <span className={styles.name}>{title}</span>
-        <Icon name="chevron-down" size={14} strokeWidth={2} />
-      </span>
-      {standing ? <SessionStatusLine standing={standing} agent={agent} className={styles.sub} /> : null}
-    </>
-  );
+interface TitleProps {
+  title: string;
+  standing: SessionStanding | null;
+  agent: string;
+  edit: TitleEditControls | null;
+  onSwitch: () => void;
 }
 
-// A tap switches; a long press turns the title into its field when the finger lifts.
-function EditableTitle({ title, standing, agent, edit, onSwitch }: TitleTextProps & { edit: TitleEditControls; onSwitch: () => void }) {
-  const { editing, start, triggerRef, inputProps } = edit;
+function Title({ title, standing, agent, edit, onSwitch }: TitleProps) {
   const [held, setHeld] = useState(false);
   const press = useLongPress(
     () => setHeld(true),
@@ -60,33 +47,38 @@ function EditableTitle({ title, standing, agent, edit, onSwitch }: TitleTextProp
       // Flushed, so the field takes the focus within the release.
       flushSync(() => {
         setHeld(false);
-        if (lifted) start();
+        if (lifted) edit?.start();
       });
     },
   );
-  if (editing) {
+  if (edit?.editing) {
     return (
       <span className={styles.field}>
-        <TitleInput {...inputProps} />
+        <TitleInput {...edit.inputProps} />
       </span>
     );
   }
   return (
     <button
-      {...press}
-      ref={triggerRef}
+      {...(edit ? press : null)}
+      ref={edit?.triggerRef}
       type="button"
       className={cx(styles.title, held && styles.held)}
       onClick={onSwitch}
-      aria-label={switchLabel(title, standing)}
+      aria-label={standing ? `${title}. ${standing.word}. Switch session` : `${title}. Switch session`}
     >
-      <TitleText title={title} standing={standing} agent={agent} />
+      <span className={styles.nameRow}>
+        <span className={styles.name}>{title}</span>
+        <Icon name="chevron-down" size={14} strokeWidth={2} />
+      </span>
+      {standing ? <SessionStatusLine standing={standing} agent={agent} className={styles.sub} /> : null}
     </button>
   );
 }
 
 // Touch has no nav rail, so this header holds the way back.
-export function SessionBar({ title, standing, agent, othersNeedYou, edit, onSwitch, rail, pane, view, overflow }: SessionBarProps) {
+export function SessionBar({ session, agentName, rename, standing, agent, othersNeedYou, onSwitch, rail, pane, view, overflow }: SessionBarProps) {
+  const { title, edit } = useSessionTitle({ session, agentName, rename });
   return (
     <GlassBar>
       {rail ? <PanelButton panel="rail" control={rail} inHeader /> : null}
@@ -98,13 +90,7 @@ export function SessionBar({ title, standing, agent, othersNeedYou, edit, onSwit
         <Icon name="chevron-left" size={22} />
         <Badge count={othersNeedYou} className={styles.badge} />
       </Link>
-      {edit ? (
-        <EditableTitle title={title} standing={standing} agent={agent} edit={edit} onSwitch={onSwitch} />
-      ) : (
-        <button type="button" className={styles.title} onClick={onSwitch} aria-label={switchLabel(title, standing)}>
-          <TitleText title={title} standing={standing} agent={agent} />
-        </button>
-      )}
+      <Title title={title} standing={standing} agent={agent} edit={edit} onSwitch={onSwitch} />
       {view}
       {overflow}
       {pane ? <PanelButton panel="pane" control={pane} inHeader /> : null}

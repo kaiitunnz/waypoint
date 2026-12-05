@@ -11,14 +11,12 @@ import { Icon } from "@/components/ui/Icon";
 import { PanelButton, type PanelControl } from "./PanelButton";
 import { SessionStatusLine } from "./SessionStatusLine";
 import { TitleInput } from "./TitleInput";
+import { useSessionTitle, type SessionTitleSource } from "./useSessionTitle";
 import styles from "./SessionHeader.module.css";
 
-interface SessionHeaderProps {
-  title: string;
+interface SessionHeaderProps extends SessionTitleSource {
   standing: SessionStanding | null;
   agent: string;
-  // Renames the title where it shows; null until the session loads.
-  edit: TitleEditControls | null;
   onSwitch: () => void;
   rail: PanelControl;
   pane: PanelControl;
@@ -69,7 +67,8 @@ function EditableTitle({ title, edit, onSwitch }: EditableTitleProps) {
   );
 }
 
-export function SessionHeader({ title, standing, agent, edit, onSwitch, rail, pane, view, density, overflow }: SessionHeaderProps) {
+export function SessionHeader({ session, agentName, rename, standing, agent, onSwitch, rail, pane, view, density, overflow }: SessionHeaderProps) {
+  const { title, edit } = useSessionTitle({ session, agentName, rename });
   return (
     <GlassBar>
       <div className={styles.bar}>

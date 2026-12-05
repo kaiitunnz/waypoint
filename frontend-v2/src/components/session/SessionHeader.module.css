@@ -55,9 +55,8 @@
   color: var(--faint);
 }
 
-/* The field takes the title's width and grows with the draft, up to the room there is. The sizer
-   holds the draft in the field's type; both sit in one grid cell. A very short title still opens a
-   usable field, of a width a narrow header can spare. */
+/* The sizer shares the input's grid cell, so the field is as wide as the draft. The minimum keeps
+   a one-letter title usable and fits a narrow header. */
 .field {
   display: inline-grid;
   flex: 0 1 auto;
@@ -75,6 +74,11 @@
   overflow: hidden;
   padding: 0 8px;
   white-space: pre;
+}
+
+/* An empty sizer keeps its line, so the header's baseline holds. */
+.sizer::after {
+  content: "\200b";
 }
 
 /* The border sits outside the title's line, so opening the field moves nothing. */
@@ -101,7 +105,6 @@
   background: var(--fill-raised);
 }
 
-/* The title's type, which its field and sizer take too. */
 .name,
 .field {
   font-family: var(--serif);

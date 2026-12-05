@@ -11,7 +11,7 @@ export function revertTitle(
 }
 
 // The trimmed title to send, or null when renaming would change nothing.
-export function renameTarget(session: SessionRecord, draft: string): string | null {
+export function renameTarget(session: Pick<SessionRecord, "title">, draft: string): string | null {
   const title = draft.trim();
   return title && title !== session.title ? title : null;
 }

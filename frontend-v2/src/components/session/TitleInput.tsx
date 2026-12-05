@@ -8,7 +8,6 @@ import { TextInput } from "@/components/ui/Field";
 
 import styles from "./TitleInput.module.css";
 
-// A title being renamed where it shows. It opens focused, with the whole title selected.
 export function TitleInput(props: TitleEditControls["inputProps"]) {
   const ref = useRef<HTMLInputElement>(null);
   // A layout effect, so a `flushSync` from a touch handler focuses within the gesture; iOS raises
@@ -18,7 +17,7 @@ export function TitleInput(props: TitleEditControls["inputProps"]) {
     if (!input) return;
     input.focus();
     input.setSelectionRange(0, input.value.length, "backward");
-    // A long title shows from its start, as it did before the field.
+    // A long title shows from its start.
     input.scrollLeft = 0;
   }, []);
   return (

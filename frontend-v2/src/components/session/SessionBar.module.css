@@ -44,7 +44,7 @@
   min-height: 44px;
   padding: 2px 4px;
   border-radius: var(--r);
-  /* A long press renames, so it must not select text or raise the system's callout. */
+  /* A long press here renames. */
   -webkit-touch-callout: none;
   user-select: none;
 }
@@ -73,7 +73,6 @@
   color: var(--faint);
 }
 
-/* The title's type, which its field takes too. */
 .name,
 .field {
   font-family: var(--serif);

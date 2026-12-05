@@ -17,7 +17,7 @@ Use `phase.grounding` as recorded by `phase` or `park`. If `compaction.noted_at`
 
 With `park`, wait until the target has run a turn after the compaction note before sending follow-up work. With `proceed`, you are done.
 
-A refusal that names seconds left means a pair has just gone out: wait, then re-run only if it is still needed. `/compact not confirmed (send: unknown)` may still have landed, so read the events before re-running. `--force` overrides either once the events show it is needed, and replaces a pair in flight that you no longer want.
+A refusal that names seconds left means a pair has just gone out: wait, then re-run only if it is still needed, or with `--force` once the events show it is. `/compact not confirmed (send: unknown)` may still have landed: read the events, then run `compact --grounding-only` if it did, or the same `compact` if it did not. `--force` also replaces a pair in flight that you no longer want.
 
 ## When a pair does not finish
 

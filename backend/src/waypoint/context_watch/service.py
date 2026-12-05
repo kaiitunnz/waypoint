@@ -538,7 +538,8 @@ class ContextWatchService:
             machine.begin_refusal(live.record, obs, now, own_turn=own_turn),
             force,
         )
-        forced_status = machine.forced_status(obs.target, force)
+        # The caller's own turn is never at rest, whatever its status says.
+        forced_status = None if own_turn else machine.forced_status(obs.target, force)
         began = machine.compaction_began(live.record, now, grounding_only)
         with self._running_command(live):
             if compaction.transport.queues_during_turn:
@@ -603,9 +604,7 @@ class ContextWatchService:
                     "grounding not scheduled"
                 )
             if sent == "unknown":
-                machine.log_line(
-                    live.record, self._clock(), f"forced past an unconfirmed {command}"
-                )
+                self._note_forced(live, f"an unconfirmed {command}")
             result.compact = sent
             held = sent == "held"
         if live.dead:
@@ -635,7 +634,8 @@ class ContextWatchService:
             grounding,
             self._clock(),
             began,
-            forced_status=forced_status,
+            # A delivered ``/compact`` ends the status the lead inspected.
+            forced_status=forced_status if held or grounding_only else None,
         )
         self._save(live)
         result.message = "the grounding follows once the turn has ended"
@@ -664,11 +664,13 @@ class ContextWatchService:
         """A command took effect: record what forcing it overrode, and end the
         pair in flight it replaces."""
         if overridden is not None:
-            log.warning(
-                "context watch command forced",
-                extra={"id": live.sid, "overridden": overridden},
-            )
-        machine.take_effect(live.record, overridden, self._clock())
+            self._note_forced(live, overridden)
+        machine.take_effect(live.record, self._clock())
+
+    def _note_forced(self, live: Live, overridden: str) -> None:
+        """Record what a forced command went past, on the watch and in the log."""
+        log.warning("context watch on %s forced past: %s", live.sid, overridden)
+        machine.log_line(live.record, self._clock(), f"forced past: {overridden}")
 
     async def park(
         self, target_id: str, level: ContextWatchParkLevel, *, force: bool = False
@@ -699,11 +701,7 @@ class ContextWatchService:
                     "(send: unknown); read its events before sending again"
                 )
             if sent == "unknown":
-                machine.log_line(
-                    live.record,
-                    self._clock(),
-                    "forced past an unconfirmed park request",
-                )
+                self._note_forced(live, "an unconfirmed park request")
             if not live.dead:
                 self._take_effect(live, overridden)
                 machine.write_phase(

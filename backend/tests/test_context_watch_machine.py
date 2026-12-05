@@ -807,9 +807,7 @@ def test_a_compaction_is_refused_while_the_target_is_gone_or_needs_a_person(
     assert refusal(sim) is None, "awaiting its own answer counts as idle"
 
 
-def test_a_forced_pair_sends_to_the_stopped_or_waiting_status_it_was_forced_past() -> (
-    None
-):
+def test_a_forced_pair_sends_compact_to_the_status_it_was_forced_past() -> None:
     for status in (
         SessionStatus.INTERRUPTED,
         SessionStatus.ERROR,
@@ -820,8 +818,11 @@ def test_a_forced_pair_sends_to_the_stopped_or_waiting_status_it_was_forced_past
         sim.status = status
         sim.run()
         texts = [text for _, text in sim.sent]
-        assert texts[0] == "/compact" and len(texts) == 2, status
-        assert sim.st.pair is None, status
+        assert texts[0] == "/compact", status
+        # Taking /compact ends the forced status, so a target that stays put
+        # fails the pair rather than getting the grounding.
+        if status in (SessionStatus.INTERRUPTED, SessionStatus.ERROR):
+            assert "level=pair-failed" in texts[1] and sim.st.pair is None, status
 
 
 def test_a_forced_pair_fails_on_a_stop_after_the_target_moved_on() -> None:
@@ -850,11 +851,10 @@ def test_only_a_stopped_or_waiting_target_not_at_rest_is_forced_past(sim: Sim) -
     assert machine.forced_status(sim.obs().target, True) is None
 
 
-def test_take_effect_logs_what_it_overrode_and_ends_the_pair(sim: Sim) -> None:
+def test_take_effect_ends_the_pair_in_flight(sim: Sim) -> None:
     sim.idle_pair()
-    machine.take_effect(sim.watch, "a compaction of the target is running", sim.t)
+    machine.take_effect(sim.watch, sim.t)
     assert sim.st.pair is None
-    assert "forced past: a compaction of the target is running" in sim.st.log[-2]
     assert "replaced by a forced command" in sim.st.log[-1]
 
 

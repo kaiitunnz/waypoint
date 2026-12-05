@@ -1072,7 +1072,13 @@ async def test_a_forced_deferred_pair_reaches_an_interrupted_target(
 ) -> None:
     await world.start_watch()
     world.status(T, SessionStatus.INTERRUPTED)
+    world.deliver.on_send = lambda sid, text: (
+        world.status(sid, SessionStatus.RUNNING) if text == "/compact" else None
+    )
     await world.service.compact(T, PROCEED, force=True)
+    await world.idle()
+    assert world.deliver.texts(T) == ["/compact"]
+    world.status(T, SessionStatus.IDLE)
     await world.idle()
     assert world.deliver.texts(T) == ["/compact", G]
 
@@ -1157,6 +1163,23 @@ async def test_a_forced_self_compact_replaces_its_pending_pair(world: World) -> 
     world.status(sid, SessionStatus.IDLE)
     await world.idle()
     assert world.deliver.texts(sid) == ["/compact", "/compact", G]
+
+
+async def test_a_forced_self_compact_from_waiting_input_waits_for_its_turn(
+    world: World,
+) -> None:
+    sid = claude(world, SessionStatus.WAITING_INPUT)
+    await world.service.start_watch(sid, sid)
+    await world.service.compact(sid, PROCEED, own_turn=True, force=True)
+    assert world.deliver.texts(sid) == ["/compact"]
+    pair = world.watch(sid).state.pair
+    assert pair is not None and pair.forced_status is None
+    world.service._index.enqueue(sid)
+    await world.idle()
+    assert world.deliver.texts(sid) == ["/compact"]
+    world.status(sid, SessionStatus.IDLE)
+    await world.idle()
+    assert world.deliver.texts(sid) == ["/compact", G]
 
 
 async def test_force_does_not_reach_a_gone_target(world: World) -> None:

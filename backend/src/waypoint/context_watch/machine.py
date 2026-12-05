@@ -517,6 +517,9 @@ def send_result(
         pair.deadline_at = min(pair.deadline_at, now + PAIR_GIVE_UP_SEC)
         pair.retry_at = now + PAIR_POLL_SEC
         return plan
+    if status != "held":
+        # The target took the message: the status the lead inspected is over.
+        pair.forced_status = None
     if effect.step == "compact":
         log_line(watch, now, f"{effect.text} sent (send: {status})")
         pair.compact_sent = True
@@ -650,11 +653,8 @@ def park_refusal(watch: WatchRecord, obs: Observation) -> str | None:
     return None
 
 
-def take_effect(watch: WatchRecord, overridden: str | None, now: float) -> None:
-    """A command has taken effect: log what forcing it overrode, and end the
-    pair in flight it replaces."""
-    if overridden is not None:
-        log_line(watch, now, f"forced past: {overridden}")
+def take_effect(watch: WatchRecord, now: float) -> None:
+    """A command has taken effect: end the pair in flight it replaces."""
     if watch.state.pair is not None:
         log_line(watch, now, "the pair in flight was replaced by a forced command")
         watch.state.pair = None

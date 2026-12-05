@@ -24,7 +24,7 @@ Read this runbook and that file after any compaction, restart or machine move.
 - State: running | waiting on <what> | PARKED
 - In flight: <labels>
 - Background jobs: <job: the backstop or inbox wait it is>
-- Waiting on the human: <inbox item: the question>
+- Waiting on the human: <inbox item or conversation: the question>
 - Next: <the one next action>
 
 ## Setup (confirmed <date>)
@@ -32,6 +32,7 @@ Read this runbook and that file after any compaction, restart or machine move.
 - Worker preset(s):
 - Merging:
 - Human review before merge:
+- Channel: conversation | inbox
 - Deploys and restarts:
 
 ## Project slots

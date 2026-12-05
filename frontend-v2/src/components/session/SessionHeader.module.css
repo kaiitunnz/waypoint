@@ -57,12 +57,13 @@
 }
 
 /* The field takes the title's width and grows with the draft, up to the room there is. The sizer
-   holds the draft in the field's type; both sit in one grid cell. */
+   holds the draft in the field's type; both sit in one grid cell. A very short title still opens a
+   usable field, of a width a narrow header can spare. */
 .field {
   display: inline-grid;
   flex: 0 1 auto;
   grid-template-columns: minmax(0, 1fr);
-  min-width: min(160px, 100%);
+  min-width: min(160px, 25cqw);
 }
 
 .field > * {

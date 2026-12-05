@@ -15,8 +15,9 @@ export function TitleInput(props: TitleEditControls["inputProps"]) {
     const input = ref.current;
     if (!input) return;
     input.focus();
-    // Backward, so a long title shows from its start.
     input.setSelectionRange(0, input.value.length, "backward");
+    // A long title shows from its start, as it did before the field.
+    input.scrollLeft = 0;
   }, []);
   return (
     <input

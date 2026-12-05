@@ -1,6 +1,6 @@
 "use client";
 
-import { canHold, isHeld } from "@waypoint/web-core/session/contextWatch";
+import { holdAction } from "@waypoint/web-core/session/contextWatch";
 import type { ContextWatchSummary } from "@waypoint/web-core/types";
 
 import { ActionChip } from "@/components/ui/ActionChip";
@@ -14,24 +14,23 @@ interface WatchControlsProps {
   controls: WatchControlsApi;
 }
 
-// Hold or release the watch, and stop it. Both surfaces that show a watch carry
-// these two chips.
 export function WatchControls({ summary, controls }: WatchControlsProps) {
-  const held = isHeld(summary);
-  const holdBlocked = !held && !canHold(summary);
-  const holdDisabled = controls.busy || holdBlocked;
+  const hold = holdAction(summary);
+  const holdDisabled = controls.busy || hold.disabled;
 
   return (
     <span className={styles.controls}>
       <ActionChip
+        aria-label={`${hold.label} context watch`}
         aria-disabled={holdDisabled}
         onClick={() => {
-          if (!holdDisabled) void (held ? controls.release() : controls.hold());
+          if (!holdDisabled) void (hold.label === "Release" ? controls.release() : controls.hold());
         }}
       >
-        {held ? "Release" : "Hold"}
+        {hold.label}
       </ActionChip>
       <ActionChip
+        aria-label="Stop context watch"
         aria-disabled={controls.busy}
         aria-haspopup="dialog"
         onClick={() => {

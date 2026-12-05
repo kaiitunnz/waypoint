@@ -18,7 +18,6 @@ interface WatchRowProps {
   attached: boolean;
 }
 
-// What the context watch is doing, who leads it, and the means to hold or stop it.
 export function WatchRow({ summary, now, controls, attached }: WatchRowProps) {
   const { state, tail } = watchOverview(summary, now);
   return (

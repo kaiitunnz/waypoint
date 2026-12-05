@@ -4,9 +4,7 @@ import { useState } from "react";
 
 import { humaniseBackend, type BackendCatalog } from "@waypoint/web-core/backends";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
-import { thresholdMarks } from "@waypoint/web-core/session/contextWatch";
 import { sessionCoverageLabel, type TokenCount, type UsagePanelModel } from "@waypoint/web-core/session/usagePanel";
-import type { SessionRecord } from "@waypoint/web-core/types";
 import {
   formatRateLimitWindowReset,
   formatRateLimitWindowTokens,
@@ -44,16 +42,14 @@ interface UsagePanelProps {
   catalog: BackendCatalog;
   onRefresh: () => void;
   refreshing: boolean;
-  // Where the session's context watch shows, with the means to hold or stop it.
-  session: SessionRecord;
+  // The means to hold or stop the context watch the model carries.
   controls: WatchControlsApi;
 }
 
-export function UsagePanel({ model, catalog, onRefresh, refreshing, session, controls }: UsagePanelProps) {
+export function UsagePanel({ model, catalog, onRefresh, refreshing, controls }: UsagePanelProps) {
   const [explained, setExplained] = useState(false);
   const now = useServerNow(60_000);
-  const watch = session.context_watch ?? null;
-  const marks = watch ? thresholdMarks(watch, model.contextUsage) : undefined;
+  const { contextWatch: watch } = model;
   const { contextUsage, tokenUsage, rateLimitUsage } = model;
   const windowSize = model.contextWindowTokens !== null ? formatTokens(model.contextWindowTokens) : "—";
 
@@ -143,7 +139,7 @@ export function UsagePanel({ model, catalog, onRefresh, refreshing, session, con
               value={model.contextPercent}
               tone={meterTone(model.contextTone, "working")}
               label="Context window"
-              marks={marks}
+              marks={model.contextMarks}
               className={styles.meter}
             />
           )}

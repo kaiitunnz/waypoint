@@ -52,6 +52,12 @@ describe("usage formatting", () => {
       expect(formatRelativeTime(at(5 * 86_400_000))).toBe("in 5 days");
     });
 
+    it("measures from a given time when there is one", () => {
+      const later = NOW + 2 * 60_000;
+      expect(formatRelativeTime(at(0), later)).toBe("2 minutes ago");
+      expect(formatRelativeTime(at(0), NOW)).toBe("now");
+    });
+
     it("switches unit at the 60 second, 60 minute and 24 hour boundaries", () => {
       expect(formatRelativeTime(at(59_000))).toBe("in 59 seconds");
       expect(formatRelativeTime(at(60_000))).toBe("in 1 minute");

@@ -16,8 +16,6 @@ export interface MeterMark {
   // 0 to 100.
   at: number;
   state: "ahead" | "crossed" | "quiet";
-  // Shown as a tooltip on a pointer client.
-  label?: string;
 }
 
 interface MeterProps {
@@ -33,25 +31,26 @@ interface MeterProps {
 // A thin bar for task progress and limit pressure. Limit pressure uses warn and
 // danger, never brass.
 export function Meter({ value, tone = "working", label, className, marks }: MeterProps) {
-  // The empty track alone: a progressbar would announce zero.
+  const ticked = Boolean(marks?.length);
+  // The empty track alone: a progressbar would announce zero. With marks, `className` places the
+  // box that holds the track and the ticks, so it is the box that takes the caller's width.
   const track =
     value === null ? (
-      <span aria-hidden="true" className={cx(styles.meter, !marks?.length && className)} />
+      <span aria-hidden="true" className={cx(styles.meter, !ticked && className)} />
     ) : (
-      <Fill value={value} tone={tone} label={label} className={marks?.length ? undefined : className} />
+      <Fill value={value} tone={tone} label={label} className={ticked ? undefined : className} />
     );
-  if (!marks?.length) return track;
+  if (!ticked) return track;
   // The track clips its fill, so the ticks sit beside it in a box that does not.
   return (
     <span className={cx(styles.box, className)}>
       {track}
       {value === null
         ? null
-        : marks.map((mark) => (
+        : marks?.map((mark, index) => (
             <i
-              key={mark.at}
+              key={index}
               aria-hidden="true"
-              title={mark.label}
               className={cx(styles.mark, styles[mark.state])}
               style={{ left: `${Math.min(100, Math.max(0, mark.at))}%` }}
             />

@@ -1,3 +1,5 @@
+export const AGE_SUFFIX = { minute: "m", hour: "h", day: "d", week: "w" } as const;
+
 export type Age = { unit: "now" | "date" } | { unit: "minute" | "hour" | "day" | "week"; count: number };
 
 // How long ago `seconds` was, in the coarsest unit it rounds to: just now under 45 seconds, then minutes,

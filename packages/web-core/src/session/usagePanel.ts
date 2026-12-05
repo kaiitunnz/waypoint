@@ -1,7 +1,7 @@
 import { humaniseBackend, type BackendCatalog } from "../backends";
 import { UNIFIED_TOKEN_LABELS, unifyTokens } from "../tokens";
 import { formatCompactNumber } from "../telemetry";
-import type { SessionContextUsage, SessionRecord, SessionTokenUsage } from "../types";
+import type { ContextWatchSummary, SessionContextUsage, SessionRecord, SessionTokenUsage } from "../types";
 import {
   clampPercent,
   formatRelativeTime,
@@ -12,6 +12,7 @@ import {
   type UsageTone,
 } from "../usage";
 import { formatResetsIn } from "../usageSummary";
+import { thresholdMarks, type WatchMark } from "./contextWatch";
 
 // Versioned so a future shape change can coexist with an old saved value.
 export const USAGE_POPOVER_SIZE_KEY = "waypoint.usage-popover-size.v1";
@@ -73,6 +74,9 @@ export interface UsagePanelModel {
   contextUsage: SessionContextUsage | null;
   tokenUsage: SessionTokenUsage | null;
   rateLimitUsage: SessionRecord["rate_limit_usage"] | null;
+  // The context watch on the session, and its thresholds on the context bar.
+  contextWatch: ContextWatchSummary | null;
+  contextMarks: WatchMark[];
   // Whether there is anything to open a panel for.
   hasUsage: boolean;
   // The clamped context fill, or null when it is unknown.
@@ -105,6 +109,7 @@ export function usagePanelModel(session: SessionRecord | null, catalog?: Backend
   const contextUsage = session?.context_usage ?? null;
   const tokenUsage = session?.session_token_usage ?? null;
   const rateLimitUsage = session?.rate_limit_usage ?? null;
+  const contextWatch = session?.context_watch ?? null;
 
   const percent = contextUsage ? contextUsagePercent(contextUsage) : null;
   const contextPercent = clampPercent(percent);
@@ -157,6 +162,8 @@ export function usagePanelModel(session: SessionRecord | null, catalog?: Backend
     contextUsage,
     tokenUsage,
     rateLimitUsage,
+    contextWatch,
+    contextMarks: contextWatch ? thresholdMarks(contextWatch, contextUsage) : [],
     hasUsage: contextUsage !== null || tokenUsage !== null || rateLimitUsage !== null,
     contextPercent,
     contextTone,

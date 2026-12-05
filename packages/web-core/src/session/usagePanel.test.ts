@@ -121,6 +121,26 @@ describe("sessionCoverageLabel", () => {
   });
 });
 
+describe("usagePanelModel and a context watch", () => {
+  const watch = { lead_id: "lead-1", first: 0.6, second: 0.7, phase: "normal", level: "armed" } as const;
+
+  it("carries the watch and its thresholds on the context bar", () => {
+    const model = usagePanelModel(session({ context_usage: context({ used_tokens: 650_000 }), context_watch: { ...watch } }));
+    expect(model.contextWatch).toMatchObject({ lead_id: "lead-1" });
+    expect(model.contextMarks.map((mark) => [mark.at, mark.state])).toEqual([
+      [60, "crossed"],
+      [70, "ahead"],
+    ]);
+  });
+
+  it("has neither for a session without a watch, or a watch without a reading", () => {
+    expect(usagePanelModel(session({ context_usage: context() }))).toMatchObject({ contextWatch: null, contextMarks: [] });
+    const unread = usagePanelModel(session({ context_watch: { ...watch } }));
+    expect(unread.contextWatch).not.toBeNull();
+    expect(unread.contextMarks).toEqual([]);
+  });
+});
+
 describe("usageBars", () => {
   const NOW = Date.parse("2026-01-01T00:00:00Z");
   const bars = (patch: Partial<SessionRecord>) => usageBars(usagePanelModel(session(patch)), NOW);

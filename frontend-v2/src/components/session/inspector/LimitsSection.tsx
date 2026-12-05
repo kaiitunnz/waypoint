@@ -4,7 +4,6 @@ import { useState } from "react";
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
-import { thresholdMarks } from "@waypoint/web-core/session/contextWatch";
 import { usageBars, usagePanelModel } from "@waypoint/web-core/session/usagePanel";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
@@ -36,10 +35,9 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
   const controls = useWatchControls(session, onSession);
   const model = usagePanelModel(session, catalog);
   const bars = usageBars(model, now);
-  const watch = session.context_watch ?? null;
+  const watch = model.contextWatch;
   // A watch shows its row even before the first reading.
   if (bars.length === 0 && !watch) return null;
-  const marks = watch ? thresholdMarks(watch, model.contextUsage) : undefined;
 
   return (
     <>
@@ -76,7 +74,7 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
                 value={bar.percent}
                 tone={meterTone(bar.tone, bar.kind === "context" ? "working" : "calm")}
                 label={bar.label}
-                marks={bar.kind === "context" ? marks : undefined}
+                marks={bar.kind === "context" ? model.contextMarks : undefined}
                 className={styles.meter}
               />
             </li>
@@ -88,7 +86,6 @@ export function LimitsSection({ session, catalog, onSession }: LimitsSectionProp
         <UsagePanel
           model={model}
           catalog={catalog}
-          session={session}
           controls={controls}
           onRefresh={() => void refresh()}
           refreshing={refreshing}

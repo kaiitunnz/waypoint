@@ -15,19 +15,24 @@
 
 .name {
   min-width: 0;
+}
+
+.wrap {
   overflow-wrap: anywhere;
 }
 
+/* An id, not a name. */
+.mono {
+  font-family: var(--mono);
+  font-size: var(--f-code);
+  letter-spacing: -0.01em;
+}
+
+/* One line: the title gives way, and the reason stays where the cut leaves it. */
 .truncate {
   display: flex;
   flex: 1 1 auto;
   white-space: nowrap;
-}
-
-.truncate .name {
-  overflow: hidden;
-  overflow-wrap: normal;
-  text-overflow: ellipsis;
 }
 
 .gone {

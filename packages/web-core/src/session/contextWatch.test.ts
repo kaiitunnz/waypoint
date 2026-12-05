@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { ContextWatchSummary, SessionContextUsage, SessionRecord } from "../types";
 import {
-  agoLong,
   agoShort,
-  canHold,
+  holdAction,
   isHeld,
   leadLine,
+  leadNeedsRead,
   lookupLead,
   thresholdMarks,
   watchDetail,
@@ -81,30 +81,42 @@ describe("watchState", () => {
   });
 });
 
-describe("ago", () => {
+describe("agoShort", () => {
+  const SECOND = 1000;
+  const HOUR = 60 * MINUTE;
+  const DAY = 24 * HOUR;
+  const at = (ms: number) => agoShort(ago(ms), NOW);
+
   it("is terse in the Overview", () => {
-    expect(agoShort(ago(5_000), NOW)).toBe("just now");
-    expect(agoShort(ago(2 * MINUTE), NOW)).toBe("2m ago");
-    expect(agoShort(ago(3 * 60 * MINUTE), NOW)).toBe("3h ago");
-    expect(agoShort(ago(26 * 60 * MINUTE), NOW)).toBe("1d ago");
+    expect(at(5 * SECOND)).toBe("just now");
+    expect(at(2 * MINUTE)).toBe("2m ago");
+    expect(at(3 * HOUR)).toBe("3h ago");
+    expect(at(26 * HOUR)).toBe("1d ago");
+    expect(at(10 * DAY)).toBe("1w ago");
   });
 
-  it("is in words in the popover", () => {
-    expect(agoLong(ago(0), NOW)).toBe("now");
-    expect(agoLong(ago(12_000), NOW)).toBe("12 seconds ago");
-    expect(agoLong(ago(2 * MINUTE), NOW)).toBe("2 minutes ago");
-    expect(agoLong(ago(60 * MINUTE), NOW)).toBe("1 hour ago");
-    expect(agoLong(ago(48 * 60 * MINUTE), NOW)).toBe("2 days ago");
+  it("rounds to the nearest unit and promotes at the edges", () => {
+    expect(at(44 * SECOND)).toBe("just now");
+    expect(at(45 * SECOND)).toBe("1m ago");
+    expect(at(89 * SECOND)).toBe("1m ago");
+    expect(at(90 * SECOND)).toBe("2m ago");
+    expect(at(59 * MINUTE + 29 * SECOND)).toBe("59m ago");
+    expect(at(59 * MINUTE + 30 * SECOND)).toBe("1h ago");
+    expect(at(23 * HOUR + 29 * MINUTE)).toBe("23h ago");
+    expect(at(23 * HOUR + 30 * MINUTE)).toBe("1d ago");
+    expect(at(36 * HOUR)).toBe("2d ago");
   });
 
-  it("reads a time ahead of the server's clock as now", () => {
-    expect(agoShort(ago(-30_000), NOW)).toBe("just now");
-    expect(agoLong(ago(-30_000), NOW)).toBe("now");
+  it("gives a date once it is weeks old", () => {
+    expect(at(60 * DAY)).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/);
+  });
+
+  it("reads a time ahead of the server's clock as just now", () => {
+    expect(at(-30 * SECOND)).toBe("just now");
   });
 
   it("says nothing of a time it cannot read", () => {
     expect(agoShort("later", NOW)).toBeNull();
-    expect(agoLong("later", NOW)).toBeNull();
   });
 });
 
@@ -152,14 +164,25 @@ describe("watchDetail", () => {
     });
   });
 
-  it("gives any other state its last alert, once there has been one", () => {
-    expect(detail({ phase: "deferred", alerted_at: ago(9 * MINUTE) })).toMatchObject({
-      gloss: "Waiting for a natural stop.",
-      line: "Deferred until it stops",
-      lastAlert: "9 minutes ago",
-      when: null,
-    });
-    expect(detail({ phase: "deferred" }).lastAlert).toBeNull();
+  it("gives any state but Alerted its last alert, once there has been one", () => {
+    const states: Partial<ContextWatchSummary>[] = [
+      { level: "armed" },
+      { phase: "deferred" },
+      { phase: "parking" },
+      { phase: "compacting" },
+      { phase: "user-held" },
+      { lead_gone: true },
+    ];
+    for (const patch of states) {
+      expect(detail({ ...patch, alerted_at: ago(9 * MINUTE) })).toMatchObject({ lastAlert: "9 minutes ago", when: null });
+      expect(detail(patch).lastAlert).toBeNull();
+    }
+    expect(detail({ phase: "deferred", alerted_at: ago(9 * MINUTE) }).line).toBe("Deferred until it stops");
+  });
+
+  it("says nothing of an alert time it cannot read", () => {
+    expect(detail({ level: "first", alerted_at: "not a time" })).toMatchObject({ when: null, lastAlert: null });
+    expect(detail({ phase: "deferred", alerted_at: "not a time" }).lastAlert).toBeNull();
   });
 
   it("carries what a deferral or a park is waiting for in the state line, and nothing in the others", () => {
@@ -192,16 +215,21 @@ describe("watchDetail", () => {
 });
 
 describe("holding", () => {
-  it("disables a hold only while a pair is running", () => {
-    expect(canHold(summary())).toBe(true);
-    expect(canHold(summary({ phase: "compacting", pair_running: false }))).toBe(true);
-    expect(canHold(summary({ phase: "compacting", pair_running: true }))).toBe(false);
-    expect(canHold(summary({ phase: "user-held", pair_running: true }))).toBe(false);
+  it("offers Hold, disabled only while a pair is running", () => {
+    expect(holdAction(summary())).toEqual({ label: "Hold", disabled: false });
+    expect(holdAction(summary({ phase: "compacting", pair_running: false }))).toEqual({ label: "Hold", disabled: false });
+    expect(holdAction(summary({ phase: "compacting", pair_running: true }))).toEqual({ label: "Hold", disabled: true });
+    expect(holdAction(summary({ pair_running: true, lead_gone: true }))).toEqual({ label: "Hold", disabled: true });
+  });
+
+  it("offers Release while held, and never blocks it", () => {
+    expect(holdAction(summary({ phase: "user-held" }))).toEqual({ label: "Release", disabled: false });
+    expect(holdAction(summary({ phase: "user-held", pair_running: true }))).toEqual({ label: "Release", disabled: false });
   });
 
   it("is held in the user-held phase alone", () => {
     expect(isHeld(summary({ phase: "user-held" }))).toBe(true);
-    expect(isHeld(summary({ phase: "deferred" }))).toBe(false);
+    for (const phase of ["normal", "deferred", "parking", "compacting"] as const) expect(isHeld(summary({ phase }))).toBe(false);
   });
 });
 
@@ -220,11 +248,15 @@ describe("thresholdMarks", () => {
     expect(thresholdMarks(summary(), usage(600)).map((mark) => mark.state)).toEqual(["crossed", "ahead"]);
   });
 
-  it("labels each mark with its threshold", () => {
-    expect(thresholdMarks(summary({ first: 0.5, second: 0.85 }), usage(100)).map((mark) => mark.label)).toEqual([
-      "Alert at 50%",
-      "Alert at 85%",
-    ]);
+  it("puts each mark at its threshold, rounded to a whole percent", () => {
+    expect(thresholdMarks(summary({ first: 0.5, second: 0.85 }), usage(100)).map((mark) => mark.at)).toEqual([50, 85]);
+    expect(thresholdMarks(summary({ first: 0.604, second: 0.606 }), usage(100)).map((mark) => mark.at)).toEqual([60, 61]);
+  });
+
+  it("keeps the marks lit while a compaction or a deferral is under way", () => {
+    for (const phase of ["compacting", "parking", "deferred"] as const) {
+      expect(thresholdMarks(summary({ phase }), usage(630)).map((mark) => mark.state)).toEqual(["crossed", "ahead"]);
+    }
   });
 
   it("quiets the marks while held or without a lead", () => {
@@ -249,8 +281,9 @@ describe("thresholdMarks", () => {
 describe("lead lookup", () => {
   const none = new Map<string, SessionRecord | null>();
 
-  it("is unknown until the feed has loaded", () => {
+  it("is unknown until the feed has loaded, whatever was read", () => {
     expect(lookupLead(null, "lead-1", none)).toEqual({ kind: "unknown" });
+    expect(lookupLead(null, "lead-1", new Map([["lead-1", record("lead-1", "Read")]]))).toEqual({ kind: "unknown" });
   });
 
   it("finds a lead in the feed, which wins over a stale read", () => {
@@ -270,26 +303,39 @@ describe("lead lookup", () => {
     });
     expect(lookupLead(feed, "lead-1", new Map([["lead-1", null]]))).toEqual({ kind: "missing" });
   });
+
+  it("needs a read only for a lead the loaded feed does not list", () => {
+    expect(leadNeedsRead(null, "lead-1")).toBe(false);
+    expect(leadNeedsRead([record("lead-1", "Lead")], "lead-1")).toBe(false);
+    expect(leadNeedsRead([record("other", "Other")], "lead-1")).toBe(true);
+  });
 });
 
 describe("leadLine", () => {
   it("shows the title of a lead that is there", () => {
-    expect(leadLine(summary(), { kind: "found", title: "Backend lead" })).toEqual({ title: "Backend lead", suffix: null });
+    expect(leadLine(summary(), { kind: "found", title: "Backend lead" })).toEqual({
+      title: "Backend lead",
+      machine: false,
+      suffix: null,
+    });
   });
 
-  it("marks a lead that exited, and one that was deleted", () => {
+  it("marks a lead that exited, and one that was deleted, which can only be named by its id", () => {
     expect(leadLine(summary({ lead_gone: true }), { kind: "found", title: "Backend lead" })).toEqual({
       title: "Backend lead",
+      machine: false,
       suffix: "exited",
     });
-    expect(leadLine(summary({ lead_gone: true }), { kind: "missing" })).toEqual({ title: "lead-1", suffix: "deleted" });
+    expect(leadLine(summary({ lead_gone: true }), { kind: "missing" })).toEqual({ title: "lead-1", machine: true, suffix: "deleted" });
+    expect(leadLine(summary(), { kind: "missing" })).toEqual({ title: "lead-1", machine: true, suffix: "deleted" });
   });
 
   it("shows the id, and no wrong word, until the lead is known", () => {
-    expect(leadLine(summary({ lead_gone: true }), { kind: "unknown" })).toEqual({ title: "lead-1", suffix: null });
+    expect(leadLine(summary({ lead_gone: true }), { kind: "unknown" })).toEqual({ title: "lead-1", machine: true, suffix: null });
   });
 
-  it("falls back to the id for an untitled lead", () => {
-    expect(leadLine(summary(), { kind: "found", title: "  " })).toEqual({ title: "lead-1", suffix: null });
+  it("falls back to the id for an untitled lead, but not for a title that is the same text", () => {
+    expect(leadLine(summary(), { kind: "found", title: "  " })).toEqual({ title: "lead-1", machine: true, suffix: null });
+    expect(leadLine(summary(), { kind: "found", title: "lead-1" })).toEqual({ title: "lead-1", machine: false, suffix: null });
   });
 });

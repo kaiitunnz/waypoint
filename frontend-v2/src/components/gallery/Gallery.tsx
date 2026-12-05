@@ -197,8 +197,8 @@ export function Gallery() {
           label="Thresholds reached"
           value={63}
           marks={[
-            { at: 60, state: "crossed", label: "Alert at 60%" },
-            { at: 70, state: "ahead", label: "Alert at 70%" },
+            { at: 60, state: "crossed" },
+            { at: 70, state: "ahead" },
           ]}
           className={styles.meter}
         />

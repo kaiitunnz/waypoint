@@ -2,7 +2,9 @@
 
 import { watchDetail } from "@waypoint/web-core/session/contextWatch";
 import type { ContextWatchSummary } from "@waypoint/web-core/types";
+import { splitPath } from "@waypoint/web-core/workspacePaths";
 
+import { PathLabel } from "@/components/session/cards/PathLabel";
 import { Lead } from "@/components/session/watch/Lead";
 import { WatchControls } from "@/components/session/watch/WatchControls";
 import type { WatchControlsApi } from "@/components/session/watch/useWatchControls";
@@ -16,8 +18,6 @@ interface WatchBlockProps {
   controls: WatchControlsApi;
 }
 
-// The context watch beside the window it watches: its state, what that means, who
-// leads it, and the means to hold or stop it.
 export function WatchBlock({ summary, now, controls }: WatchBlockProps) {
   const detail = watchDetail(summary, now);
   return (
@@ -27,7 +27,7 @@ export function WatchBlock({ summary, now, controls }: WatchBlockProps) {
         <WatchControls summary={summary} controls={controls} />
       </header>
       <p className={styles.line}>
-        <span className={cx(styles.watchState, detail.state.warn && styles.partial)}>{detail.line}</span>
+        <span className={cx(styles.watchState, detail.state.warn && styles.warn)}>{detail.line}</span>
         {detail.when ? <span className={styles.watchWhen}>{detail.when}</span> : null}
       </p>
       {detail.gloss ? <p className={styles.muted}>{detail.gloss}</p> : null}
@@ -51,7 +51,9 @@ export function WatchBlock({ summary, now, controls }: WatchBlockProps) {
         {detail.notes ? (
           <div className={styles.full}>
             <dt>Notes</dt>
-            <dd className={styles.code}>{detail.notes}</dd>
+            <dd>
+              <PathLabel {...splitPath(detail.notes)} full={detail.notes} />
+            </dd>
           </div>
         ) : null}
         {detail.prompts.length > 0 ? (

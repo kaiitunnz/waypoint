@@ -1,5 +1,5 @@
-/* Level with the Usage button's text, without growing the heading. The Usage button
-   is the tallest part, so the heading keeps its height where there is none. */
+/* Level with the Usage button's text, without growing the heading. The minimum height is the
+   Usage button's (`Button` size sm), so the heading keeps its height where there is none. */
 .actions {
   display: inline-flex;
   align-items: baseline;

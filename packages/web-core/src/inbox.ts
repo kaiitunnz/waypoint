@@ -1,5 +1,5 @@
 import type { InboxBlockSubmit, InboxListPage } from "./api";
-import { ageOf } from "./age";
+import { AGE_SUFFIX, ageOf } from "./age";
 import { serverNow } from "./serverClock";
 import { toggleSelection } from "./session/askQuestion";
 import type {
@@ -107,8 +107,6 @@ export function updatedToday(items: InboxItem[], now: number = serverNow()): Inb
 }
 
 // ─── Display ───
-
-const AGE_SUFFIX = { minute: "m", hour: "h", day: "d", week: "w" } as const;
 
 export function inboxRelativeTime(value: string, now: number = serverNow()): string {
   const then = new Date(value).getTime();

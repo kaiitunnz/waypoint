@@ -76,7 +76,6 @@ export function UsageControl({ session, catalog, onSession }: UsageControlProps)
         <UsagePanel
           model={model}
           catalog={catalog}
-          session={session}
           controls={controls}
           onRefresh={() => void refresh()}
           refreshing={refreshing}

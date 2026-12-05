@@ -17,12 +17,13 @@ type RelativeTimeUnit = "second" | "minute" | "hour" | "day";
 // Shared by the verbose and terse relative-time formatters below.
 function relativeTimeParts(
   value: string,
+  now: number = serverNow(),
 ): { value: number; unit: RelativeTimeUnit } | null {
   const timestamp = Date.parse(value);
   if (!Number.isFinite(timestamp)) {
     return null;
   }
-  const diffSeconds = Math.round((timestamp - serverNow()) / 1000);
+  const diffSeconds = Math.round((timestamp - now) / 1000);
   const absSeconds = Math.abs(diffSeconds);
   if (absSeconds < 60) {
     return { value: diffSeconds, unit: "second" };
@@ -36,8 +37,8 @@ function relativeTimeParts(
   return { value: Math.round(diffSeconds / 86400), unit: "day" };
 }
 
-export function formatRelativeTime(value: string): string {
-  const parts = relativeTimeParts(value);
+export function formatRelativeTime(value: string, now: number = serverNow()): string {
+  const parts = relativeTimeParts(value, now);
   if (!parts) {
     return "Unknown";
   }

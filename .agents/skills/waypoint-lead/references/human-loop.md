@@ -9,8 +9,8 @@
 
 - Name work by what it does; replace internal codes with plain words.
 - One decision per question, with the options, your recommendation and why.
-- After setup, post through the inbox (`waypoint` skill, `references/inbox.md`): `required: true` on every question and approval, `--attach` for files.
-- At once, run `waypoint inbox wait <id> --until resolved` as a background job (without such jobs: `environment.md`, "Waking"), and record the item and the job in the runbook. Tell the worker its question is with the human.
+- After setup, ask where the setup says: in the conversation, with the ask-question tool, or through the inbox (`waypoint` skill, `references/inbox.md`), with `required: true` on every question and approval and `--attach` for files. Record the question in the runbook and tell the worker its question is with the human.
+- For an inbox item, at once run `waypoint inbox wait <id> --until resolved` as a background job (without such jobs: `environment.md`, "Waking"), and record the item and the job in the runbook.
 - Read the item only once the wait returns `resolved`, then act on all its answers and reply notes together. Answers in one item can qualify each other, so a partly answered item is neither read nor acted on.
 - A wait that ends in a timeout or `gone` is reported as that; it is no reason to read the item early.
 - A question the human raises in your session is answered there.

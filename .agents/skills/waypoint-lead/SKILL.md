@@ -23,6 +23,7 @@ Before the first item, while the human is with you, ask (ask-question tool) them
 - **Workers:** the preset or presets. Check each (`waypoint-subagents`, `references/permissions.md`); a sandboxed agent may not reach the `waypoint` CLI to message you.
 - **Merging:** who merges.
 - **Human review:** which pull requests the human reviews before the merge.
+- **Questions:** where you ask them from now on: in this conversation, with the ask-question tool, or through the Waypoint inbox, which reaches their phone.
 - **Deploys:** whether you, and workers from their worktrees (unmerged code in front of the human), may deploy and restart services, and what needs asking first.
 - **Dev-loop line and finalization gate:** their wording for what starts a worker and what finishes it, or your offer of the defaults.
 

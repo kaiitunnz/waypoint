@@ -480,14 +480,15 @@ def test_a_file_with_no_own_record_has_no_lineage(
     assert script.own_lineage(str(path), C) is None
 
 
+@pytest.mark.parametrize("sessions", ["none", []], ids=["not a list", "empty"])
 def test_a_lineage_record_without_entries_keeps_the_one_before_it(
-    tmp_path: Path,
+    tmp_path: Path, sessions: Any
 ) -> None:
     path = write_jsonl(
         tmp_path / f"{C}.jsonl",
         [
             derived(C, (P, "branch")),
-            {"type": "derived-from", "sessionId": C, "sessions": "none"},
+            {"type": "derived-from", "sessionId": C, "sessions": sessions},
         ],
     )
 

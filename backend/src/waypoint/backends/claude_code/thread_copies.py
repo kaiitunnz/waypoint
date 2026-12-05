@@ -81,8 +81,8 @@ class ThreadLineage:
     # Whether it begins with copied records: ``False`` once its first conversation
     # record is not one, ``None`` while its head shows neither.
     copied: bool | None
-    # The ``(thread id, via)`` entries of the last ``derived-from`` record it wrote
-    # under its own id; ``None`` when it wrote none, or when ``copied`` is ``False``.
+    # The ``(thread id, via)`` entries of its ``derived-from`` record under its own
+    # id; ``None`` when it wrote none, or when ``copied`` is ``False``.
     lineage: tuple[tuple[str, str], ...] | None
 
 

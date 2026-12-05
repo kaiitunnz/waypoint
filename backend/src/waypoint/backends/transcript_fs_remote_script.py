@@ -236,9 +236,6 @@ def op_find_clear_successors(root, pattern, parent_id, max_age_seconds):
     emit({"ids": find_clear_successors(root, pattern, parent_id, max_age)})
 
 
-# The entries of the last ``derived-from`` record written under ``thread_id`` among
-# ``lines``, as ``[id, via]`` pairs, or None. A Waypoint fork is a byte copy whose
-# records carry the source's id, so it has none under its own.
 def _entries(record):
     sessions = record.get("sessions")
     if not isinstance(sessions, list):
@@ -250,6 +247,9 @@ def _entries(record):
     ]
 
 
+# The entries of the last ``derived-from`` record written under ``thread_id`` among
+# ``lines``, as ``[id, via]`` pairs, or None. A Waypoint fork is a byte copy whose
+# records carry the source's id, so it has none under its own.
 def _last_own_lineage(lines, thread_id):
     lineage = None
     for line in lines:

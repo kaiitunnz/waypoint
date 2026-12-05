@@ -1343,11 +1343,9 @@ class SessionRuntime:
           explicit ``env=`` dict, so fold ``os.environ`` under the plugin's
           ``default_env``, ``launch_env`` and ``extra_env``.
         - **Remote** (SSH target): the command runs through the target's login
-          shell, so send the launch's layers (``default_env``, the target's
-          ``remote_env``, ``launch_env``, ``extra_env``) without ``os.environ``.
-          Folding ``os.environ`` here would
-          splice the local ``PATH`` into the remote command and resolve the
-          wrong remote binary.
+          shell, so send the launch's layers (see ``_plugin_env``) without
+          ``os.environ``. Folding ``os.environ`` here would splice the local
+          ``PATH`` into the remote command and resolve the wrong remote binary.
         """
         plugin = self.registry.get(backend)
         if launch_target is not None:

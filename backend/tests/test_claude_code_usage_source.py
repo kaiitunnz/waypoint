@@ -377,11 +377,9 @@ async def test_a_record_longer_than_a_read_does_not_stall_the_source(
     )
     path = transcript_path("/repo/app", thread_id, str(tmp_path))
     path.parent.mkdir(parents=True)
-    long_record: dict[str, object] = {
-        "type": "user",
-        "message": {"content": "x" * (2 * READ_LIMIT)},
-    }
-    path.write_bytes(_jsonl(long_record, _assistant_record()))
+    long_record = _assistant_record()
+    long_record["message"]["content"][0]["text"] = "x" * (2 * READ_LIMIT)
+    path.write_bytes(_jsonl(long_record))
 
     assert await source._drain() is True
     drains = 1
@@ -390,4 +388,5 @@ async def test_a_record_longer_than_a_read_does_not_stall_the_source(
 
     assert drains >= 2
     runtime.update_session_fields.assert_called_once()
+    runtime.publish_token_usage_record.assert_called_once()
     assert source._offset == path.stat().st_size

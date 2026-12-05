@@ -417,10 +417,9 @@ class BackendPlugin(Protocol):
     # plugins that omit it fall back to a session-scoped dashboard bucket.
     # Kept off the Protocol surface for the same predating-plugin reason.
     #
-    # ``default_env: dict[str, str]`` is env the agent runs better with, which a
-    # target's ``remote_env``, a session's ``launch_env`` and ``extra_env``
-    # override, in that order; plugins that omit it add none. Kept off the Protocol
-    # surface for the same predating-plugin reason.
+    # ``default_env: dict[str, str]`` is env the agent runs better with, layered
+    # under the others by ``runtime._plugin_env``; plugins that omit it add none.
+    # Kept off the Protocol surface for the same predating-plugin reason.
     #
     # ``validate_new_session_selection(runtime, model, effort, launch_target_id)
     # -> None`` is another optional method, mixed in via
@@ -449,8 +448,8 @@ class BackendPlugin(Protocol):
     launch_target_schema: type[PluginLaunchTargetConfig]
     # Env vars the plugin requires on every tmux-wrapped CLI invocation
     # (local and SSH-remote). Merged into the launch command in
-    # ``_command_for_backend``; the user-supplied target ``remote_env``
-    # overrides on key collision so explicit yaml config still wins.
+    # ``_command_for_backend`` over the target's ``remote_env`` and a session's
+    # launch env, as ``runtime._plugin_env`` layers them.
     extra_env: dict[str, str]
 
     def transport_view(self, runtime: "SessionRuntime") -> TransportAdapter:

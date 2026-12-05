@@ -309,6 +309,11 @@ class TranscriptTailer:
             await follow_relocation(self._runtime, self._session_id, relocated)
         return len(read.data) >= READ_LIMIT
 
+    async def _drain_rest(self) -> None:
+        """Read what the transcript holds now, as many reads as that takes."""
+        while await self._drain(force=True):
+            pass
+
     async def _catch_up(self) -> None:
         """Read a copy to its end at once, which a remote source's poll cadence
         would spread over many seconds."""
@@ -499,8 +504,7 @@ class TranscriptTailer:
     async def _loop(self) -> None:
         while True:
             if self._stop_requested:
-                while await self._drain(force=True):
-                    pass
+                await self._drain_rest()
                 return
             session = self._runtime.storage.get_session(self._session_id)
             if session is None:
@@ -522,7 +526,7 @@ class TranscriptTailer:
                 # One final drain in case records landed between the status
                 # check and this point. ``force`` bypasses a remote source's
                 # poll cadence so a tail written in the last second isn't lost.
-                await self._drain(force=True)
+                await self._drain_rest()
                 return
 
             if self._live is not None:
@@ -548,7 +552,7 @@ class TranscriptTailer:
             if self._pane_check_elapsed >= _PANE_CHECK_INTERVAL:
                 self._pane_check_elapsed = 0.0
                 if not await self._pane_alive():
-                    await self._drain(force=True)
+                    await self._drain_rest()
                     await self._runtime._record_system_event(
                         self._session_id,
                         "Claude TUI session exited",

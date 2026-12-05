@@ -1343,8 +1343,9 @@ class SessionRuntime:
           explicit ``env=`` dict, so fold ``os.environ`` under the plugin's
           ``default_env``, ``launch_env`` and ``extra_env``.
         - **Remote** (SSH target): the command runs through the target's login
-          shell, so send only those three and the target's ``remote_env``, layered
-          as for a launch. Folding ``os.environ`` here would
+          shell, so send the launch's layers (``default_env``, the target's
+          ``remote_env``, ``launch_env``, ``extra_env``) without ``os.environ``.
+          Folding ``os.environ`` here would
           splice the local ``PATH`` into the remote command and resolve the
           wrong remote binary.
         """

@@ -418,8 +418,9 @@ class BackendPlugin(Protocol):
     # Kept off the Protocol surface for the same predating-plugin reason.
     #
     # ``default_env: dict[str, str]`` is env the agent runs better with, which a
-    # session's ``launch_env`` overrides; plugins that omit it add none. Kept off
-    # the Protocol surface for the same predating-plugin reason.
+    # target's ``remote_env``, a session's ``launch_env`` and ``extra_env``
+    # override, in that order; plugins that omit it add none. Kept off the Protocol
+    # surface for the same predating-plugin reason.
     #
     # ``validate_new_session_selection(runtime, model, effort, launch_target_id)
     # -> None`` is another optional method, mixed in via

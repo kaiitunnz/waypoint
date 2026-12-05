@@ -32,6 +32,7 @@ from waypoint.backends.claude_code.thread_copies import (
     CopyWatch,
     Hop,
     LiveCopySource,
+    OwnedThreads,
     ThreadLineage,
     copy_hops,
     newest_copy_hops,
@@ -271,15 +272,7 @@ class _FileSource(FedSource):
 
 
 def _copy_tailer(
-    source: _FileSource, runtime: MagicMock, **kwargs: Any
-) -> TranscriptTailer:
-    return TranscriptTailer(
-        "s1", source, runtime, MagicMock(), copy_boundary=source.copy_boundary, **kwargs
-    )
-
-
-def _copy_tailer_over(
-    source: LocalTranscriptByteSource, runtime: MagicMock, **kwargs: Any
+    source: _FileSource | LocalTranscriptByteSource, runtime: MagicMock, **kwargs: Any
 ) -> TranscriptTailer:
     return TranscriptTailer(
         "s1", source, runtime, MagicMock(), copy_boundary=source.copy_boundary, **kwargs
@@ -669,7 +662,7 @@ async def test_a_copy_of_several_reads_is_emitted_once_each_and_in_order(
         return read
 
     monkeypatch.setattr(source, "read_from", counting)
-    tailer = _copy_tailer_over(source, runtime)
+    tailer = _copy_tailer(source, runtime)
 
     await tailer._catch_up()
 
@@ -689,6 +682,22 @@ async def test_a_stopped_copy_tailer_still_reads_the_whole_copy() -> None:
 
     assert _texts(runtime) == [f"re t{i}" for i in range(4)]
     assert not tailer.catching_up
+
+
+async def test_a_stopped_tailer_reads_a_backlog_of_several_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tailer_mod, "READ_LIMIT", 300)
+    runtime = _runtime()
+    source = _FileSource(chunk=300)
+    source.append(*[r for i in range(6) for r in _turn(f"t{i}")])
+    assert source.size > 3 * 300
+    tailer = TranscriptTailer("s1", source, runtime, MagicMock())
+    tailer.stop()
+
+    await tailer.run()
+
+    assert _texts(runtime) == [f"re t{i}" for i in range(6)]
 
 
 async def test_a_tailer_on_a_missing_copy_stops_without_waiting_for_it() -> None:
@@ -975,7 +984,6 @@ async def test_a_source_that_cannot_name_its_process_thread_is_never_ticked(
     await asyncio.wait_for(task, 5)
 
     plugin.follow_process_thread.assert_not_called()
-    assert tailer._registry_elapsed == 0.0
 
 
 async def test_the_tick_follows_a_process_that_moved_onto_a_copy(
@@ -1642,6 +1650,36 @@ async def test_a_walk_over_copies_of_copies_stops_at_the_most_it_visits(
         Hop(thread) for thread in threads[1:4]
     ]
     assert chain.asked == threads[:3]
+
+
+async def test_a_copy_reached_through_two_parents_is_walked_once() -> None:
+    first, second, shared = (f"{i}" * 8 + "-0000-0000-0000-000000000000" for i in "abc")
+
+    class _Diamond:
+        def __init__(self) -> None:
+            self.asked: list[str] = []
+
+        def find_copy_successors(self, parent: str) -> list[CopyCandidate]:
+            self.asked.append(parent)
+            return {
+                P: [CopyCandidate(first, 1.0), CopyCandidate(second, 2.0)],
+                first: [CopyCandidate(shared, 3.0)],
+                second: [CopyCandidate(shared, 3.0)],
+            }.get(parent, [])
+
+    diamond = _Diamond()
+
+    assert await newest_copy_hops(diamond, P, _never) == [Hop(first), Hop(shared)]
+    assert diamond.asked.count(shared) == 1
+
+
+def test_a_thread_is_owned_by_another_session_but_not_by_the_asking_one() -> None:
+    mine = MagicMock(id="s1", transport_state={"thread_id": P})
+    other = MagicMock(id="s2", transport_state={"thread_id": D})
+    owned = OwnedThreads(lambda: [mine, other], "s1")
+
+    assert owned(D) is True
+    assert owned(P) is False
 
 
 class _ThreadSource:

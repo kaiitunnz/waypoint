@@ -17,9 +17,11 @@ actionable this tick" — a pre-first-turn missing file, an unresolved remote
 glob, a throttled poll, or a transport error backing off; the tailer does
 nothing (no offset advance, no discontinuity, no status change). ``observed=
 True`` (even with empty ``data``) means the tailer has a valid file observation
-and may parse and run its truncation checks. A source **never raises**: a
+and may parse and run its truncation checks. A read **never raises**: a
 background tailer loop treats a raised exception as fatal, so all remote failure
-modes degrade to an unobserved read that retries with backoff.
+modes degrade to an unobserved read that retries with backoff. The one lookup
+that raises is ``copy_boundary``, with ``TranscriptUnavailableError`` for a host
+that could not be asked; the tailer retries it.
 
 A source also reads the files around the transcript, off the tail loop's cursor:
 the transcript, its subagents' transcripts, and any file by path (the plan
@@ -248,7 +250,8 @@ class TranscriptByteSource(Protocol):
     def read_from(
         self, offset: int, *, metadata_only: bool = False, force: bool = False
     ) -> TranscriptRead:
-        """Read from ``offset``.
+        """Read from ``offset``, at most ``READ_LIMIT`` bytes: a full read means
+        more may follow.
 
         ``metadata_only`` asks for size + identity without fetching the body
         (start-at-end priming). ``force`` bypasses a source's poll cadence or

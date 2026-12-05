@@ -9,7 +9,7 @@ import pytest
 
 from waypoint.backends.claude_code.models import make_context_window_resolver
 from waypoint.backends.claude_code.usage_source import TranscriptContextUsageSource
-from waypoint.backends.claude_tty.byte_source import transcript_path
+from waypoint.backends.claude_tty.byte_source import READ_LIMIT, transcript_path
 from waypoint.schemas import BackendModelOption
 
 
@@ -360,3 +360,34 @@ async def test_dynamic_model_change_updates_window(tmp_path: Path) -> None:
         ].context_window_tokens
         == 200_000
     )
+
+
+@pytest.mark.asyncio
+async def test_a_record_longer_than_a_read_does_not_stall_the_source(
+    tmp_path: Path,
+) -> None:
+    runtime = _make_runtime(resolved_model="claude-sonnet-4-5")
+    thread_id = "11111111-1111-1111-1111-111111111111"
+    source = TranscriptContextUsageSource(
+        session_id="sess-1",
+        session_uuid=thread_id,
+        cwd="/repo/app",
+        runtime=runtime,
+        config_dir=str(tmp_path),
+    )
+    path = transcript_path("/repo/app", thread_id, str(tmp_path))
+    path.parent.mkdir(parents=True)
+    long_record: dict[str, object] = {
+        "type": "user",
+        "message": {"content": "x" * (2 * READ_LIMIT)},
+    }
+    path.write_bytes(_jsonl(long_record, _assistant_record()))
+
+    assert await source._drain() is True
+    drains = 1
+    while await source._drain():
+        drains += 1
+
+    assert drains >= 2
+    runtime.update_session_fields.assert_called_once()
+    assert source._offset == path.stat().st_size

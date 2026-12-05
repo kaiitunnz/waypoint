@@ -615,6 +615,35 @@ def test_there_is_no_boundary_until_the_own_lineage_is_written(tmp_path: Path) -
     assert script.copy_boundary(str(tmp_path / "missing.jsonl"), C) is None
 
 
+def test_a_fork_has_no_boundary_since_its_copied_records_follow_its_lineage(
+    tmp_path: Path,
+) -> None:
+    path = write_jsonl(tmp_path / f"{C}.jsonl", _native_fork(C, P, P))
+
+    assert script.own_lineage(str(path), C) == ([[P, "fork"]], None)
+
+
+def test_a_lineage_record_missing_its_newline_is_not_read_yet(tmp_path: Path) -> None:
+    records, boundary = _copy_with_boundary()
+    path = tmp_path / f"{C}.jsonl"
+    path.write_bytes(jsonl(*records)[: boundary - 1])
+
+    assert script.own_lineage(str(path), C) == (None, None)
+
+    path.write_bytes(jsonl(*records)[:boundary])
+    assert script.own_lineage(str(path), C) == ([[P, "branch"]], boundary)
+
+
+def test_a_thread_in_two_folders_is_read_from_the_one_written_last(
+    tmp_path: Path,
+) -> None:
+    now = time.time()
+    write_jsonl(tmp_path / "a" / f"{C}.jsonl", [prompt("old")], now - 60)
+    newer = write_jsonl(tmp_path / "b" / f"{C}.jsonl", [prompt("new")], now)
+
+    assert script._find_thread_file(str(tmp_path), "*/*.jsonl", C) == str(newer)
+
+
 def test_the_ops_are_dispatched_by_name(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

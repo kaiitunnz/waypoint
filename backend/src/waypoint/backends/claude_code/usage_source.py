@@ -18,7 +18,10 @@ from waypoint.backends.claude_code.models import (
     ClaudeContextWindowResolver,
     claude_context_window_for_model,
 )
-from waypoint.backends.claude_tty.byte_source import LocalTranscriptByteSource
+from waypoint.backends.claude_tty.byte_source import (
+    READ_LIMIT,
+    LocalTranscriptByteSource,
+)
 from waypoint.backends.context_usage_source import ContextUsageSource
 
 if TYPE_CHECKING:
@@ -48,6 +51,8 @@ class TranscriptContextUsageSource(ContextUsageSource):
         self._runtime = runtime
         self._context_window_resolver = context_window_resolver
         self._offset = 0
+        # The unterminated end of what was read: a record can span reads.
+        self._partial = b""
         self._context_usage_signature: (
             tuple[int, int | None, tuple[tuple[str, int], ...]] | None
         ) = None
@@ -55,17 +60,15 @@ class TranscriptContextUsageSource(ContextUsageSource):
     def _read_new_bytes(self) -> bytes:
         return self._source.read_from(self._offset).data
 
-    async def _drain(self) -> None:
+    async def _drain(self) -> bool:
+        """Read and publish what the transcript gained. True when the read was
+        full, so more may wait."""
         data = await asyncio.to_thread(self._read_new_bytes)
         if not data:
-            return
+            return False
 
-        lines = data.split(b"\n")
-        consumed = len(data)
-        if not data.endswith(b"\n"):
-            partial = lines.pop()
-            consumed -= len(partial)
-        self._offset += consumed
+        self._offset += len(data)
+        *lines, self._partial = (self._partial + data).split(b"\n")
 
         for raw_line in lines:
             line = raw_line.strip()
@@ -81,6 +84,7 @@ class TranscriptContextUsageSource(ContextUsageSource):
                 continue
             if record.get("type") == "assistant":
                 await self._maybe_publish_context_usage(record)
+        return len(data) >= READ_LIMIT
 
     async def _maybe_publish_context_usage(self, record: dict[str, Any]) -> None:
         message: dict[str, Any] = record.get("message") or {}
@@ -138,8 +142,8 @@ class TranscriptContextUsageSource(ContextUsageSource):
     async def run(self) -> None:
         try:
             while True:
-                await self._drain()
-                await asyncio.sleep(_POLL_INTERVAL)
+                # A full read: the rest is waiting.
+                await asyncio.sleep(0 if await self._drain() else _POLL_INTERVAL)
         except asyncio.CancelledError:
             raise
         except Exception:

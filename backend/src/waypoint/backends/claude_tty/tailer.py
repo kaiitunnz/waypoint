@@ -148,8 +148,8 @@ class TranscriptTailer:
         self._copy_watch = CopyWatch()
 
     def stop(self) -> None:
-        """Finish after one last forced drain, leaving dialog state for the next
-        tailer to adopt."""
+        """Finish after reading what the transcript holds, leaving dialog state for
+        the next tailer to adopt."""
         self._stop_requested = True
 
     @property
@@ -499,7 +499,8 @@ class TranscriptTailer:
     async def _loop(self) -> None:
         while True:
             if self._stop_requested:
-                await self._drain(force=True)
+                while await self._drain(force=True):
+                    pass
                 return
             session = self._runtime.storage.get_session(self._session_id)
             if session is None:

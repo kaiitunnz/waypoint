@@ -10,14 +10,14 @@ waypoint sessions watch compact <sid> --grounding proceed|park
 
 Use `phase.grounding` as recorded by `phase` or `park`. If `compaction.noted_at` is set, the target has compacted since the compaction began (since it parked, when only a park was sent): pass `--grounding-only`.
 
-`compact` refuses a target at `interrupted` or `error`, or at `waiting_input` unless `awaiting_answer` is true; that target counts as idle below. Otherwise the pair goes out by what the target's transport can do:
+`compact` refuses a target at `interrupted` or `error`, or at `waiting_input` unless `awaiting_answer` is true. Read its events (`waypoint sessions events <sid> --compact --messages 30`): when it sits at its prompt and compacting loses nothing, such as a turn ended by an interrupt, re-run with `--force`; otherwise tell the human. A target at `waiting_input` with `awaiting_answer` counts as idle below. The pair goes out by what the target's transport can do:
 
 - **A transport that queues `/compact` until the turn ends** has it sent at once, so a refusal fails the command. An idle target gets the grounding right after it. A running turn would consume plain text, so the backend sends that target's grounding once the turn has ended.
 - **Any other transport** can't queue it, so `compact` returns at once and the backend sends both: `/compact` once the target is idle and quiet, then the grounding once the compaction has ended. Focus counts as not ready.
 
 With `park`, wait until the target has run a turn after the compaction note before sending follow-up work. With `proceed`, you are done.
 
-A refusal that names seconds left means a pair has just gone out: wait, then re-run only if it is still needed. `/compact not confirmed (send: unknown)` may still have landed, so read the events before re-running.
+A refusal that names seconds left means a pair has just gone out: wait, then re-run only if it is still needed. `/compact not confirmed (send: unknown)` may still have landed, so read the events before re-running. `--force` overrides either once the events show it is needed, and replaces a pair in flight that you no longer want.
 
 ## When a pair does not finish
 

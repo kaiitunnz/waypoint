@@ -24,14 +24,14 @@ waypoint sessions watch start <sid> [--lead <sid>] [--first 0.6 --second 0.7] [-
 waypoint sessions watch status [<sid>] [--all-leads]
 waypoint sessions watch set <sid> [--lead <sid>] [--first X --second Y] [--handoff <notes> | --no-handoff] [--prompt NAME=TEXT|@file ...] [--clear-prompt NAME ...]
 waypoint sessions watch phase <sid> <normal|deferred|parking|compacting|user-held> [--grounding proceed|park]
-waypoint sessions watch park <sid> --level first|second|redrive
-waypoint sessions watch compact <sid> --grounding proceed|park [--grounding-only]
-waypoint sessions watch self-compact --grounding proceed|park
+waypoint sessions watch park <sid> --level first|second|redrive [--force]
+waypoint sessions watch compact <sid> --grounding proceed|park [--grounding-only] [--force]
+waypoint sessions watch self-compact --grounding proceed|park [--force]
 waypoint sessions watch stop <sid>          # or --all, which covers the watches you lead
 waypoint sessions start ... --watch-context [--watch-first X --watch-second Y --watch-handoff <notes>]
 ```
 
-`--lead` defaults to your own session. `status` without a `<sid>` and `stop --all` cover the watches you lead unless you pass `--all-leads`. `status <sid>` prints one object, else an array. Fields you act on: `phase.phase`, `phase.grounding`, `level`, `cycle_id`, `pair_running`, `lead_gone`, `status`, `awaiting_answer`, `usage.pct`, `config`, `compaction.noted_at` and `recent_log`.
+`--force` goes past a refusal you have checked is safe to override: a target that is interrupted, errored or waiting, a pair in flight (it replaces it) or sent in the last minute, an unconfirmed send ([`compaction.md`](references/compaction.md)). `--lead` defaults to your own session. `status` without a `<sid>` and `stop --all` cover the watches you lead unless you pass `--all-leads`. `status <sid>` prints one object, else an array. Fields you act on: `phase.phase`, `phase.grounding`, `level`, `cycle_id`, `pair_running`, `lead_gone`, `status`, `awaiting_answer`, `usage.pct`, `config`, `compaction.noted_at` and `recent_log`.
 
 `--watch-context` on `sessions start` arms a watch on the new session with you as lead. A relative `--watch-handoff` resolves against the new session's working directory. If the watch cannot be armed, the session is already running: the command prints its id and exits non-zero; arm it with `start`.
 

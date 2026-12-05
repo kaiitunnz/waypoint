@@ -984,9 +984,9 @@ closes its open questions.
   successor `clear`, and a Waypoint fork is a byte copy whose records carry the
   source's id, so none of them is a copy. A thread another Waypoint session runs
   on is never followed. The lineage is read from the last MiB of the transcript;
-  when that holds copied records and no lineage, the copy has written none yet.
-  Otherwise the first record the copy wrote is searched for from the start of the
-  file, reading through the copied prefix.
+  a last MiB that holds copied records and no lineage means the copy has written
+  none yet, and one that holds neither sends the search for the first record the
+  copy wrote from the start of the file, through the copied prefix.
 - A local session's tailer checks the process's registry entry,
   `<config dir>/sessions/<pid>.json`, which must name the session's tmux pane.
   When it names a thread that the lineage shows to be a copy of the session's

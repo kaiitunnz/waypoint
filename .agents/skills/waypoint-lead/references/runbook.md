@@ -32,7 +32,7 @@ Read this runbook and that file after any compaction, restart or machine move.
 - Worker preset(s):
 - Merging:
 - Human review before merge:
-- Questions: conversation | inbox
+- Channel: conversation | inbox
 - Deploys and restarts:
 
 ## Project slots

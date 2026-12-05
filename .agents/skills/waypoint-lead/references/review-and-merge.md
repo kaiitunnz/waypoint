@@ -47,7 +47,7 @@ Confirm each finding, then send a fix message. The gate and the final review run
 
 ## The human's review
 
-Where the setup requires it, ask where the setup says ([`human-loop.md`](human-loop.md), "Asking"): a required approval (merge, or changes needed), screenshots or a running build, and the steps to try. On "changes needed", send a fix message, and ask again once you have reviewed the fix.
+Where the setup requires it, ask through the channel ([`human-loop.md`](human-loop.md), "Channel"): a required approval (merge, or changes needed), screenshots or a running build, and the steps to try. On "changes needed", send a fix message, and ask again once you have reviewed the fix.
 
 ## Merge
 

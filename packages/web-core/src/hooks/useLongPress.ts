@@ -7,11 +7,27 @@ import { HOLD_MS } from "./useHoldMenu";
 // A finger that drifts further than this is scrolling, not pressing.
 const SLOP_PX = 10;
 
-// A held touch on an element; the release that ends it does nothing, and a tap is left alone.
-export function useLongPress(onLongPress: (element: Element) => void) {
+function liftedOn(event: TouchEvent): boolean {
+  const { clientX, clientY } = event.changedTouches[0];
+  const box = event.currentTarget.getBoundingClientRect();
+  return clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom;
+}
+
+// A held touch on an element; the release that ends it clicks nothing, and a tap is left alone.
+// `onEnd` runs once for a press that fired: `lifted` is true when the finger lifts on the element,
+// false when it lifts off it or the touch is taken over.
+export function useLongPress(onLongPress: (element: Element) => void, onEnd?: (lifted: boolean) => void) {
   const timer = useRef<number | null>(null);
   const origin = useRef<{ x: number; y: number } | null>(null);
   const pressed = useRef(false);
+  // A press that fired and has not reported its end.
+  const unended = useRef(false);
+
+  const takenOver = () => {
+    if (!unended.current) return;
+    unended.current = false;
+    onEnd?.(false);
+  };
 
   const cancel = useCallback(() => {
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -22,6 +38,7 @@ export function useLongPress(onLongPress: (element: Element) => void) {
   return {
     onPointerDown: (event: PointerEvent) => {
       pressed.current = false;
+      takenOver();
       if (event.pointerType !== "touch") return;
       cancel();
       origin.current = { x: event.clientX, y: event.clientY };
@@ -29,6 +46,7 @@ export function useLongPress(onLongPress: (element: Element) => void) {
       timer.current = window.setTimeout(() => {
         timer.current = null;
         pressed.current = true;
+        unended.current = true;
         onLongPress(element);
       }, HOLD_MS);
     },
@@ -38,13 +56,20 @@ export function useLongPress(onLongPress: (element: Element) => void) {
     },
     onPointerUp: cancel,
     // A scroll that takes the touch over cancels the pointer.
-    onPointerCancel: cancel,
+    onPointerCancel: () => {
+      cancel();
+      takenOver();
+    },
+    onTouchCancel: takenOver,
     // Refusing the release stops its mouse events and click, which would otherwise
     // land on a sheet opened under the finger.
     onTouchEnd: (event: TouchEvent) => {
       if (!pressed.current) return;
       pressed.current = false;
       if (event.cancelable) event.preventDefault();
+      if (!unended.current) return;
+      unended.current = false;
+      if (onEnd) onEnd(liftedOn(event));
     },
     onClickCapture: (event: MouseEvent) => {
       if (!pressed.current) return;

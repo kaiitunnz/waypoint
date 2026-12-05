@@ -44,6 +44,25 @@
   min-height: 44px;
   padding: 2px 4px;
   border-radius: var(--r);
+  /* A long press here renames. */
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.held {
+  background: var(--fill-raised);
+}
+
+.field {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+.field input {
+  height: 44px;
+  padding: 0 3px;
 }
 
 .nameRow {
@@ -54,13 +73,17 @@
   color: var(--faint);
 }
 
-.name {
-  min-width: 0;
-  overflow: hidden;
+.name,
+.field {
   font-family: var(--serif);
   font-size: var(--f-head);
   font-weight: 600;
   line-height: 22px;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-strong);
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -16,6 +16,7 @@ interface SessionMenuActions {
   // A menu's choice: pinning acts at once, the rest open their dialog.
   onAction: (action: SessionAction, session: SessionRecord) => void;
   openDialog: (dialog: HomeDialog) => void;
+  rename: (session: SessionRecord, title: string) => Promise<void>;
   reattach: (sessionId: string) => Promise<void>;
   recordUpdate: (session: SessionRecord) => void;
   // Render once, beside the menus.
@@ -58,6 +59,7 @@ export function useSessionMenuActions({ onRemoved, onUpdated }: SessionMenuOptio
   return {
     onAction,
     openDialog: setDialog,
+    rename: confirmed.rename,
     reattach: actions.reattach,
     recordUpdate: confirmed.recordUpdate,
     dialogs: <SessionDialogs dialog={dialog} actions={confirmed} onClose={() => setDialog(null)} />,

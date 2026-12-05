@@ -141,7 +141,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     },
     [id, setSession],
   );
-  const { onAction, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated });
+  const { onAction, rename, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated });
   // A second reattach, from the menu or the question form, would restart the session the
   // first one restored; the ref stops a second tap before the next render.
   const [reconnecting, setReconnecting] = useState(false);
@@ -171,15 +171,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
 
   const agent = session ? agentModelLabel(session, catalog) : "";
   const agentName = (session && agentLabel(session, catalog)) || "Agent";
-  useEffect(() => {
-    if (!session) return;
-    const previous = document.title;
-    document.title = `${agentName} · ${session.title}`;
-    return () => {
-      document.title = previous;
-    };
-  }, [session, agentName]);
-
   // The chip's state is deferred with the turns: the transcript keeps its place only across a
   // change of turns, so a chip leaving on its own would shift the view.
   const live = useMemo(() => ({ events, hasOlder, loadingOlder }), [events, hasOlder, loadingOlder]);
@@ -311,7 +302,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   });
   const terminalMenu = <ActionMenu label="Terminal actions" title="Terminal" subtitle={agent} items={menus.terminal} />;
   const terminalViewRef = useRef<HTMLElement>(null);
-  const title = session?.title || "Session";
   const columns = panels.mode === "columns";
   const railColumn = panels.rail.inColumn;
   const sidePane: PanelControl =
@@ -540,10 +530,12 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
               <section ref={conversationRef} className={cx(styles.conv, terminalView && styles.terminal)} aria-label="Conversation">
                 {pointer ? (
                   <SessionHeader
-                    title={title}
+                    session={session}
+                    agentName={agentName}
+                    rename={rename}
                     standing={standing}
                     agent={agent}
-                    onTitle={switcher.open}
+                    onSwitch={switcher.open}
                     rail={panels.rail}
                     pane={sidePane}
                     view={viewSwitch}
@@ -552,11 +544,13 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                   />
                 ) : (
                   <SessionBar
-                    title={title}
+                    session={session}
+                    agentName={agentName}
+                    rename={rename}
                     standing={standing}
                     agent={agent}
                     othersNeedYou={othersNeedYou}
-                    onTitle={switcher.open}
+                    onSwitch={switcher.open}
                     rail={columns ? panels.rail : undefined}
                     pane={columns ? sidePane : undefined}
                     view={viewSwitch}

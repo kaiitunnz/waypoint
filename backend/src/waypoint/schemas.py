@@ -442,7 +442,7 @@ class ProviderUsageStatus(BaseModel):
     provider_type: str
     provider_label: str
     enabled: bool
-    # When the latest refresh began; an account it read has a last_success_at at or after this.
+    # When the latest refresh began; a bucket it read has a last_success_at at or after this.
     last_attempt_at: datetime | None = None
     last_success_at: datetime | None = None
     stale: bool = False

@@ -290,6 +290,7 @@ async def test_missing_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     result = await provider.refresh(force=True)
     assert result.errors == ["missing_token"]
     assert provider.status().error_counts.get("missing_token") == 1
+    assert provider.status().last_attempt_at is not None
     await provider.aclose()
 
 
@@ -632,6 +633,7 @@ async def test_an_account_read_is_stamped_with_the_attempt_that_read_it(
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     holding = [False]
+    forbidden = [False]
     reached = asyncio.Event()
     release = asyncio.Event()
 
@@ -641,6 +643,8 @@ async def test_an_account_read_is_stamped_with_the_attempt_that_read_it(
         if holding[0]:
             reached.set()
             await release.wait()
+        if forbidden[0]:
+            return httpx.Response(403, json={"ret_code": 1})
         return httpx.Response(200, json=_usage_ok([_row()]))
 
     provider = _provider(_storage(tmp_path), handler)
@@ -652,13 +656,21 @@ async def test_an_account_read_is_stamped_with_the_attempt_that_read_it(
 
         holding[0] = True
         refreshing = asyncio.create_task(provider.refresh(force=True))
-        await reached.wait()
+        await asyncio.wait_for(reached.wait(), 5)
         # A status read mid-refresh still describes the previous attempt, snapshots and all.
         assert provider.status().last_attempt_at == first
         release.set()
         await refreshing
         second = provider.status().last_attempt_at
         assert second is not None and second > first
+        assert provider.buckets()[0].last_success_at == second
+
+        # A refresh that fails is an attempt too: the account keeps its older success.
+        holding[0] = False
+        forbidden[0] = True
+        await provider.refresh(force=True)
+        third = provider.status().last_attempt_at
+        assert third is not None and third > second
         assert provider.buckets()[0].last_success_at == second
     finally:
         release.set()

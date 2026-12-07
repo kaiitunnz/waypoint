@@ -394,23 +394,23 @@ describe("buildAccounts", () => {
     });
   });
 
-  it("dates each card's problem by its own account, so one working credential does not date a failing one", () => {
+  it("dates each failing card's problem by its own account's last success, not the provider's", () => {
     const accounts = buildAccounts(
       response(
         [
-          providerBucket([win({})], { health: { stale: false, last_success_at: ago(2 * MINUTE) } }),
+          providerBucket([win({})], { health: { stale: true, last_success_at: ago(2 * HOUR) } }),
           providerBucket([win({})], {
             account_key: "two",
             account_label: "two@example.edu",
             health: { stale: true, last_success_at: ago(3 * DAY) },
           }),
         ],
-        [status({ error_counts: { permission_denied: 1 }, last_success_at: ago(2 * MINUTE) })],
+        [status({ error_counts: { permission_denied: 1 }, last_success_at: ago(DAY) })],
       ),
       null,
       NOW,
     );
-    expect(accounts.map((account) => account.problem?.when)).toEqual(["Last worked 2 minutes ago", "Last worked 3 days ago"]);
+    expect(accounts.map((account) => account.problem?.when)).toEqual(["Last worked 2 hours ago", "Last worked 3 days ago"]);
   });
 
   it("puts a provider's problem on the card whose account failed the latest attempt, not on one that worked", () => {
@@ -449,6 +449,15 @@ describe("buildAccounts", () => {
       key: "provider:lumid",
       problem: { text: "Token not accepted", when: "Last worked 1 minute ago" },
     });
+  });
+
+  it("keeps a provider's problem on a card that has no success time", () => {
+    const [card] = buildAccounts(
+      response([providerBucket([win({})], { health: { stale: true, last_success_at: null } })], [status({ error_counts: { network: 1 } })]),
+      null,
+      NOW,
+    );
+    expect(card.problem?.text).toBe("Unreachable");
   });
 
   it("keeps a provider's problem on a card when the attempt time is unknown", () => {

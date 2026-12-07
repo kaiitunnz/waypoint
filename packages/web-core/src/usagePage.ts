@@ -254,8 +254,7 @@ function updatedLine(
   return { text, warn };
 }
 
-// The provider's error counts cover all its accounts. An account that worked on the latest attempt (the same
-// instant stamps the attempt and the account's snapshot) is not the one failing; an unknown time counts as failing.
+// A snapshot stamped with the latest attempt's time succeeded on it; an unknown time counts as failing.
 function failedLatestAttempt(bucket: ProviderUsageDashboardBucket, status: ProviderUsageStatus): boolean {
   return !(Date.parse(bucket.health.last_success_at ?? "") >= Date.parse(status.last_attempt_at ?? ""));
 }

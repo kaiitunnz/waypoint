@@ -1,5 +1,7 @@
 import type { ProviderDetailsView } from "@waypoint/web-core/usagePage";
 
+import { Cut } from "@/components/ui/Reveal";
+
 import styles from "./ProviderDetails.module.css";
 
 // A provider account's 7 days: only the figures the provider reports.
@@ -32,8 +34,8 @@ export function ProviderDetails({ details }: { details: ProviderDetailsView }) {
           <tbody>
             {models.map((model) => (
               <tr key={model.model}>
-                <th scope="row" className="mono">
-                  {model.model}
+                <th scope="row">
+                  <Cut text={model.model} mono className="mono" />
                 </th>
                 {tokens ? <td>{model.tokens ?? "—"}</td> : null}
                 {cost ? <td>{model.cost ?? "—"}</td> : null}

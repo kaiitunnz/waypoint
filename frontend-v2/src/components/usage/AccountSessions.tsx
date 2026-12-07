@@ -51,7 +51,7 @@ export function AccountSessions({ sessions, askSessionIds, now, afterWindows }: 
               <Link href={sessionHref(session.id)} className={cx(styles.row, unread && styles.unread)}>
                 <StatusLamp state={lamp} size="sm" label={spokenStatus(lampWord(lamp, session.status), unread)} />
                 <span className={styles.name}>{session.title}</span>
-                {model ? <span className={styles.model}>{model}</span> : <span />}
+                <span className={styles.model}>{model}</span>
                 <span className={styles.time}>
                   <SessionTime time={formatSessionTime(session.last_event_at, now)} unread={unread} />
                 </span>

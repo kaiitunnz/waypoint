@@ -2,7 +2,6 @@
   padding-bottom: 32px;
 }
 
-/* One section so far; the sections stack here. */
 .sections {
   display: flex;
   flex-direction: column;

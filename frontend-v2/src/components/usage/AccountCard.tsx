@@ -20,6 +20,8 @@ interface AccountCardProps {
 export function AccountCard({ account, sessions, askSessionIds, now }: AccountCardProps) {
   const hasWindows = account.windows.length > 0;
   const hasSessions = sessions.length > 0;
+  // A card with nothing but a problem shows it under the name; any other shows it last.
+  const problemFirst = account.problem !== null && !hasWindows && !account.details;
   return (
     <article className={styles.account} aria-label={account.name}>
       <header className={cx(styles.head, account.source === null && styles.bare)}>
@@ -29,9 +31,7 @@ export function AccountCard({ account, sessions, askSessionIds, now }: AccountCa
           <span className={cx(styles.updated, account.updated.warn && styles.warn)}>{account.updated.text}</span>
         ) : null}
       </header>
-      {account.problem && !hasWindows && !account.details ? (
-        <ProviderProblem problem={account.problem} bare />
-      ) : null}
+      {account.problem && problemFirst ? <ProviderProblem problem={account.problem} bare /> : null}
       {hasWindows || hasSessions ? (
         <div className={cx(styles.body, hasWindows && hasSessions && styles.beside)}>
           {hasWindows ? <WindowRows account={account.name} windows={account.windows} /> : null}
@@ -43,7 +43,7 @@ export function AccountCard({ account, sessions, askSessionIds, now }: AccountCa
         <p className={styles.none}>No limits reported</p>
       ) : null}
       {account.details ? <ProviderDetails details={account.details} /> : null}
-      {account.problem && (hasWindows || account.details) ? <ProviderProblem problem={account.problem} bare={false} /> : null}
+      {account.problem && !problemFirst ? <ProviderProblem problem={account.problem} bare={false} /> : null}
     </article>
   );
 }

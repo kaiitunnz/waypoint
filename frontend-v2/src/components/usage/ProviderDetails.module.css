@@ -77,5 +77,4 @@
 .models tbody th {
   overflow: hidden;
   color: var(--text);
-  text-overflow: ellipsis;
 }

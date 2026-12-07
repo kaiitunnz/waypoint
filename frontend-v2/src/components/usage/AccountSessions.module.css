@@ -83,6 +83,10 @@
 
 /* A narrow card has no room for the model. */
 @container (max-width: 559px) {
+  .row {
+    grid-template-columns: 10px minmax(0, 1fr) auto 16px;
+  }
+
   .model {
     display: none;
   }

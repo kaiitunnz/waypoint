@@ -19,13 +19,14 @@ export function UsageScreen() {
   const { visible, askSessionIds } = useSessionsData();
   const now = useServerNow(30_000);
   const usage = useUsagePage(host, token, handleAuthFailure);
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   const { response, refreshFailed } = usage;
   const accounts = useMemo(() => (response ? buildAccounts(response, catalog, now) : []), [response, catalog, now]);
 
   useEffect(() => {
     if (refreshFailed) toast({ message: "Could not refresh usage", tone: "error", key: "usage-refresh" });
-  }, [refreshFailed, toast]);
+    else dismiss("usage-refresh");
+  }, [refreshFailed, toast, dismiss]);
 
   return (
     <>

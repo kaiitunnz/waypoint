@@ -23,6 +23,7 @@ interface AccountsSectionProps {
 
 export function AccountsSection({ usage, accounts, sessions, askSessionIds, now }: AccountsSectionProps) {
   const { status, refreshing } = usage;
+  const idle = !refreshing && status !== "loading";
   if (status === "unavailable") {
     return (
       <section>
@@ -51,9 +52,9 @@ export function AccountsSection({ usage, accounts, sessions, askSessionIds, now 
             <ActionChip
               icon="refresh"
               className={cx(refreshing && styles.busy)}
-              disabled={refreshing || status === "loading"}
+              aria-disabled={!idle}
               aria-busy={refreshing}
-              onClick={usage.refresh}
+              onClick={idle ? usage.refresh : undefined}
             >
               {refreshing ? "Refreshing" : "Refresh"}
             </ActionChip>

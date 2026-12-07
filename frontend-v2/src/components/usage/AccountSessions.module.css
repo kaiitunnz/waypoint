@@ -14,7 +14,7 @@
   list-style: none;
 }
 
-/* A RailItem row: the model sits before the time and the chevron after it, all on the row's one line. */
+/* A RailItem row with the model before the time and a chevron after it. */
 .list .row {
   grid-template-columns: 10px minmax(0, 1fr) auto auto 16px;
   margin: 0 -8px;
@@ -28,6 +28,7 @@
   }
 }
 
+/* The model follows the time in the DOM but sits before it, so each cell takes the first row. */
 .model,
 .time,
 .chevron {
@@ -41,13 +42,14 @@
   white-space: nowrap;
 }
 
+/* Counted from the end, so the narrow layout, which has no model column, places them as well. */
 .time {
-  grid-column: 4;
+  grid-column: -3;
   white-space: nowrap;
 }
 
 .chevron {
-  grid-column: 5;
+  grid-column: -2;
   display: inline-flex;
   color: var(--faint);
 }
@@ -64,14 +66,6 @@
 
   .model {
     display: none;
-  }
-
-  .time {
-    grid-column: 3;
-  }
-
-  .chevron {
-    grid-column: 4;
   }
 }
 

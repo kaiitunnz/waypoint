@@ -4,6 +4,7 @@ import { byRecency } from "./sessionHistory";
 import { formatCompactNumber } from "./telemetry";
 import type {
   ProviderErrorState,
+  ProviderUsageDashboardBucket,
   ProviderUsageMetadata,
   ProviderUsageStatus,
   SessionRecord,
@@ -253,6 +254,12 @@ function updatedLine(
   return { text, warn };
 }
 
+// The provider's error counts cover all its accounts. An account that worked on the latest attempt (the same
+// instant stamps the attempt and the account's snapshot) is not the one failing; an unknown time counts as failing.
+function failedLatestAttempt(bucket: ProviderUsageDashboardBucket, status: ProviderUsageStatus): boolean {
+  return !(Date.parse(bucket.health.last_success_at ?? "") >= Date.parse(status.last_attempt_at ?? ""));
+}
+
 function bucketAccount(
   bucket: UsageDashboardBucket,
   catalog: BackendCatalog | null,
@@ -274,7 +281,10 @@ function bucketAccount(
         kind: "provider",
         selection: { source: "usage_provider", providerId: bucket.provider_id, accountKey: bucket.account_key },
       },
-      problem: status ? providerProblem(status, now, bucket.health.last_success_at) : null,
+      problem:
+        status && failedLatestAttempt(bucket, status)
+          ? providerProblem(status, now, bucket.health.last_success_at)
+          : null,
       details: providerDetails(bucket.metadata, now),
     };
   }
@@ -300,24 +310,24 @@ function peak(account: AccountView): number {
   );
 }
 
-// The cards, worst live window first (the order the home reads), then accounts with nothing live, then a card
-// for every provider that has a problem and no account.
+// The cards, worst window first (one past its reset does not count), then accounts with nothing live, then a
+// card for each provider whose problem no account card carries.
 export function buildAccounts(
   response: UsageDashboardResponse,
   catalog: BackendCatalog | null,
   now: number = serverNow(),
 ): AccountView[] {
   const statuses = new Map(response.providers.map((status) => [status.provider_id, status]));
-  const cards = response.buckets
-    .map((bucket) => bucketAccount(bucket, catalog, statuses, now))
-    .map((account) => ({ account, peak: peak(account) }))
+  const built = response.buckets.map((bucket) => ({ bucket, account: bucketAccount(bucket, catalog, statuses, now) }));
+  const carrying = new Set(
+    built.flatMap(({ bucket, account }) => (bucket.origin === "provider" && account.problem ? [bucket.provider_id] : [])),
+  );
+  const cards = built
+    .map(({ account }) => ({ account, peak: peak(account) }))
     .sort((a, b) => b.peak - a.peak)
     .map(({ account }) => account);
-  const carded = new Set(
-    response.buckets.flatMap((bucket) => (bucket.origin === "provider" ? [bucket.provider_id] : [])),
-  );
   const alone = response.providers
-    .filter((status) => !carded.has(status.provider_id))
+    .filter((status) => !carrying.has(status.provider_id))
     .flatMap((status): AccountView[] => {
       const problem = providerProblem(status, now);
       if (!problem) return [];

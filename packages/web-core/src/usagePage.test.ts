@@ -75,6 +75,7 @@ const status = (overrides: Partial<ProviderUsageStatus> = {}): ProviderUsageStat
   provider_label: "Lumid",
   enabled: true,
   stale: false,
+  last_attempt_at: ago(MINUTE),
   last_success_at: ago(3 * DAY),
   result_counts: {},
   error_counts: {},
@@ -412,17 +413,51 @@ describe("buildAccounts", () => {
     expect(accounts.map((account) => account.problem?.when)).toEqual(["Last worked 2 minutes ago", "Last worked 3 days ago"]);
   });
 
-  it("puts a problem on each card of its provider and adds no card for it", () => {
+  it("puts a provider's problem on the card whose account failed the latest attempt, not on one that worked", () => {
+    const attempt = ago(MINUTE);
     const accounts = buildAccounts(
       response(
-        [providerBucket([win({})]), providerBucket([win({})], { account_key: "two", account_label: "two@example.edu" })],
-        [status({ error_counts: { network: 1 } })],
+        [
+          providerBucket([win({})], { health: { stale: false, last_success_at: attempt } }),
+          providerBucket([win({})], {
+            account_key: "two",
+            account_label: "two@example.edu",
+            health: { stale: true, last_success_at: ago(3 * DAY) },
+          }),
+        ],
+        [status({ error_counts: { network: 1 }, last_attempt_at: attempt })],
       ),
       null,
       NOW,
     );
-    expect(accounts).toHaveLength(2);
-    expect(accounts.every((account) => account.problem?.text === "Unreachable")).toBe(true);
+    expect(accounts.map((account) => account.problem?.text ?? null)).toEqual([null, "Unreachable"]);
+  });
+
+  it("gives a problem that no account card carries its own card after the cards", () => {
+    const attempt = ago(MINUTE);
+    const accounts = buildAccounts(
+      response(
+        [providerBucket([win({})], { health: { stale: false, last_success_at: attempt } })],
+        [status({ error_counts: { identity_failed: 1 }, last_attempt_at: attempt, last_success_at: attempt })],
+      ),
+      null,
+      NOW,
+    );
+    expect(accounts.map((account) => account.name)).toEqual(["ada@example.edu", "Lumid"]);
+    expect(accounts[0].problem).toBeNull();
+    expect(accounts[1]).toMatchObject({
+      key: "provider:lumid",
+      problem: { text: "Token not accepted", when: "Last worked 1 minute ago" },
+    });
+  });
+
+  it("keeps a provider's problem on a card when the attempt time is unknown", () => {
+    const [card] = buildAccounts(
+      response([providerBucket([win({})])], [status({ error_counts: { network: 1 }, last_attempt_at: null })]),
+      null,
+      NOW,
+    );
+    expect(card.problem?.text).toBe("Unreachable");
   });
 
   it("adds a problem-only card for a provider with a problem and no account, after the cards", () => {

@@ -63,23 +63,34 @@ describe("UsageRequests", () => {
     expect(requests.pollLands(poll(requests))).toBe(true);
   });
 
-  it("drops what was in flight when the page resets, and starts afresh", () => {
+  it("drops a lone read when the page resets, as for a new host", () => {
     const requests = new UsageRequests();
     const read = poll(requests);
-    const press = refresh(requests);
     requests.reset();
     expect(requests.pollLands(read)).toBe(false);
-    expect(requests.refreshLands(press)).toBe(false);
+  });
+
+  it("does not let a read from before a reset free the new read's slot", () => {
+    const requests = new UsageRequests();
+    const old = poll(requests);
+    requests.reset();
     const next = poll(requests);
-    expect(requests.pollLands(next)).toBe(true);
-    // The old Refresh ending must not free the new one's slot, nor the old read the new read's.
-    const nextPress = refresh(requests);
-    requests.endRefresh(press);
-    requests.endPoll(read);
-    expect(requests.startRefresh()).toBeNull();
+    requests.endPoll(old);
     expect(requests.startPoll()).toBeNull();
-    requests.endRefresh(nextPress);
     requests.endPoll(next);
     expect(requests.startPoll()).not.toBeNull();
+  });
+
+  it("does not let a Refresh from before a reset free the new Refresh's slot", () => {
+    const requests = new UsageRequests();
+    const old = refresh(requests);
+    requests.reset();
+    expect(requests.refreshLands(old)).toBe(false);
+    const next = refresh(requests);
+    requests.endRefresh(old);
+    expect(requests.startRefresh()).toBeNull();
+    expect(requests.startPoll()).toBeNull();
+    requests.endRefresh(next);
+    expect(requests.startRefresh()).not.toBeNull();
   });
 });

@@ -24,8 +24,9 @@ export function UsageScreen() {
   const accounts = useMemo(() => (response ? buildAccounts(response, catalog, now) : []), [response, catalog, now]);
 
   useEffect(() => {
-    if (refreshFailed) toast({ message: "Could not refresh usage", tone: "error", key: "usage-refresh" });
-    else dismiss("usage-refresh");
+    if (!refreshFailed) return;
+    toast({ message: "Could not refresh usage", tone: "error", key: "usage-refresh" });
+    return () => dismiss("usage-refresh");
   }, [refreshFailed, toast, dismiss]);
 
   return (

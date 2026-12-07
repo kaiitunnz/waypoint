@@ -232,12 +232,14 @@ describe("providerProblem", () => {
     );
   });
 
-  it("counts the time an account last worked when the status has forgotten its own", () => {
+  it("dates a problem by the account's own last success, else the status's", () => {
+    const failing = status({ error_counts: { network: 1 }, last_success_at: ago(HOUR) });
+    expect(providerProblem(failing, NOW, ago(3 * DAY))?.when).toBe("Last worked 3 days ago");
+    expect(providerProblem(failing, NOW, null)?.when).toBe("Last worked 1 hour ago");
+    expect(providerProblem(failing, NOW)?.when).toBe("Last worked 1 hour ago");
     const forgot = status({ error_counts: { network: 1 }, last_success_at: null });
     expect(providerProblem(forgot, NOW, ago(3 * DAY))?.when).toBe("Last worked 3 days ago");
-    const both = status({ error_counts: { network: 1 }, last_success_at: ago(HOUR) });
-    expect(providerProblem(both, NOW, ago(3 * DAY))?.when).toBe("Last worked 1 hour ago");
-    expect(providerProblem(forgot, NOW, "not a time")?.when).toBe("Never worked");
+    expect(providerProblem(forgot, NOW, null)?.when).toBe("Never worked");
   });
 
   it("has none for a provider that is off, has no errors, or counts zero", () => {
@@ -410,6 +412,25 @@ describe("buildAccounts", () => {
     expect(card.problem).toMatchObject({ text: "Permission denied", severity: "soft", when: "Last worked 2 days ago" });
     expect(card.details?.stats[0]).toMatchObject({ key: "requests", value: "12,840" });
     expect(card.sessionRef).toEqual({ kind: "provider", providerId: "lumid", accountKey: "acct" });
+  });
+
+  it("dates each card's problem by its own account, so one working credential does not date a failing one", () => {
+    const accounts = buildAccounts(
+      response(
+        [
+          providerBucket([win({})], { health: { stale: false, last_success_at: ago(2 * MINUTE) } }),
+          providerBucket([win({})], {
+            account_key: "two",
+            account_label: "two@example.edu",
+            health: { stale: true, last_success_at: ago(3 * DAY) },
+          }),
+        ],
+        [status({ error_counts: { permission_denied: 1 }, last_success_at: ago(2 * MINUTE) })],
+      ),
+      null,
+      NOW,
+    );
+    expect(accounts.map((account) => account.problem?.when)).toEqual(["Last worked 2 minutes ago", "Last worked 3 days ago"]);
   });
 
   it("tells a provider card when it last worked from its own snapshot after a restart", () => {

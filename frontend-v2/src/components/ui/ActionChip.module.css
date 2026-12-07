@@ -20,7 +20,7 @@
   }
 }
 
-.chip:active {
+.chip:active:not(:disabled, [aria-disabled="true"]) {
   background: var(--fill-raised);
 }
 

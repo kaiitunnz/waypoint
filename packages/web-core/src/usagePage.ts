@@ -155,23 +155,9 @@ const PROBLEMS: Record<ProviderErrorState, { text: string; severity: ProviderPro
   no_matching_usage: { text: "No matching usage", severity: "soft" },
 };
 
-// The later of two times, or null when neither parses.
-function latestTime(...times: (string | null | undefined)[]): string | null {
-  let best: string | null = null;
-  let bestMs = -Infinity;
-  for (const time of times) {
-    const ms = time ? Date.parse(time) : Number.NaN;
-    if (time && Number.isFinite(ms) && ms > bestMs) {
-      best = time;
-      bestMs = ms;
-    }
-  }
-  return best;
-}
-
-// One problem per provider, the worst its refresh reported; null when it is off or has none. The status's
-// last success is forgotten on a restart while the accounts' snapshots are kept, so an account's own
-// `lastWorked` counts too.
+// One problem per provider, the worst its refresh reported; null when it is off or has none. A card passes
+// its own account's `lastWorked`: the status's is provider-wide, so one working credential would date every
+// account's problem, and a restart clears it while the accounts keep theirs.
 export function providerProblem(
   status: ProviderUsageStatus,
   now: number = serverNow(),
@@ -185,7 +171,7 @@ export function providerProblem(
   );
   if (present.size === 0) return null;
   const worst = (Object.keys(PROBLEMS) as ProviderErrorState[]).find((state) => present.has(state));
-  const ago = formatAgo(latestTime(status.last_success_at, lastWorked), now);
+  const ago = formatAgo(lastWorked ?? status.last_success_at, now);
   return {
     text: worst ? PROBLEMS[worst].text : "Error",
     severity: worst ? PROBLEMS[worst].severity : "hard",

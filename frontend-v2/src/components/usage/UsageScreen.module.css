@@ -1,16 +1,12 @@
 .page {
-  padding-bottom: 32px;
-}
-
-.sections {
-  display: flex;
-  flex-direction: column;
   max-width: 1120px;
+  padding-bottom: 32px;
 }
 
 /* The page header's gutter is 36px from 900px wide; a section brings 16px of its own. */
 @media (min-width: 900px) {
   .page {
+    max-width: 1160px;
     padding: 0 20px 64px;
   }
 }

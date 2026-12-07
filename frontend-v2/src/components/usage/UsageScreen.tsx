@@ -32,9 +32,7 @@ export function UsageScreen() {
     <>
       <PageHeader title="Usage" />
       <div className={styles.page}>
-        <div className={styles.sections}>
-          <AccountsSection usage={usage} accounts={accounts} now={now} />
-        </div>
+        <AccountsSection usage={usage} accounts={accounts} now={now} />
       </div>
     </>
   );

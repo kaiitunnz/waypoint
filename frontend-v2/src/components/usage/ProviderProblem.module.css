@@ -7,7 +7,6 @@
   border-top: 1px solid var(--line);
 }
 
-/* Under the card's name with nothing between. */
 .bare {
   padding-top: 6px;
   border-top: 0;

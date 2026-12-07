@@ -5,16 +5,6 @@
   padding: 0 16px;
 }
 
-/* The empty state brings its own gutters, which a page already padded would double. */
-.state {
-  margin-inline: 0;
-}
-
-.action {
-  display: inline-flex;
-  align-items: center;
-}
-
 .busy svg {
   animation: turn 1s linear infinite;
 }
@@ -25,6 +15,7 @@
   }
 }
 
+/* The empty state brings its own gutters, which a page already padded would double. */
 @media (min-width: 900px) {
   .state {
     margin-inline: -20px;

@@ -34,10 +34,6 @@
   color: var(--text-strong);
 }
 
-.stat dt {
-  margin: 0;
-}
-
 .models {
   width: 100%;
   max-width: 520px;
@@ -46,7 +42,6 @@
   font-size: var(--f-meta);
 }
 
-/* The figures take a fixed column; the model name gets the rest and is cut at its end. */
 .models th:not(:first-child),
 .models td:not(:first-child) {
   width: 92px;

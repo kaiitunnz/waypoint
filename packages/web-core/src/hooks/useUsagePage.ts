@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { fetchUsageDashboard, isAuthError, refreshUsageDashboard } from "../api";
 import type { UsageDashboardResponse } from "../types";
@@ -28,16 +28,15 @@ const FOCUS_THROTTLE_MS = 15_000;
 // every minute while it is visible. `onAuthFailure` must be stable.
 export function useUsagePage(host: string, token: string, onAuthFailure?: () => void): UsagePageState {
   const [response, setResponse] = useState<UsageDashboardResponse | null>(null);
-  const [status, setStatus] = useState<UsagePageStatus>("loading");
+  const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [requests] = useState(() => new UsageRequests());
-  const answered = useRef(false);
+  const status: UsagePageStatus = response ? "ready" : failed ? "unavailable" : "loading";
 
   const accept = useCallback((next: UsageDashboardResponse) => {
-    answered.current = true;
     setResponse(next);
-    setStatus("ready");
+    setFailed(false);
   }, []);
 
   const poll = useCallback(() => {
@@ -51,7 +50,7 @@ export function useUsagePage(host: string, token: string, onAuthFailure?: () => 
       .catch((error) => {
         if (!requests.pollLands(ticket)) return;
         if (isAuthError(error)) onAuthFailure?.();
-        if (!answered.current) setStatus("unavailable");
+        setFailed(true);
       })
       .finally(() => requests.endPoll(ticket));
   }, [host, token, onAuthFailure, accept, requests]);
@@ -70,7 +69,7 @@ export function useUsagePage(host: string, token: string, onAuthFailure?: () => 
         if (!requests.refreshLands(ticket)) return;
         if (isAuthError(error)) onAuthFailure?.();
         setRefreshFailed(true);
-        if (!answered.current) setStatus("unavailable");
+        setFailed(true);
       })
       .finally(() => {
         if (!requests.refreshLands(ticket)) return;
@@ -80,14 +79,12 @@ export function useUsagePage(host: string, token: string, onAuthFailure?: () => 
   }, [host, token, onAuthFailure, accept, requests]);
 
   const retry = useCallback(() => {
-    setStatus("loading");
+    setFailed(false);
     poll();
   }, [poll]);
 
   useEffect(() => {
     if (!host || !token) return;
-    requests.reset();
-    answered.current = false;
     poll();
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") poll();
@@ -96,7 +93,7 @@ export function useUsagePage(host: string, token: string, onAuthFailure?: () => 
       clearInterval(timer);
       requests.reset();
       setResponse(null);
-      setStatus("loading");
+      setFailed(false);
       setRefreshing(false);
       setRefreshFailed(false);
     };

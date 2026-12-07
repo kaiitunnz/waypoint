@@ -40,10 +40,6 @@
   border-radius: 3px;
 }
 
-.window .meter > i {
-  border-radius: 3px;
-}
-
 .percent {
   grid-area: percent;
   font-weight: 600;
@@ -69,14 +65,10 @@
   margin-right: 6px;
 }
 
-/* A reading from before the window reset: no pressure, a quiet bar. */
+/* A reading from before the window reset takes no pressure. */
 .past .title,
 .past .percent {
   color: var(--faint);
-}
-
-.past [role="progressbar"] > i {
-  background: color-mix(in srgb, var(--text) 22%, transparent);
 }
 
 @container (min-width: 440px) {
@@ -104,15 +96,11 @@
   .reset {
     grid-area: reset;
     justify-self: end;
-    font-size: var(--f-meta);
-    color: var(--faint);
     white-space: nowrap;
   }
 
   .tokens {
     grid-area: tokens;
-    font-size: var(--f-meta);
-    color: var(--faint);
   }
 
   .tokens::before {

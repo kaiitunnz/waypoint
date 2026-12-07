@@ -1,7 +1,9 @@
-import type { SessionRecord } from "@waypoint/web-core/types";
-import type { AccountView } from "@waypoint/web-core/usagePage";
+"use client";
+
+import { accountSessions, type AccountView } from "@waypoint/web-core/usagePage";
 
 import { cx } from "@/lib/cx";
+import { useSessionsData } from "@/lib/shell-data";
 
 import { AccountSessions } from "./AccountSessions";
 import styles from "./AccountCard.module.css";
@@ -9,15 +11,9 @@ import { ProviderDetails } from "./ProviderDetails";
 import { ProviderProblem } from "./ProviderProblem";
 import { WindowRows } from "./WindowRows";
 
-interface AccountCardProps {
-  account: AccountView;
-  sessions: SessionRecord[];
-  askSessionIds: ReadonlySet<string>;
-  now: number;
-}
-
-// One account: its limits, the sessions drawing on it, a provider's 7 days and any provider problem.
-export function AccountCard({ account, sessions, askSessionIds, now }: AccountCardProps) {
+export function AccountCard({ account, now }: { account: AccountView; now: number }) {
+  const { visible } = useSessionsData();
+  const sessions = accountSessions(account, visible);
   const hasWindows = account.windows.length > 0;
   const hasSessions = sessions.length > 0;
   // A card with nothing but a problem shows it under the name; any other shows it last.
@@ -36,7 +32,7 @@ export function AccountCard({ account, sessions, askSessionIds, now }: AccountCa
         <div className={cx(styles.body, hasWindows && hasSessions && styles.beside)}>
           {hasWindows ? <WindowRows account={account.name} windows={account.windows} /> : null}
           {hasSessions ? (
-            <AccountSessions sessions={sessions} askSessionIds={askSessionIds} now={now} afterWindows={hasWindows} />
+            <AccountSessions sessions={sessions} now={now} afterWindows={hasWindows} />
           ) : null}
         </div>
       ) : account.sessionRef !== null ? (

@@ -20,19 +20,19 @@ import { ActionChip } from "@/components/ui/ActionChip";
 import { Icon } from "@/components/ui/Icon";
 import { StatusLamp } from "@/components/ui/StatusLamp";
 import { cx } from "@/lib/cx";
+import { useSessionsData } from "@/lib/shell-data";
 
 import styles from "./AccountSessions.module.css";
 
 interface AccountSessionsProps {
   sessions: SessionRecord[];
-  askSessionIds: ReadonlySet<string>;
   now: number;
   // The windows are in the same card, so this block sits beside or below them.
   afterWindows: boolean;
 }
 
-// The sessions drawing on an account that have not exited, each a link to its session.
-export function AccountSessions({ sessions, askSessionIds, now, afterWindows }: AccountSessionsProps) {
+export function AccountSessions({ sessions, now, afterWindows }: AccountSessionsProps) {
+  const { askSessionIds } = useSessionsData();
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
   const { shown, foldable } = foldedSessions(sessions, expanded);

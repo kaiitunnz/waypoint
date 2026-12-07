@@ -12,12 +12,9 @@ import type {
   UsageWindow,
 } from "./types";
 import { rateLimitWindowPercent, usageTone, type UsageTone } from "./usage";
+import { sameSelection, selectionFromRecord, type UsageLimitSourceValue } from "./usageLimitSource";
 import { formatResetsIn } from "./usageSummary";
 
-// The Usage page's rules: what each account card lists, in what order, and how a problem or a
-// reading that predates its reset is told.
-
-// Sessions an account card shows before "Show all N".
 export const SESSION_FOLD = 4;
 
 const SECOND = 1000;
@@ -66,17 +63,20 @@ export interface UsageWindowView {
   tokens: string | null;
 }
 
-const FIVE_HOUR_LABELS = new Set(["5h", "5 h", "5 hour", "5 hours", "5-hour", "5-hours", "five hour", "five-hour", "five_hour"]);
-const WEEKLY_LABELS = new Set(["weekly", "week", "7d", "7 d", "7 day", "7 days", "7-day", "seven day", "seven-day", "seven_day"]);
+// The labels the agents and Lumid report for the two shared kinds.
+const KNOWN_TITLES = new Map([
+  ["5h", "5-hour"],
+  ["weekly", "Weekly"],
+  ["7d", "Weekly"],
+]);
 
 // Exact aliases only: "Weekly Opus" is its own window and keeps its label.
 function windowTitle(window: UsageWindow): string {
-  const label = (window.label ?? "").trim();
-  const key = label.toLowerCase();
-  if (FIVE_HOUR_LABELS.has(key)) return "5-hour";
-  if (WEEKLY_LABELS.has(key)) return "Weekly";
+  const label = window.label.trim();
+  const known = KNOWN_TITLES.get(label.toLowerCase());
+  if (known) return known;
   if (label) return label;
-  const id = (window.id ?? "").replace(/[_-]+/g, " ").trim();
+  const id = window.id.replace(/[_-]+/g, " ").trim();
   return id ? id.charAt(0).toUpperCase() + id.slice(1) : "Window";
 }
 
@@ -109,17 +109,13 @@ function windowTokens(window: UsageWindow): string | null {
   return [main, rest].filter((part): part is string => part !== null).join(" · ") || null;
 }
 
+const lengthOf = (window: UsageWindow) => (finite(window.window_minutes) ? window.window_minutes : Infinity);
+
 // Every window the API returns, shortest first; a window with no length keeps its place after those with one.
 export function usageWindowViews(windows: UsageWindow[], now: number = serverNow()): UsageWindowView[] {
-  return windows
-    .map((window, index) => ({ window, index }))
-    .sort((a, b) => {
-      const left = finite(a.window.window_minutes) ? a.window.window_minutes : Infinity;
-      const right = finite(b.window.window_minutes) ? b.window.window_minutes : Infinity;
-      if (left === right) return a.index - b.index;
-      return left < right ? -1 : 1;
-    })
-    .map(({ window }) => {
+  return [...windows]
+    .sort((a, b) => (lengthOf(a) === lengthOf(b) ? 0 : lengthOf(a) < lengthOf(b) ? -1 : 1))
+    .map((window) => {
       const percent = rateLimitWindowPercent(window);
       const reset = windowReset(window, now);
       return {
@@ -136,7 +132,7 @@ export function usageWindowViews(windows: UsageWindow[], now: number = serverNow
 
 // ─── Provider problems ───
 
-export interface ProviderProblem {
+export interface ProviderProblemView {
   text: string;
   // Hard: nothing works until the human acts. Soft: the provider answers but gives no usage.
   severity: "hard" | "soft";
@@ -145,7 +141,7 @@ export interface ProviderProblem {
 }
 
 // In the order the worst is picked; a new ProviderErrorState fails the type check until it is here.
-const PROBLEMS: Record<ProviderErrorState, { text: string; severity: ProviderProblem["severity"] }> = {
+const PROBLEMS: Record<ProviderErrorState, { text: string; severity: ProviderProblemView["severity"] }> = {
   missing_token: { text: "Token missing", severity: "hard" },
   identity_failed: { text: "Token not accepted", severity: "hard" },
   network: { text: "Unreachable", severity: "hard" },
@@ -156,16 +152,15 @@ const PROBLEMS: Record<ProviderErrorState, { text: string; severity: ProviderPro
 };
 
 // One problem per provider, the worst its refresh reported; null when it is off or has none. A card passes
-// its own account's `lastWorked`: the status's is provider-wide, so one working credential would date every
-// account's problem, and a restart clears it while the accounts keep theirs.
+// its own account's `lastWorked`; the status's is provider-wide and a restart clears it.
 export function providerProblem(
   status: ProviderUsageStatus,
   now: number = serverNow(),
   lastWorked?: string | null,
-): ProviderProblem | null {
+): ProviderProblemView | null {
   if (!status.enabled) return null;
   const present = new Set(
-    Object.entries(status.error_counts ?? {})
+    Object.entries(status.error_counts)
       .filter(([, count]) => count > 0)
       .map(([state]) => state),
   );
@@ -194,13 +189,9 @@ function formatCost(value: number): string {
 }
 
 // Only what the API gives; null when it gives nothing.
-export function providerDetails(
-  metadata: ProviderUsageMetadata | null | undefined,
-  now: number = serverNow(),
-): ProviderDetailsView | null {
-  if (!metadata) return null;
+export function providerDetails(metadata: ProviderUsageMetadata, now: number = serverNow()): ProviderDetailsView | null {
   const stats: ProviderDetailsView["stats"] = [];
-  if (finite(metadata.requests_7d) && metadata.requests_7d >= 0) {
+  if (finite(metadata.requests_7d)) {
     stats.push({
       key: "requests",
       value: COUNT_FORMATTER.format(metadata.requests_7d),
@@ -214,19 +205,13 @@ export function providerDetails(
   if (last) stats.push({ key: "last", value: last, label: "last request" });
 
   const models = (metadata.model_breakdown ?? [])
-    .filter((entry) => typeof entry.model === "string" && entry.model !== "")
-    .map((entry, index) => ({
-      index,
+    .filter((entry) => entry.model !== "")
+    .map((entry) => ({
       model: entry.model,
       tokens: finite(entry.tokens) ? entry.tokens : null,
       cost: finite(entry.cost) ? entry.cost : null,
     }))
-    .sort(
-      (a, b) =>
-        (b.cost ?? -Infinity) - (a.cost ?? -Infinity) ||
-        (b.tokens ?? -Infinity) - (a.tokens ?? -Infinity) ||
-        a.index - b.index,
-    )
+    .sort((a, b) => (b.cost ?? -Infinity) - (a.cost ?? -Infinity) || (b.tokens ?? -Infinity) - (a.tokens ?? -Infinity))
     .map((entry) => ({
       model: entry.model,
       tokens: entry.tokens === null ? null : formatCompactNumber(entry.tokens),
@@ -242,7 +227,7 @@ export function providerDetails(
 // empty, so they are the sessions that read that provider account.
 export type AccountSessionRef =
   | { kind: "ids"; ids: string[] }
-  | { kind: "provider"; providerId: string; accountKey: string };
+  | { kind: "provider"; selection: UsageLimitSourceValue };
 
 export interface AccountView {
   key: string;
@@ -252,10 +237,8 @@ export interface AccountView {
   // "Updated 3 minutes ago"; warn when the reading is stale, unavailable or wholly past its resets.
   updated: { text: string | null; warn: boolean };
   windows: UsageWindowView[];
-  // At least one window with a percent that has not passed its reset.
-  live: boolean;
   sessionRef: AccountSessionRef | null;
-  problem: ProviderProblem | null;
+  problem: ProviderProblemView | null;
   details: ProviderDetailsView | null;
 }
 
@@ -266,17 +249,8 @@ function updatedLine(
   now: number,
 ): AccountView["updated"] {
   const ago = formatAgo(updatedAt, now);
-  const tail = ago ? `updated ${ago}` : null;
-  const text = prefix ? (tail ? `${prefix} · ${tail}` : prefix) : tail ? `Updated ${ago}` : null;
-  return { text, warn };
-}
-
-function providerProblemOf(
-  status: ProviderUsageStatus | undefined,
-  now: number,
-  lastWorked?: string | null,
-): ProviderProblem | null {
-  return status ? providerProblem(status, now, lastWorked) : null;
+  const text = prefix ? [prefix, ago && `updated ${ago}`].filter(Boolean).join(" · ") : ago && `Updated ${ago}`;
+  return { text: text || null, warn };
 }
 
 function bucketAccount(
@@ -286,19 +260,21 @@ function bucketAccount(
   now: number,
 ): AccountView {
   const windows = usageWindowViews(bucket.snapshot.windows, now);
-  const live = windows.some((window) => window.percent !== null && !window.past);
   const wholly = windows.length > 0 && windows.every((window) => window.past);
   if (bucket.origin === "provider") {
     const stale = bucket.health.stale;
+    const status = statuses.get(bucket.provider_id);
     return {
       key: `provider:${bucket.provider_id}:${bucket.account_key}`,
       name: bucket.account_label,
       source: bucket.provider_label === bucket.account_label ? null : bucket.provider_label,
       updated: updatedLine(bucket.snapshot.updated_at, stale ? "Stale" : null, stale || wholly, now),
       windows,
-      live,
-      sessionRef: { kind: "provider", providerId: bucket.provider_id, accountKey: bucket.account_key },
-      problem: providerProblemOf(statuses.get(bucket.provider_id), now, bucket.health.last_success_at),
+      sessionRef: {
+        kind: "provider",
+        selection: { source: "usage_provider", providerId: bucket.provider_id, accountKey: bucket.account_key },
+      },
+      problem: status ? providerProblem(status, now, bucket.health.last_success_at) : null,
       details: providerDetails(bucket.metadata, now),
     };
   }
@@ -311,7 +287,6 @@ function bucketAccount(
     source: source === bucket.account_label ? null : source,
     updated: updatedLine(snapshot.updated_at, flag, flag !== null || wholly, now),
     windows,
-    live,
     sessionRef: { kind: "ids", ids: bucket.session_ids },
     problem: null,
     details: null,
@@ -336,7 +311,7 @@ export function buildAccounts(
   const cards = response.buckets
     .map((bucket) => bucketAccount(bucket, catalog, statuses, now))
     .map((account) => ({ account, peak: peak(account) }))
-    .sort((a, b) => Number(b.account.live) - Number(a.account.live) || b.peak - a.peak)
+    .sort((a, b) => b.peak - a.peak)
     .map(({ account }) => account);
   const carded = new Set(
     response.buckets.flatMap((bucket) => (bucket.origin === "provider" ? [bucket.provider_id] : [])),
@@ -353,7 +328,6 @@ export function buildAccounts(
           source: null,
           updated: { text: null, warn: false },
           windows: [],
-          live: false,
           sessionRef: null,
           problem,
           details: null,
@@ -363,24 +337,20 @@ export function buildAccounts(
   return [...cards, ...alone];
 }
 
+function drawsOn(ref: AccountSessionRef): (session: SessionRecord) => boolean {
+  if (ref.kind === "ids") {
+    const ids = new Set(ref.ids);
+    return (session) => ids.has(session.id);
+  }
+  return (session) => sameSelection(selectionFromRecord(session), ref.selection);
+}
+
 // The account's sessions that have not exited, newest first. `sessions` is the list the home shows, so the
 // assistant's and telemetry's sessions are never in it; one the list does not carry is skipped.
 export function accountSessions(account: Pick<AccountView, "sessionRef">, sessions: SessionRecord[]): SessionRecord[] {
-  const ref = account.sessionRef;
-  if (!ref) return [];
-  const wanted = ref.kind === "ids" ? new Set(ref.ids) : null;
-  return sessions
-    .filter((session) => {
-      if (session.status === "exited") return false;
-      if (wanted) return wanted.has(session.id);
-      return (
-        ref.kind === "provider" &&
-        session.usage_limit_source === "usage_provider" &&
-        session.usage_provider_id === ref.providerId &&
-        session.usage_provider_account_key === ref.accountKey
-      );
-    })
-    .sort(byRecency);
+  if (!account.sessionRef) return [];
+  const draws = drawsOn(account.sessionRef);
+  return sessions.filter((session) => session.status !== "exited" && draws(session)).sort(byRecency);
 }
 
 export interface FoldedSessions {

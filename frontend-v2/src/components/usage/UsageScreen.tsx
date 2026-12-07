@@ -9,14 +9,13 @@ import { buildAccounts } from "@waypoint/web-core/usagePage";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
-import { useSessionsData, useShellData } from "@/lib/shell-data";
+import { useShellData } from "@/lib/shell-data";
 
 import { AccountsSection } from "./AccountsSection";
 import styles from "./UsageScreen.module.css";
 
 export function UsageScreen() {
   const { host, token, catalog } = useShellData();
-  const { visible, askSessionIds } = useSessionsData();
   const now = useServerNow(30_000);
   const usage = useUsagePage(host, token, handleAuthFailure);
   const { toast, dismiss } = useToast();
@@ -34,7 +33,7 @@ export function UsageScreen() {
       <PageHeader title="Usage" />
       <div className={styles.page}>
         <div className={styles.sections}>
-          <AccountsSection usage={usage} accounts={accounts} sessions={visible} askSessionIds={askSessionIds} now={now} />
+          <AccountsSection usage={usage} accounts={accounts} now={now} />
         </div>
       </div>
     </>

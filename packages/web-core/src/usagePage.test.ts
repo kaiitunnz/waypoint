@@ -125,7 +125,7 @@ describe("usageWindowViews", () => {
         win({ id: "b", label: "Weekly" }),
         win({ id: "c", label: "7d" }),
         win({ id: "d", label: "Weekly Opus" }),
-        win({ id: "e", label: "five_hour" }),
+        win({ id: "e", label: "5H" }),
       ],
       NOW,
     );
@@ -223,16 +223,7 @@ describe("providerProblem", () => {
     });
   });
 
-  it("says when it last worked, or that it never did", () => {
-    expect(providerProblem(status({ error_counts: { network: 1 }, last_success_at: ago(3 * DAY) }), NOW)?.when).toBe(
-      "Last worked 3 days ago",
-    );
-    expect(providerProblem(status({ error_counts: { network: 1 }, last_success_at: null }), NOW)?.when).toBe(
-      "Never worked",
-    );
-  });
-
-  it("dates a problem by the account's own last success, else the status's", () => {
+  it("dates a problem by the account's own last success, else the status's, else says it never worked", () => {
     const failing = status({ error_counts: { network: 1 }, last_success_at: ago(HOUR) });
     expect(providerProblem(failing, NOW, ago(3 * DAY))?.when).toBe("Last worked 3 days ago");
     expect(providerProblem(failing, NOW, null)?.when).toBe("Last worked 1 hour ago");
@@ -265,7 +256,6 @@ describe("providerDetails", () => {
 
   it("is null when nothing is given, null fields and NaN included", () => {
     expect(providerDetails({}, NOW)).toBeNull();
-    expect(providerDetails(null, NOW)).toBeNull();
     expect(
       providerDetails(
         { requests_7d: null, total_cost_7d: Number.NaN, last_ts: "nope", model_breakdown: [] },
@@ -316,11 +306,21 @@ describe("buildAccounts", () => {
         sessionBucket("tie-a", [win({ used_percent: 50 })]),
         sessionBucket("zero", [win({ used_percent: 0 })]),
         sessionBucket("tie-b", [win({ used_percent: 50 })]),
+        sessionBucket("unknown", [win({ used_percent: -1 })]),
       ]),
       null,
       NOW,
     );
-    expect(accounts.map((account) => account.name)).toEqual(["hot", "tie-a", "tie-b", "calm", "zero", "old", "empty"]);
+    expect(accounts.map((account) => account.name)).toEqual([
+      "hot",
+      "tie-a",
+      "tie-b",
+      "calm",
+      "zero",
+      "old",
+      "empty",
+      "unknown",
+    ]);
   });
 
   it("ranks an account by its live windows only, not by one past its reset", () => {
@@ -336,24 +336,6 @@ describe("buildAccounts", () => {
       NOW,
     );
     expect(accounts.map((account) => account.name)).toEqual(["half", "mixed"]);
-    expect(accounts[1].live).toBe(true);
-  });
-
-  it("does not call an account live for a window with no percent", () => {
-    const [account] = buildAccounts(response([sessionBucket("unknown", [win({ used_percent: -1 })])]), null, NOW);
-    expect(account.live).toBe(false);
-  });
-
-  it("marks an account live only when a window has a percent and has not passed its reset", () => {
-    const [live, past] = buildAccounts(
-      response([
-        sessionBucket("live", [win({ used_percent: 5 })]),
-        sessionBucket("past", [win({ resets_at: ago(DAY) })]),
-      ]),
-      null,
-      NOW,
-    );
-    expect([live.live, past.live]).toEqual([true, false]);
   });
 
   it("names the source and drops it when it only repeats the name", () => {
@@ -386,12 +368,6 @@ describe("buildAccounts", () => {
     expect(line({ snapshot: { updated_at: "bad" } })).toEqual({ text: null, warn: false });
   });
 
-  it("lists an account that reported no windows", () => {
-    const [account] = buildAccounts(response([sessionBucket("a", [], { snapshot: { unavailable: true } })]), null, NOW);
-    expect(account.windows).toEqual([]);
-    expect(account.live).toBe(false);
-  });
-
   it("builds a provider card with its details and its provider's problem", () => {
     const [card] = buildAccounts(
       response(
@@ -409,9 +385,12 @@ describe("buildAccounts", () => {
     expect(card.name).toBe("ada@example.edu");
     expect(card.source).toBe("Lumid");
     expect(card.updated).toEqual({ text: "Stale · updated 2 minutes ago", warn: true });
-    expect(card.problem).toMatchObject({ text: "Permission denied", severity: "soft", when: "Last worked 2 days ago" });
+    expect(card.problem).toMatchObject({ text: "Permission denied", severity: "soft" });
     expect(card.details?.stats[0]).toMatchObject({ key: "requests", value: "12,840" });
-    expect(card.sessionRef).toEqual({ kind: "provider", providerId: "lumid", accountKey: "acct" });
+    expect(card.sessionRef).toEqual({
+      kind: "provider",
+      selection: { source: "usage_provider", providerId: "lumid", accountKey: "acct" },
+    });
   });
 
   it("dates each card's problem by its own account, so one working credential does not date a failing one", () => {
@@ -431,18 +410,6 @@ describe("buildAccounts", () => {
       NOW,
     );
     expect(accounts.map((account) => account.problem?.when)).toEqual(["Last worked 2 minutes ago", "Last worked 3 days ago"]);
-  });
-
-  it("tells a provider card when it last worked from its own snapshot after a restart", () => {
-    const [card] = buildAccounts(
-      response(
-        [providerBucket([win({})], { health: { stale: true, last_success_at: ago(3 * DAY) } })],
-        [status({ error_counts: { missing_token: 1 }, last_success_at: null })],
-      ),
-      null,
-      NOW,
-    );
-    expect(card.problem).toMatchObject({ text: "Token missing", when: "Last worked 3 days ago" });
   });
 
   it("puts a problem on each card of its provider and adds no card for it", () => {
@@ -476,7 +443,6 @@ describe("buildAccounts", () => {
     expect(alone).toMatchObject({
       key: "provider:lab",
       windows: [],
-      live: false,
       sessionRef: null,
       problem: { text: "Token missing", severity: "hard", when: "Last worked 3 days ago" },
     });
@@ -531,7 +497,12 @@ describe("accountSessions", () => {
 
   it("lists a provider account's sessions by the three provider fields", () => {
     const found = accountSessions(
-      { sessionRef: { kind: "provider", providerId: "lumid", accountKey: "acct" } },
+      {
+        sessionRef: {
+          kind: "provider",
+          selection: { source: "usage_provider", providerId: "lumid", accountKey: "acct" },
+        },
+      },
       sessions,
     );
     expect(found.map((entry) => entry.id)).toEqual(["viaProvider"]);

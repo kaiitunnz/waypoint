@@ -1,8 +1,7 @@
 "use client";
 
-import type { SessionRecord } from "@waypoint/web-core/types";
 import type { UsagePageState } from "@waypoint/web-core/hooks/useUsagePage";
-import { accountSessions, type AccountView } from "@waypoint/web-core/usagePage";
+import type { AccountView } from "@waypoint/web-core/usagePage";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -15,13 +14,10 @@ import styles from "./AccountsSection.module.css";
 interface AccountsSectionProps {
   usage: UsagePageState;
   accounts: AccountView[];
-  // The sessions the home lists.
-  sessions: SessionRecord[];
-  askSessionIds: ReadonlySet<string>;
   now: number;
 }
 
-export function AccountsSection({ usage, accounts, sessions, askSessionIds, now }: AccountsSectionProps) {
+export function AccountsSection({ usage, accounts, now }: AccountsSectionProps) {
   const { status, refreshing } = usage;
   const idle = !refreshing && status !== "loading";
   if (status === "unavailable") {
@@ -48,7 +44,7 @@ export function AccountsSection({ usage, accounts, sessions, askSessionIds, now 
         title="Accounts"
         count={accounts.length > 0 ? accounts.length : undefined}
         action={
-          <span className={styles.action}>
+          <span>
             <ActionChip
               icon="refresh"
               className={cx(refreshing && styles.busy)}
@@ -68,13 +64,7 @@ export function AccountsSection({ usage, accounts, sessions, askSessionIds, now 
       ) : (
         <div className={styles.list}>
           {accounts.map((account) => (
-            <AccountCard
-              key={account.key}
-              account={account}
-              sessions={accountSessions(account, sessions)}
-              askSessionIds={askSessionIds}
-              now={now}
-            />
+            <AccountCard key={account.key} account={account} now={now} />
           ))}
         </div>
       )}

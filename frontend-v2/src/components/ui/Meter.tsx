@@ -4,7 +4,7 @@ import { cx } from "@/lib/cx";
 
 import styles from "./Meter.module.css";
 
-export type MeterTone = "working" | "calm" | "warn" | "danger";
+export type MeterTone = "working" | "calm" | "faint" | "warn" | "danger";
 
 // Limit pressure keeps its tone; a healthy bar takes the caller's calm one.
 export function meterTone(tone: UsageTone, calm: MeterTone): MeterTone {

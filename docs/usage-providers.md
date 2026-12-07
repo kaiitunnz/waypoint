@@ -22,11 +22,11 @@ It maps the row to a 5-hour and a 7-day window with used/limit tokens,
 percentages, and the 7-day request count. The limits are the user's own caps,
 with the response's top-level `five_hour_tokens` and `seven_day_tokens` standing
 in where a user has none. When Lumid reports the user's 7-day cost and per-model
-usage, they appear as `total_cost_7d` and `model_breakdown` in US dollars.
+usage, they appear as `total_cost_7d` and `model_breakdown`, with costs in US dollars.
 
-Each window's card shows its reset time when Lumid supplies one. Lumid's
-`0001-01-01T00:00:00Z` sentinel (no usage in the window), an omitted field, and
-`null` are hidden, independently per window.
+Each window's card shows its reset time when Lumid supplies one, and the account its
+last request. Lumid's `0001-01-01T00:00:00Z` sentinel (no usage in the window, no
+request), an omitted field, and `null` are hidden, independently per window.
 
 ### Setup
 

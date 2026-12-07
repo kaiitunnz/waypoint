@@ -13,16 +13,15 @@
   min-width: 0;
 }
 
+/* A name is never cut: a long one wraps. */
 .name {
   min-width: 0;
-  overflow: hidden;
   font-family: var(--serif);
   font-size: var(--f-head);
   font-weight: 400;
   line-height: 22px;
   color: var(--text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .source {

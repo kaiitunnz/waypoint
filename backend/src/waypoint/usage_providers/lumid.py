@@ -47,8 +47,9 @@ _FIVE_HOUR_MINUTES = 300
 _SEVEN_DAY_MINUTES = 7 * 24 * 60
 _MAX_CONCURRENCY = 4
 
-# Lumid sends this UTC instant for a window with no usage (no reset available).
-_NO_RESET_SENTINEL = datetime(1, 1, 1, tzinfo=UTC)
+# Lumid sends this UTC instant for a time it has none for: the reset of a window with no usage, a last request that never happened.
+_ZERO_TIME = datetime(1, 1, 1, tzinfo=UTC)
+_MAX_CAP = 2**63 - 1
 
 
 # ── Lumid response envelopes (extra ignored) ──
@@ -69,7 +70,11 @@ def _finite_number(value: Any) -> float | None:
     # A bool is an int to Python, but a JSON true is no number.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if math.isfinite(value) else None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _whole_number(value: Any) -> int | None:
@@ -122,10 +127,10 @@ class _UsageRow(BaseModel):
             if name and isinstance(entry, dict)
         }
 
-    @field_validator("five_hour_reset", "seven_day_reset")
+    @field_validator("five_hour_reset", "seven_day_reset", "last_ts")
     @classmethod
-    def _drop_no_reset_sentinel(cls, value: datetime | None) -> datetime | None:
-        return None if value == _NO_RESET_SENTINEL else value
+    def _drop_zero_time(cls, value: datetime | None) -> datetime | None:
+        return None if value == _ZERO_TIME else value
 
 
 class _UsageData(BaseModel):
@@ -425,8 +430,9 @@ def _select_row(rows: list[_UsageRow], email: str) -> _UsageRow | None:
 
 
 def _user_cap(cap: float | None, unlimited: bool | None, common: int) -> int:
-    # The row's percentages divide by the user's own cap. An uncapped user has no meaningful one.
-    if unlimited or cap is None or cap <= 0:
+    # The row's percentages divide by the user's own cap. An uncapped user has no meaningful
+    # one, and a limit outside a SQLite INTEGER cannot be stored by telemetry.
+    if unlimited or cap is None or not 1 <= cap <= _MAX_CAP:
         return common
     return int(cap)
 

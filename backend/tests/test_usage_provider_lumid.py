@@ -231,6 +231,22 @@ async def test_sentinel_reset_is_hidden_independently(
     await provider.aclose()
 
 
+async def test_zero_time_last_request_is_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    provider = _provider(
+        _storage(tmp_path),
+        _routes(_user_ok(), _usage_ok([_row() | {"last_ts": "0001-01-01T00:00:00Z"}])),
+    )
+    result = await provider.refresh(force=True)
+    assert result.ok_count == 1
+    metadata = provider.buckets()[0].metadata
+    assert metadata.last_ts is None
+    assert metadata.requests_7d == 355
+    await provider.aclose()
+
+
 @pytest.mark.parametrize("reset", [None, "null"])
 async def test_absent_or_null_reset_hidden(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reset: str | None
@@ -578,6 +594,8 @@ async def test_each_window_takes_its_own_cap(
         {"cap_5h": None, "cap_7d": None},
         {"cap_5h": 0, "cap_7d": -1},
         {"cap_5h": "big", "cap_7d": "bigger"},
+        {"cap_5h": 10**400, "cap_7d": 1e20},
+        {"cap_5h": 0.5, "cap_7d": 2**63},
         {"cap_5h": 1_500_000, "cap_7d": 15_000_000, "cap_unlimited": True},
     ],
 )
@@ -623,7 +641,10 @@ async def test_non_finite_and_fractional_figures_are_unusable(
     row = _row() | {
         "cap_5h": "INF",
         "cost_cents_7d": "INF",
-        "models": {"m": {"tokens_7d": 5.5, "cost_cents_7d": "INF"}},
+        "models": {
+            "m": {"tokens_7d": 5.5, "cost_cents_7d": "INF"},
+            "huge": {"tokens_7d": 10**400, "cost_cents_7d": 10**400},
+        },
     }
     body = json.dumps(_usage_ok([row])).replace('"INF"', "1e999")
     provider = _provider(_storage(tmp_path), _routes(_user_ok(), body))
@@ -637,5 +658,6 @@ async def test_non_finite_and_fractional_figures_are_unusable(
     assert bucket.metadata.total_cost_7d is None
     assert bucket.metadata.model_breakdown is not None
     assert [(m.tokens, m.cost) for m in bucket.metadata.model_breakdown] == [
-        (None, None)
+        (None, None),
+        (None, None),
     ]

@@ -20,13 +20,14 @@ from `GET https://lum.id/api/v1/admin/claude-user-usage` (matched on email,
 case-insensitively). Other users returned by the admin endpoint are never shown.
 It maps the row to a 5-hour and a 7-day window with used/limit tokens,
 percentages, and the 7-day request count. The limits are the user's own caps,
-with the response's top-level `five_hour_tokens` and `seven_day_tokens` standing
-in where a user has none. When Lumid reports the user's 7-day cost and per-model
-usage, they appear as `total_cost_7d` and `model_breakdown`, with costs in US dollars.
+with the response's top-level `five_hour_tokens` and `seven_day_tokens`
+standing in where a user has none. When Lumid reports the user's 7-day cost
+and per-model usage, they appear as `total_cost_7d` and `model_breakdown`,
+with costs in US dollars.
 
-Each window's card shows its reset time when Lumid supplies one, and the account its
-last request. Lumid's `0001-01-01T00:00:00Z` sentinel (no usage in the window, no
-request), an omitted field, and `null` are hidden, independently per window.
+Each window shows its reset time when Lumid supplies one, and the account
+its last request. Lumid's `0001-01-01T00:00:00Z` (no usage in the window, no
+request), an omitted field, and `null` are hidden, each field on its own.
 
 ### Setup
 
@@ -81,6 +82,11 @@ and `GET /api/usage` even when no account resolves:
 | `no_matching_usage` | No usage row matched the account email. |
 | `usage_unavailable` | The usage endpoint returned an unexpected or malformed response. |
 | `network` | The request timed out or could not connect. |
+
+A state counts every account of the provider. An account whose bucket has a
+`health.last_success_at` at or after the provider's `last_attempt_at` worked on
+the latest read, and the Usage page shows the provider's problem only on the
+other accounts.
 
 ## Per-session usage limit source
 

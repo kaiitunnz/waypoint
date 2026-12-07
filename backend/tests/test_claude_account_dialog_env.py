@@ -138,7 +138,11 @@ def test_claude_process_env_opts_out_unless_the_launch_env_says_otherwise(
 
 
 @pytest.mark.parametrize("backend", ["codex", "opencode", "tmux"])
-def test_other_agents_get_no_claude_default(tmp_path: Path, backend: str) -> None:
+def test_other_agents_get_no_claude_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    # A Claude session Waypoint launched exports it to everything it runs.
+    monkeypatch.delenv(OPT_OUT, raising=False)
     runtime = _real_runtime(tmp_path)
 
     assert OPT_OUT not in runtime._agent_process_env(backend, {})

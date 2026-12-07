@@ -1,7 +1,8 @@
 """Lumid usage provider: identity+usage selection, error states, multi-PAT, cost, models and caps."""
 
+import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,10 @@ pytestmark = pytest.mark.asyncio
 
 _EMAIL = "person.name@example.com"
 
-Handler = Callable[[httpx.Request], httpx.Response]
+Handler = (
+    Callable[[httpx.Request], httpx.Response]
+    | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]]
+)
 
 
 def _user_ok(email: str = _EMAIL) -> dict[str, Any]:
@@ -595,7 +599,7 @@ async def test_each_window_takes_its_own_cap(
         {"cap_5h": 0, "cap_7d": -1},
         {"cap_5h": "big", "cap_7d": "bigger"},
         {"cap_5h": 10**400, "cap_7d": 1e20},
-        {"cap_5h": 0.5, "cap_7d": 2**63},
+        {"cap_5h": 0.5, "cap_7d": 2.0**63},
         {"cap_5h": 1_500_000, "cap_7d": 15_000_000, "cap_unlimited": True},
     ],
 )
@@ -609,6 +613,56 @@ async def test_common_caps_stand_in_without_usable_user_caps(
     assert windows["lumid-five-hour"].limit_tokens == 2_000_000
     assert windows["lumid-five-hour"].remaining_tokens == 760_000
     assert windows["lumid-seven-day"].limit_tokens == 20_000_000
+
+
+async def test_caps_at_the_ends_of_the_usable_range_are_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    largest = 2.0**63 - 1024
+    row = _row() | {"cap_5h": 1, "cap_7d": largest}
+    windows = {
+        w.id: w for w in (await _bucket(tmp_path, monkeypatch, row)).snapshot.windows
+    }
+    assert windows["lumid-five-hour"].limit_tokens == 1
+    assert windows["lumid-seven-day"].limit_tokens == int(largest)
+
+
+async def test_an_account_read_is_stamped_with_the_attempt_that_read_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    holding = [False]
+    reached = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/user":
+            return httpx.Response(200, json=_user_ok())
+        if holding[0]:
+            reached.set()
+            await release.wait()
+        return httpx.Response(200, json=_usage_ok([_row()]))
+
+    provider = _provider(_storage(tmp_path), handler)
+    try:
+        await provider.refresh(force=True)
+        first = provider.status().last_attempt_at
+        assert first is not None
+        assert provider.buckets()[0].last_success_at == first
+
+        holding[0] = True
+        refreshing = asyncio.create_task(provider.refresh(force=True))
+        await reached.wait()
+        # A status read mid-refresh still describes the previous attempt, snapshots and all.
+        assert provider.status().last_attempt_at == first
+        release.set()
+        await refreshing
+        second = provider.status().last_attempt_at
+        assert second is not None and second > first
+        assert provider.buckets()[0].last_success_at == second
+    finally:
+        release.set()
+        await provider.aclose()
 
 
 async def test_a_non_boolean_unlimited_flag_is_ignored(
@@ -634,7 +688,7 @@ async def test_fractional_cents_are_kept(
     assert metadata.model_breakdown[0].cost == pytest.approx(0.004)
 
 
-async def test_non_finite_and_fractional_figures_are_unusable(
+async def test_non_finite_fractional_and_oversized_figures_are_unusable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")

@@ -47,9 +47,10 @@ _FIVE_HOUR_MINUTES = 300
 _SEVEN_DAY_MINUTES = 7 * 24 * 60
 _MAX_CONCURRENCY = 4
 
-# Lumid sends this UTC instant for a time it has none for: the reset of a window with no usage, a last request that never happened.
+# Lumid's stand-in for a time it has none: the reset of a window with no usage, the last
+# request of an account that made none.
 _ZERO_TIME = datetime(1, 1, 1, tzinfo=UTC)
-_MAX_CAP = 2**63 - 1
+_CAP_LIMIT = 2**63
 
 
 # ── Lumid response envelopes (extra ignored) ──
@@ -243,9 +244,9 @@ class LumidUsageProvider:
 
     async def refresh(self, *, force: bool) -> ProviderRefreshResult:
         now = datetime.now(UTC)
-        self._status.last_attempt_at = now
         tokens = self._parse_tokens()
         if not tokens:
+            self._status.last_attempt_at = now
             self._status.result_counts = {"missing_token": 1}
             self._status.error_counts = {"missing_token": 1}
             return ProviderRefreshResult(
@@ -407,6 +408,9 @@ class LumidUsageProvider:
         self._store.reconcile(self.id, active_credentials)
         self.load_durable()
 
+        # Stamped with the counts and snapshots it describes, so a status read while a
+        # refresh is in flight shows the previous attempt whole.
+        self._status.last_attempt_at = now
         self._status.result_counts = result_counts | error_counts
         self._status.error_counts = error_counts
         if ok_count:
@@ -431,8 +435,9 @@ def _select_row(rows: list[_UsageRow], email: str) -> _UsageRow | None:
 
 def _user_cap(cap: float | None, unlimited: bool | None, common: int) -> int:
     # The row's percentages divide by the user's own cap. An uncapped user has no meaningful
-    # one, and a limit outside a SQLite INTEGER cannot be stored by telemetry.
-    if unlimited or cap is None or not 1 <= cap <= _MAX_CAP:
+    # one, a cap below 1 truncates to a zero limit, and one past SQLite's INTEGER range
+    # cannot be stored by telemetry.
+    if unlimited or cap is None or not 1 <= cap < _CAP_LIMIT:
         return common
     return int(cap)
 

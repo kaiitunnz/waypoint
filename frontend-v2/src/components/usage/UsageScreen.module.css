@@ -1,0 +1,17 @@
+.page {
+  padding-bottom: 32px;
+}
+
+/* One section so far; the sections stack here. */
+.sections {
+  display: flex;
+  flex-direction: column;
+  max-width: 1120px;
+}
+
+/* The page header's gutter is 36px from 900px wide; a section brings 16px of its own. */
+@media (min-width: 900px) {
+  .page {
+    padding: 0 20px 64px;
+  }
+}

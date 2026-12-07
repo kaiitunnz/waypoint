@@ -1,0 +1,121 @@
+/* The box the row layout queries: one line per window once it is wide enough, stacked below. */
+.frame {
+  container-type: inline-size;
+  padding-bottom: 4px;
+}
+
+.windows {
+  display: flex;
+  flex-direction: column;
+}
+
+.window {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "title percent"
+    "meter meter"
+    "meta meta";
+  column-gap: 12px;
+  row-gap: 6px;
+  align-items: baseline;
+  padding: 10px 0;
+}
+
+.window + .window {
+  border-top: 1px solid var(--line);
+}
+
+.title {
+  grid-area: title;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.window .meter {
+  grid-area: meter;
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+}
+
+.window .meter > i {
+  border-radius: 3px;
+}
+
+.percent {
+  grid-area: percent;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: right;
+}
+
+.hot {
+  color: var(--warn);
+}
+
+.meta {
+  grid-area: meta;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  font-size: var(--f-meta);
+  color: var(--faint);
+}
+
+.tokens::before {
+  content: "·";
+  margin-right: 6px;
+}
+
+/* A reading from before the window reset: no pressure, a quiet bar. */
+.past .title,
+.past .percent {
+  color: var(--faint);
+}
+
+.past [role="progressbar"] > i {
+  background: color-mix(in srgb, var(--text) 22%, transparent);
+}
+
+@container (min-width: 440px) {
+  .windows {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) 40px max-content;
+    column-gap: 14px;
+  }
+
+  .window {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    grid-template-areas:
+      "title meter percent reset"
+      ". tokens tokens tokens";
+    row-gap: 2px;
+    align-items: center;
+    padding: 9px 0;
+  }
+
+  .meta {
+    display: contents;
+  }
+
+  .reset {
+    grid-area: reset;
+    justify-self: end;
+    font-size: var(--f-meta);
+    color: var(--faint);
+    white-space: nowrap;
+  }
+
+  .tokens {
+    grid-area: tokens;
+    font-size: var(--f-meta);
+    color: var(--faint);
+  }
+
+  .tokens::before {
+    content: none;
+  }
+}

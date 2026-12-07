@@ -1,0 +1,104 @@
+.sessions {
+  min-width: 0;
+  padding-bottom: 6px;
+}
+
+.heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 0 4px;
+  font-size: var(--f-meta);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.count {
+  font-weight: 400;
+  color: var(--faint);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto auto 16px;
+  column-gap: 10px;
+  align-items: center;
+  min-height: 36px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row:hover {
+    background: var(--fill-quiet);
+  }
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unread .name {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.model,
+.time {
+  font-size: var(--f-meta);
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.unread .time {
+  color: var(--text-strong);
+}
+
+.chevron {
+  display: inline-flex;
+  color: var(--faint);
+}
+
+.more {
+  margin: 6px 0;
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .row {
+    min-height: 44px;
+  }
+}
+
+/* A narrow card has no room for the model. */
+@container (max-width: 559px) {
+  .model {
+    display: none;
+  }
+}
+
+/* Beside the windows from a wide card, below them in a narrow one. */
+@container (min-width: 860px) {
+  .after {
+    padding-left: 22px;
+    border-left: 1px solid var(--line);
+  }
+}
+
+@container (max-width: 859px) {
+  .after {
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+}

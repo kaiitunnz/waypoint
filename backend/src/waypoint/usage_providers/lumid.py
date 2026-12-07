@@ -60,7 +60,7 @@ class _UserEnvelope(BaseModel):
 
 
 def _finite_number(value: Any) -> float | None:
-    """A JSON number as a float; anything else (a string, a bool, NaN) is None."""
+    # A bool is an int to Python, but a JSON true is no number.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value) if math.isfinite(value) else None
@@ -72,8 +72,6 @@ def _whole_number(value: Any) -> int | None:
 
 
 class _ModelUsage(BaseModel):
-    """One model's 7-day usage in a row's ``models`` map."""
-
     model_config = ConfigDict(extra="ignore")
     tokens_7d: int | None = None
     cost_cents_7d: float | None = None
@@ -331,8 +329,8 @@ class LumidUsageProvider:
         usage: _UsageData,
         observed_at: datetime,
     ) -> ProviderUsageSnapshot:
-        five_cap = _user_cap(row, row.cap_5h, usage.five_hour_tokens)
-        seven_cap = _user_cap(row, row.cap_7d, usage.seven_day_tokens)
+        five_cap = _user_cap(row.cap_5h, row.cap_unlimited, usage.five_hour_tokens)
+        seven_cap = _user_cap(row.cap_7d, row.cap_unlimited, usage.seven_day_tokens)
         windows = [
             UsageWindow(
                 id="lumid-five-hour",
@@ -431,24 +429,20 @@ def _select_row(rows: list[_UsageRow], email: str) -> _UsageRow | None:
     return None
 
 
-def _user_cap(row: _UsageRow, cap: float | None, common: int) -> int:
-    """The cap the row's percentages divide by: the user's own, else the common one.
-
-    An uncapped user carries no meaningful cap, so the common one stands in.
-    """
-    if row.cap_unlimited or cap is None or cap <= 0:
+def _user_cap(cap: float | None, unlimited: bool | None, common: int) -> int:
+    # The row's percentages divide by the user's own cap. An uncapped user has no meaningful one.
+    if unlimited or cap is None or cap <= 0:
         return common
     return int(cap)
 
 
 def _dollars(cents: float | None) -> float | None:
-    return None if cents is None else round(cents / 100, 2)
+    return None if cents is None else cents / 100
 
 
 def _model_breakdown(
     models: dict[str, _ModelUsage] | None,
 ) -> list[ProviderModelUsage] | None:
-    """The row's per-model usage, costliest first; None when the row has no ``models``."""
     if models is None:
         return None
     breakdown = [

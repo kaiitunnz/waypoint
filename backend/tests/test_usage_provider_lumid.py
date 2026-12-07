@@ -483,9 +483,9 @@ async def _bucket(
 async def test_cost_and_models_projected_to_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row = _row() | {"cost_cents_7d": 21_460, "models": _models(), "providers": {}}
+    row = _row() | {"cost_cents_7d": 17_570, "models": _models(), "providers": {}}
     metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
-    assert metadata.total_cost_7d == 214.6
+    assert metadata.total_cost_7d == 175.7
     assert metadata.model_breakdown is not None
     assert [(m.model, m.tokens, m.cost) for m in metadata.model_breakdown] == [
         ("claude-opus-4-5", 302_000_000, 171.2),
@@ -546,6 +546,8 @@ async def test_users_own_caps_set_the_token_limits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     row = _row(five=1_240_000, seven=1_350_000) | {
+        "five_hour_pct": 1_240_000 / 1_500_000 * 100,
+        "seven_day_pct": 1_350_000 / 15_000_000 * 100,
         "cap_5h": 1_500_000,
         "cap_7d": 15_000_000,
         "cap_unlimited": False,
@@ -553,10 +555,27 @@ async def test_users_own_caps_set_the_token_limits(
     windows = {
         w.id: w for w in (await _bucket(tmp_path, monkeypatch, row)).snapshot.windows
     }
+    five, seven = windows["lumid-five-hour"], windows["lumid-seven-day"]
+    assert (five.limit_tokens, five.remaining_tokens) == (1_500_000, 260_000)
+    assert (seven.limit_tokens, seven.remaining_tokens) == (15_000_000, 13_650_000)
+    # The tokens read against the limit say what the percentage says.
+    assert five.used_tokens / five.limit_tokens * 100 == pytest.approx(
+        five.used_percent
+    )
+    assert seven.used_tokens / seven.limit_tokens * 100 == pytest.approx(
+        seven.used_percent
+    )
+
+
+async def test_each_window_takes_its_own_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = _row(five=1_240_000, seven=1_350_000) | {"cap_5h": 1_500_000}
+    windows = {
+        w.id: w for w in (await _bucket(tmp_path, monkeypatch, row)).snapshot.windows
+    }
     assert windows["lumid-five-hour"].limit_tokens == 1_500_000
-    assert windows["lumid-five-hour"].remaining_tokens == 260_000
-    assert windows["lumid-seven-day"].limit_tokens == 15_000_000
-    assert windows["lumid-seven-day"].remaining_tokens == 13_650_000
+    assert windows["lumid-seven-day"].limit_tokens == 20_000_000
 
 
 @pytest.mark.parametrize(
@@ -579,3 +598,46 @@ async def test_common_caps_stand_in_without_usable_user_caps(
     assert windows["lumid-five-hour"].limit_tokens == 2_000_000
     assert windows["lumid-five-hour"].remaining_tokens == 760_000
     assert windows["lumid-seven-day"].limit_tokens == 20_000_000
+
+
+async def test_a_non_boolean_unlimited_flag_is_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = _row() | {"cap_5h": 1_500_000, "cap_7d": 15_000_000, "cap_unlimited": "yes"}
+    windows = {
+        w.id: w for w in (await _bucket(tmp_path, monkeypatch, row)).snapshot.windows
+    }
+    assert windows["lumid-five-hour"].limit_tokens == 1_500_000
+
+
+async def test_fractional_cents_are_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = _row() | {
+        "cost_cents_7d": 0.4,
+        "models": {"tiny": {"tokens_7d": 10, "cost_cents_7d": 0.4}},
+    }
+    metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
+    assert metadata.total_cost_7d == pytest.approx(0.004)
+    assert metadata.model_breakdown is not None
+    assert metadata.model_breakdown[0].cost == pytest.approx(0.004)
+
+
+async def test_models_of_equal_cost_order_by_tokens_then_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    same = {"cost_cents_7d": 100}
+    row = _row() | {
+        "models": {
+            "b-small": same | {"tokens_7d": 10},
+            "a-big": same | {"tokens_7d": 90},
+            "c-small": same | {"tokens_7d": 10},
+        }
+    }
+    metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
+    assert metadata.model_breakdown is not None
+    assert [m.model for m in metadata.model_breakdown] == [
+        "a-big",
+        "b-small",
+        "c-small",
+    ]

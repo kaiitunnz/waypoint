@@ -408,7 +408,7 @@ class ProviderUsageMetadata(BaseModel):
     requests_7d: int | None = None
     last_ts: datetime | None = None
     model_breakdown: list[ProviderModelUsage] | None = None
-    # US dollars; None when the provider reports no cost.
+    # US dollars.
     total_cost_7d: float | None = None
 
 

@@ -20,9 +20,9 @@ from `GET https://lum.id/api/v1/admin/claude-user-usage` (matched on email,
 case-insensitively). Other users returned by the admin endpoint are never shown.
 It maps the row to a 5-hour and a 7-day window with used/limit tokens,
 percentages, and the 7-day request count. The limits are the user's own caps
-(`cap_5h`, `cap_7d`) when the row carries them, so `used of limit` agrees with the
-percentage, and the common caps otherwise. When the row carries them, the 7-day
-cost (`cost_cents_7d`, in cents) and the per-model usage (`models`: `tokens_7d`,
+(`cap_5h`, `cap_7d`); the common caps stand in when a row has none, a non-positive
+one, or `cap_unlimited`. When the row carries them, the 7-day cost
+(`cost_cents_7d`, in cents) and the per-model usage (`models`: `tokens_7d`,
 `cost_cents_7d`) become `total_cost_7d` and `model_breakdown` in US dollars,
 costliest model first; a row without them leaves both unset, and an unusable
 value is dropped without failing the row.

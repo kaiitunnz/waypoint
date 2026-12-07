@@ -14,8 +14,8 @@ export function ProviderDetails({ details }: { details: ProviderDetailsView }) {
         <dl className={styles.stats}>
           {stats.map((stat) => (
             <div key={stat.key} className={styles.stat}>
-              <dd>{stat.value}</dd>
               <dt>{stat.label}</dt>
+              <dd>{stat.value}</dd>
             </div>
           ))}
         </dl>

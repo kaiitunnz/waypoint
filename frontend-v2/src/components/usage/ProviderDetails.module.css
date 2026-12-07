@@ -42,7 +42,14 @@
   width: 100%;
   max-width: 520px;
   border-collapse: collapse;
+  table-layout: fixed;
   font-size: var(--f-meta);
+}
+
+/* The figures take a fixed column; the model name gets the rest and is cut at its end. */
+.models th:not(:first-child),
+.models td:not(:first-child) {
+  width: 92px;
 }
 
 .models th,
@@ -68,7 +75,6 @@
 }
 
 .models tbody th {
-  max-width: 0;
   overflow: hidden;
   color: var(--text);
   text-overflow: ellipsis;

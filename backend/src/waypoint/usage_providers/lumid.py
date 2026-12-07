@@ -11,15 +11,18 @@ refresh, held only for the request, and never logged, persisted, or returned.
 
 import asyncio
 import logging
+import math
 import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from waypoint.schemas import (
     ProviderErrorState,
+    ProviderModelUsage,
     ProviderRateLimitUsage,
     ProviderRefreshResult,
     ProviderUsageMetadata,
@@ -56,7 +59,36 @@ class _UserEnvelope(BaseModel):
     data: _UserData | None = None
 
 
+def _finite_number(value: Any) -> float | None:
+    """A JSON number as a float; anything else (a string, a bool, NaN) is None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _whole_number(value: Any) -> int | None:
+    number = _finite_number(value)
+    return int(number) if number is not None and number == int(number) else None
+
+
+class _ModelUsage(BaseModel):
+    """One model's 7-day usage in a row's ``models`` map."""
+
+    model_config = ConfigDict(extra="ignore")
+    tokens_7d: int | None = None
+    cost_cents_7d: float | None = None
+
+
 class _UsageRow(BaseModel):
+    """One user's row of ``claude-user-usage``.
+
+    The optional fields below the resets are Lumid's per-user caps, 7-day cost
+    (cents) and per-model usage. They are shaped after Lumid's server source
+    (``lumid-identity`` ``admin_claude_quota.go``), not a recorded response, and a
+    deployment that lacks or garbles them must still yield the limits above, so
+    they are read leniently and an unusable value becomes ``None``.
+    """
+
     model_config = ConfigDict(extra="ignore")
     email: str
     five_hour_tokens: int
@@ -67,6 +99,35 @@ class _UsageRow(BaseModel):
     last_ts: datetime | None = None
     five_hour_reset: datetime | None = None
     seven_day_reset: datetime | None = None
+    cap_5h: float | None = None
+    cap_7d: float | None = None
+    cap_unlimited: bool | None = None
+    cost_cents_7d: float | None = None
+    models: dict[str, _ModelUsage] | None = None
+
+    @field_validator("cap_5h", "cap_7d", "cost_cents_7d", mode="before")
+    @classmethod
+    def _lenient_number(cls, value: Any) -> float | None:
+        return _finite_number(value)
+
+    @field_validator("cap_unlimited", mode="before")
+    @classmethod
+    def _lenient_flag(cls, value: Any) -> bool | None:
+        return value if isinstance(value, bool) else None
+
+    @field_validator("models", mode="before")
+    @classmethod
+    def _lenient_models(cls, value: Any) -> dict[str, _ModelUsage] | None:
+        if not isinstance(value, dict):
+            return None
+        return {
+            name: _ModelUsage(
+                tokens_7d=_whole_number(entry.get("tokens_7d")),
+                cost_cents_7d=_finite_number(entry.get("cost_cents_7d")),
+            )
+            for name, entry in value.items()
+            if isinstance(name, str) and name and isinstance(entry, dict)
+        }
 
     @field_validator("five_hour_reset", "seven_day_reset")
     @classmethod
@@ -270,14 +331,16 @@ class LumidUsageProvider:
         usage: _UsageData,
         observed_at: datetime,
     ) -> ProviderUsageSnapshot:
+        five_cap = _user_cap(row, row.cap_5h, usage.five_hour_tokens)
+        seven_cap = _user_cap(row, row.cap_7d, usage.seven_day_tokens)
         windows = [
             UsageWindow(
                 id="lumid-five-hour",
                 label="5h",
                 used_percent=row.five_hour_pct,
                 used_tokens=row.five_hour_tokens,
-                limit_tokens=usage.five_hour_tokens,
-                remaining_tokens=max(usage.five_hour_tokens - row.five_hour_tokens, 0),
+                limit_tokens=five_cap,
+                remaining_tokens=max(five_cap - row.five_hour_tokens, 0),
                 window_minutes=_FIVE_HOUR_MINUTES,
                 resets_at=row.five_hour_reset,
             ),
@@ -286,8 +349,8 @@ class LumidUsageProvider:
                 label="7d",
                 used_percent=row.seven_day_pct,
                 used_tokens=row.seven_day_tokens,
-                limit_tokens=usage.seven_day_tokens,
-                remaining_tokens=max(usage.seven_day_tokens - row.seven_day_tokens, 0),
+                limit_tokens=seven_cap,
+                remaining_tokens=max(seven_cap - row.seven_day_tokens, 0),
                 window_minutes=_SEVEN_DAY_MINUTES,
                 resets_at=row.seven_day_reset,
             ),
@@ -306,6 +369,8 @@ class LumidUsageProvider:
             metadata=ProviderUsageMetadata(
                 requests_7d=row.requests_7d,
                 last_ts=row.last_ts,
+                total_cost_7d=_dollars(row.cost_cents_7d),
+                model_breakdown=_model_breakdown(row.models),
             ),
             observed_at=observed_at,
             last_success_at=observed_at,
@@ -364,3 +429,35 @@ def _select_row(rows: list[_UsageRow], email: str) -> _UsageRow | None:
         if row.email.strip().lower() == email:
             return row
     return None
+
+
+def _user_cap(row: _UsageRow, cap: float | None, common: int) -> int:
+    """The cap the row's percentages divide by: the user's own, else the common one.
+
+    An uncapped user carries no meaningful cap, so the common one stands in.
+    """
+    if row.cap_unlimited or cap is None or cap <= 0:
+        return common
+    return int(cap)
+
+
+def _dollars(cents: float | None) -> float | None:
+    return None if cents is None else round(cents / 100, 2)
+
+
+def _model_breakdown(
+    models: dict[str, _ModelUsage] | None,
+) -> list[ProviderModelUsage] | None:
+    """The row's per-model usage, costliest first; None when the row has no ``models``."""
+    if models is None:
+        return None
+    breakdown = [
+        ProviderModelUsage(
+            model=name, tokens=usage.tokens_7d, cost=_dollars(usage.cost_cents_7d)
+        )
+        for name, usage in models.items()
+    ]
+    breakdown.sort(
+        key=lambda item: (-(item.cost or 0), -(item.tokens or 0), item.model)
+    )
+    return breakdown

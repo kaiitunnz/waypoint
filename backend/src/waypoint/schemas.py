@@ -400,6 +400,7 @@ class ProviderRateLimitUsage(BaseModel):
 class ProviderModelUsage(BaseModel):
     model: str
     tokens: int | None = None
+    # US dollars, like ProviderUsageMetadata.total_cost_7d.
     cost: float | None = None
 
 
@@ -407,6 +408,7 @@ class ProviderUsageMetadata(BaseModel):
     requests_7d: int | None = None
     last_ts: datetime | None = None
     model_breakdown: list[ProviderModelUsage] | None = None
+    # US dollars; None when the provider reports no cost.
     total_cost_7d: float | None = None
 
 

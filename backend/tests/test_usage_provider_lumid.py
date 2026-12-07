@@ -441,3 +441,141 @@ async def test_no_secret_leak_in_store_or_result(
     # Not in the identity key file (it's a random key, but assert regardless).
     key_file = tmp_path / "usage_provider_identity.key"
     assert sentinel.encode() not in key_file.read_bytes()
+
+
+# The cost, per-model and cap fields below are shaped after Lumid's server source
+# (key names and value types), with invented values. No recorded response carries them.
+
+
+def _models() -> dict[str, Any]:
+    return {
+        "claude-haiku-4-5": {
+            "tokens_7d": 19_000_000,
+            "weighted_tokens_7d": 1_900_000,
+            "cost_cents_7d": 450,
+        },
+        "claude-opus-4-5": {
+            "tokens_7d": 302_000_000,
+            "weighted_tokens_7d": 302_000_000,
+            "cost_cents_7d": 17_120,
+        },
+        "claude-pool-model": {
+            "tokens_7d": 5_000,
+            "weighted_tokens_7d": 5_000,
+            "cost_cents_7d": 0,
+        },
+    }
+
+
+async def _bucket(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: dict[str, Any]
+) -> Any:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    provider = _provider(_storage(tmp_path), _routes(_user_ok(), _usage_ok([row])))
+    try:
+        result = await provider.refresh(force=True)
+        assert result.ok_count == 1
+        return provider.buckets()[0]
+    finally:
+        await provider.aclose()
+
+
+async def test_cost_and_models_projected_to_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = _row() | {"cost_cents_7d": 21_460, "models": _models(), "providers": {}}
+    metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
+    assert metadata.total_cost_7d == 214.6
+    assert metadata.model_breakdown is not None
+    assert [(m.model, m.tokens, m.cost) for m in metadata.model_breakdown] == [
+        ("claude-opus-4-5", 302_000_000, 171.2),
+        ("claude-haiku-4-5", 19_000_000, 4.5),
+        ("claude-pool-model", 5_000, 0.0),
+    ]
+    assert metadata.requests_7d == 355
+
+
+async def test_absent_cost_and_models_are_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    metadata = (await _bucket(tmp_path, monkeypatch, _row())).metadata
+    assert metadata.total_cost_7d is None
+    assert metadata.model_breakdown is None
+
+
+async def test_empty_models_and_zero_cost_are_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = _row() | {"cost_cents_7d": 0, "models": {}}
+    metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
+    assert metadata.total_cost_7d == 0.0
+    assert metadata.model_breakdown == []
+
+
+@pytest.mark.parametrize("models", [None, "oops", ["a", "b"], 3])
+async def test_unusable_models_do_not_fail_the_row(
+    models: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = _row() | {"cost_cents_7d": "n/a", "models": models}
+    bucket = await _bucket(tmp_path, monkeypatch, row)
+    assert bucket.metadata.total_cost_7d is None
+    assert bucket.metadata.model_breakdown is None
+    assert bucket.metadata.requests_7d == 355
+
+
+async def test_unusable_model_entries_are_dropped_or_blanked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = _row() | {
+        "models": {
+            "ok": {"tokens_7d": 5, "cost_cents_7d": 250},
+            "bad-figures": {"tokens_7d": "x", "cost_cents_7d": True},
+            "not-a-dict": "oops",
+            "": {"tokens_7d": 9, "cost_cents_7d": 9},
+        }
+    }
+    metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
+    assert metadata.model_breakdown is not None
+    assert [(m.model, m.tokens, m.cost) for m in metadata.model_breakdown] == [
+        ("ok", 5, 2.5),
+        ("bad-figures", None, None),
+    ]
+
+
+async def test_users_own_caps_set_the_token_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = _row(five=1_240_000, seven=1_350_000) | {
+        "cap_5h": 1_500_000,
+        "cap_7d": 15_000_000,
+        "cap_unlimited": False,
+    }
+    windows = {
+        w.id: w for w in (await _bucket(tmp_path, monkeypatch, row)).snapshot.windows
+    }
+    assert windows["lumid-five-hour"].limit_tokens == 1_500_000
+    assert windows["lumid-five-hour"].remaining_tokens == 260_000
+    assert windows["lumid-seven-day"].limit_tokens == 15_000_000
+    assert windows["lumid-seven-day"].remaining_tokens == 13_650_000
+
+
+@pytest.mark.parametrize(
+    "caps",
+    [
+        {},
+        {"cap_5h": None, "cap_7d": None},
+        {"cap_5h": 0, "cap_7d": -1},
+        {"cap_5h": "big", "cap_7d": "bigger"},
+        {"cap_5h": 1_500_000, "cap_7d": 15_000_000, "cap_unlimited": True},
+    ],
+)
+async def test_common_caps_stand_in_without_usable_user_caps(
+    caps: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = _row(five=1_240_000, seven=1_350_000) | caps
+    windows = {
+        w.id: w for w in (await _bucket(tmp_path, monkeypatch, row)).snapshot.windows
+    }
+    assert windows["lumid-five-hour"].limit_tokens == 2_000_000
+    assert windows["lumid-five-hour"].remaining_tokens == 760_000
+    assert windows["lumid-seven-day"].limit_tokens == 20_000_000

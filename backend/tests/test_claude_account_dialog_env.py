@@ -141,7 +141,7 @@ def test_claude_process_env_opts_out_unless_the_launch_env_says_otherwise(
 def test_other_agents_get_no_claude_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
 ) -> None:
-    # A Claude session Waypoint launched exports it to everything it runs.
+    # Waypoint's own Claude sessions export OPT_OUT to every process they run.
     monkeypatch.delenv(OPT_OUT, raising=False)
     runtime = _real_runtime(tmp_path)
 

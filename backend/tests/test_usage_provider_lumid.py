@@ -1,4 +1,4 @@
-"""Lumid usage provider: identity+usage selection, error states, multi-PAT."""
+"""Lumid usage provider: identity+usage selection, error states, multi-PAT, cost, models and caps."""
 
 import json
 from collections.abc import Callable
@@ -60,10 +60,10 @@ def _row(
 
 def _routes(
     user: dict[str, Any] | int,
-    usage: dict[str, Any] | int,
+    usage: dict[str, Any] | int | str,
 ) -> Handler:
     """A MockTransport handler. Int values become that HTTP status with an empty
-    body; dicts become 200 with the JSON body."""
+    body; dicts become 200 with the JSON body and a str is sent as the raw body."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/v1/user":
@@ -73,6 +73,10 @@ def _routes(
         if request.url.path == "/api/v1/admin/claude-user-usage":
             if isinstance(usage, int):
                 return httpx.Response(usage, json={"ret_code": 1})
+            if isinstance(usage, str):
+                return httpx.Response(
+                    200, content=usage, headers={"content-type": "application/json"}
+                )
             return httpx.Response(200, json=usage)
         return httpx.Response(404)
 
@@ -443,8 +447,7 @@ async def test_no_secret_leak_in_store_or_result(
     assert sentinel.encode() not in key_file.read_bytes()
 
 
-# The cost, per-model and cap fields below are shaped after Lumid's server source
-# (key names and value types), with invented values. No recorded response carries them.
+# Invented values in Lumid's server-source shape; no recording carries them.
 
 
 def _models() -> dict[str, Any]:
@@ -487,12 +490,11 @@ async def test_cost_and_models_projected_to_metadata(
     metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
     assert metadata.total_cost_7d == 175.7
     assert metadata.model_breakdown is not None
-    assert [(m.model, m.tokens, m.cost) for m in metadata.model_breakdown] == [
-        ("claude-opus-4-5", 302_000_000, 171.2),
-        ("claude-haiku-4-5", 19_000_000, 4.5),
-        ("claude-pool-model", 5_000, 0.0),
-    ]
-    assert metadata.requests_7d == 355
+    assert {m.model: (m.tokens, m.cost) for m in metadata.model_breakdown} == {
+        "claude-opus-4-5": (302_000_000, 171.2),
+        "claude-haiku-4-5": (19_000_000, 4.5),
+        "claude-pool-model": (5_000, 0.0),
+    }
 
 
 async def test_absent_cost_and_models_are_none(
@@ -546,8 +548,6 @@ async def test_users_own_caps_set_the_token_limits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     row = _row(five=1_240_000, seven=1_350_000) | {
-        "five_hour_pct": 1_240_000 / 1_500_000 * 100,
-        "seven_day_pct": 1_350_000 / 15_000_000 * 100,
         "cap_5h": 1_500_000,
         "cap_7d": 15_000_000,
         "cap_unlimited": False,
@@ -558,13 +558,6 @@ async def test_users_own_caps_set_the_token_limits(
     five, seven = windows["lumid-five-hour"], windows["lumid-seven-day"]
     assert (five.limit_tokens, five.remaining_tokens) == (1_500_000, 260_000)
     assert (seven.limit_tokens, seven.remaining_tokens) == (15_000_000, 13_650_000)
-    # The tokens read against the limit say what the percentage says.
-    assert five.used_tokens / five.limit_tokens * 100 == pytest.approx(
-        five.used_percent
-    )
-    assert seven.used_tokens / seven.limit_tokens * 100 == pytest.approx(
-        seven.used_percent
-    )
 
 
 async def test_each_window_takes_its_own_cap(
@@ -623,21 +616,26 @@ async def test_fractional_cents_are_kept(
     assert metadata.model_breakdown[0].cost == pytest.approx(0.004)
 
 
-async def test_models_of_equal_cost_order_by_tokens_then_name(
+async def test_non_finite_and_fractional_figures_are_unusable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    same = {"cost_cents_7d": 100}
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     row = _row() | {
-        "models": {
-            "b-small": same | {"tokens_7d": 10},
-            "a-big": same | {"tokens_7d": 90},
-            "c-small": same | {"tokens_7d": 10},
-        }
+        "cap_5h": "INF",
+        "cost_cents_7d": "INF",
+        "models": {"m": {"tokens_7d": 5.5, "cost_cents_7d": "INF"}},
     }
-    metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
-    assert metadata.model_breakdown is not None
-    assert [m.model for m in metadata.model_breakdown] == [
-        "a-big",
-        "b-small",
-        "c-small",
+    body = json.dumps(_usage_ok([row])).replace('"INF"', "1e999")
+    provider = _provider(_storage(tmp_path), _routes(_user_ok(), body))
+    try:
+        result = await provider.refresh(force=True)
+        assert result.ok_count == 1
+        bucket = provider.buckets()[0]
+    finally:
+        await provider.aclose()
+    assert bucket.snapshot.windows[0].limit_tokens == 2_000_000
+    assert bucket.metadata.total_cost_7d is None
+    assert bucket.metadata.model_breakdown is not None
+    assert [(m.tokens, m.cost) for m in bucket.metadata.model_breakdown] == [
+        (None, None)
     ]

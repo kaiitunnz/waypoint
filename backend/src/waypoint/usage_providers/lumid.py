@@ -15,10 +15,16 @@ import math
 import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    ValidationError,
+    field_validator,
+)
 
 from waypoint.schemas import (
     ProviderErrorState,
@@ -71,22 +77,22 @@ def _whole_number(value: Any) -> int | None:
     return int(number) if number is not None and number == int(number) else None
 
 
+def _flag(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+_Number = Annotated[float | None, BeforeValidator(_finite_number)]
+_Count = Annotated[int | None, BeforeValidator(_whole_number)]
+_Flag = Annotated[bool | None, BeforeValidator(_flag)]
+
+
 class _ModelUsage(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    tokens_7d: int | None = None
-    cost_cents_7d: float | None = None
+    tokens_7d: _Count = None
+    cost_cents_7d: _Number = None
 
 
 class _UsageRow(BaseModel):
-    """One user's row of ``claude-user-usage``.
-
-    The optional fields below the resets are Lumid's per-user caps, 7-day cost
-    (cents) and per-model usage. They are shaped after Lumid's server source
-    (``lumid-identity`` ``admin_claude_quota.go``), not a recorded response, and a
-    deployment that lacks or garbles them must still yield the limits above, so
-    they are read leniently and an unusable value becomes ``None``.
-    """
-
     model_config = ConfigDict(extra="ignore")
     email: str
     five_hour_tokens: int
@@ -97,32 +103,21 @@ class _UsageRow(BaseModel):
     last_ts: datetime | None = None
     five_hour_reset: datetime | None = None
     seven_day_reset: datetime | None = None
-    cap_5h: float | None = None
-    cap_7d: float | None = None
-    cap_unlimited: bool | None = None
-    cost_cents_7d: float | None = None
+    # Shaped after Lumid's server source (lumid-identity admin_claude_quota.go), not a
+    # recorded response. An unusable value reads as None so the limits above survive.
+    cap_5h: _Number = None
+    cap_7d: _Number = None
+    cap_unlimited: _Flag = None
+    cost_cents_7d: _Number = None
     models: dict[str, _ModelUsage] | None = None
-
-    @field_validator("cap_5h", "cap_7d", "cost_cents_7d", mode="before")
-    @classmethod
-    def _lenient_number(cls, value: Any) -> float | None:
-        return _finite_number(value)
-
-    @field_validator("cap_unlimited", mode="before")
-    @classmethod
-    def _lenient_flag(cls, value: Any) -> bool | None:
-        return value if isinstance(value, bool) else None
 
     @field_validator("models", mode="before")
     @classmethod
-    def _lenient_models(cls, value: Any) -> dict[str, _ModelUsage] | None:
+    def _lenient_models(cls, value: Any) -> dict[str, Any] | None:
         if not isinstance(value, dict):
             return None
         return {
-            name: _ModelUsage(
-                tokens_7d=_whole_number(entry.get("tokens_7d")),
-                cost_cents_7d=_finite_number(entry.get("cost_cents_7d")),
-            )
+            name: entry
             for name, entry in value.items()
             if isinstance(name, str) and name and isinstance(entry, dict)
         }
@@ -445,13 +440,9 @@ def _model_breakdown(
 ) -> list[ProviderModelUsage] | None:
     if models is None:
         return None
-    breakdown = [
+    return [
         ProviderModelUsage(
             model=name, tokens=usage.tokens_7d, cost=_dollars(usage.cost_cents_7d)
         )
         for name, usage in models.items()
     ]
-    breakdown.sort(
-        key=lambda item: (-(item.cost or 0), -(item.tokens or 0), item.model)
-    )
-    return breakdown

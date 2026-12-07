@@ -400,7 +400,7 @@ class ProviderRateLimitUsage(BaseModel):
 class ProviderModelUsage(BaseModel):
     model: str
     tokens: int | None = None
-    # US dollars, like ProviderUsageMetadata.total_cost_7d.
+    # US dollars.
     cost: float | None = None
 
 

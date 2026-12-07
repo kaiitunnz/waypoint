@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { fetchUsageDashboard, isAuthError, refreshUsageDashboard } from "../api";
 import type { UsageDashboardResponse } from "../types";
-import { acceptsPoll } from "../usagePage";
+import { UsageRequests } from "../usageRequests";
 import { useFocusRefresh } from "./useFocusRefresh";
 
 export type UsagePageStatus = "loading" | "ready" | "unavailable";
@@ -31,11 +31,7 @@ export function useUsagePage(host: string, token: string, onAuthFailure?: () => 
   const [status, setStatus] = useState<UsagePageStatus>("loading");
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
-  // Refs, not state: the answers arrive later than the render that asked.
-  const generation = useRef(0);
-  const refreshEpoch = useRef(0);
-  const refreshingRef = useRef(false);
-  const polling = useRef(false);
+  const [requests] = useState(() => new UsageRequests());
   const answered = useRef(false);
 
   const accept = useCallback((next: UsageDashboardResponse) => {
@@ -45,49 +41,43 @@ export function useUsagePage(host: string, token: string, onAuthFailure?: () => 
   }, []);
 
   const poll = useCallback(() => {
-    if (!host || !token || refreshingRef.current || polling.current) return;
-    polling.current = true;
-    const mine = generation.current;
-    const epoch = refreshEpoch.current;
+    if (!host || !token) return;
+    const ticket = requests.startPoll();
+    if (!ticket) return;
     fetchUsageDashboard(host, token)
       .then((next) => {
-        if (mine === generation.current && acceptsPoll(epoch, refreshEpoch.current, refreshingRef.current)) {
-          accept(next);
-        }
+        if (requests.pollLands(ticket)) accept(next);
       })
       .catch((error) => {
-        if (mine !== generation.current) return;
+        if (!requests.pollLands(ticket)) return;
         if (isAuthError(error)) onAuthFailure?.();
         if (!answered.current) setStatus("unavailable");
       })
-      .finally(() => {
-        if (mine === generation.current) polling.current = false;
-      });
-  }, [host, token, onAuthFailure, accept]);
+      .finally(() => requests.endPoll(ticket));
+  }, [host, token, onAuthFailure, accept, requests]);
 
   const refresh = useCallback(() => {
-    if (!host || !token || refreshingRef.current) return;
-    refreshingRef.current = true;
-    refreshEpoch.current += 1;
+    if (!host || !token) return;
+    const ticket = requests.startRefresh();
+    if (!ticket) return;
     setRefreshing(true);
     setRefreshFailed(false);
-    const mine = generation.current;
     refreshUsageDashboard(host, token)
       .then((next) => {
-        if (mine === generation.current) accept(next);
+        if (requests.refreshLands(ticket)) accept(next);
       })
       .catch((error) => {
-        if (mine !== generation.current) return;
+        if (!requests.refreshLands(ticket)) return;
         if (isAuthError(error)) onAuthFailure?.();
         setRefreshFailed(true);
         if (!answered.current) setStatus("unavailable");
       })
       .finally(() => {
-        if (mine !== generation.current) return;
-        refreshingRef.current = false;
+        if (!requests.refreshLands(ticket)) return;
+        requests.endRefresh(ticket);
         setRefreshing(false);
       });
-  }, [host, token, onAuthFailure, accept]);
+  }, [host, token, onAuthFailure, accept, requests]);
 
   const retry = useCallback(() => {
     setStatus("loading");
@@ -96,8 +86,7 @@ export function useUsagePage(host: string, token: string, onAuthFailure?: () => 
 
   useEffect(() => {
     if (!host || !token) return;
-    polling.current = false;
-    refreshingRef.current = false;
+    requests.reset();
     answered.current = false;
     poll();
     const timer = setInterval(() => {
@@ -105,13 +94,13 @@ export function useUsagePage(host: string, token: string, onAuthFailure?: () => 
     }, POLL_MS);
     return () => {
       clearInterval(timer);
-      generation.current += 1;
+      requests.reset();
       setResponse(null);
       setStatus("loading");
       setRefreshing(false);
       setRefreshFailed(false);
     };
-  }, [host, token, poll]);
+  }, [host, token, poll, requests]);
 
   useFocusRefresh(poll, Boolean(host && token), FOCUS_THROTTLE_MS);
 

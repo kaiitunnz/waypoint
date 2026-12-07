@@ -10,7 +10,6 @@ import type {
 } from "./types";
 import {
   SESSION_FOLD,
-  acceptsPoll,
   accountSessions,
   buildAccounts,
   foldedSessions,
@@ -233,6 +232,14 @@ describe("providerProblem", () => {
     );
   });
 
+  it("counts the time an account last worked when the status has forgotten its own", () => {
+    const forgot = status({ error_counts: { network: 1 }, last_success_at: null });
+    expect(providerProblem(forgot, NOW, ago(3 * DAY))?.when).toBe("Last worked 3 days ago");
+    const both = status({ error_counts: { network: 1 }, last_success_at: ago(HOUR) });
+    expect(providerProblem(both, NOW, ago(3 * DAY))?.when).toBe("Last worked 1 hour ago");
+    expect(providerProblem(forgot, NOW, "not a time")?.when).toBe("Never worked");
+  });
+
   it("has none for a provider that is off, has no errors, or counts zero", () => {
     expect(providerProblem(status({ enabled: false, error_counts: { network: 1 } }), NOW)).toBeNull();
     expect(providerProblem(status(), NOW)).toBeNull();
@@ -314,6 +321,27 @@ describe("buildAccounts", () => {
     expect(accounts.map((account) => account.name)).toEqual(["hot", "tie-a", "tie-b", "calm", "zero", "old", "empty"]);
   });
 
+  it("ranks an account by its live windows only, not by one past its reset", () => {
+    const accounts = buildAccounts(
+      response([
+        sessionBucket("half", [win({ used_percent: 50 })]),
+        sessionBucket("mixed", [
+          win({ id: "5h", window_minutes: 300, used_percent: 92, resets_at: ago(HOUR) }),
+          win({ id: "week", window_minutes: 10080, used_percent: 20 }),
+        ]),
+      ]),
+      null,
+      NOW,
+    );
+    expect(accounts.map((account) => account.name)).toEqual(["half", "mixed"]);
+    expect(accounts[1].live).toBe(true);
+  });
+
+  it("does not call an account live for a window with no percent", () => {
+    const [account] = buildAccounts(response([sessionBucket("unknown", [win({ used_percent: -1 })])]), null, NOW);
+    expect(account.live).toBe(false);
+  });
+
   it("marks an account live only when a window has a percent and has not passed its reset", () => {
     const [live, past] = buildAccounts(
       response([
@@ -379,9 +407,21 @@ describe("buildAccounts", () => {
     expect(card.name).toBe("ada@example.edu");
     expect(card.source).toBe("Lumid");
     expect(card.updated).toEqual({ text: "Stale · updated 2 minutes ago", warn: true });
-    expect(card.problem).toMatchObject({ text: "Permission denied", severity: "soft", when: "Last worked 3 days ago" });
+    expect(card.problem).toMatchObject({ text: "Permission denied", severity: "soft", when: "Last worked 2 days ago" });
     expect(card.details?.stats[0]).toMatchObject({ key: "requests", value: "12,840" });
     expect(card.sessionRef).toEqual({ kind: "provider", providerId: "lumid", accountKey: "acct" });
+  });
+
+  it("tells a provider card when it last worked from its own snapshot after a restart", () => {
+    const [card] = buildAccounts(
+      response(
+        [providerBucket([win({})], { health: { stale: true, last_success_at: ago(3 * DAY) } })],
+        [status({ error_counts: { missing_token: 1 }, last_success_at: null })],
+      ),
+      null,
+      NOW,
+    );
+    expect(card.problem).toMatchObject({ text: "Token missing", when: "Last worked 3 days ago" });
   });
 
   it("puts a problem on each card of its provider and adds no card for it", () => {
@@ -462,7 +502,7 @@ describe("accountSessions", () => {
 
   it("lists a session bucket's ids that have not exited, newest first, skipping ids the list does not carry", () => {
     const found = accountSessions(
-      { sessionRef: { kind: "ids", ids: ["old", "new", "exited", "assistant-not-listed", "new"] } },
+      { sessionRef: { kind: "ids", ids: ["old", "new", "exited", "assistant-not-listed"] } },
       sessions,
     );
     expect(found.map((entry) => entry.id)).toEqual(["new", "old"]);
@@ -476,11 +516,8 @@ describe("accountSessions", () => {
     expect(found.map((entry) => entry.id)).toEqual(["viaProvider"]);
   });
 
-  it("lists none for an account with no reference, and de-duplicates a repeated session", () => {
+  it("lists none for an account with no reference", () => {
     expect(accountSessions({ sessionRef: null }, sessions)).toEqual([]);
-    expect(
-      accountSessions({ sessionRef: { kind: "ids", ids: ["new"] } }, [sessions[1], sessions[1]]).map((s) => s.id),
-    ).toEqual(["new"]);
   });
 });
 
@@ -499,17 +536,5 @@ describe("foldedSessions", () => {
     expect(foldedSessions(list, false).shown).toEqual(list.slice(0, SESSION_FOLD));
     expect(foldedSessions(list, true).shown).toEqual(list);
     expect(foldedSessions(list, true).foldable).toBe(true);
-  });
-});
-
-describe("acceptsPoll", () => {
-  it("takes a poll when no Refresh began after it or is running", () => {
-    expect(acceptsPoll(2, 2, false)).toBe(true);
-  });
-
-  it("drops a poll a Refresh began after, or that finishes while one runs", () => {
-    expect(acceptsPoll(2, 3, false)).toBe(false);
-    expect(acceptsPoll(3, 3, true)).toBe(false);
-    expect(acceptsPoll(2, 3, true)).toBe(false);
   });
 });

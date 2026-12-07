@@ -15,7 +15,7 @@ import { rateLimitWindowPercent, usageTone, type UsageTone } from "./usage";
 import { formatResetsIn } from "./usageSummary";
 
 // The Usage page's rules: what each account card lists, in what order, and how a problem or a
-// reading that predates its reset is told. The home's helpers (usageSummary) are left as they are.
+// reading that predates its reset is told.
 
 // Sessions an account card shows before "Show all N".
 export const SESSION_FOLD = 4;
@@ -62,7 +62,7 @@ export interface UsageWindowView {
   reset: string | null;
   // resets_at has passed: the percent is from before the reset.
   past: boolean;
-  // "4.2M of 45M tokens · 81M left" where the API gives tokens.
+  // "4.2M of 45M tokens · 40.8M left" where the API gives tokens.
   tokens: string | null;
 }
 
@@ -144,19 +144,39 @@ export interface ProviderProblem {
   when: string;
 }
 
-// In the order the worst is picked.
-const PROBLEMS: [ProviderErrorState, string, ProviderProblem["severity"]][] = [
-  ["missing_token", "Token missing", "hard"],
-  ["identity_failed", "Token not accepted", "hard"],
-  ["network", "Unreachable", "hard"],
-  ["unknown", "Error", "hard"],
-  ["permission_denied", "Permission denied", "soft"],
-  ["usage_unavailable", "Usage unavailable", "soft"],
-  ["no_matching_usage", "No matching usage", "soft"],
-];
+// In the order the worst is picked; a new ProviderErrorState fails the type check until it is here.
+const PROBLEMS: Record<ProviderErrorState, { text: string; severity: ProviderProblem["severity"] }> = {
+  missing_token: { text: "Token missing", severity: "hard" },
+  identity_failed: { text: "Token not accepted", severity: "hard" },
+  network: { text: "Unreachable", severity: "hard" },
+  unknown: { text: "Error", severity: "hard" },
+  permission_denied: { text: "Permission denied", severity: "soft" },
+  usage_unavailable: { text: "Usage unavailable", severity: "soft" },
+  no_matching_usage: { text: "No matching usage", severity: "soft" },
+};
 
-// One problem per provider, the worst its refresh reported; null when it is off or has none.
-export function providerProblem(status: ProviderUsageStatus, now: number = serverNow()): ProviderProblem | null {
+// The later of two times, or null when neither parses.
+function latestTime(...times: (string | null | undefined)[]): string | null {
+  let best: string | null = null;
+  let bestMs = -Infinity;
+  for (const time of times) {
+    const ms = time ? Date.parse(time) : Number.NaN;
+    if (time && Number.isFinite(ms) && ms > bestMs) {
+      best = time;
+      bestMs = ms;
+    }
+  }
+  return best;
+}
+
+// One problem per provider, the worst its refresh reported; null when it is off or has none. The status's
+// last success is forgotten on a restart while the accounts' snapshots are kept, so an account's own
+// `lastWorked` counts too.
+export function providerProblem(
+  status: ProviderUsageStatus,
+  now: number = serverNow(),
+  lastWorked?: string | null,
+): ProviderProblem | null {
   if (!status.enabled) return null;
   const present = new Set(
     Object.entries(status.error_counts ?? {})
@@ -164,11 +184,11 @@ export function providerProblem(status: ProviderUsageStatus, now: number = serve
       .map(([state]) => state),
   );
   if (present.size === 0) return null;
-  const worst = PROBLEMS.find(([state]) => present.has(state));
-  const ago = formatAgo(status.last_success_at, now);
+  const worst = (Object.keys(PROBLEMS) as ProviderErrorState[]).find((state) => present.has(state));
+  const ago = formatAgo(latestTime(status.last_success_at, lastWorked), now);
   return {
-    text: worst?.[1] ?? "Error",
-    severity: worst?.[2] ?? "hard",
+    text: worst ? PROBLEMS[worst].text : "Error",
+    severity: worst ? PROBLEMS[worst].severity : "hard",
     when: ago ? `Last worked ${ago}` : "Never worked",
   };
 }
@@ -232,8 +252,8 @@ export function providerDetails(
 
 // ─── Accounts ───
 
-// How an account finds its sessions: a session bucket lists them; a provider bucket does not, so they are
-// the sessions that read that provider account.
+// How an account finds its sessions: a session bucket lists them; a provider bucket's `session_ids` is always
+// empty, so they are the sessions that read that provider account.
 export type AccountSessionRef =
   | { kind: "ids"; ids: string[] }
   | { kind: "provider"; providerId: string; accountKey: string };
@@ -265,10 +285,18 @@ function updatedLine(
   return { text, warn };
 }
 
+function providerProblemOf(
+  status: ProviderUsageStatus | undefined,
+  now: number,
+  lastWorked?: string | null,
+): ProviderProblem | null {
+  return status ? providerProblem(status, now, lastWorked) : null;
+}
+
 function bucketAccount(
   bucket: UsageDashboardBucket,
   catalog: BackendCatalog | null,
-  problems: Map<string, ProviderProblem>,
+  statuses: Map<string, ProviderUsageStatus>,
   now: number,
 ): AccountView {
   const windows = usageWindowViews(bucket.snapshot.windows, now);
@@ -284,7 +312,7 @@ function bucketAccount(
       windows,
       live,
       sessionRef: { kind: "provider", providerId: bucket.provider_id, accountKey: bucket.account_key },
-      problem: problems.get(bucket.provider_id) ?? null,
+      problem: providerProblemOf(statuses.get(bucket.provider_id), now, bucket.health.last_success_at),
       details: providerDetails(bucket.metadata, now),
     };
   }
@@ -318,13 +346,9 @@ export function buildAccounts(
   catalog: BackendCatalog | null,
   now: number = serverNow(),
 ): AccountView[] {
-  const problems = new Map<string, ProviderProblem>();
-  for (const status of response.providers) {
-    const problem = providerProblem(status, now);
-    if (problem) problems.set(status.provider_id, problem);
-  }
+  const statuses = new Map(response.providers.map((status) => [status.provider_id, status]));
   const cards = response.buckets
-    .map((bucket) => bucketAccount(bucket, catalog, problems, now))
+    .map((bucket) => bucketAccount(bucket, catalog, statuses, now))
     .map((account) => ({ account, peak: peak(account) }))
     .sort((a, b) => Number(b.account.live) - Number(a.account.live) || b.peak - a.peak)
     .map(({ account }) => account);
@@ -332,20 +356,24 @@ export function buildAccounts(
     response.buckets.flatMap((bucket) => (bucket.origin === "provider" ? [bucket.provider_id] : [])),
   );
   const alone = response.providers
-    .filter((status) => problems.has(status.provider_id) && !carded.has(status.provider_id))
-    .map(
-      (status): AccountView => ({
-        key: `provider:${status.provider_id}`,
-        name: status.provider_label,
-        source: null,
-        updated: { text: null, warn: false },
-        windows: [],
-        live: false,
-        sessionRef: null,
-        problem: problems.get(status.provider_id) ?? null,
-        details: null,
-      }),
-    );
+    .filter((status) => !carded.has(status.provider_id))
+    .flatMap((status): AccountView[] => {
+      const problem = providerProblem(status, now);
+      if (!problem) return [];
+      return [
+        {
+          key: `provider:${status.provider_id}`,
+          name: status.provider_label,
+          source: null,
+          updated: { text: null, warn: false },
+          windows: [],
+          live: false,
+          sessionRef: null,
+          problem,
+          details: null,
+        },
+      ];
+    });
   return [...cards, ...alone];
 }
 
@@ -355,22 +383,18 @@ export function accountSessions(account: Pick<AccountView, "sessionRef">, sessio
   const ref = account.sessionRef;
   if (!ref) return [];
   const wanted = ref.kind === "ids" ? new Set(ref.ids) : null;
-  const seen = new Set<string>();
-  const matched: SessionRecord[] = [];
-  for (const session of sessions) {
-    if (session.status === "exited" || seen.has(session.id)) continue;
-    const belongs =
-      wanted !== null
-        ? wanted.has(session.id)
-        : ref.kind === "provider" &&
-          session.usage_limit_source === "usage_provider" &&
-          session.usage_provider_id === ref.providerId &&
-          session.usage_provider_account_key === ref.accountKey;
-    if (!belongs) continue;
-    seen.add(session.id);
-    matched.push(session);
-  }
-  return matched.sort(byRecency);
+  return sessions
+    .filter((session) => {
+      if (session.status === "exited") return false;
+      if (wanted) return wanted.has(session.id);
+      return (
+        ref.kind === "provider" &&
+        session.usage_limit_source === "usage_provider" &&
+        session.usage_provider_id === ref.providerId &&
+        session.usage_provider_account_key === ref.accountKey
+      );
+    })
+    .sort(byRecency);
 }
 
 export interface FoldedSessions {
@@ -382,10 +406,4 @@ export interface FoldedSessions {
 export function foldedSessions(sessions: SessionRecord[], expanded: boolean): FoldedSessions {
   const foldable = sessions.length > SESSION_FOLD;
   return { shown: foldable && !expanded ? sessions.slice(0, SESSION_FOLD) : sessions, foldable };
-}
-
-// A poll's answer is dropped when a Refresh began after the poll did, or is still running: the Refresh's own
-// answer is the fresher one and always applies.
-export function acceptsPoll(pollRefreshEpoch: number, currentRefreshEpoch: number, refreshing: boolean): boolean {
-  return pollRefreshEpoch === currentRefreshEpoch && !refreshing;
 }

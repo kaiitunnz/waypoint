@@ -20,7 +20,7 @@ from `GET https://lum.id/api/v1/admin/claude-user-usage` (matched on email,
 case-insensitively). Other users returned by the admin endpoint are never shown.
 It maps the row to a 5-hour and a 7-day window with used/limit tokens,
 percentages, and the 7-day request count. The limits are the user's own caps,
-with the response's common caps (`five_hour_tokens`, `seven_day_tokens`) standing
+with the response's top-level `five_hour_tokens` and `seven_day_tokens` standing
 in where a user has none. When Lumid reports the user's 7-day cost and per-model
 usage, they appear as `total_cost_7d` and `model_breakdown` in US dollars.
 

@@ -119,7 +119,7 @@ class _UsageRow(BaseModel):
         return {
             name: entry
             for name, entry in value.items()
-            if isinstance(name, str) and name and isinstance(entry, dict)
+            if name and isinstance(entry, dict)
         }
 
     @field_validator("five_hour_reset", "seven_day_reset")

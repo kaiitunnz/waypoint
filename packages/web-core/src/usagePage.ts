@@ -250,7 +250,7 @@ function updatedLine(
 ): AccountView["updated"] {
   const ago = formatAgo(updatedAt, now);
   const text = prefix ? [prefix, ago && `updated ${ago}`].filter(Boolean).join(" · ") : ago && `Updated ${ago}`;
-  return { text: text || null, warn };
+  return { text, warn };
 }
 
 function bucketAccount(

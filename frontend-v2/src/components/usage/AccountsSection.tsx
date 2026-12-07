@@ -44,6 +44,7 @@ export function AccountsSection({ usage, accounts, now }: AccountsSectionProps) 
         title="Accounts"
         count={accounts.length > 0 ? accounts.length : undefined}
         action={
+          // SectionHeading stretches its action's child to a 44px target; the span takes that and the chip keeps its size.
           <span>
             <ActionChip
               icon="refresh"

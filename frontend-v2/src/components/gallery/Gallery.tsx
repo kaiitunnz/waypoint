@@ -190,6 +190,7 @@ export function Gallery() {
       <div className={styles.fields}>
         <Meter label="Task progress" value={57} className={styles.meter} />
         <Meter label="Calm" value={30} tone="calm" className={styles.meter} />
+        <Meter label="Past its reset" value={30} tone="faint" className={styles.meter} />
         <Meter label="Approaching the limit" value={77} tone="warn" className={styles.meter} />
         <Meter label="At the limit" value={96} tone="danger" className={styles.meter} />
         <Meter label="Unknown" value={null} className={styles.meter} />

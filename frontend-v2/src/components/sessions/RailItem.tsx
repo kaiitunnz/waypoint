@@ -84,7 +84,7 @@ interface RailItemProps {
   render: (row: { className: string; children: ReactNode }) => ReactElement;
 }
 
-// A row of the session rail, the switcher and the Usage account cards.
+// A session row.
 export function RailItem({
   session,
   lamp,

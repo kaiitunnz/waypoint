@@ -1,0 +1,127 @@
+/* The box the row layout queries: one line per window once it is wide enough, stacked below. */
+.frame {
+  container-type: inline-size;
+  padding-bottom: 4px;
+}
+
+.windows {
+  display: flex;
+  flex-direction: column;
+}
+
+.window {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "title percent"
+    "meter meter"
+    "meta meta";
+  column-gap: 12px;
+  row-gap: 6px;
+  align-items: baseline;
+  padding: 10px 0;
+}
+
+.window + .window {
+  border-top: 1px solid var(--line);
+}
+
+.title {
+  grid-area: title;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.window .meter {
+  grid-area: meter;
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+}
+
+.percent {
+  grid-area: percent;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: right;
+}
+
+.hot {
+  color: var(--warn);
+}
+
+/* The dot between the reset and the tokens sits in the tokens' left padding, which the clip hides when they
+   wrap to a line of their own. */
+.meta {
+  grid-area: meta;
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  font-size: var(--f-meta);
+  color: var(--faint);
+}
+
+.reset {
+  margin-right: 12px;
+}
+
+.tokens {
+  position: relative;
+  margin-left: -12px;
+  padding-left: 12px;
+}
+
+.reset + .tokens::before {
+  content: "·";
+  position: absolute;
+  left: 0;
+  width: 12px;
+  text-align: center;
+}
+
+/* A reading from before the window reset takes no pressure. */
+.past .title,
+.past .percent {
+  color: var(--faint);
+}
+
+@container (min-width: 440px) {
+  .windows {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) 40px max-content;
+    column-gap: 14px;
+  }
+
+  .window {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    grid-template-areas:
+      "title meter percent reset"
+      ". tokens tokens tokens";
+    row-gap: 2px;
+    align-items: center;
+    padding: 9px 0;
+  }
+
+  .meta {
+    display: contents;
+  }
+
+  .reset {
+    grid-area: reset;
+    justify-self: end;
+    margin-right: 0;
+    white-space: nowrap;
+  }
+
+  .tokens {
+    grid-area: tokens;
+    margin-left: 0;
+    padding-left: 0;
+  }
+
+  .reset + .tokens::before {
+    content: none;
+  }
+}

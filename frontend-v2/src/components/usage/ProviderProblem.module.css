@@ -1,0 +1,39 @@
+.problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 11px 0 12px;
+  border-top: 1px solid var(--line);
+}
+
+.bare {
+  padding-top: 6px;
+  border-top: 0;
+}
+
+.lamp {
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--error);
+}
+
+.text {
+  font-weight: 600;
+  color: var(--error);
+}
+
+.soft .lamp {
+  background: var(--warn);
+}
+
+.soft .text {
+  color: var(--warn);
+}
+
+.when {
+  font-size: var(--f-meta);
+  color: var(--faint);
+}

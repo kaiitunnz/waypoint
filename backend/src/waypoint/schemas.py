@@ -400,6 +400,7 @@ class ProviderRateLimitUsage(BaseModel):
 class ProviderModelUsage(BaseModel):
     model: str
     tokens: int | None = None
+    # US dollars.
     cost: float | None = None
 
 
@@ -407,6 +408,7 @@ class ProviderUsageMetadata(BaseModel):
     requests_7d: int | None = None
     last_ts: datetime | None = None
     model_breakdown: list[ProviderModelUsage] | None = None
+    # US dollars.
     total_cost_7d: float | None = None
 
 
@@ -440,6 +442,7 @@ class ProviderUsageStatus(BaseModel):
     provider_type: str
     provider_label: str
     enabled: bool
+    # When the latest refresh began; a bucket it read has a last_success_at at or after this.
     last_attempt_at: datetime | None = None
     last_success_at: datetime | None = None
     stale: bool = False

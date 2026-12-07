@@ -1,0 +1,10 @@
+.heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 0 4px;
+  font-size: var(--f-meta);
+  font-weight: 600;
+  color: var(--muted);
+}

@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 
-import { RouteSkeleton } from "@/components/shell/RouteSkeleton";
+import { UsageScreen } from "@/components/usage/UsageScreen";
 
 export const metadata: Metadata = { title: "Usage" };
 
 export default function Page() {
-  return <RouteSkeleton title="Usage" />;
+  return <UsageScreen />;
 }

@@ -11,15 +11,24 @@ refresh, held only for the request, and never logged, persisted, or returned.
 
 import asyncio
 import logging
+import math
 import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Annotated, Any
 
 import httpx
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    ValidationError,
+    field_validator,
+)
 
 from waypoint.schemas import (
     ProviderErrorState,
+    ProviderModelUsage,
     ProviderRateLimitUsage,
     ProviderRefreshResult,
     ProviderUsageMetadata,
@@ -38,8 +47,10 @@ _FIVE_HOUR_MINUTES = 300
 _SEVEN_DAY_MINUTES = 7 * 24 * 60
 _MAX_CONCURRENCY = 4
 
-# Lumid sends this UTC instant for a window with no usage (no reset available).
-_NO_RESET_SENTINEL = datetime(1, 1, 1, tzinfo=UTC)
+# Lumid's stand-in for a time it has none: the reset of a window with no usage, the last
+# request of an account that made none.
+_ZERO_TIME = datetime(1, 1, 1, tzinfo=UTC)
+_CAP_LIMIT = 2**63
 
 
 # ── Lumid response envelopes (extra ignored) ──
@@ -56,6 +67,37 @@ class _UserEnvelope(BaseModel):
     data: _UserData | None = None
 
 
+def _finite_number(value: Any) -> float | None:
+    # A bool is an int to Python, but a JSON true is no number.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _whole_number(value: Any) -> int | None:
+    number = _finite_number(value)
+    return int(number) if number is not None and number == int(number) else None
+
+
+def _flag(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+_Number = Annotated[float | None, BeforeValidator(_finite_number)]
+_Count = Annotated[int | None, BeforeValidator(_whole_number)]
+_Flag = Annotated[bool | None, BeforeValidator(_flag)]
+
+
+class _ModelUsage(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    tokens_7d: _Count = None
+    cost_cents_7d: _Number = None
+
+
 class _UsageRow(BaseModel):
     model_config = ConfigDict(extra="ignore")
     email: str
@@ -67,11 +109,29 @@ class _UsageRow(BaseModel):
     last_ts: datetime | None = None
     five_hour_reset: datetime | None = None
     seven_day_reset: datetime | None = None
+    # Shaped after Lumid's server source (lumid-identity admin_claude_quota.go), not a
+    # recorded response. An unusable value reads as None so the limits above survive.
+    cap_5h: _Number = None
+    cap_7d: _Number = None
+    cap_unlimited: _Flag = None
+    cost_cents_7d: _Number = None
+    models: dict[str, _ModelUsage] | None = None
 
-    @field_validator("five_hour_reset", "seven_day_reset")
+    @field_validator("models", mode="before")
     @classmethod
-    def _drop_no_reset_sentinel(cls, value: datetime | None) -> datetime | None:
-        return None if value == _NO_RESET_SENTINEL else value
+    def _lenient_models(cls, value: Any) -> dict[str, Any] | None:
+        if not isinstance(value, dict):
+            return None
+        return {
+            name: entry
+            for name, entry in value.items()
+            if name and isinstance(entry, dict)
+        }
+
+    @field_validator("five_hour_reset", "seven_day_reset", "last_ts")
+    @classmethod
+    def _drop_zero_time(cls, value: datetime | None) -> datetime | None:
+        return None if value == _ZERO_TIME else value
 
 
 class _UsageData(BaseModel):
@@ -184,9 +244,9 @@ class LumidUsageProvider:
 
     async def refresh(self, *, force: bool) -> ProviderRefreshResult:
         now = datetime.now(UTC)
-        self._status.last_attempt_at = now
         tokens = self._parse_tokens()
         if not tokens:
+            self._status.last_attempt_at = now
             self._status.result_counts = {"missing_token": 1}
             self._status.error_counts = {"missing_token": 1}
             return ProviderRefreshResult(
@@ -270,14 +330,16 @@ class LumidUsageProvider:
         usage: _UsageData,
         observed_at: datetime,
     ) -> ProviderUsageSnapshot:
+        five_cap = _user_cap(row.cap_5h, row.cap_unlimited, usage.five_hour_tokens)
+        seven_cap = _user_cap(row.cap_7d, row.cap_unlimited, usage.seven_day_tokens)
         windows = [
             UsageWindow(
                 id="lumid-five-hour",
                 label="5h",
                 used_percent=row.five_hour_pct,
                 used_tokens=row.five_hour_tokens,
-                limit_tokens=usage.five_hour_tokens,
-                remaining_tokens=max(usage.five_hour_tokens - row.five_hour_tokens, 0),
+                limit_tokens=five_cap,
+                remaining_tokens=max(five_cap - row.five_hour_tokens, 0),
                 window_minutes=_FIVE_HOUR_MINUTES,
                 resets_at=row.five_hour_reset,
             ),
@@ -286,8 +348,8 @@ class LumidUsageProvider:
                 label="7d",
                 used_percent=row.seven_day_pct,
                 used_tokens=row.seven_day_tokens,
-                limit_tokens=usage.seven_day_tokens,
-                remaining_tokens=max(usage.seven_day_tokens - row.seven_day_tokens, 0),
+                limit_tokens=seven_cap,
+                remaining_tokens=max(seven_cap - row.seven_day_tokens, 0),
                 window_minutes=_SEVEN_DAY_MINUTES,
                 resets_at=row.seven_day_reset,
             ),
@@ -306,6 +368,8 @@ class LumidUsageProvider:
             metadata=ProviderUsageMetadata(
                 requests_7d=row.requests_7d,
                 last_ts=row.last_ts,
+                total_cost_7d=_dollars(row.cost_cents_7d),
+                model_breakdown=_model_breakdown(row.models),
             ),
             observed_at=observed_at,
             last_success_at=observed_at,
@@ -344,6 +408,9 @@ class LumidUsageProvider:
         self._store.reconcile(self.id, active_credentials)
         self.load_durable()
 
+        # Stamped with the counts and snapshots it describes, so a status read while a
+        # refresh is in flight shows the previous attempt whole.
+        self._status.last_attempt_at = now
         self._status.result_counts = result_counts | error_counts
         self._status.error_counts = error_counts
         if ok_count:
@@ -364,3 +431,29 @@ def _select_row(rows: list[_UsageRow], email: str) -> _UsageRow | None:
         if row.email.strip().lower() == email:
             return row
     return None
+
+
+def _user_cap(cap: float | None, unlimited: bool | None, common: int) -> int:
+    # The row's percentages divide by the user's own cap. An uncapped user has no meaningful
+    # one, a cap below 1 truncates to a zero limit, and one past SQLite's INTEGER range
+    # cannot be stored by telemetry.
+    if unlimited or cap is None or not 1 <= cap < _CAP_LIMIT:
+        return common
+    return int(cap)
+
+
+def _dollars(cents: float | None) -> float | None:
+    return None if cents is None else cents / 100
+
+
+def _model_breakdown(
+    models: dict[str, _ModelUsage] | None,
+) -> list[ProviderModelUsage] | None:
+    if models is None:
+        return None
+    return [
+        ProviderModelUsage(
+            model=name, tokens=usage.tokens_7d, cost=_dollars(usage.cost_cents_7d)
+        )
+        for name, usage in models.items()
+    ]

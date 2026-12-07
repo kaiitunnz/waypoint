@@ -59,6 +59,8 @@
     "./types": "./src/types.ts",
     "./usage": "./src/usage.ts",
     "./usageLimitSource": "./src/usageLimitSource.ts",
+    "./usagePage": "./src/usagePage.ts",
+    "./usageRequests": "./src/usageRequests.ts",
     "./usageSummary": "./src/usageSummary.ts",
     "./variant": "./src/variant.ts",
     "./workspacePaths": "./src/workspacePaths.ts",

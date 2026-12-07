@@ -1,0 +1,80 @@
+.account {
+  container-type: inline-size;
+  padding: 14px 16px 4px;
+  border-radius: var(--r-card);
+  background: var(--plane-raised);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.name {
+  min-width: 0;
+  font-family: var(--serif);
+  font-size: var(--f-head);
+  font-weight: 400;
+  line-height: 22px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.source {
+  font-size: var(--f-meta);
+  color: var(--muted);
+}
+
+.updated {
+  margin-left: auto;
+  font-size: var(--f-meta);
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.warn {
+  color: var(--warn);
+}
+
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-top: 6px;
+}
+
+.none {
+  padding: 10px 0 12px;
+  font-size: var(--f-meta);
+  color: var(--faint);
+}
+
+/* A narrow card puts the name on its own line, then what it is and when it was read. */
+@container (max-width: 559px) {
+  .name {
+    flex: 1 0 100%;
+  }
+
+  .updated {
+    margin-left: 0;
+  }
+
+  .updated::before {
+    content: "·";
+    margin-right: 10px;
+    color: var(--faint);
+  }
+
+  .bare .updated::before {
+    content: none;
+  }
+}
+
+@container (min-width: 860px) {
+  .beside {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    column-gap: 28px;
+  }
+}

@@ -4,24 +4,17 @@ import Link from "next/link";
 import { useId, useState } from "react";
 
 import { sessionHref } from "@waypoint/web-core/shellNav";
-import {
-  formatSessionTime,
-  lampWord,
-  sessionLamp,
-  shortModelLabel,
-  showsUnread,
-  spokenStatus,
-} from "@waypoint/web-core/sessionPresentation";
+import { sessionLamp, shortModelLabel } from "@waypoint/web-core/sessionPresentation";
 import type { SessionRecord } from "@waypoint/web-core/types";
 import { foldedSessions } from "@waypoint/web-core/usagePage";
 
-import { SessionTime } from "@/components/sessions/SessionTime";
+import { RailItem } from "@/components/sessions/RailItem";
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Icon } from "@/components/ui/Icon";
-import { StatusLamp } from "@/components/ui/StatusLamp";
 import { cx } from "@/lib/cx";
 import { useSessionsData } from "@/lib/shell-data";
 
+import { CardHeading } from "./CardHeading";
 import styles from "./AccountSessions.module.css";
 
 interface AccountSessionsProps {
@@ -38,30 +31,32 @@ export function AccountSessions({ sessions, now, afterWindows }: AccountSessions
   const { shown, foldable } = foldedSessions(sessions, expanded);
   return (
     <div className={cx(styles.sessions, afterWindows && styles.after)}>
-      <h4 className={styles.heading}>
+      <CardHeading>
         Sessions <span className={styles.count}>{sessions.length}</span>
-      </h4>
+      </CardHeading>
       <ul id={listId} className={styles.list}>
-        {shown.map((session) => {
-          const lamp = sessionLamp(session, askSessionIds.has(session.id));
-          const unread = showsUnread(session);
-          const model = shortModelLabel(session);
-          return (
-            <li key={session.id}>
-              <Link href={sessionHref(session.id)} className={cx(styles.row, unread && styles.unread)}>
-                <StatusLamp state={lamp} size="sm" label={spokenStatus(lampWord(lamp, session.status), unread)} />
-                <span className={styles.name}>{session.title}</span>
-                <span className={styles.model}>{model}</span>
-                <span className={styles.time}>
-                  <SessionTime time={formatSessionTime(session.last_event_at, now)} unread={unread} />
-                </span>
-                <span className={styles.chevron}>
-                  <Icon name="chevron-right" size={16} strokeWidth={2} />
-                </span>
-              </Link>
-            </li>
-          );
-        })}
+        {shown.map((session) => (
+          <li key={session.id}>
+            <RailItem
+              session={session}
+              lamp={sessionLamp(session, askSessionIds.has(session.id))}
+              section="live"
+              now={now}
+              sub={null}
+              className={styles.row}
+              timeClassName={styles.time}
+              render={({ className, children }) => (
+                <Link href={sessionHref(session.id)} className={className}>
+                  {children}
+                  <span className={styles.model}>{shortModelLabel(session)}</span>
+                  <span className={styles.chevron}>
+                    <Icon name="chevron-right" size={16} strokeWidth={2} />
+                  </span>
+                </Link>
+              )}
+            />
+          </li>
+        ))}
       </ul>
       {foldable ? (
         <ActionChip className={styles.more} aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)}>

@@ -2,6 +2,7 @@ import type { ProviderDetailsView } from "@waypoint/web-core/usagePage";
 
 import { Cut } from "@/components/ui/Reveal";
 
+import { CardHeading } from "./CardHeading";
 import styles from "./ProviderDetails.module.css";
 
 // A provider account's 7 days: only the figures the provider reports.
@@ -11,7 +12,7 @@ export function ProviderDetails({ details }: { details: ProviderDetailsView }) {
   const cost = models.some((model) => model.cost !== null);
   return (
     <div className={styles.details}>
-      <h4 className={styles.heading}>Last 7 days</h4>
+      <CardHeading>Last 7 days</CardHeading>
       {stats.length > 0 ? (
         <dl className={styles.stats}>
           {stats.map((stat) => (

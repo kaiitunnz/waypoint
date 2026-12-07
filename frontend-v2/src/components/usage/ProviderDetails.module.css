@@ -3,14 +3,6 @@
   border-top: 1px solid var(--line);
 }
 
-.heading {
-  margin: 0;
-  padding: 8px 0 4px;
-  font-size: var(--f-meta);
-  font-weight: 600;
-  color: var(--muted);
-}
-
 .stats {
   display: flex;
   flex-wrap: wrap;

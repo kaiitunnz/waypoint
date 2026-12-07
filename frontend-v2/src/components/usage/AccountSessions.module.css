@@ -3,17 +3,6 @@
   padding-bottom: 6px;
 }
 
-.heading {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin: 0;
-  padding: 8px 0 4px;
-  font-size: var(--f-meta);
-  font-weight: 600;
-  color: var(--muted);
-}
-
 .count {
   font-weight: 400;
   color: var(--faint);
@@ -25,48 +14,40 @@
   list-style: none;
 }
 
-.row {
-  display: grid;
+/* A RailItem row: the model sits before the time and the chevron after it, all on the row's one line. */
+.list .row {
   grid-template-columns: 10px minmax(0, 1fr) auto auto 16px;
-  column-gap: 10px;
-  align-items: center;
-  min-height: 36px;
   margin: 0 -8px;
   padding: 0 8px;
   border-radius: var(--r-sm);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .row:hover {
+  .list .row:hover {
     background: var(--fill-quiet);
   }
 }
 
-.name {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.unread .name {
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
 .model,
-.time {
+.time,
+.chevron {
+  grid-row: 1;
+}
+
+.model {
+  grid-column: 3;
   font-size: var(--f-meta);
   color: var(--faint);
   white-space: nowrap;
 }
 
-.unread .time {
-  color: var(--text-strong);
+.time {
+  grid-column: 4;
+  white-space: nowrap;
 }
 
 .chevron {
+  grid-column: 5;
   display: inline-flex;
   color: var(--faint);
 }
@@ -75,20 +56,22 @@
   margin: 6px 0;
 }
 
-@media not all and (hover: hover) and (pointer: fine) {
-  .row {
-    min-height: 44px;
-  }
-}
-
 /* A narrow card has no room for the model. */
 @container (max-width: 559px) {
-  .row {
+  .list .row {
     grid-template-columns: 10px minmax(0, 1fr) auto 16px;
   }
 
   .model {
     display: none;
+  }
+
+  .time {
+    grid-column: 3;
+  }
+
+  .chevron {
+    grid-column: 4;
   }
 }
 

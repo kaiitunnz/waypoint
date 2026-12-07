@@ -71,7 +71,7 @@ refresh leaves the last-good snapshot in place, marked stale.
 
 ## Health states
 
-A provider reports a coarse, safe state per refresh, visible in the usage panel
+A provider reports coarse, safe states for each refresh, visible in the usage panel
 and `GET /api/usage` even when no account resolves:
 
 | State | Meaning |
@@ -83,10 +83,10 @@ and `GET /api/usage` even when no account resolves:
 | `usage_unavailable` | The usage endpoint returned an unexpected or malformed response. |
 | `network` | The request timed out or could not connect. |
 
-States are counted per credential for the provider as a whole, not per account.
-An account whose bucket has a `health.last_success_at` at or after the
-provider's `last_attempt_at` worked on the latest read, and the Usage page shows
-the provider's problem only on the other accounts.
+States are counted per credential. An account whose bucket has a
+`health.last_success_at` at or after the provider's `last_attempt_at` worked on
+the latest read, and the Usage page shows the provider's problem only on the
+other accounts.
 
 ## Per-session usage limit source
 

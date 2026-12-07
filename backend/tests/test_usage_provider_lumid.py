@@ -659,6 +659,7 @@ async def test_an_account_read_is_stamped_with_the_attempt_that_read_it(
         await asyncio.wait_for(reached.wait(), 5)
         # A status read mid-refresh still describes the previous attempt, snapshots and all.
         assert provider.status().last_attempt_at == first
+        assert provider.buckets()[0].last_success_at == first
         release.set()
         await refreshing
         second = provider.status().last_attempt_at

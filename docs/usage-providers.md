@@ -83,10 +83,10 @@ and `GET /api/usage` even when no account resolves:
 | `usage_unavailable` | The usage endpoint returned an unexpected or malformed response. |
 | `network` | The request timed out or could not connect. |
 
-A state counts every account of the provider. An account whose bucket has a
-`health.last_success_at` at or after the provider's `last_attempt_at` worked on
-the latest read, and the Usage page shows the provider's problem only on the
-other accounts.
+States are counted per credential for the provider as a whole, not per account.
+An account whose bucket has a `health.last_success_at` at or after the
+provider's `last_attempt_at` worked on the latest read, and the Usage page shows
+the provider's problem only on the other accounts.
 
 ## Per-session usage limit source
 

@@ -12,6 +12,18 @@ function memoryStorage() {
   };
 }
 
+const broken = {
+  getItem: () => {
+    throw new Error("denied");
+  },
+  setItem: () => {
+    throw new Error("denied");
+  },
+  removeItem: () => {
+    throw new Error("denied");
+  },
+};
+
 describe("readStoredFlag and writeStoredFlag", () => {
   it("stores only a choice that differs from the fallback", () => {
     for (const fallback of [true, false]) {
@@ -40,17 +52,6 @@ describe("readStoredFlag and writeStoredFlag", () => {
   });
 
   it("falls back when storage is missing or throws", () => {
-    const broken = {
-      getItem: () => {
-        throw new Error("denied");
-      },
-      setItem: () => {
-        throw new Error("denied");
-      },
-      removeItem: () => {
-        throw new Error("denied");
-      },
-    };
     for (const fallback of [true, false]) {
       expect(readStoredFlag(null, "k", fallback)).toBe(fallback);
       expect(readStoredFlag(broken, "k", fallback)).toBe(fallback);
@@ -169,6 +170,7 @@ describe("storedChoice", () => {
     storage.setItem("size2", "huge");
     expect(storedChoice("size2", SIZES, "small", () => storage as unknown as Storage).get()).toBe("small");
     expect(storedChoice("size3", SIZES, "small", () => null).get()).toBe("small");
+    expect(storedChoice("size3", SIZES, "small", () => broken as unknown as Storage).get()).toBe("small");
   });
 
   it("keeps a choice storage refuses for the life of the page", () => {

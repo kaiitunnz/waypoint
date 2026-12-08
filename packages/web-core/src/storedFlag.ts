@@ -1,28 +1,39 @@
 type ReadableStorage = Pick<Storage, "getItem">;
 type WritableStorage = Pick<Storage, "removeItem" | "setItem">;
 
-// Only a choice that differs from `fallback` is stored, so a stored "0" always means off and "1" on.
-export function readStoredFlag(storage: ReadableStorage | null, key: string, fallback: boolean): boolean {
+// A key's stored string; null where there is none or storage cannot be read.
+function readItem(storage: ReadableStorage | null, key: string): string | null {
   try {
-    const stored = storage?.getItem(key);
-    if (stored === "0") return false;
-    if (stored === "1") return true;
-    return fallback;
+    return storage?.getItem(key) ?? null;
   } catch {
-    return fallback;
+    return null;
   }
 }
 
-// Whether the choice was stored; storage can be unavailable (private windows, a full quota).
-export function writeStoredFlag(storage: WritableStorage | null, key: string, value: boolean, fallback: boolean): boolean {
+// Stores `value`, or removes the key for null. Says whether storage took it; storage can be
+// unavailable (private windows, a full quota).
+function writeItem(storage: WritableStorage | null, key: string, value: string | null): boolean {
   if (!storage) return false;
   try {
-    if (value === fallback) storage.removeItem(key);
-    else storage.setItem(key, value ? "1" : "0");
+    if (value === null) storage.removeItem(key);
+    else storage.setItem(key, value);
     return true;
   } catch {
     return false;
   }
+}
+
+// Only a choice that differs from `fallback` is stored, so a stored "0" always means off and "1" on.
+export function readStoredFlag(storage: ReadableStorage | null, key: string, fallback: boolean): boolean {
+  const stored = readItem(storage, key);
+  if (stored === "0") return false;
+  if (stored === "1") return true;
+  return fallback;
+}
+
+export function writeStoredFlag(storage: WritableStorage | null, key: string, value: boolean, fallback: boolean): boolean {
+  const stored = value ? "1" : "0";
+  return writeItem(storage, key, value === fallback ? null : stored);
 }
 
 export interface StoredValue<T> {
@@ -30,8 +41,6 @@ export interface StoredValue<T> {
   set: (value: T) => void;
   subscribe: (listener: () => void) => () => void;
 }
-
-export type StoredFlag = StoredValue<boolean>;
 
 // Readers of a key in this tab learn of a change through these; other tabs through `storage`.
 const sameTab = new Map<string, Set<() => void>>();
@@ -77,7 +86,7 @@ function storedValue<T>(key: string, read: () => T, write: (value: T) => boolean
 
 // A flag remembered in this browser, or in the `storage` given, `fallback` until a
 // choice is made. Every reader of one key agrees wherever they share that storage.
-export function storedFlag(key: string, fallback: boolean, storage: () => Storage | null = browserStorage): StoredFlag {
+export function storedFlag(key: string, fallback: boolean, storage: () => Storage | null = browserStorage): StoredValue<boolean> {
   return storedValue(
     key,
     () => readStoredFlag(storage(), key, fallback),
@@ -95,23 +104,9 @@ export function storedChoice<T extends string>(
   return storedValue(
     key,
     () => {
-      try {
-        const stored = storage()?.getItem(key);
-        return allowed.find((choice) => choice === stored) ?? fallback;
-      } catch {
-        return fallback;
-      }
+      const stored = readItem(storage(), key);
+      return allowed.find((choice) => choice === stored) ?? fallback;
     },
-    (value) => {
-      const target = storage();
-      if (!target) return false;
-      try {
-        if (value === fallback) target.removeItem(key);
-        else target.setItem(key, value);
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    (value) => writeItem(storage(), key, value === fallback ? null : value),
   );
 }

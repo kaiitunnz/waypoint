@@ -47,6 +47,7 @@ from waypoint.backends.tmux.renderer import (
     SyncFrameTracker,
     make_renderer,
 )
+from waypoint.compression import JsonGZipMiddleware
 from waypoint.context_watch.api_models import (
     WatchActionResult,
     WatchCompactRequest,
@@ -311,6 +312,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Clients measure clock skew from it.
         expose_headers=["Date"],
     )
+    app.add_middleware(JsonGZipMiddleware, minimum_size=1024, compresslevel=5)
     app.state.context = context
 
     def token_dependency() -> Callable[..., str]:

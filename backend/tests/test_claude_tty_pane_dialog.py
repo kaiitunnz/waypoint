@@ -27,10 +27,41 @@ from waypoint.backends.claude_tty.pane_dialog import (
 from waypoint.backends.pane_text import strip_ansi
 
 FIXTURES = Path(__file__).parent / "fixtures" / "claude_tty_pane"
+_RULE = "─" * 40
 
 
 def _load(name: str) -> str:
     return (FIXTURES / name).read_text()
+
+
+# AskUserQuestion popups captured from Claude Code 2.1.339 with a raw `claude` in
+# a private tmux server: a multiple-choice tab alone (three widths, one with
+# choices toggled), a form opening on a multiple-choice tab, one opening on a
+# single-choice tab with each of its other tabs, the review tab, Yes/No
+# questions, and the single-choice popup.
+_QUESTION_LAYOUTS = [
+    "question_multi.txt",
+    "question_multi_ansi.txt",
+    "question_multi_toggled.txt",
+    "question_multi_narrow.txt",
+    "question_multi_wide.txt",
+    "question_form_multi_first.txt",
+    "question_form_multi_first_single_tab.txt",
+    "question_form_single_first.txt",
+    "question_form_single_first_multi_tab.txt",
+    "question_form_submit.txt",
+    "question_single_2_1_339.txt",
+    "question_yes_no.txt",
+    "question_yes_no_multi.txt",
+]
+# The same popups once the person is driving them in the terminal: the cursor is
+# on the confirm row, or in the free-text row. Their footer drops "Space to
+# toggle" and "Enter to select", and the popup is left to the person.
+_HUMAN_DRIVEN_QUESTION_STATES = [
+    "question_multi_confirm_row.txt",
+    "question_multi_free_text.txt",
+    "question_single_free_text.txt",
+]
 
 
 @pytest.mark.parametrize(
@@ -44,6 +75,8 @@ def _load(name: str) -> str:
         ("question_dialog_notes.txt", PaneScreen.QUESTION),
         ("question_with_one_queued.txt", PaneScreen.QUESTION),
         ("question_with_two_queued.txt", PaneScreen.QUESTION),
+        *((name, PaneScreen.QUESTION) for name in _QUESTION_LAYOUTS),
+        *((name, PaneScreen.OTHER) for name in _HUMAN_DRIVEN_QUESTION_STATES),
         ("approval_with_queued.txt", PaneScreen.APPROVAL),
         ("overflow_bash.txt", PaneScreen.APPROVAL),
         ("trust_dialog.txt", PaneScreen.TRUST),
@@ -70,6 +103,8 @@ def test_classify(fixture: str, expected: PaneScreen) -> None:
         ("question_dialog.txt", True),
         ("question_with_one_queued.txt", True),
         ("question_with_two_queued.txt", True),
+        *((name, True) for name in _QUESTION_LAYOUTS),
+        *((name, True) for name in _HUMAN_DRIVEN_QUESTION_STATES),
         ("approval_with_queued.txt", True),
         ("overflow_bash.txt", True),
         ("trust_dialog.txt", True),
@@ -112,6 +147,152 @@ def test_question_dialog_not_mistaken_for_approval() -> None:
     # not a permission prompt; parse_approval must reject it so the tailer Escs
     # it rather than firing an approve/decline digit at it.
     assert parse_approval(_load("question_dialog.txt")) is None
+
+
+def test_multiple_choice_tab_has_no_select_footer() -> None:
+    # Claude Code 2.1.339: a multiple-choice tab's footer carries "Space to
+    # toggle" where the others carry "Enter to select", so keying on the latter
+    # alone left the popup on screen with nothing to dismiss it.
+    for name in (
+        "question_multi.txt",
+        "question_form_multi_first.txt",
+        "question_form_single_first_multi_tab.txt",
+    ):
+        screen = _load(name)
+        assert "Space to toggle" in screen and "Enter to select" not in screen
+        assert classify(screen) is PaneScreen.QUESTION
+    for name in (
+        "question_form_multi_first_single_tab.txt",
+        "question_form_submit.txt",
+    ):
+        screen = _load(name)
+        assert "Enter to select" in screen and "Space to toggle" not in screen
+        assert classify(screen) is PaneScreen.QUESTION
+
+
+@pytest.mark.parametrize("fixture", _QUESTION_LAYOUTS)
+def test_question_layouts_are_not_approvals(fixture: str) -> None:
+    assert parse_approval(_load(fixture)) is None
+    assert parse_plan_dialog(_load(fixture)) is None
+    assert parse_model_selector(_load(fixture)) is None
+
+
+@pytest.mark.parametrize(
+    "fixture", ["question_yes_no.txt", "question_yes_no_multi.txt"]
+)
+def test_yes_no_question_is_not_an_approval(fixture: str) -> None:
+    # A question that reads "Do you want to …?" with Yes and No options has an
+    # approval dialog's question and options. Its "↑/↓ to navigate" footer is not
+    # a scroll hint, so the footer-less approval reading must not take it: an
+    # Approve would press 1 and answer the question for the person.
+    screen = _load(fixture)
+    assert "Do you want to proceed" in screen
+    assert classify(screen) is PaneScreen.QUESTION
+    assert parse_approval(screen) is None
+
+
+def test_scroll_hint_still_reads_as_footer_less_approval() -> None:
+    # The fetch dialog has no footer; a scrolled one ends its options with a
+    # "↑ …" line, which stays part of the dialog.
+    screen = "\n".join(
+        [
+            _RULE,
+            " Fetch",
+            "   https://example.com",
+            "",
+            " Do you want to allow Claude to fetch this content?",
+            " ❯ 1. Yes",
+            "   2. No, and tell Claude what to do differently (esc)",
+            "   ↑ 2 more",
+        ]
+    )
+    assert classify(screen) is PaneScreen.APPROVAL
+
+
+def _quote(*rows: str) -> list[str]:
+    return ["● quoted in the transcript:", *rows]
+
+
+@pytest.mark.parametrize(
+    "screen",
+    [
+        # Only the footer, or only the rows: another popup binds Space too.
+        "\n".join(
+            [
+                _RULE,
+                "  Pick plugins",
+                "  ❯ plugin-a",
+                "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
+            ]
+        ),
+        "\n".join(
+            [
+                _RULE,
+                "  Ask · X",
+                "  ❯ 1. [ ] A",
+                "    2. [ ] B",
+                "  ↑/↓ to navigate · Esc to cancel",
+            ]
+        ),
+        # A footer and a task list the transcript quoted, above the live composer.
+        "\n".join(
+            [
+                *_quote(
+                    "  1. [ ] write the fix",
+                    "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
+                ),
+                _RULE,
+                "❯ ",
+                _RULE,
+                "  ⏵⏵ auto mode on (shift+tab to cycle)",
+            ]
+        ),
+        # A task list and the footer quoted above a rule, below the last prompt.
+        "\n".join(
+            [
+                "❯ show me the popup text",
+                *_quote(
+                    "  1. [ ] write the fix",
+                    "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
+                ),
+                _RULE,
+                "  ⏵⏵ auto mode on (shift+tab to cycle)",
+            ]
+        ),
+    ],
+    ids=[
+        "footer-only",
+        "rows-only",
+        "quoted-above-composer",
+        "quoted-above-rule",
+    ],
+)
+def test_toggle_footer_needs_the_live_popup(screen: str) -> None:
+    assert classify(screen) is PaneScreen.OTHER
+
+
+def test_toggle_question_beats_nothing_it_should_not() -> None:
+    # An approval dialog, a plan and a trust prompt that mention a toggle and
+    # checkbox rows still read as themselves, never as a question.
+    approval = _load("approval_bash.txt")
+    plan = _load("plan_approval.txt")
+    trust = _load("trust_dialog_2_1_331.txt")
+    extra = "\n  1. [ ] box\n  ↑/↓ to navigate · Space to toggle · Esc to cancel\n"
+    assert classify(approval) is PaneScreen.APPROVAL
+    assert classify(plan) is PaneScreen.PLAN
+    assert classify(trust) is PaneScreen.TRUST
+    assert classify(approval + extra) is PaneScreen.APPROVAL
+    assert classify(plan + extra) is PaneScreen.PLAN
+
+
+def test_question_with_queued_message_below_the_toggle_footer() -> None:
+    # A message queued during the turn renders below the footer, as for any dialog.
+    screen = (
+        _load("question_multi.txt").rstrip("\n")
+        + "\n\n  ❯ QMSG queued during the turn\n"
+    )
+    assert classify(screen) is PaneScreen.QUESTION
+    assert shows_blocking_dialog(screen) is True
 
 
 _AUTO_MODE_TITLE = "Teach auto mode about your environment?"
@@ -707,7 +888,6 @@ def test_composer_is_empty_for_idle_placeholder() -> None:
     assert composer_is_empty(_load("ready.txt")) is True
 
 
-_RULE = "─" * 40
 _PENDING_MESSAGE = "\n".join(
     [
         "❯ earlier submitted message",

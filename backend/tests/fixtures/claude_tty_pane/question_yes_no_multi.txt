@@ -1,0 +1,44 @@
+❯ Use the AskUserQuestion tool to ask ONE multiple-choice question (multiSelect true), header "Go": "Do you want to
+  proceed with these steps?" options "Yes" (description "Ship it"), "No" (description "Hold off"). Do nothing else
+  first.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Go
+
+  Do you want to proceed with these steps?
+  ❯ 1. [ ] Yes
+           Ship it
+    2. [ ] No
+           Hold off
+    3. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · Space to toggle · Esc to cancel

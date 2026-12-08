@@ -1,0 +1,44 @@
+❯ Use the AskUserQuestion tool to ask me ONE multiple-choice question (multiSelect true): "Which fruits do you like?"
+  with options Apple, Banana, Cherry. Do nothing else first.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Fruits
+
+  Which fruits do you like?
+  ❯ 1. [ ] Apple
+           Apple
+    2. [ ] Banana
+           Banana
+    3. [ ] Cherry
+           Cherry
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · Space to toggle · Esc to cancel

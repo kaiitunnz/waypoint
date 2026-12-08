@@ -1,0 +1,41 @@
+❯ Use the AskUserQuestion tool to ask me TWO questions in one call. Q1 (header Color, multiSelect false): "Which
+  color?" options Red, Blue. Q2 (header Fruits, multiSelect true): "Which fruits do you like?" options Apple, Banana,
+  Cherry. Do nothing else first.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color   Fruits   Submit
+
+  Which color?
+    1. Red
+       Select red
+    2. Blue
+       Select blue
+  ❯ 3. Type something else
+
+  ↑/↓ to navigate · Enter to submit · ctrl+g to edit in Vim · Esc to cancel

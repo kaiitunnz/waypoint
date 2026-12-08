@@ -13,7 +13,7 @@ A permission dialog is a ruled block: a solid rule, a heading naming the tool
 rules, a "Do you want to …?" question, numbered options and, usually, a footer.
 The solid rule spans the pane, so it gives the width the text was wrapped to.
 
-Verified against fixtures captured from Claude Code 2.1.177 to 2.1.332 in
+Verified against fixtures captured from Claude Code 2.1.177 to 2.1.339 in
 ``tests/fixtures/claude_tty_pane/``.
 """
 
@@ -55,15 +55,21 @@ _APPROVAL_FOOTER = "Esc to cancel · Tab to amend"
 _APPROVAL_QUESTION_MARKER = "Do you want to"
 # The AskUserQuestion popup. We only need to recognize it — the dialog is
 # dismissed with Esc so the TUI flushes the structured questions to the
-# transcript, which is surfaced from there rather than parsed off the pane. The
-# only footer tokens stable across every layout are "Enter to select" (unique
-# to this popup among the screens we classify, as of the fixture-pinned Claude
-# Code version) and "Esc to cancel". Everything else varies: the navigation
-# hint reads "↑/↓ to navigate" / "Tab/Arrow keys to navigate" by arity, and a
-# dialog with option previews offers free-text via "n to add notes" instead of
-# an inline "Type something" option — so requiring "Type something" (as cctty
-# does for its form parsing) misses the preview/notes variant entirely.
-_QUESTION_MARKERS = ("Enter to select", "Esc to cancel")
+# transcript, which is surfaced from there rather than parsed off the pane. Every
+# tab ends in "Esc to cancel"; what else the footer carries depends on the tab. A
+# single-choice tab, the review tab and a preview/notes dialog carry "Enter to
+# select" (unique to this popup among the screens we classify, as of the
+# fixture-pinned Claude Code version), and a multiple-choice tab carries "Space to
+# toggle" instead. The rest varies: the navigation hint reads "↑/↓ to navigate" /
+# "Tab/Arrow keys to navigate" by arity, and a dialog with option previews offers
+# free-text via "n to add notes" instead of an inline "Type something" option, so
+# requiring "Type something" (as cctty does for its form parsing) misses the
+# preview/notes variant entirely.
+_QUESTION_SELECT_MARKERS = ("Enter to select", "Esc to cancel")
+_QUESTION_TOGGLE_MARKERS = ("Space to toggle", "Esc to cancel")
+# A multiple-choice tab's option row: its number, then a checkbox. Space is also
+# bound by other popups, so the footer alone does not make a question.
+_CHECKBOX_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?\d+\.\s+\[.\]")
 # The ExitPlanMode dialog the TUI raises in plan mode. It carries neither the
 # approval footer ("Tab to amend") nor the question footer ("Enter to select"),
 # so it falls through to OTHER unless recognized here. Two co-located substrings
@@ -133,6 +139,9 @@ TOOL_USE_HEADING = "Tool use"
 UNSANDBOXED_BASH_HEADING = "Bash command (unsandboxed)"
 # A line the options block ends with when the dialog is scrolled.
 _MORE_LINES_PREFIX = "↑"
+# The glyphs that open a question popup's footer ("↑/↓ to navigate · …"), which
+# is no scroll hint.
+_NAVIGATION_HINT_PREFIX = "↑/↓"
 # The tip a Bash dialog may carry above its description; a narrow pane wraps it.
 _AUTO_MODE_TIP = (
     "Tip: auto mode handles these prompts for you — choose "
@@ -567,7 +576,7 @@ def classify(screen: str) -> PaneScreen:
         return PaneScreen.APPROVAL
     if all(_contains(region, compact, marker) for marker in _PLAN_MARKERS):
         return PaneScreen.PLAN
-    if all(_contains(region, compact, marker) for marker in _QUESTION_MARKERS):
+    if _is_question(region.split("\n"), region, compact):
         return PaneScreen.QUESTION
     if _contains(region, compact, _TRUST_MARKER) or (
         _contains(region, compact, _TRUST_OPTION)
@@ -587,6 +596,25 @@ def classify(screen: str) -> PaneScreen:
     ):
         return PaneScreen.AUTO_MODE_TEACHING
     return PaneScreen.OTHER
+
+
+def _is_question(lines: list[str], region: str, compact: str) -> bool:
+    """Whether the region ends in an AskUserQuestion popup's footer.
+
+    A multiple-choice tab is read by its checkbox rows too, and only below the
+    popup's top rule, so a footer or a task list quoted higher up cannot make one.
+    """
+    if all(_contains(region, compact, marker) for marker in _QUESTION_SELECT_MARKERS):
+        return True
+    top = next(
+        (i for i in range(len(lines) - 1, -1, -1) if _is_column0_rule(lines[i])), -1
+    )
+    popup = lines[top + 1 :]
+    shown = "\n".join(popup)
+    shown_compact = _compact(shown)
+    return all(
+        _contains(shown, shown_compact, marker) for marker in _QUESTION_TOGGLE_MARKERS
+    ) and any(_CHECKBOX_OPTION_RE.match(line) for line in popup)
 
 
 def _question_index(lines: list[str]) -> int | None:
@@ -615,9 +643,16 @@ def _is_footerless_approval(lines: list[str]) -> bool:
             _OPTION_RE.match(line)
             or _is_composer_line(line)
             or line.startswith(_OPTION_DETAIL_INDENT)
-            or line.strip().startswith(_MORE_LINES_PREFIX)
+            or _is_scroll_hint(line)
             for line in below
         )
+    )
+
+
+def _is_scroll_hint(line: str) -> bool:
+    stripped = line.strip()
+    return stripped.startswith(_MORE_LINES_PREFIX) and not stripped.startswith(
+        _NAVIGATION_HINT_PREFIX
     )
 
 

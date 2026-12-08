@@ -6,12 +6,14 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
+from waypoint.backends.claude_tty.normalize import TranscriptNormalizer
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.questions import QuestionLiveness
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     AWAITING_ANSWER_KEY,
     EventKind,
+    PendingQuestionAsk,
     SessionInputRequest,
     SessionRecord,
     SessionSource,
@@ -572,3 +574,96 @@ async def test_closing_open_questions_ends_a_settled_wait(
     session = runtime.get_session("s1")
     assert session.status is SessionStatus.IDLE
     assert not session.awaiting_answer
+
+
+# The record Claude Code 2.1.339 writes once a popup holding a multiple-choice
+# question is dismissed: the tool_use carries `multiSelect` for each question.
+MIXED_FORM = [
+    {
+        "question": "Which fruits do you like?",
+        "header": "Fruits",
+        "multiSelect": True,
+        "options": [
+            {"label": "Apple", "description": "Apple"},
+            {"label": "Banana", "description": "Banana"},
+            {"label": "Cherry", "description": "Cherry"},
+        ],
+    },
+    {
+        "question": "Which color?",
+        "header": "Color",
+        "multiSelect": False,
+        "options": [
+            {"label": "Red", "description": "Red"},
+            {"label": "Blue", "description": "Blue"},
+        ],
+    },
+]
+
+
+async def surface_form(runtime: SessionRuntime, tool_use_id: str) -> None:
+    record = {
+        "type": "assistant",
+        "message": {
+            "id": "m1",
+            "stop_reason": "tool_use",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": tool_use_id,
+                    "name": "AskUserQuestion",
+                    "input": {"questions": MIXED_FORM},
+                }
+            ],
+        },
+    }
+    for event in TranscriptNormalizer().process_record(record):
+        await runtime._emit_adapter_event(
+            "s1", event.kind, event.text, event.metadata, event.status
+        )
+
+
+async def test_multiple_choice_form_reaches_the_pending_feed(tmp_path) -> None:
+    runtime = make_runtime(tmp_path)
+
+    await surface_form(runtime, "q1")
+
+    [item] = (await runtime.asks.snapshot()).items
+    assert isinstance(item, PendingQuestionAsk)
+    assert item.availability == "actionable"
+    assert item.question.tool_use_id == "q1"
+    assert [
+        (prompt.question, prompt.multi_select, [o.label for o in prompt.options])
+        for prompt in item.question.questions
+    ] == [
+        ("Which fruits do you like?", True, ["Apple", "Banana", "Cherry"]),
+        ("Which color?", False, ["Red", "Blue"]),
+    ]
+    assert runtime.get_session("s1").status is SessionStatus.WAITING_INPUT
+
+
+async def test_several_choices_reach_claude_as_one_answer(
+    tmp_path, monkeypatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    transport = fake_transport(runtime, monkeypatch)
+    await surface_form(runtime, "q1")
+    text = '"Which fruits do you like?"="Apple, Cherry", "Which color?"="Blue"'
+    answers = [
+        {"question": "Which fruits do you like?", "answer": "Apple, Cherry"},
+        {"question": "Which color?", "answer": "Blue"},
+    ]
+
+    await ClaudeTtyPlugin().answer_question(
+        runtime, runtime.get_session("s1"), text, "q1", answers
+    )
+
+    sent = transport.send_input.await_args.args[1]
+    assert f"User has answered your questions: {text}." in sent
+    answered = next(
+        event
+        for event in runtime.storage.list_events("s1")
+        if event.metadata.get("kind") == "ask_user_question_answer"
+    )
+    assert answered.metadata["answers"] == answers
+    assert runtime.storage.open_question_tool_use_ids("s1") == []

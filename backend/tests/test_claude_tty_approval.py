@@ -681,6 +681,61 @@ async def test_question_dialog_dismissed_only_once() -> None:
     runtime.tmux.send_bytes.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        "question_multi.txt",
+        "question_multi_narrow.txt",
+        "question_form_multi_first.txt",
+        "question_form_single_first.txt",
+        "question_form_single_first_multi_tab.txt",
+        "question_form_submit.txt",
+        "question_yes_no.txt",
+        "question_yes_no_multi.txt",
+    ],
+)
+async def test_every_question_layout_is_dismissed_without_an_approval(
+    fixture: str,
+) -> None:
+    # A multiple-choice tab, a form opening on either kind of tab, its review tab
+    # and a "Do you want to …?" question are all Esc'd once, so Claude writes the
+    # questions to the transcript. None is raised as an approval: Approve would
+    # press 1 and answer for the person.
+    plugin = ClaudeTtyPlugin()
+    session = _make_session()
+    runtime = _make_runtime(session, _load(fixture))
+    tailer = _make_tailer(plugin, runtime)
+
+    for _ in range(4):
+        await tailer.dialogs.poll()
+
+    runtime.tmux.send_bytes.assert_called_once_with("%0", b"\x1b")
+    assert tailer.dialogs._dismissed_screen is PaneScreen.QUESTION
+    runtime._emit_adapter_event.assert_not_called()
+    assert "sess-1" not in plugin._pending_approvals
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        "question_multi_confirm_row.txt",
+        "question_multi_free_text.txt",
+        "question_single_free_text.txt",
+    ],
+)
+async def test_question_the_person_is_driving_is_left_alone(fixture: str) -> None:
+    plugin = ClaudeTtyPlugin()
+    session = _make_session()
+    runtime = _make_runtime(session, _load(fixture))
+    tailer = _make_tailer(plugin, runtime)
+
+    for _ in range(4):
+        await tailer.dialogs.poll()
+
+    runtime.tmux.send_bytes.assert_not_called()
+    runtime._emit_adapter_event.assert_not_called()
+
+
 # ── tailer: auto-mode teaching popup ─────────────────────────────────────────
 
 
@@ -1397,6 +1452,9 @@ async def test_terminate_closes_the_pending_card() -> None:
         ("ready.txt", True, True),
         ("plan_approval.txt", False, True),
         ("question_dialog.txt", False, True),
+        ("question_multi.txt", False, True),
+        ("question_form_multi_first.txt", False, True),
+        ("question_multi_free_text.txt", False, True),
     ],
 )
 async def test_input_blocked_by_pending_approval_or_dialog(

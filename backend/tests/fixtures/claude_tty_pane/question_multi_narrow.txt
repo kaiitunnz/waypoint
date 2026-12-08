@@ -1,0 +1,44 @@
+❯ Use the AskUserQuestion tool to ask me ONE
+  multiple-choice question (multiSelect true), header
+  "Tools": "Which developer tools do you want us to set up
+  for the new monorepo, assuming we need fast feedback
+  loops?" with three options: label "Static type checker
+  with strict mode" description "Runs mypy or pyright on
+  every commit to catch regressions early", label
+  "Formatter" description "Black plus isort", label
+  "Pre-commit hooks" description "Run everything locally
+  before each push". Do nothing else first.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+  Ask · Tools
+
+  │ Which developer tools do you want us to set up for the
+  │ new monorepo, assuming we need fast feedback loops?
+  ❯ 1. [ ] Static type checker with strict mode
+           Runs mypy or pyright on every commit to catch
+           regressions early
+    2. [ ] Formatter
+           Black plus isort
+    3. [ ] Pre-commit hooks
+           Run everything locally before each push
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · Space to toggle · Esc to cancel

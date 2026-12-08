@@ -27,10 +27,39 @@ from waypoint.backends.claude_tty.pane_dialog import (
 from waypoint.backends.pane_text import strip_ansi
 
 FIXTURES = Path(__file__).parent / "fixtures" / "claude_tty_pane"
+_RULE = "─" * 40
 
 
 def _load(name: str) -> str:
     return (FIXTURES / name).read_text()
+
+
+# AskUserQuestion popups captured from Claude Code 2.1.339 with a raw `claude` in
+# a private tmux server. A multiple-choice tab ends in "Space to toggle", the
+# others in "Enter to select".
+_QUESTION_LAYOUTS = [
+    "question_multi.txt",
+    "question_multi_ansi.txt",
+    "question_multi_toggled.txt",
+    "question_multi_narrow.txt",
+    "question_multi_wide.txt",
+    "question_form_multi_first.txt",
+    "question_form_multi_first_single_tab.txt",
+    "question_form_single_first.txt",
+    "question_form_single_first_multi_tab.txt",
+    "question_form_submit.txt",
+    "question_single_2_1_339.txt",
+    "question_yes_no.txt",
+    "question_yes_no_multi.txt",
+]
+# The cursor on the confirm row or in the free-text row: the footer carries
+# neither "Space to toggle" nor "Enter to select", and the person is driving the
+# popup.
+_HUMAN_DRIVEN_QUESTION_STATES = [
+    "question_multi_confirm_row.txt",
+    "question_multi_free_text.txt",
+    "question_single_free_text.txt",
+]
 
 
 @pytest.mark.parametrize(
@@ -44,6 +73,8 @@ def _load(name: str) -> str:
         ("question_dialog_notes.txt", PaneScreen.QUESTION),
         ("question_with_one_queued.txt", PaneScreen.QUESTION),
         ("question_with_two_queued.txt", PaneScreen.QUESTION),
+        *((name, PaneScreen.QUESTION) for name in _QUESTION_LAYOUTS),
+        *((name, PaneScreen.OTHER) for name in _HUMAN_DRIVEN_QUESTION_STATES),
         ("approval_with_queued.txt", PaneScreen.APPROVAL),
         ("overflow_bash.txt", PaneScreen.APPROVAL),
         ("trust_dialog.txt", PaneScreen.TRUST),
@@ -70,6 +101,7 @@ def test_classify(fixture: str, expected: PaneScreen) -> None:
         ("question_dialog.txt", True),
         ("question_with_one_queued.txt", True),
         ("question_with_two_queued.txt", True),
+        *((name, True) for name in _HUMAN_DRIVEN_QUESTION_STATES),
         ("approval_with_queued.txt", True),
         ("overflow_bash.txt", True),
         ("trust_dialog.txt", True),
@@ -91,11 +123,8 @@ def test_shows_blocking_dialog(fixture: str, blocks: bool) -> None:
 
 
 def test_question_footers_across_variants_classify() -> None:
-    # Detection keys only on the stable "Enter to select"/"Esc to cancel" footer.
-    # Everything else varies: the nav hint reads "↑/↓ to navigate" for one
-    # question vs "Tab/Arrow keys to navigate" for several, and a dialog with
-    # option previews offers free-text via "n to add notes" with no inline
-    # "Type something" option — so requiring "Type something" misses it.
+    # These popups key on "Enter to select" and "Esc to cancel"; the navigation
+    # hint and "Type something" vary, so neither is a marker.
     single = _load("question_dialog_single.txt")
     multi = _load("question_dialog.txt")
     notes = _load("question_dialog_notes.txt")
@@ -112,6 +141,140 @@ def test_question_dialog_not_mistaken_for_approval() -> None:
     # not a permission prompt; parse_approval must reject it so the tailer Escs
     # it rather than firing an approve/decline digit at it.
     assert parse_approval(_load("question_dialog.txt")) is None
+
+
+def test_yes_no_question_is_not_an_approval() -> None:
+    # The popup's footer starts with ↑ but is no scroll hint, so the options under
+    # "Do you want to …?" are no footer-less approval.
+    screen = _load("question_yes_no.txt")
+    assert "Do you want to proceed" in screen
+    assert classify(screen) is PaneScreen.QUESTION
+    assert parse_approval(screen) is None
+
+
+def test_question_footer_with_other_arrows_is_no_scroll_hint() -> None:
+    screen = _load("question_yes_no.txt").replace("↑/↓ to navigate", "↑↓ to navigate")
+    assert "↑↓ to navigate" in screen
+    assert classify(screen) is PaneScreen.QUESTION
+
+
+def test_scrolled_fetch_dialog_is_still_a_footerless_approval() -> None:
+    # A scrolled dialog ends its options with a "↑ …" line.
+    screen = "\n".join(
+        [
+            _RULE,
+            " Fetch",
+            "   https://example.com",
+            "",
+            " Do you want to allow Claude to fetch this content?",
+            " ❯ 1. Yes",
+            "   2. No, and tell Claude what to do differently (esc)",
+            "   ↑ 2 more",
+        ]
+    )
+    assert classify(screen) is PaneScreen.APPROVAL
+
+
+def _quote(*rows: str) -> list[str]:
+    return ["● quoted in the transcript:", *rows]
+
+
+@pytest.mark.parametrize(
+    "screen",
+    [
+        pytest.param(
+            "\n".join(
+                [
+                    _RULE,
+                    "  Pick plugins",
+                    "  ❯ [ ] plugin-a",
+                    "    [✔] plugin-b",
+                    "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
+                ]
+            ),
+            id="footer-and-unnumbered-rows",
+        ),
+        pytest.param(
+            "\n".join(
+                [
+                    _RULE,
+                    "  Ask · X",
+                    "  ❯ 1. [ ] A",
+                    "    2. [ ] B",
+                    "  ↑/↓ to navigate · Esc to cancel",
+                ]
+            ),
+            id="rows-only",
+        ),
+        pytest.param(
+            "\n".join(
+                [
+                    *_quote("  1. [ ] write the fix"),
+                    _RULE,
+                    "  Pick plugins",
+                    "  ❯ 1. plugin-a",
+                    "    2. plugin-b",
+                    "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
+                ]
+            ),
+            id="numbered-rows-quoted-above-the-popup",
+        ),
+        pytest.param(
+            "\n".join(
+                [
+                    *_quote(
+                        "  1. [ ] write the fix",
+                        "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
+                    ),
+                    _RULE,
+                    "❯ ",
+                    _RULE,
+                    "  ⏵⏵ auto mode on (shift+tab to cycle)",
+                ]
+            ),
+            id="quoted-above-the-composer",
+        ),
+        pytest.param(
+            "\n".join(
+                [
+                    "❯ show me the popup text",
+                    *_quote(
+                        "  1. [ ] write the fix",
+                        "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
+                    ),
+                    _RULE,
+                    "  ⏵⏵ auto mode on (shift+tab to cycle)",
+                ]
+            ),
+            id="quoted-above-the-last-rule",
+        ),
+    ],
+)
+def test_toggle_footer_needs_the_live_popup(screen: str) -> None:
+    assert classify(screen) is PaneScreen.OTHER
+
+
+def test_multiple_choice_tab_with_its_top_rule_off_screen_classifies() -> None:
+    lines = _load("question_multi.txt").splitlines()
+    top = next(i for i, line in enumerate(lines) if line.startswith("─"))
+    assert classify("\n".join(lines[top + 1 :])) is PaneScreen.QUESTION
+
+
+def test_approval_and_plan_keep_precedence_over_a_question_footer() -> None:
+    approval = _load("approval_bash.txt")
+    plan = _load("plan_approval.txt")
+    extra = "\n  1. [ ] box\n  ↑/↓ to navigate · Space to toggle · Esc to cancel\n"
+    assert classify(approval + extra) is PaneScreen.APPROVAL
+    assert classify(plan + extra) is PaneScreen.PLAN
+
+
+def test_question_with_queued_message_below_the_toggle_footer() -> None:
+    screen = (
+        _load("question_multi.txt").rstrip("\n")
+        + "\n\n  ❯ QMSG queued during the turn\n"
+    )
+    assert classify(screen) is PaneScreen.QUESTION
+    assert shows_blocking_dialog(screen) is True
 
 
 _AUTO_MODE_TITLE = "Teach auto mode about your environment?"
@@ -707,7 +870,6 @@ def test_composer_is_empty_for_idle_placeholder() -> None:
     assert composer_is_empty(_load("ready.txt")) is True
 
 
-_RULE = "─" * 40
 _PENDING_MESSAGE = "\n".join(
     [
         "❯ earlier submitted message",

@@ -42,8 +42,13 @@ instead:
 ```bash
 waypoint sessions answer-question <session-id> --answer "<your answer>"
 waypoint sessions answer-question <session-id> --answer "<text>" --tool-use-id <id>
-waypoint sessions answer-question <session-id> --answers-json '[{"question": "...", "answer": "..."}]'
+waypoint sessions answer-question <session-id> --answer "<text>" --answers-json '[{"question": "...", "answer": "..."}]'
 ```
+
+For a question that allows several choices (`multiSelect` true), pass both forms,
+since a backend reads one or the other: an `--answers-json` entry's `answer` joins
+the chosen labels with `, `, and `--answer` carries `"<question>"="<label>, <label>"`
+for each question, the questions separated by `, `.
 
 `sessions send` injects a normal message and will **not** satisfy the blocking
 question; only `answer-question` does. Without `--tool-use-id` it answers the

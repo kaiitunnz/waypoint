@@ -13,7 +13,7 @@ A permission dialog is a ruled block: a solid rule, a heading naming the tool
 rules, a "Do you want to …?" question, numbered options and, usually, a footer.
 The solid rule spans the pane, so it gives the width the text was wrapped to.
 
-Verified against fixtures captured from Claude Code 2.1.177 to 2.1.332 in
+Verified against fixtures captured from Claude Code 2.1.177 to 2.1.339 in
 ``tests/fixtures/claude_tty_pane/``.
 """
 
@@ -55,17 +55,21 @@ _APPROVAL_FOOTER = "Esc to cancel · Tab to amend"
 _APPROVAL_QUESTION_MARKER = "Do you want to"
 # The AskUserQuestion popup. We only need to recognize it — the dialog is
 # dismissed with Esc so the TUI flushes the structured questions to the
-# transcript, which is surfaced from there rather than parsed off the pane. The
-# only footer tokens stable across every layout are "Enter to select" (unique
-# to this popup among the screens we classify, as of the fixture-pinned Claude
-# Code version) and "Esc to cancel". Everything else varies: the navigation
-# hint reads "↑/↓ to navigate" / "Tab/Arrow keys to navigate" by arity, and a
-# dialog with option previews offers free-text via "n to add notes" instead of
-# an inline "Type something" option — so requiring "Type something" (as cctty
-# does for its form parsing) misses the preview/notes variant entirely.
-_QUESTION_MARKERS = ("Enter to select", "Esc to cancel")
+# transcript, which is surfaced from there rather than parsed off the pane. Every
+# tab ends in "Esc to cancel"; the single-choice, review and preview/notes tabs
+# add "Enter to select" (unique to this popup among the screens we classify, as of
+# the fixture-pinned Claude Code version), the multiple-choice tab "Space to
+# toggle". With the cursor on the confirm row or in the free-text row the footer
+# has neither, and the popup is left alone so a person driving it is not sent
+# Esc. The navigation hint and the "Type something" option vary by arity and
+# preview, so neither is a marker.
+_QUESTION_SELECT_MARKERS = ("Enter to select", "Esc to cancel")
+_QUESTION_TOGGLE_MARKERS = ("Space to toggle", "Esc to cancel")
+# Other popups bind Space too, so a multiple-choice tab is also read by its
+# numbered checkbox rows.
+_CHECKBOX_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?\d+\.\s+\[.\]")
 # The ExitPlanMode dialog the TUI raises in plan mode. It carries neither the
-# approval footer ("Tab to amend") nor the question footer ("Enter to select"),
+# approval footer ("Tab to amend") nor a question footer ("Enter to select"),
 # so it falls through to OTHER unless recognized here. Two co-located substrings
 # of its prompt anchor it — "ready to execute" guards against a bare "Would you
 # like to proceed?" an agent merely quoted. Verified against
@@ -376,6 +380,13 @@ def _is_column0_rule(line: str) -> bool:
     return len(stripped) >= _MIN_RULE_WIDTH and set(stripped) == {_RULE_CHAR}
 
 
+def _last_rule_index(lines: list[str]) -> int | None:
+    """The lowest column-0 rule, which tops the live dialog."""
+    return next(
+        (i for i in range(len(lines) - 1, -1, -1) if _is_column0_rule(lines[i])), None
+    )
+
+
 def _live_composer_frame(lines: list[str]) -> tuple[int, int] | None:
     """Indices of the live composer's top and bottom borders, when it is drawn.
 
@@ -555,7 +566,8 @@ def classify(screen: str) -> PaneScreen:
     # Match only within the active region (the bottom-most dialog/composer block),
     # not the whole pane: substring/compact matching against scrollback would let
     # a marker quoted in transcript content read as a live dialog.
-    region = "\n".join(_active_region(_strip_ansi(screen).splitlines()))
+    lines = _active_region(_strip_ansi(screen).splitlines())
+    region = "\n".join(lines)
     compact = _compact(region)
     if _contains(region, compact, _APPROVAL_FOOTER) and _contains(
         region, compact, _APPROVAL_QUESTION_MARKER
@@ -563,11 +575,13 @@ def classify(screen: str) -> PaneScreen:
         return PaneScreen.APPROVAL
     # Read by structure before any other marker: the fetch dialog has no footer,
     # and the prompt it shows may quote another dialog's text.
-    if _is_footerless_approval(region.split("\n")):
+    if _is_footerless_approval(lines):
         return PaneScreen.APPROVAL
     if all(_contains(region, compact, marker) for marker in _PLAN_MARKERS):
         return PaneScreen.PLAN
-    if all(_contains(region, compact, marker) for marker in _QUESTION_MARKERS):
+    if all(
+        _contains(region, compact, marker) for marker in _QUESTION_SELECT_MARKERS
+    ) or _is_multiple_choice_tab(lines):
         return PaneScreen.QUESTION
     if _contains(region, compact, _TRUST_MARKER) or (
         _contains(region, compact, _TRUST_OPTION)
@@ -587,6 +601,19 @@ def classify(screen: str) -> PaneScreen:
     ):
         return PaneScreen.AUTO_MODE_TEACHING
     return PaneScreen.OTHER
+
+
+def _is_multiple_choice_tab(lines: list[str]) -> bool:
+    """Whether the popup below the last rule (the whole region when no rule shows,
+    as for a popup taller than the pane) is a multiple-choice tab; a footer or
+    checkbox rows quoted above its top rule do not count."""
+    top = _last_rule_index(lines)
+    popup = lines[top + 1 :] if top is not None else lines
+    text = "\n".join(popup)
+    compact = _compact(text)
+    return all(
+        _contains(text, compact, marker) for marker in _QUESTION_TOGGLE_MARKERS
+    ) and any(_CHECKBOX_OPTION_RE.match(line) for line in popup)
 
 
 def _question_index(lines: list[str]) -> int | None:
@@ -615,9 +642,16 @@ def _is_footerless_approval(lines: list[str]) -> bool:
             _OPTION_RE.match(line)
             or _is_composer_line(line)
             or line.startswith(_OPTION_DETAIL_INDENT)
-            or line.strip().startswith(_MORE_LINES_PREFIX)
+            or _is_scroll_hint(line)
             for line in below
         )
+    )
+
+
+def _is_scroll_hint(line: str) -> bool:
+    """A "↑ …" line that is no footer: a popup's footer can start with ↑/↓ too."""
+    return line.strip().startswith(_MORE_LINES_PREFIX) and not any(
+        token in line for token in _DIALOG_FOOTER_TOKENS
     )
 
 
@@ -818,9 +852,7 @@ def _split_dialog(
     lines: list[str],
 ) -> tuple[int, str | None, str | None, bool, list[str], list[str] | None, list[str]]:
     """Split the lines above a dialog's question into its parts."""
-    top = next(
-        (i for i in range(len(lines) - 1, -1, -1) if _is_column0_rule(lines[i])), None
-    )
+    top = _last_rule_index(lines)
     heading: str | None = None
     agent: str | None = None
     matchable = False

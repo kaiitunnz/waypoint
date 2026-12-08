@@ -6549,7 +6549,7 @@ def maintenance_merge_streamed_events(
         )
         raise typer.Exit(code=1)
 
-    session_ids = set(session or ())
+    session_ids = dict.fromkeys(session or ())
     storage = Storage(settings.database_path)
     try:
         if unknown := [one for one in session_ids if not storage.get_session(one)]:

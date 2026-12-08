@@ -2661,13 +2661,15 @@ class Storage:
         return merges
 
     def _still_stored(self, merge: _ItemMerge) -> bool:
-        """Whether every event ``merge`` read is still stored."""
+        """Whether every event ``merge`` read is still stored where it was."""
         ids = [*merge.replaced_ids, merge.event.id]
-        found = self.connection.execute(
-            "SELECT COUNT(*) FROM events WHERE id IN (SELECT value FROM json_each(?))",
+        found, first_sequence = self.connection.execute(
+            "SELECT COUNT(*), MIN(sequence) FROM events "
+            "WHERE id IN (SELECT value FROM json_each(?))",
             (json.dumps(ids),),
-        ).fetchone()[0]
-        return found == len(ids)
+        ).fetchone()
+        # Another merge keeps its last row's id and moves it to an earlier sequence.
+        return found == len(ids) and first_sequence == merge.event.sequence
 
     def _write_merge(self, session_id: str, merge: _ItemMerge) -> None:
         self.connection.execute(

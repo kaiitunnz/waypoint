@@ -370,6 +370,29 @@ def test_a_plan_gone_stale_before_the_write_is_made_again(
     assert _texts(storage) == [("agent_output", "bc")]
 
 
+def test_a_plan_over_a_row_another_merge_rewrote_is_made_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = _storage(tmp_path)
+    first, second, _ = _reply(storage, "msg", "a", "b", "c")
+    plan = storage._plan_merge
+
+    def plan_then_lose_the_race(*args: Any) -> Any:
+        merges = plan(*args)
+        monkeypatch.setattr(storage, "_plan_merge", plan)
+        storage.merge_items(
+            SESSION,
+            [ItemSpan("msg", first.sequence, second.sequence)],
+            _is_piece,
+        )
+        return merges
+
+    monkeypatch.setattr(storage, "_plan_merge", plan_then_lose_the_race)
+    storage.merge_items(SESSION, [ItemSpan("msg", second.sequence)], _is_piece)
+
+    assert _texts(storage) == [("agent_output", "ab"), ("agent_output", "c")]
+
+
 def test_a_failed_live_merge_leaves_the_events(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

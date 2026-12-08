@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { buildCatalog } from "../backends";
 import { eventsPage, eventWriter, planMetadata, todoMetadata, turnEvents, type EventWriter } from "../test-helpers";
 import { currentTodoEvent } from "../todos";
 import type { EventRecord, EventsPage, PendingQuestionsSnapshot, SessionRecord } from "../types";
 import { backgroundTasks } from "./backgroundTasks";
-import { buildCatalog } from "../backends";
 import { INITIAL_STREAM_STATE, streamReducer, type StreamAction, type StreamState } from "./stream";
 
 const history = (make: EventWriter, count: number, prefix = "t") =>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { buildCatalog } from "../backends";
 import { ev, planMetadata } from "../test-helpers";
 import type { SessionRecord } from "../types";
 import {
@@ -10,6 +11,7 @@ import {
   approvalPrompt,
   findPendingApprovals,
   pendingPlanApproval,
+  pendingSessionApprovals,
   planApprovalActions,
 } from "./approvals";
 
@@ -131,6 +133,23 @@ describe("approval actions", () => {
   it("offers the plan's decisions in a fixed order", () => {
     expect(planApprovalActions(["decline", "accept"]).map((a) => a.id)).toEqual(["accept", "decline"]);
     expect(planApprovalActions(["accept", "acceptForSession", "decline", "cancel"])).toHaveLength(4);
+  });
+});
+
+describe("pendingSessionApprovals", () => {
+  const events = [request(1, "a")];
+  const on = (transport: string) => ({ transport }) as SessionRecord;
+
+  it("is the pending requests of a session on a structured transport", () => {
+    expect(pendingSessionApprovals(on("claude_cli"), undefined, events)).toEqual(events);
+    expect(pendingSessionApprovals(on("tmux"), undefined, events)).toEqual([]);
+    expect(pendingSessionApprovals(null, undefined, events)).toEqual([]);
+  });
+
+  it("takes the server's word on a transport over the built-in list", () => {
+    const catalog = buildCatalog([{ id: "other", transport_id: "other", transport_capabilities: { is_structured: true } } as never]);
+    expect(pendingSessionApprovals(on("other"), undefined, events)).toEqual([]);
+    expect(pendingSessionApprovals(on("other"), catalog, events)).toEqual(events);
   });
 });
 

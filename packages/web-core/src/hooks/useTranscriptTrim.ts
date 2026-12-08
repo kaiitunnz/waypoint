@@ -26,10 +26,10 @@ function useHiddenFor(ms: number): boolean {
   return hidden;
 }
 
-// Trims the stream's transcript past `limit` events whenever it may; null leaves it whole.
-export function useTranscriptTrim({ events, following, historyHeld, loadingOlder, trim }: SessionStream, limit: number | null) {
+// Has the stream trim its transcript past `limit` events; null leaves it whole.
+export function useTranscriptTrim(setTrimPolicy: SessionStream["setTrimPolicy"], limit: number | null) {
   const away = useHiddenFor(AWAY_MS);
   useEffect(() => {
-    trim(limit, away);
-  }, [trim, limit, away, events, following, historyHeld, loadingOlder]);
+    setTrimPolicy(limit, away);
+  }, [setTrimPolicy, limit, away]);
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useCallback, useEffect, useReducer, useRef } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
 
 import { ApiError, connectSessionSocket, fetchEvents, fetchSession, isAuthError } from "../api";
 import { reconnectDelay } from "../session/connection";
@@ -20,8 +20,9 @@ export interface SessionStream extends StreamState {
   loadOlder: () => void;
   // The view says whether it follows the transcript's end.
   setFollowing: (following: boolean) => void;
-  // Drops the oldest loaded turns past `limit` events, where the view allows it.
-  trim: (limit: number | null, away: boolean) => void;
+  // Past `limit` events the oldest loaded turns are dropped, where the view allows it
+  // or the tab has been `away`; null keeps them all.
+  setTrimPolicy: (limit: number | null, away: boolean) => void;
   // Takes a session record the server returned, ahead of its next session frame.
   setSession: (session: SessionRecord) => void;
 }
@@ -240,7 +241,14 @@ export function useSessionStream(
 
   const { hasOlder, oldestSequence } = state;
   const olderInFlight = useRef(false);
+  // Read through a ref: a callback made anew when a trim moves the cursor would keep that
+  // render's events, the dropped ones among them, for as long as it lives.
+  const cursor = useRef({ hasOlder, oldestSequence });
+  useLayoutEffect(() => {
+    cursor.current = { hasOlder, oldestSequence };
+  });
   const loadOlder = useCallback(() => {
+    const { hasOlder, oldestSequence } = cursor.current;
     if (olderInFlight.current || !hasOlder || oldestSequence === null) return;
     olderInFlight.current = true;
     dispatch({ type: "olderRequested" });
@@ -256,11 +264,11 @@ export function useSessionStream(
       .finally(() => {
         olderInFlight.current = false;
       });
-  }, [host, token, sessionId, hasOlder, oldestSequence, onAuthFailure]);
+  }, [host, token, sessionId, onAuthFailure]);
 
   const setSession = useCallback((session: SessionRecord) => dispatch({ type: "session", session }), []);
   const setFollowing = useCallback((following: boolean) => dispatch({ type: "following", following }), []);
-  const trim = useCallback((limit: number | null, away: boolean) => dispatch({ type: "trim", limit, away }), []);
+  const setTrimPolicy = useCallback((limit: number | null, away: boolean) => dispatch({ type: "trimPolicy", limit, away }), []);
 
-  return { ...state, loading: !state.loaded && state.error === null, loadOlder, setSession, setFollowing, trim };
+  return { ...state, loading: !state.loaded && state.error === null, loadOlder, setSession, setFollowing, setTrimPolicy };
 }

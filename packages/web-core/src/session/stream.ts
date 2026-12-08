@@ -31,6 +31,10 @@ export interface StreamState {
   loadingOlder: boolean;
   // A trim left the loaded events starting where a turn does.
   headAtTurn: boolean;
+  // The events a transcript may hold before it is trimmed; null while trimming is off.
+  trimLimit: number | null;
+  // The tab has been hidden long enough for a place being read to be given up.
+  away: boolean;
   // A trim that left more than its limit tries again only once the events number `length`.
   trimWait: { limit: number; length: number } | null;
   // Counts the trims that took away a place being read, which the view answers by going to the end.
@@ -65,6 +69,8 @@ export const INITIAL_STREAM_STATE: StreamState = {
   historyHeld: false,
   loadingOlder: false,
   headAtTurn: false,
+  trimLimit: null,
+  away: false,
   trimWait: null,
   jumps: 0,
   pendingQuestions: null,
@@ -89,9 +95,7 @@ export type StreamAction =
   | { type: "older"; page: EventsPage; before: number }
   | { type: "olderFailed" }
   | { type: "following"; following: boolean }
-  // `limit` is null while trimming is off. `away`: the tab has been hidden long enough
-  // for a place being read to be given up.
-  | { type: "trim"; limit: number | null; away: boolean }
+  | { type: "trimPolicy"; limit: number | null; away: boolean }
   | { type: "session"; session: SessionRecord }
   // `replace` for a socket's first frame, which restarts the server's revision counter.
   | { type: "pendingQuestions"; snapshot: PendingQuestionsSnapshot; replace: boolean }
@@ -124,7 +128,8 @@ export function coalesce(events: EventRecord[], into: EventRecord[] = []): Event
 // The least a transcript that could not get under its limit grows before another try.
 const TRIM_RETRY_EVENTS = 100;
 
-function trim(state: StreamState, limit: number | null, away: boolean): StreamState {
+function trim(state: StreamState): StreamState {
+  const { trimLimit: limit, away } = state;
   // A page on its way was asked for ahead of the first loaded event.
   if (limit === null || state.events.length <= limit || state.loadingOlder) return state;
   const reading = !state.following || state.historyHeld;
@@ -154,12 +159,23 @@ function trim(state: StreamState, limit: number | null, away: boolean): StreamSt
   };
 }
 
+// The changes after which a transcript may be due a trim.
+const TRIMS_AFTER: ReadonlySet<StreamAction["type"]> = new Set(["loaded", "events", "older", "olderFailed", "following", "trimPolicy"]);
+
+// A trim is part of the change that calls for it. Dispatched afterwards by an effect on
+// the events, it never settles: React replays it over a batch still pending, each time as
+// new events.
+export function streamReducer(state: StreamState, action: StreamAction): StreamState {
+  const next = apply(state, action);
+  return next === state || !TRIMS_AFTER.has(action.type) ? next : trim(next);
+}
+
 const endsTask = (event: EventRecord): boolean => readStoppedTaskId(event) !== null || parseTaskNotification(event) !== null;
 
-export function streamReducer(state: StreamState, action: StreamAction): StreamState {
+function apply(state: StreamState, action: StreamAction): StreamState {
   switch (action.type) {
     case "reset":
-      return INITIAL_STREAM_STATE;
+      return { ...INITIAL_STREAM_STATE, trimLimit: state.trimLimit, away: state.away };
     case "loaded": {
       const sanitized = action.page.events.map(sanitizeEvent);
       return {
@@ -194,8 +210,9 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
     case "following":
       if (action.following === state.following) return state;
       return { ...state, following: action.following, historyHeld: action.following ? false : state.historyHeld };
-    case "trim":
-      return trim(state, action.limit, action.away);
+    case "trimPolicy":
+      if (action.limit === state.trimLimit && action.away === state.away) return state;
+      return { ...state, trimLimit: action.limit, away: action.away };
     case "older": {
       // A trim that ran after the page was asked for leaves a gap ahead of it.
       if (action.before !== state.oldestSequence) return { ...state, loadingOlder: false };

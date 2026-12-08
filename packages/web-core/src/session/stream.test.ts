@@ -188,6 +188,6 @@ describe("streamReducer attention state", () => {
     let state = streamReducer(INITIAL_STREAM_STATE, { type: "clipboard", text: "x" });
     state = streamReducer(state, { type: "clipboard", text: "x" });
     expect(state.clipboard).toEqual({ text: "x", seq: 2 });
-    expect(streamReducer(state, { type: "reset" })).toBe(INITIAL_STREAM_STATE);
+    expect(streamReducer(state, { type: "reset" })).toEqual(INITIAL_STREAM_STATE);
   });
 });

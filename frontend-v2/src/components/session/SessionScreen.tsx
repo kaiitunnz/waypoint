@@ -95,7 +95,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const stream = useSessionStream(host, token, id, handleAuthFailure);
   const { session, events, connection, pendingQuestions, hasOlder, loadingOlder, loadOlder, oldestSequence } = stream;
   const trimSettings = useTrimSettings();
-  useTranscriptTrim(stream, trimSettings.enabled ? Number(trimSettings.size) : null);
+  useTranscriptTrim(stream.setTrimPolicy, trimSettings.enabled ? Number(trimSettings.size) : null);
   const scheduled = useSessionScheduledMessages(host, token, id);
   const [filesOpen, setFilesOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);

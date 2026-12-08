@@ -34,7 +34,7 @@ const session = { id: "s1", permission_mode: "default" } as SessionRecord;
 
 const apply = (state: StreamState, ...actions: StreamAction[]) => actions.reduce(streamReducer, state);
 const loaded = (events: EventRecord[], has_more = false) => apply(INITIAL_STREAM_STATE, { type: "loaded", session, page: page(events, has_more) });
-const trim = (limit: number | null, away = false): StreamAction => ({ type: "trim", limit, away });
+const trim = (limit: number | null, away = false): StreamAction => ({ type: "trimPolicy", limit, away });
 
 describe("streamReducer trim", () => {
   const make = writer();
@@ -53,15 +53,28 @@ describe("streamReducer trim", () => {
   });
 
   it("leaves a transcript at or under the limit alone, and every one while trimming is off", () => {
-    expect(apply(full, trim(events.length))).toBe(full);
+    expect(apply(full, trim(events.length)).events).toBe(full.events);
     expect(apply(full, trim(null))).toBe(full);
-    expect(apply(full, trim(null, true))).toBe(full);
+    expect(apply(full, trim(null, true)).events).toBe(full.events);
+  });
+
+  // The view sets the policy from an effect, which must not be answered by new state.
+  it("answers a policy it already holds with the same state", () => {
+    const state = apply(full, trim(100));
+    expect(apply(state, trim(100))).toBe(state);
+  });
+
+  it("trims in the same step as the batch that passes the limit, and keeps the policy over a reset", () => {
+    const started = apply(INITIAL_STREAM_STATE, trim(100), { type: "reset" }, { type: "loaded", session, page: page([], false) });
+    const state = apply(started, { type: "events", events });
+    expect(state.events.length).toBeLessThan(100);
+    expect(state.events.at(-1)).toEqual(events.at(-1));
   });
 
   it("holds while the view is scrolled up, and trims once it is back at the end", () => {
-    const up = apply(full, { type: "following", following: false });
-    expect(apply(up, trim(100))).toBe(up);
-    const back = apply(up, { type: "following", following: true }, trim(100));
+    const up = apply(full, { type: "following", following: false }, trim(100));
+    expect(up.events).toBe(full.events);
+    const back = apply(up, { type: "following", following: true });
     expect(back.events.length).toBeLessThan(100);
   });
 
@@ -76,19 +89,19 @@ describe("streamReducer trim", () => {
       { type: "older", before, page: page(older, false) },
     );
     expect(reading.events.map((event) => event.id)).toEqual(events.map((event) => event.id));
-    expect(apply(reading, trim(100))).toBe(reading);
-    const back = apply(reading, { type: "following", following: true }, trim(100));
+    expect(apply(reading, { type: "events", events: [make("system_note")] }).events.length).toBeGreaterThan(events.length);
+    const back = apply(reading, { type: "following", following: true });
     expect(back.events.length).toBeLessThan(100);
-    // Asked for while still at the end (a transcript that fits the screen).
+    // Asked for with no return to the end since, as by Show in transcript.
     const short = apply(trimmed, { type: "olderRequested" }, { type: "older", before, page: page(older, false) });
-    expect(apply(short, trim(100))).toBe(short);
+    expect(short.events.map((event) => event.id)).toEqual(events.map((event) => event.id));
   });
 
   it("waits for an older page on its way, whatever the view", () => {
     const waiting = apply(full, { type: "olderRequested" }, { type: "following", following: false }, { type: "following", following: true });
-    expect(apply(waiting, trim(100))).toBe(waiting);
-    expect(apply(waiting, trim(100, true))).toBe(waiting);
-    expect(apply(waiting, { type: "olderFailed" }, trim(100)).events.length).toBeLessThan(100);
+    expect(apply(waiting, trim(100)).events).toBe(full.events);
+    expect(apply(waiting, trim(100, true)).events).toBe(full.events);
+    expect(apply(waiting, trim(100), { type: "olderFailed" }).events.length).toBeLessThan(100);
   });
 
   it("drops an older page asked for before a trim moved the start", () => {
@@ -99,7 +112,7 @@ describe("streamReducer trim", () => {
   });
 
   it("gives up a held place once the tab has been away, and sends the view to the end", () => {
-    const up = apply(full, { type: "following", following: false });
+    const up = apply(full, { type: "following", following: false }, trim(100));
     const state = apply(up, trim(100, true));
     expect(state.events.length).toBeLessThan(100);
     expect(state).toMatchObject({ following: true, historyHeld: false, jumps: 1 });
@@ -114,16 +127,11 @@ describe("streamReducer trim", () => {
     const state = apply(loaded([]), { type: "events", events: long }, trim(200));
     expect(state.events).toHaveLength(301);
     expect(state.trimWait).toEqual({ limit: 200, length: 401 });
-    expect(apply(state, trim(200))).toBe(state);
     const more = apply(state, { type: "events", events: [make("tool_call", { item_id: "next" })] });
-    expect(apply(more, trim(200))).toBe(more);
+    expect(more.trimWait).toBe(state.trimWait);
     // Another size is another question.
     expect(apply(more, trim(100)).trimWait).toEqual({ limit: 100, length: 402 });
-    const grown = apply(
-      more,
-      { type: "events", events: Array.from({ length: 100 }, (_, index) => make("tool_call", { item_id: `g${index}` })) },
-      trim(200),
-    );
+    const grown = apply(more, { type: "events", events: Array.from({ length: 100 }, (_, index) => make("tool_call", { item_id: `g${index}` })) });
     expect(grown.trimWait).toEqual({ limit: 200, length: 502 });
   });
 
@@ -245,11 +253,11 @@ describe("Load older after a trim", () => {
       if (state.events === whole.events) continue;
       trims += 1;
       const cut = state.oldestSequence!;
-      const atOnce = apply(state, { type: "older", before: cut, page: page(all.filter((event) => event.sequence < cut), false) });
+      const atOnce = apply(state, { type: "olderRequested" }, { type: "older", before: cut, page: page(all.filter((event) => event.sequence < cut), false) });
       expect(shape(atOnce.events), `seed ${seed}`).toEqual(shape(whole.events));
       for (let pages = 0; state.hasOlder && pages < 100; pages += 1) {
         const before = state.oldestSequence!;
-        state = apply(state, { type: "older", before, page: serverPage(all, before) });
+        state = apply(state, { type: "olderRequested" }, { type: "older", before, page: serverPage(all, before) });
       }
       // A reply split between two pages sits where the newer one put it, trim or no trim.
       expect(shape(state.events).sort(), `seed ${seed}`).toEqual(shape(whole.events).sort());

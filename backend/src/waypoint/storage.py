@@ -2616,6 +2616,10 @@ class Storage:
             group = [(event, row) for event, row in events if event.kind == kind]
             if len(group) < 2 or not any(is_piece(event) for event, _ in group):
                 continue
+            # A merged event stands at its item's first sequence. One found later
+            # holds only a part, and merging over it could drop that part.
+            if any(WHOLE_ITEM_KEY in event.metadata for event, _ in group[1:]):
+                continue
             merged = merge_item_rows([event for event, _ in group])
             merges.append(
                 _ItemMerge(

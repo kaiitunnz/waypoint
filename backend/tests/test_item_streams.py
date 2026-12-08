@@ -363,23 +363,48 @@ def test_late_piece_of_a_finished_item_merges_from_its_start(tmp_path: Path) -> 
     assert _texts(storage) == [("agent_output", "abcd")]
 
 
-def test_a_new_turn_forgets_the_items_of_earlier_ones(tmp_path: Path) -> None:
+def test_output_after_the_next_turn_starts_joins_the_whole_item(
+    tmp_path: Path,
+) -> None:
     storage = _storage(tmp_path)
     streams = ItemStreams(storage, get_registry())
-    for event in _reply(storage, "left-open", "a", "b"):
-        streams.observe(event)
 
-    streams.observe(
-        _append(
-            storage,
-            EventKind.SYSTEM_NOTE,
-            "Turn started",
-            _metadata("turn/started", turn="turn-2"),
+    def observe(*events: EventRecord) -> None:
+        for event in events:
+            streams.observe(event)
+
+    def turn_note(method: str, turn: str) -> EventRecord:
+        return _append(
+            storage, EventKind.SYSTEM_NOTE, method, _metadata(method, turn=turn)
         )
-    )
-    streams.finish(SESSION, "left-open")
 
+    # A command that outlives its turn.
+    observe(*_reply(storage, "long", "a", "b"))
+    observe(turn_note("turn/completed", "turn-1"))
+    observe(turn_note("turn/started", "turn-2"))
+    observe(*_reply(storage, "long", "c", "d"))
+    streams.finish(SESSION, "long")
+
+    assert [event.text for event in storage.list_events(SESSION)][0] == "abcd"
     assert len(storage.list_events(SESSION)) == 3
+
+
+def test_a_merged_event_that_holds_only_a_part_is_never_merged_over(
+    tmp_path: Path,
+) -> None:
+    storage = _storage(tmp_path)
+    first = _reply(storage, "msg", "a", "b")
+    later = _reply(storage, "msg", "c", "d")
+    storage.merge_items(
+        SESSION, [ItemSpan("msg", later[0].sequence, later[-1].sequence)], _is_piece
+    )
+
+    stats = storage.merge_items(
+        SESSION, [ItemSpan("msg", first[0].sequence)], _is_piece
+    )
+
+    assert stats.items == 0
+    assert [event.text for event in storage.list_events(SESSION)] == ["a", "b", "cd"]
 
 
 def test_a_failed_live_merge_leaves_the_events(

@@ -62,10 +62,11 @@ class _OpenItem:
 class ItemStreams:
     """Merges the items of running sessions as they finish.
 
-    It remembers where each item of a session's current turn starts, so a merge
-    reads only that item's stretch of the transcript, and one that follows a late
-    event still starts at the item's first. The memory lasts as long as the
-    backend: a restart ends the agent processes, and with them their items, which
+    It remembers where each item of a live session starts, so a merge reads only
+    that item's stretch of the transcript. It remembers a finished item too: a
+    command can outlive its turn, and every merge of an item must start at its
+    first event. The memory lasts as long as the backend: a restart ends the agent
+    processes, and with them their items, which
     ``waypoint maintenance merge-streamed-events`` then covers.
     """
 
@@ -82,13 +83,6 @@ class ItemStreams:
             return
         mark = plugin.stream_mark(event.metadata)
         turn = mark.turn if mark is not None else None
-        if mark is not None and mark.starts_turn:
-            # Nothing more reaches an earlier turn's items.
-            self._open[event.session_id] = {
-                item_id: item
-                for item_id, item in self._open[event.session_id].items()
-                if item.turn == turn
-            }
         item_id = metadata_item_id(event.metadata)
         if item_id is not None and event.kind in ITEM_EVENT_KINDS:
             items = self._open[event.session_id]

@@ -260,7 +260,8 @@ class StreamMark:
     finishes_item: bool = False
     # The turn the event belongs to.
     turn: str | None = None
-    # Nothing more streams into any item of ``turn``.
+    # ``turn`` is over; an item of it that still streams merges again when it
+    # finishes.
     ends_turn: bool = False
     # Every earlier turn is over.
     starts_turn: bool = False

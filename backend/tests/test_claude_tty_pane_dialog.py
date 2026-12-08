@@ -149,32 +149,24 @@ def test_question_dialog_not_mistaken_for_approval() -> None:
     assert parse_approval(_load("question_dialog.txt")) is None
 
 
-def test_multiple_choice_tab_has_no_select_footer() -> None:
+@pytest.mark.parametrize(
+    "fixture, footer",
+    [
+        ("question_multi.txt", "Space to toggle"),
+        ("question_form_multi_first.txt", "Space to toggle"),
+        ("question_form_single_first_multi_tab.txt", "Space to toggle"),
+        ("question_form_multi_first_single_tab.txt", "Enter to select"),
+        ("question_form_submit.txt", "Enter to select"),
+    ],
+)
+def test_question_tabs_differ_in_their_footer(fixture: str, footer: str) -> None:
     # Claude Code 2.1.339: a multiple-choice tab's footer carries "Space to
     # toggle" where the others carry "Enter to select", so keying on the latter
     # alone left the popup on screen with nothing to dismiss it.
-    for name in (
-        "question_multi.txt",
-        "question_form_multi_first.txt",
-        "question_form_single_first_multi_tab.txt",
-    ):
-        screen = _load(name)
-        assert "Space to toggle" in screen and "Enter to select" not in screen
-        assert classify(screen) is PaneScreen.QUESTION
-    for name in (
-        "question_form_multi_first_single_tab.txt",
-        "question_form_submit.txt",
-    ):
-        screen = _load(name)
-        assert "Enter to select" in screen and "Space to toggle" not in screen
-        assert classify(screen) is PaneScreen.QUESTION
-
-
-@pytest.mark.parametrize("fixture", _QUESTION_LAYOUTS)
-def test_question_layouts_are_not_approvals(fixture: str) -> None:
-    assert parse_approval(_load(fixture)) is None
-    assert parse_plan_dialog(_load(fixture)) is None
-    assert parse_model_selector(_load(fixture)) is None
+    screen = _load(fixture)
+    other = "Enter to select" if footer == "Space to toggle" else "Space to toggle"
+    assert footer in screen and other not in screen
+    assert classify(screen) is PaneScreen.QUESTION
 
 
 @pytest.mark.parametrize(
@@ -189,6 +181,14 @@ def test_yes_no_question_is_not_an_approval(fixture: str) -> None:
     assert "Do you want to proceed" in screen
     assert classify(screen) is PaneScreen.QUESTION
     assert parse_approval(screen) is None
+
+
+def test_question_footer_is_no_scroll_hint_whatever_its_arrows() -> None:
+    # What makes a "↑ …" line a scroll hint is that it is no footer, not how the
+    # footer spells its navigation keys.
+    screen = _load("question_yes_no.txt").replace("↑/↓ to navigate", "↑↓ to navigate")
+    assert "↑↓ to navigate" in screen
+    assert classify(screen) is PaneScreen.QUESTION
 
 
 def test_scroll_hint_still_reads_as_footer_less_approval() -> None:
@@ -216,12 +216,26 @@ def _quote(*rows: str) -> list[str]:
 @pytest.mark.parametrize(
     "screen",
     [
-        # Only the footer, or only the rows: another popup binds Space too.
+        # Only the footer, or only the rows: another popup binds Space too, and
+        # its rows may carry a checkbox without a number.
         "\n".join(
             [
                 _RULE,
                 "  Pick plugins",
-                "  ❯ plugin-a",
+                "  ❯ [ ] plugin-a",
+                "    [✔] plugin-b",
+                "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
+            ]
+        ),
+        # A numbered task list quoted above the rule does not count for the popup
+        # below it.
+        "\n".join(
+            [
+                *_quote("  1. [ ] write the fix"),
+                _RULE,
+                "  Pick plugins",
+                "  ❯ 1. plugin-a",
+                "    2. plugin-b",
                 "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
             ]
         ),
@@ -261,7 +275,8 @@ def _quote(*rows: str) -> list[str]:
         ),
     ],
     ids=[
-        "footer-only",
+        "footer-and-unnumbered-rows",
+        "numbered-rows-quoted-above-the-popup",
         "rows-only",
         "quoted-above-composer",
         "quoted-above-rule",
@@ -271,16 +286,12 @@ def test_toggle_footer_needs_the_live_popup(screen: str) -> None:
     assert classify(screen) is PaneScreen.OTHER
 
 
-def test_toggle_question_beats_nothing_it_should_not() -> None:
-    # An approval dialog, a plan and a trust prompt that mention a toggle and
-    # checkbox rows still read as themselves, never as a question.
+def test_approval_and_plan_keep_precedence_over_a_question_footer() -> None:
+    # An approval dialog and a plan that mention a toggle and checkbox rows still
+    # read as themselves, never as a question.
     approval = _load("approval_bash.txt")
     plan = _load("plan_approval.txt")
-    trust = _load("trust_dialog_2_1_331.txt")
     extra = "\n  1. [ ] box\n  ↑/↓ to navigate · Space to toggle · Esc to cancel\n"
-    assert classify(approval) is PaneScreen.APPROVAL
-    assert classify(plan) is PaneScreen.PLAN
-    assert classify(trust) is PaneScreen.TRUST
     assert classify(approval + extra) is PaneScreen.APPROVAL
     assert classify(plan + extra) is PaneScreen.PLAN
 

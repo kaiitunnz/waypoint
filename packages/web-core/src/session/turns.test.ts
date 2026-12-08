@@ -133,11 +133,8 @@ describe("keepTurnKeys", () => {
 
   it("keeps the key of a turn and a run that lose their first items", () => {
     const cut = keepTurnKeys(turns(events.slice(2)), whole.keys);
-    const agent = whole.turns[1];
-    expect(cut.turns[0].key).toBe(agent.key);
-    expect(agent.kind === "agent" && cut.turns[0].kind === "agent" && itemKey(cut.turns[0].items[0])).toBe(
-      agent.kind === "agent" && itemKey(agent.items[0]),
-    );
+    // Each row is a turn's key, then its items'.
+    expect(keysOf(cut.turns)[0].slice(0, 2)).toEqual(keysOf(whole.turns)[1].slice(0, 2));
   });
 
   it("gives a turn that gains items ahead a key it did not have, and holds it", () => {

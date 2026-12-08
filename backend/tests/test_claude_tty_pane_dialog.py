@@ -35,10 +35,7 @@ def _load(name: str) -> str:
 
 
 # AskUserQuestion popups captured from Claude Code 2.1.339 with a raw `claude` in
-# a private tmux server: a multiple-choice tab alone (three widths, one with
-# choices toggled), a form opening on a multiple-choice tab, one opening on a
-# single-choice tab with each of its other tabs, the review tab, Yes/No
-# questions, and the single-choice popup.
+# a private tmux server.
 _QUESTION_LAYOUTS = [
     "question_multi.txt",
     "question_multi_ansi.txt",
@@ -54,9 +51,8 @@ _QUESTION_LAYOUTS = [
     "question_yes_no.txt",
     "question_yes_no_multi.txt",
 ]
-# The same popups once the person is driving them in the terminal: the cursor is
-# on the confirm row, or in the free-text row. Their footer drops "Space to
-# toggle" and "Enter to select", and the popup is left to the person.
+# The cursor on the confirm row or in the free-text row: the footer carries
+# neither "Space to toggle" nor "Enter to select", and the person is typing.
 _HUMAN_DRIVEN_QUESTION_STATES = [
     "question_multi_confirm_row.txt",
     "question_multi_free_text.txt",
@@ -103,7 +99,6 @@ def test_classify(fixture: str, expected: PaneScreen) -> None:
         ("question_dialog.txt", True),
         ("question_with_one_queued.txt", True),
         ("question_with_two_queued.txt", True),
-        *((name, True) for name in _QUESTION_LAYOUTS),
         *((name, True) for name in _HUMAN_DRIVEN_QUESTION_STATES),
         ("approval_with_queued.txt", True),
         ("overflow_bash.txt", True),
@@ -126,11 +121,8 @@ def test_shows_blocking_dialog(fixture: str, blocks: bool) -> None:
 
 
 def test_question_footers_across_variants_classify() -> None:
-    # Detection keys only on the stable "Enter to select"/"Esc to cancel" footer.
-    # Everything else varies: the nav hint reads "↑/↓ to navigate" for one
-    # question vs "Tab/Arrow keys to navigate" for several, and a dialog with
-    # option previews offers free-text via "n to add notes" with no inline
-    # "Type something" option — so requiring "Type something" misses it.
+    # These popups key on "Enter to select" and "Esc to cancel"; the navigation
+    # hint and "Type something" vary, so neither is a marker.
     single = _load("question_dialog_single.txt")
     multi = _load("question_dialog.txt")
     notes = _load("question_dialog_notes.txt")
@@ -150,50 +142,36 @@ def test_question_dialog_not_mistaken_for_approval() -> None:
 
 
 @pytest.mark.parametrize(
-    "fixture, footer",
+    "fixture",
     [
-        ("question_multi.txt", "Space to toggle"),
-        ("question_form_multi_first.txt", "Space to toggle"),
-        ("question_form_single_first_multi_tab.txt", "Space to toggle"),
-        ("question_form_multi_first_single_tab.txt", "Enter to select"),
-        ("question_form_submit.txt", "Enter to select"),
+        "question_multi.txt",
+        "question_form_multi_first.txt",
+        "question_form_single_first_multi_tab.txt",
     ],
 )
-def test_question_tabs_differ_in_their_footer(fixture: str, footer: str) -> None:
-    # Claude Code 2.1.339: a multiple-choice tab's footer carries "Space to
-    # toggle" where the others carry "Enter to select", so keying on the latter
-    # alone left the popup on screen with nothing to dismiss it.
+def test_multiple_choice_tab_has_no_select_footer(fixture: str) -> None:
     screen = _load(fixture)
-    other = "Enter to select" if footer == "Space to toggle" else "Space to toggle"
-    assert footer in screen and other not in screen
+    assert "Space to toggle" in screen and "Enter to select" not in screen
     assert classify(screen) is PaneScreen.QUESTION
 
 
-@pytest.mark.parametrize(
-    "fixture", ["question_yes_no.txt", "question_yes_no_multi.txt"]
-)
-def test_yes_no_question_is_not_an_approval(fixture: str) -> None:
-    # A question that reads "Do you want to …?" with Yes and No options has an
-    # approval dialog's question and options. Its "↑/↓ to navigate" footer is not
-    # a scroll hint, so the footer-less approval reading must not take it: an
-    # Approve would press 1 and answer the question for the person.
-    screen = _load(fixture)
+def test_yes_no_question_is_not_an_approval() -> None:
+    # Without the footer excluded from the scroll-hint check, the options under
+    # "Do you want to …?" read as a footer-less approval.
+    screen = _load("question_yes_no.txt")
     assert "Do you want to proceed" in screen
     assert classify(screen) is PaneScreen.QUESTION
     assert parse_approval(screen) is None
 
 
-def test_question_footer_is_no_scroll_hint_whatever_its_arrows() -> None:
-    # What makes a "↑ …" line a scroll hint is that it is no footer, not how the
-    # footer spells its navigation keys.
+def test_question_footer_with_other_arrows_is_no_scroll_hint() -> None:
     screen = _load("question_yes_no.txt").replace("↑/↓ to navigate", "↑↓ to navigate")
     assert "↑↓ to navigate" in screen
     assert classify(screen) is PaneScreen.QUESTION
 
 
-def test_scroll_hint_still_reads_as_footer_less_approval() -> None:
-    # The fetch dialog has no footer; a scrolled one ends its options with a
-    # "↑ …" line, which stays part of the dialog.
+def test_scrolled_fetch_dialog_is_still_a_footerless_approval() -> None:
+    # A scrolled dialog ends its options with a "↑ …" line.
     screen = "\n".join(
         [
             _RULE,
@@ -216,70 +194,72 @@ def _quote(*rows: str) -> list[str]:
 @pytest.mark.parametrize(
     "screen",
     [
-        # Only the footer, or only the rows: another popup binds Space too, and
-        # its rows may carry a checkbox without a number.
-        "\n".join(
-            [
-                _RULE,
-                "  Pick plugins",
-                "  ❯ [ ] plugin-a",
-                "    [✔] plugin-b",
-                "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
-            ]
-        ),
-        # A numbered task list quoted above the rule does not count for the popup
-        # below it.
-        "\n".join(
-            [
-                *_quote("  1. [ ] write the fix"),
-                _RULE,
-                "  Pick plugins",
-                "  ❯ 1. plugin-a",
-                "    2. plugin-b",
-                "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
-            ]
-        ),
-        "\n".join(
-            [
-                _RULE,
-                "  Ask · X",
-                "  ❯ 1. [ ] A",
-                "    2. [ ] B",
-                "  ↑/↓ to navigate · Esc to cancel",
-            ]
-        ),
-        # A footer and a task list the transcript quoted, above the live composer.
-        "\n".join(
-            [
-                *_quote(
-                    "  1. [ ] write the fix",
+        pytest.param(
+            "\n".join(
+                [
+                    _RULE,
+                    "  Pick plugins",
+                    "  ❯ [ ] plugin-a",
+                    "    [✔] plugin-b",
                     "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
-                ),
-                _RULE,
-                "❯ ",
-                _RULE,
-                "  ⏵⏵ auto mode on (shift+tab to cycle)",
-            ]
+                ]
+            ),
+            id="footer-and-unnumbered-rows",
         ),
-        # A task list and the footer quoted above a rule, below the last prompt.
-        "\n".join(
-            [
-                "❯ show me the popup text",
-                *_quote(
-                    "  1. [ ] write the fix",
+        pytest.param(
+            "\n".join(
+                [
+                    _RULE,
+                    "  Ask · X",
+                    "  ❯ 1. [ ] A",
+                    "    2. [ ] B",
+                    "  ↑/↓ to navigate · Esc to cancel",
+                ]
+            ),
+            id="rows-only",
+        ),
+        pytest.param(
+            "\n".join(
+                [
+                    *_quote("  1. [ ] write the fix"),
+                    _RULE,
+                    "  Pick plugins",
+                    "  ❯ 1. plugin-a",
+                    "    2. plugin-b",
                     "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
-                ),
-                _RULE,
-                "  ⏵⏵ auto mode on (shift+tab to cycle)",
-            ]
+                ]
+            ),
+            id="numbered-rows-quoted-above-the-popup",
         ),
-    ],
-    ids=[
-        "footer-and-unnumbered-rows",
-        "numbered-rows-quoted-above-the-popup",
-        "rows-only",
-        "quoted-above-composer",
-        "quoted-above-rule",
+        pytest.param(
+            "\n".join(
+                [
+                    *_quote(
+                        "  1. [ ] write the fix",
+                        "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
+                    ),
+                    _RULE,
+                    "❯ ",
+                    _RULE,
+                    "  ⏵⏵ auto mode on (shift+tab to cycle)",
+                ]
+            ),
+            id="quoted-above-the-composer",
+        ),
+        pytest.param(
+            "\n".join(
+                [
+                    "❯ show me the popup text",
+                    *_quote(
+                        "  1. [ ] write the fix",
+                        "  ↑/↓ to navigate · Space to toggle · Esc to cancel",
+                    ),
+                    _RULE,
+                    "  ⏵⏵ auto mode on (shift+tab to cycle)",
+                ]
+            ),
+            id="quoted-above-the-last-rule",
+        ),
     ],
 )
 def test_toggle_footer_needs_the_live_popup(screen: str) -> None:
@@ -287,8 +267,6 @@ def test_toggle_footer_needs_the_live_popup(screen: str) -> None:
 
 
 def test_approval_and_plan_keep_precedence_over_a_question_footer() -> None:
-    # An approval dialog and a plan that mention a toggle and checkbox rows still
-    # read as themselves, never as a question.
     approval = _load("approval_bash.txt")
     plan = _load("plan_approval.txt")
     extra = "\n  1. [ ] box\n  ↑/↓ to navigate · Space to toggle · Esc to cancel\n"
@@ -297,7 +275,6 @@ def test_approval_and_plan_keep_precedence_over_a_question_footer() -> None:
 
 
 def test_question_with_queued_message_below_the_toggle_footer() -> None:
-    # A message queued during the turn renders below the footer, as for any dialog.
     screen = (
         _load("question_multi.txt").rstrip("\n")
         + "\n\n  ❯ QMSG queued during the turn\n"

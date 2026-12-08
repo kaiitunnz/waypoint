@@ -576,8 +576,8 @@ async def test_closing_open_questions_ends_a_settled_wait(
     assert not session.awaiting_answer
 
 
-# The record Claude Code 2.1.339 writes once a popup holding a multiple-choice
-# question is dismissed: the tool_use carries `multiSelect` for each question.
+# What Claude Code 2.1.339 records for a dismissed popup: each question carries
+# `multiSelect`.
 MIXED_FORM = [
     {
         "question": "Which fruits do you like?",
@@ -601,7 +601,7 @@ MIXED_FORM = [
 ]
 
 
-async def surface_form(runtime: SessionRuntime, tool_use_id: str) -> None:
+async def surface_form(runtime: SessionRuntime) -> None:
     record = {
         "type": "assistant",
         "message": {
@@ -610,7 +610,7 @@ async def surface_form(runtime: SessionRuntime, tool_use_id: str) -> None:
             "content": [
                 {
                     "type": "tool_use",
-                    "id": tool_use_id,
+                    "id": "q1",
                     "name": "AskUserQuestion",
                     "input": {"questions": MIXED_FORM},
                 }
@@ -626,7 +626,7 @@ async def surface_form(runtime: SessionRuntime, tool_use_id: str) -> None:
 async def test_multiple_choice_form_reaches_the_pending_feed(tmp_path) -> None:
     runtime = make_runtime(tmp_path)
 
-    await surface_form(runtime, "q1")
+    await surface_form(runtime)
 
     [item] = (await runtime.asks.snapshot()).items
     assert isinstance(item, PendingQuestionAsk)
@@ -647,7 +647,7 @@ async def test_several_choices_reach_claude_as_one_answer(
 ) -> None:
     runtime = make_runtime(tmp_path)
     transport = fake_transport(runtime, monkeypatch)
-    await surface_form(runtime, "q1")
+    await surface_form(runtime)
     text = '"Which fruits do you like?"="Apple, Cherry", "Which color?"="Blue"'
     answers = [
         {"question": "Which fruits do you like?", "answer": "Apple, Cherry"},

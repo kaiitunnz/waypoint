@@ -45,9 +45,10 @@ waypoint sessions answer-question <session-id> --answer "<text>" --tool-use-id <
 waypoint sessions answer-question <session-id> --answers-json '[{"question": "...", "answer": "..."}]'
 ```
 
-For a question that allows several choices (`multiSelect` true), the `--answer`
-text joins the chosen labels with `, ` within a question, as
-`"<question>"="<label>, <label>"`, and separates the questions of a form with `, `.
+For a question that allows several choices (`multiSelect` true), join the chosen
+labels with `, `. In `--answer` each question reads `"<question>"="<label>, <label>"`,
+with the questions of a form separated by `, `; an `--answers-json` entry's
+`answer` is `<label>, <label>`.
 
 `sessions send` injects a normal message and will **not** satisfy the blocking
 question; only `answer-question` does. Without `--tool-use-id` it answers the

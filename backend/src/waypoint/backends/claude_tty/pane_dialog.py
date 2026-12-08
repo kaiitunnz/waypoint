@@ -56,21 +56,17 @@ _APPROVAL_QUESTION_MARKER = "Do you want to"
 # The AskUserQuestion popup. We only need to recognize it — the dialog is
 # dismissed with Esc so the TUI flushes the structured questions to the
 # transcript, which is surfaced from there rather than parsed off the pane. Every
-# tab ends in "Esc to cancel"; what else the footer carries depends on the tab. A
-# single-choice tab, the review tab and a preview/notes dialog carry "Enter to
-# select" (unique to this popup among the screens we classify, as of the
-# fixture-pinned Claude Code version), and a multiple-choice tab carries "Space to
-# toggle" instead. The footer with the cursor on the confirm row or in the
-# free-text row carries neither ("Enter to confirm"), and is left unclassified so
-# a person typing an answer is not sent Esc. The rest varies: the navigation hint
-# reads "↑/↓ to navigate" / "Tab/Arrow keys to navigate" by arity, and a dialog
-# with option previews offers free-text via "n to add notes" instead of an inline
-# "Type something" option, so requiring "Type something" (as cctty does for its
-# form parsing) misses the preview/notes variant entirely.
+# tab ends in "Esc to cancel"; the single-choice, review and preview/notes tabs
+# add "Enter to select" (unique to this popup among the screens we classify, as of
+# the fixture-pinned Claude Code version), the multiple-choice tab "Space to
+# toggle". With the cursor on the confirm row or in the free-text row the footer
+# has neither, and the popup is left alone so a person typing is not sent Esc. The
+# navigation hint and the "Type something" option vary by arity and preview, so
+# neither is a marker.
 _QUESTION_SELECT_MARKERS = ("Enter to select", "Esc to cancel")
 _QUESTION_TOGGLE_MARKERS = ("Space to toggle", "Esc to cancel")
-# A multiple-choice tab's option row: its number, then a checkbox. Space is also
-# bound by other popups, so the footer alone does not make a question.
+# Other popups bind Space too, so a multiple-choice tab is also read by its
+# numbered checkbox rows.
 _CHECKBOX_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?\d+\.\s+\[.\]")
 # The ExitPlanMode dialog the TUI raises in plan mode. It carries neither the
 # approval footer ("Tab to amend") nor the question footer ("Enter to select"),
@@ -139,9 +135,7 @@ SKILL_HEADING_RE = re.compile(r'^Use skill "(.+)"\?$')
 TOOL_USE_HEADING = "Tool use"
 # A command run outside the sandbox, drawn only while sandboxing is on.
 UNSANDBOXED_BASH_HEADING = "Bash command (unsandboxed)"
-# A line the options block ends with when the dialog is scrolled. A question
-# popup's footer ("↑/↓ to navigate · …") also starts with the arrow but carries a
-# footer token, so it is no scroll hint.
+# A line the options block ends with when the dialog is scrolled.
 _MORE_LINES_PREFIX = "↑"
 # The tip a Bash dialog may carry above its description; a narrow pane wraps it.
 _AUTO_MODE_TIP = (
@@ -386,6 +380,13 @@ def _is_column0_rule(line: str) -> bool:
     return len(stripped) >= _MIN_RULE_WIDTH and set(stripped) == {_RULE_CHAR}
 
 
+def _last_rule_index(lines: list[str]) -> int | None:
+    """The lowest column-0 rule, which tops the live dialog."""
+    return next(
+        (i for i in range(len(lines) - 1, -1, -1) if _is_column0_rule(lines[i])), None
+    )
+
+
 def _live_composer_frame(lines: list[str]) -> tuple[int, int] | None:
     """Indices of the live composer's top and bottom borders, when it is drawn.
 
@@ -578,7 +579,9 @@ def classify(screen: str) -> PaneScreen:
         return PaneScreen.APPROVAL
     if all(_contains(region, compact, marker) for marker in _PLAN_MARKERS):
         return PaneScreen.PLAN
-    if _is_question(lines, region, compact):
+    if all(
+        _contains(region, compact, marker) for marker in _QUESTION_SELECT_MARKERS
+    ) or _is_multiple_choice_tab(lines):
         return PaneScreen.QUESTION
     if _contains(region, compact, _TRUST_MARKER) or (
         _contains(region, compact, _TRUST_OPTION)
@@ -600,28 +603,16 @@ def classify(screen: str) -> PaneScreen:
     return PaneScreen.OTHER
 
 
-def _is_question(lines: list[str], region: str, compact: str) -> bool:
-    """Whether the region shows an AskUserQuestion popup's footer.
-
-    A multiple-choice tab is read by its checkbox rows too, and only below the
-    popup's top rule, so a footer or a task list quoted higher up cannot make one.
-    """
-    if all(_contains(region, compact, marker) for marker in _QUESTION_SELECT_MARKERS):
-        return True
+def _is_multiple_choice_tab(lines: list[str]) -> bool:
+    """Whether the popup below the last rule is a multiple-choice tab; a footer
+    or checkbox rows quoted higher up do not count."""
     top = _last_rule_index(lines)
     popup = lines[top + 1 :] if top is not None else lines
-    shown = "\n".join(popup)
-    shown_compact = _compact(shown)
+    text = "\n".join(popup)
+    compact = _compact(text)
     return all(
-        _contains(shown, shown_compact, marker) for marker in _QUESTION_TOGGLE_MARKERS
+        _contains(text, compact, marker) for marker in _QUESTION_TOGGLE_MARKERS
     ) and any(_CHECKBOX_OPTION_RE.match(line) for line in popup)
-
-
-def _last_rule_index(lines: list[str]) -> int | None:
-    """The lowest column-0 rule, which tops the live dialog."""
-    return next(
-        (i for i in range(len(lines) - 1, -1, -1) if _is_column0_rule(lines[i])), None
-    )
 
 
 def _question_index(lines: list[str]) -> int | None:
@@ -657,6 +648,7 @@ def _is_footerless_approval(lines: list[str]) -> bool:
 
 
 def _is_scroll_hint(line: str) -> bool:
+    """A "↑ …" line that is no footer: a popup's footer can start with ↑/↓ too."""
     return line.strip().startswith(_MORE_LINES_PREFIX) and not any(
         token in line for token in _DIALOG_FOOTER_TOKENS
     )

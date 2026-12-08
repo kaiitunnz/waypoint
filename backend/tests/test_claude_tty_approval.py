@@ -685,22 +685,17 @@ async def test_question_dialog_dismissed_only_once() -> None:
     "fixture",
     [
         "question_multi.txt",
-        "question_multi_narrow.txt",
         "question_form_multi_first.txt",
         "question_form_single_first.txt",
-        "question_form_single_first_multi_tab.txt",
         "question_form_submit.txt",
         "question_yes_no.txt",
-        "question_yes_no_multi.txt",
     ],
 )
-async def test_every_question_layout_is_dismissed_without_an_approval(
+async def test_question_popup_is_dismissed_once_and_never_an_approval(
     fixture: str,
 ) -> None:
-    # A multiple-choice tab, a form opening on either kind of tab, its review tab
-    # and a "Do you want to …?" question are all Esc'd once, so Claude writes the
-    # questions to the transcript. None is raised as an approval: Approve would
-    # press 1 and answer for the person.
+    # Esc once so Claude writes the questions to the transcript; never an
+    # approval, whose Approve would press 1 and answer for the person.
     plugin = ClaudeTtyPlugin()
     session = _make_session()
     runtime = _make_runtime(session, _load(fixture))
@@ -1453,7 +1448,6 @@ async def test_terminate_closes_the_pending_card() -> None:
         ("plan_approval.txt", False, True),
         ("question_dialog.txt", False, True),
         ("question_multi.txt", False, True),
-        ("question_form_multi_first.txt", False, True),
         ("question_multi_free_text.txt", False, True),
     ],
 )

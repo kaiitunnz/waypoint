@@ -1,9 +1,13 @@
+import { parseTaskNotification, readStoppedTaskId } from "../events";
+import { currentTodoEvent } from "../todos";
 import type { EventRecord, EventsPage, HeldMessage, PendingQuestionsSnapshot, SessionRecord } from "../types";
 import { mergePendingQuestionSnapshot } from "./askQuestion";
+import { carriedLaunches } from "./backgroundTasks";
 import type { ConnectionState } from "./connection";
 import type { ModelNotice } from "./modelNotice";
 import { applySideQuestionFrame, EMPTY_SIDE_QUESTIONS, type SideQuestionFrame, type SideQuestionState } from "./sideQuestions";
 import { foldOlderEvents, mergeEvents, minRawSequence, sanitizeEvent } from "./transcript";
+import { trimTranscript, windowMessages } from "./trim";
 
 export interface StreamState {
   session: SessionRecord | null;
@@ -14,8 +18,23 @@ export interface StreamState {
   oldestSequence: number | null;
   // Whether the tail page has loaded; the session record alone can arrive first, over the socket.
   loaded: boolean;
-  // The newest task snapshot as of the tail page, which may predate the loaded events.
+  // The newest task snapshot as of the tail page or the last trim, which may predate the loaded events.
   latestTodo: EventRecord | null;
+  // Launches of background tasks still running that a trim dropped from `events`.
+  carriedTasks: EventRecord[];
+  // The messages a trim keeps: what the tail page held.
+  pageMessages: number;
+  // The view is at the transcript's end and follows it.
+  following: boolean;
+  // Older messages were asked for, and the view has not been back to the end since.
+  historyHeld: boolean;
+  loadingOlder: boolean;
+  // A trim left the loaded events starting where a turn does.
+  headAtTurn: boolean;
+  // A trim that left more than its limit tries again only once the events number `length`.
+  trimWait: { limit: number; length: number } | null;
+  // Counts the trims that took away a place being read, which the view answers by going to the end.
+  jumps: number;
   pendingQuestions: PendingQuestionsSnapshot | null;
   heldMessages: HeldMessage[];
   sideQuestions: SideQuestionState;
@@ -40,6 +59,14 @@ export const INITIAL_STREAM_STATE: StreamState = {
   oldestSequence: null,
   loaded: false,
   latestTodo: null,
+  carriedTasks: [],
+  pageMessages: 0,
+  following: true,
+  historyHeld: false,
+  loadingOlder: false,
+  headAtTurn: false,
+  trimWait: null,
+  jumps: 0,
   pendingQuestions: null,
   heldMessages: [],
   sideQuestions: EMPTY_SIDE_QUESTIONS,
@@ -57,7 +84,14 @@ export type StreamAction =
   | { type: "loaded"; session: SessionRecord; page: EventsPage }
   // A live batch, already sanitized.
   | { type: "events"; events: EventRecord[] }
-  | { type: "older"; page: EventsPage }
+  | { type: "olderRequested" }
+  // `before` is the cursor the page was asked for.
+  | { type: "older"; page: EventsPage; before: number }
+  | { type: "olderFailed" }
+  | { type: "following"; following: boolean }
+  // `limit` is null while trimming is off. `away`: the tab has been hidden long enough
+  // for a place being read to be given up.
+  | { type: "trim"; limit: number | null; away: boolean }
   | { type: "session"; session: SessionRecord }
   // `replace` for a socket's first frame, which restarts the server's revision counter.
   | { type: "pendingQuestions"; snapshot: PendingQuestionsSnapshot; replace: boolean }
@@ -83,9 +117,44 @@ export function takeNewer(events: readonly EventRecord[], latestId: number | nul
   return latestId === null ? [...events] : events.filter((event) => event.id === undefined || event.id > latestId);
 }
 
-function coalesce(events: EventRecord[], into: EventRecord[] = []): EventRecord[] {
+export function coalesce(events: EventRecord[], into: EventRecord[] = []): EventRecord[] {
   return events.reduce<EventRecord[]>((acc, event) => mergeEvents(acc, event), into);
 }
+
+// The least a transcript that could not get under its limit grows before another try.
+const TRIM_RETRY_EVENTS = 100;
+
+function trim(state: StreamState, limit: number | null, away: boolean): StreamState {
+  // A page on its way was asked for ahead of the first loaded event.
+  if (limit === null || state.events.length <= limit || state.loadingOlder) return state;
+  const reading = !state.following || state.historyHeld;
+  if (reading && !away) return state;
+  const wait = state.trimWait;
+  if (wait && wait.limit === limit && state.events.length < wait.length) return state;
+  const cut = trimTranscript(state.events, {
+    messages: state.pageMessages,
+    limit,
+    pendingQuestions: state.pendingQuestions,
+    planMode: state.session?.permission_mode === "plan",
+  });
+  const length = cut ? cut.events.length : state.events.length;
+  const trimWait = length > limit ? { limit, length: length + Math.max(TRIM_RETRY_EVENTS, limit / 10) } : null;
+  if (!cut) return { ...state, trimWait };
+  const dropped = state.events.slice(0, state.events.length - cut.events.length);
+  return {
+    ...state,
+    events: cut.events,
+    hasOlder: true,
+    oldestSequence: cut.oldestSequence,
+    headAtTurn: cut.headAtTurn,
+    latestTodo: currentTodoEvent(state.events, state.latestTodo),
+    carriedTasks: carriedLaunches([...state.carriedTasks, ...dropped], cut.events),
+    trimWait,
+    ...(reading ? { following: true, historyHeld: false, jumps: state.jumps + 1 } : null),
+  };
+}
+
+const endsTask = (event: EventRecord): boolean => readStoppedTaskId(event) !== null || parseTaskNotification(event) !== null;
 
 export function streamReducer(state: StreamState, action: StreamAction): StreamState {
   switch (action.type) {
@@ -102,6 +171,10 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
         oldestSequence: minRawSequence(sanitized),
         loaded: true,
         latestTodo: action.page.latest_todo ? sanitizeEvent(action.page.latest_todo) : null,
+        carriedTasks: [],
+        pageMessages: windowMessages(action.page),
+        headAtTurn: false,
+        trimWait: null,
         pendingQuestions: action.page.pending_questions
           ? mergePendingQuestionSnapshot(state.pendingQuestions, action.page.pending_questions, false)
           : state.pendingQuestions,
@@ -109,15 +182,34 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
         errorStatus: null,
       };
     }
-    case "events":
-      return { ...state, events: coalesce(action.events, state.events) };
+    case "events": {
+      const events = coalesce(action.events, state.events);
+      const ending = state.carriedTasks.length > 0 && action.events.some(endsTask);
+      return { ...state, events, carriedTasks: ending ? carriedLaunches(state.carriedTasks, events) : state.carriedTasks };
+    }
+    case "olderRequested":
+      return { ...state, historyHeld: true, loadingOlder: true };
+    case "olderFailed":
+      return { ...state, loadingOlder: false };
+    case "following":
+      if (action.following === state.following) return state;
+      return { ...state, following: action.following, historyHeld: action.following ? false : state.historyHeld };
+    case "trim":
+      return trim(state, action.limit, action.away);
     case "older": {
-      if (action.page.events.length === 0) return { ...state, hasOlder: false };
+      // A trim that ran after the page was asked for leaves a gap ahead of it.
+      if (action.before !== state.oldestSequence) return { ...state, loadingOlder: false };
+      if (action.page.events.length === 0) return { ...state, hasOlder: false, loadingOlder: false };
       const sanitized = action.page.events.map(sanitizeEvent);
       const incomingMin = minRawSequence(sanitized);
+      const events = foldOlderEvents(state.events, sanitized);
       return {
         ...state,
-        events: foldOlderEvents(state.events, sanitized),
+        events,
+        carriedTasks: state.carriedTasks.length > 0 ? carriedLaunches(state.carriedTasks, events) : state.carriedTasks,
+        loadingOlder: false,
+        headAtTurn: false,
+        trimWait: null,
         hasOlder: action.page.has_more,
         oldestSequence:
           incomingMin === null

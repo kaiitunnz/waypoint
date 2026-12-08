@@ -33,8 +33,9 @@ export type LeafItem =
 
 export type TranscriptItem =
   | LeafItem
-  | { kind: "tool_run"; items: LeafItem[] }
-  | { kind: "notification_run"; items: LeafItem[] };
+  // `key` is set where a run keeps the key of one that began with items since dropped.
+  | { kind: "tool_run"; items: LeafItem[]; key?: string }
+  | { kind: "notification_run"; items: LeafItem[]; key?: string };
 
 // The event that stands for a leaf item: a pair's call, else its result.
 export function primaryEvent(item: LeafItem): EventRecord {
@@ -51,9 +52,13 @@ export function itemKey(item: TranscriptItem): string {
       return `pair-${item.pair.itemId}`;
     default: {
       const first = item.items[0];
-      return `${item.kind}-${first ? itemKey(first) : "empty"}`;
+      return item.key ?? `${item.kind}-${first ? itemKey(first) : "empty"}`;
     }
   }
+}
+
+export function firstSequence(event: EventRecord): number {
+  return event.first_sequence ?? event.sequence;
 }
 
 export function minRawSequence(events: EventRecord[]): number | null {
@@ -150,6 +155,7 @@ export function mergeEvents(current: EventRecord[], incoming: EventRecord): Even
         metadata: { ...existing.metadata, ...incoming.metadata },
         ts: incoming.ts,
         sequence: incoming.sequence,
+        first_sequence: firstSequence(existing),
       };
       return next;
     }

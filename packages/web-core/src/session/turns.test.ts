@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { ev } from "../test-helpers";
-import { buildTranscriptItems, mergeEvents } from "./transcript";
-import { groupTurns, lastRunIndex, runCallsOf, type TranscriptTurn } from "./turns";
+import { buildTranscriptItems, itemKey, mergeEvents } from "./transcript";
+import { groupTurns, keepTurnKeys, lastRunIndex, NO_TURN_KEYS, runCallsOf, type TranscriptTurn } from "./turns";
 
 const call = (seq: number, id: string, tool = "Bash") => ev(seq, "tool_call", "", { item_id: id, tool_name: tool });
 
@@ -116,5 +116,41 @@ describe("runCallsOf", () => {
   it("counts a tool pair standing alone", () => {
     const [pair] = buildTranscriptItems([call(1, "a")]).flatMap((item) => (item.kind === "tool_run" ? item.items : []));
     expect(runCallsOf(pair)).toEqual([pair]);
+  });
+});
+
+describe("keepTurnKeys", () => {
+  const events = [ev(1, "user_input", "go"), call(2, "a"), call(3, "b"), ev(4, "agent_output", "mid"), call(5, "c"), call(6, "d")];
+  const keysOf = (list: TranscriptTurn[]) =>
+    list.map((turn) => (turn.kind === "rule" ? [turn.key] : [turn.key, ...turn.items.map(itemKey)]));
+  const whole = keepTurnKeys(turns(events), NO_TURN_KEYS);
+
+  it("leaves keys as they are where nothing was dropped or added ahead", () => {
+    expect(keysOf(whole.turns)).toEqual(keysOf(turns(events)));
+    const more = keepTurnKeys(turns([...events, call(7, "e")]), whole.keys);
+    expect(more.turns.map((turn) => turn.key)).toEqual(whole.turns.map((turn) => turn.key));
+  });
+
+  it("keeps the key of a turn and a run that lose their first items", () => {
+    const cut = keepTurnKeys(turns(events.slice(2)), whole.keys);
+    const agent = whole.turns[1];
+    expect(cut.turns[0].key).toBe(agent.key);
+    expect(agent.kind === "agent" && cut.turns[0].kind === "agent" && itemKey(cut.turns[0].items[0])).toBe(
+      agent.kind === "agent" && itemKey(agent.items[0]),
+    );
+  });
+
+  it("gives a turn that gains items ahead a key it did not have, and holds it", () => {
+    const cut = keepTurnKeys(turns(events.slice(2)), whole.keys);
+    const restored = keepTurnKeys(turns(events), cut.keys);
+    expect(restored.turns[1].key).not.toBe(cut.turns[0].key);
+    expect(keepTurnKeys(turns(events), restored.keys).turns[1].key).toBe(restored.turns[1].key);
+    expect(new Set(restored.turns.map((turn) => turn.key)).size).toBe(restored.turns.length);
+  });
+
+  it("never gives two turns one key when a turn splits", () => {
+    const split = [...events.slice(0, 3), ev(35, "user_input", "steer"), ...events.slice(3)];
+    const keys = keepTurnKeys(turns(split), whole.keys).turns.map((turn) => turn.key);
+    expect(new Set(keys).size).toBe(keys.length);
   });
 });

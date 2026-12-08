@@ -1,4 +1,4 @@
-import { readBackgroundTaskId, readSummary, readToolName, type TaskNotificationKind } from "../events";
+import { itemIdForEvent, readBackgroundTaskId, readSummary, readToolName, type TaskNotificationKind } from "../events";
 import type { EventRecord } from "../types";
 import { formatRelativeTime } from "../usage";
 import { taskEntries } from "./taskCalls";
@@ -131,6 +131,18 @@ export function backgroundTasks(events: readonly EventRecord[], options: { exite
     running: options.exited ? [] : all.filter((task) => task.status === "running"),
     finished: all.filter((task) => task.status !== "running").sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? "")),
   };
+}
+
+// The launch calls and results to hold beside `events` so that a task still running stays
+// listed once a trim has dropped its launch: `carried` and `events` are read together.
+export function carriedLaunches(carried: readonly EventRecord[], events: readonly EventRecord[]): EventRecord[] {
+  const loaded = new Set(events.map((event) => event.id));
+  const all = [...carried.filter((event) => !loaded.has(event.id)), ...events];
+  const running = new Set(backgroundTasks(all).running.map((task) => task.id));
+  return all.filter(
+    (event) =>
+      !loaded.has(event.id) && (event.kind === "tool_call" || event.kind === "tool_result") && running.has(itemIdForEvent(event) ?? ""),
+  );
 }
 
 export function backgroundCountText({ running, finished }: BackgroundTasks): string {

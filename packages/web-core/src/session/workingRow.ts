@@ -29,8 +29,8 @@ function endsTurn(event: EventRecord): boolean {
 const isActivity = (event: EventRecord): boolean =>
   !endsTurn(event) && (event.kind === "user_input" || ACTIVE.has(statusOf(event)));
 
-// The index of the event that ended the turn before the current one, or -1.
-function lastTurnEnd(events: readonly EventRecord[]): number {
+// The index of the last event before `before` that ended a turn, or -1.
+function lastTurnEnd(events: readonly EventRecord[], before = events.length): number {
   let next: EventRecord | null = null;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
@@ -38,11 +38,21 @@ function lastTurnEnd(events: readonly EventRecord[]): number {
       next = event;
       continue;
     }
-    if (!endsTurn(event)) continue;
+    if (index >= before || !endsTurn(event)) continue;
     const compaction = COMPACTION_METHODS.has(String(event.metadata?.method));
     if (!compaction || next?.kind === "user_input") return index;
   }
   return -1;
+}
+
+// Where the turn holding `events[at]` starts: just past the end of the turn before it,
+// or 0 where that end is not among the events. As `currentTurn` reads it, what a turn cut
+// short still delivered belongs to no turn once a message follows.
+export function turnStartIndex(events: readonly EventRecord[], at: number): number {
+  const end = lastTurnEnd(events, at);
+  if (end < 0 || !CUT_SHORT.has(statusOf(events[end]))) return end + 1;
+  const message = events.findIndex((event, index) => index > end && index <= at && event.kind === "user_input");
+  return message < 0 ? end + 1 : message;
 }
 
 // A note about the session, which can be recorded as running between turns.

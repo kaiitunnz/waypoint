@@ -1,0 +1,259 @@
+import { describe, expect, it } from "vitest";
+
+import { ev } from "../test-helpers";
+import { currentTodoEvent } from "../todos";
+import type { EventKind, EventRecord, EventsPage, SessionRecord } from "../types";
+import { backgroundTasks } from "./backgroundTasks";
+import { INITIAL_STREAM_STATE, streamReducer, type StreamAction, type StreamState } from "./stream";
+
+type Make = (kind: EventKind, metadata?: Record<string, unknown>, text?: string, status?: string) => EventRecord;
+
+function writer(start = 0): Make {
+  let sequence = start;
+  return (kind, metadata = {}, text = "x", status = "running") => {
+    sequence += 1;
+    return ev(sequence, kind, text, { status, ...metadata }, { ts: new Date(Date.UTC(2026, 0, 1, 0, 0, sequence)).toISOString() });
+  };
+}
+
+// A message, `calls` calls, a reply and the note that ends the turn.
+function turn(make: Make, name: string, calls = 5): EventRecord[] {
+  const events = [make("user_input", {}, name)];
+  for (let index = 0; index < calls; index += 1) {
+    const id = `${name}-${index}`;
+    events.push(make("tool_call", { item_id: id, tool_name: "Bash" }), make("tool_result", { item_id: id, tool_name: "Bash" }));
+  }
+  events.push(make("agent_output", { item_id: `${name}-reply` }, `${name} done`), make("system_note", {}, "turn over", "idle"));
+  return events;
+}
+
+const history = (make: Make, count: number, calls = 5) => Array.from({ length: count }, (_, index) => turn(make, `t${index}`, calls)).flat();
+
+const page = (events: EventRecord[], has_more: boolean): EventsPage => ({ events, has_more, latest_todo: null, pending_questions: null });
+const session = { id: "s1", permission_mode: "default" } as SessionRecord;
+
+const apply = (state: StreamState, ...actions: StreamAction[]) => actions.reduce(streamReducer, state);
+const loaded = (events: EventRecord[], has_more = false) => apply(INITIAL_STREAM_STATE, { type: "loaded", session, page: page(events, has_more) });
+const trim = (limit: number | null, away = false): StreamAction => ({ type: "trim", limit, away });
+
+describe("streamReducer trim", () => {
+  const make = writer();
+  const events = history(make, 20);
+  const full = apply(loaded([]), { type: "events", events });
+
+  it("drops the oldest turns past the limit while the view follows the end", () => {
+    const state = apply(full, trim(100));
+    expect(state.events.length).toBeLessThan(100);
+    expect(state.events.at(-1)).toEqual(events.at(-1));
+    expect(state.events[0].kind).toBe("user_input");
+    expect(state.hasOlder).toBe(true);
+    expect(state.oldestSequence).toBe(state.events[0].sequence);
+    expect(state.headAtTurn).toBe(true);
+    expect(state.jumps).toBe(0);
+  });
+
+  it("leaves a transcript at or under the limit alone, and every one while trimming is off", () => {
+    expect(apply(full, trim(events.length))).toBe(full);
+    expect(apply(full, trim(null))).toBe(full);
+    expect(apply(full, trim(null, true))).toBe(full);
+  });
+
+  it("holds while the view is scrolled up, and trims once it is back at the end", () => {
+    const up = apply(full, { type: "following", following: false });
+    expect(apply(up, trim(100))).toBe(up);
+    const back = apply(up, { type: "following", following: true }, trim(100));
+    expect(back.events.length).toBeLessThan(100);
+  });
+
+  it("holds after Load older until the view leaves the end and comes back", () => {
+    const trimmed = apply(full, trim(100));
+    const before = trimmed.oldestSequence!;
+    const older = events.filter((event) => event.sequence < before);
+    const reading = apply(
+      trimmed,
+      { type: "following", following: false },
+      { type: "olderRequested" },
+      { type: "older", before, page: page(older, false) },
+    );
+    expect(reading.events.map((event) => event.id)).toEqual(events.map((event) => event.id));
+    expect(apply(reading, trim(100))).toBe(reading);
+    const back = apply(reading, { type: "following", following: true }, trim(100));
+    expect(back.events.length).toBeLessThan(100);
+    // Asked for while still at the end (a transcript that fits the screen).
+    const short = apply(trimmed, { type: "olderRequested" }, { type: "older", before, page: page(older, false) });
+    expect(apply(short, trim(100))).toBe(short);
+  });
+
+  it("waits for an older page on its way, whatever the view", () => {
+    const waiting = apply(full, { type: "olderRequested" }, { type: "following", following: false }, { type: "following", following: true });
+    expect(apply(waiting, trim(100))).toBe(waiting);
+    expect(apply(waiting, trim(100, true))).toBe(waiting);
+    expect(apply(waiting, { type: "olderFailed" }, trim(100)).events.length).toBeLessThan(100);
+  });
+
+  it("drops an older page asked for before a trim moved the start", () => {
+    const first = apply(full, trim(100));
+    const stale = apply(first, { type: "older", before: 1, page: page(events.slice(0, 3), false) });
+    expect(stale.events).toBe(first.events);
+    expect(stale.loadingOlder).toBe(false);
+  });
+
+  it("gives up a held place once the tab has been away, and sends the view to the end", () => {
+    const up = apply(full, { type: "following", following: false });
+    const state = apply(up, trim(100, true));
+    expect(state.events.length).toBeLessThan(100);
+    expect(state).toMatchObject({ following: true, historyHeld: false, jumps: 1 });
+    // Nothing to drop leaves the place and the view alone.
+    const small = apply(loaded(turn(writer(), "only", 60)), { type: "following", following: false });
+    expect(apply(small, trim(100, true))).toMatchObject({ following: false, jumps: 0 });
+  });
+
+  it("tries a transcript it cannot shorten again only after it has grown", () => {
+    const make = writer();
+    const long = [make("user_input"), ...Array.from({ length: 300 }, (_, index) => make("tool_call", { item_id: `c${index}` }))];
+    const state = apply(loaded([]), { type: "events", events: long }, trim(200));
+    expect(state.events).toHaveLength(301);
+    expect(state.trimWait).toEqual({ limit: 200, length: 401 });
+    expect(apply(state, trim(200))).toBe(state);
+    const more = apply(state, { type: "events", events: [make("tool_call", { item_id: "next" })] });
+    expect(apply(more, trim(200))).toBe(more);
+    // Another size is another question.
+    expect(apply(more, trim(100)).trimWait).toEqual({ limit: 100, length: 402 });
+    const grown = apply(
+      more,
+      { type: "events", events: Array.from({ length: 100 }, (_, index) => make("tool_call", { item_id: `g${index}` })) },
+      trim(200),
+    );
+    expect(grown.trimWait).toEqual({ limit: 200, length: 502 });
+  });
+
+  it("keeps the newest task snapshot when its turn goes", () => {
+    const make = writer();
+    const todo = [make("user_input"), make("tool_call", { item_id: "todo", tool_name: "TodoWrite" })];
+    todo.push(make("system_note", {}, "turn over", "idle"));
+    const state = apply(loaded([]), { type: "events", events: [...todo, ...history(make, 12)] }, trim(60));
+    expect(state.events).not.toContainEqual(todo[1]);
+    expect(currentTodoEvent(state.events, state.latestTodo)).toEqual(todo[1]);
+  });
+
+  describe("running background tasks", () => {
+    const make = writer();
+    const launch = [
+      make("user_input"),
+      make("tool_call", { item_id: "mon", tool_name: "Monitor" }),
+      make("tool_result", { item_id: "mon", tool_name: "Monitor", background_task_id: "task-1" }),
+      make("system_note", {}, "turn over", "idle"),
+    ];
+    const all = [...launch, ...history(make, 12)];
+    const trimmed = apply(loaded([]), { type: "events", events: all }, trim(60));
+    const listed = (state: StreamState) => backgroundTasks([...state.carriedTasks, ...state.events]);
+    const report = make(
+      "system_note",
+      { method: "claude.task_notification", task_notification: { version: 1, id: "n1", kind: "monitor", task_id: "task-1", status: "completed" } },
+    );
+
+    it("stays listed after its launch is trimmed, and leaves when its end arrives", () => {
+      expect(trimmed.events).not.toContainEqual(launch[1]);
+      expect(trimmed.carriedTasks.map((event) => event.id)).toEqual([launch[1].id, launch[2].id]);
+      expect(listed(trimmed).running.map((task) => task.id)).toEqual(["mon"]);
+      const ended = apply(trimmed, { type: "events", events: [report] });
+      expect(ended.carriedTasks).toEqual([]);
+      expect(listed(ended).running).toEqual([]);
+    });
+
+    it("is listed once when Load older brings its launch back", () => {
+      const before = trimmed.oldestSequence!;
+      const restored = apply(trimmed, { type: "olderRequested" }, { type: "older", before, page: page(all.filter((e) => e.sequence < before), false) });
+      expect(restored.carriedTasks).toEqual([]);
+      expect(listed(restored).running).toHaveLength(1);
+    });
+
+    it("is carried through a later trim, and not once finished", () => {
+      const more = history(writer(1000), 12);
+      const again = apply(trimmed, { type: "events", events: more }, trim(60));
+      expect(listed(again).running.map((task) => task.id)).toEqual(["mon"]);
+      const done = apply(loaded([]), { type: "events", events: [...launch, report, ...history(writer(2000), 12)] }, trim(60));
+      expect(done.carriedTasks).toEqual([]);
+    });
+  });
+});
+
+// The server's page: walking back, `limit` distinct messages and the notes among them.
+function serverPage(all: EventRecord[], before: number, limit = 20): EventsPage {
+  const seen = new Set<string>();
+  const out: EventRecord[] = [];
+  let current: string | null = null;
+  for (const event of all.filter((event) => event.sequence < before).reverse()) {
+    if (event.kind !== "system_note") {
+      const key = event.metadata.item_id ? `${event.kind === "agent_output" ? "a" : "t"}:${event.metadata.item_id}` : `s:${event.sequence}`;
+      if (key !== current) {
+        if (!seen.has(key)) {
+          if (seen.size >= limit) break;
+          seen.add(key);
+        }
+        current = key;
+      }
+    }
+    out.push(event);
+  }
+  out.reverse();
+  return page(out, all.some((event) => event.sequence < (out[0]?.sequence ?? before)));
+}
+
+// Interleaved replies, calls, results, approvals and turn ends, as concurrent tools write them.
+function randomStream(seed: number): EventRecord[] {
+  let state = seed;
+  const random = (below: number) => {
+    state = (state * 48271) % 2147483647;
+    return state % below;
+  };
+  const make = writer();
+  const events: EventRecord[] = [];
+  const replies: string[] = [];
+  const calls: string[] = [];
+  let next = 0;
+  for (let step = 0; step < 600; step += 1) {
+    const roll = random(20);
+    if (roll < 2) events.push(make("user_input"));
+    else if (roll < 4) replies.push(`r${(next += 1)}`);
+    else if (roll < 8 && replies.length > 0) events.push(make("agent_output", { item_id: replies[random(replies.length)] }, `d${step}`));
+    else if (roll < 11) {
+      calls.push(`c${(next += 1)}`);
+      events.push(make("tool_call", { item_id: calls.at(-1) }));
+    } else if (roll < 14 && calls.length > 0) {
+      events.push(make("tool_result", { item_id: calls[random(calls.length)], method: "item/commandExecution/outputDelta" }, `o${step}`));
+    } else if (roll === 14) events.push(make("approval_request", { approval_id: `p${step}` }));
+    else if (roll === 15) events.push(make("system_note", {}, "Approval response sent"));
+    else if (roll === 16) {
+      events.push(make("system_note", {}, "turn over", "idle"));
+      replies.length = 0;
+      calls.length = 0;
+    } else events.push(make("system_note", {}, "note"));
+  }
+  return events;
+}
+
+describe("Load older after a trim", () => {
+  const shape = (events: EventRecord[]) => events.map((event) => `${event.id}:${event.text}`);
+
+  it("rebuilds exactly what an untrimmed transcript holds, in one page or many", () => {
+    let trims = 0;
+    for (let seed = 1; seed <= 150; seed += 1) {
+      const all = randomStream(seed);
+      const whole = apply(loaded([]), { type: "events", events: all });
+      let state = apply(whole, trim(50 + (seed % 7) * 40));
+      if (state.events === whole.events) continue;
+      trims += 1;
+      const cut = state.oldestSequence!;
+      const atOnce = apply(state, { type: "older", before: cut, page: page(all.filter((event) => event.sequence < cut), false) });
+      expect(shape(atOnce.events), `seed ${seed}`).toEqual(shape(whole.events));
+      for (let pages = 0; state.hasOlder && pages < 100; pages += 1) {
+        const before = state.oldestSequence!;
+        state = apply(state, { type: "older", before, page: serverPage(all, before) });
+      }
+      // A reply split between two pages sits where the newer one put it, trim or no trim.
+      expect(shape(state.events).sort(), `seed ${seed}`).toEqual(shape(whole.events).sort());
+    }
+    expect(trims).toBeGreaterThan(100);
+  });
+});

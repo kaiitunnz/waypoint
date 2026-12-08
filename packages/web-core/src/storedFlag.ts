@@ -25,16 +25,18 @@ export function writeStoredFlag(storage: WritableStorage | null, key: string, va
   }
 }
 
-export interface StoredFlag {
-  get: () => boolean;
-  set: (value: boolean) => void;
+export interface StoredValue<T> {
+  get: () => T;
+  set: (value: T) => void;
   subscribe: (listener: () => void) => () => void;
 }
+
+export type StoredFlag = StoredValue<boolean>;
 
 // Readers of a key in this tab learn of a change through these; other tabs through `storage`.
 const sameTab = new Map<string, Set<() => void>>();
 // Choices storage refused, kept for the life of the page.
-const unsaved = new Map<string, boolean>();
+const unsaved = new Map<string, unknown>();
 
 // Reading the property itself can throw where storage is blocked.
 const webStorage = (area: "localStorage" | "sessionStorage") => (): Storage | null => {
@@ -49,13 +51,12 @@ const browserStorage = webStorage("localStorage");
 // Storage of this window alone: it survives a reload, and a new window starts empty.
 export const windowStorage = webStorage("sessionStorage");
 
-// A flag remembered in this browser, or in the `storage` given, `fallback` until a
-// choice is made. Every reader of one key agrees wherever they share that storage.
-export function storedFlag(key: string, fallback: boolean, storage: () => Storage | null = browserStorage): StoredFlag {
+// `write` says whether storage took the value.
+function storedValue<T>(key: string, read: () => T, write: (value: T) => boolean): StoredValue<T> {
   return {
-    get: () => unsaved.get(key) ?? readStoredFlag(storage(), key, fallback),
+    get: () => (unsaved.get(key) as T | undefined) ?? read(),
     set: (value) => {
-      if (writeStoredFlag(storage(), key, value, fallback)) unsaved.delete(key);
+      if (write(value)) unsaved.delete(key);
       else unsaved.set(key, value);
       for (const listener of sameTab.get(key) ?? []) listener();
     },
@@ -72,4 +73,45 @@ export function storedFlag(key: string, fallback: boolean, storage: () => Storag
       };
     },
   };
+}
+
+// A flag remembered in this browser, or in the `storage` given, `fallback` until a
+// choice is made. Every reader of one key agrees wherever they share that storage.
+export function storedFlag(key: string, fallback: boolean, storage: () => Storage | null = browserStorage): StoredFlag {
+  return storedValue(
+    key,
+    () => readStoredFlag(storage(), key, fallback),
+    (value) => writeStoredFlag(storage(), key, value, fallback),
+  );
+}
+
+// One of `allowed`, remembered as a flag is. A stored value that is not allowed reads as `fallback`.
+export function storedChoice<T extends string>(
+  key: string,
+  allowed: readonly T[],
+  fallback: T,
+  storage: () => Storage | null = browserStorage,
+): StoredValue<T> {
+  return storedValue(
+    key,
+    () => {
+      try {
+        const stored = storage()?.getItem(key);
+        return allowed.find((choice) => choice === stored) ?? fallback;
+      } catch {
+        return fallback;
+      }
+    },
+    (value) => {
+      const target = storage();
+      if (!target) return false;
+      try {
+        if (value === fallback) target.removeItem(key);
+        else target.setItem(key, value);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  );
 }

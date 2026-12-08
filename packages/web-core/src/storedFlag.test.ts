@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { readStoredFlag, storedFlag, windowStorage, writeStoredFlag } from "./storedFlag";
+import { readStoredFlag, storedChoice, storedFlag, windowStorage, writeStoredFlag } from "./storedFlag";
 
 function memoryStorage() {
   const data = new Map<string, string>();
@@ -143,5 +143,37 @@ describe("storedFlag", () => {
     expect(heard).not.toHaveBeenCalled();
     target.dispatchEvent(Object.assign(new Event("storage"), { key: "e" }));
     expect(heard).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("storedChoice", () => {
+  const SIZES = ["small", "medium", "large"] as const;
+
+  it("reads its default, stores only another choice, and tells readers of the key", () => {
+    const storage = memoryStorage();
+    const target = () => storage as unknown as Storage;
+    const choice = storedChoice("size", SIZES, "medium", target);
+    const heard = vi.fn();
+    storedChoice("size", SIZES, "medium", target).subscribe(heard);
+    expect(choice.get()).toBe("medium");
+    choice.set("large");
+    expect(choice.get()).toBe("large");
+    expect(storage.data.get("size")).toBe("large");
+    choice.set("medium");
+    expect(storage.data.has("size")).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads a value that is not allowed, or unreadable storage, as the default", () => {
+    const storage = memoryStorage();
+    storage.setItem("size2", "huge");
+    expect(storedChoice("size2", SIZES, "small", () => storage as unknown as Storage).get()).toBe("small");
+    expect(storedChoice("size3", SIZES, "small", () => null).get()).toBe("small");
+  });
+
+  it("keeps a choice storage refuses for the life of the page", () => {
+    const choice = storedChoice("size4", SIZES, "small", () => null);
+    choice.set("large");
+    expect(choice.get()).toBe("large");
   });
 });

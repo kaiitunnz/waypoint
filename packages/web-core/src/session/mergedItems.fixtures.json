@@ -1,0 +1,527 @@
+[
+  {
+    "name": "an agent message",
+    "events": [
+      {
+        "id": 100,
+        "session_id": "s",
+        "ts": "2026-01-01T00:01:00Z",
+        "sequence": 10,
+        "kind": "agent_output",
+        "text": "The ",
+        "metadata": {
+          "method": "item/agentMessage/delta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "The "
+          },
+          "item_id": "msg_1",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 101,
+        "session_id": "s",
+        "ts": "2026-01-01T00:01:01Z",
+        "sequence": 11,
+        "kind": "agent_output",
+        "text": "build ",
+        "metadata": {
+          "method": "item/agentMessage/delta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "build "
+          },
+          "item_id": "msg_1",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 102,
+        "session_id": "s",
+        "ts": "2026-01-01T00:01:02Z",
+        "sequence": 12,
+        "kind": "agent_output",
+        "text": "passed.\n",
+        "metadata": {
+          "method": "item/agentMessage/delta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "passed.\n"
+          },
+          "item_id": "msg_1",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 103,
+        "session_id": "s",
+        "ts": "2026-01-01T00:01:03Z",
+        "sequence": 13,
+        "kind": "agent_output",
+        "text": "Done.",
+        "metadata": {
+          "method": "item/agentMessage/delta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "Done."
+          },
+          "item_id": "msg_1",
+          "status": "running",
+          "version": 1
+        }
+      }
+    ],
+    "merged": {
+      "text": "The build passed.\nDone.",
+      "metadata": {
+        "method": "item/agentMessage/delta",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1",
+          "delta": "Done."
+        },
+        "item_id": "msg_1",
+        "status": "running",
+        "version": 1
+      }
+    }
+  },
+  {
+    "name": "reasoning with two summary parts",
+    "events": [
+      {
+        "id": 200,
+        "session_id": "s",
+        "ts": "2026-01-01T00:02:00Z",
+        "sequence": 20,
+        "kind": "agent_output",
+        "text": "Look first",
+        "metadata": {
+          "method": "item/reasoning/summaryTextDelta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "Look first"
+          },
+          "item_kind": "reasoning",
+          "item_id": "rs_1",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 201,
+        "session_id": "s",
+        "ts": "2026-01-01T00:02:01Z",
+        "sequence": 21,
+        "kind": "agent_output",
+        "text": "\n\n",
+        "metadata": {
+          "method": "item/reasoning/summaryPartAdded",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "\n\n"
+          },
+          "item_kind": "reasoning",
+          "item_id": "rs_1",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 202,
+        "session_id": "s",
+        "ts": "2026-01-01T00:02:02Z",
+        "sequence": 22,
+        "kind": "agent_output",
+        "text": "Then act",
+        "metadata": {
+          "method": "item/reasoning/summaryTextDelta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "Then act"
+          },
+          "item_kind": "reasoning",
+          "item_id": "rs_1",
+          "status": "running",
+          "version": 1
+        }
+      }
+    ],
+    "merged": {
+      "text": "Look first\n\nThen act",
+      "metadata": {
+        "method": "item/reasoning/summaryTextDelta",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1",
+          "delta": "Then act"
+        },
+        "item_kind": "reasoning",
+        "item_id": "rs_1",
+        "status": "running",
+        "version": 1
+      }
+    }
+  },
+  {
+    "name": "command output with its auto-review and outcome",
+    "events": [
+      {
+        "id": 300,
+        "session_id": "s",
+        "ts": "2026-01-01T00:03:00Z",
+        "sequence": 30,
+        "kind": "tool_result",
+        "text": "Auto-review approved: read-only\n",
+        "metadata": {
+          "method": "item/autoApprovalReview/completed",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "targetItemId": "call_1"
+          },
+          "item_id": "call_1",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 301,
+        "session_id": "s",
+        "ts": "2026-01-01T00:03:01Z",
+        "sequence": 31,
+        "kind": "tool_result",
+        "text": "a.py\n",
+        "metadata": {
+          "method": "item/commandExecution/outputDelta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "a.py\n"
+          },
+          "item_id": "call_1",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 302,
+        "session_id": "s",
+        "ts": "2026-01-01T00:03:02Z",
+        "sequence": 32,
+        "kind": "tool_result",
+        "text": "b.py\n",
+        "metadata": {
+          "method": "item/commandExecution/outputDelta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "b.py\n"
+          },
+          "item_id": "call_1",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 303,
+        "session_id": "s",
+        "ts": "2026-01-01T00:03:03Z",
+        "sequence": 33,
+        "kind": "tool_result",
+        "text": "$ ls\nonly the tail",
+        "metadata": {
+          "method": "item/completed",
+          "item_type": "commandExecution",
+          "tool_name": "Bash",
+          "is_error": false,
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "item": {
+              "id": "call_1",
+              "type": "commandExecution",
+              "command": "ls",
+              "aggregatedOutput": "only the tail",
+              "exitCode": 0
+            }
+          },
+          "item_id": "call_1",
+          "status": "running",
+          "version": 1
+        }
+      }
+    ],
+    "merged": {
+      "text": "Auto-review approved: read-only\na.py\nb.py\n",
+      "metadata": {
+        "method": "item/completed",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1",
+          "item": {
+            "id": "call_1",
+            "type": "commandExecution",
+            "command": "ls",
+            "aggregatedOutput": "only the tail",
+            "exitCode": 0
+          }
+        },
+        "item_id": "call_1",
+        "status": "running",
+        "version": 1,
+        "item_type": "commandExecution",
+        "tool_name": "Bash",
+        "is_error": false
+      }
+    }
+  },
+  {
+    "name": "command output cut off before its outcome",
+    "events": [
+      {
+        "id": 400,
+        "session_id": "s",
+        "ts": "2026-01-01T00:04:00Z",
+        "sequence": 40,
+        "kind": "tool_result",
+        "text": "step 1\n",
+        "metadata": {
+          "method": "item/commandExecution/outputDelta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "step 1\n"
+          },
+          "item_id": "call_2",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 401,
+        "session_id": "s",
+        "ts": "2026-01-01T00:04:01Z",
+        "sequence": 41,
+        "kind": "tool_result",
+        "text": "step 2\n",
+        "metadata": {
+          "method": "item/commandExecution/outputDelta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "step 2\n"
+          },
+          "item_id": "call_2",
+          "status": "running",
+          "version": 1
+        }
+      }
+    ],
+    "merged": {
+      "text": "step 1\nstep 2\n",
+      "metadata": {
+        "method": "item/commandExecution/outputDelta",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1",
+          "delta": "step 2\n"
+        },
+        "item_id": "call_2",
+        "status": "running",
+        "version": 1
+      }
+    }
+  },
+  {
+    "name": "a file change updated between pieces",
+    "events": [
+      {
+        "id": 500,
+        "session_id": "s",
+        "ts": "2026-01-01T00:05:00Z",
+        "sequence": 50,
+        "kind": "tool_result",
+        "text": "A\n",
+        "metadata": {
+          "method": "item/fileChange/outputDelta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "A\n"
+          },
+          "item_id": "call_3",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 501,
+        "session_id": "s",
+        "ts": "2026-01-01T00:05:01Z",
+        "sequence": 51,
+        "kind": "tool_result",
+        "text": "File changes updated: a.py",
+        "metadata": {
+          "method": "item/fileChange/patchUpdated",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1"
+          },
+          "item_id": "call_3",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 502,
+        "session_id": "s",
+        "ts": "2026-01-01T00:05:02Z",
+        "sequence": 52,
+        "kind": "tool_result",
+        "text": "B\n",
+        "metadata": {
+          "method": "item/fileChange/outputDelta",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "delta": "B\n"
+          },
+          "item_id": "call_3",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 503,
+        "session_id": "s",
+        "ts": "2026-01-01T00:05:03Z",
+        "sequence": 53,
+        "kind": "tool_result",
+        "text": "File changes completed: a.py",
+        "metadata": {
+          "method": "item/completed",
+          "item_type": "fileChange",
+          "is_error": false,
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1"
+          },
+          "item_id": "call_3",
+          "status": "running",
+          "version": 1
+        }
+      }
+    ],
+    "merged": {
+      "text": "A\nB\n",
+      "metadata": {
+        "method": "item/completed",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1"
+        },
+        "item_id": "call_3",
+        "status": "running",
+        "version": 1,
+        "item_type": "fileChange",
+        "is_error": false
+      }
+    }
+  },
+  {
+    "name": "a task list card",
+    "events": [
+      {
+        "id": 600,
+        "session_id": "s",
+        "ts": "2026-01-01T00:06:00Z",
+        "sequence": 60,
+        "kind": "tool_result",
+        "text": "- build [inProgress]",
+        "metadata": {
+          "method": "turn/plan/updated",
+          "item_type": "todo_list",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "item": {
+              "type": "todo_list",
+              "items": [
+                {
+                  "text": "build",
+                  "status": "in_progress"
+                }
+              ]
+            }
+          },
+          "item_id": "turn-1",
+          "status": "running",
+          "version": 1
+        }
+      },
+      {
+        "id": 601,
+        "session_id": "s",
+        "ts": "2026-01-01T00:06:01Z",
+        "sequence": 61,
+        "kind": "tool_result",
+        "text": "- build [completed]",
+        "metadata": {
+          "method": "turn/plan/updated",
+          "item_type": "todo_list",
+          "payload": {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "item": {
+              "type": "todo_list",
+              "items": [
+                {
+                  "text": "build",
+                  "status": "completed"
+                }
+              ]
+            }
+          },
+          "item_id": "turn-1",
+          "status": "running",
+          "version": 1
+        }
+      }
+    ],
+    "merged": {
+      "text": "- build [completed]",
+      "metadata": {
+        "method": "turn/plan/updated",
+        "item_type": "todo_list",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1",
+          "item": {
+            "type": "todo_list",
+            "items": [
+              {
+                "text": "build",
+                "status": "completed"
+              }
+            ]
+          }
+        },
+        "item_id": "turn-1",
+        "status": "running",
+        "version": 1
+      }
+    }
+  }
+]

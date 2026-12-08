@@ -16,9 +16,10 @@ function writer(start = 0): Make {
   };
 }
 
-// A message, `calls` calls, a reply and the note that ends the turn.
-function turn(make: Make, name: string, calls = 5): EventRecord[] {
-  const events = [make("user_input", {}, name)];
+// A message, `calls` calls, a reply and the note that ends the turn. `first` writes what
+// follows the message.
+function turn(make: Make, name: string, calls = 5, first: () => EventRecord[] = () => []): EventRecord[] {
+  const events = [make("user_input", {}, name), ...first()];
   for (let index = 0; index < calls; index += 1) {
     const id = `${name}-${index}`;
     events.push(make("tool_call", { item_id: id, tool_name: "Bash" }), make("tool_result", { item_id: id, tool_name: "Bash" }));
@@ -176,11 +177,7 @@ describe("streamReducer trim", () => {
     const make = writer();
     const card = (state: string) =>
       make("tool_result", { item_id: "card", item_type: "todo_list", tool_name: "TodoWrite" }, state);
-    const events: EventRecord[] = [];
-    for (let index = 0; index < 20; index += 1) {
-      const [message, ...rest] = turn(make, `c${index}`);
-      events.push(message, card(`${index} done`), ...rest);
-    }
+    const events = Array.from({ length: 20 }, (_, index) => turn(make, `c${index}`, 5, () => [card(`${index} done`)])).flat();
     const full = apply(loaded([]), { type: "events", events });
     const trimmed = apply(full, trim(100));
 
@@ -196,6 +193,28 @@ describe("streamReducer trim", () => {
       const restored = apply(trimmed, { type: "olderRequested" }, { type: "older", before, page: page(older, false) });
       expect(restored.events.map((event) => [event.id, event.text])).toEqual(full.events.map((event) => [event.id, event.text]));
     });
+  });
+
+  it("brings an earlier card back in its newest state too, as with a card per turn", () => {
+    const make = writer();
+    const card = (id: string, state: string) =>
+      make("tool_result", { item_id: id, item_type: "todo_list", tool_name: "TodoWrite" }, state);
+    // A long turn whose two plans finish near its end, then a short one with a plan of its own.
+    const events = [make("user_input"), card("a", "0 of 3"), card("x", "0 of 2")];
+    for (let index = 0; index < 40; index += 1) {
+      events.push(make("tool_call", { item_id: `l${index}` }), make("tool_result", { item_id: `l${index}` }));
+    }
+    events.push(card("a", "3 of 3"), card("x", "2 of 2"), make("agent_output", { item_id: "reply" }), make("system_note", {}, "turn over", "idle"));
+    events.push(make("user_input"), card("b", "0 of 1"), make("system_note", {}, "turn over", "idle"));
+    const full = apply(loaded([]), { type: "events", events });
+    const trimmed = apply(full, trim(60));
+    expect(trimmed.events.some((event) => event.metadata.item_id === "a")).toBe(false);
+    const before = trimmed.oldestSequence!;
+    const older = events.filter((event) => event.sequence < before);
+    const restored = apply(trimmed, { type: "olderRequested" }, { type: "older", before, page: page(older, false) });
+    const stateOf = (id: string) => restored.events.find((event) => event.metadata.item_id === id)?.text;
+    expect([stateOf("a"), stateOf("x")]).toEqual(["3 of 3", "2 of 2"]);
+    expect(restored.carriedCards).toEqual([]);
   });
 
   it("keeps the newest task snapshot when its turn goes", () => {
@@ -325,6 +344,8 @@ function randomStream(seed: number): EventRecord[] {
   const replies: string[] = [];
   const calls: string[] = [];
   let next = 0;
+  // One task card for the whole session, as Claude writes it, or one per turn, as Codex does.
+  let cards = 0;
   for (let step = 0; step < 600; step += 1) {
     const roll = random(20);
     if (roll < 2) events.push(make("user_input"));
@@ -341,9 +362,9 @@ function randomStream(seed: number): EventRecord[] {
       events.push(make("system_note", {}, "turn over", "idle"));
       replies.length = 0;
       calls.length = 0;
+      if (seed % 2 === 0) cards += 1;
     } else if (roll === 17) {
-      // One task card for the whole session, as Claude writes it.
-      events.push(make("tool_result", { item_id: "card", item_type: "todo_list", tool_name: "TodoWrite" }, `todos ${step}`));
+      events.push(make("tool_result", { item_id: `card-${cards}`, item_type: "todo_list", tool_name: "TodoWrite" }, `todos ${step}`));
     } else events.push(make("system_note", {}, "note"));
   }
   return events;

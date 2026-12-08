@@ -7,7 +7,7 @@ import type { ModelNotice } from "./modelNotice";
 import { applySideQuestionFrame, EMPTY_SIDE_QUESTIONS, type SideQuestionFrame, type SideQuestionState } from "./sideQuestions";
 import { taskEntries } from "./taskCalls";
 import { foldOlderEvents, mergeEvents, minRawSequence, sanitizeEvent } from "./transcript";
-import { restoreTodoCard, trimTranscript, windowMessages } from "./trim";
+import { passedTaskCards, restoreTaskCards, trimTranscript, windowMessages } from "./trim";
 
 export interface StreamState {
   session: SessionRecord | null;
@@ -23,6 +23,8 @@ export interface StreamState {
   // What a trim dropped from `events` of the background tasks still running: their
   // launches and newest progress reports.
   carriedTasks: EventRecord[];
+  // Task cards a trim dropped while they took later updates, until paging loads them again.
+  carriedCards: EventRecord[];
   // The messages a trim keeps: as many as a fresh open shows.
   pageMessages: number;
   // The view is at the transcript's end and follows it.
@@ -65,6 +67,7 @@ export const INITIAL_STREAM_STATE: StreamState = {
   loaded: false,
   latestTodo: null,
   carriedTasks: [],
+  carriedCards: [],
   pageMessages: 0,
   following: true,
   historyHeld: false,
@@ -155,6 +158,7 @@ function trim(state: StreamState): StreamState {
     headAtTurn: cut.headAtTurn,
     latestTodo: currentTodoEvent(state.events, state.latestTodo),
     carriedTasks: carriedTaskEvents([...state.carriedTasks, ...dropped], cut.events),
+    carriedCards: passedTaskCards(state.carriedCards, dropped, cut.oldestSequence),
     trimWait,
     ...(reading ? { following: true, historyHeld: false, jumps: state.jumps + 1 } : null),
   };
@@ -187,6 +191,7 @@ function apply(state: StreamState, action: StreamAction): StreamState {
         loaded: true,
         latestTodo: action.page.latest_todo ? sanitizeEvent(action.page.latest_todo) : null,
         carriedTasks: [],
+        carriedCards: [],
         pageMessages: windowMessages(action.page),
         headAtTurn: false,
         trimWait: null,
@@ -219,10 +224,11 @@ function apply(state: StreamState, action: StreamAction): StreamState {
       if (action.page.events.length === 0) return { ...state, hasOlder: false, loadingOlder: false };
       const sanitized = action.page.events.map(sanitizeEvent);
       const incomingMin = minRawSequence(sanitized);
-      const events = restoreTodoCard(foldOlderEvents(state.events, sanitized), state.latestTodo);
+      const { events, held } = restoreTaskCards(foldOlderEvents(state.events, sanitized), state.carriedCards);
       return {
         ...state,
         events,
+        carriedCards: held,
         carriedTasks: state.carriedTasks.length > 0 ? carriedTaskEvents(state.carriedTasks, events) : state.carriedTasks,
         loadingOlder: false,
         headAtTurn: false,

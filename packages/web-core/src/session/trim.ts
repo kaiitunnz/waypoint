@@ -76,9 +76,9 @@ function firstKept(events: EventRecord[], { pendingQuestions, planMode }: Waitin
 // The last index at or before `wanted` where the events can be cut: no message, and no
 // approval with its answer, lies across it, and every raw event ahead of it is older than
 // every one after, so paging back from the first one kept returns exactly what was dropped.
-// A task card is the exception: every update of the list folds into the one card, so it
-// would hold the cut for as long as there are tasks. Its newest state outlives it as
-// `latestTodo`.
+// A task card is the exception: every update of a list folds into its one card, so it
+// would hold the cut for as long as there are tasks. A card the cut passes while it still
+// takes updates is held aside (`passedTaskCards`).
 function cleanCut(events: readonly EventRecord[], wanted: number): number {
   const lastOfMessage = new Map<string, number>();
   const indexOf = new Map<EventRecord, number>();
@@ -143,24 +143,36 @@ export function trimTranscript(events: EventRecord[], options: TrimOptions): Tri
   };
 }
 
-// Paging back after a trim returns a task card without the updates a later cursor had
-// passed: the newest snapshot goes back on it.
-export function restoreTodoCard(events: EventRecord[], latest: EventRecord | null): EventRecord[] {
-  const itemId = latest && itemIdForEvent(latest);
-  if (!latest || !itemId) return events;
-  const index = events.findIndex(
-    (event) => event.kind === latest.kind && itemIdForEvent(event) === itemId && event.sequence < latest.sequence,
+const sameCard = (event: EventRecord, card: EventRecord): boolean =>
+  event.kind === card.kind && itemIdForEvent(event) === itemIdForEvent(card);
+
+// The task cards to hold once a trim has moved the cursor to `oldestSequence`: paging back
+// returns a card without the updates it took from there on.
+export function passedTaskCards(held: readonly EventRecord[], dropped: readonly EventRecord[], oldestSequence: number): EventRecord[] {
+  const passed = dropped.filter(
+    (event) => isTodoListEvent(event) && itemIdForEvent(event) !== null && event.sequence >= oldestSequence,
   );
-  if (index < 0) return events;
-  const card = events[index];
-  const restored = events.slice();
-  restored[index] = {
-    ...card,
-    text: latest.text || card.text,
-    metadata: { ...card.metadata, ...latest.metadata },
-    ts: latest.ts,
-    sequence: latest.sequence,
-    first_sequence: firstSequence(card),
-  };
-  return restored;
+  return [...held.filter((card) => !passed.some((event) => sameCard(event, card))), ...passed];
+}
+
+// Puts each held card's state on the card that paging brought back, and lets go of the
+// ones now loaded.
+export function restoreTaskCards(events: EventRecord[], held: EventRecord[]): { events: EventRecord[]; held: EventRecord[] } {
+  if (held.length === 0) return { events, held };
+  const waiting = [...held];
+  const restored = events.map((event) => {
+    const index = waiting.findIndex((card) => sameCard(event, card));
+    if (index < 0) return event;
+    const [card] = waiting.splice(index, 1);
+    if (card.sequence <= event.sequence) return event;
+    return {
+      ...event,
+      text: card.text || event.text,
+      metadata: { ...event.metadata, ...card.metadata },
+      ts: card.ts,
+      sequence: card.sequence,
+      first_sequence: firstSequence(event),
+    };
+  });
+  return { events: restored, held: waiting };
 }

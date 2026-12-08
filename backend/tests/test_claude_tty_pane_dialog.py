@@ -254,6 +254,12 @@ def test_toggle_footer_needs_the_live_popup(screen: str) -> None:
     assert classify(screen) is PaneScreen.OTHER
 
 
+def test_multiple_choice_tab_with_its_top_rule_off_screen_classifies() -> None:
+    lines = _load("question_multi.txt").splitlines()
+    top = next(i for i, line in enumerate(lines) if line.startswith("─"))
+    assert classify("\n".join(lines[top + 1 :])) is PaneScreen.QUESTION
+
+
 def test_approval_and_plan_keep_precedence_over_a_question_footer() -> None:
     approval = _load("approval_bash.txt")
     plan = _load("plan_approval.txt")

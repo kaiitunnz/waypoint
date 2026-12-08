@@ -60,9 +60,9 @@ _APPROVAL_QUESTION_MARKER = "Do you want to"
 # add "Enter to select" (unique to this popup among the screens we classify, as of
 # the fixture-pinned Claude Code version), the multiple-choice tab "Space to
 # toggle". With the cursor on the confirm row or in the free-text row the footer
-# has neither, and the popup is left alone so a person typing is not sent Esc. The
-# navigation hint and the "Type something" option vary by arity and preview, so
-# neither is a marker.
+# has neither, and the popup is left alone so a person driving it is not sent
+# Esc. The navigation hint and the "Type something" option vary by arity and
+# preview, so neither is a marker.
 _QUESTION_SELECT_MARKERS = ("Enter to select", "Esc to cancel")
 _QUESTION_TOGGLE_MARKERS = ("Space to toggle", "Esc to cancel")
 # Other popups bind Space too, so a multiple-choice tab is also read by its

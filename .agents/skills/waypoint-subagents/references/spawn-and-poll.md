@@ -138,7 +138,7 @@ After `wait`, use `sessions output` for the child's normal answer. If the child
 stopped in `waiting_input`, inspect `sessions events "$sid" --compact` for a
 pending approval or question. Use `events --coalesce` when you need full
 metadata such as tool inputs or structured question payloads. Use raw `events`
-only for exact stream debugging, missing output, or transport/TUI artifacts.
+only for paging diagnosis, missing output, or transport/TUI artifacts.
 
 To watch a child's transcript live instead of blocking silently, stream events
 as NDJSON (one compact JSON object per line) until a terminal status or Ctrl+C:

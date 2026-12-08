@@ -69,7 +69,7 @@ _QUESTION_TOGGLE_MARKERS = ("Space to toggle", "Esc to cancel")
 # numbered checkbox rows.
 _CHECKBOX_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?\d+\.\s+\[.\]")
 # The ExitPlanMode dialog the TUI raises in plan mode. It carries neither the
-# approval footer ("Tab to amend") nor the question footer ("Enter to select"),
+# approval footer ("Tab to amend") nor a question footer ("Enter to select"),
 # so it falls through to OTHER unless recognized here. Two co-located substrings
 # of its prompt anchor it — "ready to execute" guards against a bare "Would you
 # like to proceed?" an agent merely quoted. Verified against

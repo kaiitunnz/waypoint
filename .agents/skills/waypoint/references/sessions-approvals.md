@@ -42,7 +42,7 @@ instead:
 ```bash
 waypoint sessions answer-question <session-id> --answer "<your answer>"
 waypoint sessions answer-question <session-id> --answer "<text>" --tool-use-id <id>
-waypoint sessions answer-question <session-id> --answers-json '[{"question": "...", "answer": "..."}]'
+waypoint sessions answer-question <session-id> --answer "<text>" --answers-json '[{"question": "...", "answer": "..."}]'
 ```
 
 For a question that allows several choices (`multiSelect` true), join the chosen

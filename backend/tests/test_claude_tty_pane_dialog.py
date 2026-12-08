@@ -156,8 +156,8 @@ def test_multiple_choice_tab_has_no_select_footer(fixture: str) -> None:
 
 
 def test_yes_no_question_is_not_an_approval() -> None:
-    # Without the footer excluded from the scroll-hint check, the options under
-    # "Do you want to …?" read as a footer-less approval.
+    # The popup's footer starts with ↑ but is no scroll hint, so the options under
+    # "Do you want to …?" are no footer-less approval.
     screen = _load("question_yes_no.txt")
     assert "Do you want to proceed" in screen
     assert classify(screen) is PaneScreen.QUESTION

@@ -41,7 +41,11 @@ from waypoint.client import (
 )
 from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
 from waypoint.context_watch.texts import PROMPTS
-from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY, merge_stored_items
+from waypoint.item_streams import (
+    MERGE_LOCK_SECONDS,
+    MERGES_ITEMS_HEALTH_KEY,
+    merge_stored_items,
+)
 from waypoint.launch_env import validate_launch_env
 from waypoint.schemas import (
     ContextWatchGrounding,
@@ -6510,11 +6514,14 @@ def maintenance_trim_events(
 
 
 def _merge_line(stats: MergeStats) -> str:
-    return (
+    line = (
         f"{stats.items:,} items, {stats.rows_before:,} events -> "
         f"{stats.rows_after:,}, {stats.bytes_before / 1e6:.1f} MB -> "
         f"{stats.bytes_after / 1e6:.1f} MB"
     )
+    if stats.deferred:
+        line += f", {stats.deferred:,} deferred"
+    return line
 
 
 @maintenance_app.command("merge-streamed-events")
@@ -6535,12 +6542,16 @@ def maintenance_merge_streamed_events(
     """Store each finished streamed item as one event.
 
     Also records each session's latest task list. Runs beside a server that
-    merges items; the web apps must be on its version too. Run it again to finish
-    a stopped run. Then stop the server and run `maintenance vacuum` to shrink
-    the file.
+    merges items, found at the configured address (one elsewhere on the same
+    database is not detected); the web apps must be on its version too. Beside a
+    server, an item that needs the write lock for more than a couple of seconds
+    is left: stop the server and run it again. Run it again to finish a stopped
+    run, then run `maintenance vacuum` with the server stopped to shrink the
+    file.
     """
     settings = _settings_from_ctx(ctx)
-    if yes and _backend_may_not_merge_items(settings):
+    backend = _probe_backend(settings)
+    if yes and backend.listening and not backend.merges_items:
         typer.echo(
             f"Cannot confirm that the server at {base_url(settings)} merges "
             "streamed items. Restart it on this version, or stop it, before "
@@ -6564,6 +6575,7 @@ def maintenance_merge_streamed_events(
             on_session=lambda session_id, stats: typer.echo(
                 f"{session_id}: {_merge_line(stats)}"
             ),
+            lock_seconds=MERGE_LOCK_SECONDS if backend.listening else None,
         )
     finally:
         storage.close()
@@ -6573,6 +6585,12 @@ def maintenance_merge_streamed_events(
     if not yes:
         typer.echo("Dry run. Run with --yes to merge.")
         return
+    if report.stats.deferred:
+        typer.echo(
+            f"{report.stats.deferred:,} items held the write lock for more than "
+            f"{MERGE_LOCK_SECONDS:g} s and were left. Stop the server and run the "
+            "command again to merge them."
+        )
     typer.echo(
         "Merged. Stop the server and run `maintenance vacuum` to reclaim the file "
         "space."
@@ -6653,18 +6671,29 @@ def _backend_reachable(settings: Settings) -> bool:
     return response.is_success
 
 
-def _backend_may_not_merge_items(settings: Settings) -> bool:
-    """Whether a server that ignores the sequence floor may be running at the
-    configured address. Only a refused connection or a server that says it merges
-    streamed items rules that out."""
+class _Backend(NamedTuple):
+    """What the configured address answers."""
+
+    # Whether a server accepts connections there.
+    listening: bool
+    # Whether it says it merges streamed items.
+    merges_items: bool
+
+
+def _probe_backend(settings: Settings) -> _Backend:
+    """Whether a server is at the configured address, and whether it honours the
+    sequence floor. A refused connection is the only proof of no server, and an
+    unclear answer counts as one that does not merge."""
     try:
         response = httpx.get(f"{base_url(settings)}/health", timeout=5.0)
         body = response.json()
     except httpx.ConnectError:
-        return False
+        return _Backend(False, False)
     except (httpx.HTTPError, ValueError):
-        return True
-    return not (isinstance(body, dict) and body.get(MERGES_ITEMS_HEALTH_KEY) is True)
+        return _Backend(True, False)
+    return _Backend(
+        True, isinstance(body, dict) and body.get(MERGES_ITEMS_HEALTH_KEY) is True
+    )
 
 
 def _database_write_locked(settings: Settings) -> bool:

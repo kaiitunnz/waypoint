@@ -20,7 +20,12 @@ from waypoint.backends.codex.adapter import CodexClient, CodexSessionState
 from waypoint.backends.codex.plugin import CodexPlugin
 from waypoint.backends.registry import get_registry
 from waypoint.events import WHOLE_ITEM_KEY, coalesce_events, merge_item_rows
-from waypoint.item_streams import ItemStreams, finished_item_spans, is_piece
+from waypoint.item_streams import (
+    ItemStreams,
+    finished_item_spans,
+    is_piece,
+    merge_stored_items,
+)
 from waypoint.schemas import EventKind, EventRecord, SessionStatus
 from waypoint.storage import ItemSpan, Storage
 
@@ -697,3 +702,98 @@ def test_an_item_that_began_before_the_server_watched_is_left_to_the_command(
     )
     storage.merge_items(SESSION, [span], _is_piece)
     assert _texts(storage) == [("agent_output", "abcd")]
+
+
+class _Clock:
+    """Each item's write takes a second."""
+
+    def __init__(self, storage: Storage, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = 0.0
+        write = storage._write_merge
+
+        def slow_write(*args: Any) -> None:
+            self.now += 1.0
+            write(*args)
+
+        monkeypatch.setattr(storage, "_write_merge", slow_write)
+        monkeypatch.setattr("waypoint.storage.monotonic", lambda: self.now)
+
+
+def _three_replies(storage: Storage) -> list[ItemSpan]:
+    return [
+        ItemSpan(item_id, _reply(storage, item_id, "a", "b")[0].sequence)
+        for item_id in ("one", "two", "three")
+    ]
+
+
+def test_a_transaction_stops_before_it_holds_the_lock_past_the_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = _storage(tmp_path)
+    spans = _three_replies(storage)
+    _Clock(storage, monkeypatch)
+
+    first = storage.merge_items(SESSION, spans, _is_piece, lock_seconds=1.5)
+
+    # The second item took the transaction past 1.5 s, so it is undone.
+    assert (first.items, first.deferred, first.left) == (1, 0, spans[1:])
+    assert [text for _, text in _texts(storage)] == ["ab", "a", "b", "a", "b"]
+    assert storage.next_sequence(SESSION) == 7
+
+    rest = storage.merge_items(SESSION, first.left, _is_piece, lock_seconds=1.5)
+    last = storage.merge_items(SESSION, rest.left, _is_piece, lock_seconds=1.5)
+
+    assert (rest.items, last.items, last.left, last.deferred) == (1, 1, [], 0)
+    assert [text for _, text in _texts(storage)] == ["ab", "ab", "ab"]
+
+
+def test_an_item_that_alone_takes_longer_than_the_budget_is_left_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = _storage(tmp_path)
+    spans = _three_replies(storage)
+    _Clock(storage, monkeypatch)
+
+    stats = storage.merge_items(SESSION, spans, _is_piece, lock_seconds=0.5)
+
+    assert (stats.items, stats.deferred, stats.left) == (0, 1, spans[1:])
+    assert [text for _, text in _texts(storage)] == ["a", "b"] * 3
+    assert (
+        storage.connection.execute("SELECT sequence_floor FROM sessions").fetchone()[0]
+        is None
+    )
+
+    unbounded = storage.merge_items(SESSION, spans, _is_piece)
+    assert (unbounded.items, unbounded.deferred) == (3, 0)
+
+
+def test_maintenance_goes_on_through_the_spans_a_budget_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    seed_session(storage, SESSION, SessionStatus.EXITED)
+    _three_replies(storage)
+    _Clock(storage, monkeypatch)
+
+    report = merge_stored_items(
+        storage, get_registry(), apply=True, lock_seconds=1.5, pause_seconds=0
+    )
+
+    assert (report.stats.items, report.stats.deferred) == (3, 0)
+    assert [text for _, text in _texts(storage)] == ["ab", "ab", "ab"]
+
+
+def test_maintenance_counts_the_items_a_budget_defers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    seed_session(storage, SESSION, SessionStatus.EXITED)
+    _three_replies(storage)
+    _Clock(storage, monkeypatch)
+
+    report = merge_stored_items(
+        storage, get_registry(), apply=True, lock_seconds=0.5, pause_seconds=0
+    )
+
+    assert (report.sessions, report.stats.items, report.stats.deferred) == (1, 0, 3)
+    assert len(storage.list_events(SESSION)) == 6

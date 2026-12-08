@@ -1,3 +1,4 @@
+import itertools
 from pathlib import Path
 from typing import Any
 
@@ -268,6 +269,39 @@ def test_apply_runs_only_beside_a_server_that_merges(
     health[MERGES_ITEMS_HEALTH_KEY] = True
     assert runner.invoke(app, args).exit_code == 0
     assert len(_texts(tmp_path, "ended")) == 2
+
+
+def test_beside_a_server_an_item_that_holds_the_lock_too_long_is_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _history(tmp_path)
+    # Every reading of the clock is a second later, so each write is over budget.
+    ticks = itertools.count()
+    monkeypatch.setattr("waypoint.storage.monotonic", lambda: float(next(ticks)))
+    monkeypatch.setattr("waypoint.cli.MERGE_LOCK_SECONDS", 0.5)
+    monkeypatch.setattr(
+        "waypoint.cli.httpx.get",
+        lambda *_a, **_k: httpx.Response(200, json={MERGES_ITEMS_HEALTH_KEY: True}),
+    )
+
+    output = _run(tmp_path, "--yes")
+
+    assert "2 deferred" in output
+    assert "held the write lock for more than 0.5 s" in output
+    assert len(_texts(tmp_path, "ended")) == 6
+
+    # With the server stopped nothing waits on the lock.
+    monkeypatch.setattr(
+        "waypoint.cli.httpx.get", lambda *_a, **_k: _raise(httpx.ConnectError("none"))
+    )
+    output = _run(tmp_path, "--yes")
+
+    assert "deferred" not in output
+    assert len(_texts(tmp_path, "ended")) == 2
+
+
+def _raise(error: Exception) -> None:
+    raise error
 
 
 @pytest.mark.asyncio

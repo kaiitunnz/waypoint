@@ -8,9 +8,10 @@ import threading
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import monotonic
 from typing import Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -183,6 +184,10 @@ class MergeStats:
     bytes_before: int = 0
     # Stored text and metadata of the events that replace them.
     bytes_after: int = 0
+    # Items left as they were because writing one took longer than the lock budget.
+    deferred: int = 0
+    # Spans not yet tried, as the lock budget ran out. Not summed by ``add``.
+    left: list[ItemSpan] = field(default_factory=list)
 
     def add(self, other: "MergeStats") -> None:
         self.items += other.items
@@ -190,6 +195,7 @@ class MergeStats:
         self.rows_after += other.rows_after
         self.bytes_before += other.bytes_before
         self.bytes_after += other.bytes_after
+        self.deferred += other.deferred
 
 
 class _ItemMerge(NamedTuple):
@@ -2587,33 +2593,54 @@ class Storage:
         is_piece: Callable[[EventRecord], bool],
         *,
         apply: bool = True,
+        lock_seconds: float | None = None,
     ) -> MergeStats:
         """Replace each span's events of one item and kind with one event.
 
         Only ``agent_output`` and ``tool_result`` events merge, and only where
         one of them is a streamed piece. The spans are written in one
         transaction; with ``apply`` false, nothing is written.
+
+        ``lock_seconds`` bounds how long the transaction holds the write lock, for
+        a server that waits on it. A span that takes it past the bound is undone:
+        ``left`` holds it and the spans after it for another transaction, or, where
+        it was the transaction's first, it is counted as deferred.
         """
         planned = [self._plan_merge(session_id, span, is_piece) for span in spans]
+        stats = MergeStats()
+        merged = planned
         if apply and any(planned):
             if self.connection.in_transaction:
                 self.connection.commit()
             with self.connection:
                 self.connection.execute("BEGIN IMMEDIATE")
-                # Planned without the write lock, as joining a long item is slow;
-                # re-plan an item another process has merged since.
-                planned = [
-                    (
-                        merges
-                        if all(map(self._still_stored, merges))
-                        else self._plan_merge(session_id, span, is_piece)
+                started = monotonic()
+                merged = []
+                for index, span in enumerate(spans):
+                    self.connection.execute("SAVEPOINT item")
+                    merges = planned[index]
+                    # Planned without the write lock, as joining a long item is
+                    # slow; re-plan an item another process has merged since.
+                    if not all(map(self._still_stored, merges)):
+                        merges = self._plan_merge(session_id, span, is_piece)
+                    for merge in merges:
+                        self._write_merge(session_id, merge)
+                    over = (
+                        lock_seconds is not None
+                        and monotonic() - started > lock_seconds
                     )
-                    for span, merges in zip(spans, planned, strict=True)
-                ]
-                for merge in itertools.chain.from_iterable(planned):
-                    self._write_merge(session_id, merge)
-        stats = MergeStats()
-        for merges in planned:
+                    if over and merges:
+                        self.connection.execute("ROLLBACK TO item")
+                        self.connection.execute("RELEASE item")
+                        if any(merged):
+                            stats.left = list(spans[index:])
+                        else:
+                            stats.deferred += 1
+                            stats.left = list(spans[index + 1 :])
+                        break
+                    self.connection.execute("RELEASE item")
+                    merged.append(merges)
+        for merges in merged:
             stats.items += bool(merges)
             for merge in merges:
                 stats.rows_before += len(merge.replaced_ids) + 1

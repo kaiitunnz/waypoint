@@ -23,6 +23,10 @@ MERGES_ITEMS_HEALTH_KEY = "merges_streamed_items"
 MERGE_BATCH_ROWS = 1000
 # Lets the server's writes in between batches.
 MERGE_BATCH_PAUSE_SECONDS = 0.05
+# How long a maintenance transaction may hold the write lock beside a running
+# server, which gives up on it after 5 seconds. An item that needs longer than
+# this alone is left for a run with the server stopped.
+MERGE_LOCK_SECONDS = 2.0
 _WALK_PAGE_ROWS = 5000
 
 
@@ -260,6 +264,7 @@ def merge_stored_items(
     apply: bool,
     session_ids: Collection[str] = (),
     on_session: Callable[[str, MergeStats], None] | None = None,
+    lock_seconds: float | None = None,
     batch_rows: int = MERGE_BATCH_ROWS,
     pause_seconds: float = MERGE_BATCH_PAUSE_SECONDS,
 ) -> MaintenanceReport:
@@ -267,6 +272,9 @@ def merge_stored_items(
     latest task list; with ``apply`` false, only count.
 
     Safe beside a running server, and a stopped run finishes when run again.
+    ``lock_seconds`` is the longest a transaction may hold the write lock; leave
+    it unset only when no server writes. The items it left are counted as
+    deferred.
     """
     report = MaintenanceReport()
     unrecorded = set(storage.sessions_without_todo_pointer())
@@ -288,14 +296,20 @@ def merge_stored_items(
         )
         merged = MergeStats()
         for batch in _batches(spans, batch_rows):
-            merged.add(
-                storage.merge_items(
-                    session.id, batch, partial(is_piece, plugin), apply=apply
+            pending = batch
+            while pending:
+                result = storage.merge_items(
+                    session.id,
+                    pending,
+                    partial(is_piece, plugin),
+                    apply=apply,
+                    lock_seconds=lock_seconds,
                 )
-            )
-            if apply:
-                time.sleep(pause_seconds)
-        if merged.items:
+                merged.add(result)
+                pending = result.left
+                if apply:
+                    time.sleep(pause_seconds)
+        if merged.items or merged.deferred:
             report.sessions += 1
             report.stats.add(merged)
             if on_session is not None:

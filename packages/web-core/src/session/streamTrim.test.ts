@@ -4,12 +4,13 @@ import { eventsPage, eventWriter, planMetadata, todoMetadata, turnEvents, type E
 import { currentTodoEvent } from "../todos";
 import type { EventRecord, EventsPage, PendingQuestionsSnapshot, SessionRecord } from "../types";
 import { backgroundTasks } from "./backgroundTasks";
+import { buildCatalog } from "../backends";
 import { INITIAL_STREAM_STATE, streamReducer, type StreamAction, type StreamState } from "./stream";
 
 const history = (make: EventWriter, count: number, prefix = "t") =>
   Array.from({ length: count }, (_, index) => turnEvents(make, `${prefix}${index}`, 5)).flat();
 const turnOver = (make: EventWriter) => make("system_note", {}, "turn over", "idle");
-const session = { id: "s1", permission_mode: "default" } as SessionRecord;
+const session = { id: "s1", backend: "codex", transport: "codex_app_server", permission_mode: "default" } as SessionRecord;
 
 const apply = (state: StreamState, ...actions: StreamAction[]) => actions.reduce(streamReducer, state);
 const loaded = (events: EventRecord[], has_more = false) =>
@@ -137,6 +138,27 @@ describe("streamReducer trim", () => {
     expect(state).toMatchObject({ following: true, historyHeld: false, jumps: 1 });
     const small = apply(loaded(turnEvents(eventWriter(), "only", 60)), { type: "following", following: false });
     expect(apply(small, trim(100), hidden)).toMatchObject({ following: false, jumps: 0 });
+  });
+
+  it("keeps an unanswered approval only where the session takes a reply to it", () => {
+    const make = eventWriter();
+    // The generic terminal transport reads a request off any output that says "allow".
+    const events = [make("user_input"), make("approval_request", {}, "allow"), turnOver(make), ...history(make, 12)];
+    const trimmedOn = (transport: string, ...actions: StreamAction[]) =>
+      apply(
+        INITIAL_STREAM_STATE,
+        ...actions,
+        { type: "loaded", session: { ...session, transport } as SessionRecord, page: eventsPage([]) },
+        { type: "events", events },
+        trim(60),
+      ).events;
+    expect(trimmedOn("tmux")).not.toContainEqual(events[1]);
+    expect(trimmedOn("tmux").length).toBeLessThan(60);
+    expect(trimmedOn("claude_cli")).toContainEqual(events[1]);
+    // The server's catalog outranks the built-in list, and outlives a reset.
+    const catalog = buildCatalog([{ id: "other", transport_id: "other", transport_capabilities: { is_structured: true } } as never]);
+    expect(trimmedOn("other")).not.toContainEqual(events[1]);
+    expect(trimmedOn("other", { type: "catalog", catalog }, { type: "reset" })).toContainEqual(events[1]);
   });
 
   it("tries a transcript it cannot shorten again only after it has grown", () => {

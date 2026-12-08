@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ev, eventsPage, eventWriter, planMetadata, todoMetadata, turnEvents } from "../test-helpers";
-import type { EventRecord, PendingQuestionsSnapshot } from "../types";
+import type { EventRecord, PendingQuestionsSnapshot, SessionRecord } from "../types";
 import { mergeEvents } from "./transcript";
 import { messagesToKeep, trimTranscript, type TrimOptions } from "./trim";
 import { turnStart } from "./workingRow";
@@ -29,11 +29,15 @@ function transcript() {
 
 const coalesced = (events: EventRecord[]) => events.reduce(mergeEvents, [] as EventRecord[]);
 
+const sessionOf = (extra: Partial<SessionRecord> = {}) =>
+  ({ id: "s1", backend: "codex", transport: "codex_app_server", permission_mode: "default", ...extra }) as SessionRecord;
+
 const options = (extra: Partial<TrimOptions> = {}): TrimOptions => ({
   keptMessages: 3,
   limit: 1000,
   pendingQuestions: null,
-  planMode: false,
+  session: sessionOf(),
+  catalog: undefined,
   ...extra,
 });
 
@@ -151,15 +155,27 @@ describe("trimTranscript", () => {
     expect(first(events, { pendingQuestions: closed })).toBeGreaterThan(start);
   });
 
-  it("keeps the plan waiting for approval while the session is in plan mode", () => {
+  it("lets an unanswered approval go where the session takes no reply to it", () => {
+    const { events, add, turn } = transcript();
+    turn("one");
+    add("approval_request");
+    turn("two");
+    const kept = turn("three");
+    expect(first(events, { session: sessionOf({ backend: "claude_code", transport: "tmux" }) })).toBe(kept);
+    expect(first(events)).toBeLessThan(kept);
+  });
+
+  it("keeps the plan waiting for approval where the session can approve it", () => {
     const { events, add, turn } = transcript();
     turn("one");
     const start = add("user_input");
     add("system_note", planMetadata("plan-1"), "plan", "idle");
     turn("three");
     turn("four");
-    expect(first(events, { planMode: true })).toBeLessThanOrEqual(start + 1);
+    const planning = sessionOf({ permission_mode: "plan" });
+    expect(first(events, { session: planning })).toBeLessThanOrEqual(start + 1);
     expect(first(events)).toBeGreaterThan(start + 1);
+    expect(first(events, { session: { ...planning, backend: "claude_code" } })).toBeGreaterThan(start + 1);
   });
 
   it("never splits a call from its result, or a reply from its later deltas", () => {

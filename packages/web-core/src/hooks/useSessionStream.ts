@@ -3,6 +3,7 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
 
 import { ApiError, connectSessionSocket, fetchEvents, fetchSession, isAuthError } from "../api";
+import type { BackendCatalog } from "../backends";
 import { reconnectDelay } from "../session/connection";
 import { parseHeldMessagesFrame } from "../session/heldMessages";
 import { watchHiddenLong } from "../session/hiddenTab";
@@ -31,12 +32,14 @@ export interface SessionStream extends StreamState {
 // A reconnect fetches whatever the socket missed. `onAuthFailure` must be stable.
 // Past `trimLimit` loaded events the oldest turns are dropped while the view follows the end
 // with no older page loaded by hand, or once the tab has been hidden long; null keeps them all.
+// `catalog` says which approvals and plan the session can answer, which a trim keeps.
 export function useSessionStream(
   host: string,
   token: string,
   sessionId: string,
   onAuthFailure: () => void,
   trimLimit: number | null,
+  catalog: BackendCatalog,
 ): SessionStream {
   const [state, dispatch] = useReducer(streamReducer, INITIAL_STREAM_STATE);
 
@@ -243,6 +246,7 @@ export function useSessionStream(
 
   useEffect(() => watchHiddenLong((hiddenLong) => dispatch({ type: "hiddenLong", hiddenLong })), []);
   useEffect(() => dispatch({ type: "trimLimit", limit: trimLimit }), [trimLimit]);
+  useEffect(() => dispatch({ type: "catalog", catalog }), [catalog]);
 
   const olderFrom = state.hasOlder ? state.oldestSequence : null;
   const olderInFlight = useRef(false);

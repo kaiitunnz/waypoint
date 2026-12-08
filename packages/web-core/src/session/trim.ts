@@ -1,9 +1,10 @@
 // Where a long transcript is cut, and what survives the cut.
 
+import type { BackendCatalog } from "../backends";
 import { itemIdForEvent, readToolName } from "../events";
 import { isTodoListEvent } from "../todos";
-import type { EventKind, EventRecord, EventsPage, PendingQuestionsSnapshot } from "../types";
-import { matchApprovals, waitingPlanEvent } from "./approvals";
+import type { EventKind, EventRecord, EventsPage, PendingQuestionsSnapshot, SessionRecord } from "../types";
+import { matchApprovals, pendingPlanApproval, pendingSessionApprovals } from "./approvals";
 import { askCardState, indexAskQuestionEvidence } from "./askQuestion";
 import { firstSequence, foldInto, minRawSequence } from "./transcript";
 import { startsTurn, turnStartIndex } from "./turnBounds";
@@ -51,22 +52,23 @@ function windowStart(events: readonly EventRecord[], count: number): number {
 
 interface Waiting {
   pendingQuestions: PendingQuestionsSnapshot | null;
-  // The session is in plan mode, so its newest undecided plan waits for approval.
-  planMode: boolean;
+  // With the catalog, says which approvals and plan the session can answer.
+  session: SessionRecord | null;
+  catalog: BackendCatalog | undefined;
 }
 
 // The first event that has to stay: the latest turn's start, and anything waiting on the human.
-function firstKept(events: EventRecord[], { pendingQuestions, planMode }: Waiting): number {
+function firstKept(events: EventRecord[], { pendingQuestions, session, catalog }: Waiting): number {
   const kept = [turnStartIndex(events, events.findLastIndex((event) => MESSAGE_KINDS.has(event.kind)))];
-  const [approval] = matchApprovals(events).pending;
+  const [approval] = pendingSessionApprovals(session, catalog, events);
   if (approval) kept.push(events.indexOf(approval));
   const evidence = indexAskQuestionEvidence(events);
   const question = events.findIndex(
     (event) => event.kind === "tool_call" && readToolName(event) === "AskUserQuestion" && askCardState(event, evidence, pendingQuestions).waiting,
   );
   if (question >= 0) kept.push(question);
-  const plan = planMode ? waitingPlanEvent(events) : null;
-  if (plan) kept.push(events.indexOf(plan));
+  const plan = pendingPlanApproval(session, catalog, events);
+  if (plan) kept.push(events.indexOf(plan.event));
   return Math.min(...kept);
 }
 

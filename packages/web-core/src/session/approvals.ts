@@ -1,4 +1,4 @@
-import { supportsPlanApproval, type BackendCatalog } from "../backends";
+import { supportsPlanApproval, supportsStructuredApproval, type BackendCatalog } from "../backends";
 import {
   asRecord,
   FILE_EDIT_TOOLS,
@@ -42,6 +42,16 @@ export function matchApprovals(events: readonly EventRecord[]): ApprovalLedger {
 
 export function findPendingApprovals(events: EventRecord[]): EventRecord[] {
   return matchApprovals(events).pending;
+}
+
+// The approvals waiting for the human. Only a structured transport takes a reply to one; a
+// request read off a terminal's output is never answered.
+export function pendingSessionApprovals(
+  session: SessionRecord | null,
+  catalog: BackendCatalog | undefined,
+  events: EventRecord[],
+): EventRecord[] {
+  return session && supportsStructuredApproval(session.transport, catalog) ? findPendingApprovals(events) : [];
 }
 
 function isApprovalResolutionEvent(event: EventRecord): boolean {
@@ -161,11 +171,6 @@ export function planApprovalActions(decisions: readonly PlanDecision[]): Approva
   return PLAN_ACTIONS.filter((action) => decisions.includes(action.id));
 }
 
-// The newest plan, while it has no decision.
-export function waitingPlanEvent(events: EventRecord[]): EventRecord | null {
-  return latestActionablePlanEvent(collapseSupersededPlanEvents(events));
-}
-
 // The plan waiting for the human: the session is in plan mode, its agent takes plan
 // approvals, and the newest plan has no decision yet.
 export function pendingPlanApproval(
@@ -174,7 +179,7 @@ export function pendingPlanApproval(
   events: EventRecord[],
 ): { event: EventRecord; plan: PlanViewModel } | null {
   if (session?.permission_mode !== "plan" || !supportsPlanApproval(session.backend, catalog)) return null;
-  const event = waitingPlanEvent(events);
+  const event = latestActionablePlanEvent(collapseSupersededPlanEvents(events));
   const plan = event ? planForEvent(event) : null;
   return event && plan ? { event, plan } : null;
 }

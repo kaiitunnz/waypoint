@@ -10,7 +10,6 @@ import {
   hasTerminalPane,
   liveTerminal,
   supportsAttachments,
-  supportsStructuredApproval,
   useBackendCatalog,
 } from "@waypoint/web-core/backends";
 import { useAskQuestionState } from "@waypoint/web-core/hooks/useAskQuestionState";
@@ -22,7 +21,7 @@ import { useStableTurnKeys } from "@waypoint/web-core/hooks/useStableTurnKeys";
 import { useTurnStart } from "@waypoint/web-core/hooks/useTurnStart";
 import { COMPACT_HEADER_WIDTH, NAV_RAIL_WIDTH, railFolds } from "@waypoint/web-core/layoutRules";
 import { renderedPaneWidth } from "@waypoint/web-core/paneResize";
-import { findPendingApprovals, pendingPlanApproval } from "@waypoint/web-core/session/approvals";
+import { pendingPlanApproval, pendingSessionApprovals } from "@waypoint/web-core/session/approvals";
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
 import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
@@ -92,7 +91,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const { toast, dismiss } = useToast();
   const catalog = useBackendCatalog(host, token, null);
   const { limit: trimLimit } = useTrimSettings();
-  const stream = useSessionStream(host, token, id, handleAuthFailure, trimLimit);
+  const stream = useSessionStream(host, token, id, handleAuthFailure, trimLimit, catalog);
   const { session, events, connection, pendingQuestions, hasOlder, loadingOlder, loadOlder, oldestSequence } = stream;
   const scheduled = useSessionScheduledMessages(host, token, id);
   const [filesOpen, setFilesOpen] = useState(false);
@@ -206,10 +205,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const drawerComposer = !loadFailed && terminalOnly && terminal.interactive;
   const composing = chatComposer || drawerComposer;
 
-  const approvals = useMemo(
-    () => (session && supportsStructuredApproval(session.transport, catalog) ? findPendingApprovals(events) : []),
-    [session, catalog, events],
-  );
+  const approvals = useMemo(() => pendingSessionApprovals(session, catalog, events), [session, catalog, events]);
   const pendingPlan = useMemo(() => pendingPlanApproval(session, catalog, events), [session, catalog, events]);
   // The dock shows the plan only while no approval waits; until then it stays in the transcript.
   const dockedPlan = composing && approvals.length === 0 ? pendingPlan : null;

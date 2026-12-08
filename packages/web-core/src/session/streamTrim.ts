@@ -1,5 +1,6 @@
 // When a stream's transcript is trimmed, and what it carries of what a trim dropped.
 
+import type { BackendCatalog } from "../backends";
 import { currentTodoEvent } from "../todos";
 import type { EventRecord, EventsPage } from "../types";
 import { carriedBackgroundEvents } from "./backgroundTasks";
@@ -12,6 +13,8 @@ export interface TrimState {
   trimLimit: number | null;
   // The tab has stayed hidden long enough to give up a place being read.
   hiddenLong: boolean;
+  // The backends as the server describes them, which decide what a session can answer.
+  catalog: BackendCatalog | undefined;
   // The view follows the transcript's end.
   following: boolean;
   // Older messages were asked for, and the view has not been back to the end since.
@@ -34,6 +37,7 @@ export interface TrimState {
 export const INITIAL_TRIM_STATE: TrimState = {
   trimLimit: null,
   hiddenLong: false,
+  catalog: undefined,
   following: true,
   historyHeld: false,
   keptMessages: 0,
@@ -81,7 +85,8 @@ export function trimStream(state: StreamState): StreamState {
     keptMessages: state.keptMessages,
     limit,
     pendingQuestions: state.pendingQuestions,
-    planMode: state.session?.permission_mode === "plan",
+    session: state.session,
+    catalog: state.catalog,
   });
   const length = cut ? cut.events.length : state.events.length;
   // Still over: another try waits until the transcript has grown by a tenth of the limit.

@@ -1,3 +1,4 @@
+import type { BackendCatalog } from "../backends";
 import type { EventRecord, EventsPage, HeldMessage, PendingQuestionsSnapshot, SessionRecord } from "../types";
 import { mergePendingQuestionSnapshot } from "./askQuestion";
 import type { ConnectionState } from "./connection";
@@ -68,6 +69,7 @@ export type StreamAction =
   | { type: "following"; following: boolean }
   | { type: "trimLimit"; limit: number | null }
   | { type: "hiddenLong"; hiddenLong: boolean }
+  | { type: "catalog"; catalog: BackendCatalog }
   | { type: "session"; session: SessionRecord }
   // `replace` for a socket's first frame, which restarts the server's revision counter.
   | { type: "pendingQuestions"; snapshot: PendingQuestionsSnapshot; replace: boolean }
@@ -108,7 +110,7 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
 function apply(state: StreamState, action: StreamAction): StreamState {
   switch (action.type) {
     case "reset":
-      return { ...INITIAL_STREAM_STATE, trimLimit: state.trimLimit, hiddenLong: state.hiddenLong };
+      return { ...INITIAL_STREAM_STATE, trimLimit: state.trimLimit, hiddenLong: state.hiddenLong, catalog: state.catalog };
     case "loaded": {
       const sanitized = action.page.events.map(sanitizeEvent);
       return {
@@ -145,6 +147,8 @@ function apply(state: StreamState, action: StreamAction): StreamState {
       return action.limit === state.trimLimit ? state : { ...state, trimLimit: action.limit };
     case "hiddenLong":
       return action.hiddenLong === state.hiddenLong ? state : { ...state, hiddenLong: action.hiddenLong };
+    case "catalog":
+      return action.catalog === state.catalog ? state : { ...state, catalog: action.catalog };
     case "older": {
       // A live batch still pending when the page was asked for replays ahead of the request,
       // and its trim leaves a gap between the page and the loaded events.

@@ -38,9 +38,6 @@ from waypoint.telemetry.ingest import TelemetryIngester
 runner = CliRunner()
 
 
-pytestmark = pytest.mark.usefixtures("isolate_waypoint_env")
-
-
 def _error_text(output: str) -> str:
     """CliRunner output with ANSI, Rich panel borders, and wrapping removed.
 

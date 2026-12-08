@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from agent_cli_guard import AgentCliGuard, real_agent_cli
+from waypoint import settings as settings_module
 from waypoint.backends.codex import plugin as codex_plugin
 from waypoint.cli import _settings_from_arg
 from waypoint.runtime import SessionRuntime
@@ -126,5 +127,6 @@ def test_settings_resolve_inside_the_test_tree(
         assert settings.data_dir.resolve().is_relative_to(tree), settings.data_dir
         assert settings.database_path.resolve().is_relative_to(tree)
 
-    assert not [name for name in os.environ if name.startswith("WAYPOINT_")]
+    assert settings_module.DEFAULT_CONFIG_PATH.resolve().is_relative_to(tree)
+    assert not [name for name in os.environ if name.startswith("WAYPOINT")]
     assert Path("~").expanduser().resolve().is_relative_to(tree)

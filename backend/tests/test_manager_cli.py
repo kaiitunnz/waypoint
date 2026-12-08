@@ -20,9 +20,6 @@ from waypoint.settings import Settings
 runner = CliRunner()
 
 
-pytestmark = pytest.mark.usefixtures("isolate_waypoint_env")
-
-
 def _cli_config(tmp_path: Path) -> Path:
     cfg = tmp_path / "waypoint.yaml"
     cfg.write_text(

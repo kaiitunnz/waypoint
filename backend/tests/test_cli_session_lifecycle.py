@@ -15,9 +15,6 @@ runner = CliRunner()
 type Route = tuple[str, str]
 
 
-pytestmark = pytest.mark.usefixtures("isolate_waypoint_env")
-
-
 def _server(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

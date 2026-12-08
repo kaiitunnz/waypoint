@@ -16,10 +16,10 @@ from waypoint.workspace_fs import (
 )
 from waypoint.workspace_preview import DEFAULT_WORKSPACE_DENYLIST
 
-# The test host may itself run Waypoint, whose WAYPOINT_* variables override any
-# config file and point at its own database. Dropped before the test modules are
-# imported, and again for each test.
-for _name in [name for name in os.environ if name.startswith("WAYPOINT_")]:
+# The test host may itself run Waypoint, whose WAYPOINT* variables override any
+# config file and point at its own database and stack. Dropped before the test
+# modules are imported, and again for each test.
+for _name in [name for name in os.environ if name.startswith("WAYPOINT")]:
     del os.environ[_name]
 
 
@@ -29,7 +29,7 @@ def isolate_waypoint_env(
 ) -> None:
     """No test resolves the host's Waypoint: not through its environment, its
     home directory (the default data directory), or the checkout's config file."""
-    for name in [name for name in os.environ if name.startswith("WAYPOINT_")]:
+    for name in [name for name in os.environ if name.startswith("WAYPOINT")]:
         monkeypatch.delenv(name)
     monkeypatch.delenv("CODEX_HOME", raising=False)
     home = tmp_path_factory.mktemp("home")

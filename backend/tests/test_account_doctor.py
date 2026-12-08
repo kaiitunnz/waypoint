@@ -35,9 +35,6 @@ from waypoint.storage import Storage
 runner = CliRunner()
 
 
-pytestmark = pytest.mark.usefixtures("isolate_waypoint_env")
-
-
 def _onboarded_claude_dir(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     (path / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True}))

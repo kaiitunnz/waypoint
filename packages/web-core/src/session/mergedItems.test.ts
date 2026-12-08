@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { EventRecord } from "../types";
 // Shared with backend/tests/test_item_streams.py, which holds the server's merge to them.
 import fixtures from "./mergedItems.fixtures.json";
+import interleaved from "./mergedItems.interleaved.json";
 import { foldOlderEvents, mergeEvents, minRawSequence } from "./transcript";
 
 interface Fixture {
@@ -122,5 +123,58 @@ describe("a whole item", () => {
     expect(state).toHaveLength(1);
     expect(state[0].text).toBe(wider.text);
     expect(state[0].sequence).toBe(later.sequence);
+  });
+});
+
+// Two replies streaming together: A0 B0 A1 B1 A2 B2.
+describe("two items streaming together", () => {
+  const events = interleaved.events as unknown as EventRecord[];
+  const texts = interleaved.texts as Record<string, string>;
+  const itemIds = Object.keys(texts);
+  const wholes = itemIds.map((itemId) => {
+    const pieces = events.filter((event) => event.metadata.item_id === itemId);
+    const last = pieces[pieces.length - 1];
+    return {
+      ...last,
+      sequence: pieces[0].sequence,
+      text: texts[itemId],
+      metadata: { ...last.metadata, whole_item_through: last.sequence },
+    };
+  });
+  const coalesce = (list: EventRecord[], into: EventRecord[] = []) => list.reduce(mergeEvents, into);
+  const textsOf = (state: EventRecord[]) => state.map((event) => event.text);
+
+  function expectBothOnce(state: EventRecord[]) {
+    expect([...textsOf(state)].sort()).toEqual(Object.values(texts).sort());
+  }
+
+  it("keeps each item whole beside the other", () => {
+    expect(textsOf(coalesce(events))).toEqual(Object.values(texts));
+  });
+
+  it("replaces whatever pieces of either item are held, as a catch-up delivers them", () => {
+    for (let k = 0; k <= events.length; k += 1) {
+      const held = coalesce(events.slice(0, k));
+      expectBothOnce(wholes.reduce(mergeEvents, held));
+    }
+  });
+
+  it("shows the items once when an older page of whole items meets held pieces", () => {
+    for (let k = 1; k < events.length; k += 1) {
+      const tail = events.slice(k);
+      const older = wholes.filter((whole) => whole.sequence < tail[0].sequence);
+      const state = foldOlderEvents(coalesce(tail), older);
+      expectBothOnce(state);
+      // The items in the order an older page of their pieces gives them.
+      const pieces = foldOlderEvents(coalesce(tail), events.slice(0, k));
+      expect(textsOf(state)).toEqual(textsOf(pieces));
+    }
+  });
+
+  it("shows the items once when whole items arrive after an older page of their pieces", () => {
+    for (let k = 1; k < events.length; k += 1) {
+      const held = foldOlderEvents(coalesce(events.slice(k)), events.slice(0, k));
+      expectBothOnce(wholes.reduce(mergeEvents, held));
+    }
   });
 });

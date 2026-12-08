@@ -1,13 +1,13 @@
-import { parseTaskNotification, readStoppedTaskId } from "../events";
 import { currentTodoEvent } from "../todos";
 import type { EventRecord, EventsPage, HeldMessage, PendingQuestionsSnapshot, SessionRecord } from "../types";
 import { mergePendingQuestionSnapshot } from "./askQuestion";
-import { carriedLaunches } from "./backgroundTasks";
+import { carriedTaskEvents } from "./backgroundTasks";
 import type { ConnectionState } from "./connection";
 import type { ModelNotice } from "./modelNotice";
 import { applySideQuestionFrame, EMPTY_SIDE_QUESTIONS, type SideQuestionFrame, type SideQuestionState } from "./sideQuestions";
+import { taskEntries } from "./taskCalls";
 import { foldOlderEvents, mergeEvents, minRawSequence, sanitizeEvent } from "./transcript";
-import { trimTranscript, windowMessages } from "./trim";
+import { restoreTodoCard, trimTranscript, windowMessages } from "./trim";
 
 export interface StreamState {
   session: SessionRecord | null;
@@ -20,9 +20,10 @@ export interface StreamState {
   loaded: boolean;
   // The newest task snapshot as of the tail page or the last trim, which may predate the loaded events.
   latestTodo: EventRecord | null;
-  // Launches of background tasks still running that a trim dropped from `events`.
+  // What a trim dropped from `events` of the background tasks still running: their
+  // launches and newest progress reports.
   carriedTasks: EventRecord[];
-  // The messages a trim keeps: what the tail page held.
+  // The messages a trim keeps: as many as a fresh open shows.
   pageMessages: number;
   // The view is at the transcript's end and follows it.
   following: boolean;
@@ -34,7 +35,7 @@ export interface StreamState {
   // The events a transcript may hold before it is trimmed; null while trimming is off.
   trimLimit: number | null;
   // The tab has been hidden long enough for a place being read to be given up.
-  away: boolean;
+  hiddenLong: boolean;
   // A trim that left more than its limit tries again only once the events number `length`.
   trimWait: { limit: number; length: number } | null;
   // Counts the trims that took away a place being read, which the view answers by going to the end.
@@ -70,7 +71,7 @@ export const INITIAL_STREAM_STATE: StreamState = {
   loadingOlder: false,
   headAtTurn: false,
   trimLimit: null,
-  away: false,
+  hiddenLong: false,
   trimWait: null,
   jumps: 0,
   pendingQuestions: null,
@@ -95,7 +96,7 @@ export type StreamAction =
   | { type: "older"; page: EventsPage; before: number }
   | { type: "olderFailed" }
   | { type: "following"; following: boolean }
-  | { type: "trimPolicy"; limit: number | null; away: boolean }
+  | { type: "trimPolicy"; limit: number | null; hiddenLong: boolean }
   | { type: "session"; session: SessionRecord }
   // `replace` for a socket's first frame, which restarts the server's revision counter.
   | { type: "pendingQuestions"; snapshot: PendingQuestionsSnapshot; replace: boolean }
@@ -129,11 +130,11 @@ export function coalesce(events: EventRecord[], into: EventRecord[] = []): Event
 const TRIM_RETRY_EVENTS = 100;
 
 function trim(state: StreamState): StreamState {
-  const { trimLimit: limit, away } = state;
+  const { trimLimit: limit, hiddenLong } = state;
   // A page on its way was asked for ahead of the first loaded event.
   if (limit === null || state.events.length <= limit || state.loadingOlder) return state;
   const reading = !state.following || state.historyHeld;
-  if (reading && !away) return state;
+  if (reading && !hiddenLong) return state;
   const wait = state.trimWait;
   if (wait && wait.limit === limit && state.events.length < wait.length) return state;
   const cut = trimTranscript(state.events, {
@@ -153,7 +154,7 @@ function trim(state: StreamState): StreamState {
     oldestSequence: cut.oldestSequence,
     headAtTurn: cut.headAtTurn,
     latestTodo: currentTodoEvent(state.events, state.latestTodo),
-    carriedTasks: carriedLaunches([...state.carriedTasks, ...dropped], cut.events),
+    carriedTasks: carriedTaskEvents([...state.carriedTasks, ...dropped], cut.events),
     trimWait,
     ...(reading ? { following: true, historyHeld: false, jumps: state.jumps + 1 } : null),
   };
@@ -170,12 +171,10 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
   return next === state || !TRIMS_AFTER.has(action.type) ? next : trim(next);
 }
 
-const endsTask = (event: EventRecord): boolean => readStoppedTaskId(event) !== null || parseTaskNotification(event) !== null;
-
 function apply(state: StreamState, action: StreamAction): StreamState {
   switch (action.type) {
     case "reset":
-      return { ...INITIAL_STREAM_STATE, trimLimit: state.trimLimit, away: state.away };
+      return { ...INITIAL_STREAM_STATE, trimLimit: state.trimLimit, hiddenLong: state.hiddenLong };
     case "loaded": {
       const sanitized = action.page.events.map(sanitizeEvent);
       return {
@@ -200,8 +199,9 @@ function apply(state: StreamState, action: StreamAction): StreamState {
     }
     case "events": {
       const events = coalesce(action.events, state.events);
-      const ending = state.carriedTasks.length > 0 && action.events.some(endsTask);
-      return { ...state, events, carriedTasks: ending ? carriedLaunches(state.carriedTasks, events) : state.carriedTasks };
+      // A report or a stop call can end a carried task, or replace its progress.
+      const changed = state.carriedTasks.length > 0 && taskEntries(action.events).length > 0;
+      return { ...state, events, carriedTasks: changed ? carriedTaskEvents(state.carriedTasks, events) : state.carriedTasks };
     }
     case "olderRequested":
       return { ...state, historyHeld: true, loadingOlder: true };
@@ -211,19 +211,19 @@ function apply(state: StreamState, action: StreamAction): StreamState {
       if (action.following === state.following) return state;
       return { ...state, following: action.following, historyHeld: action.following ? false : state.historyHeld };
     case "trimPolicy":
-      if (action.limit === state.trimLimit && action.away === state.away) return state;
-      return { ...state, trimLimit: action.limit, away: action.away };
+      if (action.limit === state.trimLimit && action.hiddenLong === state.hiddenLong) return state;
+      return { ...state, trimLimit: action.limit, hiddenLong: action.hiddenLong };
     case "older": {
       // A trim that ran after the page was asked for leaves a gap ahead of it.
       if (action.before !== state.oldestSequence) return { ...state, loadingOlder: false };
       if (action.page.events.length === 0) return { ...state, hasOlder: false, loadingOlder: false };
       const sanitized = action.page.events.map(sanitizeEvent);
       const incomingMin = minRawSequence(sanitized);
-      const events = foldOlderEvents(state.events, sanitized);
+      const events = restoreTodoCard(foldOlderEvents(state.events, sanitized), state.latestTodo);
       return {
         ...state,
         events,
-        carriedTasks: state.carriedTasks.length > 0 ? carriedLaunches(state.carriedTasks, events) : state.carriedTasks,
+        carriedTasks: state.carriedTasks.length > 0 ? carriedTaskEvents(state.carriedTasks, events) : state.carriedTasks,
         loadingOlder: false,
         headAtTurn: false,
         trimWait: null,

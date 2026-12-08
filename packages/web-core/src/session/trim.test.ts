@@ -91,9 +91,11 @@ describe("trimTranscript", () => {
 
   it("keeps the latest turn whole however long it is, running or ended", () => {
     for (const end of ["idle", "running"]) {
-      const { events, turn } = transcript();
+      const { events, add, turn } = transcript();
       turn("old");
       const long = turn("long", 40, end);
+      // A note recorded after the turn does not make it any less the latest one.
+      add("system_note", {}, "later", end);
       expect(first(events, { limit: 20 })).toBe(long);
     }
   });
@@ -182,12 +184,23 @@ describe("trimTranscript", () => {
   it("pages back from the first raw event of a merged one", () => {
     const { events, add, turn } = transcript();
     turn("one");
-    add("user_input");
     const early = add("agent_output", { item_id: "r" }, "a");
     add("agent_output", { item_id: "r" }, "b");
     add("system_note", {}, "turn over", "idle");
     const cut = trimTranscript(coalesce(events), options({ messages: 1 }))!;
-    expect(cut.oldestSequence).toBe(early - 1);
+    expect(cut.events[0].text).toBe("ab");
+    expect(cut.oldestSequence).toBe(early);
+  });
+
+  it("is not held by a task card still taking updates", () => {
+    const { events, add, turn } = transcript();
+    const card = () => add("tool_result", { item_id: "card", item_type: "todo_list", tool_name: "TodoWrite" });
+    turn("one");
+    card();
+    turn("two");
+    const three = turn("three");
+    card();
+    expect(first(coalesce(events))).toBe(three);
   });
 
   it("leaves the latest turn's start where it was after a turn cut short", () => {

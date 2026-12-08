@@ -1,10 +1,11 @@
 "use client";
 
-import { startTransition, useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import { ApiError, connectSessionSocket, fetchEvents, fetchSession, isAuthError } from "../api";
 import { reconnectDelay } from "../session/connection";
 import { parseHeldMessagesFrame } from "../session/heldMessages";
+import { watchHiddenLong } from "../session/hiddenTab";
 import { modelNoticeFromEvent } from "../session/modelNotice";
 import type { SideQuestionFrame } from "../session/sideQuestions";
 import { INITIAL_STREAM_STATE, maxEventId, streamReducer, takeNewer, type StreamState } from "../session/stream";
@@ -20,9 +21,6 @@ export interface SessionStream extends StreamState {
   loadOlder: () => void;
   // The view says whether it follows the transcript's end.
   setFollowing: (following: boolean) => void;
-  // Past `limit` events the oldest loaded turns are dropped, where the view allows it
-  // or the tab has been `away`; null keeps them all.
-  setTrimPolicy: (limit: number | null, away: boolean) => void;
   // Takes a session record the server returned, ahead of its next session frame.
   setSession: (session: SessionRecord) => void;
 }
@@ -31,13 +29,17 @@ export interface SessionStream extends StreamState {
 // older pages on request, and live events arrive batched per animation frame
 // (per second while the page is hidden).
 // A reconnect fetches whatever the socket missed. `onAuthFailure` must be stable.
+// Past `trimLimit` loaded events the oldest turns are dropped, where the view's following
+// allows it or the tab has been hidden long; null keeps them all.
 export function useSessionStream(
   host: string,
   token: string,
   sessionId: string,
   onAuthFailure: () => void,
+  trimLimit: number | null = null,
 ): SessionStream {
   const [state, dispatch] = useReducer(streamReducer, INITIAL_STREAM_STATE);
+  const [hiddenLong, setHiddenLong] = useState(false);
 
   useEffect(() => {
     if (!host || !token || !sessionId) return;
@@ -239,6 +241,9 @@ export function useSessionStream(
     };
   }, [host, token, sessionId, onAuthFailure]);
 
+  useEffect(() => watchHiddenLong(setHiddenLong), []);
+  useEffect(() => dispatch({ type: "trimPolicy", limit: trimLimit, hiddenLong }), [trimLimit, hiddenLong]);
+
   const { hasOlder, oldestSequence } = state;
   const olderInFlight = useRef(false);
   // Read through a ref: a callback made anew when a trim moves the cursor would keep that
@@ -268,7 +273,6 @@ export function useSessionStream(
 
   const setSession = useCallback((session: SessionRecord) => dispatch({ type: "session", session }), []);
   const setFollowing = useCallback((following: boolean) => dispatch({ type: "following", following }), []);
-  const setTrimPolicy = useCallback((limit: number | null, away: boolean) => dispatch({ type: "trimPolicy", limit, away }), []);
 
-  return { ...state, loading: !state.loaded && state.error === null, loadOlder, setSession, setFollowing, setTrimPolicy };
+  return { ...state, loading: !state.loaded && state.error === null, loadOlder, setSession, setFollowing };
 }

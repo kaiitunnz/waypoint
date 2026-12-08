@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { ev } from "../test-helpers";
+import { ev, planMetadata } from "../test-helpers";
 import { currentTodoEvent } from "../todos";
-import type { EventKind, EventRecord, EventsPage, SessionRecord } from "../types";
+import type { EventKind, EventRecord, EventsPage, PendingQuestionsSnapshot, SessionRecord } from "../types";
 import { backgroundTasks } from "./backgroundTasks";
 import { INITIAL_STREAM_STATE, streamReducer, type StreamAction, type StreamState } from "./stream";
 
@@ -34,7 +34,7 @@ const session = { id: "s1", permission_mode: "default" } as SessionRecord;
 
 const apply = (state: StreamState, ...actions: StreamAction[]) => actions.reduce(streamReducer, state);
 const loaded = (events: EventRecord[], has_more = false) => apply(INITIAL_STREAM_STATE, { type: "loaded", session, page: page(events, has_more) });
-const trim = (limit: number | null, away = false): StreamAction => ({ type: "trimPolicy", limit, away });
+const trim = (limit: number | null, hiddenLong = false): StreamAction => ({ type: "trimPolicy", limit, hiddenLong });
 
 describe("streamReducer trim", () => {
   const make = writer();
@@ -43,13 +43,50 @@ describe("streamReducer trim", () => {
 
   it("drops the oldest turns past the limit while the view follows the end", () => {
     const state = apply(full, trim(100));
-    expect(state.events.length).toBeLessThan(100);
-    expect(state.events.at(-1)).toEqual(events.at(-1));
-    expect(state.events[0].kind).toBe("user_input");
+    // A turn is 13 events and 7 messages: the 20 a fresh open shows reach into the
+    // third turn from the end, which is kept whole.
+    expect(state.events).toEqual(events.slice(17 * 13));
     expect(state.hasOlder).toBe(true);
     expect(state.oldestSequence).toBe(state.events[0].sequence);
     expect(state.headAtTurn).toBe(true);
     expect(state.jumps).toBe(0);
+  });
+
+  it("keeps as many messages as the page a fresh open loaded", () => {
+    const opened = apply(INITIAL_STREAM_STATE, { type: "loaded", session, page: page(events.slice(-13 * 6), true) });
+    const state = apply(opened, { type: "events", events: history(writer(500), 8) }, trim(160));
+    // Six turns of 7 messages on the first page: six turns stay.
+    expect(state.events).toHaveLength(13 * 6);
+  });
+
+  it("keeps the plan and the question the session has waiting", () => {
+    const make = writer();
+    const plan = [make("user_input"), make("system_note", planMetadata("plan-1"), "plan", "idle")];
+    const planning = { ...session, permission_mode: "plan" } as SessionRecord;
+    const planned = apply(
+      INITIAL_STREAM_STATE,
+      { type: "loaded", session: planning, page: page([], false) },
+      { type: "events", events: [...plan, ...history(make, 12)] },
+      trim(60),
+    );
+    expect(planned.events).toContainEqual(plan[1]);
+
+    const asking = writer();
+    const ask = [
+      asking("user_input"),
+      asking("tool_call", { item_id: "q", tool_name: "AskUserQuestion", tool_use_id: "q" }, "x", "waiting_input"),
+      asking("system_note", { awaiting_answer: true }, "asked", "waiting_input"),
+    ];
+    const after = history(asking, 12);
+    const open = { as_of_sequence: after.at(-1)!.sequence, revision: 1, questions: [{ tool_use_id: "q", availability: "actionable" }] };
+    const snapshot = (questions: unknown[]): StreamAction => ({
+      type: "pendingQuestions",
+      snapshot: { ...open, questions } as unknown as PendingQuestionsSnapshot,
+      replace: true,
+    });
+    const events: StreamAction = { type: "events", events: [...ask, ...after] };
+    expect(apply(loaded([]), snapshot(open.questions), events, trim(60)).events).toContainEqual(ask[1]);
+    expect(apply(loaded([]), snapshot([]), events, trim(60)).events).not.toContainEqual(ask[1]);
   });
 
   it("leaves a transcript at or under the limit alone, and every one while trimming is off", () => {
@@ -135,6 +172,32 @@ describe("streamReducer trim", () => {
     expect(grown.trimWait).toEqual({ limit: 200, length: 502 });
   });
 
+  describe("a task card updated turn after turn", () => {
+    const make = writer();
+    const card = (state: string) =>
+      make("tool_result", { item_id: "card", item_type: "todo_list", tool_name: "TodoWrite" }, state);
+    const events: EventRecord[] = [];
+    for (let index = 0; index < 20; index += 1) {
+      const [message, ...rest] = turn(make, `c${index}`);
+      events.push(message, card(`${index} done`), ...rest);
+    }
+    const full = apply(loaded([]), { type: "events", events });
+    const trimmed = apply(full, trim(100));
+
+    it("does not hold the cut", () => {
+      expect(trimmed.events.length).toBeLessThan(100);
+      expect(trimmed.events.some((event) => event.metadata.item_id === "card")).toBe(false);
+      expect(currentTodoEvent(trimmed.events, trimmed.latestTodo)?.text).toBe("19 done");
+    });
+
+    it("comes back from Load older with its newest state, once", () => {
+      const before = trimmed.oldestSequence!;
+      const older = events.filter((event) => event.sequence < before);
+      const restored = apply(trimmed, { type: "olderRequested" }, { type: "older", before, page: page(older, false) });
+      expect(restored.events.map((event) => [event.id, event.text])).toEqual(full.events.map((event) => [event.id, event.text]));
+    });
+  });
+
   it("keeps the newest task snapshot when its turn goes", () => {
     const make = writer();
     const todo = [make("user_input"), make("tool_call", { item_id: "todo", tool_name: "TodoWrite" })];
@@ -176,9 +239,51 @@ describe("streamReducer trim", () => {
       expect(listed(restored).running).toHaveLength(1);
     });
 
+    it("leaves when its stop call arrives", () => {
+      const stop = writer(500)("tool_result", { item_id: "stop", tool_name: "TaskStop", stopped_task_id: "task-1" });
+      const ended = apply(trimmed, { type: "events", events: [stop] });
+      expect(ended.carriedTasks).toEqual([]);
+      expect(listed(ended).running).toEqual([]);
+    });
+
+    it("keeps its newest progress report, replaced as newer ones arrive", () => {
+      const make = writer();
+      const progress = (event: string) =>
+        make("system_note", {
+          method: "claude.task_notification",
+          task_notification: { version: 1, id: event, kind: "monitor", task_id: "task-1", event },
+        });
+      const opening = [
+        make("user_input"),
+        make("tool_call", { item_id: "mon", tool_name: "Monitor" }),
+        make("tool_result", { item_id: "mon", tool_name: "Monitor", background_task_id: "task-1" }),
+        progress("PASS 1/3"),
+        progress("PASS 2/3"),
+        make("system_note", {}, "turn over", "idle"),
+      ];
+      const state = apply(loaded([]), { type: "events", events: [...opening, ...history(make, 12)] }, trim(60));
+      expect(state.carriedTasks.map((event) => event.id)).toEqual([opening[1].id, opening[2].id, opening[4].id]);
+      expect(state.events).not.toContainEqual(opening[4]);
+      expect(listed(state).running[0].lastEvent).toBe("PASS 2/3");
+
+      const before = state.oldestSequence!;
+      const older = [...opening, ...history(writer(opening.length), 12)].filter((event) => event.sequence < before);
+      const restored = apply(state, { type: "olderRequested" }, { type: "older", before, page: page(older, false) });
+      expect(restored.carriedTasks).toEqual([]);
+      expect(listed(restored).running).toHaveLength(1);
+      expect(listed(restored).running[0].lastEvent).toBe("PASS 2/3");
+
+      const newer = progress("PASS 3/3");
+      const next = apply(state, { type: "events", events: [newer] });
+      expect(next.carriedTasks.map((event) => event.id)).toEqual([opening[1].id, opening[2].id]);
+      expect(listed(next).running[0].lastEvent).toBe("PASS 3/3");
+    });
+
     it("is carried through a later trim, and not once finished", () => {
-      const more = history(writer(1000), 12);
+      const make = writer(1000);
+      const more = Array.from({ length: 12 }, (_, index) => turn(make, `later${index}`)).flat();
       const again = apply(trimmed, { type: "events", events: more }, trim(60));
+      expect(again.oldestSequence).toBeGreaterThan(trimmed.oldestSequence!);
       expect(listed(again).running.map((task) => task.id)).toEqual(["mon"]);
       const done = apply(loaded([]), { type: "events", events: [...launch, report, ...history(writer(2000), 12)] }, trim(60));
       expect(done.carriedTasks).toEqual([]);
@@ -236,6 +341,9 @@ function randomStream(seed: number): EventRecord[] {
       events.push(make("system_note", {}, "turn over", "idle"));
       replies.length = 0;
       calls.length = 0;
+    } else if (roll === 17) {
+      // One task card for the whole session, as Claude writes it.
+      events.push(make("tool_result", { item_id: "card", item_type: "todo_list", tool_name: "TodoWrite" }, `todos ${step}`));
     } else events.push(make("system_note", {}, "note"));
   }
   return events;

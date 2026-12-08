@@ -2,10 +2,11 @@
 // back to the window a fresh open shows, and "Load older" pages them in again.
 
 import { itemIdForEvent, readToolName } from "../events";
+import { isTodoListEvent } from "../todos";
 import type { EventKind, EventRecord, EventsPage, PendingQuestionsSnapshot } from "../types";
 import { matchApprovals } from "./approvals";
 import { askCardState, indexAskQuestionEvidence } from "./askQuestion";
-import { collapseSupersededPlanEvents, firstSequence, latestActionablePlanEvent } from "./transcript";
+import { collapseSupersededPlanEvents, firstSequence, latestActionablePlanEvent, minRawSequence } from "./transcript";
 import { turnStartIndex } from "./workingRow";
 
 // How many loaded events a transcript holds before it is trimmed.
@@ -75,6 +76,9 @@ function firstKept(events: EventRecord[], { pendingQuestions, planMode }: Waitin
 // The last index at or before `wanted` where the events can be cut: no message, and no
 // approval with its answer, lies across it, and every raw event ahead of it is older than
 // every one after, so paging back from the first one kept returns exactly what was dropped.
+// A task card is the exception: every update of the list folds into the one card, so it
+// would hold the cut for as long as there are tasks. Its newest state outlives it as
+// `latestTodo`.
 function cleanCut(events: readonly EventRecord[], wanted: number): number {
   const lastOfMessage = new Map<string, number>();
   const indexOf = new Map<EventRecord, number>();
@@ -100,7 +104,7 @@ function cleanCut(events: readonly EventRecord[], wanted: number): number {
     if (!event) break;
     const key = messageKey(event);
     tied = Math.max(tied, key ? lastOfMessage.get(key)! : index, answeredAt.get(index) ?? index);
-    newest = Math.max(newest, event.sequence);
+    if (!isTodoListEvent(event)) newest = Math.max(newest, event.sequence);
   }
   return cut;
 }
@@ -134,7 +138,29 @@ export function trimTranscript(events: EventRecord[], options: TrimOptions): Tri
   const rest = events.slice(cut);
   return {
     events: rest,
-    oldestSequence: rest.reduce((lowest, event) => Math.min(lowest, firstSequence(event)), Infinity),
+    oldestSequence: minRawSequence(rest)!,
     headAtTurn: turnStartIndex(events, cut) === cut,
   };
+}
+
+// Paging back after a trim returns a task card without the updates a later cursor had
+// passed: the newest snapshot goes back on it.
+export function restoreTodoCard(events: EventRecord[], latest: EventRecord | null): EventRecord[] {
+  const itemId = latest && itemIdForEvent(latest);
+  if (!latest || !itemId) return events;
+  const index = events.findIndex(
+    (event) => event.kind === latest.kind && itemIdForEvent(event) === itemId && event.sequence < latest.sequence,
+  );
+  if (index < 0) return events;
+  const card = events[index];
+  const restored = events.slice();
+  restored[index] = {
+    ...card,
+    text: latest.text || card.text,
+    metadata: { ...card.metadata, ...latest.metadata },
+    ts: latest.ts,
+    sequence: latest.sequence,
+    first_sequence: firstSequence(card),
+  };
+  return restored;
 }

@@ -19,7 +19,6 @@ import { useOptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends"
 import { useSessionScheduledMessages } from "@waypoint/web-core/hooks/useSessionScheduledMessages";
 import { useSessionStream } from "@waypoint/web-core/hooks/useSessionStream";
 import { useStableTurnKeys } from "@waypoint/web-core/hooks/useStableTurnKeys";
-import { useTranscriptTrim } from "@waypoint/web-core/hooks/useTranscriptTrim";
 import { useTurnStart } from "@waypoint/web-core/hooks/useTurnStart";
 import { COMPACT_HEADER_WIDTH, NAV_RAIL_WIDTH, railFolds } from "@waypoint/web-core/layoutRules";
 import { renderedPaneWidth } from "@waypoint/web-core/paneResize";
@@ -92,10 +91,9 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const switcher = useSwitcher();
   const { toast, dismiss } = useToast();
   const catalog = useBackendCatalog(host, token, null);
-  const stream = useSessionStream(host, token, id, handleAuthFailure);
-  const { session, events, connection, pendingQuestions, hasOlder, loadingOlder, loadOlder, oldestSequence } = stream;
   const trimSettings = useTrimSettings();
-  useTranscriptTrim(stream.setTrimPolicy, trimSettings.enabled ? Number(trimSettings.size) : null);
+  const stream = useSessionStream(host, token, id, handleAuthFailure, trimSettings.enabled ? Number(trimSettings.size) : null);
+  const { session, events, connection, pendingQuestions, hasOlder, loadingOlder, loadOlder, oldestSequence } = stream;
   const scheduled = useSessionScheduledMessages(host, token, id);
   const [filesOpen, setFilesOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);

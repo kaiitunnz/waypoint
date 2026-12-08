@@ -46,8 +46,8 @@ function lastTurnEnd(events: readonly EventRecord[], before = events.length): nu
 }
 
 // Where the turn holding `events[at]` starts: just past the end of the turn before it,
-// or 0 where that end is not among the events. As `currentTurn` reads it, what a turn cut
-// short still delivered belongs to no turn once a message follows.
+// or 0 where that end is not among the events. What a turn cut short still delivered
+// belongs to no turn once a message follows.
 export function turnStartIndex(events: readonly EventRecord[], at: number): number {
   const end = lastTurnEnd(events, at);
   if (end < 0 || !CUT_SHORT.has(statusOf(events[end]))) return end + 1;
@@ -59,12 +59,7 @@ export function turnStartIndex(events: readonly EventRecord[], at: number): numb
 const isNote = (event: EventRecord): boolean => event.kind === "system_note" || event.kind === "status_update";
 
 function currentTurn(events: readonly EventRecord[]): { events: readonly EventRecord[]; bounded: boolean } {
-  const end = lastTurnEnd(events);
-  const since = events.slice(end + 1);
-  // A turn cut short can still deliver events afterwards; the next message starts anew.
-  const cutShort = end >= 0 && CUT_SHORT.has(statusOf(events[end]));
-  const message = cutShort ? since.findIndex((event) => event.kind === "user_input") : -1;
-  return { events: message > 0 ? since.slice(message) : since, bounded: end >= 0 };
+  return { events: events.slice(turnStartIndex(events, events.length)), bounded: lastTurnEnd(events) >= 0 };
 }
 
 export interface TurnStart {

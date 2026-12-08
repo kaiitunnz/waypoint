@@ -33,7 +33,7 @@ export type LeafItem =
 
 export type TranscriptItem =
   | LeafItem
-  // `key` is set where a run keeps the key of one that began with items since dropped.
+  // `key`, set by `keepTurnKeys`, stands in for the one `itemKey` derives from the first item.
   | { kind: "tool_run"; items: LeafItem[]; key?: string }
   | { kind: "notification_run"; items: LeafItem[]; key?: string };
 
@@ -64,8 +64,8 @@ export function firstSequence(event: EventRecord): number {
 export function minRawSequence(events: EventRecord[]): number | null {
   let min: number | null = null;
   for (const event of events) {
-    if (min === null || event.sequence < min) {
-      min = event.sequence;
+    if (min === null || firstSequence(event) < min) {
+      min = firstSequence(event);
     }
   }
   return min;

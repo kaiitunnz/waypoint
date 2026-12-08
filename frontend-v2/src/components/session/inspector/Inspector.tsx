@@ -34,7 +34,7 @@ export interface InspectorProps {
   surface: "pane" | "sheet";
   session: SessionRecord;
   events: EventRecord[];
-  // Launches of running background tasks that a trim dropped from `events`.
+  // What a trim dropped from `events` of the background tasks still running.
   carriedTasks: EventRecord[];
   latestTodo: EventRecord | null;
   heldMessages: HeldMessage[];

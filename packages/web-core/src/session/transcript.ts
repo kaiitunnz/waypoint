@@ -148,19 +148,23 @@ export function mergeEvents(current: EventRecord[], incoming: EventRecord): Even
     );
     if (index !== -1) {
       const next = current.slice();
-      const existing = next[index];
-      next[index] = {
-        ...existing,
-        text: mergeEventText(existing, incoming),
-        metadata: { ...existing.metadata, ...incoming.metadata },
-        ts: incoming.ts,
-        sequence: incoming.sequence,
-        first_sequence: firstSequence(existing),
-      };
+      next[index] = foldInto(next[index], incoming);
       return next;
     }
   }
   return [...current, incoming];
+}
+
+// `existing` with a later update of the same item folded in.
+export function foldInto(existing: EventRecord, incoming: EventRecord): EventRecord {
+  return {
+    ...existing,
+    text: mergeEventText(existing, incoming),
+    metadata: { ...existing.metadata, ...incoming.metadata },
+    ts: incoming.ts,
+    sequence: incoming.sequence,
+    first_sequence: firstSequence(existing),
+  };
 }
 
 function mergeEventText(existing: EventRecord, incoming: EventRecord): string {

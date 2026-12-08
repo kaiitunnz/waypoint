@@ -1,4 +1,4 @@
-import type { BackendDescriptor, EventKind, EventRecord } from "./types";
+import type { BackendDescriptor, EventKind, EventRecord, EventsPage } from "./types";
 
 export function ev(
   sequence: number,
@@ -17,6 +17,43 @@ export function ev(
     sequence,
     ...extra,
   };
+}
+
+export type EventWriter = (kind: EventKind, metadata?: Record<string, unknown>, text?: string, status?: string) => EventRecord;
+
+// Events written in order: each takes the next sequence after `start` and a second.
+export function eventWriter(start = 0): EventWriter {
+  let sequence = start;
+  return (kind, metadata = {}, text = "x", status = "running") => {
+    sequence += 1;
+    return ev(sequence, kind, text, { status, ...metadata }, { ts: new Date(Date.UTC(2026, 0, 1, 0, 0, sequence)).toISOString() });
+  };
+}
+
+// A message, `calls` calls, a reply and the note that ends the turn: calls + 2 messages.
+// `opening` writes what follows the message.
+export function turnEvents(
+  make: EventWriter,
+  name: string,
+  calls: number,
+  end = "idle",
+  opening: () => EventRecord[] = () => [],
+): EventRecord[] {
+  const events = [make("user_input", {}, name), ...opening()];
+  for (let index = 0; index < calls; index += 1) {
+    const metadata = { item_id: `${name}-${index}`, tool_name: "Bash" };
+    events.push(make("tool_call", metadata), make("tool_result", metadata));
+  }
+  events.push(make("agent_output", { item_id: `${name}-reply` }, `${name} done`), make("system_note", {}, "turn over", end));
+  return events;
+}
+
+export function eventsPage(events: EventRecord[], has_more = false): EventsPage {
+  return { events, has_more, latest_todo: null, pending_questions: null };
+}
+
+export function todoMetadata(itemId: string): Record<string, unknown> {
+  return { item_type: "todo_list", item_id: itemId, tool_name: "TodoWrite" };
 }
 
 export function planMetadata(itemId: string, text = "the plan"): Record<string, unknown> {

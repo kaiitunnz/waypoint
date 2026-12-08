@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
 
 import { ApiError, connectSessionSocket, fetchEvents, fetchSession, isAuthError } from "../api";
 import { reconnectDelay } from "../session/connection";
@@ -29,17 +29,16 @@ export interface SessionStream extends StreamState {
 // older pages on request, and live events arrive batched per animation frame
 // (per second while the page is hidden).
 // A reconnect fetches whatever the socket missed. `onAuthFailure` must be stable.
-// Past `trimLimit` loaded events the oldest turns are dropped, where the view's following
-// allows it or the tab has been hidden long; null keeps them all.
+// Past `trimLimit` loaded events the oldest turns are dropped while the view follows the end
+// with no older page loaded by hand, or once the tab has been hidden long; null keeps them all.
 export function useSessionStream(
   host: string,
   token: string,
   sessionId: string,
   onAuthFailure: () => void,
-  trimLimit: number | null = null,
+  trimLimit: number | null,
 ): SessionStream {
   const [state, dispatch] = useReducer(streamReducer, INITIAL_STREAM_STATE);
-  const [hiddenLong, setHiddenLong] = useState(false);
 
   useEffect(() => {
     if (!host || !token || !sessionId) return;
@@ -95,7 +94,8 @@ export function useSessionStream(
       if (document.visibilityState === "hidden") timer = setTimeout(flush, HIDDEN_FLUSH_MS);
       else frame = window.requestAnimationFrame(flush);
     };
-    // A frame asked for just before the page was hidden never comes, and the reverse waits.
+    // A frame asked for before the page was hidden never comes, and a timer set while it was
+    // hidden would delay the shown page.
     const onVisibility = () => {
       unschedule();
       if (pending.length > 0) scheduleFlush();
@@ -241,25 +241,25 @@ export function useSessionStream(
     };
   }, [host, token, sessionId, onAuthFailure]);
 
-  useEffect(() => watchHiddenLong(setHiddenLong), []);
-  useEffect(() => dispatch({ type: "trimPolicy", limit: trimLimit, hiddenLong }), [trimLimit, hiddenLong]);
+  useEffect(() => watchHiddenLong((hiddenLong) => dispatch({ type: "hiddenLong", hiddenLong })), []);
+  useEffect(() => dispatch({ type: "trimLimit", limit: trimLimit }), [trimLimit]);
 
-  const { hasOlder, oldestSequence } = state;
+  const olderFrom = state.hasOlder ? state.oldestSequence : null;
   const olderInFlight = useRef(false);
   // Read through a ref: a callback made anew when a trim moves the cursor would keep that
   // render's events, the dropped ones among them, for as long as it lives.
-  const cursor = useRef({ hasOlder, oldestSequence });
+  const cursor = useRef(olderFrom);
   useLayoutEffect(() => {
-    cursor.current = { hasOlder, oldestSequence };
+    cursor.current = olderFrom;
   });
   const loadOlder = useCallback(() => {
-    const { hasOlder, oldestSequence } = cursor.current;
-    if (olderInFlight.current || !hasOlder || oldestSequence === null) return;
+    const before = cursor.current;
+    if (olderInFlight.current || before === null) return;
     olderInFlight.current = true;
     dispatch({ type: "olderRequested" });
-    fetchEvents(host, token, sessionId, { beforeSequence: oldestSequence })
+    fetchEvents(host, token, sessionId, { beforeSequence: before })
       .then(
-        (page) => dispatch({ type: "older", page, before: oldestSequence }),
+        (page) => dispatch({ type: "older", page, before }),
         (error) => {
           dispatch({ type: "olderFailed" });
           if (isAuthError(error)) onAuthFailure();

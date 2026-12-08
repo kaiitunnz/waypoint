@@ -1,36 +1,36 @@
 import { describe, expect, it } from "vitest";
 
-import { ev, planMetadata } from "../test-helpers";
-import type { EventKind, EventRecord, EventsPage, PendingQuestionsSnapshot } from "../types";
-import { coalesce } from "./stream";
-import { trimTranscript, windowMessages, type TrimOptions } from "./trim";
+import { ev, eventsPage, eventWriter, planMetadata, todoMetadata, turnEvents } from "../test-helpers";
+import type { EventRecord, PendingQuestionsSnapshot } from "../types";
+import { mergeEvents } from "./transcript";
+import { messagesToKeep, trimTranscript, type TrimOptions } from "./trim";
 import { turnStart } from "./workingRow";
 
-// A transcript written in order: each event takes the next sequence and a second.
+// An `eventWriter` transcript that is built in place.
 function transcript() {
   const events: EventRecord[] = [];
-  const add = (kind: EventKind, metadata: Record<string, unknown> = {}, text = "x", status = "running") => {
-    const sequence = events.length + 1;
-    events.push(ev(sequence, kind, text, { status, ...metadata }, { ts: new Date(Date.UTC(2026, 0, 1, 0, 0, sequence)).toISOString() }));
-    return sequence;
+  const make = eventWriter();
+  const add = (...args: Parameters<typeof make>) => {
+    const event = make(...args);
+    events.push(event);
+    return event.sequence;
   };
-  const call = (id: string, tool = "Bash") => {
-    add("tool_call", { item_id: id, tool_name: tool });
-    add("tool_result", { item_id: id, tool_name: tool });
+  const call = (id: string) => {
+    add("tool_call", { item_id: id, tool_name: "Bash" });
+    add("tool_result", { item_id: id, tool_name: "Bash" });
   };
-  // A message, `calls` calls, a reply and the note that ends the turn: calls + 2 messages.
   const turn = (name: string, calls = 1, end = "idle") => {
-    const start = add("user_input", {}, name);
-    for (let index = 0; index < calls; index += 1) call(`${name}-${index}`);
-    add("agent_output", { item_id: `${name}-reply` }, `${name} done`);
-    add("system_note", {}, "turn over", end);
-    return start;
+    const written = turnEvents(make, name, calls, end);
+    events.push(...written);
+    return written[0].sequence;
   };
   return { events, add, call, turn };
 }
 
+const coalesced = (events: EventRecord[]) => events.reduce(mergeEvents, [] as EventRecord[]);
+
 const options = (extra: Partial<TrimOptions> = {}): TrimOptions => ({
-  messages: 3,
+  keptMessages: 3,
   limit: 1000,
   pendingQuestions: null,
   planMode: false,
@@ -39,26 +39,24 @@ const options = (extra: Partial<TrimOptions> = {}): TrimOptions => ({
 
 const first = (events: EventRecord[], extra: Partial<TrimOptions> = {}) => trimTranscript(events, options(extra))?.events[0]?.sequence ?? null;
 
-describe("windowMessages", () => {
-  const page = (events: EventRecord[], has_more: boolean): EventsPage => ({ events, has_more, latest_todo: null, pending_questions: null });
-
-  it("counts a full page's messages: a reply's deltas and a call with its result once each", () => {
+describe("messagesToKeep", () => {
+  it("counts a cut page's messages: a reply's deltas and a call with its result once each", () => {
     const { events, add, call } = transcript();
     add("user_input");
     add("agent_output", { item_id: "r" });
     add("agent_output", { item_id: "r" });
     call("a");
     add("system_note");
-    for (let index = 0; index < 25; index += 1) call(`b${index}`);
-    expect(windowMessages(page(events, true))).toBe(28);
+    for (let index = 0; index < 5; index += 1) call(`b${index}`);
+    expect(messagesToKeep(eventsPage(events, true))).toBe(8);
   });
 
   it("takes at least the server's default where the page was not cut at its size", () => {
     const { events, turn } = transcript();
     turn("one");
-    expect(windowMessages(page(events, false))).toBe(20);
+    expect(messagesToKeep(eventsPage(events))).toBe(20);
     const capped = Array.from({ length: 2000 }, (_, index) => ev(index + 1, "agent_output", "d", { item_id: "r" }));
-    expect(windowMessages(page(capped, true))).toBe(20);
+    expect(messagesToKeep(eventsPage(capped, true))).toBe(20);
   });
 });
 
@@ -70,7 +68,7 @@ describe("trimTranscript", () => {
     const three = turn("three");
     turn("four");
     // The three newest messages are in "four"; a window of four lands in "three".
-    const cut = trimTranscript(events, options({ messages: 4 }))!;
+    const cut = trimTranscript(events, options({ keptMessages: 4 }))!;
     expect(cut.events[0].sequence).toBe(three);
     expect(cut.oldestSequence).toBe(three);
     expect(cut.headAtTurn).toBe(true);
@@ -81,7 +79,7 @@ describe("trimTranscript", () => {
     const { events, turn } = transcript();
     turn("long", 30);
     turn("last");
-    const cut = trimTranscript(events, options({ messages: 6, limit: 40 }))!;
+    const cut = trimTranscript(events, options({ keptMessages: 6, limit: 40 }))!;
     // Six messages: "last" has three, and three more reach into "long".
     expect(cut.headAtTurn).toBe(false);
     const messages = new Set(cut.events.filter((event) => event.kind !== "system_note").map((event) => event.metadata.item_id ?? event.sequence));
@@ -108,10 +106,10 @@ describe("trimTranscript", () => {
     const short = transcript();
     short.turn("one");
     short.turn("two");
-    expect(trimTranscript(short.events, options({ messages: 20 }))).toBeNull();
+    expect(trimTranscript(short.events, options({ keptMessages: 20 }))).toBeNull();
   });
 
-  it("keeps an approval waiting for its answer, and lets an answered one go", () => {
+  it("keeps an approval that is waiting or answered late, and lets one answered early go", () => {
     const build = (answered: boolean) => {
       const { events, add, turn } = transcript();
       turn("one");
@@ -125,7 +123,7 @@ describe("trimTranscript", () => {
     };
     const waiting = build(false);
     expect(first(waiting.events)).toBe(waiting.start);
-    // Its answer is at the end, so a cut between the two would leave the note answering another request.
+    // Answered at the end: no cut falls between a request and its answer.
     const resolved = build(true);
     expect(first(resolved.events)).toBeLessThanOrEqual(resolved.start + 1);
     const early = transcript();
@@ -175,7 +173,7 @@ describe("trimTranscript", () => {
     add("tool_result", { item_id: "slow" });
     add("agent_output", { item_id: "r" }, "b");
     add("system_note", {}, "turn over", "idle");
-    const cut = trimTranscript(coalesce(events), options({ messages: 2 }))!;
+    const cut = trimTranscript(coalesced(events), options({ keptMessages: 2 }))!;
     expect(cut.oldestSequence).toBeLessThanOrEqual(slow);
     expect(cut.events.map((event) => event.kind)).toContain("tool_call");
     expect(cut.events.find((event) => event.metadata.item_id === "r")?.text).toBe("ab");
@@ -187,20 +185,20 @@ describe("trimTranscript", () => {
     const early = add("agent_output", { item_id: "r" }, "a");
     add("agent_output", { item_id: "r" }, "b");
     add("system_note", {}, "turn over", "idle");
-    const cut = trimTranscript(coalesce(events), options({ messages: 1 }))!;
+    const cut = trimTranscript(coalesced(events), options({ keptMessages: 1 }))!;
     expect(cut.events[0].text).toBe("ab");
     expect(cut.oldestSequence).toBe(early);
   });
 
-  it("is not held by a task card still taking updates", () => {
+  it("is not held by a todo card still taking updates", () => {
     const { events, add, turn } = transcript();
-    const card = () => add("tool_result", { item_id: "card", item_type: "todo_list", tool_name: "TodoWrite" });
+    const card = () => add("tool_result", todoMetadata("card"));
     turn("one");
     card();
     turn("two");
     const three = turn("three");
     card();
-    expect(first(coalesce(events))).toBe(three);
+    expect(first(coalesced(events))).toBe(three);
   });
 
   it("leaves the latest turn's start where it was after a turn cut short", () => {
@@ -214,4 +212,5 @@ describe("trimTranscript", () => {
     expect(turnStart(cut.events).startedAt).toBe(turnStart(events).startedAt);
     expect(cut.headAtTurn).toBe(true);
   });
+
 });

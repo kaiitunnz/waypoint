@@ -91,8 +91,8 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const switcher = useSwitcher();
   const { toast, dismiss } = useToast();
   const catalog = useBackendCatalog(host, token, null);
-  const trimSettings = useTrimSettings();
-  const stream = useSessionStream(host, token, id, handleAuthFailure, trimSettings.enabled ? Number(trimSettings.size) : null);
+  const { limit: trimLimit } = useTrimSettings();
+  const stream = useSessionStream(host, token, id, handleAuthFailure, trimLimit);
   const { session, events, connection, pendingQuestions, hasOlder, loadingOlder, loadOlder, oldestSequence } = stream;
   const scheduled = useSessionScheduledMessages(host, token, id);
   const [filesOpen, setFilesOpen] = useState(false);
@@ -429,7 +429,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       : {
           session,
           events,
-          carriedTasks: stream.carriedTasks,
+          carriedBackground: stream.carriedBackground,
           latestTodo: stream.latestTodo,
           heldMessages: stream.heldMessages,
           scheduled,

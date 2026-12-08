@@ -133,10 +133,10 @@ export function backgroundTasks(events: readonly EventRecord[], options: { exite
   };
 }
 
-// What to hold beside `events` so that a task still running is listed as before once a
-// trim has dropped these: its launch call and result and its newest progress report.
-// `carried` and `events` are read together.
-export function carriedTaskEvents(carried: readonly EventRecord[], events: readonly EventRecord[]): EventRecord[] {
+// Of the `carried` events that `events` lacks, those that keep each running task listed: its
+// launch call and result and its newest progress report. Whether a task runs is read from
+// both lists.
+export function carriedBackgroundEvents(carried: readonly EventRecord[], events: readonly EventRecord[]): EventRecord[] {
   const loaded = new Set(events.map((event) => event.id));
   const all = [...carried.filter((event) => !loaded.has(event.id)), ...events].sort((a, b) => a.sequence - b.sequence);
   const running = new Set(backgroundTasks(all).running.map((task) => task.id));

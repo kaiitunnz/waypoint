@@ -17,7 +17,6 @@ import { collapseSupersededPlanEvents, latestActionablePlanEvent } from "./trans
 export interface ApprovalLedger {
   // Requests still waiting, oldest first.
   pending: EventRecord[];
-  // Each answered request with the note that answered it.
   answered: { request: EventRecord; note: EventRecord }[];
 }
 
@@ -162,6 +161,11 @@ export function planApprovalActions(decisions: readonly PlanDecision[]): Approva
   return PLAN_ACTIONS.filter((action) => decisions.includes(action.id));
 }
 
+// The newest plan, while it has no decision.
+export function waitingPlanEvent(events: EventRecord[]): EventRecord | null {
+  return latestActionablePlanEvent(collapseSupersededPlanEvents(events));
+}
+
 // The plan waiting for the human: the session is in plan mode, its agent takes plan
 // approvals, and the newest plan has no decision yet.
 export function pendingPlanApproval(
@@ -170,7 +174,7 @@ export function pendingPlanApproval(
   events: EventRecord[],
 ): { event: EventRecord; plan: PlanViewModel } | null {
   if (session?.permission_mode !== "plan" || !supportsPlanApproval(session.backend, catalog)) return null;
-  const event = latestActionablePlanEvent(collapseSupersededPlanEvents(events));
+  const event = waitingPlanEvent(events);
   const plan = event ? planForEvent(event) : null;
   return event && plan ? { event, plan } : null;
 }

@@ -1,17 +1,16 @@
-// Bounds the events a transcript holds: past its size it drops the oldest loaded turns,
-// back to the window a fresh open shows, and "Load older" pages them in again.
+// Where a long transcript is cut, and what survives the cut.
 
 import { itemIdForEvent, readToolName } from "../events";
 import { isTodoListEvent } from "../todos";
 import type { EventKind, EventRecord, EventsPage, PendingQuestionsSnapshot } from "../types";
-import { matchApprovals } from "./approvals";
+import { matchApprovals, waitingPlanEvent } from "./approvals";
 import { askCardState, indexAskQuestionEvidence } from "./askQuestion";
-import { collapseSupersededPlanEvents, firstSequence, latestActionablePlanEvent, minRawSequence } from "./transcript";
-import { turnStartIndex } from "./workingRow";
+import { firstSequence, foldInto, minRawSequence } from "./transcript";
+import { turnStartIndex } from "./turnBounds";
 
-// How many loaded events a transcript holds before it is trimmed.
+// The limits Settings offers, in loaded events.
 export const TRIM_SIZES = ["1000", "2000", "5000"] as const;
-export type TrimSize = (typeof TRIM_SIZES)[number];
+type TrimSize = (typeof TRIM_SIZES)[number];
 export const DEFAULT_TRIM_SIZE: TrimSize = "2000";
 
 // The server's `chat_page_messages` default, and the most raw events it puts on a page.
@@ -30,15 +29,15 @@ function messageKey(event: EventRecord): string | null {
   return `event:${event.sequence}`;
 }
 
-// How many messages a trim keeps, from the page a fresh open loaded: its count where the
-// server's page size cut it, else at least that size's default.
-export function windowMessages(page: EventsPage): number {
+// As many messages as a fresh open shows: the page's own count where the server cut it at
+// its message size, else at least that size's default.
+export function messagesToKeep(page: EventsPage): number {
   const count = new Set(page.events.map(messageKey).filter((key) => key !== null)).size;
   return page.has_more && page.events.length < PAGE_EVENT_CAP ? count : Math.max(count, PAGE_MESSAGES);
 }
 
 // Where the server would start a page of the newest `count` messages: at the first of
-// them, with the notes just ahead of it. 0 when the events hold no more than that.
+// them, with the notes just ahead of it. 0 when there are no more than that.
 function windowStart(events: readonly EventRecord[], count: number): number {
   const seen = new Set<string>();
   for (let index = events.length - 1; index >= 0; index -= 1) {
@@ -58,9 +57,7 @@ interface Waiting {
 
 // The first event that has to stay: the latest turn's start, and anything waiting on the human.
 function firstKept(events: EventRecord[], { pendingQuestions, planMode }: Waiting): number {
-  const kept = [events.length];
-  const latest = events.findLastIndex((event) => MESSAGE_KINDS.has(event.kind));
-  if (latest >= 0) kept.push(turnStartIndex(events, latest));
+  const kept = [turnStartIndex(events, events.findLastIndex((event) => MESSAGE_KINDS.has(event.kind)))];
   const [approval] = matchApprovals(events).pending;
   if (approval) kept.push(events.indexOf(approval));
   const evidence = indexAskQuestionEvidence(events);
@@ -68,7 +65,7 @@ function firstKept(events: EventRecord[], { pendingQuestions, planMode }: Waitin
     (event) => event.kind === "tool_call" && readToolName(event) === "AskUserQuestion" && askCardState(event, evidence, pendingQuestions).waiting,
   );
   if (question >= 0) kept.push(question);
-  const plan = planMode ? latestActionablePlanEvent(collapseSupersededPlanEvents(events)) : null;
+  const plan = planMode ? waitingPlanEvent(events) : null;
   if (plan) kept.push(events.indexOf(plan));
   return Math.min(...kept);
 }
@@ -76,9 +73,8 @@ function firstKept(events: EventRecord[], { pendingQuestions, planMode }: Waitin
 // The last index at or before `wanted` where the events can be cut: no message, and no
 // approval with its answer, lies across it, and every raw event ahead of it is older than
 // every one after, so paging back from the first one kept returns exactly what was dropped.
-// A task card is the exception: every update of a list folds into its one card, so it
-// would hold the cut for as long as there are tasks. A card the cut passes while it still
-// takes updates is held aside (`passedTaskCards`).
+// A todo card is exempt: every update of a list folds into its one card, which would hold
+// the cut for as long as there are tasks (`passedTodoCards` carries what paging misses).
 function cleanCut(events: readonly EventRecord[], wanted: number): number {
   const lastOfMessage = new Map<string, number>();
   const indexOf = new Map<EventRecord, number>();
@@ -101,7 +97,6 @@ function cleanCut(events: readonly EventRecord[], wanted: number): number {
   for (let index = 0; index <= wanted; index += 1) {
     if (tied < index && newest < oldestFrom[index]) cut = index;
     const event = events[index];
-    if (!event) break;
     const key = messageKey(event);
     tied = Math.max(tied, key ? lastOfMessage.get(key)! : index, answeredAt.get(index) ?? index);
     if (!isTodoListEvent(event)) newest = Math.max(newest, event.sequence);
@@ -111,13 +106,13 @@ function cleanCut(events: readonly EventRecord[], wanted: number): number {
 
 export interface TrimOptions extends Waiting {
   // The messages a fresh open shows.
-  messages: number;
-  // The size that set the trim off.
+  keptMessages: number;
   limit: number;
 }
 
-export interface Trimmed {
+interface Trimmed {
   events: EventRecord[];
+  dropped: EventRecord[];
   oldestSequence: number;
   // The kept events start where a turn does.
   headAtTurn: boolean;
@@ -125,19 +120,20 @@ export interface Trimmed {
 
 // The events left after dropping the oldest, or null when none can go. The cut reaches
 // back to the start of the turn it lands in, unless that would keep more than half the
-// size, so a trim leaves room before the next one.
+// limit, so a trim leaves room before the next one.
 export function trimTranscript(events: EventRecord[], options: TrimOptions): Trimmed | null {
-  const window = windowStart(events, options.messages);
-  if (window === 0) return null;
+  const windowAt = windowStart(events, options.keptMessages);
+  if (windowAt === 0) return null;
   const kept = firstKept(events, options);
   // The turn the window lands in is its first message's: the notes ahead can end the turn before.
-  const oldest = events.findIndex((event, index) => index >= window && messageKey(event) !== null);
-  const turn = turnStartIndex(events, Math.min(oldest < 0 ? events.length : oldest, kept));
-  const cut = cleanCut(events, events.length - turn <= options.limit / 2 ? turn : Math.min(window, kept));
+  const oldest = events.findIndex((event, index) => index >= windowAt && messageKey(event) !== null);
+  const turn = turnStartIndex(events, Math.min(oldest, kept));
+  const cut = cleanCut(events, events.length - turn <= options.limit / 2 ? turn : Math.min(windowAt, kept));
   if (cut <= 0) return null;
   const rest = events.slice(cut);
   return {
     events: rest,
+    dropped: events.slice(0, cut),
     oldestSequence: minRawSequence(rest)!,
     headAtTurn: turnStartIndex(events, cut) === cut,
   };
@@ -146,33 +142,25 @@ export function trimTranscript(events: EventRecord[], options: TrimOptions): Tri
 const sameCard = (event: EventRecord, card: EventRecord): boolean =>
   event.kind === card.kind && itemIdForEvent(event) === itemIdForEvent(card);
 
-// The task cards to hold once a trim has moved the cursor to `oldestSequence`: paging back
-// returns a card without the updates it took from there on.
-export function passedTaskCards(held: readonly EventRecord[], dropped: readonly EventRecord[], oldestSequence: number): EventRecord[] {
+// The todo cards to carry once a trim has moved the cursor to `oldestSequence`: paging back
+// returns each without the updates it took from there on.
+export function passedTodoCards(carried: readonly EventRecord[], dropped: readonly EventRecord[], oldestSequence: number): EventRecord[] {
   const passed = dropped.filter(
     (event) => isTodoListEvent(event) && itemIdForEvent(event) !== null && event.sequence >= oldestSequence,
   );
-  return [...held.filter((card) => !passed.some((event) => sameCard(event, card))), ...passed];
+  return [...carried.filter((card) => !passed.some((event) => sameCard(event, card))), ...passed];
 }
 
-// Puts each held card's state on the card that paging brought back, and lets go of the
-// ones now loaded.
-export function restoreTaskCards(events: EventRecord[], held: EventRecord[]): { events: EventRecord[]; held: EventRecord[] } {
-  if (held.length === 0) return { events, held };
-  const waiting = [...held];
+// Puts each carried card's state on the card paging brought back, and releases the cards
+// that are loaded.
+export function restoreTodoCards(events: EventRecord[], carried: EventRecord[]): { events: EventRecord[]; carried: EventRecord[] } {
+  if (carried.length === 0) return { events, carried };
+  const waiting = [...carried];
   const restored = events.map((event) => {
     const index = waiting.findIndex((card) => sameCard(event, card));
     if (index < 0) return event;
     const [card] = waiting.splice(index, 1);
-    if (card.sequence <= event.sequence) return event;
-    return {
-      ...event,
-      text: card.text || event.text,
-      metadata: { ...event.metadata, ...card.metadata },
-      ts: card.ts,
-      sequence: card.sequence,
-      first_sequence: firstSequence(event),
-    };
+    return card.sequence <= event.sequence ? event : foldInto(event, card);
   });
-  return { events: restored, held: waiting };
+  return { events: restored, carried: waiting };
 }

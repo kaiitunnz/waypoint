@@ -111,6 +111,10 @@ _LIVE_SESSION_STATUSES = tuple(
 _HISTORY_PREDICATE = "status = 'exited' AND pinned_at IS NULL"
 _HISTORY_TABLE = "sessions INDEXED BY idx_sessions_history"
 
+# A session row's ``latest_todo_event_id`` when the session has no task list. Its
+# NULL means the session has not been looked through since the column was added.
+_NO_TODO_EVENT = 0
+
 
 def _history_where(exclude_sources: Sequence[str]) -> tuple[str, list[Any]]:
     """WHERE clause selecting history sessions: exited and not pinned."""
@@ -645,6 +649,20 @@ class Storage:
         self._ensure_column("sessions", "awaiting_answer", "INTEGER NOT NULL DEFAULT 0")
         self._ensure_column("sessions", "task_dock_dismissed_sequence", "INTEGER")
         self._ensure_column("sessions", "read_at", "TEXT")
+        # The session's newest task-list event, so reading it does not read the
+        # transcript. A trigger keeps it, so it stays true whichever version of
+        # the server writes the events; ``latest_todo_event`` mirrors its test.
+        self._ensure_column("sessions", "latest_todo_event_id", "INTEGER")
+        self.connection.execute("""
+            CREATE TRIGGER IF NOT EXISTS events_latest_todo AFTER INSERT ON events
+            WHEN json_extract(NEW.metadata, '$.item_type') = 'todo_list'
+              OR lower(json_extract(NEW.metadata, '$.tool_name'))
+                 IN ('todowrite', 'default_api:todowrite')
+            BEGIN
+                UPDATE sessions SET latest_todo_event_id = NEW.id
+                WHERE id = NEW.session_id;
+            END
+            """)
         # Sessions that predate the read marker start read.
         self.connection.execute(
             "UPDATE sessions SET read_at = last_event_at WHERE read_at IS NULL"
@@ -2464,12 +2482,40 @@ class Storage:
 
         Every todo event is a full snapshot of the current list, so the
         single latest one drives the frontend's task dock regardless of
-        which transcript window the client has paginated into. The
-        predicate mirrors :func:`waypoint.events.is_todo_list_event`
-        (``item_type == "todo_list"`` or a ``TodoWrite`` tool name, with
-        the ``default_api:`` prefix); running it in SQL avoids
-        deserializing every row of a long, todo-less session on each load.
+        which transcript window the client has paginated into. The session row
+        points at it; a session not looked through since the pointer was added
+        is searched once.
         """
+        pointer = self.connection.execute(
+            "SELECT latest_todo_event_id FROM sessions WHERE id = ?", [session_id]
+        ).fetchone()
+        if pointer is not None and pointer[0] is not None:
+            if pointer[0] == _NO_TODO_EVENT:
+                return None
+            row = self.connection.execute(
+                "SELECT * FROM events WHERE id = ? AND session_id = ?",
+                [pointer[0], session_id],
+            ).fetchone()
+            if row is not None:
+                return self._event_from_row(row)
+        event = self._find_latest_todo_event(session_id)
+        # Only over the value just read: another process (a maintenance run
+        # beside the server) may have recorded a newer one since.
+        self.connection.execute(
+            "UPDATE sessions SET latest_todo_event_id = ? "
+            "WHERE id = ? AND latest_todo_event_id IS ?",
+            [
+                _NO_TODO_EVENT if event is None else event.id,
+                session_id,
+                None if pointer is None else pointer[0],
+            ],
+        )
+        self.connection.commit()
+        return event
+
+    def _find_latest_todo_event(self, session_id: str) -> EventRecord | None:
+        # Mirrors ``is_todo_list_event``; filtering in SQL avoids deserializing
+        # every row of a long, todo-less session.
         row = self.connection.execute(
             """
             SELECT * FROM events
@@ -2483,6 +2529,14 @@ class Storage:
             [session_id],
         ).fetchone()
         return self._event_from_row(row) if row is not None else None
+
+    @_synchronized
+    def sessions_without_todo_pointer(self) -> list[str]:
+        """Sessions ``latest_todo_event`` would still have to look through."""
+        rows = self.connection.execute(
+            "SELECT id FROM sessions WHERE latest_todo_event_id IS NULL"
+        ).fetchall()
+        return [row["id"] for row in rows]
 
     @_synchronized
     def open_question_events(self, session_id: str) -> list[EventRecord]:

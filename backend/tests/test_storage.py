@@ -1034,6 +1034,69 @@ def test_latest_todo_event_returns_none_without_todos(tmp_path) -> None:
     assert storage.latest_todo_event("sess") is None
 
 
+def test_latest_todo_event_follows_the_newest_task_event(tmp_path) -> None:
+    storage, now = _seed_session(tmp_path)
+    assert storage.latest_todo_event("sess") is None
+    assert storage.sessions_without_todo_pointer() == []
+
+    for sequence, text in enumerate(("one", "two"), start=1):
+        _append(
+            storage,
+            "sess",
+            sequence=sequence,
+            kind=EventKind.TOOL_RESULT,
+            text=text,
+            ts=now,
+            metadata={"item_type": "todo_list"},
+        )
+        latest = storage.latest_todo_event("sess")
+        assert latest is not None and latest.text == text
+
+    # A server from before the pointer inserts the rows alone.
+    storage.connection.execute(
+        "INSERT INTO events (session_id, ts, kind, text, metadata, sequence) "
+        "VALUES ('sess', ?, 'tool_call', 'three', ?, 3)",
+        (now.isoformat(), '{"tool_name": "default_api:TodoWrite"}'),
+    )
+    storage.connection.commit()
+    latest = storage.latest_todo_event("sess")
+    assert latest is not None and latest.text == "three"
+
+    _make_session(storage, "clone", "clone")
+    assert storage.latest_todo_event("clone") is None
+    storage.clone_events("sess", "clone")
+    cloned = storage.latest_todo_event("clone")
+    assert cloned is not None and cloned.text == "three"
+
+
+def test_latest_todo_event_searches_an_older_session_once(tmp_path) -> None:
+    storage, now = _seed_session(tmp_path)
+    _append(
+        storage,
+        "sess",
+        sequence=1,
+        kind=EventKind.TOOL_CALL,
+        text="list",
+        ts=now,
+        metadata={"tool_name": "TodoWrite"},
+    )
+    # As a database from before the pointer column: the session was never looked
+    # through.
+    storage.connection.execute("UPDATE sessions SET latest_todo_event_id = NULL")
+    storage.connection.commit()
+    assert storage.sessions_without_todo_pointer() == ["sess"]
+
+    found = storage.latest_todo_event("sess")
+
+    assert found is not None and found.text == "list"
+    assert storage.sessions_without_todo_pointer() == []
+    statements: list[str] = []
+    storage.connection.set_trace_callback(statements.append)
+    assert storage.latest_todo_event("sess") == found
+    storage.connection.set_trace_callback(None)
+    assert not any("json_extract" in statement for statement in statements)
+
+
 def test_storage_serializes_concurrent_threads(tmp_path) -> None:
     # Regression: FastAPI dispatches sync deps onto a threadpool, so the auth
     # path could call ``get_token_expiry`` on the shared connection from many

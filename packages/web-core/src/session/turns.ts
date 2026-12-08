@@ -67,6 +67,50 @@ export function groupTurns(items: readonly TranscriptItem[]): TranscriptTurn[] {
   return turns;
 }
 
+// The key each item was drawn under: by turn, and by run for the calls of one.
+export interface TurnKeys {
+  turns: ReadonlyMap<string, string>;
+  runs: ReadonlyMap<string, string>;
+}
+
+export const NO_TURN_KEYS: TurnKeys = { turns: new Map(), runs: new Map() };
+
+// The keys given out at one level, turns or runs, over those drawn before.
+function keyRing(drawn: ReadonlyMap<string, string>) {
+  const taken = new Set(drawn.values());
+  const used = new Set<string>();
+  const given = new Map<string, string>();
+  // The key for the group of `leaves`: the one its first leaf was drawn under, else `own`,
+  // marked until no other group has it.
+  const claim = (leaves: string[], own: string): string => {
+    const before = drawn.get(leaves[0]);
+    let key = before ?? own;
+    while (used.has(key) || (key !== before && taken.has(key))) key = `${key}~`;
+    used.add(key);
+    for (const leaf of leaves) given.set(leaf, key);
+    return key;
+  };
+  return { claim, given };
+}
+
+const leafKeys = (item: TranscriptItem): string[] => ("items" in item ? item.items.map(itemKey) : [itemKey(item)]);
+
+// Keeps a turn's or run's key when its first items are dropped, so what is left of it stays
+// mounted with its folds. One that gains items ahead takes a new key: the view must not
+// anchor to a turn that grew upward.
+export function keepTurnKeys(turns: readonly TranscriptTurn[], before: TurnKeys): { turns: TranscriptTurn[]; keys: TurnKeys } {
+  const turnKeys = keyRing(before.turns);
+  const runKeys = keyRing(before.runs);
+  const keptRun = (item: TranscriptItem): TranscriptItem =>
+    "items" in item ? { ...item, key: runKeys.claim(leafKeys(item), itemKey(item)) } : item;
+  const kept = turns.map((turn): TranscriptTurn => {
+    if (turn.kind === "rule") return turn;
+    const key = turnKeys.claim(turn.items.flatMap(leafKeys), turn.key);
+    return { ...turn, key, items: turn.items.map(keptRun) };
+  });
+  return { turns: kept, keys: { turns: turnKeys.given, runs: runKeys.given } };
+}
+
 // The calls a transcript item draws as a run line; a question or a sent file is a card.
 export function runCallsOf(item: TranscriptItem): LeafItem[] {
   if (item.kind === "tool_run") return item.items;

@@ -310,6 +310,9 @@ export interface EventRecord {
   text: string;
   metadata: Record<string, unknown>;
   sequence: number;
+  // Set by the client on an event merged from several: the lowest raw sequence in it,
+  // where `sequence` is the latest.
+  first_sequence?: number;
 }
 
 export interface BackendPermissionMode {

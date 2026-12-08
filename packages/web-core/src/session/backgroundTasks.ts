@@ -1,4 +1,4 @@
-import { readBackgroundTaskId, readSummary, readToolName, type TaskNotificationKind } from "../events";
+import { itemIdForEvent, readBackgroundTaskId, readSummary, readToolName, type TaskNotificationKind } from "../events";
 import type { EventRecord } from "../types";
 import { formatRelativeTime } from "../usage";
 import { taskEntries } from "./taskCalls";
@@ -71,7 +71,7 @@ function* pairsOf(items: TranscriptItem[]): Generator<ToolPair> {
   }
 }
 
-// Only the loaded events are read, so a task launched before them is missed. A `stopped`
+// Only the events given are read, so a task launched before them is missed. A `stopped`
 // report with no `tool_use_id` is the sweep after a resume: it ends every task of
 // its kind launched before it, since their processes went with the session.
 export function backgroundTasks(events: readonly EventRecord[], options: { exited?: boolean } = {}): BackgroundTasks {
@@ -131,6 +131,23 @@ export function backgroundTasks(events: readonly EventRecord[], options: { exite
     running: options.exited ? [] : all.filter((task) => task.status === "running"),
     finished: all.filter((task) => task.status !== "running").sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? "")),
   };
+}
+
+// Of the `carried` events that `events` lacks, those that keep each running task listed: its
+// launch call and result and its newest progress report. Whether a task runs is read from
+// both lists.
+export function carriedBackgroundEvents(carried: readonly EventRecord[], events: readonly EventRecord[]): EventRecord[] {
+  const loaded = new Set(events.map((event) => event.id));
+  const all = [...carried.filter((event) => !loaded.has(event.id)), ...events].sort((a, b) => a.sequence - b.sequence);
+  const running = new Set(backgroundTasks(all).running.map((task) => task.id));
+  const progress = new Map<string, EventRecord>();
+  for (const entry of taskEntries(all)) {
+    if (entry.type === "report" && entry.callId && running.has(entry.callId) && entry.note.event) progress.set(entry.callId, entry.event);
+  }
+  const reports = new Set(progress.values());
+  const isLaunchEvent = (event: EventRecord) =>
+    (event.kind === "tool_call" || event.kind === "tool_result") && running.has(itemIdForEvent(event) ?? "");
+  return all.filter((event) => !loaded.has(event.id) && (reports.has(event) || isLaunchEvent(event)));
 }
 
 export function backgroundCountText({ running, finished }: BackgroundTasks): string {

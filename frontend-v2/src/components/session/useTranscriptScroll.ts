@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { FOLLOWING, moved, scrolled, sent, settled, toggled } from "@waypoint/web-core/session/follow";
+import { FOLLOWING, moved, scrolled, sent, settled, toggled, type Follow } from "@waypoint/web-core/session/follow";
 import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 
 // How many turns in view are remembered, so one that is replaced or hidden leaves another to hold by.
@@ -10,9 +10,16 @@ const ANCHORS = 6;
 
 const fromEnd = (el: Element) => el.scrollHeight - el.clientHeight - el.scrollTop;
 
+interface ScrollOptions {
+  // A change sends the view back to the end, following.
+  jumps: number;
+  // Told when the view starts or stops following the end. Must be stable.
+  onFollow: (following: boolean) => void;
+}
+
 // The transcript's scrolling: it follows the end while you are there, keeps its place
 // when content lands above or a fold is toggled, and says when you are away from the end.
-export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: number) {
+export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: number, { jumps, onFollow }: ScrollOptions) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -22,7 +29,19 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   // height and offset back them up for when none survives, as a merged first turn does not.
   const placed = useRef<{ anchors: { turn: Element; offset: number }[]; height: number; top: number } | null>(null);
   const firstKey = useRef<string | null>(null);
+  const jumped = useRef(jumps);
   const [away, setAway] = useState(false);
+
+  const setFollow = useCallback(
+    (next: Follow) => {
+      const changed = next.following !== follow.current.following;
+      follow.current = next;
+      if (changed) onFollow(next.following);
+    },
+    [onFollow],
+  );
+  // A transcript that is not on screen holds no place.
+  useEffect(() => () => onFollow(true), [onFollow]);
 
   const remember = useCallback(() => {
     const view = scroller.current;
@@ -50,11 +69,11 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     if (!el) return;
     const next = scrolled(follow.current, el.scrollTop, fromEnd(el));
     if (next !== follow.current) {
-      follow.current = next;
+      setFollow(next);
       setAway(!next.following);
     }
     remember();
-  }, [remember]);
+  }, [remember, setFollow]);
 
   // Call before a fold changes size. Opening one leaves the view where it is; closing
   // one also keeps `toggle` where the person pressed it.
@@ -64,23 +83,28 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       if (!el) return;
       const top = toggle.getBoundingClientRect().top;
       const next = toggled(follow.current, el.scrollTop);
-      follow.current = next;
+      setFollow(next);
       // By the next frame the fold has laid out and any scroll it caused has been reported.
       requestAnimationFrame(() => {
         // A toggle that is gone or hidden has no position to keep.
         if (closing && toggle.getClientRects().length > 0) el.scrollTop += toggle.getBoundingClientRect().top - top;
-        follow.current = settled(next, closing, el.scrollTop, fromEnd(el));
+        setFollow(settled(next, closing, el.scrollTop, fromEnd(el)));
         setAway(!follow.current.following && fromEnd(el) > 1);
         remember();
       });
     },
-    [remember],
+    [remember, setFollow],
   );
 
   // New content: follow the end, else keep the turn in view where it was.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    if (jumps !== jumped.current) {
+      jumped.current = jumps;
+      setFollow(FOLLOWING);
+      setAway(false);
+    }
     const head = turns[0]?.key ?? null;
     const before = placed.current;
     const anchor = before?.anchors.find((candidate) => candidate.turn.isConnected);
@@ -92,10 +116,10 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     } else if (before && firstKey.current !== null && head !== firstKey.current) {
       el.scrollTop = before.top + (el.scrollHeight - before.height);
     }
-    follow.current = moved(follow.current, el.scrollTop);
+    setFollow(moved(follow.current, el.scrollTop));
     firstKey.current = head;
     remember();
-  }, [turns, remember]);
+  }, [turns, jumps, remember, setFollow]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -104,9 +128,9 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     if (!el || !added) return;
     const next = sent(follow.current);
     if (next === follow.current) return;
-    follow.current = next;
+    setFollow(next);
     el.scrollTop = el.scrollHeight;
-  }, [pendingCount]);
+  }, [pendingCount, setFollow]);
 
   // Content that grows after layout (markdown, math, images), or a view that shrinks as
   // the composer grows, keeps the end in view while following.
@@ -136,12 +160,12 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     (target: Element) => {
       const el = scroller.current;
       if (!el) return;
-      follow.current = { following: false, hold: null };
+      setFollow({ following: false, hold: null });
       target.scrollIntoView({ block: "center" });
       setAway(fromEnd(el) > 1);
       remember();
     },
-    [remember],
+    [remember, setFollow],
   );
 
   return { scroller, content, log, away, onScroll, hold, jumpToEnd, reveal };

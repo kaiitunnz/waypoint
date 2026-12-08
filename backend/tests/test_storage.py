@@ -1101,6 +1101,119 @@ def test_latest_todo_event_searches_a_session_once(
     assert not any("json_extract" in statement for statement in statements)
 
 
+def _todo_trigger_sql(storage: Storage) -> str:
+    row = storage.connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' "
+        "AND name = 'events_latest_todo'"
+    ).fetchone()
+    return " ".join(row["sql"].split())
+
+
+def test_todo_trigger_is_kept_when_its_predicate_has_not_changed(tmp_path) -> None:
+    storage, now = _seed_session(tmp_path)
+    _append(
+        storage,
+        "sess",
+        sequence=1,
+        kind=EventKind.TOOL_RESULT,
+        text="list",
+        ts=now,
+        metadata={"item_type": "todo_list"},
+    )
+    pointer = storage.connection.execute(
+        "SELECT latest_todo_event_id FROM sessions"
+    ).fetchone()[0]
+    assert pointer
+    trigger = _todo_trigger_sql(storage)
+    storage.connection.close()
+
+    reopened = Storage(tmp_path / "waypoint.db")
+
+    assert _todo_trigger_sql(reopened) == trigger
+    assert (
+        reopened.connection.execute(
+            "SELECT latest_todo_event_id FROM sessions"
+        ).fetchone()[0]
+        == pointer
+    )
+
+
+def test_todo_trigger_with_another_predicate_is_replaced(tmp_path) -> None:
+    storage, now = _seed_session(tmp_path)
+    current = _todo_trigger_sql(storage)
+    # A server that recognised only the task-list item type.
+    storage.connection.executescript("""
+        DROP TRIGGER events_latest_todo;
+        CREATE TRIGGER events_latest_todo AFTER INSERT ON events
+        WHEN json_extract(NEW.metadata, '$.item_type') = 'todo_list'
+        BEGIN
+            UPDATE sessions SET latest_todo_event_id = NEW.id
+            WHERE id = NEW.session_id;
+        END;
+        """)
+    _append(
+        storage,
+        "sess",
+        sequence=1,
+        kind=EventKind.TOOL_CALL,
+        text="list",
+        ts=now,
+        metadata={"tool_name": "TodoWrite"},
+    )
+    storage.connection.execute("UPDATE sessions SET latest_todo_event_id = 0")
+    storage.connection.commit()
+    storage.connection.close()
+
+    reopened = Storage(tmp_path / "waypoint.db")
+
+    assert _todo_trigger_sql(reopened) == current
+    assert reopened.sessions_without_todo_pointer() == ["sess"]
+    found = reopened.latest_todo_event("sess")
+    assert found is not None and found.text == "list"
+    _append(
+        reopened,
+        "sess",
+        sequence=2,
+        kind=EventKind.TOOL_CALL,
+        text="newer",
+        ts=now,
+        metadata={"tool_name": "TodoWrite"},
+    )
+    latest = reopened.latest_todo_event("sess")
+    assert latest is not None and latest.text == "newer"
+
+
+def test_latest_todo_event_is_searched_for_when_its_event_is_gone(tmp_path) -> None:
+    storage, now = _seed_session(tmp_path)
+    for sequence, text in enumerate(("old", "new"), start=1):
+        _append(
+            storage,
+            "sess",
+            sequence=sequence,
+            kind=EventKind.TOOL_RESULT,
+            text=text,
+            ts=now,
+            metadata={"item_type": "todo_list"},
+        )
+    latest = storage.latest_todo_event("sess")
+    assert latest is not None and latest.text == "new"
+    # As after trimming the session's events.
+    storage.connection.execute("DELETE FROM events WHERE id = ?", (latest.id,))
+    storage.connection.commit()
+
+    found = storage.latest_todo_event("sess")
+
+    assert found is not None and found.text == "old"
+    pointer = storage.connection.execute(
+        "SELECT latest_todo_event_id FROM sessions"
+    ).fetchone()[0]
+    assert pointer == found.id
+    storage.connection.execute("DELETE FROM events")
+    storage.connection.commit()
+    assert storage.latest_todo_event("sess") is None
+    assert storage.sessions_without_todo_pointer() == []
+
+
 def test_storage_serializes_concurrent_threads(tmp_path) -> None:
     # Regression: FastAPI dispatches sync deps onto a threadpool, so the auth
     # path could call ``get_token_expiry`` on the shared connection from many

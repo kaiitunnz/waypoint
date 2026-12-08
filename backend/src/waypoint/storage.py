@@ -130,6 +130,17 @@ _TODO_EVENT_SQL = (
 )
 
 
+# The trigger that keeps ``sessions.latest_todo_event_id`` current.
+_TODO_TRIGGER_NAME = "events_latest_todo"
+_TODO_TRIGGER_SQL = f"""
+    CREATE TRIGGER {_TODO_TRIGGER_NAME} AFTER INSERT ON events
+    WHEN {_TODO_EVENT_SQL.format(metadata="NEW.metadata")}
+    BEGIN
+        UPDATE sessions SET latest_todo_event_id = NEW.id
+        WHERE id = NEW.session_id;
+    END
+"""
+
 # Above every sequence, for a range with no upper end.
 _MAX_SQLITE_INTEGER = 2**63 - 1
 
@@ -192,6 +203,10 @@ class _ItemMerge(NamedTuple):
     replaced_ids: list[int]
     # Stored text and metadata of every row merged.
     bytes_before: int
+
+
+def _squash(sql: str) -> str:
+    return " ".join(sql.split())
 
 
 def _stored_size(text: str, metadata: str) -> int:
@@ -732,14 +747,7 @@ class Storage:
         # The session's newest task-list event, kept by a trigger so that rows from
         # an older server count too.
         self._ensure_column("sessions", "latest_todo_event_id", "INTEGER")
-        self.connection.execute(f"""
-            CREATE TRIGGER IF NOT EXISTS events_latest_todo AFTER INSERT ON events
-            WHEN {_TODO_EVENT_SQL.format(metadata="NEW.metadata")}
-            BEGIN
-                UPDATE sessions SET latest_todo_event_id = NEW.id
-                WHERE id = NEW.session_id;
-            END
-            """)
+        self._ensure_todo_trigger()
         # New events are numbered above this: a merge can lower the highest
         # sequence stored.
         self._ensure_column("sessions", "sequence_floor", "INTEGER")
@@ -4473,6 +4481,26 @@ class Storage:
         if any(row["name"] == column for row in rows):
             return
         self.connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+    def _ensure_todo_trigger(self) -> None:
+        """Have the trigger match ``_TODO_EVENT_SQL``.
+
+        A trigger left by a server with another predicate is replaced, and
+        every session is searched again, as an event it skipped may qualify.
+        """
+        row = self.connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+            (_TODO_TRIGGER_NAME,),
+        ).fetchone()
+        if row is not None and _squash(row["sql"]) == _squash(_TODO_TRIGGER_SQL):
+            return
+        with self.connection:
+            if row is not None:
+                self.connection.execute(f"DROP TRIGGER {_TODO_TRIGGER_NAME}")
+                self.connection.execute(
+                    "UPDATE sessions SET latest_todo_event_id = NULL"
+                )
+            self.connection.execute(_TODO_TRIGGER_SQL)
 
     def _migrate_held_auto_release(self) -> None:
         """Replace the legacy ``auto_release`` flag with ``hold_reason``."""

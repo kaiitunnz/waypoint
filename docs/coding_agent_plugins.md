@@ -1165,6 +1165,24 @@ overrides that per note with `metadata.visibility`, built with `mark_detail` /
 Errors, interruptions, and approvals stay important without a marker. The
 frontend reads only the key, never the backend id.
 
+### Streamed items (optional)
+
+An agent whose transcript items arrive as many events, one per streamed piece, implements `StreamedItems` from [`base.py`](../backend/src/waypoint/backends/base.py), dispatched on the agent plugin:
+
+```python
+def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark | None: ...
+```
+
+It is pure and reads live and stored events alike. A `StreamMark` ([`item_streams.py`](../backend/src/waypoint/item_streams.py)) says whether the event is a `piece` of its item's text, whether it `finishes_item`, which `turn` it belongs to, whether it `ends_turn` and whether it `starts_turn`. The agent also calls `runtime.item_streams.finish(session_id, item_id)` when an item finishes, including one whose completion emits no event. Codex is the only agent that implements it.
+
+Sockets carry every piece as it streams. Once the item has finished, or its turn has ended, storage holds one event per item and kind (`agent_output`, `tool_result`): every event of the item merged by the clients' own rules, so a reader sees the same content. The merged event keeps:
+
+- the last event's `id`, so a `cursor` catch-up returns it to a client missing any piece;
+- the first event's `sequence`, so it keeps its place and an older page returns it to a client holding only the item's end;
+- `metadata.whole_item_through`, the last sequence it holds. A client replaces what it holds of the item with it and drops later deliveries up to that sequence.
+
+A session never reuses a sequence a merge freed. `waypoint maintenance merge-streamed-events` merges the finished items already stored.
+
 ## Frontend catalog
 
 `/api/backends` returns every registered plugin's id, label, badges, and
@@ -1403,6 +1421,8 @@ When Claude or Codex ships a new protocol message:
   `ModelSource`.
 - [`backend/src/waypoint/backends/events.py`](../backend/src/waypoint/backends/events.py)
   — `EventEnvelope` schema.
+- [`backend/src/waypoint/item_streams.py`](../backend/src/waypoint/item_streams.py)
+  — merging a finished item's streamed events, live and in stored history.
 - [`backend/src/waypoint/backends/registry.py`](../backend/src/waypoint/backends/registry.py)
   — `BackendRegistry` and `get_registry()`.
 - [`backend/src/waypoint/backends/bootstrap.py`](../backend/src/waypoint/backends/bootstrap.py)

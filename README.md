@@ -200,6 +200,8 @@ WAYPOINT_STACK_BACKEND_DATA_DIR=/tmp/waypoint-data waypointctl start
 
 To start the backend with automatic delivery held, for example on a database restored from a backup, write a file named `hold-scheduler-on-next-start` into its data directory before the start; `waypoint schedule resume` ends the hold. See [Holding automatic delivery](.agents/skills/waypoint/references/scheduling.md#holding-automatic-delivery).
 
+`waypoint maintenance merge-streamed-events` stores each finished streamed item (a Codex reply, reasoning or command output) as one event and records each session's latest task list. It is a dry run without `--yes`, leaves unfinished items alone, runs beside the server and can be run again to finish a stopped run; the server and web apps must be on a version that merges items. The database file shrinks after `waypoint maintenance vacuum`, run with the server stopped.
+
 `WAYPOINT_STACK_FRONTEND=v2` serves the v2 app (`frontend-v2/`) on the frontend port; the default is `v1`. Set `WAYPOINT_STACK_FRONTEND_PREVIEW_PORT` to also run the other app on that port as a `frontend-preview` service. See [`waypointctl/README.md`](waypointctl/README.md).
 
 By default each command runs in-process and exits when the work is done.

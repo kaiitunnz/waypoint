@@ -57,7 +57,7 @@ export function TranscriptSettings() {
         ]}
       />
       <SwitchRow label="Trim long transcripts" checked={trim.enabled} onChange={trim.setEnabled} />
-      {trim.enabled ? <PickerRow label="Events before trimming" value={trim.size} onChange={trim.setSize} options={TRIM_OPTIONS} /> : null}
+      {trim.enabled ? <PickerRow label="Event limit" value={trim.size} onChange={trim.setSize} options={TRIM_OPTIONS} /> : null}
     </SettingsSection>
   );
 }

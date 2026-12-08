@@ -1,10 +1,9 @@
-// A transcript being read away from its end is trimmed only once its tab has been hidden this long.
+// How long a tab stays hidden before a transcript held for its reader is trimmed.
 export const HIDDEN_LONG_MS = 10 * 60_000;
 
 type VisibleDocument = Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">;
 
-// Reports whether the page has stayed hidden for `HIDDEN_LONG_MS`; a page shown again has
-// not. Returns the way to stop watching.
+// Reports whether the page has stayed hidden for `HIDDEN_LONG_MS`; a page shown again has not.
 export function watchHiddenLong(report: (hiddenLong: boolean) => void, page: VisibleDocument = document): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const update = () => {

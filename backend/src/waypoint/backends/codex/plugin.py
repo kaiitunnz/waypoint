@@ -15,7 +15,7 @@ import logging
 import os
 import re
 import shlex
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,6 +42,7 @@ from waypoint.backends.codex.adapter import (
     _apply_codex_args,
     default_client_factory,
 )
+from waypoint.backends.codex.event_registry import stream_mark
 from waypoint.backends.codex.history import (
     subagent_report_sources,
     turns_to_events,
@@ -80,6 +81,7 @@ from waypoint.backends.plugin_config import (
 )
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.git_meta import GitMeta
+from waypoint.item_streams import StreamMark
 from waypoint.launch_targets import SshLaunchTargetConfig, _resolve_local_binary
 from waypoint.questions import QuestionDecline, QuestionLiveness
 from waypoint.schemas import (
@@ -264,6 +266,7 @@ class CodexPlugin(DefaultLaunchContract):
             runtime.session_update_callback(),
             on_token_usage=runtime.token_usage_callback(),
             task_output_capture_enabled=runtime.settings.task_output_capture_enabled,
+            finish_item=runtime.item_streams.finish,
         )
 
     async def shutdown(self, runtime: "SessionRuntime") -> None:
@@ -895,6 +898,9 @@ class CodexPlugin(DefaultLaunchContract):
             event.metadata.get("item_type") == "plan"
             or event.metadata.get("plan_decision") is not None
         )
+
+    def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark | None:
+        return stream_mark(metadata)
 
     async def maybe_handle_input(
         self,

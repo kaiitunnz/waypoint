@@ -10,11 +10,17 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from waypoint.context_watch.store import ContextWatchStore
+from waypoint.events import (
+    WHOLE_ITEM_KEY,
+    ItemSpan,
+    MergeStats,
+    merge_item_rows,
+)
 from waypoint.perf import debug_timer
 from waypoint.questions import (
     ASK_QUESTION_ANSWER,
@@ -142,6 +148,24 @@ _ANCHOR_KINDS: frozenset[EventKind] = frozenset(
         EventKind.APPROVAL_REQUEST,
     }
 )
+
+_MAX_SQLITE_INTEGER = 2**63 - 1
+
+
+def _stored_size(text: str, metadata: str) -> int:
+    return len(text.encode()) + len(metadata.encode())
+
+
+class _ItemMerge(NamedTuple):
+    """One item's events of one kind, about to become one event."""
+
+    span: ItemSpan
+    event: EventRecord
+    metadata: str
+    # The events the merged one replaces; it takes the place of the last.
+    replaced_ids: list[int]
+    bytes_before: int
+
 
 # Hard cap on raw events returned by ``list_events_by_message_count``. The
 # anchor-budget walk would otherwise scan arbitrarily far when a session
@@ -663,6 +687,9 @@ class Storage:
                 WHERE id = NEW.session_id;
             END
             """)
+        # A sequence no new event may reuse: merging an item's events moves them
+        # to its first sequence, which can lower the highest one stored.
+        self._ensure_column("sessions", "sequence_floor", "INTEGER")
         # Sessions that predate the read marker start read.
         self.connection.execute(
             "UPDATE sessions SET read_at = last_event_at WHERE read_at IS NULL"
@@ -2283,6 +2310,14 @@ class Storage:
             """,
             (target_session_id, source_session_id),
         )
+        self.connection.execute(
+            """
+            UPDATE sessions
+            SET sequence_floor = (SELECT sequence_floor FROM sessions WHERE id = ?)
+            WHERE id = ?
+            """,
+            (source_session_id, target_session_id),
+        )
         self.connection.commit()
         return self.connection.execute(
             "SELECT COUNT(*) FROM events WHERE session_id = ?", (target_session_id,)
@@ -2306,12 +2341,7 @@ class Storage:
         """
         if not events:
             return []
-        base = int(
-            self.connection.execute(
-                "SELECT COALESCE(MAX(sequence), 0) AS max_sequence FROM events WHERE session_id = ?",
-                (session_id,),
-            ).fetchone()["max_sequence"]
-        )
+        base = self.max_sequence(session_id)
         rows: list[tuple[str, str, str, str, str, int]] = []
         last_ts_iso: str | None = None
         last_status: str | None = None
@@ -2466,6 +2496,151 @@ class Storage:
                 break
         collected.reverse()
         return collected
+
+    @_synchronized
+    def event_marks_page(
+        self, session_id: str, after_sequence: int, limit: int
+    ) -> list[tuple[int, EventKind, dict[str, Any]]]:
+        """``(sequence, kind, metadata)`` of the events after ``after_sequence``,
+        for walking a long session without holding it all."""
+        rows = self.connection.execute(
+            """
+            SELECT sequence, kind, metadata FROM events
+            WHERE session_id = ? AND sequence > ?
+            ORDER BY sequence ASC, id ASC
+            LIMIT ?
+            """,
+            (session_id, after_sequence, limit),
+        ).fetchall()
+        return [
+            (row["sequence"], EventKind(row["kind"]), json.loads(row["metadata"]))
+            for row in rows
+        ]
+
+    @_synchronized
+    def merge_items(
+        self,
+        session_id: str,
+        spans: Sequence[ItemSpan],
+        is_piece: Callable[[EventRecord], bool],
+        *,
+        apply: bool = True,
+    ) -> MergeStats:
+        """Replace each span's events of one item and kind with one event.
+
+        Only ``agent_output`` and ``tool_result`` events merge, and only where
+        one of them is a streamed piece. The spans are written in one
+        transaction; with ``apply`` false, nothing is written.
+        """
+        planned = [self._plan_merge(session_id, span, is_piece) for span in spans]
+        if apply and any(planned):
+            if self.connection.in_transaction:
+                self.connection.commit()
+            # The events were read without the write lock, so that a long item
+            # does not hold other writers up while it is joined.
+            self.connection.execute("BEGIN IMMEDIATE")
+            try:
+                planned = [
+                    (
+                        merges
+                        if all(self._still_stored(session_id, m) for m in merges)
+                        else self._plan_merge(session_id, span, is_piece)
+                    )
+                    for span, merges in zip(spans, planned, strict=True)
+                ]
+                for merges in planned:
+                    for merge in merges:
+                        self._write_merge(session_id, merge)
+            except BaseException:
+                self.connection.rollback()
+                raise
+            self.connection.commit()
+        stats = MergeStats()
+        for merges in planned:
+            stats.items += bool(merges)
+            for merge in merges:
+                stats.rows_before += len(merge.replaced_ids) + 1
+                stats.rows_after += 1
+                stats.bytes_before += merge.bytes_before
+                stats.bytes_after += _stored_size(merge.event.text, merge.metadata)
+        return stats
+
+    def _item_rows(
+        self, session_id: str, span: ItemSpan, columns: str
+    ) -> list[sqlite3.Row]:
+        return self.connection.execute(
+            f"""
+            SELECT {columns} FROM events
+            WHERE session_id = ? AND sequence BETWEEN ? AND ?
+              AND kind IN (?, ?)
+              AND json_extract(metadata, '$.item_id') = ?
+            ORDER BY sequence ASC, id ASC
+            """,
+            (
+                session_id,
+                span.first_sequence,
+                (
+                    span.last_sequence
+                    if span.last_sequence is not None
+                    else _MAX_SQLITE_INTEGER
+                ),
+                EventKind.AGENT_OUTPUT,
+                EventKind.TOOL_RESULT,
+                span.item_id,
+            ),
+        ).fetchall()
+
+    def _plan_merge(
+        self,
+        session_id: str,
+        span: ItemSpan,
+        is_piece: Callable[[EventRecord], bool],
+    ) -> list["_ItemMerge"]:
+        rows = self._item_rows(session_id, span, "*")
+        events = [(self._event_from_row(row), row) for row in rows]
+        merges: list[_ItemMerge] = []
+        for kind in (EventKind.AGENT_OUTPUT, EventKind.TOOL_RESULT):
+            group = [(event, row) for event, row in events if event.kind == kind]
+            if len(group) < 2 or not any(is_piece(event) for event, _ in group):
+                continue
+            merged = merge_item_rows([event for event, _ in group])
+            merges.append(
+                _ItemMerge(
+                    span=span,
+                    event=merged,
+                    metadata=json.dumps(merged.metadata),
+                    replaced_ids=[row["id"] for _, row in group[:-1]],
+                    bytes_before=sum(
+                        _stored_size(row["text"], row["metadata"]) for _, row in group
+                    ),
+                )
+            )
+        return merges
+
+    def _still_stored(self, session_id: str, merge: "_ItemMerge") -> bool:
+        """Whether the item still holds exactly the events ``merge`` read."""
+        stored = {row["id"] for row in self._item_rows(session_id, merge.span, "id")}
+        return {merge.event.id, *merge.replaced_ids} <= stored
+
+    def _write_merge(self, session_id: str, merge: "_ItemMerge") -> None:
+        self.connection.execute(
+            "UPDATE events SET text = ?, metadata = ?, sequence = ? WHERE id = ?",
+            (
+                merge.event.text,
+                merge.metadata,
+                merge.event.sequence,
+                merge.event.id,
+            ),
+        )
+        self.connection.executemany(
+            "DELETE FROM events WHERE id = ?",
+            [(event_id,) for event_id in merge.replaced_ids],
+        )
+        self.connection.execute(
+            "UPDATE sessions SET sequence_floor = MAX(COALESCE(sequence_floor, 0), ?) "
+            "WHERE id = ?",
+            (merge.event.metadata[WHOLE_ITEM_KEY], session_id),
+        )
 
     @_synchronized
     def has_events_before_sequence(self, session_id: str, before_sequence: int) -> bool:
@@ -3844,8 +4019,15 @@ class Storage:
     @_synchronized
     def next_sequence(self, session_id: str) -> int:
         row = self.connection.execute(
-            "SELECT COALESCE(MAX(sequence), 0) AS max_sequence FROM events WHERE session_id = ?",
-            (session_id,),
+            """
+            SELECT MAX(
+                COALESCE(
+                    (SELECT MAX(sequence) FROM events WHERE session_id = ?), 0
+                ),
+                COALESCE((SELECT sequence_floor FROM sessions WHERE id = ?), 0)
+            ) AS max_sequence
+            """,
+            (session_id, session_id),
         ).fetchone()
         return int(row["max_sequence"]) + 1
 

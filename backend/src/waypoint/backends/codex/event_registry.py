@@ -12,7 +12,7 @@ import base64
 import binascii
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,6 +29,7 @@ from waypoint.backends.codex.normalize import (
 from waypoint.backends.codex.questions import async_questions, is_async_message
 from waypoint.backends.diff_preview import build_preview, files_from_unified_diff
 from waypoint.backends.events import mark_detail, mark_important, set_summary
+from waypoint.item_streams import StreamMark
 from waypoint.schemas import EventKind, SessionStatus
 
 REASONING_ITEM_KIND = "reasoning"
@@ -39,6 +40,14 @@ REASONING_DELTA_METHODS = frozenset(
         "item/reasoning/summaryPartAdded",
         "item/reasoning/textDelta",
     }
+)
+# Methods whose deltas stream a tool result's text.
+TOOL_RESULT_DELTA_METHODS = frozenset(
+    {"item/commandExecution/outputDelta", "item/fileChange/outputDelta"}
+)
+# Methods whose events hold a piece of their item's text.
+PIECE_METHODS = frozenset(
+    {"item/agentMessage/delta", *TOOL_RESULT_DELTA_METHODS, *REASONING_DELTA_METHODS}
 )
 UNKNOWN_ITEM_MAX_BYTES = 4096
 
@@ -782,3 +791,21 @@ def map_notification(
     if rendered is None:
         return None, "", SessionStatus.RUNNING
     return rendered.triple()
+
+
+def stream_mark(metadata: Mapping[str, Any]) -> StreamMark | None:
+    """What an event with this metadata says about the streaming of its items."""
+    method = metadata.get("method")
+    if not isinstance(method, str) or not method.startswith(("item/", "turn/")):
+        return None
+    payload = metadata.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
+    turn = payload.get("turn")
+    turn_id = turn.get("id") if isinstance(turn, dict) else payload.get("turnId")
+    return StreamMark(
+        piece=method in PIECE_METHODS,
+        finishes_item=method == "item/completed",
+        turn=turn_id if isinstance(turn_id, str) and turn_id else None,
+        ends_turn=method == "turn/completed",
+        starts_turn=method == "turn/started",
+    )

@@ -58,6 +58,7 @@ from waypoint.context_watch.api_models import (
     WatchStatus,
     WatchUpdateRequest,
 )
+from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY
 from waypoint.notifications.contracts import NotificationStatus
 from waypoint.presets import (
     redact_preset,
@@ -323,7 +324,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok"}
+        # ``maintenance merge-streamed-events`` refuses a running server that
+        # does not say it merges items.
+        return {"status": "ok", MERGES_ITEMS_HEALTH_KEY: "true"}
 
     @app.post("/api/auth/login")
     async def login(request: LoginRequest) -> Any:

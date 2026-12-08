@@ -81,6 +81,7 @@ from waypoint.builtin_completions import waypoint_builtin_completions
 from waypoint.context_watch.service import ContextWatchService
 from waypoint.git_meta import resolve_git_meta
 from waypoint.held import HeldQueue, UnsentMessageKeptError
+from waypoint.item_streams import ItemStreams
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.manager import ManagerRegistry
 from waypoint.notifications import (
@@ -595,6 +596,8 @@ class SessionRuntime:
         # assistant is disabled or its bootstrap failed.
         self.assistant_session_id: str | None = None
         self.registry = registry or get_registry()
+        # Merges a streamed item's events once the item finishes.
+        self.item_streams = ItemStreams(storage, self.registry)
         # Generic telemetry fact ingestion (CONTRACT.md §3). ``None`` when
         # telemetry is disabled; otherwise the runtime feeds it from its
         # event/session-update/token-ledger seams and owns its drain + prune.
@@ -4254,6 +4257,7 @@ class SessionRuntime:
         if cleanup is not None and asyncio.iscoroutinefunction(cleanup):
             await cleanup(self, session)
         self.storage.delete_session(session_id)
+        self.item_streams.forget(session_id)
         # Marked once the row is gone, so the next flush drops the session.
         self.asks.mark_dirty(session_id)
         # If this session ran `manager init` for any project(s), it owns those
@@ -6311,6 +6315,7 @@ class SessionRuntime:
             persisted = self.storage.append_event(event)
         self._append_structured_log(session_id, persisted)
         await self._publish_event(persisted)
+        self.item_streams.observe(persisted)
 
     async def _run_capture_sinks(
         self, session_id: str, metadata: dict[str, Any]

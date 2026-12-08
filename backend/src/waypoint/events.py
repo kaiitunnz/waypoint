@@ -1,4 +1,41 @@
-from typing import Any
+import itertools
+from dataclasses import dataclass
+from typing import Any, NamedTuple
+
+from waypoint.schemas import EventRecord
+
+# Set on an event that holds all of its item's events up to the sequence it names.
+# Clients replace what they hold of the item with it.
+WHOLE_ITEM_KEY = "whole_item_through"
+
+
+class ItemSpan(NamedTuple):
+    """The sequences holding one item's events."""
+
+    item_id: str
+    first_sequence: int
+    # ``None`` reads to the session's last event.
+    last_sequence: int | None = None
+    # How many events the span is expected to hold, for sizing batches.
+    rows: int = 0
+
+
+@dataclass
+class MergeStats:
+    """What merging items replaced, counted over the items merged."""
+
+    items: int = 0
+    rows_before: int = 0
+    rows_after: int = 0
+    bytes_before: int = 0
+    bytes_after: int = 0
+
+    def add(self, other: "MergeStats") -> None:
+        self.items += other.items
+        self.rows_before += other.rows_before
+        self.rows_after += other.rows_after
+        self.bytes_before += other.bytes_before
+        self.bytes_after += other.bytes_after
 
 
 def read_item_id(event: dict[str, Any]) -> str | None:
@@ -119,3 +156,55 @@ def coalesce_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
             result.append(dict(event))
 
     return result
+
+
+def _appends_to_its_item(event: dict[str, Any]) -> bool:
+    """Whether merging ``event`` into its item only adds its text at the end."""
+    if event.get("kind") == "agent_output":
+        return True
+    return is_tool_result_delta(event) and not is_todo_list_event(event)
+
+
+def _join_appends(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``events`` of one item with each run that only appends made into one event.
+
+    ``coalesce_events`` copies the text so far for every event it merges, which
+    grows with the square of a long item's pieces; a run joins once.
+    """
+    joined: list[dict[str, Any]] = []
+    for appends, run in itertools.groupby(events, key=_appends_to_its_item):
+        if not appends:
+            joined.extend(run)
+            continue
+        rows = list(run)
+        metadata: dict[str, Any] = {}
+        for row in rows:
+            metadata.update(row["metadata"])
+        joined.append(
+            {
+                **rows[-1],
+                "text": "".join(row["text"] for row in rows),
+                "metadata": metadata,
+            }
+        )
+    return joined
+
+
+def merge_item_rows(rows: list[EventRecord]) -> EventRecord:
+    """One event standing for ``rows``, the events of one ``(kind, item_id)``.
+
+    Its content is what a client that received every row shows. It takes the
+    last row's id, so a catch-up returns it to a client missing any row, and the
+    first row's sequence, so it keeps the item's place in the transcript and an
+    older page returns it to a client holding only the item's end.
+    """
+    first, last = rows[0], rows[-1]
+    merged = coalesce_events(_join_appends([row.model_dump() for row in rows]))[0]
+    through = max(last.sequence, *(row.metadata.get(WHOLE_ITEM_KEY, 0) for row in rows))
+    return last.model_copy(
+        update={
+            "text": merged["text"],
+            "metadata": {**merged["metadata"], WHOLE_ITEM_KEY: through},
+            "sequence": first.sequence,
+        }
+    )

@@ -1181,9 +1181,9 @@ including one whose completion emits no event. An event belongs to the item its
 `metadata.item_id` names, and an item's events of one kind (`agent_output`,
 `tool_result`) merge only if one of them is a piece. Codex implements it.
 
-Sockets carry every piece as it streams. Once the item has finished, or its turn
-has ended, storage holds one event per item and kind, merged by the clients' own
-rules, with:
+Sockets carry every piece as it streams. Once the item has finished, its turn
+has ended, or its session has exited, storage holds one event per item and kind,
+merged by the clients' own rules, with:
 
 - the last event's `id`, so a `cursor` catch-up returns it;
 - the first event's `sequence`, so it keeps its place in the transcript and an
@@ -1193,7 +1193,11 @@ rules, with:
   sequence.
 
 A session never reuses a sequence a merge freed.
-`waypoint maintenance merge-streamed-events` merges the items already stored.
+
+An item must not continue across a server restart. The server merges an item it
+saw begin, and leaves one with stored events before its first observed event as
+pieces. `waypoint maintenance merge-streamed-events` merges those, and every item
+the server never saw finish, such as one cut off by a crash.
 
 ## Frontend catalog
 

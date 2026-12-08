@@ -109,7 +109,7 @@ waypoint sessions approve <child-id> <decision> [--approval-id <id>]
 ```
 
 Use `events --coalesce` or raw `events` only if you need full metadata, exact
-event ordering, or duplicate diagnosis.
+event ordering, duplicate diagnosis, or per-chunk metadata.
 
 The compact `approval_request` event gives you the summary text, `tool`,
 `approval_id`, and status. If the summary is not enough to decide, rerun with

@@ -213,4 +213,15 @@ describe("trimTranscript", () => {
     expect(cut.headAtTurn).toBe(true);
   });
 
+  it("does not call a late result of a turn cut short the start of a turn", () => {
+    const { events, add, turn } = transcript();
+    turn("one", 1, "interrupted");
+    const late = add("tool_result", { item_id: "late" });
+    add("user_input", {}, "two");
+    for (let index = 0; index < 6; index += 1) add("tool_call", { item_id: `t${index}` });
+    const cut = trimTranscript(events, options({ keptMessages: 8 }))!;
+    expect(cut.events[0].sequence).toBe(late);
+    // The latest turn's start is found only by searching what is older.
+    expect(cut.headAtTurn).toBe(false);
+  });
 });

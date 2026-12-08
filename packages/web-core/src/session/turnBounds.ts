@@ -49,3 +49,11 @@ export function turnStartIndex(events: readonly EventRecord[], at: number): numb
   const message = events.findIndex((event, index) => index > end && index <= at && event.kind === "user_input");
   return message < 0 ? end + 1 : message;
 }
+
+// Whether `events[at]` starts a turn. What a turn cut short delivers afterwards does not,
+// even before the message that follows it.
+export function startsTurn(events: readonly EventRecord[], at: number): boolean {
+  if (turnStartIndex(events, at) !== at) return false;
+  const end = lastTurnEnd(events, at);
+  return end < 0 || !CUT_SHORT.has(statusOf(events[end])) || events[at].kind === "user_input";
+}

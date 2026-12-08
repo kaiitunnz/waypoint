@@ -6,7 +6,7 @@ import type { EventKind, EventRecord, EventsPage, PendingQuestionsSnapshot } fro
 import { matchApprovals, waitingPlanEvent } from "./approvals";
 import { askCardState, indexAskQuestionEvidence } from "./askQuestion";
 import { firstSequence, foldInto, minRawSequence } from "./transcript";
-import { turnStartIndex } from "./turnBounds";
+import { startsTurn, turnStartIndex } from "./turnBounds";
 
 // The limits Settings offers, in loaded events.
 export const TRIM_SIZES = ["1000", "2000", "5000"] as const;
@@ -135,7 +135,7 @@ export function trimTranscript(events: EventRecord[], options: TrimOptions): Tri
     events: rest,
     dropped: events.slice(0, cut),
     oldestSequence: minRawSequence(rest)!,
-    headAtTurn: turnStartIndex(events, cut) === cut,
+    headAtTurn: startsTurn(events, cut),
   };
 }
 

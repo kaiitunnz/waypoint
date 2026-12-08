@@ -8,13 +8,15 @@ finished items of a stored session.
 """
 
 import logging
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+import time
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from waypoint.backends.base import StreamedItems
-from waypoint.events import WHOLE_ITEM_KEY, ItemSpan
-from waypoint.schemas import EventKind, EventRecord
+from waypoint.events import WHOLE_ITEM_KEY, ItemSpan, MergeStats
+from waypoint.schemas import EventKind, EventRecord, SessionRecord, SessionStatus
 
 if TYPE_CHECKING:
     from waypoint.backends.registry import BackendRegistry
@@ -27,6 +29,13 @@ MERGES_ITEMS_HEALTH_KEY = "merges_streamed_items"
 
 # The kinds whose events a client coalesces by ``item_id``.
 ITEM_EVENT_KINDS = (EventKind.AGENT_OUTPUT, EventKind.TOOL_RESULT)
+
+# The events one maintenance transaction replaces at most, unless one item holds
+# more: the write lock is held for a batch, and the server waits for it.
+MERGE_BATCH_ROWS = 1000
+# How long the maintenance run leaves the database alone between batches.
+MERGE_BATCH_PAUSE_SECONDS = 0.05
+_WALK_PAGE_ROWS = 5000
 
 
 @dataclass(frozen=True)
@@ -120,9 +129,7 @@ class ItemStreams:
         if not spans:
             return
         try:
-            self._storage.merge_items(
-                session_id, spans, lambda event: is_piece(plugin, event)
-            )
+            self._storage.merge_items(session_id, spans, partial(is_piece, plugin))
         except Exception:
             # The events are all still there; only the merge is missing.
             log.exception("failed to merge items", extra={"session_id": session_id})
@@ -132,11 +139,18 @@ class ItemStreams:
             session = self._storage.get_session(session_id)
             if session is None:
                 return None
-            plugin = self._registry.get(session.backend)
-            self._plugins[session_id] = (
-                plugin if isinstance(plugin, StreamedItems) else None
-            )
+            self._plugins[session_id] = _streamed_items(self._registry, session)
         return self._plugins[session_id]
+
+
+def _streamed_items(
+    registry: "BackendRegistry", session: SessionRecord
+) -> StreamedItems | None:
+    try:
+        plugin = registry.get(session.backend)
+    except KeyError:
+        return None
+    return plugin if isinstance(plugin, StreamedItems) else None
 
 
 @dataclass
@@ -212,3 +226,88 @@ def finished_item_spans(
             item.rows + (span.rows if span else 0),
         )
     return sorted(spans.values(), key=lambda span: span.first_sequence)
+
+
+@dataclass
+class MaintenanceReport:
+    """What ``merge_stored_items`` merged, or would merge."""
+
+    # Sessions holding something to merge.
+    sessions: int = 0
+    stats: MergeStats = field(default_factory=MergeStats)
+    # Sessions whose latest task list had not been recorded.
+    todo_pointers: int = 0
+
+
+def _walk(
+    storage: "Storage", session_id: str
+) -> Iterator[tuple[int, EventKind, Mapping[str, Any]]]:
+    after = 0
+    while page := storage.event_marks_page(session_id, after, _WALK_PAGE_ROWS):
+        yield from page
+        after = page[-1][0]
+
+
+def _batches(spans: list[ItemSpan], rows: int) -> Iterator[list[ItemSpan]]:
+    batch: list[ItemSpan] = []
+    held = 0
+    for span in spans:
+        if batch and held + span.rows > rows:
+            yield batch
+            batch, held = [], 0
+        batch.append(span)
+        held += span.rows
+    if batch:
+        yield batch
+
+
+def merge_stored_items(
+    storage: "Storage",
+    registry: "BackendRegistry",
+    *,
+    apply: bool,
+    session_ids: Collection[str] = (),
+    on_session: Callable[[str, MergeStats], None] | None = None,
+    batch_rows: int = MERGE_BATCH_ROWS,
+    pause_seconds: float = MERGE_BATCH_PAUSE_SECONDS,
+) -> MaintenanceReport:
+    """Merge the finished items of stored sessions, and record each session's
+    latest task list.
+
+    Safe beside a running server: items that can still receive events are left
+    alone, and each batch is its own short transaction. Stopping it part way
+    leaves whole items, merged or not, so running it again finishes the job.
+    With ``apply`` false it only counts.
+    """
+    report = MaintenanceReport()
+    unrecorded = set(storage.sessions_without_todo_pointer())
+    for session in storage.list_sessions():
+        if session_ids and session.id not in session_ids:
+            continue
+        if session.id in unrecorded:
+            report.todo_pointers += 1
+            if apply:
+                storage.latest_todo_event(session.id)
+        plugin = _streamed_items(registry, session)
+        if plugin is None:
+            continue
+        spans = finished_item_spans(
+            _walk(storage, session.id),
+            plugin,
+            session_ended=session.status == SessionStatus.EXITED,
+        )
+        merged = MergeStats()
+        for batch in _batches(spans, batch_rows):
+            merged.add(
+                storage.merge_items(
+                    session.id, batch, partial(is_piece, plugin), apply=apply
+                )
+            )
+            if apply:
+                time.sleep(pause_seconds)
+        if merged.items:
+            report.sessions += 1
+            report.stats.add(merged)
+            if on_session is not None:
+                on_session(session.id, merged)
+    return report

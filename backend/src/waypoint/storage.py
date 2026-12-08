@@ -5,6 +5,7 @@ import logging
 import secrets
 import sqlite3
 import threading
+import time
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
@@ -2533,12 +2534,14 @@ class Storage:
         transaction; with ``apply`` false, nothing is written.
         """
         planned = [self._plan_merge(session_id, span, is_piece) for span in spans]
+        stats = MergeStats()
         if apply and any(planned):
             if self.connection.in_transaction:
                 self.connection.commit()
             # The events were read without the write lock, so that a long item
             # does not hold other writers up while it is joined.
             self.connection.execute("BEGIN IMMEDIATE")
+            locked_at = time.monotonic()
             try:
                 planned = [
                     (
@@ -2555,7 +2558,7 @@ class Storage:
                 self.connection.rollback()
                 raise
             self.connection.commit()
-        stats = MergeStats()
+            stats.locked_seconds = time.monotonic() - locked_at
         for merges in planned:
             stats.items += bool(merges)
             for merge in merges:

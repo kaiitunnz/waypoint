@@ -41,6 +41,8 @@ from waypoint.client import (
 )
 from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
 from waypoint.context_watch.texts import PROMPTS
+from waypoint.events import MergeStats
+from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY, merge_stored_items
 from waypoint.launch_env import validate_launch_env
 from waypoint.schemas import (
     ContextWatchGrounding,
@@ -6508,6 +6510,69 @@ def maintenance_trim_events(
         storage.close()
 
 
+def _merge_line(stats: MergeStats) -> str:
+    return (
+        f"{stats.items:,} items, {stats.rows_before:,} events -> "
+        f"{stats.rows_after:,}, {stats.bytes_before / 1e6:.1f} MB -> "
+        f"{stats.bytes_after / 1e6:.1f} MB"
+    )
+
+
+@maintenance_app.command("merge-streamed-events")
+def maintenance_merge_streamed_events(
+    ctx: typer.Context,
+    session: Annotated[
+        list[str] | None,
+        typer.Option("--session", help="Only this session. Repeatable."),
+    ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            help="Confirm the merge. Without this flag the command is a dry run.",
+        ),
+    ] = False,
+) -> None:
+    """Store each finished streamed item as one event.
+
+    Also records each session's latest task list. It leaves unfinished items
+    alone and runs beside the server, which must already run this version, as
+    must the web apps. Run it again to finish a stopped run. The file shrinks
+    after a separate `maintenance vacuum`.
+    """
+    settings = _settings_from_ctx(ctx)
+    if yes and _backend_without_item_merging(settings):
+        typer.echo(
+            "The running Waypoint server does not merge streamed items. Restart "
+            "it on this version before merging its history.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
+    storage = Storage(settings.database_path)
+    try:
+        report = merge_stored_items(
+            storage,
+            get_registry(),
+            apply=yes,
+            session_ids=set(session or ()),
+            on_session=lambda session_id, stats: typer.echo(
+                f"{session_id}: {_merge_line(stats)}"
+            ),
+        )
+    finally:
+        storage.close()
+    typer.echo(f"{report.sessions} sessions: {_merge_line(report.stats)}")
+    typer.echo(f"Sessions to record the latest task list of: {report.todo_pointers}")
+    if not yes:
+        typer.echo("Dry run. Run with --yes to merge.")
+        return
+    typer.echo(
+        f"Merged. Longest write lock: {report.stats.locked_seconds:.2f}s. Stop the "
+        "server and run `maintenance vacuum` to reclaim the file space."
+    )
+
+
 @maintenance_app.command("vacuum")
 def maintenance_vacuum(ctx: typer.Context) -> None:
     """Run SQLite VACUUM."""
@@ -6580,6 +6645,17 @@ def _backend_reachable(settings: Settings) -> bool:
     except httpx.HTTPError:
         return False
     return response.is_success
+
+
+def _backend_without_item_merging(settings: Settings) -> bool:
+    """Whether a server answers at the configured address and does not say it
+    merges streamed items, which an older version cannot be run beside."""
+    try:
+        response = httpx.get(f"{base_url(settings)}/health", timeout=5.0)
+        body = response.json()
+    except (httpx.HTTPError, ValueError):
+        return False
+    return response.is_success and body.get(MERGES_ITEMS_HEALTH_KEY) != "true"
 
 
 def _database_write_locked(settings: Settings) -> bool:

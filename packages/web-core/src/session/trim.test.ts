@@ -86,7 +86,7 @@ describe("trimTranscript", () => {
     expect(cut.events).toEqual(events.slice(three - 1));
   });
 
-  it("cuts at the message boundary where the whole turn would keep over half the size", () => {
+  it("cuts at the message boundary where the whole turn would keep over half the limit", () => {
     const { events, turn } = transcript();
     turn("long", 30);
     turn("last");

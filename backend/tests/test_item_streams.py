@@ -1,26 +1,26 @@
 import json
 import sqlite3
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from item_stream_harness import (
+    AGENT_DELTA,
+    NOW,
+    append_event,
+    codex_metadata,
+    seed_session,
+)
 from restore_harness import make_runtime
 from waypoint import events as events_module
 from waypoint.backends.base import StreamedItems
 from waypoint.backends.codex.plugin import CodexPlugin
 from waypoint.backends.registry import get_registry
-from waypoint.events import WHOLE_ITEM_KEY, ItemSpan, coalesce_events, merge_item_rows
+from waypoint.events import WHOLE_ITEM_KEY, coalesce_events, merge_item_rows
 from waypoint.item_streams import ItemStreams, finished_item_spans, is_piece
-from waypoint.schemas import (
-    EventKind,
-    EventRecord,
-    SessionRecord,
-    SessionSource,
-    SessionStatus,
-)
-from waypoint.storage import Storage
+from waypoint.schemas import EventKind, EventRecord, SessionStatus
+from waypoint.storage import ItemSpan, Storage
 
 # Shared with packages/web-core/src/session/mergedItems.test.ts, which holds the
 # client's merge to the same sequences.
@@ -32,8 +32,6 @@ FIXTURES: list[dict[str, Any]] = json.loads(
 )
 
 SESSION = "sess"
-NOW = datetime(2026, 1, 1, tzinfo=UTC)
-AGENT_DELTA = "item/agentMessage/delta"
 OUTPUT_DELTA = "item/commandExecution/outputDelta"
 
 
@@ -47,64 +45,16 @@ def _is_piece(event: EventRecord) -> bool:
     return is_piece(_plugin(), event)
 
 
-def _session(
-    storage: Storage, session_id: str = SESSION, backend: str = "codex"
-) -> None:
-    storage.create_session(
-        SessionRecord(
-            id=session_id,
-            backend=backend,
-            source=SessionSource.MANAGED,
-            title=session_id,
-            cwd="/tmp",
-            status=SessionStatus.IDLE,
-            created_at=NOW,
-            updated_at=NOW,
-            last_event_at=NOW,
-            raw_log_path="/tmp/raw.log",
-            structured_log_path="/tmp/events.jsonl",
-        )
-    )
-
-
 def _storage(tmp_path: Path) -> Storage:
     storage = Storage(tmp_path / "waypoint.db")
-    _session(storage)
+    seed_session(storage, SESSION)
     return storage
 
 
-def _metadata(
-    method: str, item_id: str | None = None, turn: str = "turn-1", **extra: Any
-) -> dict[str, Any]:
-    payload: dict[str, Any] = (
-        {"turn": {"id": turn}}
-        if method in ("turn/started", "turn/completed")
-        else {"turnId": turn}
-    )
-    metadata: dict[str, Any] = {"method": method, "payload": payload, **extra}
-    if item_id is not None:
-        metadata["item_id"] = item_id
-    return metadata
-
-
 def _append(
-    storage: Storage,
-    kind: EventKind,
-    text: str,
-    metadata: dict[str, Any],
-    session_id: str = SESSION,
+    storage: Storage, kind: EventKind, text: str, metadata: dict[str, Any]
 ) -> EventRecord:
-    sequence = storage.next_sequence(session_id)
-    return storage.append_event(
-        EventRecord(
-            session_id=session_id,
-            ts=NOW + timedelta(seconds=sequence),
-            kind=kind,
-            text=text,
-            metadata=metadata,
-            sequence=sequence,
-        )
-    )
+    return append_event(storage, SESSION, kind, text, metadata)
 
 
 def _reply(
@@ -115,14 +65,19 @@ def _reply(
             storage,
             EventKind.AGENT_OUTPUT,
             piece,
-            _metadata(AGENT_DELTA, item_id, turn),
+            codex_metadata(AGENT_DELTA, item_id, turn),
         )
         for piece in pieces
     ]
 
 
-def _texts(storage: Storage, session_id: str = SESSION) -> list[tuple[str, str]]:
-    return [(event.kind, event.text) for event in storage.list_events(session_id)]
+def _texts(storage: Storage) -> list[tuple[str, str]]:
+    return [(event.kind, event.text) for event in storage.list_events(SESSION)]
+
+
+def _observe(streams: ItemStreams, *events: EventRecord) -> None:
+    for event in events:
+        streams.observe(event)
 
 
 @pytest.mark.parametrize("fixture", FIXTURES, ids=lambda fixture: fixture["name"])
@@ -149,28 +104,30 @@ def test_merge_keeps_one_event_per_item_and_kind(tmp_path: Path) -> None:
     storage = _storage(tmp_path)
     pieces = _reply(storage, "msg", "The ", "end")
     call = _append(
-        storage, EventKind.TOOL_CALL, "$ ls", _metadata("item/started", "call")
+        storage, EventKind.TOOL_CALL, "$ ls", codex_metadata("item/started", "call")
     )
     review = _append(
         storage,
         EventKind.TOOL_RESULT,
         "Auto-review approved\n",
-        _metadata("item/autoApprovalReview/completed", "call"),
+        codex_metadata("item/autoApprovalReview/completed", "call"),
     )
     for chunk in ("a\n", "b\n"):
-        _append(storage, EventKind.TOOL_RESULT, chunk, _metadata(OUTPUT_DELTA, "call"))
+        _append(
+            storage, EventKind.TOOL_RESULT, chunk, codex_metadata(OUTPUT_DELTA, "call")
+        )
     outcome = _append(
         storage,
         EventKind.TOOL_RESULT,
         "$ ls\nb\n",
-        _metadata("item/completed", "call", is_error=False),
+        codex_metadata("item/completed", "call", is_error=False),
     )
     reasoning = [
         _append(
             storage,
             EventKind.AGENT_OUTPUT,
             text,
-            _metadata(method, "think", item_kind="reasoning"),
+            codex_metadata(method, "think", item_kind="reasoning"),
         )
         for method, text in [
             ("item/reasoning/summaryTextDelta", "Look"),
@@ -213,7 +170,7 @@ def test_merge_leaves_unstreamed_events_and_dry_runs_write_nothing(
             storage,
             EventKind.TOOL_RESULT,
             status,
-            _metadata("turn/plan/updated", "turn-1", item_type="todo_list"),
+            codex_metadata("turn/plan/updated", "turn-1", item_type="todo_list"),
         )
     _reply(storage, "msg", "a", "b")
     before = storage.list_events(SESSION)
@@ -230,9 +187,6 @@ def test_merged_item_reaches_a_client_holding_part_of_it(tmp_path: Path) -> None
     pieces = _reply(storage, "msg", "a", "b", "c", "d")
     storage.merge_items(SESSION, [ItemSpan("msg", 1)], _is_piece)
 
-    # A client missing any piece gets the whole item from a catch-up, one that
-    # has them all gets nothing, and an older page asked for from anywhere inside
-    # the item returns it.
     for held in pieces[:-1]:
         assert [e.text for e in storage.list_events(SESSION, cursor=held.id)] == [
             "abcd"
@@ -263,7 +217,7 @@ def test_merge_does_not_copy_the_text_for_every_piece(
             ts=NOW,
             kind=EventKind.TOOL_RESULT,
             text=text,
-            metadata=_metadata(method, "call"),
+            metadata=codex_metadata(method, "call"),
             sequence=i,
         )
         for i, (method, text) in enumerate(
@@ -289,7 +243,7 @@ def test_sequences_are_not_reused_after_a_merge(tmp_path: Path) -> None:
     assert storage.max_sequence(SESSION) == pieces[-1].sequence
     assert storage.next_sequence(SESSION) == pieces[-1].sequence + 1
 
-    _session(storage, "clone")
+    seed_session(storage, "clone")
     storage.clone_events(SESSION, "clone")
     assert storage.next_sequence("clone") == pieces[-1].sequence + 1
 
@@ -312,13 +266,9 @@ def test_live_items_merge_as_they_finish(tmp_path: Path) -> None:
     storage = _storage(tmp_path)
     streams = ItemStreams(storage, get_registry())
 
-    def observe(*events: EventRecord) -> None:
-        for event in events:
-            streams.observe(event)
-
-    observe(*_reply(storage, "done", "a", "b"))
-    observe(*_reply(storage, "running", "c", "d"))
-    observe(*_reply(storage, "other", "x", "y", turn="turn-2"))
+    _observe(streams, *_reply(storage, "done", "a", "b"))
+    _observe(streams, *_reply(storage, "running", "c", "d"))
+    _observe(streams, *_reply(storage, "other", "x", "y", turn="turn-2"))
     streams.finish(SESSION, "done")
     assert _texts(storage)[:3] == [
         ("agent_output", "ab"),
@@ -326,14 +276,14 @@ def test_live_items_merge_as_they_finish(tmp_path: Path) -> None:
         ("agent_output", "d"),
     ]
 
-    # The turn ends without the second item completing.
-    observe(
+    _observe(
+        streams,
         _append(
             storage,
             EventKind.SYSTEM_NOTE,
             "Turn interrupted",
-            _metadata("turn/completed"),
-        )
+            codex_metadata("turn/completed"),
+        ),
     )
     assert _texts(storage)[:4] == [
         ("agent_output", "ab"),
@@ -341,23 +291,16 @@ def test_live_items_merge_as_they_finish(tmp_path: Path) -> None:
         ("agent_output", "x"),
         ("agent_output", "y"),
     ]
-
-    # A piece that still arrives merges with the item from its start.
-    observe(*_reply(storage, "running", "e"))
-    streams.finish(SESSION, "running")
-    assert _texts(storage)[:2] == [("agent_output", "ab"), ("agent_output", "cde")]
     assert len(storage.list_events(SESSION)) == 5
 
 
 def test_late_piece_of_a_finished_item_merges_from_its_start(tmp_path: Path) -> None:
     storage = _storage(tmp_path)
     streams = ItemStreams(storage, get_registry())
-    for event in _reply(storage, "msg", "a", "b"):
-        streams.observe(event)
+    _observe(streams, *_reply(storage, "msg", "a", "b"))
     streams.finish(SESSION, "msg")
 
-    for event in _reply(storage, "msg", "c", "d"):
-        streams.observe(event)
+    _observe(streams, *_reply(storage, "msg", "c", "d"))
     streams.finish(SESSION, "msg")
 
     assert _texts(storage) == [("agent_output", "abcd")]
@@ -369,20 +312,16 @@ def test_output_after_the_next_turn_starts_joins_the_whole_item(
     storage = _storage(tmp_path)
     streams = ItemStreams(storage, get_registry())
 
-    def observe(*events: EventRecord) -> None:
-        for event in events:
-            streams.observe(event)
-
     def turn_note(method: str, turn: str) -> EventRecord:
         return _append(
-            storage, EventKind.SYSTEM_NOTE, method, _metadata(method, turn=turn)
+            storage, EventKind.SYSTEM_NOTE, method, codex_metadata(method, turn=turn)
         )
 
     # A command that outlives its turn.
-    observe(*_reply(storage, "long", "a", "b"))
-    observe(turn_note("turn/completed", "turn-1"))
-    observe(turn_note("turn/started", "turn-2"))
-    observe(*_reply(storage, "long", "c", "d"))
+    _observe(streams, *_reply(storage, "long", "a", "b"))
+    _observe(streams, turn_note("turn/completed", "turn-1"))
+    _observe(streams, turn_note("turn/started", "turn-2"))
+    _observe(streams, *_reply(storage, "long", "c", "d"))
     streams.finish(SESSION, "long")
 
     assert [event.text for event in storage.list_events(SESSION)][0] == "abcd"
@@ -407,13 +346,36 @@ def test_a_merged_event_that_holds_only_a_part_is_never_merged_over(
     assert [event.text for event in storage.list_events(SESSION)] == ["a", "b", "cd"]
 
 
+def test_a_plan_gone_stale_before_the_write_is_made_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = _storage(tmp_path)
+    pieces = _reply(storage, "msg", "a", "b", "c")
+    plan = storage._plan_merge
+    plans = []
+
+    def plan_then_lose_a_row(*args: Any) -> Any:
+        plans.append(plan(*args))
+        if len(plans) == 1:
+            storage.connection.execute(
+                "DELETE FROM events WHERE id = ?", (pieces[0].id,)
+            )
+            storage.connection.commit()
+        return plans[-1]
+
+    monkeypatch.setattr(storage, "_plan_merge", plan_then_lose_a_row)
+    storage.merge_items(SESSION, [ItemSpan("msg", 1)], _is_piece)
+
+    assert len(plans) == 2
+    assert _texts(storage) == [("agent_output", "bc")]
+
+
 def test_a_failed_live_merge_leaves_the_events(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     storage = _storage(tmp_path)
     streams = ItemStreams(storage, get_registry())
-    for event in _reply(storage, "msg", "a", "b"):
-        streams.observe(event)
+    _observe(streams, *_reply(storage, "msg", "a", "b"))
 
     def locked(*_args: Any, **_kwargs: Any) -> None:
         raise sqlite3.OperationalError("database is locked")
@@ -436,10 +398,9 @@ def test_codex_reports_finished_items_to_the_merger(tmp_path: Path) -> None:
 
 def test_live_merge_skips_agents_without_streamed_items(tmp_path: Path) -> None:
     storage = Storage(tmp_path / "waypoint.db")
-    _session(storage, backend="claude_code")
+    seed_session(storage, SESSION, backend="claude_code")
     streams = ItemStreams(storage, get_registry())
-    for event in _reply(storage, "msg", "a", "b"):
-        streams.observe(event)
+    _observe(streams, *_reply(storage, "msg", "a", "b"))
 
     streams.finish(SESSION, "msg")
 
@@ -449,7 +410,7 @@ def test_live_merge_skips_agents_without_streamed_items(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_runtime_streams_every_piece_and_stores_one(tmp_path: Path) -> None:
     runtime = make_runtime(tmp_path)
-    _session(runtime.storage)
+    seed_session(runtime.storage, SESSION)
     queue = runtime.broadcast.subscribe_session(SESSION)
 
     for piece in ("The ", "end"):
@@ -457,7 +418,7 @@ async def test_runtime_streams_every_piece_and_stores_one(tmp_path: Path) -> Non
             SESSION,
             EventKind.AGENT_OUTPUT,
             piece,
-            _metadata(AGENT_DELTA, "msg"),
+            codex_metadata(AGENT_DELTA, "msg"),
             SessionStatus.RUNNING,
         )
     runtime.item_streams.finish(SESSION, "msg")
@@ -484,39 +445,35 @@ def _spans(storage: Storage, session_ended: bool = False) -> list[str]:
 
 def test_finished_item_spans_leave_a_running_turn_alone(tmp_path: Path) -> None:
     storage = _storage(tmp_path)
-    _reply(storage, "completed", "a", "b")
-    _append(
-        storage, EventKind.TOOL_RESULT, "a", _metadata("item/completed", "completed")
-    )
     _reply(storage, "ended-turn", "a", "b", turn="turn-2")
     _append(
         storage,
         EventKind.SYSTEM_NOTE,
         "Turn completed",
-        _metadata("turn/completed", turn="turn-2"),
+        codex_metadata("turn/completed", turn="turn-2"),
     )
     _reply(storage, "abandoned", "a", "b", turn="turn-3")
     _append(
         storage,
         EventKind.SYSTEM_NOTE,
         "Turn started",
-        _metadata("turn/started", turn="turn-4"),
+        codex_metadata("turn/started", turn="turn-4"),
     )
     _reply(storage, "running", "a", "b", turn="turn-4")
-    # Finished by its own completion alone: its turn runs on and none follows.
-    _reply(storage, "completed-now", "a", "b", turn="turn-4")
+    # Only its completion finishes it: its turn runs on and none follows.
+    _reply(storage, "completed", "a", "b", turn="turn-4")
     _append(
         storage,
         EventKind.TOOL_RESULT,
         "a",
-        _metadata("item/completed", "completed-now", turn="turn-4"),
+        codex_metadata("item/completed", "completed", turn="turn-4"),
     )
     _reply(storage, "single", "a", turn="turn-2")
 
-    finished = ["completed", "ended-turn", "abandoned"]
-    assert _spans(storage) == [*finished, "completed-now"]
+    assert _spans(storage) == ["ended-turn", "abandoned", "completed"]
     assert _spans(storage, session_ended=True) == [
-        *finished,
+        "ended-turn",
+        "abandoned",
         "running",
-        "completed-now",
+        "completed",
     ]

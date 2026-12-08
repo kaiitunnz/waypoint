@@ -5,10 +5,10 @@ import logging
 import secrets
 import sqlite3
 import threading
-import time
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
@@ -19,10 +19,8 @@ from waypoint.context_watch.store import ContextWatchStore
 from waypoint.events import (
     ITEM_EVENT_KINDS,
     WHOLE_ITEM_KEY,
-    EventMark,
-    ItemSpan,
-    MergeStats,
     merge_item_rows,
+    metadata_item_id,
 )
 from waypoint.perf import debug_timer
 from waypoint.questions import (
@@ -120,8 +118,8 @@ _LIVE_SESSION_STATUSES = tuple(
 _HISTORY_PREDICATE = "status = 'exited' AND pinned_at IS NULL"
 _HISTORY_TABLE = "sessions INDEXED BY idx_sessions_history"
 
-# A session row's ``latest_todo_event_id`` when the session has no task list. Its
-# NULL means the session has not been looked through since the column was added.
+# ``latest_todo_event_id`` of a session with no task list; NULL is a session not
+# yet searched.
 _NO_TODO_EVENT = 0
 
 # ``is_todo_list_event`` in SQL, formatted with the metadata column it tests.
@@ -130,6 +128,74 @@ _TODO_EVENT_SQL = (
     "OR lower(json_extract({metadata}, '$.tool_name')) "
     "IN ('todowrite', 'default_api:todowrite')"
 )
+
+
+# Above every sequence, for a range with no upper end.
+_MAX_SQLITE_INTEGER = 2**63 - 1
+
+
+class EventMark(NamedTuple):
+    """What a walk over a stored transcript reads of one event."""
+
+    # Where the walk resumes from.
+    sequence: int
+    # Whether the event can merge into an item.
+    kind: EventKind
+    # What ``stream_mark`` reads.
+    metadata: dict[str, Any]
+
+
+class ItemSpan(NamedTuple):
+    """The sequences holding one item's events."""
+
+    # The ``item_id`` the events share.
+    item_id: str
+    # The sequence of the item's first event.
+    first_sequence: int
+    # ``None`` reads to the session's last event.
+    last_sequence: int | None = None
+    # How many events the span is expected to hold, for sizing batches.
+    rows: int = 0
+
+
+@dataclass
+class MergeStats:
+    """What merging items replaced, counted over the items merged."""
+
+    # Items merged.
+    items: int = 0
+    # Events the merged items held.
+    rows_before: int = 0
+    # Events they are stored as.
+    rows_after: int = 0
+    # Stored text and metadata of the events merged.
+    bytes_before: int = 0
+    # Stored text and metadata of the events that replace them.
+    bytes_after: int = 0
+
+    def add(self, other: "MergeStats") -> None:
+        self.items += other.items
+        self.rows_before += other.rows_before
+        self.rows_after += other.rows_after
+        self.bytes_before += other.bytes_before
+        self.bytes_after += other.bytes_after
+
+
+class _ItemMerge(NamedTuple):
+    """One item's events of one kind, about to become one event."""
+
+    # The merged event, under the id of the row it overwrites.
+    event: EventRecord
+    # Its metadata as stored.
+    metadata: str
+    # Every row merged but the last, which is overwritten.
+    replaced_ids: list[int]
+    # Stored text and metadata of every row merged.
+    bytes_before: int
+
+
+def _stored_size(text: str, metadata: str) -> int:
+    return len(text.encode()) + len(metadata.encode())
 
 
 def _history_where(exclude_sources: Sequence[str]) -> tuple[str, list[Any]]:
@@ -159,29 +225,6 @@ _ANCHOR_KINDS: frozenset[EventKind] = frozenset(
     }
 )
 
-# Above every sequence, for a range with no upper end.
-_MAX_SQLITE_INTEGER = 2**63 - 1
-
-
-def _stored_size(text: str, metadata: str) -> int:
-    return len(text.encode()) + len(metadata.encode())
-
-
-class _ItemMerge(NamedTuple):
-    """One item's events of one kind, about to become one event."""
-
-    # Where the item's events are.
-    span: ItemSpan
-    # The merged event.
-    event: EventRecord
-    # Its metadata as stored.
-    metadata: str
-    # The events the merged one replaces; it takes the place of the last.
-    replaced_ids: list[int]
-    # Stored text and metadata of every event merged.
-    bytes_before: int
-
-
 # Hard cap on raw events returned by ``list_events_by_message_count``. The
 # anchor-budget walk would otherwise scan arbitrarily far when a session
 # has no anchor events at all (tmux raw_terminal_chunk stream, history
@@ -206,9 +249,7 @@ def _anchor_key(event: EventRecord) -> tuple[str, Any]:
     - Everything else is its own message — a per-event ``sequence`` makes
       the key unique.
     """
-    metadata = event.metadata if isinstance(event.metadata, dict) else {}
-    item_id = metadata.get("item_id")
-    if isinstance(item_id, str) and item_id:
+    if item_id := metadata_item_id(event.metadata):
         if event.kind == EventKind.AGENT_OUTPUT:
             return ("agent", item_id)
         if event.kind in (EventKind.TOOL_CALL, EventKind.TOOL_RESULT):
@@ -688,9 +729,8 @@ class Storage:
         self._ensure_column("sessions", "awaiting_answer", "INTEGER NOT NULL DEFAULT 0")
         self._ensure_column("sessions", "task_dock_dismissed_sequence", "INTEGER")
         self._ensure_column("sessions", "read_at", "TEXT")
-        # The session's newest task-list event, so reading it does not read the
-        # transcript. A trigger keeps it, so it stays true whichever version of
-        # the server writes the events.
+        # The session's newest task-list event, kept by a trigger so that rows from
+        # an older server count too.
         self._ensure_column("sessions", "latest_todo_event_id", "INTEGER")
         self.connection.execute(f"""
             CREATE TRIGGER IF NOT EXISTS events_latest_todo AFTER INSERT ON events
@@ -700,8 +740,8 @@ class Storage:
                 WHERE id = NEW.session_id;
             END
             """)
-        # A sequence no new event may reuse: merging an item's events moves them
-        # to its first sequence, which can lower the highest one stored.
+        # New events are numbered above this: a merge can lower the highest
+        # sequence stored.
         self._ensure_column("sessions", "sequence_floor", "INTEGER")
         # Sessions that predate the read marker start read.
         self.connection.execute(
@@ -2345,7 +2385,7 @@ class Storage:
         Unlike ``clone_events`` (which copies another session's rows verbatim),
         the caller supplies freshly-built ``EventRecord``s whose ``sequence`` is
         ignored: sequences are (re)assigned ascending from
-        ``MAX(sequence) + 1`` for the target so seeded history slots after any
+        ``next_sequence`` for the target so seeded history slots after any
         events already present. Each row is stamped with the canonical envelope
         ``version`` like ``append_event``, but the session's
         ``last_event_at``/``updated_at``/``status`` are updated once at the end
@@ -2514,8 +2554,7 @@ class Storage:
     def event_marks_page(
         self, session_id: str, after_sequence: int, limit: int
     ) -> list[EventMark]:
-        """The marks of the events after ``after_sequence``, for walking a long
-        session without holding it all."""
+        """One page of the session's event marks after ``after_sequence``."""
         rows = self.connection.execute(
             """
             SELECT sequence, kind, metadata FROM events
@@ -2548,31 +2587,24 @@ class Storage:
         transaction; with ``apply`` false, nothing is written.
         """
         planned = [self._plan_merge(session_id, span, is_piece) for span in spans]
-        stats = MergeStats()
         if apply and any(planned):
             if self.connection.in_transaction:
                 self.connection.commit()
-            # The events were read without the write lock, so that a long item
-            # does not hold other writers up while it is joined.
-            self.connection.execute("BEGIN IMMEDIATE")
-            locked_at = time.monotonic()
-            try:
+            with self.connection:
+                self.connection.execute("BEGIN IMMEDIATE")
+                # Planned without the write lock, as joining a long item is slow;
+                # re-plan an item another process has merged since.
                 planned = [
                     (
                         merges
-                        if all(self._still_stored(session_id, m) for m in merges)
+                        if all(map(self._still_stored, merges))
                         else self._plan_merge(session_id, span, is_piece)
                     )
                     for span, merges in zip(spans, planned, strict=True)
                 ]
-                for merges in planned:
-                    for merge in merges:
-                        self._write_merge(session_id, merge)
-            except BaseException:
-                self.connection.rollback()
-                raise
-            self.connection.commit()
-            stats.batch_seconds = time.monotonic() - locked_at
+                for merge in itertools.chain.from_iterable(planned):
+                    self._write_merge(session_id, merge)
+        stats = MergeStats()
         for merges in planned:
             stats.items += bool(merges)
             for merge in merges:
@@ -2582,12 +2614,12 @@ class Storage:
                 stats.bytes_after += _stored_size(merge.event.text, merge.metadata)
         return stats
 
-    def _item_rows(
-        self, session_id: str, span: ItemSpan, columns: str
-    ) -> list[sqlite3.Row]:
-        return self.connection.execute(
-            f"""
-            SELECT {columns} FROM events
+    def _plan_merge(
+        self, session_id: str, span: ItemSpan, is_piece: Callable[[EventRecord], bool]
+    ) -> list[_ItemMerge]:
+        rows = self.connection.execute(
+            """
+            SELECT * FROM events
             WHERE session_id = ? AND sequence BETWEEN ? AND ?
               AND kind IN (?, ?)
               AND json_extract(metadata, '$.item_id') = ?
@@ -2605,11 +2637,6 @@ class Storage:
                 span.item_id,
             ),
         ).fetchall()
-
-    def _plan_merge(
-        self, session_id: str, span: ItemSpan, is_piece: Callable[[EventRecord], bool]
-    ) -> list[_ItemMerge]:
-        rows = self._item_rows(session_id, span, "*")
         events = [(self._event_from_row(row), row) for row in rows]
         merges: list[_ItemMerge] = []
         for kind in ITEM_EVENT_KINDS:
@@ -2623,7 +2650,6 @@ class Storage:
             merged = merge_item_rows([event for event, _ in group])
             merges.append(
                 _ItemMerge(
-                    span=span,
                     event=merged,
                     metadata=json.dumps(merged.metadata),
                     replaced_ids=[row["id"] for _, row in group[:-1]],
@@ -2634,10 +2660,14 @@ class Storage:
             )
         return merges
 
-    def _still_stored(self, session_id: str, merge: _ItemMerge) -> bool:
+    def _still_stored(self, merge: _ItemMerge) -> bool:
         """Whether every event ``merge`` read is still stored."""
-        stored = {row["id"] for row in self._item_rows(session_id, merge.span, "id")}
-        return {merge.event.id, *merge.replaced_ids} <= stored
+        ids = [*merge.replaced_ids, merge.event.id]
+        found = self.connection.execute(
+            "SELECT COUNT(*) FROM events WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(ids),),
+        ).fetchone()[0]
+        return found == len(ids)
 
     def _write_merge(self, session_id: str, merge: _ItemMerge) -> None:
         self.connection.execute(
@@ -2670,8 +2700,7 @@ class Storage:
         Every todo event is a full snapshot of the current list, so the
         single latest one drives the frontend's task dock regardless of
         which transcript window the client has paginated into. The session row
-        points at it; a session not looked through since the pointer was added
-        is searched once.
+        points at it; a session with no pointer yet is searched once.
         """
         pointer = self.connection.execute(
             "SELECT latest_todo_event_id FROM sessions WHERE id = ?", [session_id]
@@ -2701,8 +2730,6 @@ class Storage:
         return event
 
     def _find_latest_todo_event(self, session_id: str) -> EventRecord | None:
-        # Filtering in SQL avoids deserializing every row of a long, todo-less
-        # session.
         row = self.connection.execute(
             f"""
             SELECT * FROM events

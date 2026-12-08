@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -6,22 +5,21 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
+from item_stream_harness import (
+    AGENT_DELTA,
+    append_event,
+    codex_metadata,
+    seed_session,
+)
 from waypoint.api import create_app
 from waypoint.backends.registry import get_registry
 from waypoint.cli import app
 from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY, merge_stored_items
-from waypoint.schemas import (
-    EventKind,
-    EventRecord,
-    SessionRecord,
-    SessionSource,
-    SessionStatus,
-)
+from waypoint.schemas import EventKind, SessionStatus
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import Storage
 
 runner = CliRunner()
-NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -49,57 +47,14 @@ def _database(tmp_path: Path) -> Path:
     return tmp_path / "data" / "waypoint.db"
 
 
-def _seed(storage: Storage, session_id: str, status: SessionStatus) -> None:
-    storage.create_session(
-        SessionRecord(
-            id=session_id,
-            backend="codex",
-            source=SessionSource.MANAGED,
-            title=session_id,
-            cwd="/tmp",
-            status=status,
-            created_at=NOW,
-            updated_at=NOW,
-            last_event_at=NOW,
-            raw_log_path="/tmp/raw.log",
-            structured_log_path="/tmp/events.jsonl",
-        )
-    )
-
-
-def _append(
-    storage: Storage,
-    session_id: str,
-    kind: EventKind,
-    text: str,
-    metadata: dict[str, Any],
-) -> None:
-    session = storage.get_session(session_id)
-    assert session is not None
-    storage.append_event(
-        EventRecord(
-            session_id=session_id,
-            ts=NOW,
-            kind=kind,
-            text=text,
-            metadata={**metadata, "status": session.status},
-            sequence=storage.next_sequence(session_id),
-        )
-    )
-
-
 def _reply(storage: Storage, session_id: str, item_id: str, turn: str) -> None:
     for piece in ("one ", "two ", "three"):
-        _append(
+        append_event(
             storage,
             session_id,
             EventKind.AGENT_OUTPUT,
             piece,
-            {
-                "method": "item/agentMessage/delta",
-                "item_id": item_id,
-                "payload": {"turnId": turn},
-            },
+            codex_metadata(AGENT_DELTA, item_id, turn),
         )
 
 
@@ -108,19 +63,19 @@ def _history(tmp_path: Path) -> None:
     is still streaming."""
     (tmp_path / "data").mkdir()
     storage = Storage(_database(tmp_path))
-    _seed(storage, "ended", SessionStatus.EXITED)
+    seed_session(storage, "ended", SessionStatus.EXITED)
     _reply(storage, "ended", "first", "t1")
     _reply(storage, "ended", "second", "t1")
-    _seed(storage, "live", SessionStatus.RUNNING)
+    seed_session(storage, "live", SessionStatus.RUNNING)
     _reply(storage, "live", "done", "t1")
-    _append(
+    append_event(
         storage,
         "live",
         EventKind.SYSTEM_NOTE,
         "Turn completed",
-        {"method": "turn/completed", "payload": {"turn": {"id": "t1"}}},
+        codex_metadata("turn/completed", turn="t1"),
     )
-    _append(
+    append_event(
         storage,
         "live",
         EventKind.TOOL_RESULT,
@@ -166,7 +121,7 @@ def test_dry_run_reports_and_writes_nothing(tmp_path: Path) -> None:
     output = _run(tmp_path)
 
     assert "2 sessions: 3 items, 9 events -> 3" in output
-    assert "latest task list of: 2" in output
+    assert "to search for a task list: 2" in output
     assert "Dry run" in output
     assert len(_texts(tmp_path, "ended")) == 6
     assert len(_texts(tmp_path, "live")) == 8
@@ -192,7 +147,7 @@ def test_apply_merges_finished_items_once(tmp_path: Path) -> None:
     again = _run(tmp_path, "--yes")
 
     assert "0 sessions: 0 items" in again
-    assert "latest task list of: 0" in again
+    assert "searched for a task list: 0" in again
     assert _texts(tmp_path, "live") == MERGED_LIVE
 
 

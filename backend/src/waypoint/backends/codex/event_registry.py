@@ -793,11 +793,11 @@ def map_notification(
     return rendered.triple()
 
 
-def stream_mark(metadata: Mapping[str, Any]) -> StreamMark | None:
+def stream_mark(metadata: Mapping[str, Any]) -> StreamMark:
     """What an event with this metadata says about the streaming of its items."""
     method = metadata.get("method")
     if not isinstance(method, str) or not method.startswith(("item/", "turn/")):
-        return None
+        return StreamMark()
     payload = metadata.get("payload")
     payload = payload if isinstance(payload, dict) else {}
     turn = payload.get("turn")

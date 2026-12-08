@@ -111,9 +111,6 @@ async def test_verified_account_probe_stays_offline(
 def test_settings_resolve_inside_the_test_tree(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    # The CLI writes to whatever data directory its settings resolve to, so no
-    # test may reach a Waypoint the host runs: through its environment, its home
-    # directory, or a config file in the checkout.
     config = tmp_path / "waypoint.yaml"
     config.write_text("default_backend: codex\n", encoding="utf-8")
     tree = tmp_path_factory.getbasetemp().resolve()

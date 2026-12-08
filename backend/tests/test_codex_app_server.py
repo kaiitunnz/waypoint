@@ -1106,8 +1106,6 @@ async def test_completed_items_are_reported_even_without_an_event() -> None:
     if state.stream_task is not None:
         await state.stream_task
 
-    # Neither completion emits an event of its own; both items are still reported,
-    # each after its deltas.
     assert [entry[3]["method"] for entry in emitted] == [
         "item/agentMessage/delta",
         "item/reasoning/summaryTextDelta",

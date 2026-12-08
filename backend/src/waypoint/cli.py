@@ -41,7 +41,6 @@ from waypoint.client import (
 )
 from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
 from waypoint.context_watch.texts import PROMPTS
-from waypoint.events import MergeStats
 from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY, merge_stored_items
 from waypoint.launch_env import validate_launch_env
 from waypoint.schemas import (
@@ -54,7 +53,7 @@ from waypoint.schemas import (
     SessionStatus,
 )
 from waypoint.settings import Settings, load_settings
-from waypoint.storage import Storage
+from waypoint.storage import MergeStats, Storage
 from waypoint.telemetry.ingest import TelemetryIngester
 
 # Statuses that, by default, end a `sessions wait`: the session is idle,
@@ -4072,7 +4071,7 @@ def sessions_output(
         bool,
         typer.Option(
             "--raw",
-            help="Return all raw event deltas without coalescing.",
+            help="Return events as stored, without coalescing.",
         ),
     ] = False,
     compact: Annotated[
@@ -6535,10 +6534,10 @@ def maintenance_merge_streamed_events(
 ) -> None:
     """Store each finished streamed item as one event.
 
-    Also records each session's latest task list. It leaves unfinished items
-    alone and runs beside the server, which must already run this version, as
-    must the web apps. Run it again to finish a stopped run. The file shrinks
-    after a separate `maintenance vacuum`.
+    Also records each session's latest task list. Runs beside a server that
+    merges items; the web apps must be on its version too. Run it again to finish
+    a stopped run. Then stop the server and run `maintenance vacuum` to shrink
+    the file.
     """
     settings = _settings_from_ctx(ctx)
     if yes and _backend_may_not_merge_items(settings):
@@ -6550,9 +6549,10 @@ def maintenance_merge_streamed_events(
         )
         raise typer.Exit(code=1)
 
+    session_ids = set(session or ())
     storage = Storage(settings.database_path)
     try:
-        if unknown := [one for one in session or () if not storage.get_session(one)]:
+        if unknown := [one for one in session_ids if not storage.get_session(one)]:
             raise typer.BadParameter(
                 f"No session {', '.join(unknown)}.", param_hint="--session"
             )
@@ -6560,7 +6560,7 @@ def maintenance_merge_streamed_events(
             storage,
             get_registry(),
             apply=yes,
-            session_ids=set(session or ()),
+            session_ids=session_ids,
             on_session=lambda session_id, stats: typer.echo(
                 f"{session_id}: {_merge_line(stats)}"
             ),
@@ -6568,13 +6568,14 @@ def maintenance_merge_streamed_events(
     finally:
         storage.close()
     typer.echo(f"{report.sessions} sessions: {_merge_line(report.stats)}")
-    typer.echo(f"Sessions to record the latest task list of: {report.todo_pointers}")
+    searched = "searched" if yes else "to search"
+    typer.echo(f"Sessions {searched} for a task list: {report.todo_pointers}")
     if not yes:
         typer.echo("Dry run. Run with --yes to merge.")
         return
     typer.echo(
-        f"Merged. Longest batch: {report.stats.batch_seconds:.2f}s. Stop the "
-        "server and run `maintenance vacuum` to reclaim the file space."
+        "Merged. Stop the server and run `maintenance vacuum` to reclaim the file "
+        "space."
     )
 
 
@@ -6653,9 +6654,9 @@ def _backend_reachable(settings: Settings) -> bool:
 
 
 def _backend_may_not_merge_items(settings: Settings) -> bool:
-    """Whether a server may be running at the configured address without merging
-    streamed items, which makes it unsafe to merge beside. Only a refused
-    connection or a server that says it merges them rules that out."""
+    """Whether a server that ignores the sequence floor may be running at the
+    configured address. Only a refused connection or a server that says it merges
+    streamed items rules that out."""
     try:
         response = httpx.get(f"{base_url(settings)}/health", timeout=5.0)
         body = response.json()

@@ -258,7 +258,7 @@ class StreamMark:
     piece: bool = False
     # Nothing more streams into the event's item.
     finishes_item: bool = False
-    # The turn the event belongs to.
+    # The turn the event names, if any.
     turn: str | None = None
     # ``turn`` is over; an item of it that still streams merges again when it
     # finishes.
@@ -273,9 +273,9 @@ class StreamedItems(Protocol):
     merges into one once the item has finished (see ``waypoint.item_streams``).
     The agent also tells the runtime when it finishes an item."""
 
-    def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark | None:
-        """What an event with this metadata says about streaming, or ``None``.
-        Pure; it reads stored events as well as live ones."""
+    def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark:
+        """What an event with this metadata says about streaming. Pure; it reads
+        stored events as well as live ones."""
         ...
 
 

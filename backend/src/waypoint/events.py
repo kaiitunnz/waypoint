@@ -1,7 +1,6 @@
 import itertools
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Any, NamedTuple
+from typing import Any
 
 from waypoint.schemas import EventKind, EventRecord
 
@@ -12,68 +11,12 @@ WHOLE_ITEM_KEY = "whole_item_through"
 ITEM_EVENT_KINDS = (EventKind.AGENT_OUTPUT, EventKind.TOOL_RESULT)
 
 
-class EventMark(NamedTuple):
-    """What a walk over a stored transcript reads of one event."""
-
-    # The event's place in its session.
-    sequence: int
-    # The event's kind.
-    kind: EventKind
-    # The event's metadata.
-    metadata: dict[str, Any]
-
-
-class ItemSpan(NamedTuple):
-    """The sequences holding one item's events."""
-
-    # The ``item_id`` the events share.
-    item_id: str
-    # The sequence of the item's first event.
-    first_sequence: int
-    # ``None`` reads to the session's last event.
-    last_sequence: int | None = None
-    # How many events the span is expected to hold, for sizing batches.
-    rows: int = 0
-
-
-@dataclass
-class MergeStats:
-    """What merging items replaced, counted over the items merged."""
-
-    # Items merged.
-    items: int = 0
-    # Events the merged items held.
-    rows_before: int = 0
-    # Events they are stored as.
-    rows_after: int = 0
-    # Stored text and metadata of the events merged.
-    bytes_before: int = 0
-    # Stored text and metadata of the events that replace them.
-    bytes_after: int = 0
-    # The longest one batch took to commit, from taking the write lock; the
-    # commit's checkpoint, which holds no writer up, is counted too.
-    batch_seconds: float = 0.0
-
-    def add(self, other: "MergeStats") -> None:
-        self.items += other.items
-        self.rows_before += other.rows_before
-        self.rows_after += other.rows_after
-        self.bytes_before += other.bytes_before
-        self.bytes_after += other.bytes_after
-        self.batch_seconds = max(self.batch_seconds, other.batch_seconds)
-
-
 def metadata_item_id(metadata: Mapping[str, Any]) -> str | None:
     """The item an event with this metadata belongs to."""
     item_id = metadata.get("item_id")
     if isinstance(item_id, str) and item_id:
         return item_id
     return None
-
-
-def read_item_id(event: dict[str, Any]) -> str | None:
-    """Extract item_id from event metadata."""
-    return metadata_item_id(event.get("metadata", {}))
 
 
 def is_tool_result_delta(event: dict[str, Any]) -> bool:
@@ -156,7 +99,7 @@ def coalesce_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
             seen_sequences.add(seq)
 
         kind = event.get("kind")
-        item_id = read_item_id(event)
+        item_id = metadata_item_id(event.get("metadata", {}))
 
         if kind in ITEM_EVENT_KINDS and item_id:
             key = (kind, item_id)
@@ -189,9 +132,7 @@ def coalesce_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _appends_to_its_item(event: dict[str, Any]) -> bool:
     """Whether merging ``event`` into its item only adds its text at the end."""
-    if event.get("kind") == "agent_output":
-        return True
-    return is_tool_result_delta(event) and not is_todo_list_event(event)
+    return event.get("kind") == "agent_output" or is_tool_result_delta(event)
 
 
 def _join_appends(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -229,11 +170,10 @@ def merge_item_rows(rows: list[EventRecord]) -> EventRecord:
     """
     first, last = rows[0], rows[-1]
     merged = coalesce_events(_join_appends([row.model_dump() for row in rows]))[0]
-    through = max(last.sequence, *(row.metadata.get(WHOLE_ITEM_KEY, 0) for row in rows))
     return last.model_copy(
         update={
             "text": merged["text"],
-            "metadata": {**merged["metadata"], WHOLE_ITEM_KEY: through},
+            "metadata": {**merged["metadata"], WHOLE_ITEM_KEY: last.sequence},
             "sequence": first.sequence,
         }
     )

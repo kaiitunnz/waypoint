@@ -1020,8 +1020,8 @@ class CodexAppServerAdapter:
         *,
         settle: bool,
     ) -> None:
-        """Emit one notification, then report an item it completed: a completed
-        item receives no more deltas, even when it emits no event of its own."""
+        """Emit one notification, then report the item it completed, so a merge
+        sees every event of it. A completion may emit no event."""
         await self._emit_rendered(state, method, payload, settle=settle)
         if method != "item/completed" or self._finish_item is None:
             return

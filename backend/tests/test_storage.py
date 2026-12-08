@@ -1069,28 +1069,12 @@ def test_latest_todo_event_follows_the_newest_task_event(tmp_path) -> None:
     assert cloned is not None and cloned.text == "three"
 
 
-def test_latest_todo_event_searches_a_session_without_tasks_once(tmp_path) -> None:
-    storage, now = _seed_session(tmp_path)
-    _append(
-        storage,
-        "sess",
-        sequence=1,
-        kind=EventKind.AGENT_OUTPUT,
-        text="no tasks here",
-        ts=now,
-    )
-    storage.connection.execute("UPDATE sessions SET latest_todo_event_id = NULL")
-    storage.connection.commit()
-    assert storage.latest_todo_event("sess") is None
-
-    statements: list[str] = []
-    storage.connection.set_trace_callback(statements.append)
-
-    assert storage.latest_todo_event("sess") is None
-    assert not [statement for statement in statements if "json_extract" in statement]
-
-
-def test_latest_todo_event_searches_an_older_session_once(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("metadata", "expected"), [({}, None), ({"tool_name": "TodoWrite"}, "list")]
+)
+def test_latest_todo_event_searches_a_session_once(
+    tmp_path, metadata: dict[str, object], expected: str | None
+) -> None:
     storage, now = _seed_session(tmp_path)
     _append(
         storage,
@@ -1099,17 +1083,16 @@ def test_latest_todo_event_searches_an_older_session_once(tmp_path) -> None:
         kind=EventKind.TOOL_CALL,
         text="list",
         ts=now,
-        metadata={"tool_name": "TodoWrite"},
+        metadata=metadata,
     )
-    # As a database from before the pointer column: the session was never looked
-    # through.
+    # As a database from before the pointer column.
     storage.connection.execute("UPDATE sessions SET latest_todo_event_id = NULL")
     storage.connection.commit()
     assert storage.sessions_without_todo_pointer() == ["sess"]
 
     found = storage.latest_todo_event("sess")
 
-    assert found is not None and found.text == "list"
+    assert (found.text if found else None) == expected
     assert storage.sessions_without_todo_pointer() == []
     statements: list[str] = []
     storage.connection.set_trace_callback(statements.append)

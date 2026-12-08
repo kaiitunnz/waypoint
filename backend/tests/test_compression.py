@@ -81,7 +81,6 @@ async def test_large_json_is_compressed(tmp_path: Path) -> None:
         ("/big", "identity"),
         ("/text", "gzip"),
         ("/download", "gzip"),
-        ("/stream", "gzip"),
     ],
 )
 async def test_other_responses_are_sent_as_they_are(

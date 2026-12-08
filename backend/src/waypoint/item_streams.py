@@ -1,11 +1,4 @@
-"""Merging a streamed item's events into one once the item has finished.
-
-An agent whose items arrive as many events implements ``StreamedItems``; its
-``stream_mark`` says, for a live or a stored event, which events are pieces of an
-item and which show that an item can receive no more. ``ItemStreams`` merges
-items as the running backend sees them finish; ``finished_item_spans`` finds the
-finished items of a stored session.
-"""
+"""Merging a streamed item's events into one once the item has finished."""
 
 import logging
 import time
@@ -13,47 +6,35 @@ from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING
 
 from waypoint.backends.base import StreamedItems
-from waypoint.events import (
-    ITEM_EVENT_KINDS,
-    WHOLE_ITEM_KEY,
-    EventMark,
-    ItemSpan,
-    MergeStats,
-    metadata_item_id,
-)
+from waypoint.backends.registry import BackendRegistry
+from waypoint.events import ITEM_EVENT_KINDS, metadata_item_id
 from waypoint.schemas import EventKind, EventRecord, SessionRecord, SessionStatus
-
-if TYPE_CHECKING:
-    from waypoint.backends.registry import BackendRegistry
-    from waypoint.storage import Storage
+from waypoint.storage import EventMark, ItemSpan, MergeStats, Storage
 
 log = logging.getLogger(__name__)
 
-# The key a server's ``/health`` carries when it merges finished items.
+# A server whose ``/health`` lacks this ignores the sequence floor.
 MERGES_ITEMS_HEALTH_KEY = "merges_streamed_items"
 
-# The events one maintenance transaction replaces at most, unless one item holds
-# more: the write lock is held for a batch, and the server waits for it.
+# Events per maintenance transaction, which blocks the server's writes; a larger
+# item is a batch of its own.
 MERGE_BATCH_ROWS = 1000
-# How long the maintenance run leaves the database alone between batches.
+# Lets the server's writes in between batches.
 MERGE_BATCH_PAUSE_SECONDS = 0.05
-# How many events the maintenance walk reads at a time.
 _WALK_PAGE_ROWS = 5000
 
 
 def is_piece(plugin: StreamedItems, event: EventRecord) -> bool:
-    mark = plugin.stream_mark(event.metadata)
-    return mark is not None and mark.piece
+    return plugin.stream_mark(event.metadata).piece
 
 
 @dataclass
-class _OpenItem:
-    # The sequence of the item's first event.
+class _LiveItem:
+    # Where every merge of the item starts.
     first_sequence: int
-    # The turn the item streams in.
+    # The end of this turn merges the item.
     turn: str | None
     # Whether events have arrived since the item was last merged.
     unmerged: bool = True
@@ -62,18 +43,15 @@ class _OpenItem:
 class ItemStreams:
     """Merges the items of running sessions as they finish.
 
-    It remembers where each item of a live session starts, so a merge reads only
-    that item's stretch of the transcript. It remembers a finished item too: a
-    command can outlive its turn, and every merge of an item must start at its
-    first event. The memory lasts as long as the backend: a restart ends the agent
-    processes, and with them their items, which
-    ``waypoint maintenance merge-streamed-events`` then covers.
+    A finished item stays remembered: a command can outlive its turn, and every
+    merge of an item starts at its first event. A restart forgets them all;
+    ``waypoint maintenance merge-streamed-events`` covers what is left.
     """
 
-    def __init__(self, storage: "Storage", registry: "BackendRegistry") -> None:
+    def __init__(self, storage: Storage, registry: BackendRegistry) -> None:
         self._storage = storage
         self._registry = registry
-        self._open: defaultdict[str, dict[str, _OpenItem]] = defaultdict(dict)
+        self._items: defaultdict[str, dict[str, _LiveItem]] = defaultdict(dict)
         self._plugins: dict[str, StreamedItems | None] = {}
 
     def observe(self, event: EventRecord) -> None:
@@ -82,38 +60,37 @@ class ItemStreams:
         if plugin is None:
             return
         mark = plugin.stream_mark(event.metadata)
-        turn = mark.turn if mark is not None else None
         item_id = metadata_item_id(event.metadata)
         if item_id is not None and event.kind in ITEM_EVENT_KINDS:
-            items = self._open[event.session_id]
+            items = self._items[event.session_id]
             if (item := items.get(item_id)) is None:
-                items[item_id] = _OpenItem(event.sequence, turn)
+                items[item_id] = _LiveItem(event.sequence, mark.turn)
             else:
                 item.unmerged = True
-        if mark is not None and mark.ends_turn and turn is not None:
+        if mark.ends_turn and mark.turn is not None:
             self._merge(
                 event.session_id,
                 plugin,
                 {
-                    open_id: item
-                    for open_id, item in self._open.get(event.session_id, {}).items()
-                    if item.turn == turn
+                    live_id: item
+                    for live_id, item in self._items.get(event.session_id, {}).items()
+                    if item.turn == mark.turn
                 },
             )
 
     def finish(self, session_id: str, item_id: str) -> None:
         """Merge an item the agent says has finished."""
-        item = self._open.get(session_id, {}).get(item_id)
+        item = self._items.get(session_id, {}).get(item_id)
         plugin = self._plugin(session_id)
         if item is not None and plugin is not None:
             self._merge(session_id, plugin, {item_id: item})
 
     def forget(self, session_id: str) -> None:
-        self._open.pop(session_id, None)
+        self._items.pop(session_id, None)
         self._plugins.pop(session_id, None)
 
     def _merge(
-        self, session_id: str, plugin: StreamedItems, items: dict[str, _OpenItem]
+        self, session_id: str, plugin: StreamedItems, items: dict[str, _LiveItem]
     ) -> None:
         spans: list[ItemSpan] = []
         for item_id, item in items.items():
@@ -125,7 +102,7 @@ class ItemStreams:
         try:
             self._storage.merge_items(session_id, spans, partial(is_piece, plugin))
         except Exception:
-            # The events are all still there; only the merge is missing.
+            # A failed merge loses nothing.
             log.exception("failed to merge items", extra={"session_id": session_id})
 
     def _plugin(self, session_id: str) -> StreamedItems | None:
@@ -138,7 +115,7 @@ class ItemStreams:
 
 
 def _streamed_items(
-    registry: "BackendRegistry", session: SessionRecord
+    registry: BackendRegistry, session: SessionRecord
 ) -> StreamedItems | None:
     try:
         plugin = registry.get(session.backend)
@@ -151,7 +128,7 @@ def _streamed_items(
 class _StoredItem:
     # The sequence of the item's first event.
     first_sequence: int
-    # The sequence of its last, counting what a merged event holds.
+    # The sequence of its last event.
     last_sequence: int
     # The turn it streamed in, where an event of it names one.
     turn: str | None = None
@@ -181,23 +158,20 @@ def finished_item_spans(
     for sequence, kind, metadata in events:
         mark = plugin.stream_mark(metadata)
         item_id = metadata_item_id(metadata)
-        if mark is not None:
-            if mark.finishes_item and item_id is not None:
-                completed.add(item_id)
-            if mark.ends_turn and mark.turn is not None:
-                ended_turns.add(mark.turn)
-            if mark.starts_turn:
-                last_turn_start = sequence
+        if mark.finishes_item and item_id is not None:
+            completed.add(item_id)
+        if mark.ends_turn and mark.turn is not None:
+            ended_turns.add(mark.turn)
+        if mark.starts_turn:
+            last_turn_start = sequence
         if item_id is None or kind not in ITEM_EVENT_KINDS:
             continue
-        item = items.get((item_id, kind))
-        if item is None:
+        if (item := items.get((item_id, kind))) is None:
             item = items[(item_id, kind)] = _StoredItem(sequence, sequence)
         item.rows += 1
-        item.last_sequence = max(sequence, metadata.get(WHOLE_ITEM_KEY, 0))
-        if mark is not None:
-            item.turn = item.turn or mark.turn
-            item.has_piece = item.has_piece or mark.piece
+        item.last_sequence = sequence
+        item.turn = item.turn or mark.turn
+        item.has_piece = item.has_piece or mark.piece
 
     ended = session_ended()
     spans: dict[str, ItemSpan] = {}
@@ -211,18 +185,12 @@ def finished_item_spans(
             or last_turn_start > item.last_sequence
         ):
             continue
-        if (span := spans.get(item_id)) is None:
-            spans[item_id] = ItemSpan(
-                item_id, item.first_sequence, item.last_sequence, item.rows
-            )
-        else:
-            spans[item_id] = ItemSpan(
-                item_id,
-                min(item.first_sequence, span.first_sequence),
-                max(item.last_sequence, span.last_sequence or 0),
-                item.rows + span.rows,
-            )
-    return sorted(spans.values(), key=lambda span: span.first_sequence)
+        span = spans.get(item_id) or ItemSpan(item_id, item.first_sequence)
+        spans[item_id] = span._replace(
+            last_sequence=max(item.last_sequence, span.last_sequence or 0),
+            rows=span.rows + item.rows,
+        )
+    return list(spans.values())
 
 
 @dataclass
@@ -233,18 +201,18 @@ class MaintenanceReport:
     sessions: int = 0
     # What was merged across them.
     stats: MergeStats = field(default_factory=MergeStats)
-    # Sessions whose latest task list had not been recorded.
+    # Sessions not yet searched for a task list.
     todo_pointers: int = 0
 
 
-def _walk(storage: "Storage", session_id: str) -> Iterator[EventMark]:
+def _walk(storage: Storage, session_id: str) -> Iterator[EventMark]:
     after = 0
     while page := storage.event_marks_page(session_id, after, _WALK_PAGE_ROWS):
         yield from page
         after = page[-1].sequence
 
 
-def _has_exited(storage: "Storage", session_id: str) -> bool:
+def _has_exited(storage: Storage, session_id: str) -> bool:
     session = storage.get_session(session_id)
     return session is not None and session.status == SessionStatus.EXITED
 
@@ -263,8 +231,8 @@ def _batches(spans: list[ItemSpan], rows: int) -> Iterator[list[ItemSpan]]:
 
 
 def merge_stored_items(
-    storage: "Storage",
-    registry: "BackendRegistry",
+    storage: Storage,
+    registry: BackendRegistry,
     *,
     apply: bool,
     session_ids: Collection[str] = (),
@@ -272,13 +240,10 @@ def merge_stored_items(
     batch_rows: int = MERGE_BATCH_ROWS,
     pause_seconds: float = MERGE_BATCH_PAUSE_SECONDS,
 ) -> MaintenanceReport:
-    """Merge the finished items of stored sessions, and record each session's
-    latest task list.
+    """Merge the finished items of stored sessions and record each session's
+    latest task list; with ``apply`` false, only count.
 
-    Safe beside a running server: items that can still receive events are left
-    alone, and each batch is its own short transaction. Stopping it part way
-    leaves whole items, merged or not, so running it again finishes the job.
-    With ``apply`` false it only counts.
+    Safe beside a running server, and a stopped run finishes when run again.
     """
     report = MaintenanceReport()
     unrecorded = set(storage.sessions_without_todo_pointer())
@@ -288,6 +253,7 @@ def merge_stored_items(
         if session.id in unrecorded:
             report.todo_pointers += 1
             if apply:
+                # Reading it records it.
                 storage.latest_todo_event(session.id)
         plugin = _streamed_items(registry, session)
         if plugin is None:

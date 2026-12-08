@@ -6,8 +6,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 
 class JsonGZipMiddleware(GZipMiddleware):
-    """Starlette's gzip held to JSON responses: downloads of any other type pass
-    through untouched. WebSockets are not HTTP and are never touched."""
+    """Starlette's gzip, for JSON responses only."""
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or "gzip" not in Headers(scope=scope).get(
@@ -31,8 +30,7 @@ class _JsonGZipResponder(GZipResponder):
                 "content-type", ""
             )
             media_type = content_type.partition(";")[0].strip().lower()
-            # Starlette filters by exclusion alone, so anything else is excluded
-            # as it is seen.
+            # Starlette can only exclude types, so exclude this response's.
             if media_type != "application/json" and not media_type.endswith("+json"):
                 self.exclude_content_types = (media_type,)
         await super().send_with_compression(message)

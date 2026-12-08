@@ -899,7 +899,7 @@ class CodexPlugin(DefaultLaunchContract):
             or event.metadata.get("plan_decision") is not None
         )
 
-    def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark | None:
+    def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark:
         return stream_mark(metadata)
 
     async def maybe_handle_input(

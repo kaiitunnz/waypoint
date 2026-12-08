@@ -2631,9 +2631,9 @@ class Storage:
         write lock. An item over ``budget.bytes`` by itself is not written and
         counts as deferred. The transaction starts no further item once it has
         held the lock for ``budget.seconds`` or would write more than
-        ``budget.bytes``, and ``left`` holds the spans it did not reach. A write
-        that has begun finishes: the lock is held for the budget and one item's
-        write at most.
+        ``budget.bytes``, and ``left`` holds the spans it did not reach that have
+        something to merge. A write that has begun finishes: the lock is held for
+        the budget and one item's write at most.
         """
         planned = [self._plan_merge(session_id, span, is_piece) for span in spans]
         stats = MergeStats()

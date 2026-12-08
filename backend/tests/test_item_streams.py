@@ -803,6 +803,36 @@ def test_an_item_over_the_budget_by_itself_is_deferred_untouched(
     assert storage.merge_items(SESSION, spans, _is_piece).items == 1
 
 
+def test_an_item_whose_replan_outgrows_the_budget_is_deferred_not_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = _storage(tmp_path)
+    spans = _replies(storage, "one", "two")
+    budget = LockBudget(99, 2 * _merged_size(storage, spans[0]) + 10)
+    plan = storage._plan_merge
+    plans = 0
+
+    def plan_then_grow(*args: Any) -> Any:
+        nonlocal plans
+        plans += 1
+        merges = plan(*args)
+        if plans <= len(spans):
+            return merges
+        # Another process has grown the item since it was planned.
+        return [
+            merge._replace(event=merge.event.model_copy(update={"text": "x" * 1000}))
+            for merge in merges
+        ]
+
+    monkeypatch.setattr(storage, "_plan_merge", plan_then_grow)
+    monkeypatch.setattr(storage, "_still_stored", lambda _merge: False)
+
+    stats = storage.merge_items(SESSION, spans, _is_piece, budget=budget)
+
+    assert (stats.items, stats.deferred, stats.left) == (0, 2, [])
+    assert [text for _, text in _texts(storage)] == ["a", "a", "a", "a"]
+
+
 def test_an_item_deferred_beyond_a_break_is_counted_once(tmp_path: Path) -> None:
     storage = Storage(tmp_path / "waypoint.db")
     seed_session(storage, SESSION, SessionStatus.EXITED)

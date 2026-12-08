@@ -102,11 +102,12 @@ export function foldOlderEvents(
   older: EventRecord[],
 ): EventRecord[] {
   // `older` arrives ascending, each `sequence` before `current`'s; a whole item
-  // among them may also hold what `current` does. Older events sharing an item_id are replayed through mergeEvents
-  // into one accumulator per target, which is then merged ahead of the matching
-  // current entry, so the result equals a forward merge in true sequence order.
-  // Prepending text instead would skip mergeEventText's per-kind rules, e.g. an
-  // accumulated tool_result delta wins over a later snapshot.
+  // among them may also hold what `current` does. Older events sharing an
+  // item_id are replayed through mergeEvents into one accumulator per target,
+  // which is then merged ahead of the matching current entry, so the result
+  // equals a forward merge in true sequence order. Prepending text instead would
+  // skip mergeEventText's per-kind rules, e.g. an accumulated tool_result delta
+  // wins over a later snapshot.
   const seenIds = new Set<number>();
   const seenSequences = new Set<number>();
   for (const event of current) {

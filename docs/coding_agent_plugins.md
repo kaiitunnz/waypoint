@@ -1174,11 +1174,12 @@ from [`base.py`](../backend/src/waypoint/backends/base.py) on its agent plugin:
 def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark: ...
 ```
 
-It is pure and reads live and stored events alike. The agent also calls
+It is pure and reads live and stored events alike. Its `StreamMark` marks pieces,
+item completion, and the start and end of turns. The agent also calls
 `runtime.item_streams.finish(session_id, item_id)` when an item finishes,
 including one whose completion emits no event. An event belongs to the item its
 `metadata.item_id` names, and an item's events of one kind (`agent_output`,
-`tool_result`) merge only if one of them is a `piece`. Codex implements it.
+`tool_result`) merge only if one of them is a piece. Codex implements it.
 
 Sockets carry every piece as it streams. Once the item has finished, or its turn
 has ended, storage holds one event per item and kind, merged by the clients' own

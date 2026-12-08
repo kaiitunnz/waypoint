@@ -35,7 +35,8 @@ def _load(name: str) -> str:
 
 
 # AskUserQuestion popups captured from Claude Code 2.1.339 with a raw `claude` in
-# a private tmux server.
+# a private tmux server. A multiple-choice tab ends in "Space to toggle", the
+# others in "Enter to select".
 _QUESTION_LAYOUTS = [
     "question_multi.txt",
     "question_multi_ansi.txt",
@@ -52,7 +53,8 @@ _QUESTION_LAYOUTS = [
     "question_yes_no_multi.txt",
 ]
 # The cursor on the confirm row or in the free-text row: the footer carries
-# neither "Space to toggle" nor "Enter to select", and the person is typing.
+# neither "Space to toggle" nor "Enter to select", and the person is driving the
+# popup.
 _HUMAN_DRIVEN_QUESTION_STATES = [
     "question_multi_confirm_row.txt",
     "question_multi_free_text.txt",
@@ -139,20 +141,6 @@ def test_question_dialog_not_mistaken_for_approval() -> None:
     # not a permission prompt; parse_approval must reject it so the tailer Escs
     # it rather than firing an approve/decline digit at it.
     assert parse_approval(_load("question_dialog.txt")) is None
-
-
-@pytest.mark.parametrize(
-    "fixture",
-    [
-        "question_multi.txt",
-        "question_form_multi_first.txt",
-        "question_form_single_first_multi_tab.txt",
-    ],
-)
-def test_multiple_choice_tab_has_no_select_footer(fixture: str) -> None:
-    screen = _load(fixture)
-    assert "Space to toggle" in screen and "Enter to select" not in screen
-    assert classify(screen) is PaneScreen.QUESTION
 
 
 def test_yes_no_question_is_not_an_approval() -> None:

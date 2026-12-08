@@ -604,8 +604,9 @@ def classify(screen: str) -> PaneScreen:
 
 
 def _is_multiple_choice_tab(lines: list[str]) -> bool:
-    """Whether the popup below the last rule is a multiple-choice tab; a footer
-    or checkbox rows quoted higher up do not count."""
+    """Whether the popup below the last rule (the whole region when no rule shows,
+    as for a popup taller than the pane) is a multiple-choice tab; a footer or
+    checkbox rows quoted above its top rule do not count."""
     top = _last_rule_index(lines)
     popup = lines[top + 1 :] if top is not None else lines
     text = "\n".join(popup)

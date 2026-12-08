@@ -34,6 +34,8 @@ export interface InspectorProps {
   surface: "pane" | "sheet";
   session: SessionRecord;
   events: EventRecord[];
+  // Launches of running background tasks that a trim dropped from `events`.
+  carriedTasks: EventRecord[];
   latestTodo: EventRecord | null;
   heldMessages: HeldMessage[];
   scheduled: ScheduledMessages;
@@ -53,6 +55,7 @@ export function Inspector({
   surface,
   session,
   events,
+  carriedTasks,
   latestTodo,
   heldMessages,
   scheduled,
@@ -71,7 +74,7 @@ export function Inspector({
   const changes = useMemo(() => summarizeChanges(explorer.git), [explorer.git]);
   const progress = useMemo(() => summarizeTodos(readTodoEntries(currentTodoEvent(events, latestTodo))), [events, latestTodo]);
   const exited = isExitedSession(session);
-  const background = useMemo(() => backgroundTasks(events, { exited }), [events, exited]);
+  const background = useMemo(() => backgroundTasks([...carriedTasks, ...events], { exited }), [carriedTasks, events, exited]);
   const hasBackground = background.running.length + background.finished.length > 0;
   const targetName = launchTargets.targets.find((target) => target.id === session.launch_target_id)?.name ?? null;
   const details = useMemo(

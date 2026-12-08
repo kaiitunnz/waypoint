@@ -27,6 +27,10 @@ interface TranscriptProps {
   onLoadOlder: () => void;
   hiddenCount: number;
   onShowAll: () => void;
+  // A change sends the view back to the end.
+  jumps: number;
+  // Told when the view starts or stops following the end. Must be stable.
+  onFollow: (following: boolean) => void;
   pending: PendingSend[];
   // The running turn, shown in a row at the transcript's end.
   runningTurn: WorkingTurn | null;
@@ -49,12 +53,23 @@ export function Transcript({
   onLoadOlder,
   hiddenCount,
   onShowAll,
+  jumps,
+  onFollow,
   pending,
   runningTurn,
   reveal,
   onRevealed,
 }: TranscriptProps) {
-  const { scroller, content, log, away, onScroll, hold, jumpToEnd, reveal: bringIntoView } = useTranscriptScroll(turns, pending.length);
+  const {
+    scroller,
+    content,
+    log,
+    away,
+    onScroll,
+    hold,
+    jumpToEnd,
+    reveal: bringIntoView,
+  } = useTranscriptScroll(turns, pending.length, { jumps, onFollow });
 
   useEffect(() => {
     if (!reveal) return;

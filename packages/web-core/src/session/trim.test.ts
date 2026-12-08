@@ -165,7 +165,7 @@ describe("trimTranscript", () => {
     expect(first(events)).toBeLessThan(kept);
   });
 
-  it("keeps the plan waiting for approval where the session can approve it", () => {
+  it("keeps the plan waiting for approval only where the screen offers a decision on it", () => {
     const { events, add, turn } = transcript();
     turn("one");
     const start = add("user_input");

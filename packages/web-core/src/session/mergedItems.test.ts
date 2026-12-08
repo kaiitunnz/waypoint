@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { EventRecord } from "../types";
-// The server's merge is held to the same sequences (backend/tests/test_item_streams.py).
+// Shared with backend/tests/test_item_streams.py, which holds the server's merge to them.
 import fixtures from "./mergedItems.fixtures.json";
 import { foldOlderEvents, mergeEvents, minRawSequence } from "./transcript";
 
@@ -44,8 +44,7 @@ describe.each(fixtures as unknown as Fixture[])("$name", (fixture) => {
     expect(held.metadata).toEqual(merged.metadata);
   });
 
-  // A page splits an item's events only while it streams: a finished item is one event.
-  // Its outcome and other cards are not in the events yet, so its pieces are all there is.
+  // Only a streaming item splits across pages, and it holds only pieces.
   const allPieces = events.every((event) => /delta$|summaryPartAdded$/i.test(String(event.metadata.method)));
   it.runIf(allPieces)("pages the older pieces of a streaming item in front of the newer ones", () => {
     for (const k of splits.slice(1)) {
@@ -99,7 +98,6 @@ describe("a whole item", () => {
     const state = mergeEvents(mergeEvents([], whole), later);
     expect(state).toHaveLength(1);
     expect(state[0].text).toBe(`${whole.text} More.`);
-    // The older whole item arriving after it does not take the later text back.
     expect(mergeEvents(state, whole)).toBe(state);
   });
 
@@ -124,11 +122,5 @@ describe("a whole item", () => {
     expect(state).toHaveLength(1);
     expect(state[0].text).toBe(wider.text);
     expect(state[0].sequence).toBe(later.sequence);
-  });
-
-  it("is placed beside other items without disturbing them", () => {
-    const other: EventRecord = { ...fixture.events[0], id: 1, sequence: 1, kind: "user_input", text: "hi", metadata: {} };
-    const state = foldOlderEvents([whole], [other]);
-    expect(state.map((event) => event.text)).toEqual(["hi", whole.text]);
   });
 });

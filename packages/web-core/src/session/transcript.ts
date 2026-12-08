@@ -43,7 +43,8 @@ export function primaryEvent(item: LeafItem): EventRecord {
 }
 
 // A stable React key for an entry: it survives later events being appended and
-// streamed deltas being merged in (a merged event keeps its first id, not its sequence).
+// streamed deltas being merged in (an entry folded from deltas keeps its first id, not its
+// sequence).
 export function itemKey(item: TranscriptItem): string {
   switch (item.kind) {
     case "single":
@@ -83,7 +84,7 @@ function asHeld(whole: EventRecord, through: number): EventRecord {
   return { ...whole, first_sequence: firstSequence(whole), sequence: through };
 }
 
-// `held`, a part of the item, with the whole item in its place.
+// The whole item's content under `held`'s id, which keys the transcript entry.
 function takeWhole(held: EventRecord, whole: EventRecord, through: number): EventRecord {
   return {
     ...held,
@@ -100,8 +101,8 @@ export function foldOlderEvents(
   current: EventRecord[],
   older: EventRecord[],
 ): EventRecord[] {
-  // `older` arrives ascending and sits entirely before `current` in sequence
-  // space. Older events sharing an item_id are replayed through mergeEvents
+  // `older` arrives ascending, each `sequence` before `current`'s; a whole item
+  // among them may also hold what `current` does. Older events sharing an item_id are replayed through mergeEvents
   // into one accumulator per target, which is then merged ahead of the matching
   // current entry, so the result equals a forward merge in true sequence order.
   // Prepending text instead would skip mergeEventText's per-kind rules, e.g. an
@@ -129,7 +130,7 @@ export function foldOlderEvents(
   let standalone: EventRecord[] = [];
   for (const event of older) {
     const through = wholeItemThrough(event);
-    // A whole item may share its id with the one part of it loaded.
+    // A whole item may share its id or sequence with a loaded part of it.
     if (through === null) {
       if (typeof event.id === "number" && seenIds.has(event.id)) continue;
       if (seenSequences.has(event.sequence)) continue;

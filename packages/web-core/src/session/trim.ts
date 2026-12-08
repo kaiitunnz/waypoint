@@ -52,7 +52,7 @@ function windowStart(events: readonly EventRecord[], count: number): number {
 
 interface Waiting {
   pendingQuestions: PendingQuestionsSnapshot | null;
-  // With the catalog, says which approvals and plan the session can answer.
+  // With the catalog, says which approvals and plan the session screen offers a decision on.
   session: SessionRecord | null;
   catalog: BackendCatalog | undefined;
 }

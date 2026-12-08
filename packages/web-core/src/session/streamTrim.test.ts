@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCatalog } from "../backends";
-import { eventsPage, eventWriter, planMetadata, todoMetadata, turnEvents, type EventWriter } from "../test-helpers";
+import { eventsPage, eventWriter, planMetadata, structuredDescriptor, todoMetadata, turnEvents, type EventWriter } from "../test-helpers";
 import { currentTodoEvent } from "../todos";
 import type { EventRecord, EventsPage, PendingQuestionsSnapshot, SessionRecord } from "../types";
 import { backgroundTasks } from "./backgroundTasks";
@@ -140,7 +140,7 @@ describe("streamReducer trim", () => {
     expect(apply(small, trim(100), hidden)).toMatchObject({ following: false, jumps: 0 });
   });
 
-  it("keeps an unanswered approval only where the session takes a reply to it", () => {
+  it("keeps an unanswered approval only where the screen offers a decision on it", () => {
     const make = eventWriter();
     // The generic terminal transport reads a request off any output that says "allow".
     const events = [make("user_input"), make("approval_request", {}, "allow"), turnOver(make), ...history(make, 12)];
@@ -156,7 +156,7 @@ describe("streamReducer trim", () => {
     expect(trimmedOn("tmux").length).toBeLessThan(60);
     expect(trimmedOn("claude_cli")).toContainEqual(events[1]);
     // The server's catalog outranks the built-in list, and outlives a reset.
-    const catalog = buildCatalog([{ id: "other", transport_id: "other", transport_capabilities: { is_structured: true } } as never]);
+    const catalog = buildCatalog([structuredDescriptor("other")]);
     expect(trimmedOn("other")).not.toContainEqual(events[1]);
     expect(trimmedOn("other", { type: "catalog", catalog }, { type: "reset" })).toContainEqual(events[1]);
   });

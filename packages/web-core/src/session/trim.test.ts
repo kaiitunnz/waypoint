@@ -155,7 +155,7 @@ describe("trimTranscript", () => {
     expect(first(events, { pendingQuestions: closed })).toBeGreaterThan(start);
   });
 
-  it("lets an unanswered approval go where the session takes no reply to it", () => {
+  it("lets an unanswered approval go where the screen offers no decision on it", () => {
     const { events, add, turn } = transcript();
     turn("one");
     add("approval_request");

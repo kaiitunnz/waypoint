@@ -56,6 +56,11 @@ export function todoMetadata(itemId: string): Record<string, unknown> {
   return { item_type: "todo_list", item_id: itemId, tool_name: "TodoWrite" };
 }
 
+// A backend the built-in lists do not know, on a structured transport.
+export function structuredDescriptor(id: string): BackendDescriptor {
+  return { id, transport_id: id, transport_capabilities: { is_structured: true } } as unknown as BackendDescriptor;
+}
+
 export function planMetadata(itemId: string, text = "the plan"): Record<string, unknown> {
   return { item_type: "plan", item_id: itemId, payload: { item: { text } } };
 }

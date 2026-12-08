@@ -13,7 +13,7 @@ export interface TrimState {
   trimLimit: number | null;
   // The tab has stayed hidden long enough to give up a place being read.
   hiddenLong: boolean;
-  // The backends as the server describes them, which decide what a session can answer.
+  // The backends as the server describes them, which decide what the screen offers a decision on.
   catalog: BackendCatalog | undefined;
   // The view follows the transcript's end.
   following: boolean;

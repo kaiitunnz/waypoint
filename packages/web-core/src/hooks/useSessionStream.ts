@@ -32,7 +32,7 @@ export interface SessionStream extends StreamState {
 // A reconnect fetches whatever the socket missed. `onAuthFailure` must be stable.
 // Past `trimLimit` loaded events the oldest turns are dropped while the view follows the end
 // with no older page loaded by hand, or once the tab has been hidden long; null keeps them all.
-// `catalog` says which approvals and plan the session can answer, which a trim keeps.
+// A trim keeps the approvals and plan the screen offers a decision on, which `catalog` decides.
 export function useSessionStream(
   host: string,
   token: string,

@@ -44,8 +44,8 @@ export function findPendingApprovals(events: EventRecord[]): EventRecord[] {
   return matchApprovals(events).pending;
 }
 
-// The approvals the session screen offers a decision on: a structured transport's. A request
-// read off a terminal's output is a guess, and is not offered.
+// The approvals the session screen offers a decision on: a structured transport's. A
+// heuristic transport guesses its requests from words in the output.
 export function pendingSessionApprovals(
   session: SessionRecord | null,
   catalog: BackendCatalog | undefined,

@@ -6568,7 +6568,7 @@ def maintenance_merge_streamed_events(
         typer.echo("Dry run. Run with --yes to merge.")
         return
     typer.echo(
-        f"Merged. Longest write lock: {report.stats.locked_seconds:.2f}s. Stop the "
+        f"Merged. Longest batch: {report.stats.batch_seconds:.2f}s. Stop the "
         "server and run `maintenance vacuum` to reclaim the file space."
     )
 

@@ -29,8 +29,9 @@ class MergeStats:
     rows_after: int = 0
     bytes_before: int = 0
     bytes_after: int = 0
-    # The longest the database's write lock was held for one batch.
-    locked_seconds: float = 0.0
+    # The longest one batch took to commit, from taking the write lock; the
+    # commit's checkpoint, which holds no writer up, is counted too.
+    batch_seconds: float = 0.0
 
     def add(self, other: "MergeStats") -> None:
         self.items += other.items
@@ -38,7 +39,7 @@ class MergeStats:
         self.rows_after += other.rows_after
         self.bytes_before += other.bytes_before
         self.bytes_after += other.bytes_after
-        self.locked_seconds = max(self.locked_seconds, other.locked_seconds)
+        self.batch_seconds = max(self.batch_seconds, other.batch_seconds)
 
 
 def read_item_id(event: dict[str, Any]) -> str | None:

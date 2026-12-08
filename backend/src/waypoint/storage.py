@@ -2558,7 +2558,7 @@ class Storage:
                 self.connection.rollback()
                 raise
             self.connection.commit()
-            stats.locked_seconds = time.monotonic() - locked_at
+            stats.batch_seconds = time.monotonic() - locked_at
         for merges in planned:
             stats.items += bool(merges)
             for merge in merges:

@@ -7,8 +7,9 @@ import pytest
 
 from agent_cli_guard import AgentCliGuard, real_agent_cli
 from waypoint.backends.codex import plugin as codex_plugin
+from waypoint.cli import _settings_from_arg
 from waypoint.runtime import SessionRuntime
-from waypoint.settings import Settings
+from waypoint.settings import Settings, load_settings
 from waypoint.storage import Storage
 
 
@@ -104,3 +105,26 @@ async def test_verified_account_probe_stays_offline(
     await runtime._drain_account_probe_tasks()
 
     assert status_probes == []
+
+
+def test_settings_resolve_inside_the_test_tree(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    # The CLI writes to whatever data directory its settings resolve to, so no
+    # test may reach a Waypoint the host runs: through its environment, its home
+    # directory, or a config file in the checkout.
+    config = tmp_path / "waypoint.yaml"
+    config.write_text("default_backend: codex\n", encoding="utf-8")
+    tree = tmp_path_factory.getbasetemp().resolve()
+
+    for settings in (
+        load_settings(),
+        load_settings(config),
+        _settings_from_arg(None),
+        _settings_from_arg(str(config)),
+    ):
+        assert settings.data_dir.resolve().is_relative_to(tree), settings.data_dir
+        assert settings.database_path.resolve().is_relative_to(tree)
+
+    assert not [name for name in os.environ if name.startswith("WAYPOINT_")]
+    assert Path("~").expanduser().resolve().is_relative_to(tree)

@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -15,19 +16,25 @@ from waypoint.workspace_fs import (
 )
 from waypoint.workspace_preview import DEFAULT_WORKSPACE_DENYLIST
 
-# The test host may itself run Waypoint, whose WAYPOINT_* env vars would otherwise
-# override a test's config file (notably data_dir) or stamp a spawner/sender.
-_HOST_WAYPOINT_ENV = (
-    "WAYPOINT_DATA_DIR",
-    "WAYPOINT_CONFIG_PATH",
-    "WAYPOINT_HOST",
-    "WAYPOINT_PORT",
-    "WAYPOINT_PASSWORD",
-    "WAYPOINT_TOKEN",
-    "WAYPOINT_SESSION_ID",
-    "WAYPOINT_CORS_ORIGINS",
-    "WAYPOINT_CORS_ORIGIN_REGEX",
-)
+# The test host may itself run Waypoint, whose WAYPOINT_* variables override any
+# config file and point at its own database. Dropped before the test modules are
+# imported, and again for each test.
+for _name in [name for name in os.environ if name.startswith("WAYPOINT_")]:
+    del os.environ[_name]
+
+
+@pytest.fixture(autouse=True)
+def isolate_waypoint_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """No test resolves the host's Waypoint: not through its environment, its
+    home directory (the default data directory), or the checkout's config file."""
+    for name in [name for name in os.environ if name.startswith("WAYPOINT_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr("waypoint.settings.DEFAULT_CONFIG_PATH", home / "none.yaml")
 
 
 @pytest.fixture(autouse=True)
@@ -66,6 +73,9 @@ def offline_account_probe(monkeypatch: pytest.MonkeyPatch) -> None:
         return None
 
     monkeypatch.setattr("waypoint.runtime.probe_account", unverified)
+    # A Codex session's rate-limit refresh falls back to running `codex` when it
+    # finds no credentials in the test's home.
+    monkeypatch.setattr("waypoint.backends.codex.plugin.probe_codex_status", unverified)
 
 
 @pytest.fixture
@@ -74,12 +84,6 @@ def quiet_warming(monkeypatch: pytest.MonkeyPatch) -> None:
         "waypoint.runtime.SessionRuntime._warm_command_completions",
         lambda *_, **__: None,
     )
-
-
-@pytest.fixture
-def isolate_waypoint_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for var in _HOST_WAYPOINT_ENV:
-        monkeypatch.delenv(var, raising=False)
 
 
 @pytest.fixture

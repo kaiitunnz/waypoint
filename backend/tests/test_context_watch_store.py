@@ -62,7 +62,7 @@ class Listener:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         # Which method each call came through.
         self.methods: list[str] = []
-        storage.session_write_listeners.append(self)
+        storage.add_session_write_listener(self)
 
     def on_write(self, session_id: str, written: Mapping[str, Any]) -> None:
         self.methods.append("on_write")

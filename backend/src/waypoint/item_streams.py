@@ -13,7 +13,7 @@ from waypoint.backends.base import StreamedItems
 from waypoint.backends.registry import BackendRegistry
 from waypoint.events import ITEM_EVENT_KINDS, metadata_item_id
 from waypoint.schemas import EventRecord, SessionRecord, SessionStatus
-from waypoint.storage import EventMark, ItemSpan, MergeStats, Storage
+from waypoint.storage import EventMark, ItemSpan, LockBudget, MergeStats, Storage
 
 log = logging.getLogger(__name__)
 
@@ -25,20 +25,19 @@ MERGES_ITEMS_HEALTH_KEY = "merges_streamed_items"
 MERGE_BATCH_ROWS = 1000
 # Lets the server's writes in between batches.
 MERGE_BATCH_PAUSE_SECONDS = 0.05
-# How long a maintenance transaction may hold the write lock beside a running
-# server, which gives up on it after 5 seconds. An item that needs longer than
-# this alone is left for a run with the server stopped.
-MERGE_LOCK_SECONDS = 2.0
+# What a maintenance transaction may do while it holds the write lock beside a
+# running server, which gives up on the lock after 5 seconds. Writing 60 MB took
+# 1.2 s at the slowest measured.
+MERGE_LOCK_BUDGET = LockBudget(seconds=2.0, bytes=64 * 2**20)
+# How many sequences back a new live item is looked for among stored events. A
+# server restart ends a stream, so an event of it stored earlier is a few
+# sequences back at most.
+_HEAD_LOOKBACK_SEQUENCES = 1000
 _WALK_PAGE_ROWS = 5000
 
 
 def is_piece(plugin: StreamedItems, event: EventRecord) -> bool:
     return plugin.stream_mark(event.metadata).piece
-
-
-# How far back a new item is looked for among stored events. A server restart ends
-# a stream, so an event of it stored earlier is a few sequences back at most.
-_HEAD_LOOKBACK_ROWS = 1000
 
 
 @dataclass
@@ -69,35 +68,39 @@ class ItemStreams:
         self._items: defaultdict[str, dict[str, _LiveItem]] = defaultdict(dict)
         self._plugins: dict[str, StreamedItems | None] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
+        # The sequence of the first item event seen of each session.
+        self._watched_from: dict[str, int] = {}
 
     def attach(self, loop: asyncio.AbstractEventLoop) -> None:
-        """Merge a session's items when it exits. ``loop`` runs the merge."""
+        """Merge a session's items when it exits, and forget it when it is
+        deleted. ``loop`` runs both."""
         self._loop = loop
-        self._storage.session_write_listeners.append(self)
+        self._storage.add_session_write_listener(self)
 
     def detach(self) -> None:
         self._loop = None
-        if self in self._storage.session_write_listeners:
-            self._storage.session_write_listeners.remove(self)
+        self._storage.remove_session_write_listener(self)
 
     def on_write(self, session_id: str, written: Mapping[str, Any]) -> None:
-        if written.get("status") == SessionStatus.EXITED:
-            self._end_soon(session_id)
+        if written.get("deleted"):
+            self._hand_off(self._forget, session_id)
+        elif written.get("status") == SessionStatus.EXITED:
+            self._hand_off(self._end, session_id)
 
     def on_event(self, session_id: str, metadata: Mapping[str, Any]) -> None:
         if metadata.get("status") == SessionStatus.EXITED:
-            self._end_soon(session_id)
+            self._hand_off(self._end, session_id)
 
-    def _end_soon(self, session_id: str) -> None:
+    def _hand_off(self, call: Callable[[str], None], session_id: str) -> None:
         # A listener runs on any thread with the storage lock held.
         if (loop := self._loop) is not None:
-            loop.call_soon_threadsafe(self._end, session_id)
+            loop.call_soon_threadsafe(call, session_id)
 
     def _end(self, session_id: str) -> None:
-        """An exited session finishes none of its items."""
+        """Merge the open items of a session that exited: they will not finish."""
         if (plugin := self._plugin(session_id)) is not None:
             self._merge(session_id, plugin, self._items.get(session_id, {}))
-        self.forget(session_id)
+        self._forget(session_id)
 
     def observe(self, event: EventRecord) -> None:
         """Take note of a stored adapter event; a turn's end merges its items."""
@@ -112,12 +115,7 @@ class ItemStreams:
                 items[item_id] = _LiveItem(
                     event.sequence,
                     mark.turn,
-                    not self._storage.has_item_events_before(
-                        event.session_id,
-                        item_id,
-                        event.sequence,
-                        _HEAD_LOOKBACK_ROWS,
-                    ),
+                    self._began_in_view(event.session_id, item_id, event.sequence),
                 )
             else:
                 item.unmerged = True
@@ -139,9 +137,21 @@ class ItemStreams:
         if item is not None and plugin is not None:
             self._merge(session_id, plugin, {item_id: item})
 
-    def forget(self, session_id: str) -> None:
+    def _began_in_view(self, session_id: str, item_id: str, sequence: int) -> bool:
+        """Whether no event of a new item was stored before this server saw its
+        first. Every item event stored since the server began watching the session
+        was seen, so only the first sequences after that need a look."""
+        watched_from = self._watched_from.setdefault(session_id, sequence)
+        return sequence - watched_from >= _HEAD_LOOKBACK_SEQUENCES or not (
+            self._storage.has_item_events_before(
+                session_id, item_id, sequence, _HEAD_LOOKBACK_SEQUENCES
+            )
+        )
+
+    def _forget(self, session_id: str) -> None:
         self._items.pop(session_id, None)
         self._plugins.pop(session_id, None)
+        self._watched_from.pop(session_id, None)
 
     def _merge(
         self, session_id: str, plugin: StreamedItems, items: dict[str, _LiveItem]
@@ -297,7 +307,7 @@ def merge_stored_items(
     apply: bool,
     session_ids: Collection[str] = (),
     on_session: Callable[[str, MergeStats], None] | None = None,
-    lock_seconds: float | None = None,
+    budget: LockBudget | None = MERGE_LOCK_BUDGET,
     batch_rows: int = MERGE_BATCH_ROWS,
     pause_seconds: float = MERGE_BATCH_PAUSE_SECONDS,
 ) -> MaintenanceReport:
@@ -305,9 +315,8 @@ def merge_stored_items(
     latest task list; with ``apply`` false, only count.
 
     Safe beside a running server, and a stopped run finishes when run again.
-    ``lock_seconds`` is the longest a transaction may hold the write lock; leave
-    it unset only when no server writes. The items it left are counted as
-    deferred.
+    ``budget`` keeps each transaction short for that server; the items it defers
+    are merged by a run with ``budget`` unset, once no server writes.
     """
     report = MaintenanceReport()
     unrecorded = set(storage.sessions_without_todo_pointer())
@@ -336,7 +345,7 @@ def merge_stored_items(
                     pending,
                     partial(is_piece, plugin),
                     apply=apply,
-                    lock_seconds=lock_seconds,
+                    budget=budget,
                 )
                 merged.add(result)
                 pending = result.left

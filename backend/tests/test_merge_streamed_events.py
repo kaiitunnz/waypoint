@@ -1,4 +1,3 @@
-import itertools
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +17,7 @@ from waypoint.cli import app
 from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY, merge_stored_items
 from waypoint.schemas import EventKind, SessionStatus
 from waypoint.settings import Settings, load_settings
-from waypoint.storage import Storage
+from waypoint.storage import LockBudget, Storage
 
 runner = CliRunner()
 
@@ -271,14 +270,11 @@ def test_apply_runs_only_beside_a_server_that_merges(
     assert len(_texts(tmp_path, "ended")) == 2
 
 
-def test_beside_a_server_an_item_that_holds_the_lock_too_long_is_left(
+def test_beside_a_server_an_item_over_the_lock_budget_is_deferred(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _history(tmp_path)
-    # Every reading of the clock is a second later, so each write is over budget.
-    ticks = itertools.count()
-    monkeypatch.setattr("waypoint.storage.monotonic", lambda: float(next(ticks)))
-    monkeypatch.setattr("waypoint.cli.MERGE_LOCK_SECONDS", 0.5)
+    monkeypatch.setattr("waypoint.cli.MERGE_LOCK_BUDGET", LockBudget(99, 1))
     monkeypatch.setattr(
         "waypoint.cli.httpx.get",
         lambda *_a, **_k: httpx.Response(200, json={MERGES_ITEMS_HEALTH_KEY: True}),
@@ -286,8 +282,8 @@ def test_beside_a_server_an_item_that_holds_the_lock_too_long_is_left(
 
     output = _run(tmp_path, "--yes")
 
-    assert "2 deferred" in output
-    assert "held the write lock for more than 0.5 s" in output
+    assert "3 deferred" in output
+    assert "too large to merge beside the server" in output
     assert len(_texts(tmp_path, "ended")) == 6
 
     # With the server stopped nothing waits on the lock.
@@ -298,6 +294,18 @@ def test_beside_a_server_an_item_that_holds_the_lock_too_long_is_left(
 
     assert "deferred" not in output
     assert len(_texts(tmp_path, "ended")) == 2
+
+
+def test_a_dry_run_does_not_ask_the_server_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _history(tmp_path)
+    monkeypatch.setattr(
+        "waypoint.cli.httpx.get",
+        lambda *_a, **_k: pytest.fail("a dry run probed the server"),
+    )
+
+    _run(tmp_path)
 
 
 def _raise(error: Exception) -> None:

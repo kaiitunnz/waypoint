@@ -13,7 +13,7 @@ from item_stream_harness import (
     codex_metadata,
     seed_session,
 )
-from restore_harness import make_runtime, started
+from restore_harness import make_runtime, started, stub_restores
 from waypoint import events as events_module
 from waypoint.backends.base import StreamedItems
 from waypoint.backends.codex.adapter import CodexClient, CodexSessionState
@@ -27,7 +27,7 @@ from waypoint.item_streams import (
     merge_stored_items,
 )
 from waypoint.schemas import EventKind, EventRecord, SessionStatus
-from waypoint.storage import ItemSpan, Storage
+from waypoint.storage import ItemSpan, LockBudget, Storage
 
 # Shared with packages/web-core/src/session/mergedItems.test.ts, which holds the
 # client's merge to the same sequences.
@@ -596,16 +596,19 @@ def test_live_items_streaming_together_merge_as_each_finishes(tmp_path: Path) ->
     streams = ItemStreams(storage, get_registry())
     a_id, b_id = INTERLEAVED["texts"]
 
-    pieces = _interleaved(storage)
-    for index, piece in enumerate(pieces):
-        streams.observe(piece)
+    pieces: list[EventRecord] = []
+    for index, event in enumerate(INTERLEAVED["events"]):
+        pieces.append(
+            _append(storage, EventKind(event["kind"]), event["text"], event["metadata"])
+        )
+        streams.observe(pieces[-1])
         if index == 4:
             streams.finish(SESSION, a_id)
-            assert [event.text for event in storage.list_events(SESSION)][0] == (
-                INTERLEAVED["texts"][a_id]
-            )
+            assert storage.list_events(SESSION)[0].text == INTERLEAVED["texts"][a_id]
     streams.finish(SESSION, b_id)
 
+    # The merge of A freed sequences 3 and 5, and B's last piece was not reused.
+    assert pieces[5].sequence == 6
     _assert_interleaved_items_are_whole(storage, pieces)
 
 
@@ -682,6 +685,24 @@ def test_events_sharing_a_sequence_are_never_merged(tmp_path: Path) -> None:
     assert _texts(storage) == [("agent_output", "a"), ("agent_output", "b")]
 
 
+def test_an_item_whose_first_sequence_another_event_holds_is_not_merged(
+    tmp_path: Path,
+) -> None:
+    storage = _storage(tmp_path)
+    first, _ = _reply(storage, "msg", "a", "b")
+    note = _append(storage, EventKind.SYSTEM_NOTE, "note", {})
+    # The merged event would stand where the note does, and clients drop one.
+    storage.connection.execute(
+        "UPDATE events SET sequence = ? WHERE id = ?", (first.sequence, note.id)
+    )
+    storage.connection.commit()
+
+    stats = storage.merge_items(SESSION, [ItemSpan("msg", first.sequence)], _is_piece)
+
+    assert stats.items == 0
+    assert len(storage.list_events(SESSION)) == 3
+
+
 def test_an_item_that_began_before_the_server_watched_is_left_to_the_command(
     tmp_path: Path,
 ) -> None:
@@ -719,52 +740,67 @@ class _Clock:
         monkeypatch.setattr("waypoint.storage.monotonic", lambda: self.now)
 
 
-def _three_replies(storage: Storage) -> list[ItemSpan]:
+def _replies(storage: Storage, *item_ids: str, piece: str = "a") -> list[ItemSpan]:
     return [
-        ItemSpan(item_id, _reply(storage, item_id, "a", "b")[0].sequence)
-        for item_id in ("one", "two", "three")
+        ItemSpan(item_id, _reply(storage, item_id, piece, piece)[0].sequence)
+        for item_id in item_ids
     ]
 
 
-def test_a_transaction_stops_before_it_holds_the_lock_past_the_budget(
+def _merged_size(storage: Storage, span: ItemSpan) -> int:
+    return storage.merge_items(SESSION, [span], _is_piece, apply=False).bytes_after
+
+
+def test_a_transaction_starts_no_item_once_the_budget_is_spent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     storage = _storage(tmp_path)
-    spans = _three_replies(storage)
+    spans = _replies(storage, "one", "two", "three")
     _Clock(storage, monkeypatch)
+    budget = LockBudget(seconds=1.5, bytes=10**9)
 
-    first = storage.merge_items(SESSION, spans, _is_piece, lock_seconds=1.5)
+    first = storage.merge_items(SESSION, spans, _is_piece, budget=budget)
 
-    # The second item took the transaction past 1.5 s, so it is undone.
-    assert (first.items, first.deferred, first.left) == (1, 0, spans[1:])
-    assert [text for _, text in _texts(storage)] == ["ab", "a", "b", "a", "b"]
-    assert storage.next_sequence(SESSION) == 7
+    # The lock has been held for 2 s when the third would start.
+    assert (first.items, first.deferred, first.left) == (2, 0, spans[2:])
+    assert [text for _, text in _texts(storage)] == ["aa", "aa", "a", "a"]
 
-    rest = storage.merge_items(SESSION, first.left, _is_piece, lock_seconds=1.5)
-    last = storage.merge_items(SESSION, rest.left, _is_piece, lock_seconds=1.5)
+    rest = storage.merge_items(SESSION, first.left, _is_piece, budget=budget)
 
-    assert (rest.items, last.items, last.left, last.deferred) == (1, 1, [], 0)
-    assert [text for _, text in _texts(storage)] == ["ab", "ab", "ab"]
+    assert (rest.items, rest.left) == (1, [])
+    assert [text for _, text in _texts(storage)] == ["aa", "aa", "aa"]
 
 
-def test_an_item_that_alone_takes_longer_than_the_budget_is_left_as_it_was(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_transaction_writes_no_more_than_the_budget_in_bytes(
+    tmp_path: Path,
 ) -> None:
     storage = _storage(tmp_path)
-    spans = _three_replies(storage)
-    _Clock(storage, monkeypatch)
+    spans = _replies(storage, "one", "two", "three")
+    sizes = [_merged_size(storage, span) for span in spans]
 
-    stats = storage.merge_items(SESSION, spans, _is_piece, lock_seconds=0.5)
-
-    assert (stats.items, stats.deferred, stats.left) == (0, 1, spans[1:])
-    assert [text for _, text in _texts(storage)] == ["a", "b"] * 3
-    assert (
-        storage.connection.execute("SELECT sequence_floor FROM sessions").fetchone()[0]
-        is None
+    first = storage.merge_items(
+        SESSION, spans, _is_piece, budget=LockBudget(99, sizes[0] + sizes[1])
     )
 
-    unbounded = storage.merge_items(SESSION, spans, _is_piece)
-    assert (unbounded.items, unbounded.deferred) == (3, 0)
+    assert (first.items, first.left) == (2, spans[2:])
+    assert [text for _, text in _texts(storage)] == ["aa", "aa", "a", "a"]
+
+
+def test_an_item_over_the_budget_by_itself_is_deferred_untouched(
+    tmp_path: Path,
+) -> None:
+    storage = _storage(tmp_path)
+    small = _replies(storage, "small")
+    large = _replies(storage, "large", piece="x" * 500)
+    spans = [*small, *large, *_replies(storage, "tiny")]
+    budget = LockBudget(99, 2 * _merged_size(storage, small[0]) + 10)
+
+    stats = storage.merge_items(SESSION, spans, _is_piece, budget=budget)
+
+    assert (stats.items, stats.deferred, stats.left) == (2, 1, [])
+    assert [text for _, text in _texts(storage)] == ["aa", "x" * 500, "x" * 500, "aa"]
+    # Unbounded, nothing waits on the lock.
+    assert storage.merge_items(SESSION, spans, _is_piece).items == 1
 
 
 def test_maintenance_goes_on_through_the_spans_a_budget_left(
@@ -772,31 +808,36 @@ def test_maintenance_goes_on_through_the_spans_a_budget_left(
 ) -> None:
     storage = Storage(tmp_path / "waypoint.db")
     seed_session(storage, SESSION, SessionStatus.EXITED)
-    _three_replies(storage)
+    _replies(storage, "one", "two", "three")
     _Clock(storage, monkeypatch)
 
     report = merge_stored_items(
-        storage, get_registry(), apply=True, lock_seconds=1.5, pause_seconds=0
+        storage,
+        get_registry(),
+        apply=True,
+        budget=LockBudget(1.5, 10**9),
+        pause_seconds=0,
     )
 
     assert (report.stats.items, report.stats.deferred) == (3, 0)
-    assert [text for _, text in _texts(storage)] == ["ab", "ab", "ab"]
+    assert [text for _, text in _texts(storage)] == ["aa", "aa", "aa"]
 
 
-def test_maintenance_counts_the_items_a_budget_defers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_maintenance_counts_the_items_a_budget_defers(tmp_path: Path) -> None:
     storage = Storage(tmp_path / "waypoint.db")
     seed_session(storage, SESSION, SessionStatus.EXITED)
-    _three_replies(storage)
-    _Clock(storage, monkeypatch)
+    _replies(storage, "one", "two", "three")
 
     report = merge_stored_items(
-        storage, get_registry(), apply=True, lock_seconds=0.5, pause_seconds=0
+        storage, get_registry(), apply=True, budget=LockBudget(99, 1), pause_seconds=0
     )
 
     assert (report.sessions, report.stats.items, report.stats.deferred) == (1, 0, 3)
     assert len(storage.list_events(SESSION)) == 6
+    assert (
+        storage.connection.execute("SELECT sequence_floor FROM sessions").fetchone()[0]
+        is None
+    )
 
 
 @pytest.mark.asyncio
@@ -858,10 +899,11 @@ async def test_a_session_that_keeps_running_is_left_alone_and_a_detached_merger_
 
 @pytest.mark.asyncio
 async def test_the_runtime_merges_items_of_a_session_that_exits(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime = make_runtime(tmp_path)
     seed_session(runtime.storage, SESSION, SessionStatus.RUNNING)
+    stub_restores(monkeypatch, {})
     async with started(runtime):
         for piece in ("The ", "end"):
             await runtime._emit_adapter_event(
@@ -875,7 +917,67 @@ async def test_the_runtime_merges_items_of_a_session_that_exits(
         await runtime.terminate(SESSION)
         await asyncio.sleep(0)
 
-        assert [event.text for event in runtime.session_events(SESSION)][:1] == [
-            "The end"
-        ]
-    assert runtime.item_streams not in runtime.storage.session_write_listeners
+        assert [
+            event.text
+            for event in runtime.session_events(SESSION)
+            if event.kind == EventKind.AGENT_OUTPUT
+        ] == ["The end"]
+    assert runtime.item_streams not in runtime.storage._session_write_listeners
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_session_is_forgotten(tmp_path: Path) -> None:
+    storage = _storage(tmp_path)
+    streams = ItemStreams(storage, get_registry())
+    streams.attach(asyncio.get_running_loop())
+    _observe(streams, *_reply(storage, "one", "a", "b"))
+    assert SESSION in streams._items
+
+    storage.delete_session(SESSION)
+    await asyncio.sleep(0)
+
+    assert (SESSION in streams._items, SESSION in streams._watched_from) == (
+        False,
+        False,
+    )
+
+
+def test_an_item_event_just_before_a_new_one_is_found_and_one_further_back_is_not(
+    tmp_path: Path,
+) -> None:
+    storage = _storage(tmp_path)
+    for _ in range(3):
+        _append(storage, EventKind.SYSTEM_NOTE, "note", {})
+    _reply(storage, "old", "a")  # sequence 4
+    for _ in range(4):
+        _append(storage, EventKind.SYSTEM_NOTE, "note", {})
+
+    # Within 5 of sequence 9 reaches back to 4; within 4 stops short of it.
+    assert storage.has_item_events_before(SESSION, "old", 9, 5)
+    assert not storage.has_item_events_before(SESSION, "old", 9, 4)
+    assert not storage.has_item_events_before(SESSION, "old", 4, 5)
+    assert not storage.has_item_events_before(SESSION, "other", 9, 5)
+
+
+def test_a_session_watched_for_a_while_is_not_searched_for_earlier_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = _storage(tmp_path)
+    streams = ItemStreams(storage, get_registry())
+    monkeypatch.setattr("waypoint.item_streams._HEAD_LOOKBACK_SEQUENCES", 3)
+    searches: list[str] = []
+    has_events = storage.has_item_events_before
+
+    def spy(session_id: str, item_id: str, *args: Any) -> bool:
+        searches.append(item_id)
+        return has_events(session_id, item_id, *args)
+
+    monkeypatch.setattr(storage, "has_item_events_before", spy)
+
+    _observe(streams, *_reply(storage, "first", "a"))
+    _observe(streams, *_reply(storage, "second", "b"))
+    _observe(streams, *_reply(storage, "third", "c"))
+    _observe(streams, *_reply(storage, "fourth", "d"))
+
+    # Fourth began three sequences after the first event watched.
+    assert searches == ["first", "second", "third"]

@@ -4259,7 +4259,6 @@ class SessionRuntime:
         if cleanup is not None and asyncio.iscoroutinefunction(cleanup):
             await cleanup(self, session)
         self.storage.delete_session(session_id)
-        self.item_streams.forget(session_id)
         # Marked once the row is gone, so the next flush drops the session.
         self.asks.mark_dirty(session_id)
         # If this session ran `manager init` for any project(s), it owns those

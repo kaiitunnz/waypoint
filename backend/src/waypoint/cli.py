@@ -42,7 +42,7 @@ from waypoint.client import (
 from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
 from waypoint.context_watch.texts import PROMPTS
 from waypoint.item_streams import (
-    MERGE_LOCK_SECONDS,
+    MERGE_LOCK_BUDGET,
     MERGES_ITEMS_HEALTH_KEY,
     merge_stored_items,
 )
@@ -6544,21 +6544,25 @@ def maintenance_merge_streamed_events(
     Also records each session's latest task list. Runs beside a server that
     merges items, found at the configured address (one elsewhere on the same
     database is not detected); the web apps must be on its version too. Beside a
-    server, an item that needs the write lock for more than a couple of seconds
-    is left: stop the server and run it again. Run it again to finish a stopped
-    run, then run `maintenance vacuum` with the server stopped to shrink the
-    file.
+    server, an item whose merged event is over 64 MiB is deferred: stop the
+    server and run the command again to merge it. Run it again to finish a
+    stopped run, then run `maintenance vacuum` with the server stopped to shrink
+    the file.
     """
     settings = _settings_from_ctx(ctx)
-    backend = _probe_backend(settings)
-    if yes and backend.listening and not backend.merges_items:
-        typer.echo(
-            f"Cannot confirm that the server at {base_url(settings)} merges "
-            "streamed items. Restart it on this version, or stop it, before "
-            "merging its history.",
-            err=True,
-        )
-        raise typer.Exit(code=1)
+    budget = None
+    if yes:
+        backend = _probe_backend(settings)
+        if backend.listening and not backend.merges_items:
+            typer.echo(
+                f"Cannot confirm that the server at {base_url(settings)} merges "
+                "streamed items. Restart it on this version, or stop it, before "
+                "merging its history.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        # With nothing listening, no write waits on the lock.
+        budget = MERGE_LOCK_BUDGET if backend.listening else None
 
     session_ids = dict.fromkeys(session or ())
     storage = Storage(settings.database_path)
@@ -6575,7 +6579,7 @@ def maintenance_merge_streamed_events(
             on_session=lambda session_id, stats: typer.echo(
                 f"{session_id}: {_merge_line(stats)}"
             ),
-            lock_seconds=MERGE_LOCK_SECONDS if backend.listening else None,
+            budget=budget,
         )
     finally:
         storage.close()
@@ -6587,9 +6591,8 @@ def maintenance_merge_streamed_events(
         return
     if report.stats.deferred:
         typer.echo(
-            f"{report.stats.deferred:,} items held the write lock for more than "
-            f"{MERGE_LOCK_SECONDS:g} s and were left. Stop the server and run the "
-            "command again to merge them."
+            f"{report.stats.deferred:,} items are too large to merge beside the "
+            "server. Stop the server and run the command again to merge them."
         )
     typer.echo(
         "Merged. Stop the server and run `maintenance vacuum` to reclaim the file "

@@ -56,8 +56,8 @@ export function carriedBackgroundAfter(state: TrimState, events: EventRecord[], 
   return carriedBackgroundEvents(state.carriedBackground, events);
 }
 
-// `folded`, the events with an older page ahead of them, and what is still carried beside them.
-export function restoreCarried(state: StreamState, folded: EventRecord[]): Partial<StreamState> {
+// What an older page restores and resets. `folded` is the events with the page ahead of them.
+export function olderTrimState(state: TrimState, folded: EventRecord[]): Partial<TrimState> & { events: EventRecord[] } {
   const { events, carried } = restoreTodoCards(folded, state.carriedTodoCards);
   return {
     events,

@@ -3,7 +3,7 @@ import { mergePendingQuestionSnapshot } from "./askQuestion";
 import type { ConnectionState } from "./connection";
 import type { ModelNotice } from "./modelNotice";
 import { applySideQuestionFrame, EMPTY_SIDE_QUESTIONS, type SideQuestionFrame, type SideQuestionState } from "./sideQuestions";
-import { carriedBackgroundAfter, INITIAL_TRIM_STATE, loadedTrimState, restoreCarried, trimStream, type TrimState } from "./streamTrim";
+import { carriedBackgroundAfter, INITIAL_TRIM_STATE, loadedTrimState, olderTrimState, trimStream, type TrimState } from "./streamTrim";
 import { foldOlderEvents, mergeEvents, minRawSequence, sanitizeEvent } from "./transcript";
 
 export interface StreamState extends TrimState {
@@ -136,10 +136,11 @@ function apply(state: StreamState, action: StreamAction): StreamState {
       return { ...state, historyHeld: true, loadingOlder: true };
     case "olderFailed":
       return { ...state, loadingOlder: false };
-    case "following":
-      // A view that leaves while still following releases a hold too.
-      if (action.following === state.following && !(action.following && state.historyHeld)) return state;
-      return { ...state, following: action.following, historyHeld: action.following ? false : state.historyHeld };
+    case "following": {
+      const historyHeld = action.following ? false : state.historyHeld;
+      if (action.following === state.following && historyHeld === state.historyHeld) return state;
+      return { ...state, following: action.following, historyHeld };
+    }
     case "trimLimit":
       return action.limit === state.trimLimit ? state : { ...state, trimLimit: action.limit };
     case "hiddenLong":
@@ -152,7 +153,7 @@ function apply(state: StreamState, action: StreamAction): StreamState {
       const sanitized = action.page.events.map(sanitizeEvent);
       return {
         ...state,
-        ...restoreCarried(state, foldOlderEvents(state.events, sanitized)),
+        ...olderTrimState(state, foldOlderEvents(state.events, sanitized)),
         loadingOlder: false,
         hasOlder: action.page.has_more,
         oldestSequence: Math.min(action.before, minRawSequence(sanitized)!),

@@ -4,57 +4,14 @@ import { isBlankAgentMessage } from "./cardText";
 import { toolBadgeFor, toolNameParts } from "./toolPresentation";
 import { pendingCallOf } from "./toolRun";
 import { isStandaloneToolCard, isToolResultDelta, minRawSequence } from "./transcript";
+import { isActivity, lastTurnEnd, turnStartIndex } from "./turnBounds";
 import { lastRunIndex, runCallsOf, type TranscriptTurn } from "./turns";
-
-// Turn boundaries come from the session status each event was recorded with; an
-// event without one marks neither.
-const ACTIVE = new Set(["starting", "running", "waiting_input"]);
-const ENDED = new Set(["idle", "interrupted", "error", "exited"]);
-const CUT_SHORT = new Set(["interrupted", "error", "exited"]);
-// Stored structured Claude Code events can record a mid-turn compaction as idle.
-const COMPACTION_METHODS = new Set(["system.status", "system.compact_boundary"]);
-
-const statusOf = (event: EventRecord): string => {
-  const status = event.metadata?.status;
-  return typeof status === "string" ? status : "";
-};
-
-function endsTurn(event: EventRecord): boolean {
-  if (event.kind === "user_input") return false;
-  // A question left open ends its turn as `waiting_input`.
-  return event.metadata?.awaiting_answer === true || ENDED.has(statusOf(event));
-}
-
-// A message starts a turn whatever status it was recorded with.
-const isActivity = (event: EventRecord): boolean =>
-  !endsTurn(event) && (event.kind === "user_input" || ACTIVE.has(statusOf(event)));
-
-// The index of the event that ended the turn before the current one, or -1.
-function lastTurnEnd(events: readonly EventRecord[]): number {
-  let next: EventRecord | null = null;
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index];
-    if (isActivity(event)) {
-      next = event;
-      continue;
-    }
-    if (!endsTurn(event)) continue;
-    const compaction = COMPACTION_METHODS.has(String(event.metadata?.method));
-    if (!compaction || next?.kind === "user_input") return index;
-  }
-  return -1;
-}
 
 // A note about the session, which can be recorded as running between turns.
 const isNote = (event: EventRecord): boolean => event.kind === "system_note" || event.kind === "status_update";
 
 function currentTurn(events: readonly EventRecord[]): { events: readonly EventRecord[]; bounded: boolean } {
-  const end = lastTurnEnd(events);
-  const since = events.slice(end + 1);
-  // A turn cut short can still deliver events afterwards; the next message starts anew.
-  const cutShort = end >= 0 && CUT_SHORT.has(statusOf(events[end]));
-  const message = cutShort ? since.findIndex((event) => event.kind === "user_input") : -1;
-  return { events: message > 0 ? since.slice(message) : since, bounded: end >= 0 };
+  return { events: events.slice(turnStartIndex(events, events.length)), bounded: lastTurnEnd(events) >= 0 };
 }
 
 export interface TurnStart {

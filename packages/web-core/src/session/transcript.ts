@@ -33,8 +33,9 @@ export type LeafItem =
 
 export type TranscriptItem =
   | LeafItem
-  | { kind: "tool_run"; items: LeafItem[] }
-  | { kind: "notification_run"; items: LeafItem[] };
+  // `key`, set by `keepTurnKeys`, stands in for the one `itemKey` derives from the first item.
+  | { kind: "tool_run"; items: LeafItem[]; key?: string }
+  | { kind: "notification_run"; items: LeafItem[]; key?: string };
 
 // The event that stands for a leaf item: a pair's call, else its result.
 export function primaryEvent(item: LeafItem): EventRecord {
@@ -51,16 +52,20 @@ export function itemKey(item: TranscriptItem): string {
       return `pair-${item.pair.itemId}`;
     default: {
       const first = item.items[0];
-      return `${item.kind}-${first ? itemKey(first) : "empty"}`;
+      return item.key ?? `${item.kind}-${first ? itemKey(first) : "empty"}`;
     }
   }
+}
+
+export function firstSequence(event: EventRecord): number {
+  return event.first_sequence ?? event.sequence;
 }
 
 export function minRawSequence(events: EventRecord[]): number | null {
   let min: number | null = null;
   for (const event of events) {
-    if (min === null || event.sequence < min) {
-      min = event.sequence;
+    if (min === null || firstSequence(event) < min) {
+      min = firstSequence(event);
     }
   }
   return min;
@@ -143,18 +148,23 @@ export function mergeEvents(current: EventRecord[], incoming: EventRecord): Even
     );
     if (index !== -1) {
       const next = current.slice();
-      const existing = next[index];
-      next[index] = {
-        ...existing,
-        text: mergeEventText(existing, incoming),
-        metadata: { ...existing.metadata, ...incoming.metadata },
-        ts: incoming.ts,
-        sequence: incoming.sequence,
-      };
+      next[index] = foldInto(next[index], incoming);
       return next;
     }
   }
   return [...current, incoming];
+}
+
+// `existing` with a later update of the same item folded in.
+export function foldInto(existing: EventRecord, incoming: EventRecord): EventRecord {
+  return {
+    ...existing,
+    text: mergeEventText(existing, incoming),
+    metadata: { ...existing.metadata, ...incoming.metadata },
+    ts: incoming.ts,
+    sequence: incoming.sequence,
+    first_sequence: firstSequence(existing),
+  };
 }
 
 function mergeEventText(existing: EventRecord, incoming: EventRecord): string {

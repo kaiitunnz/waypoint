@@ -1,4 +1,4 @@
-import { supportsPlanApproval, type BackendCatalog } from "../backends";
+import { supportsPlanApproval, supportsStructuredApproval, type BackendCatalog } from "../backends";
 import {
   asRecord,
   FILE_EDIT_TOOLS,
@@ -14,25 +14,44 @@ import {
 import type { EventRecord, SessionRecord } from "../types";
 import { collapseSupersededPlanEvents, latestActionablePlanEvent } from "./transcript";
 
-export function findPendingApprovals(events: EventRecord[]): EventRecord[] {
+export interface ApprovalLedger {
+  // Requests still waiting, oldest first.
+  pending: EventRecord[];
+  answered: { request: EventRecord; note: EventRecord }[];
+}
+
+export function matchApprovals(events: readonly EventRecord[]): ApprovalLedger {
   // Track approvals as a queue: every approval_request enqueues, and every
   // resolution note (response sent, timed out, invalidated) dequeues its
   // matching entry (by approval_id, falling back to oldest-first).
-  const queue: EventRecord[] = [];
+  const pending: EventRecord[] = [];
+  const answered: ApprovalLedger["answered"] = [];
   for (const event of events) {
     if (event.kind === "approval_request") {
-      queue.push(event);
+      pending.push(event);
     } else if (event.kind === "system_note" && isApprovalResolutionEvent(event)) {
       const approvalId = event.metadata?.approval_id;
-      if (typeof approvalId === "string") {
-        const index = queue.findIndex((e) => e.metadata?.approval_id === approvalId);
-        if (index !== -1) queue.splice(index, 1);
-      } else {
-        queue.shift();
-      }
+      const index = typeof approvalId === "string" ? pending.findIndex((e) => e.metadata?.approval_id === approvalId) : 0;
+      if (index < 0 || index >= pending.length) continue;
+      const [request] = pending.splice(index, 1);
+      answered.push({ request, note: event });
     }
   }
-  return queue;
+  return { pending, answered };
+}
+
+export function findPendingApprovals(events: EventRecord[]): EventRecord[] {
+  return matchApprovals(events).pending;
+}
+
+// The approvals the session screen offers a decision on: a structured transport's. A
+// heuristic transport guesses its requests from words in the output.
+export function pendingSessionApprovals(
+  session: SessionRecord | null,
+  catalog: BackendCatalog | undefined,
+  events: EventRecord[],
+): EventRecord[] {
+  return session && supportsStructuredApproval(session.transport, catalog) ? findPendingApprovals(events) : [];
 }
 
 function isApprovalResolutionEvent(event: EventRecord): boolean {

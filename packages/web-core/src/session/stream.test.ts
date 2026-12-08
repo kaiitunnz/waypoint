@@ -117,7 +117,7 @@ describe("streamReducer", () => {
   it("folds an older page ahead and tracks where the next one starts", () => {
     const state = run(
       { type: "loaded", session: session("a"), page: page([ev(10, "user_input", "new")], { has_more: true }) },
-      { type: "older", page: page([ev(3, "user_input", "old"), ev(4, "agent_output", "mid")], { has_more: false }) },
+      { type: "older", before: 10, page: page([ev(3, "user_input", "old"), ev(4, "agent_output", "mid")], { has_more: false }) },
     );
     expect(state.events.map((event) => event.sequence)).toEqual([3, 4, 10]);
     expect(state.hasOlder).toBe(false);
@@ -127,7 +127,7 @@ describe("streamReducer", () => {
   it("stops offering older pages when one comes back empty", () => {
     const state = run(
       { type: "loaded", session: session("a"), page: page([ev(10, "user_input", "new")], { has_more: true }) },
-      { type: "older", page: page([]) },
+      { type: "older", before: 10, page: page([]) },
     );
     expect(state.hasOlder).toBe(false);
     expect(state.events).toHaveLength(1);
@@ -188,6 +188,6 @@ describe("streamReducer attention state", () => {
     let state = streamReducer(INITIAL_STREAM_STATE, { type: "clipboard", text: "x" });
     state = streamReducer(state, { type: "clipboard", text: "x" });
     expect(state.clipboard).toEqual({ text: "x", seq: 2 });
-    expect(streamReducer(state, { type: "reset" })).toBe(INITIAL_STREAM_STATE);
+    expect(streamReducer(state, { type: "reset" })).toEqual(INITIAL_STREAM_STATE);
   });
 });

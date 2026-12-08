@@ -1,36 +1,47 @@
 "use client";
 
-import { startTransition, useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
 
 import { ApiError, connectSessionSocket, fetchEvents, fetchSession, isAuthError } from "../api";
+import type { BackendCatalog } from "../backends";
 import { reconnectDelay } from "../session/connection";
 import { parseHeldMessagesFrame } from "../session/heldMessages";
+import { watchHiddenLong } from "../session/hiddenTab";
 import { modelNoticeFromEvent } from "../session/modelNotice";
 import type { SideQuestionFrame } from "../session/sideQuestions";
 import { INITIAL_STREAM_STATE, maxEventId, streamReducer, takeNewer, type StreamState } from "../session/stream";
 import { sanitizeEvent } from "../session/transcript";
 import type { EventRecord, PendingQuestionsSnapshot, SessionRecord } from "../types";
 
+// A hidden page gets no animation frames, so a timer applies what arrives meanwhile.
+const HIDDEN_FLUSH_MS = 1000;
+
 export interface SessionStream extends StreamState {
   // True until the tail page has loaded or the load has failed.
   loading: boolean;
-  loadingOlder: boolean;
   loadOlder: () => void;
+  // The view says whether it follows the transcript's end.
+  setFollowing: (following: boolean) => void;
   // Takes a session record the server returned, ahead of its next session frame.
   setSession: (session: SessionRecord) => void;
 }
 
 // One session's record, its events and its socket: the tail page loads first,
-// older pages on request, and live events arrive batched per animation frame.
+// older pages on request, and live events arrive batched per animation frame
+// (per second while the page is hidden).
 // A reconnect fetches whatever the socket missed. `onAuthFailure` must be stable.
+// Past `trimLimit` loaded events the oldest turns are dropped while the view follows the end
+// with no older page loaded by hand, or once the tab has been hidden long; null keeps them all.
+// A trim keeps the approvals and plan the screen offers a decision on, which `catalog` decides.
 export function useSessionStream(
   host: string,
   token: string,
   sessionId: string,
   onAuthFailure: () => void,
+  trimLimit: number | null,
+  catalog: BackendCatalog,
 ): SessionStream {
   const [state, dispatch] = useReducer(streamReducer, INITIAL_STREAM_STATE);
-  const [loadingOlder, setLoadingOlder] = useState(false);
 
   useEffect(() => {
     if (!host || !token || !sessionId) return;
@@ -40,6 +51,7 @@ export function useSessionStream(
     let attempt = 0;
     let pending: EventRecord[] = [];
     let frame: number | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     // The highest event id applied: where a catch-up resumes.
     let latestId: number | null = null;
     let loaded = false;
@@ -66,8 +78,14 @@ export function useSessionStream(
       });
     };
 
-    const flush = () => {
+    const unschedule = () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      if (timer !== null) clearTimeout(timer);
       frame = null;
+      timer = null;
+    };
+    const flush = () => {
+      unschedule();
       if (holds > 0) return;
       const batch = takeNewer(pending, latestId);
       pending = [];
@@ -75,8 +93,17 @@ export function useSessionStream(
       if (batch.length > 0) startTransition(() => dispatch({ type: "events", events: batch }));
     };
     const scheduleFlush = () => {
-      if (frame === null && holds === 0) frame = window.requestAnimationFrame(flush);
+      if (frame !== null || timer !== null || holds > 0) return;
+      if (document.visibilityState === "hidden") timer = setTimeout(flush, HIDDEN_FLUSH_MS);
+      else frame = window.requestAnimationFrame(flush);
     };
+    // A frame asked for before the page was hidden never comes, and a timer set while it was
+    // hidden would delay the shown page.
+    const onVisibility = () => {
+      unschedule();
+      if (pending.length > 0) scheduleFlush();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     const release = () => {
       holds -= 1;
       if (active && pending.length > 0) scheduleFlush();
@@ -210,33 +237,46 @@ export function useSessionStream(
       active = false;
       if (reconnectTimer !== null) clearTimeout(reconnectTimer);
       if (loadRetry !== null) clearTimeout(loadRetry);
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", onVisibility);
+      unschedule();
       pending = [];
       socket?.close();
     };
   }, [host, token, sessionId, onAuthFailure]);
 
-  const { hasOlder, oldestSequence } = state;
+  useEffect(() => watchHiddenLong((hiddenLong) => dispatch({ type: "hiddenLong", hiddenLong })), []);
+  useEffect(() => dispatch({ type: "trimLimit", limit: trimLimit }), [trimLimit]);
+  useEffect(() => dispatch({ type: "catalog", catalog }), [catalog]);
+
+  const olderFrom = state.hasOlder ? state.oldestSequence : null;
   const olderInFlight = useRef(false);
+  // Read through a ref: a callback made anew when a trim moves the cursor would keep that
+  // render's events, the dropped ones among them, for as long as it lives.
+  const cursor = useRef(olderFrom);
+  useLayoutEffect(() => {
+    cursor.current = olderFrom;
+  });
   const loadOlder = useCallback(() => {
-    if (olderInFlight.current || !hasOlder || oldestSequence === null) return;
+    const before = cursor.current;
+    if (olderInFlight.current || before === null) return;
     olderInFlight.current = true;
-    setLoadingOlder(true);
-    fetchEvents(host, token, sessionId, { beforeSequence: oldestSequence })
+    dispatch({ type: "olderRequested" });
+    fetchEvents(host, token, sessionId, { beforeSequence: before })
       .then(
-        (page) => dispatch({ type: "older", page }),
+        (page) => dispatch({ type: "older", page, before }),
         (error) => {
+          dispatch({ type: "olderFailed" });
           if (isAuthError(error)) onAuthFailure();
           else dispatch({ type: "error", message: error instanceof Error ? error.message : "failed to load older messages" });
         },
       )
       .finally(() => {
         olderInFlight.current = false;
-        setLoadingOlder(false);
       });
-  }, [host, token, sessionId, hasOlder, oldestSequence, onAuthFailure]);
+  }, [host, token, sessionId, onAuthFailure]);
 
   const setSession = useCallback((session: SessionRecord) => dispatch({ type: "session", session }), []);
+  const setFollowing = useCallback((following: boolean) => dispatch({ type: "following", following }), []);
 
-  return { ...state, loading: !state.loaded && state.error === null, loadingOlder, loadOlder, setSession };
+  return { ...state, loading: !state.loaded && state.error === null, loadOlder, setSession, setFollowing };
 }

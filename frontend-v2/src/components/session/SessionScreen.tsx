@@ -10,7 +10,6 @@ import {
   hasTerminalPane,
   liveTerminal,
   supportsAttachments,
-  supportsStructuredApproval,
   useBackendCatalog,
 } from "@waypoint/web-core/backends";
 import { useAskQuestionState } from "@waypoint/web-core/hooks/useAskQuestionState";
@@ -18,10 +17,11 @@ import { useElementWidth } from "@waypoint/web-core/hooks/useElementWidth";
 import { useOptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
 import { useSessionScheduledMessages } from "@waypoint/web-core/hooks/useSessionScheduledMessages";
 import { useSessionStream } from "@waypoint/web-core/hooks/useSessionStream";
+import { useStableTurnKeys } from "@waypoint/web-core/hooks/useStableTurnKeys";
 import { useTurnStart } from "@waypoint/web-core/hooks/useTurnStart";
 import { COMPACT_HEADER_WIDTH, NAV_RAIL_WIDTH, railFolds } from "@waypoint/web-core/layoutRules";
 import { renderedPaneWidth } from "@waypoint/web-core/paneResize";
-import { findPendingApprovals, pendingPlanApproval } from "@waypoint/web-core/session/approvals";
+import { pendingPlanApproval, pendingSessionApprovals } from "@waypoint/web-core/session/approvals";
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
 import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
@@ -46,6 +46,7 @@ import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 import { useLocalSetting } from "@/lib/local-setting";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
+import { useTrimLimit } from "@/lib/transcript-trim";
 import { useFailureToast } from "@/lib/useFailureToast";
 import { PaneWidthProvider, WORKSPACE_PANE } from "@/components/workspace/PaneWidth";
 import { useWorkspaceOpener } from "@/components/workspace/useWorkspaceOpener";
@@ -89,7 +90,8 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const switcher = useSwitcher();
   const { toast, dismiss } = useToast();
   const catalog = useBackendCatalog(host, token, null);
-  const stream = useSessionStream(host, token, id, handleAuthFailure);
+  const { limit: trimLimit } = useTrimLimit();
+  const stream = useSessionStream(host, token, id, handleAuthFailure, trimLimit, catalog);
   const { session, events, connection, pendingQuestions, hasOlder, loadingOlder, loadOlder, oldestSequence } = stream;
   const scheduled = useSessionScheduledMessages(host, token, id);
   const [filesOpen, setFilesOpen] = useState(false);
@@ -172,8 +174,10 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const agent = session ? agentModelLabel(session, catalog) : "";
   const agentName = (session && agentLabel(session, catalog)) || "Agent";
   // The chip's state is deferred with the turns: the transcript keeps its place only across a
-  // change of turns, so a chip leaving on its own would shift the view.
-  const live = useMemo(() => ({ events, hasOlder, loadingOlder }), [events, hasOlder, loadingOlder]);
+  // change of turns, so a chip leaving on its own would shift the view. A jump to the end
+  // lands with the turns it came with.
+  const { jumps } = stream;
+  const live = useMemo(() => ({ events, hasOlder, loadingOlder, jumps }), [events, hasOlder, loadingOlder, jumps]);
   const shown = useDeferredValue(live);
   const rendered = shown.events;
   const optimistic = useOptimisticSends(rendered);
@@ -201,10 +205,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const drawerComposer = !loadFailed && terminalOnly && terminal.interactive;
   const composing = chatComposer || drawerComposer;
 
-  const approvals = useMemo(
-    () => (session && supportsStructuredApproval(session.transport, catalog) ? findPendingApprovals(events) : []),
-    [session, catalog, events],
-  );
+  const approvals = useMemo(() => pendingSessionApprovals(session, catalog, events), [session, catalog, events]);
   const pendingPlan = useMemo(() => pendingPlanApproval(session, catalog, events), [session, catalog, events]);
   // The dock shows the plan only while no approval waits; until then it stays in the transcript.
   const dockedPlan = composing && approvals.length === 0 ? pendingPlan : null;
@@ -213,6 +214,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     () => deriveTranscript(rendered, density, dockedPlanSequence),
     [rendered, density, dockedPlanSequence],
   );
+  const turns = useStableTurnKeys(transcript.turns);
   // A turn runs by the same rule that offers Stop.
   const busy = session !== null && isAgentBusy(session, connection);
   const turnStartedAt = useTurnStart({
@@ -221,11 +223,12 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     sessionId: id,
     events,
     oldestSequence,
-    hasOlder,
+    // A trim that cut at a turn's start leaves nothing older to search.
+    hasOlder: hasOlder && !stream.headAtTurn,
     running: busy,
     onAuthFailure: handleAuthFailure,
   });
-  const step = useMemo(() => (busy ? workingStep(transcript.turns, rendered) : null), [busy, transcript.turns, rendered]);
+  const step = useMemo(() => (busy ? workingStep(turns, rendered) : null), [busy, turns, rendered]);
   // The transcript's links call these; the screen shows the explorer where it has room for one.
   const showWorkspaceRef = useRef<(tab: "files" | "changes") => void>(() => undefined);
   const { openPath, openDiff } = useWorkspaceOpener({
@@ -422,6 +425,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       : {
           session,
           events,
+          carriedBackground: stream.carriedBackground,
           latestTodo: stream.latestTodo,
           heldMessages: stream.heldMessages,
           scheduled,
@@ -492,7 +496,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     />
   ) : (
     <Transcript
-      turns={transcript.turns}
+      turns={turns}
       status={session?.status ?? null}
       loading={stream.loading || rendered !== events}
       hasOlder={shown.hasOlder}
@@ -500,6 +504,8 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       onLoadOlder={stream.loadOlder}
       hiddenCount={transcript.hiddenCount}
       onShowAll={() => setDensity("full")}
+      jumps={shown.jumps}
+      onFollow={stream.setFollowing}
       pending={optimistic.pending}
       runningTurn={busy ? { step, startedAt: turnStartedAt } : null}
       reveal={reveal}

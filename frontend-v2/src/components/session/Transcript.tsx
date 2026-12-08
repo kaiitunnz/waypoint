@@ -94,6 +94,11 @@ export function Transcript({
     frame = requestAnimationFrame(find);
     return () => cancelAnimationFrame(frame);
   }, [reveal, scroller, bringIntoView, onRevealed]);
+  // The view stays where it is, as for a fold opened, until the person returns to the end.
+  const loadOlder = (event: MouseEvent<HTMLElement>) => {
+    hold(event.currentTarget, false);
+    onLoadOlder();
+  };
   const working = isWorkingStatus(status);
   // Every fold control carries aria-expanded; captured here, before the fold changes.
   const onFold = (event: MouseEvent) => {
@@ -109,7 +114,7 @@ export function Transcript({
             <div className={styles.messages}>
               {hasOlder ? (
                 <div className={styles.older}>
-                  <ActionChip icon="chevron-up" onClick={onLoadOlder} aria-disabled={loadingOlder}>
+                  <ActionChip icon="chevron-up" onClick={loadOlder} aria-disabled={loadingOlder}>
                     {loadingOlder ? "Loading older messages…" : "Load older messages"}
                   </ActionChip>
                 </div>

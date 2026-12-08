@@ -137,7 +137,8 @@ function apply(state: StreamState, action: StreamAction): StreamState {
     case "olderFailed":
       return { ...state, loadingOlder: false };
     case "following":
-      if (action.following === state.following) return state;
+      // A view that leaves while still following releases a hold too.
+      if (action.following === state.following && !(action.following && state.historyHeld)) return state;
       return { ...state, following: action.following, historyHeld: action.following ? false : state.historyHeld };
     case "trimLimit":
       return action.limit === state.trimLimit ? state : { ...state, trimLimit: action.limit };

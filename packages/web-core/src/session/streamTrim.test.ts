@@ -112,6 +112,8 @@ describe("streamReducer trim", () => {
     // Held although the view never left the end.
     const short = loadOlder(trimmed, events);
     expect(short.events.map((event) => event.id)).toEqual(events.map((event) => event.id));
+    // A view that goes while following releases that hold.
+    expect(apply(short, { type: "following", following: true }).events.length).toBeLessThan(100);
   });
 
   it("waits for an older page on its way, whatever the view", () => {

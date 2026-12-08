@@ -6545,7 +6545,7 @@ def maintenance_merge_streamed_events(
             help=(
                 "Merge without the limits that keep a running server's writes "
                 "waiting. Needs nothing answering at the configured address and "
-                "no writer holding the database."
+                "no other connection open on the database."
             ),
         ),
     ] = False,
@@ -6554,20 +6554,20 @@ def maintenance_merge_streamed_events(
 
     Also records each session's latest task list. Meant to run beside a server
     that merges items, whose writes it keeps from waiting long: an item over 64
-    MiB or 200,000 events is deferred, and `--server-stopped` merges it once the
-    server is stopped. The check for a server, its version and the database's
-    writer sees only a server at the configured address, not one elsewhere on the
-    same database. The web apps must be on the server's version too. Run it again
-    to finish a stopped run, then run `maintenance vacuum` with the server
-    stopped to shrink the file.
+    MiB or 200,000 events is deferred, and `--yes --server-stopped` merges it once
+    the server is stopped. The check for a server and its version sees only one at
+    the configured address, not one elsewhere on the same database. The web apps
+    must be on the server's version too. Run it again to finish a stopped run,
+    then run `maintenance vacuum` with the server stopped to shrink the file.
     """
     settings = _settings_from_ctx(ctx)
     if yes:
         backend = _probe_backend(settings)
-        if server_stopped and (backend.listening or _database_write_locked(settings)):
+        if server_stopped and (backend.listening or _database_in_use(settings)):
             typer.echo(
-                f"A server answers at {base_url(settings)} or a writer holds the "
-                "database. Stop the server before using --server-stopped.",
+                f"A server answers at {base_url(settings)} or another connection "
+                "has the database open. Stop the server before using "
+                "--server-stopped.",
                 err=True,
             )
             raise typer.Exit(code=1)
@@ -6608,10 +6608,12 @@ def maintenance_merge_streamed_events(
         typer.echo(
             f"{report.stats.deferred:,} items {'were' if yes else 'would be'} "
             "deferred, being over the limits that keep a running server's writes "
-            "waiting. Stop the server and run with --server-stopped to merge them."
+            "waiting. Stop the server and run with --yes --server-stopped to merge "
+            "them."
         )
     if not yes:
-        typer.echo("Dry run. Run with --yes to merge.")
+        flags = "--yes --server-stopped" if server_stopped else "--yes"
+        typer.echo(f"Dry run. Run with {flags} to merge.")
         return
     typer.echo(
         "Merged. Stop the server and run `maintenance vacuum` to reclaim the file "
@@ -6716,6 +6718,25 @@ def _probe_backend(settings: Settings) -> _Backend:
     return _Backend(
         True, isinstance(body, dict) and body.get(MERGES_ITEMS_HEALTH_KEY) is True
     )
+
+
+def _database_in_use(settings: Settings) -> bool:
+    """Whether another connection has the database open, whatever its port or
+    config. Only the last connection to a database in write-ahead mode can hold
+    it exclusively, and a running server keeps its connection open."""
+    db_path = settings.database_path
+    if not db_path.exists():
+        return False
+    conn = sqlite3.connect(str(db_path), timeout=0.5, isolation_level=None)
+    try:
+        conn.execute("PRAGMA locking_mode = EXCLUSIVE")
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("COMMIT")
+        return False
+    except sqlite3.OperationalError:
+        return True
+    finally:
+        conn.close()
 
 
 def _database_write_locked(settings: Settings) -> bool:

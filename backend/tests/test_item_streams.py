@@ -809,11 +809,20 @@ def test_a_transaction_handles_no_more_than_the_budget_in_bytes_and_events(
     assert (by_bytes.stats.items, by_bytes.left) == (2, spans[2:])
     assert [text for _, text in _texts(storage)] == ["aa", "aa", "a", "a"]
 
-    # Each item replaces two events.
-    by_rows = storage.merge_items(
-        SESSION, by_bytes.left, _is_piece, budget=LockBudget(99, roomy, 2)
+
+def test_a_transaction_replaces_no_more_events_than_the_budget(
+    tmp_path: Path,
+) -> None:
+    storage = _storage(tmp_path)
+    spans = _replies(storage, "one", "two", "three")
+
+    # Each item replaces two events, and a transaction takes the first beyond
+    # the limit as it would any other, then no more.
+    result = storage.merge_items(
+        SESSION, spans, _is_piece, budget=LockBudget(99, 10**9, 3)
     )
-    assert (by_rows.stats.items, by_rows.stats.deferred, by_rows.left) == (1, 0, [])
+
+    assert (result.stats.items, result.stats.deferred, result.left) == (1, 0, spans[1:])
 
 
 def test_an_item_over_the_budget_by_itself_is_deferred_untouched(
@@ -1073,6 +1082,21 @@ async def test_the_context_watch_and_the_item_merger_hear_the_same_write(
         ("items", SESSION, SessionStatus.IDLE),
     ]
     assert heard[0][2] == heard[1][2]
+
+
+def test_a_closed_loop_is_ignored_when_a_session_exits(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    storage = _storage(tmp_path)
+    streams = ItemStreams(storage, get_registry())
+    loop = asyncio.new_event_loop()
+    streams.attach(loop)
+    loop.close()
+
+    with caplog.at_level("ERROR"):
+        storage.update_session(SESSION, status=SessionStatus.EXITED)
+
+    assert caplog.records == []
 
 
 @pytest.mark.asyncio

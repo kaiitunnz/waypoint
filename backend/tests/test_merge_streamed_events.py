@@ -13,7 +13,7 @@ from item_stream_harness import (
 )
 from waypoint.api import create_app
 from waypoint.backends.registry import get_registry
-from waypoint.cli import app
+from waypoint.cli import _database_in_use, app
 from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY, merge_stored_items
 from waypoint.schemas import EventKind, SessionStatus
 from waypoint.settings import Settings, load_settings
@@ -292,7 +292,7 @@ def test_beside_a_server_an_item_over_the_lock_budget_is_deferred(
 
     assert "3 deferred" in output
     assert "3 items were deferred" in output
-    assert "--server-stopped" in output
+    assert "--yes --server-stopped" in output
     assert len(_texts(tmp_path, "ended")) == 6
 
 
@@ -334,7 +334,7 @@ def test_a_stopped_server_lifts_the_budget(
     assert len(_texts(tmp_path, "ended")) == 2
 
 
-@pytest.mark.parametrize("who", ["a server answers", "a writer holds the database"])
+@pytest.mark.parametrize("who", ["a server answers", "the database is open"])
 def test_the_budget_is_only_lifted_when_nothing_is_running(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, who: str
 ) -> None:
@@ -342,7 +342,7 @@ def test_the_budget_is_only_lifted_when_nothing_is_running(
     if who == "a server answers":
         _server_answers(monkeypatch)
     else:
-        monkeypatch.setattr("waypoint.cli._database_write_locked", lambda _s: True)
+        monkeypatch.setattr("waypoint.cli._database_in_use", lambda _s: True)
 
     result = runner.invoke(
         app,
@@ -357,8 +357,22 @@ def test_the_budget_is_only_lifted_when_nothing_is_running(
     )
 
     assert result.exit_code == 1
-    assert "Stop the server before using --server-stopped" in result.output
+    assert "Stop the server before using --server-stopped" in " ".join(
+        result.output.split()
+    )
     assert len(_texts(tmp_path, "ended")) == 6
+
+
+def test_a_database_open_elsewhere_is_in_use(tmp_path: Path) -> None:
+    (tmp_path / "data").mkdir()
+    settings = load_settings(_config(tmp_path))
+    assert not _database_in_use(settings)
+    storage = Storage(settings.database_path)
+
+    assert _database_in_use(settings)
+
+    storage.close()
+    assert not _database_in_use(settings)
 
 
 def test_a_dry_run_does_not_ask_the_server_anything(

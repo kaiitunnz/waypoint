@@ -1199,7 +1199,7 @@ def test_a_second_process_opening_a_database_without_the_trigger_does_not_clash(
     def open_beside_it() -> None:
         try:
             storage._ensure_todo_trigger()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             errors.append(exc)
 
     thread = threading.Thread(target=open_beside_it)

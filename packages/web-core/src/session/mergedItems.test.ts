@@ -15,7 +15,7 @@ interface Fixture {
 const coalesce = (events: EventRecord[], into: EventRecord[] = []) => events.reduce(mergeEvents, into);
 
 // What the server stores once the item has finished.
-function wholeItem({ events, merged }: Fixture): EventRecord {
+function wholeItem({ events, merged }: Pick<Fixture, "events" | "merged">): EventRecord {
   const first = events[0];
   const last = events[events.length - 1];
   return {
@@ -133,15 +133,11 @@ describe("two items streaming together", () => {
   const itemIds = Object.keys(texts);
   const wholes = itemIds.map((itemId) => {
     const pieces = events.filter((event) => event.metadata.item_id === itemId);
-    const last = pieces[pieces.length - 1];
-    return {
-      ...last,
-      sequence: pieces[0].sequence,
-      text: texts[itemId],
-      metadata: { ...last.metadata, whole_item_through: last.sequence },
-    };
+    return wholeItem({
+      events: pieces,
+      merged: { text: texts[itemId], metadata: pieces[pieces.length - 1].metadata },
+    });
   });
-  const coalesce = (list: EventRecord[], into: EventRecord[] = []) => list.reduce(mergeEvents, into);
   const textsOf = (state: EventRecord[]) => state.map((event) => event.text);
 
   function expectBothOnce(state: EventRecord[]) {

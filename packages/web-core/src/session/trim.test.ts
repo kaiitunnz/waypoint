@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ev, eventsPage, eventWriter, planMetadata, todoMetadata, turnEvents } from "../test-helpers";
 import type { EventRecord, PendingQuestionsSnapshot, SessionRecord } from "../types";
 import { mergeEvents } from "./transcript";
-import { messagesToKeep, trimTranscript, type TrimOptions } from "./trim";
+import { DEFAULT_TRIM_CHOICE, messagesToKeep, TRIM_CHOICES, trimLimitFor, trimTranscript, type TrimOptions } from "./trim";
 import { turnStart } from "./workingRow";
 
 // An `eventWriter` transcript that is built in place.
@@ -42,6 +42,13 @@ const options = (extra: Partial<TrimOptions> = {}): TrimOptions => ({
 });
 
 const first = (events: EventRecord[], extra: Partial<TrimOptions> = {}) => trimTranscript(events, options(extra))?.events[0]?.sequence ?? null;
+
+describe("trimLimitFor", () => {
+  it("reads each Settings choice as a number of events, and off as no limit", () => {
+    expect(TRIM_CHOICES.map(trimLimitFor)).toEqual([1000, 2000, 5000, null]);
+    expect(trimLimitFor(DEFAULT_TRIM_CHOICE)).toBe(2000);
+  });
+});
 
 describe("messagesToKeep", () => {
   it("counts a cut page's messages: a reply's deltas and a call with its result once each", () => {

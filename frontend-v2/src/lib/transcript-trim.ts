@@ -1,16 +1,11 @@
 "use client";
 
 import { useStoredChoice } from "@waypoint/web-core/hooks/useStoredChoice";
-import { useStoredFlag } from "@waypoint/web-core/hooks/useStoredFlag";
-import { DEFAULT_TRIM_SIZE, TRIM_SIZES } from "@waypoint/web-core/session/trim";
+import { DEFAULT_TRIM_CHOICE, TRIM_CHOICES, trimLimitFor } from "@waypoint/web-core/session/trim";
 
-const ENABLED_KEY = "waypoint.trim-transcripts";
-const SIZE_KEY = "waypoint.trim-transcripts-size";
+const KEY = "waypoint.transcript-event-limit";
 
-export function useTrimSettings() {
-  const [enabled, setEnabled] = useStoredFlag(ENABLED_KEY, true);
-  const [size, setSize] = useStoredChoice(SIZE_KEY, TRIM_SIZES, DEFAULT_TRIM_SIZE);
-  // The loaded events past which a transcript is trimmed.
-  const limit = enabled ? Number(size) : null;
-  return { enabled, setEnabled, size, setSize, limit };
+export function useTrimLimit() {
+  const [choice, setChoice] = useStoredChoice(KEY, TRIM_CHOICES, DEFAULT_TRIM_CHOICE);
+  return { choice, setChoice, limit: trimLimitFor(choice) };
 }

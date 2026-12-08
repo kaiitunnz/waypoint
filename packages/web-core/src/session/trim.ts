@@ -9,10 +9,11 @@ import { askCardState, indexAskQuestionEvidence } from "./askQuestion";
 import { firstSequence, foldInto, minRawSequence } from "./transcript";
 import { startsTurn, turnStartIndex } from "./turnBounds";
 
-// The limits Settings offers, in loaded events.
-export const TRIM_SIZES = ["1000", "2000", "5000"] as const;
-type TrimSize = (typeof TRIM_SIZES)[number];
-export const DEFAULT_TRIM_SIZE: TrimSize = "2000";
+// The Settings choices for how many loaded events a transcript holds; "off" keeps them all.
+export const TRIM_CHOICES = ["1000", "2000", "5000", "off"] as const;
+type TrimChoice = (typeof TRIM_CHOICES)[number];
+export const DEFAULT_TRIM_CHOICE: TrimChoice = "2000";
+export const trimLimitFor = (choice: TrimChoice): number | null => (choice === "off" ? null : Number(choice));
 
 // The server's `chat_page_messages` default, and the most raw events it puts on a page.
 const PAGE_MESSAGES = 20;

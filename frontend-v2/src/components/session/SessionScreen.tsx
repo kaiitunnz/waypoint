@@ -46,7 +46,7 @@ import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 import { useLocalSetting } from "@/lib/local-setting";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
-import { useTrimSettings } from "@/lib/transcript-trim";
+import { useTrimLimit } from "@/lib/transcript-trim";
 import { useFailureToast } from "@/lib/useFailureToast";
 import { PaneWidthProvider, WORKSPACE_PANE } from "@/components/workspace/PaneWidth";
 import { useWorkspaceOpener } from "@/components/workspace/useWorkspaceOpener";
@@ -90,7 +90,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const switcher = useSwitcher();
   const { toast, dismiss } = useToast();
   const catalog = useBackendCatalog(host, token, null);
-  const { limit: trimLimit } = useTrimSettings();
+  const { limit: trimLimit } = useTrimLimit();
   const stream = useSessionStream(host, token, id, handleAuthFailure, trimLimit, catalog);
   const { session, events, connection, pendingQuestions, hasOlder, loadingOlder, loadOlder, oldestSequence } = stream;
   const scheduled = useSessionScheduledMessages(host, token, id);

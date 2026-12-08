@@ -1214,6 +1214,29 @@ def test_latest_todo_event_is_searched_for_when_its_event_is_gone(tmp_path) -> N
     assert storage.sessions_without_todo_pointer() == []
 
 
+def test_a_session_write_listener_is_added_once_and_removed_cleanly(tmp_path) -> None:
+    storage, _ = _seed_session(tmp_path)
+    heard: list[str] = []
+
+    class Listener:
+        def on_write(self, session_id: str, written) -> None:
+            heard.append(session_id)
+
+        def on_event(self, session_id: str, metadata) -> None:
+            heard.append(session_id)
+
+    listener = Listener()
+    storage.add_session_write_listener(listener)
+    storage.add_session_write_listener(listener)
+    storage.update_session("sess", title="one")
+    assert heard == ["sess"]
+
+    storage.remove_session_write_listener(listener)
+    storage.remove_session_write_listener(listener)
+    storage.update_session("sess", title="two")
+    assert heard == ["sess"]
+
+
 def test_storage_serializes_concurrent_threads(tmp_path) -> None:
     # Regression: FastAPI dispatches sync deps onto a threadpool, so the auth
     # path could call ``get_token_expiry`` on the shared connection from many

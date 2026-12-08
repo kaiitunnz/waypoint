@@ -26,8 +26,10 @@ MERGE_BATCH_ROWS = 1000
 # Lets the server's writes in between batches.
 MERGE_BATCH_PAUSE_SECONDS = 0.05
 # What a maintenance transaction may do while it holds the write lock beside a
-# running server, which gives up on the lock after 5 seconds. Writing 60 MB took
-# 1.2 s at the slowest measured.
+# running server, which gives up on the lock after 5 seconds. One item's write
+# grows with its bytes and the rows it replaces: 60 MB took 1.2 s at the slowest
+# measured, and a row about 7 microseconds, with at most 10,000 rows in an item
+# of the data measured.
 MERGE_LOCK_BUDGET = LockBudget(seconds=2.0, bytes=64 * 2**20)
 # How many sequences back a new live item is looked for among stored events. A
 # server restart ends a stream, so an event of it stored earlier is a few

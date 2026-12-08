@@ -197,8 +197,8 @@ class MergeStats:
     bytes_after: int = 0
     # Items left as they were because their merged event is over the lock budget.
     deferred: int = 0
-    # Spans not yet tried, as the lock budget ran out. ``add`` leaves it out: the
-    # caller reads it from each result.
+    # Spans with something to merge that the lock budget did not reach. ``add``
+    # leaves it out: the caller reads it from each result.
     left: list[ItemSpan] = field(default_factory=list)
 
     def add(self, other: "MergeStats") -> None:
@@ -2682,6 +2682,11 @@ class Storage:
                 if not all(map(self._still_stored, merges)):
                     merges = self._plan_merge(session_id, span, is_piece)
                 size = _written_size(merges)
+                if budget is not None and size > budget.bytes:
+                    # Only a re-plan can have grown it past the pre-filter.
+                    stats.deferred += 1
+                    merged.append([])
+                    continue
                 if (
                     budget is not None
                     and any(merged)
@@ -2690,7 +2695,15 @@ class Storage:
                         or written + size > budget.bytes
                     )
                 ):
-                    stats.left = list(spans[index:])
+                    # What is left to try: a span with nothing planned was either
+                    # counted as deferred or has nothing to merge.
+                    stats.left = [
+                        span
+                        for span, later in zip(
+                            spans[index:], planned[index:], strict=True
+                        )
+                        if later
+                    ]
                     break
                 for merge in merges:
                     self._write_merge(session_id, merge)

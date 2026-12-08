@@ -13,7 +13,7 @@ from item_stream_harness import (
     codex_metadata,
     seed_session,
 )
-from restore_harness import make_runtime, started, stub_restores
+from restore_harness import add_session, make_runtime, started, stub_restores
 from waypoint import events as events_module
 from waypoint.backends.base import StreamedItems
 from waypoint.backends.codex.adapter import CodexClient, CodexSessionState
@@ -803,6 +803,21 @@ def test_an_item_over_the_budget_by_itself_is_deferred_untouched(
     assert storage.merge_items(SESSION, spans, _is_piece).items == 1
 
 
+def test_an_item_deferred_beyond_a_break_is_counted_once(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    seed_session(storage, SESSION, SessionStatus.EXITED)
+    small = _replies(storage, *(f"s{n}" for n in range(5)))
+    _replies(storage, "large", piece="x" * 500)
+    budget = LockBudget(99, 2 * _merged_size(storage, small[0]) + 10)
+
+    report = merge_stored_items(
+        storage, get_registry(), apply=True, budget=budget, pause_seconds=0
+    )
+
+    # Two items fit a transaction, so the large one lay beyond two breaks.
+    assert (report.stats.items, report.stats.deferred) == (5, 1)
+
+
 def test_maintenance_goes_on_through_the_spans_a_budget_left(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -902,7 +917,7 @@ async def test_the_runtime_merges_items_of_a_session_that_exits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime = make_runtime(tmp_path)
-    seed_session(runtime.storage, SESSION, SessionStatus.RUNNING)
+    add_session(runtime, SESSION, status=SessionStatus.RUNNING)
     stub_restores(monkeypatch, {})
     async with started(runtime):
         for piece in ("The ", "end"):

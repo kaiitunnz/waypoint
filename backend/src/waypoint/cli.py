@@ -6538,21 +6538,39 @@ def maintenance_merge_streamed_events(
             help="Confirm the merge. Without this flag the command is a dry run.",
         ),
     ] = False,
+    server_stopped: Annotated[
+        bool,
+        typer.Option(
+            "--server-stopped",
+            help=(
+                "Merge without the limits that keep a running server's writes "
+                "waiting. Needs nothing answering at the configured address and "
+                "no writer holding the database."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Store each finished streamed item as one event.
 
-    Also records each session's latest task list. Runs beside a server that
-    merges items, found at the configured address (one elsewhere on the same
-    database is not detected); the web apps must be on its version too. Beside a
-    server, an item whose merged event is over 64 MiB is deferred: stop the
-    server and run the command again to merge it. Run it again to finish a
-    stopped run, then run `maintenance vacuum` with the server stopped to shrink
-    the file.
+    Also records each session's latest task list. Meant to run beside a server
+    that merges items, whose writes it keeps from waiting long: an item over 64
+    MiB or 200,000 events is deferred, and `--server-stopped` merges it once the
+    server is stopped. The check for a server, its version and the database's
+    writer sees only a server at the configured address, not one elsewhere on the
+    same database. The web apps must be on the server's version too. Run it again
+    to finish a stopped run, then run `maintenance vacuum` with the server
+    stopped to shrink the file.
     """
     settings = _settings_from_ctx(ctx)
-    budget = None
     if yes:
         backend = _probe_backend(settings)
+        if server_stopped and (backend.listening or _database_write_locked(settings)):
+            typer.echo(
+                f"A server answers at {base_url(settings)} or a writer holds the "
+                "database. Stop the server before using --server-stopped.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
         if backend.listening and not backend.merges_items:
             typer.echo(
                 f"Cannot confirm that the server at {base_url(settings)} merges "
@@ -6561,8 +6579,8 @@ def maintenance_merge_streamed_events(
                 err=True,
             )
             raise typer.Exit(code=1)
-        # With nothing listening, no write waits on the lock.
-        budget = MERGE_LOCK_BUDGET if backend.listening else None
+    # A server this command cannot see may be writing.
+    budget = None if server_stopped else MERGE_LOCK_BUDGET
 
     session_ids = dict.fromkeys(session or ())
     storage = Storage(settings.database_path)
@@ -6586,14 +6604,15 @@ def maintenance_merge_streamed_events(
     typer.echo(f"{report.sessions} sessions: {_merge_line(report.stats)}")
     searched = "searched" if yes else "to search"
     typer.echo(f"Sessions {searched} for a task list: {report.todo_pointers}")
+    if report.stats.deferred:
+        typer.echo(
+            f"{report.stats.deferred:,} items {'were' if yes else 'would be'} "
+            "deferred, being over the limits that keep a running server's writes "
+            "waiting. Stop the server and run with --server-stopped to merge them."
+        )
     if not yes:
         typer.echo("Dry run. Run with --yes to merge.")
         return
-    if report.stats.deferred:
-        typer.echo(
-            f"{report.stats.deferred:,} items are too large to merge beside the "
-            "server. Stop the server and run the command again to merge them."
-        )
     typer.echo(
         "Merged. Stop the server and run `maintenance vacuum` to reclaim the file "
         "space."

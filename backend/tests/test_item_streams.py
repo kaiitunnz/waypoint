@@ -27,7 +27,7 @@ from waypoint.item_streams import (
     merge_stored_items,
 )
 from waypoint.schemas import EventKind, EventRecord, SessionStatus
-from waypoint.storage import ItemSpan, LockBudget, Storage
+from waypoint.storage import ItemSpan, LockBudget, MergeStats, Storage
 
 # Shared with packages/web-core/src/session/mergedItems.test.ts, which holds the
 # client's merge to the same sequences.
@@ -58,6 +58,10 @@ def _plugin() -> StreamedItems:
 
 def _is_piece(event: EventRecord) -> bool:
     return is_piece(_plugin(), event)
+
+
+def _merge(storage: Storage, *args: Any, **kwargs: Any) -> MergeStats:
+    return storage.merge_items(*args, **kwargs).stats
 
 
 def _storage(tmp_path: Path) -> Storage:
@@ -151,7 +155,8 @@ def test_merge_keeps_one_event_per_item_and_kind(tmp_path: Path) -> None:
         ]
     ]
 
-    stats = storage.merge_items(
+    stats = _merge(
+        storage,
         SESSION,
         [ItemSpan("msg", 1), ItemSpan("call", review.sequence), ItemSpan("think", 1)],
         _is_piece,
@@ -172,7 +177,7 @@ def test_merge_keeps_one_event_per_item_and_kind(tmp_path: Path) -> None:
     assert (stats.items, stats.rows_before, stats.rows_after) == (3, 9, 3)
     assert stats.bytes_after < stats.bytes_before
 
-    again = storage.merge_items(SESSION, [ItemSpan("msg", 1)], _is_piece)
+    again = _merge(storage, SESSION, [ItemSpan("msg", 1)], _is_piece)
     assert again.rows_before == 0
 
 
@@ -191,7 +196,7 @@ def test_merge_leaves_unstreamed_events_and_dry_runs_write_nothing(
     before = storage.list_events(SESSION)
 
     spans = [ItemSpan("turn-1", 1), ItemSpan("msg", 1)]
-    dry = storage.merge_items(SESSION, spans, _is_piece, apply=False)
+    dry = _merge(storage, SESSION, spans, _is_piece, apply=False)
 
     assert (dry.items, dry.rows_before, dry.rows_after) == (1, 2, 1)
     assert storage.list_events(SESSION) == before
@@ -200,7 +205,7 @@ def test_merge_leaves_unstreamed_events_and_dry_runs_write_nothing(
 def test_merged_item_reaches_a_client_holding_part_of_it(tmp_path: Path) -> None:
     storage = _storage(tmp_path)
     pieces = _reply(storage, "msg", "a", "b", "c", "d")
-    storage.merge_items(SESSION, [ItemSpan("msg", 1)], _is_piece)
+    _merge(storage, SESSION, [ItemSpan("msg", 1)], _is_piece)
 
     for held in pieces[:-1]:
         assert [e.text for e in storage.list_events(SESSION, cursor=held.id)] == [
@@ -253,7 +258,7 @@ def test_merge_does_not_copy_the_text_for_every_piece(
 def test_sequences_are_not_reused_after_a_merge(tmp_path: Path) -> None:
     storage = _storage(tmp_path)
     pieces = _reply(storage, "msg", "a", "b", "c")
-    storage.merge_items(SESSION, [ItemSpan("msg", 1)], _is_piece)
+    _merge(storage, SESSION, [ItemSpan("msg", 1)], _is_piece)
 
     assert storage.max_sequence(SESSION) == pieces[-1].sequence
     assert storage.next_sequence(SESSION) == pieces[-1].sequence + 1
@@ -349,13 +354,14 @@ def test_a_merged_event_that_holds_only_a_part_is_never_merged_over(
     storage = _storage(tmp_path)
     first = _reply(storage, "msg", "a", "b")
     later = _reply(storage, "msg", "c", "d")
-    storage.merge_items(
-        SESSION, [ItemSpan("msg", later[0].sequence, later[-1].sequence)], _is_piece
+    _merge(
+        storage,
+        SESSION,
+        [ItemSpan("msg", later[0].sequence, later[-1].sequence)],
+        _is_piece,
     )
 
-    stats = storage.merge_items(
-        SESSION, [ItemSpan("msg", first[0].sequence)], _is_piece
-    )
+    stats = _merge(storage, SESSION, [ItemSpan("msg", first[0].sequence)], _is_piece)
 
     assert stats.items == 0
     assert [event.text for event in storage.list_events(SESSION)] == ["a", "b", "cd"]
@@ -379,7 +385,7 @@ def test_a_plan_gone_stale_before_the_write_is_made_again(
         return plans[-1]
 
     monkeypatch.setattr(storage, "_plan_merge", plan_then_lose_a_row)
-    storage.merge_items(SESSION, [ItemSpan("msg", 1)], _is_piece)
+    _merge(storage, SESSION, [ItemSpan("msg", 1)], _is_piece)
 
     assert len(plans) == 2
     assert _texts(storage) == [("agent_output", "bc")]
@@ -395,7 +401,8 @@ def test_a_plan_over_a_row_another_merge_rewrote_is_made_again(
     def plan_then_lose_the_race(*args: Any) -> Any:
         merges = plan(*args)
         monkeypatch.setattr(storage, "_plan_merge", plan)
-        storage.merge_items(
+        _merge(
+            storage,
             SESSION,
             [ItemSpan("msg", first.sequence, second.sequence)],
             _is_piece,
@@ -403,7 +410,7 @@ def test_a_plan_over_a_row_another_merge_rewrote_is_made_again(
         return merges
 
     monkeypatch.setattr(storage, "_plan_merge", plan_then_lose_the_race)
-    storage.merge_items(SESSION, [ItemSpan("msg", second.sequence)], _is_piece)
+    _merge(storage, SESSION, [ItemSpan("msg", second.sequence)], _is_piece)
 
     assert _texts(storage) == [("agent_output", "ab"), ("agent_output", "c")]
 
@@ -585,7 +592,7 @@ def test_items_streaming_together_merge_into_one_event_each(tmp_path: Path) -> N
         _plugin(),
         session_ended=lambda: True,
     )
-    stats = storage.merge_items(SESSION, spans, _is_piece)
+    stats = _merge(storage, SESSION, spans, _is_piece)
 
     assert (stats.items, stats.rows_before, stats.rows_after) == (2, 6, 2)
     _assert_interleaved_items_are_whole(storage, pieces)
@@ -664,7 +671,7 @@ def test_an_items_kinds_are_finished_together(tmp_path: Path) -> None:
         _plugin(),
         session_ended=lambda: False,
     )
-    storage.merge_items(SESSION, [span], _is_piece)
+    _merge(storage, SESSION, [span], _is_piece)
 
     assert span.first_sequence == 1
     assert _texts(storage)[:2] == [("agent_output", "abc"), ("tool_result", "xy")]
@@ -679,7 +686,7 @@ def test_events_sharing_a_sequence_are_never_merged(tmp_path: Path) -> None:
     )
     storage.connection.commit()
 
-    stats = storage.merge_items(SESSION, [ItemSpan("msg", first.sequence)], _is_piece)
+    stats = _merge(storage, SESSION, [ItemSpan("msg", first.sequence)], _is_piece)
 
     assert stats.items == 0
     assert _texts(storage) == [("agent_output", "a"), ("agent_output", "b")]
@@ -697,7 +704,7 @@ def test_an_item_whose_first_sequence_another_event_holds_is_not_merged(
     )
     storage.connection.commit()
 
-    stats = storage.merge_items(SESSION, [ItemSpan("msg", first.sequence)], _is_piece)
+    stats = _merge(storage, SESSION, [ItemSpan("msg", first.sequence)], _is_piece)
 
     assert stats.items == 0
     assert len(storage.list_events(SESSION)) == 3
@@ -721,7 +728,7 @@ def test_an_item_that_began_before_the_server_watched_is_left_to_the_command(
         _plugin(),
         session_ended=lambda: True,
     )
-    storage.merge_items(SESSION, [span], _is_piece)
+    _merge(storage, SESSION, [span], _is_piece)
     assert _texts(storage) == [("agent_output", "abcd")]
 
 
@@ -748,7 +755,13 @@ def _replies(storage: Storage, *item_ids: str, piece: str = "a") -> list[ItemSpa
 
 
 def _merged_size(storage: Storage, span: ItemSpan) -> int:
-    return storage.merge_items(SESSION, [span], _is_piece, apply=False).bytes_after
+    return _merge(storage, SESSION, [span], _is_piece, apply=False).bytes_after
+
+
+def _cost(storage: Storage, span: ItemSpan) -> tuple[int, int]:
+    """What the transaction of a span handles: bytes and events."""
+    stats = _merge(storage, SESSION, [span], _is_piece, apply=False)
+    return max(stats.bytes_before, stats.bytes_after), stats.rows_before
 
 
 def test_a_transaction_starts_no_item_once_the_budget_is_spent(
@@ -757,33 +770,50 @@ def test_a_transaction_starts_no_item_once_the_budget_is_spent(
     storage = _storage(tmp_path)
     spans = _replies(storage, "one", "two", "three")
     _Clock(storage, monkeypatch)
-    budget = LockBudget(seconds=1.5, bytes=10**9)
+    still_stored = storage._still_stored
+    checked: list[int] = []
+
+    def spy(merge: Any) -> bool:
+        checked.append(merge.event.id)
+        return still_stored(merge)
+
+    monkeypatch.setattr(storage, "_still_stored", spy)
+    budget = LockBudget(seconds=1.5, bytes=10**9, rows=10**9)
 
     first = storage.merge_items(SESSION, spans, _is_piece, budget=budget)
 
-    # The lock has been held for 2 s when the third would start.
-    assert (first.items, first.deferred, first.left) == (2, 0, spans[2:])
+    # The lock has been held for 2 s when the third would start, so the third is
+    # not even checked.
+    assert (first.stats.items, first.stats.deferred, first.left) == (2, 0, spans[2:])
+    assert len(checked) == 2
     assert [text for _, text in _texts(storage)] == ["aa", "aa", "a", "a"]
 
     rest = storage.merge_items(SESSION, first.left, _is_piece, budget=budget)
 
-    assert (rest.items, rest.left) == (1, [])
+    assert (rest.stats.items, rest.left) == (1, [])
     assert [text for _, text in _texts(storage)] == ["aa", "aa", "aa"]
 
 
-def test_a_transaction_writes_no_more_than_the_budget_in_bytes(
+def test_a_transaction_handles_no_more_than_the_budget_in_bytes_and_events(
     tmp_path: Path,
 ) -> None:
     storage = _storage(tmp_path)
     spans = _replies(storage, "one", "two", "three")
-    sizes = [_merged_size(storage, span) for span in spans]
+    sizes = [_cost(storage, span)[0] for span in spans]
+    roomy = 10**9
 
-    first = storage.merge_items(
-        SESSION, spans, _is_piece, budget=LockBudget(99, sizes[0] + sizes[1])
+    by_bytes = storage.merge_items(
+        SESSION, spans, _is_piece, budget=LockBudget(99, sizes[0] + sizes[1], roomy)
     )
 
-    assert (first.items, first.left) == (2, spans[2:])
+    assert (by_bytes.stats.items, by_bytes.left) == (2, spans[2:])
     assert [text for _, text in _texts(storage)] == ["aa", "aa", "a", "a"]
+
+    # Each item replaces two events.
+    by_rows = storage.merge_items(
+        SESSION, by_bytes.left, _is_piece, budget=LockBudget(99, roomy, 2)
+    )
+    assert (by_rows.stats.items, by_rows.stats.deferred, by_rows.left) == (1, 0, [])
 
 
 def test_an_item_over_the_budget_by_itself_is_deferred_untouched(
@@ -793,44 +823,82 @@ def test_an_item_over_the_budget_by_itself_is_deferred_untouched(
     small = _replies(storage, "small")
     large = _replies(storage, "large", piece="x" * 500)
     spans = [*small, *large, *_replies(storage, "tiny")]
-    budget = LockBudget(99, 2 * _merged_size(storage, small[0]) + 10)
+    budget = LockBudget(99, 2 * _cost(storage, small[0])[0] + 10, 10**9)
 
-    stats = storage.merge_items(SESSION, spans, _is_piece, budget=budget)
+    result = storage.merge_items(SESSION, spans, _is_piece, budget=budget)
 
-    assert (stats.items, stats.deferred, stats.left) == (2, 1, [])
+    assert (result.stats.items, result.stats.deferred, result.left) == (2, 1, [])
     assert [text for _, text in _texts(storage)] == ["aa", "x" * 500, "x" * 500, "aa"]
     # Unbounded, nothing waits on the lock.
-    assert storage.merge_items(SESSION, spans, _is_piece).items == 1
+    assert _merge(storage, SESSION, spans, _is_piece).items == 1
 
 
-def test_an_item_whose_replan_outgrows_the_budget_is_deferred_not_written(
+def test_an_item_with_many_events_is_deferred_however_small_it_ends(
+    tmp_path: Path,
+) -> None:
+    storage = _storage(tmp_path)
+    many = ItemSpan("many", _reply(storage, "many", *("a",) * 20)[0].sequence)
+    merged_size = _merged_size(storage, many)
+    replaced_size = _cost(storage, many)[0]
+    assert replaced_size > 4 * merged_size
+
+    for budget in (
+        # Under what it replaces, over what it writes.
+        LockBudget(99, replaced_size - 1, 10**9),
+        # Under the events it replaces.
+        LockBudget(99, 10**9, 19),
+    ):
+        result = storage.merge_items(SESSION, [many], _is_piece, budget=budget)
+        assert (result.stats.items, result.stats.deferred) == (0, 1)
+    assert len(storage.list_events(SESSION)) == 20
+
+
+def test_a_dry_run_reports_the_items_a_budget_would_defer(tmp_path: Path) -> None:
+    storage = _storage(tmp_path)
+    spans = _replies(storage, "one", "two", "three")
+
+    result = storage.merge_items(
+        SESSION, spans, _is_piece, apply=False, budget=LockBudget(99, 1, 99)
+    )
+
+    assert (result.stats.items, result.stats.deferred) == (0, 3)
+    assert len(storage.list_events(SESSION)) == 6
+
+
+def test_nothing_is_planned_while_the_lock_is_held_under_a_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     storage = _storage(tmp_path)
     spans = _replies(storage, "one", "two")
-    budget = LockBudget(99, 2 * _merged_size(storage, spans[0]) + 10)
+    plans: list[str] = []
     plan = storage._plan_merge
-    plans = 0
 
-    def plan_then_grow(*args: Any) -> Any:
-        nonlocal plans
-        plans += 1
-        merges = plan(*args)
-        if plans <= len(spans):
-            return merges
-        # Another process has grown the item since it was planned.
-        return [
-            merge._replace(event=merge.event.model_copy(update={"text": "x" * 1000}))
-            for merge in merges
-        ]
+    def counting(session_id: str, span: ItemSpan, is_piece: Any) -> Any:
+        plans.append(span.item_id)
+        return plan(session_id, span, is_piece)
 
-    monkeypatch.setattr(storage, "_plan_merge", plan_then_grow)
-    monkeypatch.setattr(storage, "_still_stored", lambda _merge: False)
+    monkeypatch.setattr(storage, "_plan_merge", counting)
+    stale = iter([False, False])
+    still_stored = storage._still_stored
+    monkeypatch.setattr(
+        storage,
+        "_still_stored",
+        lambda merge: next(stale, True) and still_stored(merge),
+    )
+    budget = LockBudget(99, 10**9, 10**9)
 
-    stats = storage.merge_items(SESSION, spans, _is_piece, budget=budget)
+    first = storage.merge_items(SESSION, spans, _is_piece, budget=budget)
 
-    assert (stats.items, stats.deferred, stats.left) == (0, 2, [])
-    assert [text for _, text in _texts(storage)] == ["a", "a", "a", "a"]
+    # Another process has merged both since they were planned: they wait for a
+    # plan made outside the lock.
+    assert plans == ["one", "two"]
+    assert (first.stats.items, first.left) == (0, spans)
+    assert len(storage.list_events(SESSION)) == 4
+
+    second = storage.merge_items(SESSION, first.left, _is_piece, budget=budget)
+
+    assert (second.stats.items, second.left) == (2, [])
+    assert plans == ["one", "two", "one", "two"]
 
 
 def test_an_item_deferred_beyond_a_break_is_counted_once(tmp_path: Path) -> None:
@@ -838,7 +906,7 @@ def test_an_item_deferred_beyond_a_break_is_counted_once(tmp_path: Path) -> None
     seed_session(storage, SESSION, SessionStatus.EXITED)
     small = _replies(storage, *(f"s{n}" for n in range(5)))
     _replies(storage, "large", piece="x" * 500)
-    budget = LockBudget(99, 2 * _merged_size(storage, small[0]) + 10)
+    budget = LockBudget(99, 2 * _merged_size(storage, small[0]) + 10, 10**9)
 
     report = merge_stored_items(
         storage, get_registry(), apply=True, budget=budget, pause_seconds=0
@@ -860,7 +928,7 @@ def test_maintenance_goes_on_through_the_spans_a_budget_left(
         storage,
         get_registry(),
         apply=True,
-        budget=LockBudget(1.5, 10**9),
+        budget=LockBudget(1.5, 10**9, 10**9),
         pause_seconds=0,
     )
 
@@ -874,7 +942,11 @@ def test_maintenance_counts_the_items_a_budget_defers(tmp_path: Path) -> None:
     _replies(storage, "one", "two", "three")
 
     report = merge_stored_items(
-        storage, get_registry(), apply=True, budget=LockBudget(99, 1), pause_seconds=0
+        storage,
+        get_registry(),
+        apply=True,
+        budget=LockBudget(99, 1, 99),
+        pause_seconds=0,
     )
 
     assert (report.sessions, report.stats.items, report.stats.deferred) == (1, 0, 3)
@@ -968,6 +1040,39 @@ async def test_the_runtime_merges_items_of_a_session_that_exits(
             if event.kind == EventKind.AGENT_OUTPUT
         ] == ["The end"]
     assert runtime.item_streams not in runtime.storage._session_write_listeners
+
+
+@pytest.mark.asyncio
+async def test_the_context_watch_and_the_item_merger_hear_the_same_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    add_session(runtime, SESSION, status=SessionStatus.RUNNING)
+    stub_restores(monkeypatch, {})
+    heard: list[tuple[str, str, dict[str, Any]]] = []
+
+    def spy(name: str, listener: Any) -> None:
+        on_write = listener.on_write
+
+        def recording(session_id: str, written: Any) -> None:
+            heard.append((name, session_id, dict(written)))
+            on_write(session_id, written)
+
+        monkeypatch.setattr(listener, "on_write", recording)
+
+    async with started(runtime):
+        spy("watch", runtime.context_watch._index)
+        spy("items", runtime.item_streams)
+
+        runtime.storage.update_session(SESSION, status=SessionStatus.IDLE)
+
+    assert [
+        (name, session_id, write["status"]) for name, session_id, write in heard
+    ] == [
+        ("watch", SESSION, SessionStatus.IDLE),
+        ("items", SESSION, SessionStatus.IDLE),
+    ]
+    assert heard[0][2] == heard[1][2]
 
 
 @pytest.mark.asyncio

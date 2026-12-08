@@ -5,6 +5,7 @@ import logging
 import time
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
@@ -26,11 +27,10 @@ MERGE_BATCH_ROWS = 1000
 # Lets the server's writes in between batches.
 MERGE_BATCH_PAUSE_SECONDS = 0.05
 # What a maintenance transaction may do while it holds the write lock beside a
-# running server, which gives up on the lock after 5 seconds. One item's write
+# running server, which gives up on the lock after 5 seconds. An item's write
 # grows with its bytes and the rows it replaces: 60 MB took 1.2 s at the slowest
-# measured, and a row about 7 microseconds, with at most 10,000 rows in an item
-# of the data measured.
-MERGE_LOCK_BUDGET = LockBudget(seconds=2.0, bytes=64 * 2**20)
+# measured, and a row about 7 microseconds (200,000 of them, 1.4 s).
+MERGE_LOCK_BUDGET = LockBudget(seconds=2.0, bytes=64 * 2**20, rows=200_000)
 # How many sequences back a new live item is looked for among stored events. A
 # server restart ends a stream, so an event of it stored earlier is a few
 # sequences back at most.
@@ -96,7 +96,8 @@ class ItemStreams:
     def _hand_off(self, call: Callable[[str], None], session_id: str) -> None:
         # A listener runs on any thread with the storage lock held.
         if (loop := self._loop) is not None:
-            loop.call_soon_threadsafe(call, session_id)
+            with suppress(RuntimeError):  # the loop is closed
+                loop.call_soon_threadsafe(call, session_id)
 
     def _end(self, session_id: str) -> None:
         """Merge the open items of a session that exited: they will not finish."""
@@ -349,7 +350,7 @@ def merge_stored_items(
                     apply=apply,
                     budget=budget,
                 )
-                merged.add(result)
+                merged.add(result.stats)
                 pending = result.left
                 if apply:
                     time.sleep(pause_seconds)

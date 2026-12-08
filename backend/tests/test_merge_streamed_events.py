@@ -270,30 +270,95 @@ def test_apply_runs_only_beside_a_server_that_merges(
     assert len(_texts(tmp_path, "ended")) == 2
 
 
-def test_beside_a_server_an_item_over_the_lock_budget_is_deferred(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _history(tmp_path)
-    monkeypatch.setattr("waypoint.cli.MERGE_LOCK_BUDGET", LockBudget(99, 1))
+def _tiny_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("waypoint.cli.MERGE_LOCK_BUDGET", LockBudget(99, 1, 99))
+
+
+def _server_answers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "waypoint.cli.httpx.get",
         lambda *_a, **_k: httpx.Response(200, json={MERGES_ITEMS_HEALTH_KEY: True}),
     )
 
+
+def test_beside_a_server_an_item_over_the_lock_budget_is_deferred(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _history(tmp_path)
+    _tiny_budget(monkeypatch)
+    _server_answers(monkeypatch)
+
     output = _run(tmp_path, "--yes")
 
     assert "3 deferred" in output
-    assert "too large to merge beside the server" in output
+    assert "3 items were deferred" in output
+    assert "--server-stopped" in output
     assert len(_texts(tmp_path, "ended")) == 6
 
-    # With the server stopped nothing waits on the lock.
-    monkeypatch.setattr(
-        "waypoint.cli.httpx.get", lambda *_a, **_k: _raise(httpx.ConnectError("none"))
-    )
+
+def test_the_budget_holds_whenever_a_server_might_be_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nothing answers at the configured address, as when the server was given its
+    # port through its own environment.
+    _history(tmp_path)
+    _tiny_budget(monkeypatch)
+
     output = _run(tmp_path, "--yes")
+
+    assert "3 items were deferred" in output
+    assert len(_texts(tmp_path, "ended")) == 6
+
+
+def test_a_dry_run_says_what_a_server_would_have_deferred(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _history(tmp_path)
+    _tiny_budget(monkeypatch)
+
+    output = _run(tmp_path)
+
+    assert "3 items would be deferred" in output
+    assert len(_texts(tmp_path, "ended")) == 6
+
+
+def test_a_stopped_server_lifts_the_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _history(tmp_path)
+    _tiny_budget(monkeypatch)
+
+    output = _run(tmp_path, "--yes", "--server-stopped")
 
     assert "deferred" not in output
     assert len(_texts(tmp_path, "ended")) == 2
+
+
+@pytest.mark.parametrize("who", ["a server answers", "a writer holds the database"])
+def test_the_budget_is_only_lifted_when_nothing_is_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, who: str
+) -> None:
+    _history(tmp_path)
+    if who == "a server answers":
+        _server_answers(monkeypatch)
+    else:
+        monkeypatch.setattr("waypoint.cli._database_write_locked", lambda _s: True)
+
+    result = runner.invoke(
+        app,
+        [
+            "--config",
+            str(_config(tmp_path)),
+            "maintenance",
+            "merge-streamed-events",
+            "--yes",
+            "--server-stopped",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "Stop the server before using --server-stopped" in result.output
+    assert len(_texts(tmp_path, "ended")) == 6
 
 
 def test_a_dry_run_does_not_ask_the_server_anything(
@@ -306,10 +371,6 @@ def test_a_dry_run_does_not_ask_the_server_anything(
     )
 
     _run(tmp_path)
-
-
-def _raise(error: Exception) -> None:
-    raise error
 
 
 @pytest.mark.asyncio

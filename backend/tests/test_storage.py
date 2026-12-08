@@ -1,3 +1,5 @@
+import sqlite3
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -16,7 +18,7 @@ from waypoint.schemas import (
     SessionStatus,
     UsageWindow,
 )
-from waypoint.storage import Storage
+from waypoint.storage import _TODO_TRIGGER_SQL, Storage
 
 
 def _make_session(storage: Storage, session_id: str, title: str) -> None:
@@ -1183,6 +1185,36 @@ def test_todo_trigger_with_another_predicate_is_replaced(tmp_path) -> None:
     assert latest is not None and latest.text == "newer"
 
 
+def test_a_second_process_opening_a_database_without_the_trigger_does_not_clash(
+    tmp_path,
+) -> None:
+    storage, _ = _seed_session(tmp_path)
+    storage.connection.execute("DROP TRIGGER events_latest_todo")
+    storage.connection.commit()
+    # Another process holds the write lock, as it creates the trigger.
+    rival = sqlite3.connect(tmp_path / "waypoint.db", isolation_level=None)
+    rival.execute("BEGIN IMMEDIATE")
+    errors: list[Exception] = []
+
+    def open_beside_it() -> None:
+        try:
+            storage._ensure_todo_trigger()
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    thread = threading.Thread(target=open_beside_it)
+    thread.start()
+    thread.join(0.3)
+    assert thread.is_alive()
+    rival.execute(_TODO_TRIGGER_SQL)
+    rival.execute("COMMIT")
+    thread.join(10)
+
+    assert errors == []
+    assert _todo_trigger_sql(storage)
+    rival.close()
+
+
 def test_latest_todo_event_is_searched_for_when_its_event_is_gone(tmp_path) -> None:
     storage, now = _seed_session(tmp_path)
     for sequence, text in enumerate(("old", "new"), start=1):
@@ -1235,6 +1267,43 @@ def test_a_session_write_listener_is_added_once_and_removed_cleanly(tmp_path) ->
     storage.remove_session_write_listener(listener)
     storage.update_session("sess", title="two")
     assert heard == ["sess"]
+
+
+def test_a_session_write_listener_that_fails_does_not_stop_the_next(tmp_path) -> None:
+    storage, _ = _seed_session(tmp_path)
+    heard: list[str] = []
+
+    class Failing:
+        def on_write(self, session_id: str, written) -> None:
+            raise RuntimeError("bug")
+
+        def on_event(self, session_id: str, metadata) -> None:
+            raise RuntimeError("bug")
+
+    class Listening:
+        def on_write(self, session_id: str, written) -> None:
+            heard.append("write")
+
+        def on_event(self, session_id: str, metadata) -> None:
+            heard.append("event")
+
+    storage.add_session_write_listener(Failing())
+    storage.add_session_write_listener(Listening())
+
+    updated = storage.update_session("sess", title="one")
+    storage.append_event(
+        EventRecord(
+            session_id="sess",
+            ts=datetime.now(UTC),
+            kind=EventKind.SYSTEM_NOTE,
+            text="idle",
+            metadata={"status": "idle"},
+            sequence=1,
+        )
+    )
+
+    assert updated.title == "one"
+    assert heard == ["write", "event"]
 
 
 def test_storage_serializes_concurrent_threads(tmp_path) -> None:

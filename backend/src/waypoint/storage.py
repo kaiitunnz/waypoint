@@ -8,7 +8,7 @@ import threading
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
@@ -172,13 +172,17 @@ class ItemSpan(NamedTuple):
 
 class LockBudget(NamedTuple):
     """How much one transaction may do while it holds the write lock, for a server
-    that waits on the lock."""
+    that waits on the lock. The lock is held as long as the transaction writes
+    and deletes."""
 
     # No item starts once the transaction has held the lock this long.
     seconds: float
-    # The most one transaction writes. An item whose merged event is larger is
-    # never written.
+    # The most one transaction handles, counting what an item writes and what it
+    # replaces, whichever is larger. An item over it by itself is never merged.
     bytes: int
+    # The most events one transaction replaces. An item over it by itself is
+    # never merged.
+    rows: int
 
 
 @dataclass
@@ -195,11 +199,8 @@ class MergeStats:
     bytes_before: int = 0
     # Stored text and metadata of the events that replace them.
     bytes_after: int = 0
-    # Items left as they were because their merged event is over the lock budget.
+    # Items left as they were because they are over the lock budget.
     deferred: int = 0
-    # Spans with something to merge that the lock budget did not reach. ``add``
-    # leaves it out: the caller reads it from each result.
-    left: list[ItemSpan] = field(default_factory=list)
 
     def add(self, other: "MergeStats") -> None:
         self.items += other.items
@@ -208,6 +209,14 @@ class MergeStats:
         self.bytes_before += other.bytes_before
         self.bytes_after += other.bytes_after
         self.deferred += other.deferred
+
+
+class MergeResult(NamedTuple):
+    """What ``Storage.merge_items`` did."""
+
+    stats: MergeStats
+    # Spans it did not reach, to be merged by another call.
+    left: list[ItemSpan]
 
 
 class _ItemMerge(NamedTuple):
@@ -223,8 +232,15 @@ class _ItemMerge(NamedTuple):
     bytes_before: int
 
 
-def _written_size(merges: Sequence[_ItemMerge]) -> int:
-    return sum(_stored_size(merge.event.text, merge.metadata) for merge in merges)
+def _lock_cost(merges: Sequence[_ItemMerge]) -> tuple[int, int]:
+    """The bytes and events a transaction handles to write ``merges``."""
+    return (
+        sum(
+            max(merge.bytes_before, _stored_size(merge.event.text, merge.metadata))
+            for merge in merges
+        ),
+        sum(len(merge.replaced_ids) + 1 for merge in merges),
+    )
 
 
 def _squash(sql: str) -> str:
@@ -2620,7 +2636,7 @@ class Storage:
         *,
         apply: bool = True,
         budget: LockBudget | None = None,
-    ) -> MergeStats:
+    ) -> MergeResult:
         """Replace each span's events of one item and kind with one event.
 
         Only ``agent_output`` and ``tool_result`` events merge, and only where
@@ -2628,26 +2644,28 @@ class Storage:
         transaction; with ``apply`` false, nothing is written.
 
         ``budget`` keeps the transaction short for a server that waits on the
-        write lock. An item over ``budget.bytes`` by itself is not written and
-        counts as deferred. The transaction starts no further item once it has
-        held the lock for ``budget.seconds`` or would write more than
-        ``budget.bytes``, and ``left`` holds the spans it did not reach that have
-        something to merge. A write that has begun finishes: the lock is held for
-        the budget and one item's write at most.
+        write lock. An item over it by itself is not written and counts as
+        deferred, in a dry run too. The transaction starts no further item once it
+        has held the lock for ``budget.seconds`` or would handle more than
+        ``budget.bytes`` or ``budget.rows``, and plans nothing while it holds the
+        lock: ``left`` holds the spans it did not reach, and those whose plan went
+        stale, to be planned again outside it. A write that has begun finishes, so
+        the lock is held for the budget and one item's write at most.
         """
         planned = [self._plan_merge(session_id, span, is_piece) for span in spans]
         stats = MergeStats()
+        if budget is not None:
+            for index, merges in enumerate(planned):
+                bytes_, rows = _lock_cost(merges)
+                if bytes_ > budget.bytes or rows > budget.rows:
+                    planned[index] = []
+                    stats.deferred += 1
+        left: list[ItemSpan] = []
         merged = planned
-        if apply:
-            if budget is not None:
-                for index, merges in enumerate(planned):
-                    if _written_size(merges) > budget.bytes:
-                        planned[index] = []
-                        stats.deferred += 1
-            if any(planned):
-                merged = self._write_planned(
-                    session_id, spans, planned, is_piece, budget, stats
-                )
+        if apply and any(planned):
+            merged, left = self._write_planned(
+                session_id, spans, planned, is_piece, budget
+            )
         for merges in merged:
             stats.items += bool(merges)
             for merge in merges:
@@ -2655,7 +2673,7 @@ class Storage:
                 stats.rows_after += 1
                 stats.bytes_before += merge.bytes_before
                 stats.bytes_after += _stored_size(merge.event.text, merge.metadata)
-        return stats
+        return MergeResult(stats, left)
 
     def _write_planned(
         self,
@@ -2664,52 +2682,66 @@ class Storage:
         planned: list[list[_ItemMerge]],
         is_piece: Callable[[EventRecord], bool],
         budget: LockBudget | None,
-        stats: MergeStats,
-    ) -> list[list[_ItemMerge]]:
+    ) -> tuple[list[list[_ItemMerge]], list[ItemSpan]]:
         """Write the planned merges in one transaction, as far as ``budget``
-        allows; the spans after that are left in ``stats``."""
+        allows; the spans it did not write are returned."""
         if self.connection.in_transaction:
             self.connection.commit()
         merged: list[list[_ItemMerge]] = []
-        written = 0
+        left: list[ItemSpan] = []
+        handled_bytes = handled_rows = 0
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
             started = monotonic()
             for index, span in enumerate(spans):
                 merges = planned[index]
-                # Planned without the write lock, as joining a long item is slow;
-                # re-plan an item another process has merged since.
-                if not all(map(self._still_stored, merges)):
-                    merges = self._plan_merge(session_id, span, is_piece)
-                size = _written_size(merges)
-                if budget is not None and size > budget.bytes:
-                    # Only a re-plan can have grown it past the pre-filter.
-                    stats.deferred += 1
+                if not merges:
                     merged.append([])
                     continue
                 if (
                     budget is not None
                     and any(merged)
-                    and (
-                        monotonic() - started > budget.seconds
-                        or written + size > budget.bytes
-                    )
+                    and monotonic() - started > budget.seconds
                 ):
-                    # What is left to try: a span with nothing planned was either
-                    # counted as deferred or has nothing to merge.
-                    stats.left = [
-                        span
-                        for span, later in zip(
+                    left.extend(
+                        later
+                        for later, plan in zip(
                             spans[index:], planned[index:], strict=True
                         )
-                        if later
-                    ]
+                        if plan
+                    )
+                    break
+                # Planned without the write lock, as joining a long item is slow;
+                # another process may have merged it since.
+                if not all(map(self._still_stored, merges)):
+                    if budget is not None:
+                        left.append(span)
+                        merged.append([])
+                        continue
+                    merges = self._plan_merge(session_id, span, is_piece)
+                bytes_, rows = _lock_cost(merges)
+                if (
+                    budget is not None
+                    and any(merged)
+                    and (
+                        handled_bytes + bytes_ > budget.bytes
+                        or handled_rows + rows > budget.rows
+                    )
+                ):
+                    left.extend(
+                        later
+                        for later, plan in zip(
+                            spans[index:], planned[index:], strict=True
+                        )
+                        if plan
+                    )
                     break
                 for merge in merges:
                     self._write_merge(session_id, merge)
-                written += size
+                handled_bytes += bytes_
+                handled_rows += rows
                 merged.append(merges)
-        return merged
+        return merged, left
 
     def _plan_merge(
         self, session_id: str, span: ItemSpan, is_piece: Callable[[EventRecord], bool]
@@ -4610,18 +4642,19 @@ class Storage:
         A trigger left by a server with another predicate is replaced, and
         every session is searched again, as an event it skipped may qualify.
         """
-        row = self.connection.execute(
-            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
-            (_TODO_TRIGGER_NAME,),
-        ).fetchone()
-        if row is not None and _squash(row["sql"]) == _squash(_TODO_TRIGGER_SQL):
-            return
         if self.connection.in_transaction:
             self.connection.commit()
         with self.connection:
-            # DDL is transactional: an interrupted replacement leaves the old
-            # trigger and the pointers as they were.
+            # Read under the write lock, so a second process opening the database
+            # finds the trigger the first created. DDL is transactional: an
+            # interrupted replacement leaves the old trigger and the pointers.
             self.connection.execute("BEGIN IMMEDIATE")
+            row = self.connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+                (_TODO_TRIGGER_NAME,),
+            ).fetchone()
+            if row is not None and _squash(row["sql"]) == _squash(_TODO_TRIGGER_SQL):
+                return
             if row is not None:
                 self.connection.execute(f"DROP TRIGGER {_TODO_TRIGGER_NAME}")
                 self.connection.execute(

@@ -47,6 +47,7 @@ from waypoint.backends.tmux.renderer import (
     SyncFrameTracker,
     make_renderer,
 )
+from waypoint.compression import JsonGZipMiddleware
 from waypoint.context_watch.api_models import (
     WatchActionResult,
     WatchCompactRequest,
@@ -57,6 +58,7 @@ from waypoint.context_watch.api_models import (
     WatchStatus,
     WatchUpdateRequest,
 )
+from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY
 from waypoint.notifications.contracts import NotificationStatus
 from waypoint.presets import (
     redact_preset,
@@ -311,6 +313,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Clients measure clock skew from it.
         expose_headers=["Date"],
     )
+    app.add_middleware(JsonGZipMiddleware, minimum_size=1024, compresslevel=5)
     app.state.context = context
 
     def token_dependency() -> Callable[..., str]:
@@ -320,8 +323,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return wrapper
 
     @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health() -> dict[str, Any]:
+        return {"status": "ok", MERGES_ITEMS_HEALTH_KEY: True}
 
     @app.post("/api/auth/login")
     async def login(request: LoginRequest) -> Any:

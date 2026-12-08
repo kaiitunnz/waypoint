@@ -8,13 +8,21 @@ import threading
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Protocol
+from time import monotonic
+from typing import Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from waypoint.context_watch.store import ContextWatchStore
+from waypoint.events import (
+    ITEM_EVENT_KINDS,
+    WHOLE_ITEM_KEY,
+    merge_item_rows,
+    metadata_item_id,
+)
 from waypoint.perf import debug_timer
 from waypoint.questions import (
     ASK_QUESTION_ANSWER,
@@ -111,6 +119,137 @@ _LIVE_SESSION_STATUSES = tuple(
 _HISTORY_PREDICATE = "status = 'exited' AND pinned_at IS NULL"
 _HISTORY_TABLE = "sessions INDEXED BY idx_sessions_history"
 
+# ``latest_todo_event_id`` of a session with no task list; NULL is a session not
+# yet searched.
+_NO_TODO_EVENT = 0
+
+# ``is_todo_list_event`` in SQL, formatted with the metadata column it tests.
+_TODO_EVENT_SQL = (
+    "json_extract({metadata}, '$.item_type') = 'todo_list' "
+    "OR lower(json_extract({metadata}, '$.tool_name')) "
+    "IN ('todowrite', 'default_api:todowrite')"
+)
+
+
+# The trigger that keeps ``sessions.latest_todo_event_id`` current.
+_TODO_TRIGGER_NAME = "events_latest_todo"
+_TODO_TRIGGER_SQL = f"""
+    CREATE TRIGGER {_TODO_TRIGGER_NAME} AFTER INSERT ON events
+    WHEN {_TODO_EVENT_SQL.format(metadata="NEW.metadata")}
+    BEGIN
+        UPDATE sessions SET latest_todo_event_id = NEW.id
+        WHERE id = NEW.session_id;
+    END
+"""
+
+# Above every sequence, for a range with no upper end.
+_MAX_SQLITE_INTEGER = 2**63 - 1
+
+
+class EventMark(NamedTuple):
+    """What a walk over a stored transcript reads of one event."""
+
+    # Where the walk resumes from.
+    sequence: int
+    # Whether the event can merge into an item.
+    kind: EventKind
+    # What ``stream_mark`` reads.
+    metadata: dict[str, Any]
+
+
+class ItemSpan(NamedTuple):
+    """The sequences holding one item's events."""
+
+    # The ``item_id`` the events share.
+    item_id: str
+    # The sequence of the item's first event.
+    first_sequence: int
+    # ``None`` reads to the session's last event.
+    last_sequence: int | None = None
+    # How many events the span is expected to hold, for sizing batches.
+    rows: int = 0
+
+
+class LockBudget(NamedTuple):
+    """How much one transaction may do while it holds the write lock, for a server
+    that waits on the lock. The lock is held as long as the transaction writes
+    and deletes."""
+
+    # No item starts once the transaction has held the lock this long.
+    seconds: float
+    # The most one transaction handles, counting what an item writes and what it
+    # replaces, whichever is larger. An item over it by itself is never merged.
+    bytes: int
+    # The most events one transaction replaces. An item over it by itself is
+    # never merged.
+    rows: int
+
+
+@dataclass
+class MergeStats:
+    """What merging items replaced, counted over the items merged."""
+
+    # Items merged.
+    items: int = 0
+    # Events the merged items held.
+    rows_before: int = 0
+    # Events they are stored as.
+    rows_after: int = 0
+    # Stored text and metadata of the events merged.
+    bytes_before: int = 0
+    # Stored text and metadata of the events that replace them.
+    bytes_after: int = 0
+    # Items left as they were because they are over the lock budget.
+    deferred: int = 0
+
+    def add(self, other: "MergeStats") -> None:
+        self.items += other.items
+        self.rows_before += other.rows_before
+        self.rows_after += other.rows_after
+        self.bytes_before += other.bytes_before
+        self.bytes_after += other.bytes_after
+        self.deferred += other.deferred
+
+
+class MergeResult(NamedTuple):
+    """What ``Storage.merge_items`` did."""
+
+    stats: MergeStats
+    # Spans it did not reach, to be merged by another call.
+    left: list[ItemSpan]
+
+
+class _ItemMerge(NamedTuple):
+    """One item's events of one kind, about to become one event."""
+
+    # The merged event, under the id of the row it overwrites.
+    event: EventRecord
+    # Its metadata as stored.
+    metadata: str
+    # Every row merged but the last, which is overwritten.
+    replaced_ids: list[int]
+    # Stored text and metadata of every row merged.
+    bytes_before: int
+
+
+def _lock_cost(merges: Sequence[_ItemMerge]) -> tuple[int, int]:
+    """The bytes and events a transaction handles to write ``merges``."""
+    return (
+        sum(
+            max(merge.bytes_before, _stored_size(merge.event.text, merge.metadata))
+            for merge in merges
+        ),
+        sum(len(merge.replaced_ids) + 1 for merge in merges),
+    )
+
+
+def _squash(sql: str) -> str:
+    return " ".join(sql.split())
+
+
+def _stored_size(text: str, metadata: str) -> int:
+    return len(text.encode()) + len(metadata.encode())
+
 
 def _history_where(exclude_sources: Sequence[str]) -> tuple[str, list[Any]]:
     """WHERE clause selecting history sessions: exited and not pinned."""
@@ -163,9 +302,7 @@ def _anchor_key(event: EventRecord) -> tuple[str, Any]:
     - Everything else is its own message — a per-event ``sequence`` makes
       the key unique.
     """
-    metadata = event.metadata if isinstance(event.metadata, dict) else {}
-    item_id = metadata.get("item_id")
-    if isinstance(item_id, str) and item_id:
+    if item_id := metadata_item_id(event.metadata):
         if event.kind == EventKind.AGENT_OUTPUT:
             return ("agent", item_id)
         if event.kind in (EventKind.TOOL_CALL, EventKind.TOOL_RESULT):
@@ -281,7 +418,7 @@ class Storage:
             self.connection, self._lock, self.database_path.parent
         )
         self.context_watches = ContextWatchStore(self.connection, self._lock)
-        self.session_write_listener: SessionWriteListener | None = None
+        self._session_write_listeners: list[SessionWriteListener] = []
         self._init_db()
 
     def _init_db(self) -> None:
@@ -645,6 +782,13 @@ class Storage:
         self._ensure_column("sessions", "awaiting_answer", "INTEGER NOT NULL DEFAULT 0")
         self._ensure_column("sessions", "task_dock_dismissed_sequence", "INTEGER")
         self._ensure_column("sessions", "read_at", "TEXT")
+        # The session's newest task-list event, kept by a trigger so that rows from
+        # an older server count too.
+        self._ensure_column("sessions", "latest_todo_event_id", "INTEGER")
+        self._ensure_todo_trigger()
+        # New events are numbered above this: a merge can lower the highest
+        # sequence stored.
+        self._ensure_column("sessions", "sequence_floor", "INTEGER")
         # Sessions that predate the read marker start read.
         self.connection.execute(
             "UPDATE sessions SET read_at = last_event_at WHERE read_at IS NULL"
@@ -1021,18 +1165,28 @@ class Storage:
             assert updated is not None
             return updated
 
+    def add_session_write_listener(self, listener: SessionWriteListener) -> None:
+        """Have ``listener`` told, after the listeners added before it, of every
+        committed write that can change a session."""
+        if listener not in self._session_write_listeners:
+            self._session_write_listeners.append(listener)
+
+    def remove_session_write_listener(self, listener: SessionWriteListener) -> None:
+        if listener in self._session_write_listeners:
+            self._session_write_listeners.remove(listener)
+
     def _notify_session_write(
         self, session_id: str, written: Mapping[str, Any]
     ) -> None:
-        if (listener := self.session_write_listener) is not None:
+        for listener in tuple(self._session_write_listeners):
             self._call_listener(listener.on_write, session_id, written)
 
     def _notify_event_status(self, event: EventRecord) -> None:
         """Report an appended event that carried a status."""
-        listener = self.session_write_listener
-        if listener is None or event.metadata.get("status") is None:
+        if event.metadata.get("status") is None:
             return
-        self._call_listener(listener.on_event, event.session_id, event.metadata)
+        for listener in tuple(self._session_write_listeners):
+            self._call_listener(listener.on_event, event.session_id, event.metadata)
 
     @staticmethod
     def _call_listener(
@@ -2265,6 +2419,14 @@ class Storage:
             """,
             (target_session_id, source_session_id),
         )
+        self.connection.execute(
+            """
+            UPDATE sessions
+            SET sequence_floor = (SELECT sequence_floor FROM sessions WHERE id = ?)
+            WHERE id = ?
+            """,
+            (source_session_id, target_session_id),
+        )
         self.connection.commit()
         return self.connection.execute(
             "SELECT COUNT(*) FROM events WHERE session_id = ?", (target_session_id,)
@@ -2279,7 +2441,7 @@ class Storage:
         Unlike ``clone_events`` (which copies another session's rows verbatim),
         the caller supplies freshly-built ``EventRecord``s whose ``sequence`` is
         ignored: sequences are (re)assigned ascending from
-        ``MAX(sequence) + 1`` for the target so seeded history slots after any
+        ``next_sequence`` for the target so seeded history slots after any
         events already present. Each row is stamped with the canonical envelope
         ``version`` like ``append_event``, but the session's
         ``last_event_at``/``updated_at``/``status`` are updated once at the end
@@ -2288,12 +2450,7 @@ class Storage:
         """
         if not events:
             return []
-        base = int(
-            self.connection.execute(
-                "SELECT COALESCE(MAX(sequence), 0) AS max_sequence FROM events WHERE session_id = ?",
-                (session_id,),
-            ).fetchone()["max_sequence"]
-        )
+        base = self.max_sequence(session_id)
         rows: list[tuple[str, str, str, str, str, int]] = []
         last_ts_iso: str | None = None
         last_status: str | None = None
@@ -2450,6 +2607,248 @@ class Storage:
         return collected
 
     @_synchronized
+    def event_marks_page(
+        self, session_id: str, after_sequence: int, limit: int
+    ) -> list[EventMark]:
+        """One page of the session's event marks after ``after_sequence``."""
+        rows = self.connection.execute(
+            """
+            SELECT sequence, kind, metadata FROM events
+            WHERE session_id = ? AND sequence > ?
+            ORDER BY sequence ASC, id ASC
+            LIMIT ?
+            """,
+            (session_id, after_sequence, limit),
+        ).fetchall()
+        return [
+            EventMark(
+                row["sequence"], EventKind(row["kind"]), json.loads(row["metadata"])
+            )
+            for row in rows
+        ]
+
+    @_synchronized
+    def merge_items(
+        self,
+        session_id: str,
+        spans: Sequence[ItemSpan],
+        is_piece: Callable[[EventRecord], bool],
+        *,
+        apply: bool = True,
+        budget: LockBudget | None = None,
+    ) -> MergeResult:
+        """Replace each span's events of one item and kind with one event.
+
+        Only ``agent_output`` and ``tool_result`` events merge, and only where
+        one of them is a streamed piece. The spans are written in one
+        transaction; with ``apply`` false, nothing is written.
+
+        ``budget`` keeps the transaction short for a server that waits on the
+        write lock. An item over it by itself is not written and counts as
+        deferred, in a dry run too. The transaction starts no further item once it
+        has held the lock for ``budget.seconds`` or would handle more than
+        ``budget.bytes`` or ``budget.rows``, and plans nothing while it holds the
+        lock: ``left`` holds the spans it did not reach, and those whose plan went
+        stale, to be planned again outside it. A write that has begun finishes, so
+        the lock is held for the budget and one item's write at most.
+        """
+        planned = [self._plan_merge(session_id, span, is_piece) for span in spans]
+        stats = MergeStats()
+        if budget is not None:
+            for index, merges in enumerate(planned):
+                bytes_, rows = _lock_cost(merges)
+                if bytes_ > budget.bytes or rows > budget.rows:
+                    planned[index] = []
+                    stats.deferred += 1
+        left: list[ItemSpan] = []
+        merged = planned
+        if apply and any(planned):
+            merged, left = self._write_planned(
+                session_id, spans, planned, is_piece, budget
+            )
+        for merges in merged:
+            stats.items += bool(merges)
+            for merge in merges:
+                stats.rows_before += len(merge.replaced_ids) + 1
+                stats.rows_after += 1
+                stats.bytes_before += merge.bytes_before
+                stats.bytes_after += _stored_size(merge.event.text, merge.metadata)
+        return MergeResult(stats, left)
+
+    def _write_planned(
+        self,
+        session_id: str,
+        spans: Sequence[ItemSpan],
+        planned: list[list[_ItemMerge]],
+        is_piece: Callable[[EventRecord], bool],
+        budget: LockBudget | None,
+    ) -> tuple[list[list[_ItemMerge]], list[ItemSpan]]:
+        """Write the planned merges in one transaction, as far as ``budget``
+        allows; the spans it did not write are returned."""
+        if self.connection.in_transaction:
+            self.connection.commit()
+        merged: list[list[_ItemMerge]] = []
+        left: list[ItemSpan] = []
+        handled_bytes = handled_rows = 0
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            started = monotonic()
+            for index, span in enumerate(spans):
+                merges = planned[index]
+                if not merges:
+                    merged.append([])
+                    continue
+                if (
+                    budget is not None
+                    and any(merged)
+                    and monotonic() - started > budget.seconds
+                ):
+                    left.extend(
+                        later
+                        for later, plan in zip(
+                            spans[index:], planned[index:], strict=True
+                        )
+                        if plan
+                    )
+                    break
+                # Planned without the write lock, as joining a long item is slow;
+                # another process may have merged it since.
+                if not all(map(self._still_stored, merges)):
+                    if budget is not None:
+                        left.append(span)
+                        merged.append([])
+                        continue
+                    merges = self._plan_merge(session_id, span, is_piece)
+                bytes_, rows = _lock_cost(merges)
+                if (
+                    budget is not None
+                    and any(merged)
+                    and (
+                        handled_bytes + bytes_ > budget.bytes
+                        or handled_rows + rows > budget.rows
+                    )
+                ):
+                    left.extend(
+                        later
+                        for later, plan in zip(
+                            spans[index:], planned[index:], strict=True
+                        )
+                        if plan
+                    )
+                    break
+                for merge in merges:
+                    self._write_merge(session_id, merge)
+                handled_bytes += bytes_
+                handled_rows += rows
+                merged.append(merges)
+        return merged, left
+
+    def _plan_merge(
+        self, session_id: str, span: ItemSpan, is_piece: Callable[[EventRecord], bool]
+    ) -> list[_ItemMerge]:
+        rows = self.connection.execute(
+            """
+            SELECT * FROM events
+            WHERE session_id = ? AND sequence BETWEEN ? AND ?
+              AND kind IN (?, ?)
+              AND json_extract(metadata, '$.item_id') = ?
+            ORDER BY sequence ASC, id ASC
+            """,
+            (
+                session_id,
+                span.first_sequence,
+                (
+                    span.last_sequence
+                    if span.last_sequence is not None
+                    else _MAX_SQLITE_INTEGER
+                ),
+                *ITEM_EVENT_KINDS,
+                span.item_id,
+            ),
+        ).fetchall()
+        events = [(self._event_from_row(row), row) for row in rows]
+        merges: list[_ItemMerge] = []
+        for kind in ITEM_EVENT_KINDS:
+            group = [(event, row) for event, row in events if event.kind == kind]
+            if len(group) < 2 or not any(is_piece(event) for event, _ in group):
+                continue
+            # Clients drop a repeated sequence, and the merge would lose that event.
+            if len({event.sequence for event, _ in group}) < len(group) or (
+                self._events_at(session_id, group[0][0].sequence) > 1
+            ):
+                continue
+            # A merged event stands at its item's first sequence. One found later
+            # holds only a part, and merging over it could drop that part.
+            if any(WHOLE_ITEM_KEY in event.metadata for event, _ in group[1:]):
+                continue
+            merged = merge_item_rows([event for event, _ in group])
+            merges.append(
+                _ItemMerge(
+                    event=merged,
+                    metadata=json.dumps(merged.metadata),
+                    replaced_ids=[row["id"] for _, row in group[:-1]],
+                    bytes_before=sum(
+                        _stored_size(row["text"], row["metadata"]) for _, row in group
+                    ),
+                )
+            )
+        return merges
+
+    def _events_at(self, session_id: str, sequence: int) -> int:
+        row = self.connection.execute(
+            "SELECT COUNT(*) FROM events WHERE session_id = ? AND sequence = ?",
+            (session_id, sequence),
+        ).fetchone()
+        return int(row[0])
+
+    def _still_stored(self, merge: _ItemMerge) -> bool:
+        """Whether every event ``merge`` read is still stored where it was."""
+        ids = [*merge.replaced_ids, merge.event.id]
+        found, first_sequence = self.connection.execute(
+            "SELECT COUNT(*), MIN(sequence) FROM events "
+            "WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(ids),),
+        ).fetchone()
+        # Another merge keeps its last row's id and moves it to an earlier sequence.
+        return found == len(ids) and first_sequence == merge.event.sequence
+
+    def _write_merge(self, session_id: str, merge: _ItemMerge) -> None:
+        self.connection.execute(
+            "UPDATE events SET text = ?, metadata = ?, sequence = ? WHERE id = ?",
+            (merge.event.text, merge.metadata, merge.event.sequence, merge.event.id),
+        )
+        self.connection.executemany(
+            "DELETE FROM events WHERE id = ?",
+            [(event_id,) for event_id in merge.replaced_ids],
+        )
+        self.connection.execute(
+            "UPDATE sessions SET sequence_floor = MAX(COALESCE(sequence_floor, 0), ?) "
+            "WHERE id = ?",
+            (merge.event.metadata[WHOLE_ITEM_KEY], session_id),
+        )
+
+    @_synchronized
+    def has_item_events_before(
+        self, session_id: str, item_id: str, sequence: int, within: int
+    ) -> bool:
+        """Whether an event of the item is among the ``within`` sequences before
+        ``sequence``. A read of the whole session would cost as many events as it
+        holds."""
+        return (
+            self.connection.execute(
+                """
+                SELECT 1 FROM events
+                WHERE session_id = ? AND sequence >= ? AND sequence < ?
+                  AND kind IN (?, ?)
+                  AND json_extract(metadata, '$.item_id') = ?
+                LIMIT 1
+                """,
+                (session_id, sequence - within, sequence, *ITEM_EVENT_KINDS, item_id),
+            ).fetchone()
+            is not None
+        )
+
+    @_synchronized
     def has_events_before_sequence(self, session_id: str, before_sequence: int) -> bool:
         """Cheap ``has_more`` probe for the chat paginator."""
         row = self.connection.execute(
@@ -2464,25 +2863,56 @@ class Storage:
 
         Every todo event is a full snapshot of the current list, so the
         single latest one drives the frontend's task dock regardless of
-        which transcript window the client has paginated into. The
-        predicate mirrors :func:`waypoint.events.is_todo_list_event`
-        (``item_type == "todo_list"`` or a ``TodoWrite`` tool name, with
-        the ``default_api:`` prefix); running it in SQL avoids
-        deserializing every row of a long, todo-less session on each load.
+        which transcript window the client has paginated into. The session row
+        points at it; a session with no pointer yet is searched once.
         """
+        pointer = self.connection.execute(
+            "SELECT latest_todo_event_id FROM sessions WHERE id = ?", [session_id]
+        ).fetchone()
+        if pointer is not None and pointer[0] is not None:
+            if pointer[0] == _NO_TODO_EVENT:
+                return None
+            row = self.connection.execute(
+                "SELECT * FROM events WHERE id = ? AND session_id = ?",
+                [pointer[0], session_id],
+            ).fetchone()
+            if row is not None:
+                return self._event_from_row(row)
+        event = self._find_latest_todo_event(session_id)
+        # Only over the value just read: another process (a maintenance run
+        # beside the server) may have recorded a newer one since.
+        self.connection.execute(
+            "UPDATE sessions SET latest_todo_event_id = ? "
+            "WHERE id = ? AND latest_todo_event_id IS ?",
+            [
+                _NO_TODO_EVENT if event is None else event.id,
+                session_id,
+                None if pointer is None else pointer[0],
+            ],
+        )
+        self.connection.commit()
+        return event
+
+    def _find_latest_todo_event(self, session_id: str) -> EventRecord | None:
         row = self.connection.execute(
-            """
+            f"""
             SELECT * FROM events
             WHERE session_id = ?
-              AND (json_extract(metadata, '$.item_type') = 'todo_list'
-                   OR lower(json_extract(metadata, '$.tool_name'))
-                      IN ('todowrite', 'default_api:todowrite'))
+              AND ({_TODO_EVENT_SQL.format(metadata="metadata")})
             ORDER BY sequence DESC, id DESC
             LIMIT 1
             """,
             [session_id],
         ).fetchone()
         return self._event_from_row(row) if row is not None else None
+
+    @_synchronized
+    def sessions_without_todo_pointer(self) -> list[str]:
+        """Sessions ``latest_todo_event`` would still have to look through."""
+        rows = self.connection.execute(
+            "SELECT id FROM sessions WHERE latest_todo_event_id IS NULL"
+        ).fetchall()
+        return [row["id"] for row in rows]
 
     @_synchronized
     def open_question_events(self, session_id: str) -> list[EventRecord]:
@@ -3790,8 +4220,15 @@ class Storage:
     @_synchronized
     def next_sequence(self, session_id: str) -> int:
         row = self.connection.execute(
-            "SELECT COALESCE(MAX(sequence), 0) AS max_sequence FROM events WHERE session_id = ?",
-            (session_id,),
+            """
+            SELECT MAX(
+                COALESCE(
+                    (SELECT MAX(sequence) FROM events WHERE session_id = ?), 0
+                ),
+                COALESCE((SELECT sequence_floor FROM sessions WHERE id = ?), 0)
+            ) AS max_sequence
+            """,
+            (session_id, session_id),
         ).fetchone()
         return int(row["max_sequence"]) + 1
 
@@ -4198,6 +4635,32 @@ class Storage:
         if any(row["name"] == column for row in rows):
             return
         self.connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+    def _ensure_todo_trigger(self) -> None:
+        """Have the trigger match ``_TODO_EVENT_SQL``.
+
+        A trigger left by a server with another predicate is replaced, and
+        every session is searched again, as an event it skipped may qualify.
+        """
+        if self.connection.in_transaction:
+            self.connection.commit()
+        with self.connection:
+            # Read under the write lock, so a second process opening the database
+            # finds the trigger the first created. DDL is transactional: an
+            # interrupted replacement leaves the old trigger and the pointers.
+            self.connection.execute("BEGIN IMMEDIATE")
+            row = self.connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+                (_TODO_TRIGGER_NAME,),
+            ).fetchone()
+            if row is not None and _squash(row["sql"]) == _squash(_TODO_TRIGGER_SQL):
+                return
+            if row is not None:
+                self.connection.execute(f"DROP TRIGGER {_TODO_TRIGGER_NAME}")
+                self.connection.execute(
+                    "UPDATE sessions SET latest_todo_event_id = NULL"
+                )
+            self.connection.execute(_TODO_TRIGGER_SQL)
 
     def _migrate_held_auto_release(self) -> None:
         """Replace the legacy ``auto_release`` flag with ``hold_reason``."""

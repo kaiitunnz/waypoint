@@ -43,7 +43,8 @@ export function primaryEvent(item: LeafItem): EventRecord {
 }
 
 // A stable React key for an entry: it survives later events being appended and
-// streamed deltas being merged in (a merged event keeps its first id, not its sequence).
+// streamed deltas being merged in (an entry folded from deltas keeps its first id, not its
+// sequence).
 export function itemKey(item: TranscriptItem): string {
   switch (item.kind) {
     case "single":
@@ -71,16 +72,42 @@ export function minRawSequence(events: EventRecord[]): number | null {
   return min;
 }
 
+// The server stores a finished item's events as one, which holds all of them up to
+// `whole_item_through`. It carries the last one's id and the first one's sequence.
+function wholeItemThrough(event: EventRecord): number | null {
+  const through = event.metadata?.whole_item_through;
+  return typeof through === "number" ? through : null;
+}
+
+// A whole item as a client that merged it itself would hold it.
+function asHeld(whole: EventRecord, through: number): EventRecord {
+  return { ...whole, first_sequence: firstSequence(whole), sequence: through };
+}
+
+// The whole item's content under `held`'s id, which keys the transcript entry.
+function takeWhole(held: EventRecord, whole: EventRecord, through: number): EventRecord {
+  return {
+    ...held,
+    text: whole.text,
+    metadata: { ...held.metadata, ...whole.metadata },
+    ts: whole.ts,
+    // `whole` may be an entry that has taken events since the item was merged.
+    sequence: Math.max(through, whole.sequence),
+    first_sequence: Math.min(firstSequence(held), firstSequence(whole)),
+  };
+}
+
 export function foldOlderEvents(
   current: EventRecord[],
   older: EventRecord[],
 ): EventRecord[] {
-  // `older` arrives ascending and sits entirely before `current` in sequence
-  // space. Older events sharing an item_id are replayed through mergeEvents
-  // into one accumulator per target, which is then merged ahead of the matching
-  // current entry, so the result equals a forward merge in true sequence order.
-  // Prepending text instead would skip mergeEventText's per-kind rules, e.g. an
-  // accumulated tool_result delta wins over a later snapshot.
+  // `older` arrives ascending, each `sequence` before `current`'s; a whole item
+  // among them may also hold what `current` does. Older events sharing an
+  // item_id are replayed through mergeEvents into one accumulator per target,
+  // which is then merged ahead of the matching current entry, so the result
+  // equals a forward merge in true sequence order. Prepending text instead would
+  // skip mergeEventText's per-kind rules, e.g. an accumulated tool_result delta
+  // wins over a later snapshot.
   const seenIds = new Set<number>();
   const seenSequences = new Set<number>();
   for (const event of current) {
@@ -103,15 +130,19 @@ export function foldOlderEvents(
   // correct here because they are sequence-ascending.
   let standalone: EventRecord[] = [];
   for (const event of older) {
-    if (typeof event.id === "number" && seenIds.has(event.id)) continue;
-    if (seenSequences.has(event.sequence)) continue;
+    const through = wholeItemThrough(event);
+    // A whole item may share its id or sequence with a loaded part of it.
+    if (through === null) {
+      if (typeof event.id === "number" && seenIds.has(event.id)) continue;
+      if (seenSequences.has(event.sequence)) continue;
+    }
     const itemId = itemIdForEvent(event);
     if ((event.kind === "agent_output" || event.kind === "tool_result") && itemId) {
       const targetIdx = currentItemIndex.get(`${event.kind}:${itemId}`);
       if (targetIdx !== undefined) {
         const existing = accumulators.get(targetIdx);
         if (existing === undefined) {
-          accumulators.set(targetIdx, event);
+          accumulators.set(targetIdx, through === null ? event : asHeld(event, through));
         } else {
           // Replay mergeEvents on a one-element array to get the same
           // text/metadata combine the forward path would have produced.
@@ -128,6 +159,12 @@ export function foldOlderEvents(
     next = current.map((event, index) => {
       const acc = accumulators.get(index);
       if (acc === undefined) return event;
+      const held = wholeItemThrough(event);
+      const olderThrough = wholeItemThrough(acc);
+      // An entry that already holds the whole item may have taken events since.
+      if (held !== null && olderThrough !== null && held >= olderThrough) {
+        return { ...event, first_sequence: Math.min(firstSequence(acc), firstSequence(event)) };
+      }
       // Accumulator first, current entry second: the order forward merging uses.
       const merged = mergeEvents([acc], event);
       return merged[0];
@@ -137,22 +174,34 @@ export function foldOlderEvents(
 }
 
 export function mergeEvents(current: EventRecord[], incoming: EventRecord): EventRecord[] {
-  const dup = current.some((event) => event.id === incoming.id || event.sequence === incoming.sequence);
-  if (dup) {
-    return current;
-  }
-  const incomingItemId = itemIdForEvent(incoming);
-  if ((incoming.kind === "agent_output" || incoming.kind === "tool_result") && incomingItemId) {
-    const index = current.findIndex(
-      (event) => event.kind === incoming.kind && itemIdForEvent(event) === incomingItemId,
-    );
-    if (index !== -1) {
+  const itemId = itemIdForEvent(incoming);
+  const index =
+    (incoming.kind === "agent_output" || incoming.kind === "tool_result") && itemId
+      ? current.findIndex((event) => event.kind === incoming.kind && itemIdForEvent(event) === itemId)
+      : -1;
+  const through = wholeItemThrough(incoming);
+  if (index !== -1) {
+    const held = current[index];
+    const heldThrough = wholeItemThrough(held);
+    if (through !== null) {
+      // The whole item replaces any part of it, unless what is held runs past it.
+      if (held.sequence > through || (heldThrough !== null && heldThrough >= through)) return current;
       const next = current.slice();
-      next[index] = foldInto(next[index], incoming);
+      next[index] = takeWhole(held, incoming, through);
       return next;
     }
+    // A late delivery of an event the whole item already holds.
+    if (heldThrough !== null && incoming.sequence <= heldThrough) return current;
   }
-  return [...current, incoming];
+  if (current.some((event) => event.id === incoming.id || event.sequence === incoming.sequence)) {
+    return current;
+  }
+  if (index !== -1) {
+    const next = current.slice();
+    next[index] = foldInto(next[index], incoming);
+    return next;
+  }
+  return [...current, through === null ? incoming : asHeld(incoming, through)];
 }
 
 // `existing` with a later update of the same item folded in.

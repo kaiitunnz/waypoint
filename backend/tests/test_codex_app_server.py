@@ -1073,6 +1073,48 @@ async def test_streamed_command_completed_carries_outcome_for_telemetry() -> Non
 
 
 @pytest.mark.asyncio
+async def test_completed_items_are_reported_even_without_an_event() -> None:
+    emitted: list[tuple[str, EventKind, str, dict[str, Any], SessionStatus]] = []
+    finished: list[tuple[str, str, int]] = []
+    adapter, fake = make_adapter(
+        emitted,
+        # The count of events emitted so far pins the report after them.
+        finish_item=lambda session_id, item_id: finished.append(
+            (session_id, item_id, len(emitted))
+        ),
+    )
+    await adapter.start_session("sess", "/tmp/work")
+
+    notifications: list[tuple[str, dict[str, Any]]] = [
+        ("item/agentMessage/delta", {"itemId": "msg-1", "delta": "the "}),
+        (
+            "item/completed",
+            {"item": {"id": "msg-1", "type": "agentMessage", "text": "the end"}},
+        ),
+        ("item/reasoning/summaryTextDelta", {"itemId": "think-1", "delta": "hm"}),
+        (
+            "item/completed",
+            {"item": {"id": "think-1", "type": "reasoning", "summary": ["hm"]}},
+        ),
+        ("turn/completed", {"turn": {"id": "turn-1", "status": "completed"}}),
+    ]
+    for method, payload in notifications:
+        fake.notifications.put_nowait(FakeNotification(method, payload))
+
+    await adapter.send_input("sess", "hi")
+    state = adapter._sessions["sess"]
+    if state.stream_task is not None:
+        await state.stream_task
+
+    assert [entry[3]["method"] for entry in emitted] == [
+        "item/agentMessage/delta",
+        "item/reasoning/summaryTextDelta",
+        "turn/completed",
+    ]
+    assert finished == [("sess", "msg-1", 1), ("sess", "think-1", 2)]
+
+
+@pytest.mark.asyncio
 async def test_streamed_command_completed_without_outcome_stays_suppressed() -> None:
     emitted: list[tuple[str, EventKind, str, dict[str, Any], SessionStatus]] = []
     adapter, fake = make_adapter(emitted)

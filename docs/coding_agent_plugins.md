@@ -1165,6 +1165,41 @@ overrides that per note with `metadata.visibility`, built with `mark_detail` /
 Errors, interruptions, and approvals stay important without a marker. The
 frontend reads only the key, never the backend id.
 
+### Streamed items (optional)
+
+An agent whose transcript items arrive as many events implements `StreamedItems`
+from [`base.py`](../backend/src/waypoint/backends/base.py) on its agent plugin:
+
+```python
+def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark: ...
+```
+
+It is pure and reads live and stored events alike. Its `StreamMark` marks pieces,
+item completion, and the start and end of turns. The agent also calls
+`runtime.item_streams.finish(session_id, item_id)` when an item finishes,
+including one whose completion emits no event. An event belongs to the item its
+`metadata.item_id` names, and an item's events of one kind (`agent_output`,
+`tool_result`) merge only if one of them is a piece. Codex implements it.
+
+Sockets carry every piece as it streams. Once the item has finished, its turn
+has ended, or its session has exited, storage holds one event per item and kind,
+merged by the clients' own rules, with:
+
+- the last event's `id`, so a `cursor` catch-up returns it;
+- the first event's `sequence`, so it keeps its place in the transcript and an
+  older page returns it to a client holding only the item's end;
+- `metadata.whole_item_through`, the last sequence it holds. A client replaces
+  what it holds of the item with it and drops later deliveries up to that
+  sequence.
+
+A session never reuses a sequence a merge freed.
+
+An item must not continue across a server restart, or across a session's exit
+and resume. The server merges an item it saw begin, and leaves one whose events
+were stored just before its first observed event as pieces.
+`waypoint maintenance merge-streamed-events` merges those, and every item the
+server never saw finish, such as one cut off by a crash.
+
 ## Frontend catalog
 
 `/api/backends` returns every registered plugin's id, label, badges, and
@@ -1403,6 +1438,8 @@ When Claude or Codex ships a new protocol message:
   `ModelSource`.
 - [`backend/src/waypoint/backends/events.py`](../backend/src/waypoint/backends/events.py)
   — `EventEnvelope` schema.
+- [`backend/src/waypoint/item_streams.py`](../backend/src/waypoint/item_streams.py)
+  — merging a finished item's streamed events, live and in stored history.
 - [`backend/src/waypoint/backends/registry.py`](../backend/src/waypoint/backends/registry.py)
   — `BackendRegistry` and `get_registry()`.
 - [`backend/src/waypoint/backends/bootstrap.py`](../backend/src/waypoint/backends/bootstrap.py)

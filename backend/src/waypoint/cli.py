@@ -41,6 +41,11 @@ from waypoint.client import (
 )
 from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
 from waypoint.context_watch.texts import PROMPTS
+from waypoint.item_streams import (
+    MERGE_LOCK_BUDGET,
+    MERGES_ITEMS_HEALTH_KEY,
+    merge_stored_items,
+)
 from waypoint.launch_env import validate_launch_env
 from waypoint.schemas import (
     ContextWatchGrounding,
@@ -52,7 +57,7 @@ from waypoint.schemas import (
     SessionStatus,
 )
 from waypoint.settings import Settings, load_settings
-from waypoint.storage import Storage
+from waypoint.storage import MergeStats, Storage
 from waypoint.telemetry.ingest import TelemetryIngester
 
 # Statuses that, by default, end a `sessions wait`: the session is idle,
@@ -4070,7 +4075,7 @@ def sessions_output(
         bool,
         typer.Option(
             "--raw",
-            help="Return all raw event deltas without coalescing.",
+            help="Return events as stored, without coalescing.",
         ),
     ] = False,
     compact: Annotated[
@@ -6508,6 +6513,114 @@ def maintenance_trim_events(
         storage.close()
 
 
+def _merge_line(stats: MergeStats) -> str:
+    line = (
+        f"{stats.items:,} items, {stats.rows_before:,} events -> "
+        f"{stats.rows_after:,}, {stats.bytes_before / 1e6:.1f} MB -> "
+        f"{stats.bytes_after / 1e6:.1f} MB"
+    )
+    if stats.deferred:
+        line += f", {stats.deferred:,} deferred"
+    return line
+
+
+@maintenance_app.command("merge-streamed-events")
+def maintenance_merge_streamed_events(
+    ctx: typer.Context,
+    session: Annotated[
+        list[str] | None,
+        typer.Option("--session", help="Only this session. Repeatable."),
+    ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            help="Confirm the merge. Without this flag the command is a dry run.",
+        ),
+    ] = False,
+    server_stopped: Annotated[
+        bool,
+        typer.Option(
+            "--server-stopped",
+            help=(
+                "Merge without the limits that keep a running server's writes "
+                "waiting. Needs nothing answering at the configured address and "
+                "no other connection open on the database."
+            ),
+        ),
+    ] = False,
+) -> None:
+    """Store each finished streamed item as one event.
+
+    Also records each session's latest task list. Meant to run beside a server
+    that merges items, whose writes it keeps from waiting long: an item over 64
+    MiB or 200,000 events is deferred, and `--yes --server-stopped` merges it once
+    the server is stopped. The check for a server and its version sees only one at
+    the configured address, not one elsewhere on the same database. The web apps
+    must be on the server's version too. Run it again to finish a stopped run,
+    then run `maintenance vacuum` with the server stopped to shrink the file.
+    """
+    settings = _settings_from_ctx(ctx)
+    if yes:
+        backend = _probe_backend(settings)
+        if server_stopped and (backend.listening or _database_in_use(settings)):
+            typer.echo(
+                f"A server answers at {base_url(settings)} or another connection "
+                "has the database open. Stop the server before using "
+                "--server-stopped.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        if backend.listening and not backend.merges_items:
+            typer.echo(
+                f"Cannot confirm that the server at {base_url(settings)} merges "
+                "streamed items. Restart it on this version, or stop it, before "
+                "merging its history.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+    # A server this command cannot see may be writing.
+    budget = None if server_stopped else MERGE_LOCK_BUDGET
+
+    session_ids = dict.fromkeys(session or ())
+    storage = Storage(settings.database_path)
+    try:
+        if unknown := [one for one in session_ids if not storage.get_session(one)]:
+            raise typer.BadParameter(
+                f"No session {', '.join(unknown)}.", param_hint="--session"
+            )
+        report = merge_stored_items(
+            storage,
+            get_registry(),
+            apply=yes,
+            session_ids=session_ids,
+            on_session=lambda session_id, stats: typer.echo(
+                f"{session_id}: {_merge_line(stats)}"
+            ),
+            budget=budget,
+        )
+    finally:
+        storage.close()
+    typer.echo(f"{report.sessions} sessions: {_merge_line(report.stats)}")
+    searched = "searched" if yes else "to search"
+    typer.echo(f"Sessions {searched} for a task list: {report.todo_pointers}")
+    if report.stats.deferred:
+        typer.echo(
+            f"{report.stats.deferred:,} items {'were' if yes else 'would be'} "
+            "deferred, being over the limits that keep a running server's writes "
+            "waiting. Stop the server and run with --yes --server-stopped to merge "
+            "them."
+        )
+    if not yes:
+        flags = "--yes --server-stopped" if server_stopped else "--yes"
+        typer.echo(f"Dry run. Run with {flags} to merge.")
+        return
+    typer.echo(
+        "Merged. Stop the server and run `maintenance vacuum` to reclaim the file "
+        "space."
+    )
+
+
 @maintenance_app.command("vacuum")
 def maintenance_vacuum(ctx: typer.Context) -> None:
     """Run SQLite VACUUM."""
@@ -6580,6 +6693,50 @@ def _backend_reachable(settings: Settings) -> bool:
     except httpx.HTTPError:
         return False
     return response.is_success
+
+
+class _Backend(NamedTuple):
+    """What the configured address answers."""
+
+    # Whether a server accepts connections there.
+    listening: bool
+    # Whether it says it merges streamed items.
+    merges_items: bool
+
+
+def _probe_backend(settings: Settings) -> _Backend:
+    """Whether a server is at the configured address, and whether it honours the
+    sequence floor. A refused connection is the only proof of no server, and an
+    unclear answer counts as one that does not merge."""
+    try:
+        response = httpx.get(f"{base_url(settings)}/health", timeout=5.0)
+        body = response.json()
+    except httpx.ConnectError:
+        return _Backend(False, False)
+    except (httpx.HTTPError, ValueError):
+        return _Backend(True, False)
+    return _Backend(
+        True, isinstance(body, dict) and body.get(MERGES_ITEMS_HEALTH_KEY) is True
+    )
+
+
+def _database_in_use(settings: Settings) -> bool:
+    """Whether another connection has the database open, whatever its port or
+    config. Only the last connection to a database in write-ahead mode can hold
+    it exclusively, and a running server keeps its connection open."""
+    db_path = settings.database_path
+    if not db_path.exists():
+        return False
+    conn = sqlite3.connect(str(db_path), timeout=0.5, isolation_level=None)
+    try:
+        conn.execute("PRAGMA locking_mode = EXCLUSIVE")
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("COMMIT")
+        return False
+    except sqlite3.OperationalError:
+        return True
+    finally:
+        conn.close()
 
 
 def _database_write_locked(settings: Settings) -> bool:

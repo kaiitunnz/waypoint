@@ -20,6 +20,7 @@ from waypoint.backends.codex._sdk_compat import start_compaction_turn
 from waypoint.backends.codex.event_registry import (
     REASONING_DELTA_METHODS,
     REASONING_ITEM_KIND,
+    TOOL_RESULT_DELTA_METHODS,
     extract_tool_name,
     is_known_method,
     persisted_item,
@@ -67,9 +68,6 @@ log = logging.getLogger("waypoint.codex")
 # How long a manual compaction may take to surface its turn before the session
 # settles without progress.
 COMPACTION_TURN_TIMEOUT_SECONDS = 10.0
-_TOOL_RESULT_DELTA_METHODS = frozenset(
-    {"item/commandExecution/outputDelta", "item/fileChange/outputDelta"}
-)
 
 
 class CodexCompactingError(RuntimeError):
@@ -254,8 +252,10 @@ class CodexAppServerAdapter:
         on_token_usage: TokenUsageCallback | None = None,
         client_factory: ClientFactory | None = None,
         task_output_capture_enabled: bool = True,
+        finish_item: Callable[[str, str], None] | None = None,
     ) -> None:
         self._emit_event = emit_event
+        self._finish_item = finish_item
         self._task_output_capture_enabled = task_output_capture_enabled
         self._on_session_update = on_session_update
         self._on_token_usage = on_token_usage
@@ -1020,6 +1020,23 @@ class CodexAppServerAdapter:
         *,
         settle: bool,
     ) -> None:
+        """Emit one notification, then report the item it completed, so a merge
+        sees every event of it. A completion may emit no event."""
+        await self._emit_rendered(state, method, payload, settle=settle)
+        if method != "item/completed" or self._finish_item is None:
+            return
+        item_id = extract_item_id(payload)
+        if item_id is not None:
+            self._finish_item(state.session_id, item_id)
+
+    async def _emit_rendered(
+        self,
+        state: CodexSessionState,
+        method: str,
+        payload: dict[str, Any],
+        *,
+        settle: bool,
+    ) -> None:
         """Render one notification through the registry and emit it.
 
         ``settle`` is false for turn-less notifications, which emit with no
@@ -1073,7 +1090,7 @@ class CodexAppServerAdapter:
             apply_async_question(metadata, item)
         metadata.update(rendered.metadata)
         item_id = metadata.get("item_id")
-        if kind == EventKind.TOOL_RESULT and method in _TOOL_RESULT_DELTA_METHODS:
+        if kind == EventKind.TOOL_RESULT and method in TOOL_RESULT_DELTA_METHODS:
             if isinstance(item_id, str):
                 state.streamed_tool_result_ids.add(item_id)
         if method in REASONING_DELTA_METHODS and isinstance(item_id, str):

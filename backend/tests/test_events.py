@@ -3,16 +3,15 @@ from waypoint.events import (
     is_todo_list_event,
     is_tool_result_delta,
     merge_event_text,
-    read_item_id,
+    metadata_item_id,
 )
 
 
-def test_read_item_id():
-    assert read_item_id({}) is None
-    assert read_item_id({"metadata": {}}) is None
-    assert read_item_id({"metadata": {"item_id": "123"}}) == "123"
-    assert read_item_id({"metadata": {"item_id": ""}}) is None
-    assert read_item_id({"metadata": {"item_id": 123}}) is None
+def test_metadata_item_id():
+    assert metadata_item_id({}) is None
+    assert metadata_item_id({"item_id": "123"}) == "123"
+    assert metadata_item_id({"item_id": ""}) is None
+    assert metadata_item_id({"item_id": 123}) is None
 
 
 def test_is_tool_result_delta():

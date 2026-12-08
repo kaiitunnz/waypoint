@@ -222,3 +222,11 @@ tools do not share state by default. New work should target `waypointctl`.
 ```bash
 ./scripts/waypoint.sh start | stop | restart | status | logs
 ```
+
+## Database maintenance
+
+The server stores a finished streamed item (a Codex reply, reasoning or command output) as one event, and merges the open items of a session when it exits. `waypoint maintenance merge-streamed-events` does the same for stored history, including items a restart or a crash cut off. It is a dry run without `--yes`, and running it again finishes a stopped run. It runs beside the server, which must be on a version that merges items, as must the web apps.
+
+To keep the server's writes from waiting, a transaction starts no further item once it has held the database's write lock for about two seconds, and an item that handles more than 64 MiB or replaces more than 200,000 events is deferred: the command reports it, in a dry run too. These limits apply unless `--server-stopped` is given, since the command sees only a server at the configured address, not one elsewhere on the same database. With the server stopped, `--yes --server-stopped` merges the deferred items; it needs nothing answering at the configured address and no other connection open on the database.
+
+The database file shrinks after `waypoint maintenance vacuum`, also run with the server stopped.

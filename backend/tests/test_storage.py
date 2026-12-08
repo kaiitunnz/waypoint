@@ -1,3 +1,5 @@
+import sqlite3
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -16,7 +18,7 @@ from waypoint.schemas import (
     SessionStatus,
     UsageWindow,
 )
-from waypoint.storage import Storage
+from waypoint.storage import _TODO_TRIGGER_SQL, Storage
 
 
 def _make_session(storage: Storage, session_id: str, title: str) -> None:
@@ -1032,6 +1034,276 @@ def test_latest_todo_event_returns_none_without_todos(tmp_path) -> None:
             metadata={"tool_name": "Bash"},
         )
     assert storage.latest_todo_event("sess") is None
+
+
+def test_latest_todo_event_follows_the_newest_task_event(tmp_path) -> None:
+    storage, now = _seed_session(tmp_path)
+    assert storage.latest_todo_event("sess") is None
+    assert storage.sessions_without_todo_pointer() == []
+
+    for sequence, text in enumerate(("one", "two"), start=1):
+        _append(
+            storage,
+            "sess",
+            sequence=sequence,
+            kind=EventKind.TOOL_RESULT,
+            text=text,
+            ts=now,
+            metadata={"item_type": "todo_list"},
+        )
+        latest = storage.latest_todo_event("sess")
+        assert latest is not None and latest.text == text
+
+    # A server from before the pointer inserts the rows alone.
+    storage.connection.execute(
+        "INSERT INTO events (session_id, ts, kind, text, metadata, sequence) "
+        "VALUES ('sess', ?, 'tool_call', 'three', ?, 3)",
+        (now.isoformat(), '{"tool_name": "default_api:TodoWrite"}'),
+    )
+    storage.connection.commit()
+    latest = storage.latest_todo_event("sess")
+    assert latest is not None and latest.text == "three"
+
+    _make_session(storage, "clone", "clone")
+    assert storage.latest_todo_event("clone") is None
+    storage.clone_events("sess", "clone")
+    cloned = storage.latest_todo_event("clone")
+    assert cloned is not None and cloned.text == "three"
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"), [({}, None), ({"tool_name": "TodoWrite"}, "list")]
+)
+def test_latest_todo_event_searches_a_session_once(
+    tmp_path, metadata: dict[str, object], expected: str | None
+) -> None:
+    storage, now = _seed_session(tmp_path)
+    _append(
+        storage,
+        "sess",
+        sequence=1,
+        kind=EventKind.TOOL_CALL,
+        text="list",
+        ts=now,
+        metadata=metadata,
+    )
+    # As a database from before the pointer column.
+    storage.connection.execute("UPDATE sessions SET latest_todo_event_id = NULL")
+    storage.connection.commit()
+    assert storage.sessions_without_todo_pointer() == ["sess"]
+
+    found = storage.latest_todo_event("sess")
+
+    assert (found.text if found else None) == expected
+    assert storage.sessions_without_todo_pointer() == []
+    statements: list[str] = []
+    storage.connection.set_trace_callback(statements.append)
+    assert storage.latest_todo_event("sess") == found
+    storage.connection.set_trace_callback(None)
+    assert not any("json_extract" in statement for statement in statements)
+
+
+def _todo_trigger_sql(storage: Storage) -> str:
+    row = storage.connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' "
+        "AND name = 'events_latest_todo'"
+    ).fetchone()
+    return " ".join(row["sql"].split())
+
+
+def test_todo_trigger_is_kept_when_its_predicate_has_not_changed(tmp_path) -> None:
+    storage, now = _seed_session(tmp_path)
+    _append(
+        storage,
+        "sess",
+        sequence=1,
+        kind=EventKind.TOOL_RESULT,
+        text="list",
+        ts=now,
+        metadata={"item_type": "todo_list"},
+    )
+    pointer = storage.connection.execute(
+        "SELECT latest_todo_event_id FROM sessions"
+    ).fetchone()[0]
+    assert pointer
+    trigger = _todo_trigger_sql(storage)
+    storage.connection.close()
+
+    reopened = Storage(tmp_path / "waypoint.db")
+
+    assert _todo_trigger_sql(reopened) == trigger
+    assert (
+        reopened.connection.execute(
+            "SELECT latest_todo_event_id FROM sessions"
+        ).fetchone()[0]
+        == pointer
+    )
+
+
+def test_todo_trigger_with_another_predicate_is_replaced(tmp_path) -> None:
+    storage, now = _seed_session(tmp_path)
+    current = _todo_trigger_sql(storage)
+    # A server that recognised only the task-list item type.
+    storage.connection.executescript("""
+        DROP TRIGGER events_latest_todo;
+        CREATE TRIGGER events_latest_todo AFTER INSERT ON events
+        WHEN json_extract(NEW.metadata, '$.item_type') = 'todo_list'
+        BEGIN
+            UPDATE sessions SET latest_todo_event_id = NEW.id
+            WHERE id = NEW.session_id;
+        END;
+        """)
+    _append(
+        storage,
+        "sess",
+        sequence=1,
+        kind=EventKind.TOOL_CALL,
+        text="list",
+        ts=now,
+        metadata={"tool_name": "TodoWrite"},
+    )
+    storage.connection.execute("UPDATE sessions SET latest_todo_event_id = 0")
+    storage.connection.commit()
+    storage.connection.close()
+
+    reopened = Storage(tmp_path / "waypoint.db")
+
+    assert _todo_trigger_sql(reopened) == current
+    assert reopened.sessions_without_todo_pointer() == ["sess"]
+    found = reopened.latest_todo_event("sess")
+    assert found is not None and found.text == "list"
+    _append(
+        reopened,
+        "sess",
+        sequence=2,
+        kind=EventKind.TOOL_CALL,
+        text="newer",
+        ts=now,
+        metadata={"tool_name": "TodoWrite"},
+    )
+    latest = reopened.latest_todo_event("sess")
+    assert latest is not None and latest.text == "newer"
+
+
+def test_a_second_process_opening_a_database_without_the_trigger_does_not_clash(
+    tmp_path,
+) -> None:
+    storage, _ = _seed_session(tmp_path)
+    storage.connection.execute("DROP TRIGGER events_latest_todo")
+    storage.connection.commit()
+    # Another process holds the write lock, as it creates the trigger.
+    rival = sqlite3.connect(tmp_path / "waypoint.db", isolation_level=None)
+    rival.execute("BEGIN IMMEDIATE")
+    errors: list[Exception] = []
+
+    def open_beside_it() -> None:
+        try:
+            storage._ensure_todo_trigger()
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=open_beside_it)
+    thread.start()
+    thread.join(0.3)
+    assert thread.is_alive()
+    rival.execute(_TODO_TRIGGER_SQL)
+    rival.execute("COMMIT")
+    thread.join(10)
+
+    assert errors == []
+    assert _todo_trigger_sql(storage)
+    rival.close()
+
+
+def test_latest_todo_event_is_searched_for_when_its_event_is_gone(tmp_path) -> None:
+    storage, now = _seed_session(tmp_path)
+    for sequence, text in enumerate(("old", "new"), start=1):
+        _append(
+            storage,
+            "sess",
+            sequence=sequence,
+            kind=EventKind.TOOL_RESULT,
+            text=text,
+            ts=now,
+            metadata={"item_type": "todo_list"},
+        )
+    latest = storage.latest_todo_event("sess")
+    assert latest is not None and latest.text == "new"
+    # As after trimming the session's events.
+    storage.connection.execute("DELETE FROM events WHERE id = ?", (latest.id,))
+    storage.connection.commit()
+
+    found = storage.latest_todo_event("sess")
+
+    assert found is not None and found.text == "old"
+    pointer = storage.connection.execute(
+        "SELECT latest_todo_event_id FROM sessions"
+    ).fetchone()[0]
+    assert pointer == found.id
+    storage.connection.execute("DELETE FROM events")
+    storage.connection.commit()
+    assert storage.latest_todo_event("sess") is None
+    assert storage.sessions_without_todo_pointer() == []
+
+
+def test_a_session_write_listener_is_added_once_and_removed_cleanly(tmp_path) -> None:
+    storage, _ = _seed_session(tmp_path)
+    heard: list[str] = []
+
+    class Listener:
+        def on_write(self, session_id: str, written) -> None:
+            heard.append(session_id)
+
+        def on_event(self, session_id: str, metadata) -> None:
+            heard.append(session_id)
+
+    listener = Listener()
+    storage.add_session_write_listener(listener)
+    storage.add_session_write_listener(listener)
+    storage.update_session("sess", title="one")
+    assert heard == ["sess"]
+
+    storage.remove_session_write_listener(listener)
+    storage.remove_session_write_listener(listener)
+    storage.update_session("sess", title="two")
+    assert heard == ["sess"]
+
+
+def test_a_session_write_listener_that_fails_does_not_stop_the_next(tmp_path) -> None:
+    storage, _ = _seed_session(tmp_path)
+    heard: list[str] = []
+
+    class Failing:
+        def on_write(self, session_id: str, written) -> None:
+            raise RuntimeError("bug")
+
+        def on_event(self, session_id: str, metadata) -> None:
+            raise RuntimeError("bug")
+
+    class Listening:
+        def on_write(self, session_id: str, written) -> None:
+            heard.append("write")
+
+        def on_event(self, session_id: str, metadata) -> None:
+            heard.append("event")
+
+    storage.add_session_write_listener(Failing())
+    storage.add_session_write_listener(Listening())
+
+    updated = storage.update_session("sess", title="one")
+    storage.append_event(
+        EventRecord(
+            session_id="sess",
+            ts=datetime.now(UTC),
+            kind=EventKind.SYSTEM_NOTE,
+            text="idle",
+            metadata={"status": "idle"},
+            sequence=1,
+        )
+    )
+
+    assert updated.title == "one"
+    assert heard == ["write", "event"]
 
 
 def test_storage_serializes_concurrent_threads(tmp_path) -> None:

@@ -250,6 +250,35 @@ class ContextCompaction(Protocol):
     self_compact_allow_rule: str | None
 
 
+@dataclass(frozen=True)
+class StreamMark:
+    """What one event says about the streaming of its items."""
+
+    # The event holds a piece of its item's text.
+    piece: bool = False
+    # Nothing more streams into the event's item.
+    finishes_item: bool = False
+    # The turn the event names, if any.
+    turn: str | None = None
+    # ``turn`` is over; an item of it that still streams merges again when it
+    # finishes.
+    ends_turn: bool = False
+    # Every earlier turn is over.
+    starts_turn: bool = False
+
+
+@runtime_checkable
+class StreamedItems(Protocol):
+    """An agent whose transcript items arrive as several events, which Waypoint
+    merges into one once the item has finished (see ``waypoint.item_streams``).
+    The agent also tells the runtime when it finishes an item."""
+
+    def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark:
+        """What an event with this metadata says about streaming. Pure; it reads
+        stored events as well as live ones."""
+        ...
+
+
 @runtime_checkable
 class DefaultConfigDirProviding(Protocol):
     """An agent that knows its local config directory when no env override exists."""

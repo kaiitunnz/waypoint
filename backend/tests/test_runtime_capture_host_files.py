@@ -52,6 +52,7 @@ def _emit_runtime(tmp_path: Path) -> tuple[Any, list[EventRecord]]:
         append_event=_append,
     )
     runtime.notifications = None
+    runtime.item_streams = SimpleNamespace(observe=lambda _event: None)
     runtime._append_structured_log = lambda _sid, _ev: None
     runtime._publish_event = _publish
     return runtime, persisted

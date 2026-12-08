@@ -13,7 +13,6 @@ from waypoint.client import WaypointClient
 from waypoint.settings import Settings
 
 runner = CliRunner()
-pytestmark = pytest.mark.usefixtures("isolate_waypoint_env")
 
 
 class Server:

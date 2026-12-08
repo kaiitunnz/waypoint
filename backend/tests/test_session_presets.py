@@ -551,9 +551,6 @@ def _cli_config(tmp_path: Path) -> Path:
     return cfg
 
 
-pytestmark = pytest.mark.usefixtures("isolate_waypoint_env")
-
-
 def _mock_cli(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
     def fake_client(settings: Settings, **_: object) -> WaypointClient:
         http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://t")

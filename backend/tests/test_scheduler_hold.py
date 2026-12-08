@@ -57,8 +57,6 @@ from waypoint.schemas import (
 )
 from waypoint.settings import Settings
 
-pytestmark = pytest.mark.usefixtures("isolate_waypoint_env")
-
 HELD_PAUSES = ["schedules", "held_messages"]
 
 

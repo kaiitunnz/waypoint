@@ -1,0 +1,122 @@
+{
+  "events": [
+    {
+      "id": 701,
+      "session_id": "s",
+      "ts": "2026-01-01T00:07:01Z",
+      "sequence": 1,
+      "kind": "agent_output",
+      "text": "Alpha ",
+      "metadata": {
+        "method": "item/agentMessage/delta",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1",
+          "delta": "Alpha "
+        },
+        "item_id": "msg_a",
+        "status": "running",
+        "version": 1
+      }
+    },
+    {
+      "id": 702,
+      "session_id": "s",
+      "ts": "2026-01-01T00:07:02Z",
+      "sequence": 2,
+      "kind": "agent_output",
+      "text": "Beta ",
+      "metadata": {
+        "method": "item/agentMessage/delta",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1",
+          "delta": "Beta "
+        },
+        "item_id": "msg_b",
+        "status": "running",
+        "version": 1
+      }
+    },
+    {
+      "id": 703,
+      "session_id": "s",
+      "ts": "2026-01-01T00:07:03Z",
+      "sequence": 3,
+      "kind": "agent_output",
+      "text": "one, ",
+      "metadata": {
+        "method": "item/agentMessage/delta",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1",
+          "delta": "one, "
+        },
+        "item_id": "msg_a",
+        "status": "running",
+        "version": 1
+      }
+    },
+    {
+      "id": 704,
+      "session_id": "s",
+      "ts": "2026-01-01T00:07:04Z",
+      "sequence": 4,
+      "kind": "agent_output",
+      "text": "one, ",
+      "metadata": {
+        "method": "item/agentMessage/delta",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1",
+          "delta": "one, "
+        },
+        "item_id": "msg_b",
+        "status": "running",
+        "version": 1
+      }
+    },
+    {
+      "id": 705,
+      "session_id": "s",
+      "ts": "2026-01-01T00:07:05Z",
+      "sequence": 5,
+      "kind": "agent_output",
+      "text": "two.",
+      "metadata": {
+        "method": "item/agentMessage/delta",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1",
+          "delta": "two."
+        },
+        "item_id": "msg_a",
+        "status": "running",
+        "version": 1
+      }
+    },
+    {
+      "id": 706,
+      "session_id": "s",
+      "ts": "2026-01-01T00:07:06Z",
+      "sequence": 6,
+      "kind": "agent_output",
+      "text": "two.",
+      "metadata": {
+        "method": "item/agentMessage/delta",
+        "payload": {
+          "threadId": "th",
+          "turnId": "turn-1",
+          "delta": "two."
+        },
+        "item_id": "msg_b",
+        "status": "running",
+        "version": 1
+      }
+    }
+  ],
+  "texts": {
+    "msg_a": "Alpha one, two.",
+    "msg_b": "Beta one, two."
+  }
+}

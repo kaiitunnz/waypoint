@@ -63,7 +63,7 @@ A pair the backend drives is persisted before each message it sends. A restart t
 
 ## Evaluation
 
-Nothing polls. `Storage` reports every committed write that can change a session's status, `awaiting_answer`, focus or context usage to one listener. A session without a watch costs one dictionary lookup on a write. A watched session is queued for evaluation only when a write could change what the watch does, and a burst of writes is one evaluation.
+Nothing polls. `Storage` reports every committed write that can change a session's status, `awaiting_answer`, focus or context usage to each registered listener. A session without a watch costs one dictionary lookup on a write. A watched session is queued for evaluation only when a write could change what the watch does, and a burst of writes is one evaluation.
 
 Evaluation runs a pure state machine (`context_watch/machine.py`) that returns the messages to send and the next time to look. A timer exists for a watch only while it has a deadline: a reminder, a pair step or a retry. The watch is saved when its state changed, and the session's state is published when its summary changed, without rebroadcasting the session list.
 

@@ -1,10 +1,19 @@
+import itertools
+from collections.abc import Mapping
 from typing import Any
 
+from waypoint.schemas import EventKind, EventRecord
 
-def read_item_id(event: dict[str, Any]) -> str | None:
-    """Extract item_id from event metadata."""
-    meta = event.get("metadata", {})
-    item_id = meta.get("item_id")
+# Set on an event that holds all of its item's events up to the sequence it names.
+# Clients replace what they hold of the item with it.
+WHOLE_ITEM_KEY = "whole_item_through"
+# The kinds whose events a client coalesces by ``item_id``.
+ITEM_EVENT_KINDS = (EventKind.AGENT_OUTPUT, EventKind.TOOL_RESULT)
+
+
+def metadata_item_id(metadata: Mapping[str, Any]) -> str | None:
+    """The item an event with this metadata belongs to."""
+    item_id = metadata.get("item_id")
     if isinstance(item_id, str) and item_id:
         return item_id
     return None
@@ -90,9 +99,9 @@ def coalesce_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
             seen_sequences.add(seq)
 
         kind = event.get("kind")
-        item_id = read_item_id(event)
+        item_id = metadata_item_id(event.get("metadata", {}))
 
-        if kind in ("agent_output", "tool_result") and item_id:
+        if kind in ITEM_EVENT_KINDS and item_id:
             key = (kind, item_id)
             if key in lookup:
                 idx = lookup[key]
@@ -119,3 +128,52 @@ def coalesce_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
             result.append(dict(event))
 
     return result
+
+
+def _appends_to_its_item(event: dict[str, Any]) -> bool:
+    """Whether merging ``event`` into its item only adds its text at the end."""
+    return event.get("kind") == "agent_output" or is_tool_result_delta(event)
+
+
+def _join_appends(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``events`` of one item with each run that only appends made into one event.
+
+    ``coalesce_events`` copies the text so far for every event it merges, which
+    grows with the square of a long item's pieces; a run joins once.
+    """
+    joined: list[dict[str, Any]] = []
+    for appends, run in itertools.groupby(events, key=_appends_to_its_item):
+        if not appends:
+            joined.extend(run)
+            continue
+        rows = list(run)
+        metadata: dict[str, Any] = {}
+        for row in rows:
+            metadata.update(row["metadata"])
+        joined.append(
+            {
+                **rows[-1],
+                "text": "".join(row["text"] for row in rows),
+                "metadata": metadata,
+            }
+        )
+    return joined
+
+
+def merge_item_rows(rows: list[EventRecord]) -> EventRecord:
+    """One event standing for ``rows``, the events of one ``(kind, item_id)``.
+
+    Its content is what a client that received every row shows. It takes the
+    last row's id, so a catch-up returns it to a client missing any row, and the
+    first row's sequence, so it keeps the item's place in the transcript and an
+    older page returns it to a client holding only the item's end.
+    """
+    first, last = rows[0], rows[-1]
+    merged = coalesce_events(_join_appends([row.model_dump() for row in rows]))[0]
+    return last.model_copy(
+        update={
+            "text": merged["text"],
+            "metadata": {**merged["metadata"], WHOLE_ITEM_KEY: last.sequence},
+            "sequence": first.sequence,
+        }
+    )

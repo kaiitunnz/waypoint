@@ -1194,10 +1194,11 @@ merged by the clients' own rules, with:
 
 A session never reuses a sequence a merge freed.
 
-An item must not continue across a server restart. The server merges an item it
-saw begin, and leaves one with stored events before its first observed event as
-pieces. `waypoint maintenance merge-streamed-events` merges those, and every item
-the server never saw finish, such as one cut off by a crash.
+An item must not continue across a server restart, or across a session's exit
+and resume. The server merges an item it saw begin, and leaves one whose events
+were stored just before its first observed event as pieces.
+`waypoint maintenance merge-streamed-events` merges those, and every item the
+server never saw finish, such as one cut off by a crash.
 
 ## Frontend catalog
 

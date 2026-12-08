@@ -323,10 +323,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return wrapper
 
     @app.get("/health")
-    async def health() -> dict[str, str]:
+    async def health() -> dict[str, Any]:
         # ``maintenance merge-streamed-events`` refuses a running server that
         # does not say it merges items.
-        return {"status": "ok", MERGES_ITEMS_HEALTH_KEY: "true"}
+        return {"status": "ok", MERGES_ITEMS_HEALTH_KEY: True}
 
     @app.post("/api/auth/login")
     async def login(request: LoginRequest) -> Any:

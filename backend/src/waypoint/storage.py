@@ -17,7 +17,9 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from waypoint.context_watch.store import ContextWatchStore
 from waypoint.events import (
+    ITEM_EVENT_KINDS,
     WHOLE_ITEM_KEY,
+    EventMark,
     ItemSpan,
     MergeStats,
     merge_item_rows,
@@ -122,6 +124,13 @@ _HISTORY_TABLE = "sessions INDEXED BY idx_sessions_history"
 # NULL means the session has not been looked through since the column was added.
 _NO_TODO_EVENT = 0
 
+# ``is_todo_list_event`` in SQL, formatted with the metadata column it tests.
+_TODO_EVENT_SQL = (
+    "json_extract({metadata}, '$.item_type') = 'todo_list' "
+    "OR lower(json_extract({metadata}, '$.tool_name')) "
+    "IN ('todowrite', 'default_api:todowrite')"
+)
+
 
 def _history_where(exclude_sources: Sequence[str]) -> tuple[str, list[Any]]:
     """WHERE clause selecting history sessions: exited and not pinned."""
@@ -150,6 +159,7 @@ _ANCHOR_KINDS: frozenset[EventKind] = frozenset(
     }
 )
 
+# Above every sequence, for a range with no upper end.
 _MAX_SQLITE_INTEGER = 2**63 - 1
 
 
@@ -160,11 +170,15 @@ def _stored_size(text: str, metadata: str) -> int:
 class _ItemMerge(NamedTuple):
     """One item's events of one kind, about to become one event."""
 
+    # Where the item's events are.
     span: ItemSpan
+    # The merged event.
     event: EventRecord
+    # Its metadata as stored.
     metadata: str
     # The events the merged one replaces; it takes the place of the last.
     replaced_ids: list[int]
+    # Stored text and metadata of every event merged.
     bytes_before: int
 
 
@@ -676,13 +690,11 @@ class Storage:
         self._ensure_column("sessions", "read_at", "TEXT")
         # The session's newest task-list event, so reading it does not read the
         # transcript. A trigger keeps it, so it stays true whichever version of
-        # the server writes the events; ``latest_todo_event`` mirrors its test.
+        # the server writes the events.
         self._ensure_column("sessions", "latest_todo_event_id", "INTEGER")
-        self.connection.execute("""
+        self.connection.execute(f"""
             CREATE TRIGGER IF NOT EXISTS events_latest_todo AFTER INSERT ON events
-            WHEN json_extract(NEW.metadata, '$.item_type') = 'todo_list'
-              OR lower(json_extract(NEW.metadata, '$.tool_name'))
-                 IN ('todowrite', 'default_api:todowrite')
+            WHEN {_TODO_EVENT_SQL.format(metadata="NEW.metadata")}
             BEGIN
                 UPDATE sessions SET latest_todo_event_id = NEW.id
                 WHERE id = NEW.session_id;
@@ -2501,9 +2513,9 @@ class Storage:
     @_synchronized
     def event_marks_page(
         self, session_id: str, after_sequence: int, limit: int
-    ) -> list[tuple[int, EventKind, dict[str, Any]]]:
-        """``(sequence, kind, metadata)`` of the events after ``after_sequence``,
-        for walking a long session without holding it all."""
+    ) -> list[EventMark]:
+        """The marks of the events after ``after_sequence``, for walking a long
+        session without holding it all."""
         rows = self.connection.execute(
             """
             SELECT sequence, kind, metadata FROM events
@@ -2514,7 +2526,9 @@ class Storage:
             (session_id, after_sequence, limit),
         ).fetchall()
         return [
-            (row["sequence"], EventKind(row["kind"]), json.loads(row["metadata"]))
+            EventMark(
+                row["sequence"], EventKind(row["kind"]), json.loads(row["metadata"])
+            )
             for row in rows
         ]
 
@@ -2587,22 +2601,18 @@ class Storage:
                     if span.last_sequence is not None
                     else _MAX_SQLITE_INTEGER
                 ),
-                EventKind.AGENT_OUTPUT,
-                EventKind.TOOL_RESULT,
+                *ITEM_EVENT_KINDS,
                 span.item_id,
             ),
         ).fetchall()
 
     def _plan_merge(
-        self,
-        session_id: str,
-        span: ItemSpan,
-        is_piece: Callable[[EventRecord], bool],
-    ) -> list["_ItemMerge"]:
+        self, session_id: str, span: ItemSpan, is_piece: Callable[[EventRecord], bool]
+    ) -> list[_ItemMerge]:
         rows = self._item_rows(session_id, span, "*")
         events = [(self._event_from_row(row), row) for row in rows]
         merges: list[_ItemMerge] = []
-        for kind in (EventKind.AGENT_OUTPUT, EventKind.TOOL_RESULT):
+        for kind in ITEM_EVENT_KINDS:
             group = [(event, row) for event, row in events if event.kind == kind]
             if len(group) < 2 or not any(is_piece(event) for event, _ in group):
                 continue
@@ -2620,20 +2630,15 @@ class Storage:
             )
         return merges
 
-    def _still_stored(self, session_id: str, merge: "_ItemMerge") -> bool:
-        """Whether the item still holds exactly the events ``merge`` read."""
+    def _still_stored(self, session_id: str, merge: _ItemMerge) -> bool:
+        """Whether every event ``merge`` read is still stored."""
         stored = {row["id"] for row in self._item_rows(session_id, merge.span, "id")}
         return {merge.event.id, *merge.replaced_ids} <= stored
 
-    def _write_merge(self, session_id: str, merge: "_ItemMerge") -> None:
+    def _write_merge(self, session_id: str, merge: _ItemMerge) -> None:
         self.connection.execute(
             "UPDATE events SET text = ?, metadata = ?, sequence = ? WHERE id = ?",
-            (
-                merge.event.text,
-                merge.metadata,
-                merge.event.sequence,
-                merge.event.id,
-            ),
+            (merge.event.text, merge.metadata, merge.event.sequence, merge.event.id),
         )
         self.connection.executemany(
             "DELETE FROM events WHERE id = ?",
@@ -2692,15 +2697,13 @@ class Storage:
         return event
 
     def _find_latest_todo_event(self, session_id: str) -> EventRecord | None:
-        # Mirrors ``is_todo_list_event``; filtering in SQL avoids deserializing
-        # every row of a long, todo-less session.
+        # Filtering in SQL avoids deserializing every row of a long, todo-less
+        # session.
         row = self.connection.execute(
-            """
+            f"""
             SELECT * FROM events
             WHERE session_id = ?
-              AND (json_extract(metadata, '$.item_type') = 'todo_list'
-                   OR lower(json_extract(metadata, '$.tool_name'))
-                      IN ('todowrite', 'default_api:todowrite'))
+              AND ({_TODO_EVENT_SQL.format(metadata="metadata")})
             ORDER BY sequence DESC, id DESC
             LIMIT 1
             """,

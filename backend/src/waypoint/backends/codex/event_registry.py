@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from waypoint.backends.base import StreamMark
 from waypoint.backends.codex import subagents
 from waypoint.backends.codex.normalize import (
     command_summary,
@@ -29,7 +30,6 @@ from waypoint.backends.codex.normalize import (
 from waypoint.backends.codex.questions import async_questions, is_async_message
 from waypoint.backends.diff_preview import build_preview, files_from_unified_diff
 from waypoint.backends.events import mark_detail, mark_important, set_summary
-from waypoint.item_streams import StreamMark
 from waypoint.schemas import EventKind, SessionStatus
 
 REASONING_ITEM_KIND = "reasoning"

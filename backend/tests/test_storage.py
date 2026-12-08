@@ -1069,6 +1069,27 @@ def test_latest_todo_event_follows_the_newest_task_event(tmp_path) -> None:
     assert cloned is not None and cloned.text == "three"
 
 
+def test_latest_todo_event_searches_a_session_without_tasks_once(tmp_path) -> None:
+    storage, now = _seed_session(tmp_path)
+    _append(
+        storage,
+        "sess",
+        sequence=1,
+        kind=EventKind.AGENT_OUTPUT,
+        text="no tasks here",
+        ts=now,
+    )
+    storage.connection.execute("UPDATE sessions SET latest_todo_event_id = NULL")
+    storage.connection.commit()
+    assert storage.latest_todo_event("sess") is None
+
+    statements: list[str] = []
+    storage.connection.set_trace_callback(statements.append)
+
+    assert storage.latest_todo_event("sess") is None
+    assert not [statement for statement in statements if "json_extract" in statement]
+
+
 def test_latest_todo_event_searches_an_older_session_once(tmp_path) -> None:
     storage, now = _seed_session(tmp_path)
     _append(

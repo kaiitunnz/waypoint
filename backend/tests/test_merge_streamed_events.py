@@ -6,6 +6,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
+from waypoint.api import create_app
 from waypoint.backends.registry import get_registry
 from waypoint.cli import app
 from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY, merge_stored_items
@@ -16,7 +17,7 @@ from waypoint.schemas import (
     SessionSource,
     SessionStatus,
 )
-from waypoint.settings import load_settings
+from waypoint.settings import Settings, load_settings
 from waypoint.storage import Storage
 
 runner = CliRunner()
@@ -212,13 +213,13 @@ def test_stopped_run_finishes_when_run_again(
     original = storage._write_merge
     written: list[str] = []
 
-    def stop_after_one(session_id: str, merge: Any) -> None:
-        if written:
-            raise KeyboardInterrupt
-        written.append(session_id)
+    def stop_in_the_second(session_id: str, merge: Any) -> None:
         original(session_id, merge)
+        written.append(session_id)
+        if len(written) == 2:
+            raise KeyboardInterrupt
 
-    monkeypatch.setattr(storage, "_write_merge", stop_after_one)
+    monkeypatch.setattr(storage, "_write_merge", stop_in_the_second)
     with pytest.raises(KeyboardInterrupt):
         merge_stored_items(
             storage,
@@ -245,15 +246,52 @@ def test_stopped_run_finishes_when_run_again(
     assert _texts(tmp_path, "live") == MERGED_LIVE
 
 
-def test_apply_refuses_a_server_that_does_not_merge(
+def test_session_resumed_during_the_walk_keeps_its_open_items(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _history(tmp_path)
-    health: dict[str, str] = {"status": "ok"}
-    monkeypatch.setattr(
-        "waypoint.cli.httpx.get",
-        lambda url, **_: httpx.Response(200, json=health),
+    storage = Storage(_database(tmp_path))
+    walk = storage.event_marks_page
+
+    def resume_and_walk(*args: Any) -> Any:
+        storage.update_session("ended", status=SessionStatus.RUNNING)
+        return walk(*args)
+
+    monkeypatch.setattr(storage, "event_marks_page", resume_and_walk)
+
+    report = merge_stored_items(
+        storage, get_registry(), apply=True, session_ids={"ended"}, pause_seconds=0
     )
+
+    assert report.stats.items == 0
+    assert len(storage.list_events("ended")) == 6
+    storage.close()
+
+
+def test_unknown_session_is_refused(tmp_path: Path) -> None:
+    _history(tmp_path)
+    args = ["--config", str(_config(tmp_path)), "maintenance", "merge-streamed-events"]
+
+    result = runner.invoke(app, [*args, "--yes", "--session", "nope"])
+
+    assert result.exit_code == 2
+    assert "nope" in result.output
+    assert len(_texts(tmp_path, "ended")) == 6
+
+
+def test_apply_runs_only_beside_a_server_that_merges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _history(tmp_path)
+    health: dict[str, Any] = {"status": "ok"}
+    answers = True
+
+    def get(url: str, **_kwargs: Any) -> httpx.Response:
+        if not answers:
+            raise httpx.ReadTimeout("busy")
+        return httpx.Response(200, json=health)
+
+    monkeypatch.setattr("waypoint.cli.httpx.get", get)
     args = [
         "--config",
         str(_config(tmp_path)),
@@ -262,12 +300,27 @@ def test_apply_refuses_a_server_that_does_not_merge(
         "--yes",
     ]
 
-    refused = runner.invoke(app, args)
+    older = runner.invoke(app, args)
+    answers = False
+    silent = runner.invoke(app, args)
 
-    assert refused.exit_code == 1
-    assert "does not merge streamed items" in refused.output
+    for refused in (older, silent):
+        assert refused.exit_code == 1
+        assert "Cannot confirm" in refused.output
     assert len(_texts(tmp_path, "ended")) == 6
 
-    health[MERGES_ITEMS_HEALTH_KEY] = "true"
+    answers = True
+    health[MERGES_ITEMS_HEALTH_KEY] = True
     assert runner.invoke(app, args).exit_code == 0
     assert len(_texts(tmp_path, "ended")) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_server_says_it_merges(tmp_path: Path) -> None:
+    transport = httpx.ASGITransport(
+        app=create_app(Settings(data_dir=tmp_path / "data"))
+    )
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/health")
+
+    assert response.json()[MERGES_ITEMS_HEALTH_KEY] is True

@@ -9,13 +9,21 @@ finished items of a stored session.
 
 import logging
 import time
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from waypoint.backends.base import StreamedItems
-from waypoint.events import WHOLE_ITEM_KEY, ItemSpan, MergeStats
+from waypoint.events import (
+    ITEM_EVENT_KINDS,
+    WHOLE_ITEM_KEY,
+    EventMark,
+    ItemSpan,
+    MergeStats,
+    metadata_item_id,
+)
 from waypoint.schemas import EventKind, EventRecord, SessionRecord, SessionStatus
 
 if TYPE_CHECKING:
@@ -27,36 +35,13 @@ log = logging.getLogger(__name__)
 # The key a server's ``/health`` carries when it merges finished items.
 MERGES_ITEMS_HEALTH_KEY = "merges_streamed_items"
 
-# The kinds whose events a client coalesces by ``item_id``.
-ITEM_EVENT_KINDS = (EventKind.AGENT_OUTPUT, EventKind.TOOL_RESULT)
-
 # The events one maintenance transaction replaces at most, unless one item holds
 # more: the write lock is held for a batch, and the server waits for it.
 MERGE_BATCH_ROWS = 1000
 # How long the maintenance run leaves the database alone between batches.
 MERGE_BATCH_PAUSE_SECONDS = 0.05
+# How many events the maintenance walk reads at a time.
 _WALK_PAGE_ROWS = 5000
-
-
-@dataclass(frozen=True)
-class StreamMark:
-    """What one event says about the streaming of its items."""
-
-    # The event holds a piece of its item's text.
-    piece: bool = False
-    # Nothing more streams into the event's item.
-    finishes_item: bool = False
-    # The turn the event belongs to.
-    turn: str | None = None
-    # Nothing more streams into any item of ``turn``.
-    ends_turn: bool = False
-    # Every earlier turn is over.
-    starts_turn: bool = False
-
-
-def _item_id(metadata: Mapping[str, Any]) -> str | None:
-    value = metadata.get("item_id")
-    return value if isinstance(value, str) and value else None
 
 
 def is_piece(plugin: StreamedItems, event: EventRecord) -> bool:
@@ -66,15 +51,20 @@ def is_piece(plugin: StreamedItems, event: EventRecord) -> bool:
 
 @dataclass
 class _OpenItem:
+    # The sequence of the item's first event.
     first_sequence: int
+    # The turn the item streams in.
     turn: str | None
+    # Whether events have arrived since the item was last merged.
+    unmerged: bool = True
 
 
 class ItemStreams:
     """Merges the items of running sessions as they finish.
 
-    It remembers where each item of a live session starts, so a merge reads only
-    that item's stretch of the transcript. The memory lasts as long as the
+    It remembers where each item of a session's current turn starts, so a merge
+    reads only that item's stretch of the transcript, and one that follows a late
+    event still starts at the item's first. The memory lasts as long as the
     backend: a restart ends the agent processes, and with them their items, which
     ``waypoint maintenance merge-streamed-events`` then covers.
     """
@@ -82,7 +72,7 @@ class ItemStreams:
     def __init__(self, storage: "Storage", registry: "BackendRegistry") -> None:
         self._storage = storage
         self._registry = registry
-        self._open: dict[str, dict[str, _OpenItem]] = {}
+        self._open: defaultdict[str, dict[str, _OpenItem]] = defaultdict(dict)
         self._plugins: dict[str, StreamedItems | None] = {}
 
     def observe(self, event: EventRecord) -> None:
@@ -91,41 +81,51 @@ class ItemStreams:
         if plugin is None:
             return
         mark = plugin.stream_mark(event.metadata)
-        item_id = _item_id(event.metadata)
+        turn = mark.turn if mark is not None else None
+        if mark is not None and mark.starts_turn:
+            # Nothing more reaches an earlier turn's items.
+            self._open[event.session_id] = {
+                item_id: item
+                for item_id, item in self._open[event.session_id].items()
+                if item.turn == turn
+            }
+        item_id = metadata_item_id(event.metadata)
         if item_id is not None and event.kind in ITEM_EVENT_KINDS:
-            items = self._open.setdefault(event.session_id, {})
-            if item_id not in items:
-                items[item_id] = _OpenItem(
-                    event.sequence, mark.turn if mark is not None else None
-                )
-        if mark is not None and mark.ends_turn and mark.turn is not None:
-            # Entries stay until the item itself finishes, so a piece that
-            # arrives later still merges from the item's first event.
+            items = self._open[event.session_id]
+            if (item := items.get(item_id)) is None:
+                items[item_id] = _OpenItem(event.sequence, turn)
+            else:
+                item.unmerged = True
+        if mark is not None and mark.ends_turn and turn is not None:
             self._merge(
                 event.session_id,
                 plugin,
-                [
-                    ItemSpan(open_id, item.first_sequence)
+                {
+                    open_id: item
                     for open_id, item in self._open.get(event.session_id, {}).items()
-                    if item.turn == mark.turn
-                ],
+                    if item.turn == turn
+                },
             )
 
     def finish(self, session_id: str, item_id: str) -> None:
         """Merge an item the agent says has finished."""
-        item = self._open.get(session_id, {}).pop(item_id, None)
+        item = self._open.get(session_id, {}).get(item_id)
         plugin = self._plugin(session_id)
-        if item is None or plugin is None:
-            return
-        self._merge(session_id, plugin, [ItemSpan(item_id, item.first_sequence)])
+        if item is not None and plugin is not None:
+            self._merge(session_id, plugin, {item_id: item})
 
     def forget(self, session_id: str) -> None:
         self._open.pop(session_id, None)
         self._plugins.pop(session_id, None)
 
     def _merge(
-        self, session_id: str, plugin: StreamedItems, spans: list[ItemSpan]
+        self, session_id: str, plugin: StreamedItems, items: dict[str, _OpenItem]
     ) -> None:
+        spans: list[ItemSpan] = []
+        for item_id, item in items.items():
+            if item.unmerged:
+                item.unmerged = False
+                spans.append(ItemSpan(item_id, item.first_sequence))
         if not spans:
             return
         try:
@@ -155,24 +155,30 @@ def _streamed_items(
 
 @dataclass
 class _StoredItem:
+    # The sequence of the item's first event.
     first_sequence: int
+    # The sequence of its last, counting what a merged event holds.
     last_sequence: int
+    # The turn it streamed in, where an event of it names one.
     turn: str | None = None
+    # Whether any of its events is a streamed piece.
     has_piece: bool = False
+    # How many events it is stored as.
     rows: int = 0
 
 
 def finished_item_spans(
-    events: Iterable[tuple[int, EventKind, Mapping[str, Any]]],
+    events: Iterable[EventMark],
     plugin: StreamedItems,
     *,
-    session_ended: bool,
+    session_ended: Callable[[], bool],
 ) -> list[ItemSpan]:
     """The finished items of one session that still hold several events.
 
-    ``events`` are the session's ``(sequence, kind, metadata)`` in order. An item
-    has finished when it was completed, its turn ended, a later turn started, or
-    the session ended.
+    ``events`` are the session's, in order. An item has finished when it was
+    completed, its turn ended, a later turn started, or the session ended.
+    ``session_ended`` is asked once ``events`` are read, so a session resumed
+    during a long walk counts as running.
     """
     items: dict[tuple[str, EventKind], _StoredItem] = {}
     completed: set[str] = set()
@@ -180,7 +186,7 @@ def finished_item_spans(
     last_turn_start = 0
     for sequence, kind, metadata in events:
         mark = plugin.stream_mark(metadata)
-        item_id = _item_id(metadata)
+        item_id = metadata_item_id(metadata)
         if mark is not None:
             if mark.finishes_item and item_id is not None:
                 completed.add(item_id)
@@ -199,32 +205,29 @@ def finished_item_spans(
             item.turn = item.turn or mark.turn
             item.has_piece = item.has_piece or mark.piece
 
+    ended = session_ended()
     spans: dict[str, ItemSpan] = {}
     for (item_id, _), item in items.items():
         if item.rows < 2 or not item.has_piece:
             continue
         if not (
-            session_ended
+            ended
             or item_id in completed
             or item.turn in ended_turns
             or last_turn_start > item.last_sequence
         ):
             continue
-        span = spans.get(item_id)
-        spans[item_id] = ItemSpan(
-            item_id,
-            (
-                min(item.first_sequence, span.first_sequence)
-                if span
-                else item.first_sequence
-            ),
-            (
-                max(item.last_sequence, span.last_sequence or 0)
-                if span
-                else item.last_sequence
-            ),
-            item.rows + (span.rows if span else 0),
-        )
+        if (span := spans.get(item_id)) is None:
+            spans[item_id] = ItemSpan(
+                item_id, item.first_sequence, item.last_sequence, item.rows
+            )
+        else:
+            spans[item_id] = ItemSpan(
+                item_id,
+                min(item.first_sequence, span.first_sequence),
+                max(item.last_sequence, span.last_sequence or 0),
+                item.rows + span.rows,
+            )
     return sorted(spans.values(), key=lambda span: span.first_sequence)
 
 
@@ -234,18 +237,22 @@ class MaintenanceReport:
 
     # Sessions holding something to merge.
     sessions: int = 0
+    # What was merged across them.
     stats: MergeStats = field(default_factory=MergeStats)
     # Sessions whose latest task list had not been recorded.
     todo_pointers: int = 0
 
 
-def _walk(
-    storage: "Storage", session_id: str
-) -> Iterator[tuple[int, EventKind, Mapping[str, Any]]]:
+def _walk(storage: "Storage", session_id: str) -> Iterator[EventMark]:
     after = 0
     while page := storage.event_marks_page(session_id, after, _WALK_PAGE_ROWS):
         yield from page
-        after = page[-1][0]
+        after = page[-1].sequence
+
+
+def _has_exited(storage: "Storage", session_id: str) -> bool:
+    session = storage.get_session(session_id)
+    return session is not None and session.status == SessionStatus.EXITED
 
 
 def _batches(spans: list[ItemSpan], rows: int) -> Iterator[list[ItemSpan]]:
@@ -294,7 +301,7 @@ def merge_stored_items(
         spans = finished_item_spans(
             _walk(storage, session.id),
             plugin,
-            session_ended=session.status == SessionStatus.EXITED,
+            session_ended=partial(_has_exited, storage, session.id),
         )
         merged = MergeStats()
         for batch in _batches(spans, batch_rows):

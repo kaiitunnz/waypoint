@@ -24,7 +24,6 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from waypoint.backends.context_usage_source import ContextUsageSource
-    from waypoint.item_streams import StreamMark
     from waypoint.launch_targets import SshLaunchTargetConfig
     from waypoint.runtime import SessionRuntime
 
@@ -251,13 +250,29 @@ class ContextCompaction(Protocol):
     self_compact_allow_rule: str | None
 
 
+@dataclass(frozen=True)
+class StreamMark:
+    """What one event says about the streaming of its items."""
+
+    # The event holds a piece of its item's text.
+    piece: bool = False
+    # Nothing more streams into the event's item.
+    finishes_item: bool = False
+    # The turn the event belongs to.
+    turn: str | None = None
+    # Nothing more streams into any item of ``turn``.
+    ends_turn: bool = False
+    # Every earlier turn is over.
+    starts_turn: bool = False
+
+
 @runtime_checkable
 class StreamedItems(Protocol):
     """An agent whose transcript items arrive as several events, which Waypoint
     merges into one once the item has finished (see ``waypoint.item_streams``).
     The agent also tells the runtime when it finishes an item."""
 
-    def stream_mark(self, metadata: Mapping[str, Any]) -> "StreamMark | None":
+    def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark | None:
         """What an event with this metadata says about streaming, or ``None``.
         Pure; it reads stored events as well as live ones."""
         ...

@@ -29,6 +29,7 @@ from waypoint.backends.base import (
     ConfigDirReadiness,
     DefaultLaunchContract,
     PendingPlanApproval,
+    StreamMark,
     config_dir_for,
 )
 from waypoint.backends.capabilities import (
@@ -81,7 +82,6 @@ from waypoint.backends.plugin_config import (
 )
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.git_meta import GitMeta
-from waypoint.item_streams import StreamMark
 from waypoint.launch_targets import SshLaunchTargetConfig, _resolve_local_binary
 from waypoint.questions import QuestionDecline, QuestionLiveness
 from waypoint.schemas import (

@@ -6541,16 +6541,21 @@ def maintenance_merge_streamed_events(
     after a separate `maintenance vacuum`.
     """
     settings = _settings_from_ctx(ctx)
-    if yes and _backend_without_item_merging(settings):
+    if yes and _backend_may_not_merge_items(settings):
         typer.echo(
-            "The running Waypoint server does not merge streamed items. Restart "
-            "it on this version before merging its history.",
+            f"Cannot confirm that the server at {base_url(settings)} merges "
+            "streamed items. Restart it on this version, or stop it, before "
+            "merging its history.",
             err=True,
         )
         raise typer.Exit(code=1)
 
     storage = Storage(settings.database_path)
     try:
+        if unknown := [one for one in session or () if not storage.get_session(one)]:
+            raise typer.BadParameter(
+                f"No session {', '.join(unknown)}.", param_hint="--session"
+            )
         report = merge_stored_items(
             storage,
             get_registry(),
@@ -6647,15 +6652,18 @@ def _backend_reachable(settings: Settings) -> bool:
     return response.is_success
 
 
-def _backend_without_item_merging(settings: Settings) -> bool:
-    """Whether a server answers at the configured address and does not say it
-    merges streamed items, which an older version cannot be run beside."""
+def _backend_may_not_merge_items(settings: Settings) -> bool:
+    """Whether a server may be running at the configured address without merging
+    streamed items, which makes it unsafe to merge beside. Only a refused
+    connection or a server that says it merges them rules that out."""
     try:
         response = httpx.get(f"{base_url(settings)}/health", timeout=5.0)
         body = response.json()
-    except (httpx.HTTPError, ValueError):
+    except httpx.ConnectError:
         return False
-    return response.is_success and body.get(MERGES_ITEMS_HEALTH_KEY) != "true"
+    except (httpx.HTTPError, ValueError):
+        return True
+    return not (isinstance(body, dict) and body.get(MERGES_ITEMS_HEALTH_KEY) is True)
 
 
 def _database_write_locked(settings: Settings) -> bool:

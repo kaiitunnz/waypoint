@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -8,13 +9,9 @@ import pytest
 from restore_harness import make_runtime
 from waypoint import events as events_module
 from waypoint.backends.base import StreamedItems
+from waypoint.backends.codex.plugin import CodexPlugin
 from waypoint.backends.registry import get_registry
-from waypoint.events import (
-    WHOLE_ITEM_KEY,
-    ItemSpan,
-    coalesce_events,
-    merge_item_rows,
-)
+from waypoint.events import WHOLE_ITEM_KEY, ItemSpan, coalesce_events, merge_item_rows
 from waypoint.item_streams import ItemStreams, finished_item_spans, is_piece
 from waypoint.schemas import (
     EventKind,
@@ -321,8 +318,9 @@ def test_live_items_merge_as_they_finish(tmp_path: Path) -> None:
 
     observe(*_reply(storage, "done", "a", "b"))
     observe(*_reply(storage, "running", "c", "d"))
+    observe(*_reply(storage, "other", "x", "y", turn="turn-2"))
     streams.finish(SESSION, "done")
-    assert _texts(storage) == [
+    assert _texts(storage)[:3] == [
         ("agent_output", "ab"),
         ("agent_output", "c"),
         ("agent_output", "d"),
@@ -337,13 +335,78 @@ def test_live_items_merge_as_they_finish(tmp_path: Path) -> None:
             _metadata("turn/completed"),
         )
     )
-    assert _texts(storage)[:2] == [("agent_output", "ab"), ("agent_output", "cd")]
+    assert _texts(storage)[:4] == [
+        ("agent_output", "ab"),
+        ("agent_output", "cd"),
+        ("agent_output", "x"),
+        ("agent_output", "y"),
+    ]
 
     # A piece that still arrives merges with the item from its start.
     observe(*_reply(storage, "running", "e"))
     streams.finish(SESSION, "running")
     assert _texts(storage)[:2] == [("agent_output", "ab"), ("agent_output", "cde")]
+    assert len(storage.list_events(SESSION)) == 5
+
+
+def test_late_piece_of_a_finished_item_merges_from_its_start(tmp_path: Path) -> None:
+    storage = _storage(tmp_path)
+    streams = ItemStreams(storage, get_registry())
+    for event in _reply(storage, "msg", "a", "b"):
+        streams.observe(event)
+    streams.finish(SESSION, "msg")
+
+    for event in _reply(storage, "msg", "c", "d"):
+        streams.observe(event)
+    streams.finish(SESSION, "msg")
+
+    assert _texts(storage) == [("agent_output", "abcd")]
+
+
+def test_a_new_turn_forgets_the_items_of_earlier_ones(tmp_path: Path) -> None:
+    storage = _storage(tmp_path)
+    streams = ItemStreams(storage, get_registry())
+    for event in _reply(storage, "left-open", "a", "b"):
+        streams.observe(event)
+
+    streams.observe(
+        _append(
+            storage,
+            EventKind.SYSTEM_NOTE,
+            "Turn started",
+            _metadata("turn/started", turn="turn-2"),
+        )
+    )
+    streams.finish(SESSION, "left-open")
+
     assert len(storage.list_events(SESSION)) == 3
+
+
+def test_a_failed_live_merge_leaves_the_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = _storage(tmp_path)
+    streams = ItemStreams(storage, get_registry())
+    for event in _reply(storage, "msg", "a", "b"):
+        streams.observe(event)
+
+    def locked(*_args: Any, **_kwargs: Any) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(storage, "merge_items", locked)
+    streams.finish(SESSION, "msg")
+
+    assert _texts(storage) == [("agent_output", "a"), ("agent_output", "b")]
+
+
+def test_codex_reports_finished_items_to_the_merger(tmp_path: Path) -> None:
+    runtime = make_runtime(tmp_path)
+    plugin = CodexPlugin()
+
+    plugin.setup(runtime)
+
+    assert plugin.adapter is not None
+    assert plugin.adapter._finish_item == runtime.item_streams.finish
 
 
 def test_live_merge_skips_agents_without_streamed_items(tmp_path: Path) -> None:
@@ -389,7 +452,7 @@ def _spans(storage: Storage, session_ended: bool = False) -> list[str]:
         for span in finished_item_spans(
             storage.event_marks_page(SESSION, 0, 1000),
             _plugin(),
-            session_ended=session_ended,
+            session_ended=lambda: session_ended,
         )
     ]
 
@@ -398,10 +461,7 @@ def test_finished_item_spans_leave_a_running_turn_alone(tmp_path: Path) -> None:
     storage = _storage(tmp_path)
     _reply(storage, "completed", "a", "b")
     _append(
-        storage,
-        EventKind.TOOL_RESULT,
-        "a",
-        _metadata("item/completed", "completed"),
+        storage, EventKind.TOOL_RESULT, "a", _metadata("item/completed", "completed")
     )
     _reply(storage, "ended-turn", "a", "b", turn="turn-2")
     _append(
@@ -418,12 +478,20 @@ def test_finished_item_spans_leave_a_running_turn_alone(tmp_path: Path) -> None:
         _metadata("turn/started", turn="turn-4"),
     )
     _reply(storage, "running", "a", "b", turn="turn-4")
+    # Finished by its own completion alone: its turn runs on and none follows.
+    _reply(storage, "completed-now", "a", "b", turn="turn-4")
+    _append(
+        storage,
+        EventKind.TOOL_RESULT,
+        "a",
+        _metadata("item/completed", "completed-now", turn="turn-4"),
+    )
     _reply(storage, "single", "a", turn="turn-2")
 
-    assert _spans(storage) == ["completed", "ended-turn", "abandoned"]
+    finished = ["completed", "ended-turn", "abandoned"]
+    assert _spans(storage) == [*finished, "completed-now"]
     assert _spans(storage, session_ended=True) == [
-        "completed",
-        "ended-turn",
-        "abandoned",
+        *finished,
         "running",
+        "completed-now",
     ]

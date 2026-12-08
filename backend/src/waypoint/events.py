@@ -1,18 +1,34 @@
 import itertools
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
-from waypoint.schemas import EventRecord
+from waypoint.schemas import EventKind, EventRecord
 
 # Set on an event that holds all of its item's events up to the sequence it names.
 # Clients replace what they hold of the item with it.
 WHOLE_ITEM_KEY = "whole_item_through"
+# The kinds whose events a client coalesces by ``item_id``.
+ITEM_EVENT_KINDS = (EventKind.AGENT_OUTPUT, EventKind.TOOL_RESULT)
+
+
+class EventMark(NamedTuple):
+    """What a walk over a stored transcript reads of one event."""
+
+    # The event's place in its session.
+    sequence: int
+    # The event's kind.
+    kind: EventKind
+    # The event's metadata.
+    metadata: dict[str, Any]
 
 
 class ItemSpan(NamedTuple):
     """The sequences holding one item's events."""
 
+    # The ``item_id`` the events share.
     item_id: str
+    # The sequence of the item's first event.
     first_sequence: int
     # ``None`` reads to the session's last event.
     last_sequence: int | None = None
@@ -24,10 +40,15 @@ class ItemSpan(NamedTuple):
 class MergeStats:
     """What merging items replaced, counted over the items merged."""
 
+    # Items merged.
     items: int = 0
+    # Events the merged items held.
     rows_before: int = 0
+    # Events they are stored as.
     rows_after: int = 0
+    # Stored text and metadata of the events merged.
     bytes_before: int = 0
+    # Stored text and metadata of the events that replace them.
     bytes_after: int = 0
     # The longest one batch took to commit, from taking the write lock; the
     # commit's checkpoint, which holds no writer up, is counted too.
@@ -42,13 +63,17 @@ class MergeStats:
         self.batch_seconds = max(self.batch_seconds, other.batch_seconds)
 
 
-def read_item_id(event: dict[str, Any]) -> str | None:
-    """Extract item_id from event metadata."""
-    meta = event.get("metadata", {})
-    item_id = meta.get("item_id")
+def metadata_item_id(metadata: Mapping[str, Any]) -> str | None:
+    """The item an event with this metadata belongs to."""
+    item_id = metadata.get("item_id")
     if isinstance(item_id, str) and item_id:
         return item_id
     return None
+
+
+def read_item_id(event: dict[str, Any]) -> str | None:
+    """Extract item_id from event metadata."""
+    return metadata_item_id(event.get("metadata", {}))
 
 
 def is_tool_result_delta(event: dict[str, Any]) -> bool:
@@ -133,7 +158,7 @@ def coalesce_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         kind = event.get("kind")
         item_id = read_item_id(event)
 
-        if kind in ("agent_output", "tool_result") and item_id:
+        if kind in ITEM_EVENT_KINDS and item_id:
             key = (kind, item_id)
             if key in lookup:
                 idx = lookup[key]

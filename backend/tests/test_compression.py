@@ -47,9 +47,10 @@ def _app(tmp_path: Path) -> FastAPI:
     async def stream() -> Any:
         async def chunks() -> AsyncIterator[str]:
             for index in range(3):
-                yield f"data: {index}\n\n"
+                yield f"line {index}\n"
 
-        return StreamingResponse(chunks(), media_type="text/event-stream")
+        # A type plain gzip middleware would compress.
+        return StreamingResponse(chunks(), media_type="text/plain")
 
     return app
 
@@ -118,7 +119,7 @@ async def test_streaming_response_keeps_its_chunks(tmp_path: Path) -> None:
 
     await _app(tmp_path)(scope, receive, send)
 
-    assert sent == [b"data: 0\n\n", b"data: 1\n\n", b"data: 2\n\n"]
+    assert sent == [b"line 0\n", b"line 1\n", b"line 2\n"]
 
 
 @pytest.mark.asyncio

@@ -10,7 +10,7 @@ from functools import partial
 from waypoint.backends.base import StreamedItems
 from waypoint.backends.registry import BackendRegistry
 from waypoint.events import ITEM_EVENT_KINDS, metadata_item_id
-from waypoint.schemas import EventKind, EventRecord, SessionRecord, SessionStatus
+from waypoint.schemas import EventRecord, SessionRecord, SessionStatus
 from waypoint.storage import EventMark, ItemSpan, MergeStats, Storage
 
 log = logging.getLogger(__name__)
@@ -30,12 +30,20 @@ def is_piece(plugin: StreamedItems, event: EventRecord) -> bool:
     return plugin.stream_mark(event.metadata).piece
 
 
+# How far back a new item is looked for among stored events. A server restart ends
+# a stream, so an event of it stored earlier is a few sequences back at most.
+_HEAD_LOOKBACK_ROWS = 1000
+
+
 @dataclass
 class _LiveItem:
     # Where every merge of the item starts.
     first_sequence: int
     # The end of this turn merges the item.
     turn: str | None
+    # Whether it began while this server was watching. One that did not is left to
+    # the maintenance command, which reads the whole session.
+    watched_from_start: bool
     # Whether events have arrived since the item was last merged.
     unmerged: bool = True
 
@@ -64,7 +72,16 @@ class ItemStreams:
         if item_id is not None and event.kind in ITEM_EVENT_KINDS:
             items = self._items[event.session_id]
             if (item := items.get(item_id)) is None:
-                items[item_id] = _LiveItem(event.sequence, mark.turn)
+                items[item_id] = _LiveItem(
+                    event.sequence,
+                    mark.turn,
+                    not self._storage.has_item_events_before(
+                        event.session_id,
+                        item_id,
+                        event.sequence,
+                        _HEAD_LOOKBACK_ROWS,
+                    ),
+                )
             else:
                 item.unmerged = True
         if mark.ends_turn and mark.turn is not None:
@@ -92,17 +109,28 @@ class ItemStreams:
     def _merge(
         self, session_id: str, plugin: StreamedItems, items: dict[str, _LiveItem]
     ) -> None:
-        spans: list[ItemSpan] = []
-        for item_id, item in items.items():
-            if item.unmerged:
-                item.unmerged = False
-                spans.append(ItemSpan(item_id, item.first_sequence))
-        if not spans:
+        merging = {
+            item_id: item
+            for item_id, item in items.items()
+            if item.unmerged and item.watched_from_start
+        }
+        if not merging:
             return
+        for item in merging.values():
+            item.unmerged = False
         try:
-            self._storage.merge_items(session_id, spans, partial(is_piece, plugin))
+            self._storage.merge_items(
+                session_id,
+                [
+                    ItemSpan(item_id, item.first_sequence)
+                    for item_id, item in merging.items()
+                ],
+                partial(is_piece, plugin),
+            )
         except Exception:
-            # A failed merge loses nothing.
+            # A failed merge loses nothing, and the next finish tries again.
+            for item in merging.values():
+                item.unmerged = True
             log.exception("failed to merge items", extra={"session_id": session_id})
 
     def _plugin(self, session_id: str) -> StreamedItems | None:
@@ -126,9 +154,9 @@ def _streamed_items(
 
 @dataclass
 class _StoredItem:
-    # The sequence of the item's first event.
+    # The sequence of the item's first event of any kind.
     first_sequence: int
-    # The sequence of its last event.
+    # The sequence of its last.
     last_sequence: int
     # The turn it streamed in, where an event of it names one.
     turn: str | None = None
@@ -151,7 +179,7 @@ def finished_item_spans(
     ``session_ended`` is asked once ``events`` are read, so a session resumed
     during a long walk counts as running.
     """
-    items: dict[tuple[str, EventKind], _StoredItem] = {}
+    items: dict[str, _StoredItem] = {}
     completed: set[str] = set()
     ended_turns: set[str] = set()
     last_turn_start = 0
@@ -166,31 +194,26 @@ def finished_item_spans(
             last_turn_start = sequence
         if item_id is None or kind not in ITEM_EVENT_KINDS:
             continue
-        if (item := items.get((item_id, kind))) is None:
-            item = items[(item_id, kind)] = _StoredItem(sequence, sequence)
+        if (item := items.get(item_id)) is None:
+            item = items[item_id] = _StoredItem(sequence, sequence)
         item.rows += 1
         item.last_sequence = sequence
         item.turn = item.turn or mark.turn
         item.has_piece = item.has_piece or mark.piece
 
     ended = session_ended()
-    spans: dict[str, ItemSpan] = {}
-    for (item_id, _), item in items.items():
-        if item.rows < 2 or not item.has_piece:
-            continue
-        if not (
+    return [
+        ItemSpan(item_id, item.first_sequence, item.last_sequence, item.rows)
+        for item_id, item in items.items()
+        if item.rows >= 2
+        and item.has_piece
+        and (
             ended
             or item_id in completed
             or item.turn in ended_turns
             or last_turn_start > item.last_sequence
-        ):
-            continue
-        span = spans.get(item_id) or ItemSpan(item_id, item.first_sequence)
-        spans[item_id] = span._replace(
-            last_sequence=max(item.last_sequence, span.last_sequence or 0),
-            rows=span.rows + item.rows,
         )
-    return list(spans.values())
+    ]
 
 
 @dataclass

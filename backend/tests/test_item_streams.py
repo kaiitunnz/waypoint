@@ -1,7 +1,8 @@
+import asyncio
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -15,6 +16,7 @@ from item_stream_harness import (
 from restore_harness import make_runtime
 from waypoint import events as events_module
 from waypoint.backends.base import StreamedItems
+from waypoint.backends.codex.adapter import CodexClient, CodexSessionState
 from waypoint.backends.codex.plugin import CodexPlugin
 from waypoint.backends.registry import get_registry
 from waypoint.events import WHOLE_ITEM_KEY, coalesce_events, merge_item_rows
@@ -28,6 +30,14 @@ FIXTURES: list[dict[str, Any]] = json.loads(
     (
         Path(__file__).resolve().parents[2]
         / "packages/web-core/src/session/mergedItems.fixtures.json"
+    ).read_text()
+)
+
+# Two replies streaming together, A0 B0 A1 B1 A2 B2.
+INTERLEAVED: dict[str, Any] = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "packages/web-core/src/session/mergedItems.interleaved.json"
     ).read_text()
 )
 
@@ -393,30 +403,65 @@ def test_a_plan_over_a_row_another_merge_rewrote_is_made_again(
     assert _texts(storage) == [("agent_output", "ab"), ("agent_output", "c")]
 
 
-def test_a_failed_live_merge_leaves_the_events(
+def test_a_failed_live_merge_leaves_the_events_for_a_later_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     storage = _storage(tmp_path)
     streams = ItemStreams(storage, get_registry())
     _observe(streams, *_reply(storage, "msg", "a", "b"))
+    merge_items = storage.merge_items
 
     def locked(*_args: Any, **_kwargs: Any) -> None:
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(storage, "merge_items", locked)
     streams.finish(SESSION, "msg")
-
     assert _texts(storage) == [("agent_output", "a"), ("agent_output", "b")]
 
+    monkeypatch.setattr(storage, "merge_items", merge_items)
+    streams.finish(SESSION, "msg")
 
-def test_codex_reports_finished_items_to_the_merger(tmp_path: Path) -> None:
+    assert _texts(storage) == [("agent_output", "ab")]
+
+
+@pytest.mark.asyncio
+async def test_a_completed_item_merges_through_the_adapter_the_plugin_builds(
+    tmp_path: Path,
+) -> None:
     runtime = make_runtime(tmp_path)
+    seed_session(runtime.storage, SESSION)
     plugin = CodexPlugin()
-
     plugin.setup(runtime)
-
     assert plugin.adapter is not None
-    assert plugin.adapter._finish_item == runtime.item_streams.finish
+    state = CodexSessionState(
+        session_id=SESSION,
+        cwd="/tmp",
+        client=cast(CodexClient, object()),
+        request_lock=asyncio.Lock(),
+        thread_id="th",
+    )
+    ids = {"threadId": "th", "turnId": "turn-1", "itemId": "msg"}
+
+    for piece in ("The ", "end"):
+        await plugin.adapter._emit_notification(
+            state, AGENT_DELTA, {**ids, "delta": piece}, settle=False
+        )
+    assert [event.text for event in runtime.session_events(SESSION)] == [
+        "The ",
+        "end",
+    ]
+    await plugin.adapter._emit_notification(
+        state,
+        "item/completed",
+        {
+            "threadId": "th",
+            "turnId": "turn-1",
+            "item": {"id": "msg", "type": "agentMessage", "text": "The end"},
+        },
+        settle=False,
+    )
+
+    assert [event.text for event in runtime.session_events(SESSION)] == ["The end"]
 
 
 def test_live_merge_skips_agents_without_streamed_items(tmp_path: Path) -> None:
@@ -500,3 +545,155 @@ def test_finished_item_spans_leave_a_running_turn_alone(tmp_path: Path) -> None:
         "running",
         "completed",
     ]
+
+
+def _interleaved(storage: Storage) -> list[EventRecord]:
+    return [
+        _append(storage, EventKind(event["kind"]), event["text"], event["metadata"])
+        for event in INTERLEAVED["events"]
+    ]
+
+
+def _assert_interleaved_items_are_whole(
+    storage: Storage, pieces: list[EventRecord]
+) -> None:
+    a_text, b_text = INTERLEAVED["texts"].values()
+    events = storage.list_events(SESSION)
+    assert [event.text for event in events] == [a_text, b_text]
+    # Each stands where its first piece did, under the id of its last.
+    assert [(event.sequence, event.id) for event in events] == [
+        (pieces[0].sequence, pieces[4].id),
+        (pieces[1].sequence, pieces[5].id),
+    ]
+    assert [event.metadata[WHOLE_ITEM_KEY] for event in events] == [
+        pieces[4].sequence,
+        pieces[5].sequence,
+    ]
+
+
+def test_items_streaming_together_merge_into_one_event_each(tmp_path: Path) -> None:
+    storage = _storage(tmp_path)
+    pieces = _interleaved(storage)
+
+    spans = finished_item_spans(
+        storage.event_marks_page(SESSION, 0, 1000),
+        _plugin(),
+        session_ended=lambda: True,
+    )
+    stats = storage.merge_items(SESSION, spans, _is_piece)
+
+    assert (stats.items, stats.rows_before, stats.rows_after) == (2, 6, 2)
+    _assert_interleaved_items_are_whole(storage, pieces)
+
+
+def test_live_items_streaming_together_merge_as_each_finishes(tmp_path: Path) -> None:
+    storage = _storage(tmp_path)
+    streams = ItemStreams(storage, get_registry())
+    a_id, b_id = INTERLEAVED["texts"]
+
+    pieces = _interleaved(storage)
+    for index, piece in enumerate(pieces):
+        streams.observe(piece)
+        if index == 4:
+            streams.finish(SESSION, a_id)
+            assert [event.text for event in storage.list_events(SESSION)][0] == (
+                INTERLEAVED["texts"][a_id]
+            )
+    streams.finish(SESSION, b_id)
+
+    _assert_interleaved_items_are_whole(storage, pieces)
+
+
+def test_a_turn_end_merges_the_items_streaming_together(tmp_path: Path) -> None:
+    storage = _storage(tmp_path)
+    streams = ItemStreams(storage, get_registry())
+    pieces = _interleaved(storage)
+    _observe(streams, *pieces)
+
+    _observe(
+        streams,
+        _append(
+            storage,
+            EventKind.SYSTEM_NOTE,
+            "Turn completed",
+            codex_metadata("turn/completed"),
+        ),
+    )
+
+    assert [event.text for event in storage.list_events(SESSION)][:2] == list(
+        INTERLEAVED["texts"].values()
+    )
+
+
+def test_an_items_kinds_are_finished_together(tmp_path: Path) -> None:
+    storage = _storage(tmp_path)
+    # Its replies stream in a turn that goes on, its output in one that has ended.
+    for kind, method, turn, text in (
+        (EventKind.AGENT_OUTPUT, AGENT_DELTA, "turn-2", "a"),
+        (EventKind.TOOL_RESULT, OUTPUT_DELTA, "turn-1", "x"),
+        (EventKind.AGENT_OUTPUT, AGENT_DELTA, "turn-2", "b"),
+        (EventKind.TOOL_RESULT, OUTPUT_DELTA, "turn-1", "y"),
+        (EventKind.AGENT_OUTPUT, AGENT_DELTA, "turn-2", "c"),
+    ):
+        _append(storage, kind, text, codex_metadata(method, "mixed", turn))
+    _append(
+        storage,
+        EventKind.SYSTEM_NOTE,
+        "Turn completed",
+        codex_metadata("turn/completed", turn="turn-1"),
+    )
+
+    assert _spans(storage) == []
+
+    _append(
+        storage,
+        EventKind.SYSTEM_NOTE,
+        "Turn completed",
+        codex_metadata("turn/completed", turn="turn-2"),
+    )
+    [span] = finished_item_spans(
+        storage.event_marks_page(SESSION, 0, 1000),
+        _plugin(),
+        session_ended=lambda: False,
+    )
+    storage.merge_items(SESSION, [span], _is_piece)
+
+    assert span.first_sequence == 1
+    assert _texts(storage)[:2] == [("agent_output", "abc"), ("tool_result", "xy")]
+
+
+def test_events_sharing_a_sequence_are_never_merged(tmp_path: Path) -> None:
+    storage = _storage(tmp_path)
+    first, second = _reply(storage, "msg", "a", "b")
+    # Clients drop an event whose sequence they hold, so a merge would lose it.
+    storage.connection.execute(
+        "UPDATE events SET sequence = ? WHERE id = ?", (first.sequence, second.id)
+    )
+    storage.connection.commit()
+
+    stats = storage.merge_items(SESSION, [ItemSpan("msg", first.sequence)], _is_piece)
+
+    assert stats.items == 0
+    assert _texts(storage) == [("agent_output", "a"), ("agent_output", "b")]
+
+
+def test_an_item_that_began_before_the_server_watched_is_left_to_the_command(
+    tmp_path: Path,
+) -> None:
+    storage = _storage(tmp_path)
+    streams = ItemStreams(storage, get_registry())
+    # As when a restart cut a stream and its later pieces were stored.
+    _reply(storage, "cut", "a", "b")
+    resumed = _reply(storage, "cut", "c", "d")
+    _observe(streams, *resumed)
+
+    streams.finish(SESSION, "cut")
+    assert [text for _, text in _texts(storage)] == ["a", "b", "c", "d"]
+
+    [span] = finished_item_spans(
+        storage.event_marks_page(SESSION, 0, 1000),
+        _plugin(),
+        session_ended=lambda: True,
+    )
+    storage.merge_items(SESSION, [span], _is_piece)
+    assert _texts(storage) == [("agent_output", "abcd")]

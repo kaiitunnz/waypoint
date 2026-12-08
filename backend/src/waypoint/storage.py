@@ -2651,6 +2651,9 @@ class Storage:
             group = [(event, row) for event, row in events if event.kind == kind]
             if len(group) < 2 or not any(is_piece(event) for event, _ in group):
                 continue
+            # Clients drop a repeated sequence, and the merge would lose that event.
+            if len({event.sequence for event, _ in group}) < len(group):
+                continue
             # A merged event stands at its item's first sequence. One found later
             # holds only a part, and merging over it could drop that part.
             if any(WHOLE_ITEM_KEY in event.metadata for event, _ in group[1:]):
@@ -2692,6 +2695,27 @@ class Storage:
             "UPDATE sessions SET sequence_floor = MAX(COALESCE(sequence_floor, 0), ?) "
             "WHERE id = ?",
             (merge.event.metadata[WHOLE_ITEM_KEY], session_id),
+        )
+
+    @_synchronized
+    def has_item_events_before(
+        self, session_id: str, item_id: str, sequence: int, within: int
+    ) -> bool:
+        """Whether an event of the item is among the ``within`` sequences before
+        ``sequence``. A read of the whole session would cost as many events as it
+        holds."""
+        return (
+            self.connection.execute(
+                """
+                SELECT 1 FROM events
+                WHERE session_id = ? AND sequence >= ? AND sequence < ?
+                  AND kind IN (?, ?)
+                  AND json_extract(metadata, '$.item_id') = ?
+                LIMIT 1
+                """,
+                (session_id, sequence - within, sequence, *ITEM_EVENT_KINDS, item_id),
+            ).fetchone()
+            is not None
         )
 
     @_synchronized

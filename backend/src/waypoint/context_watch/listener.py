@@ -74,11 +74,11 @@ class WriteIndex:
         """Start listening. The caller holds ``storage.exclusive()``, so no write
         lands between a mirror being read and the listener being registered."""
         self._loop = loop
-        self._storage.session_write_listener = self
+        self._storage.session_write_listeners.append(self)
 
     def detach(self) -> None:
-        if self._storage.session_write_listener is self:
-            self._storage.session_write_listener = None
+        if self in self._storage.session_write_listeners:
+            self._storage.session_write_listeners.remove(self)
 
     def register(self, live: Live) -> None:
         sid, lead = live.sid, live.record.config.lead_id

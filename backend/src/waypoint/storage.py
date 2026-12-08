@@ -386,7 +386,8 @@ class Storage:
             self.connection, self._lock, self.database_path.parent
         )
         self.context_watches = ContextWatchStore(self.connection, self._lock)
-        self.session_write_listener: SessionWriteListener | None = None
+        # Told, in this order, of every committed write that can change a session.
+        self.session_write_listeners: list[SessionWriteListener] = []
         self._init_db()
 
     def _init_db(self) -> None:
@@ -1136,15 +1137,15 @@ class Storage:
     def _notify_session_write(
         self, session_id: str, written: Mapping[str, Any]
     ) -> None:
-        if (listener := self.session_write_listener) is not None:
+        for listener in tuple(self.session_write_listeners):
             self._call_listener(listener.on_write, session_id, written)
 
     def _notify_event_status(self, event: EventRecord) -> None:
         """Report an appended event that carried a status."""
-        listener = self.session_write_listener
-        if listener is None or event.metadata.get("status") is None:
+        if event.metadata.get("status") is None:
             return
-        self._call_listener(listener.on_event, event.session_id, event.metadata)
+        for listener in tuple(self.session_write_listeners):
+            self._call_listener(listener.on_event, event.session_id, event.metadata)
 
     @staticmethod
     def _call_listener(

@@ -1,11 +1,13 @@
 """Merging a streamed item's events into one once the item has finished."""
 
+import asyncio
 import logging
 import time
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import partial
+from typing import Any
 
 from waypoint.backends.base import StreamedItems
 from waypoint.backends.registry import BackendRegistry
@@ -55,9 +57,10 @@ class _LiveItem:
 class ItemStreams:
     """Merges the items of running sessions as they finish.
 
-    A finished item stays remembered: a command can outlive its turn, and every
-    merge of an item starts at its first event. A restart forgets them all;
-    ``waypoint maintenance merge-streamed-events`` covers what is left.
+    A finished item stays remembered until its session exits, as a command can
+    outlive its turn and every merge of an item starts at its first event. A
+    restart forgets them all, and ``waypoint maintenance merge-streamed-events``
+    covers what is left.
     """
 
     def __init__(self, storage: Storage, registry: BackendRegistry) -> None:
@@ -65,6 +68,36 @@ class ItemStreams:
         self._registry = registry
         self._items: defaultdict[str, dict[str, _LiveItem]] = defaultdict(dict)
         self._plugins: dict[str, StreamedItems | None] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def attach(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Merge a session's items when it exits. ``loop`` runs the merge."""
+        self._loop = loop
+        self._storage.session_write_listeners.append(self)
+
+    def detach(self) -> None:
+        self._loop = None
+        if self in self._storage.session_write_listeners:
+            self._storage.session_write_listeners.remove(self)
+
+    def on_write(self, session_id: str, written: Mapping[str, Any]) -> None:
+        if written.get("status") == SessionStatus.EXITED:
+            self._end_soon(session_id)
+
+    def on_event(self, session_id: str, metadata: Mapping[str, Any]) -> None:
+        if metadata.get("status") == SessionStatus.EXITED:
+            self._end_soon(session_id)
+
+    def _end_soon(self, session_id: str) -> None:
+        # A listener runs on any thread with the storage lock held.
+        if (loop := self._loop) is not None:
+            loop.call_soon_threadsafe(self._end, session_id)
+
+    def _end(self, session_id: str) -> None:
+        """An exited session finishes none of its items."""
+        if (plugin := self._plugin(session_id)) is not None:
+            self._merge(session_id, plugin, self._items.get(session_id, {}))
+        self.forget(session_id)
 
     def observe(self, event: EventRecord) -> None:
         """Take note of a stored adapter event; a turn's end merges its items."""

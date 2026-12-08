@@ -702,9 +702,9 @@ async def test_deleting_the_target_drops_its_watch(world: World) -> None:
 
 async def test_stopping_the_service_unregisters_the_listener(world: World) -> None:
     await world.start_watch()
-    assert world.runtime.storage.session_write_listener is not None
+    assert world.service._index in world.runtime.storage.session_write_listeners
     await world.service.stop()
-    assert world.runtime.storage.session_write_listener is None
+    assert world.service._index not in world.runtime.storage.session_write_listeners
     world.usage(T, 0.9)
     assert world.service._index._queued == set()
 

@@ -13,7 +13,7 @@ from item_stream_harness import (
     codex_metadata,
     seed_session,
 )
-from restore_harness import make_runtime
+from restore_harness import make_runtime, started
 from waypoint import events as events_module
 from waypoint.backends.base import StreamedItems
 from waypoint.backends.codex.adapter import CodexClient, CodexSessionState
@@ -797,3 +797,85 @@ def test_maintenance_counts_the_items_a_budget_defers(
 
     assert (report.sessions, report.stats.items, report.stats.deferred) == (1, 0, 3)
     assert len(storage.list_events(SESSION)) == 6
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("through", ["session row", "event"])
+async def test_an_exited_session_merges_its_open_items_and_is_forgotten(
+    tmp_path: Path, through: str
+) -> None:
+    storage = _storage(tmp_path)
+    streams = ItemStreams(storage, get_registry())
+    streams.attach(asyncio.get_running_loop())
+    # Neither finishes: the process is gone before the turn ends.
+    _observe(streams, *_reply(storage, "one", "a", "b"))
+    _observe(streams, *_reply(storage, "two", "c", "d"))
+    assert len(storage.list_events(SESSION)) == 4
+
+    if through == "session row":
+        storage.update_session(SESSION, status=SessionStatus.EXITED)
+    else:
+        _append(
+            storage,
+            EventKind.SYSTEM_NOTE,
+            "Session terminated",
+            {"status": SessionStatus.EXITED},
+        )
+    await asyncio.sleep(0)
+
+    assert [text for _, text in _texts(storage)][:2] == ["ab", "cd"]
+    assert SESSION not in streams._items
+    # Resumed, it streams new items from the start.
+    storage.update_session(SESSION, status=SessionStatus.RUNNING)
+    _observe(streams, *_reply(storage, "three", "e", "f", turn="turn-2"))
+    streams.finish(SESSION, "three")
+    assert [
+        event.text
+        for event in storage.list_events(SESSION)
+        if event.kind == EventKind.AGENT_OUTPUT
+    ] == ["ab", "cd", "ef"]
+
+
+@pytest.mark.asyncio
+async def test_a_session_that_keeps_running_is_left_alone_and_a_detached_merger_is_deaf(
+    tmp_path: Path,
+) -> None:
+    storage = _storage(tmp_path)
+    streams = ItemStreams(storage, get_registry())
+    loop = asyncio.get_running_loop()
+    streams.attach(loop)
+    _observe(streams, *_reply(storage, "one", "a", "b"))
+
+    storage.update_session(SESSION, status=SessionStatus.RUNNING)
+    await asyncio.sleep(0)
+    assert len(storage.list_events(SESSION)) == 2
+
+    streams.detach()
+    storage.update_session(SESSION, status=SessionStatus.EXITED)
+    await asyncio.sleep(0)
+    assert len(storage.list_events(SESSION)) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_runtime_merges_items_of_a_session_that_exits(
+    tmp_path: Path,
+) -> None:
+    runtime = make_runtime(tmp_path)
+    seed_session(runtime.storage, SESSION, SessionStatus.RUNNING)
+    async with started(runtime):
+        for piece in ("The ", "end"):
+            await runtime._emit_adapter_event(
+                SESSION,
+                EventKind.AGENT_OUTPUT,
+                piece,
+                codex_metadata(AGENT_DELTA, "msg"),
+                SessionStatus.RUNNING,
+            )
+
+        await runtime.terminate(SESSION)
+        await asyncio.sleep(0)
+
+        assert [event.text for event in runtime.session_events(SESSION)][:1] == [
+            "The end"
+        ]
+    assert runtime.item_streams not in runtime.storage.session_write_listeners

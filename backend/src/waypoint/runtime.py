@@ -764,6 +764,7 @@ class SessionRuntime:
         if self.usage_providers is not None:
             await self.usage_providers.start()
         await self.context_watch.start()
+        self.item_streams.attach(asyncio.get_running_loop())
         self._reconcile_provider_selections()
         # A crash can pin an attachment ref before its inbox row commits; drop
         # memberships whose item no longer exists.
@@ -825,6 +826,7 @@ class SessionRuntime:
                 )
 
     async def stop(self) -> None:
+        self.item_streams.detach()
         # Context watches stop before anything on the way down writes statuses
         # or stops a queue they send through.
         await self.context_watch.stop()

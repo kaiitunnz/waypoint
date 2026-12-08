@@ -93,13 +93,37 @@ describe("a whole item", () => {
   const whole = wholeItem(fixture);
   const last = fixture.events[fixture.events.length - 1];
 
+  const later: EventRecord = { ...last, id: (last.id ?? 0) + 1, sequence: last.sequence + 1, text: " More." };
+
   it("takes an event that arrives after the ones it holds", () => {
-    const later: EventRecord = { ...last, id: (last.id ?? 0) + 1, sequence: last.sequence + 1, text: " More." };
     const state = mergeEvents(mergeEvents([], whole), later);
     expect(state).toHaveLength(1);
     expect(state[0].text).toBe(`${whole.text} More.`);
     // The older whole item arriving after it does not take the later text back.
     expect(mergeEvents(state, whole)).toBe(state);
+  });
+
+  it("keeps the later text when an older page delivers it or its pieces again", () => {
+    const state = mergeEvents(mergeEvents([], whole), later);
+    for (const older of [[whole], fixture.events.slice(0, 2)]) {
+      const [held] = foldOlderEvents(state, older);
+      expect(held.text).toBe(`${whole.text} More.`);
+      expect(held.sequence).toBe(later.sequence);
+      expect(minRawSequence([held])).toBe(whole.sequence);
+    }
+  });
+
+  it("gives way to one that holds more of the item", () => {
+    const wider: EventRecord = {
+      ...whole,
+      id: later.id,
+      text: `${whole.text} More.`,
+      metadata: { ...whole.metadata, whole_item_through: later.sequence },
+    };
+    const state = mergeEvents(mergeEvents([], whole), wider);
+    expect(state).toHaveLength(1);
+    expect(state[0].text).toBe(wider.text);
+    expect(state[0].sequence).toBe(later.sequence);
   });
 
   it("is placed beside other items without disturbing them", () => {

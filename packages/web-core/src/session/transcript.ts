@@ -73,7 +73,7 @@ export function minRawSequence(events: EventRecord[]): number | null {
 
 // The server stores a finished item's events as one, which holds all of them up to
 // `whole_item_through`. It carries the last one's id and the first one's sequence.
-export function wholeItemThrough(event: EventRecord): number | null {
+function wholeItemThrough(event: EventRecord): number | null {
   const through = event.metadata?.whole_item_through;
   return typeof through === "number" ? through : null;
 }
@@ -90,7 +90,8 @@ function takeWhole(held: EventRecord, whole: EventRecord, through: number): Even
     text: whole.text,
     metadata: { ...held.metadata, ...whole.metadata },
     ts: whole.ts,
-    sequence: through,
+    // `whole` may be an entry that has taken events since the item was merged.
+    sequence: Math.max(through, whole.sequence),
     first_sequence: Math.min(firstSequence(held), firstSequence(whole)),
   };
 }
@@ -156,6 +157,12 @@ export function foldOlderEvents(
     next = current.map((event, index) => {
       const acc = accumulators.get(index);
       if (acc === undefined) return event;
+      const held = wholeItemThrough(event);
+      const olderThrough = wholeItemThrough(acc);
+      // An entry that already holds the whole item may have taken events since.
+      if (held !== null && olderThrough !== null && held >= olderThrough) {
+        return { ...event, first_sequence: Math.min(firstSequence(acc), firstSequence(event)) };
+      }
       // Accumulator first, current entry second: the order forward merging uses.
       const merged = mergeEvents([acc], event);
       return merged[0];

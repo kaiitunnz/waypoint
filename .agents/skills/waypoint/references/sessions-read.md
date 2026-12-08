@@ -27,9 +27,9 @@ need the full event envelope and metadata. Coalescing only merges streaming
 `agent_output` and `tool_result` deltas with the same `item_id`;
 `approval_request` and `tool_call` records stay visible.
 
-Use raw `events` or `--follow` only when exact stream mechanics matter: delta
-boundaries, original sequence/timestamps, overwritten metadata, duplicate or
-paging diagnosis, or transport artifacts such as `raw_terminal_chunk`.
+Use raw `events` only when the stored records matter: duplicate or paging
+diagnosis, or transport artifacts such as `raw_terminal_chunk`. A finished
+streamed item is stored as one event; `--follow` shows each delta as it arrives.
 
 When summarizing, distinguish status (`running`, `waiting_input`, `idle`,
 `exited`, `error`) from your interpretation of progress. A `waiting_input`

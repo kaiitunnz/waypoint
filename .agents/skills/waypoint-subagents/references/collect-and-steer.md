@@ -17,8 +17,7 @@ Use `sessions output` for the child's normal answer, and add `--text` when you
 only need assistant text. Use `events --compact` for routine structured JSON
 reads, including tool context and pending approvals/questions. Use
 `events --coalesce` when you need full event metadata. Use raw `events` only for
-exact stream debugging or transport/TUI artifacts such as
-`raw_terminal_chunk`.
+paging diagnosis or transport/TUI artifacts such as `raw_terminal_chunk`.
 
 Quote only the minimum transcript text needed to justify your conclusion;
 summarize the rest. Distinguish the reported `status` from your interpretation of

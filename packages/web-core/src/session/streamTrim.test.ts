@@ -217,6 +217,52 @@ describe("streamReducer trim", () => {
     expect(restored.carriedCards).toEqual([]);
   });
 
+  it("holds a card's latest passed state over several trims, and never over a newer one", () => {
+    const make = writer();
+    const card = (id: string, state: string) =>
+      make("tool_result", { item_id: id, item_type: "todo_list", tool_name: "TodoWrite" }, state);
+    const calls = (name: string, count: number) =>
+      Array.from({ length: count }, (_, index) => [
+        make("tool_call", { item_id: `${name}${index}` }),
+        make("tool_result", { item_id: `${name}${index}` }),
+      ]).flat();
+    const done = () => make("system_note", {}, "turn over", "idle");
+    const all: EventRecord[] = [];
+    const written = (...events: EventRecord[]): StreamAction => {
+      all.push(...events);
+      return { type: "events", events };
+    };
+    const paged = (state: StreamState): StreamState => {
+      const before = state.oldestSequence!;
+      const older = all.filter((event) => event.sequence < before);
+      return apply(state, { type: "olderRequested" }, { type: "older", before, page: page(older, false) });
+    };
+    const stateOf = (state: StreamState, id: string) => state.events.find((event) => event.metadata.item_id === id)?.text;
+    const at = (text: string) => all.find((event) => event.text === text)!.sequence;
+
+    const first = apply(
+      loaded([]),
+      trim(60),
+      written(make("user_input"), card("a", "a0"), card("x", "x0"), ...calls("l", 40), card("a", "a1"), card("x", "x1"), done(), make("user_input"), done()),
+    );
+    // A live update after the trim is newer than what was held.
+    expect(stateOf(paged(apply(first, written(card("a", "a-live")))), "a")).toBe("a-live");
+
+    // The second cut is still ahead of x's last update, which the first trim alone held.
+    const second = apply(first, written(make("user_input"), ...calls("m", 12), done()));
+    expect(second.oldestSequence).toBeGreaterThan(first.oldestSequence!);
+    expect(second.oldestSequence).toBeLessThan(at("x1"));
+    expect(stateOf(paged(second), "x")).toBe("x1");
+
+    const third = apply(
+      second,
+      written(make("user_input"), card("a", "a2"), ...calls("n", 40), card("a", "a3"), done(), make("user_input"), done()),
+    );
+    expect(third.oldestSequence).toBeGreaterThan(at("a2"));
+    const restored = paged(third);
+    expect([stateOf(restored, "a"), stateOf(restored, "x")]).toEqual(["a3", "x1"]);
+  });
+
   it("keeps the newest task snapshot when its turn goes", () => {
     const make = writer();
     const todo = [make("user_input"), make("tool_call", { item_id: "todo", tool_name: "TodoWrite" })];

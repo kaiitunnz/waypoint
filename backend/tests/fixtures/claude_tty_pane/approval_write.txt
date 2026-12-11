@@ -1,7 +1,7 @@
 -4d72-469f-ac29-796d750db24c
 ╭─── Claude Code v2.1.177 ─────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                 │ Tips for getting started                                           │
-│              Welcome back Noppanat!             │ Run /init to create a CLAUDE.md file with instructions for Claude  │
+│              Welcome back Jonathan!             │ Run /init to create a CLAUDE.md file with instructions for Claude  │
 │                                                 │ ────────────────────────────────────────────────────────────────── │
 │                     ▐▛███▜▌                     │ What's new                                                         │
 │                    ▝▜█████▛▘                    │ Session titles are now generated in the language of your conversa… │

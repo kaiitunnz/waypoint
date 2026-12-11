@@ -1,9 +1,9 @@
 cd /tmp/cc-tty-probe && claude --session-id 766eaabc-21d5-40c9-9767-3f11f0412887
-01:23:45 noppanat@luyao-h0 cc-tty-probe → cd /tmp/cc-tty-probe && claude --session-id 766eaabc-21d5-40c9-9767-3f11f04128
+01:23:45 username@hostname cc-tty-probe → cd /tmp/cc-tty-probe && claude --session-id 766eaabc-21d5-40c9-9767-3f11f04128
 87
 ╭─── Claude Code v2.1.177 ─────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                    │ Tips for getting started                                        │
-│               Welcome back Noppanat!               │ Run /init to create a CLAUDE.md file with instructions for Cla… │
+│               Welcome back Jonathan!               │ Run /init to create a CLAUDE.md file with instructions for Cla… │
 │                                                    │ ─────────────────────────────────────────────────────────────── │
 │                       ▐▛███▜▌                      │ What's new                                                      │
 │                      ▝▜█████▛▘                     │ Session titles are now generated in the language of your conve… │

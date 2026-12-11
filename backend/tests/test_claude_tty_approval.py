@@ -1694,3 +1694,51 @@ async def test_a_cut_short_plan_path_is_forgotten_when_its_dialog_closes(
     meta = runtime._emit_adapter_event.call_args.args[3]
     assert meta["tool_input"] == {"plan": ""}
     assert meta["call_verified"] is False
+
+
+async def test_a_cut_short_plan_path_is_resolved_again_for_another_plan(
+    tmp_path: Path,
+) -> None:
+    first = _plan_call(
+        tmp_path / "first",
+        "make-a-very-short-misty-pike-of-00000000-0000-4000-8000-000000000000",
+    )
+    second = _plan_call(
+        tmp_path / "second",
+        "make-a-very-short-humble-fern-of-00000000-0000-4000-8000-000000000000",
+    )
+    Path(second.input["planFilePath"]).write_text("# Second plan")
+    _, runtime, tailer = await _surface_2_1_345(
+        "plan_approval_tilde_elided_2_1_345.txt", calls=_Calls(first, second)
+    )
+
+    # Another plan's dialog replaces it, with no moment without a dialog between.
+    runtime.tmux.capture_snapshot.return_value = _load(
+        "plan_approval_middle_elided_2_1_345.txt"
+    )
+    await tailer.dialogs.poll()
+    await tailer.dialogs.poll()
+
+    meta = runtime._emit_adapter_event.call_args.args[3]
+    assert meta["tool_input"]["plan"] == "# Second plan"
+    assert meta["tool_input"]["planFilePath"] == second.input["planFilePath"]
+
+
+async def test_a_cut_short_plan_path_is_forgotten_when_its_reply_is_refused(
+    tmp_path: Path,
+) -> None:
+    slug = "make-a-very-short-misty-pike-of-00000000-0000-4000-8000-000000000000"
+    calls = _Calls(_plan_call(tmp_path, slug))
+    plugin, runtime, tailer = await _surface_2_1_345(
+        "plan_approval_tilde_elided_2_1_345.txt", calls=calls
+    )
+    calls.calls.clear()
+    plugin._tailers["sess-1"] = _TailerRun(tailer, MagicMock())
+
+    await plugin.refuse_reply(runtime, "sess-1", "refused")
+    await tailer.dialogs.poll()
+    await tailer.dialogs.poll()
+
+    meta = runtime._emit_adapter_event.call_args.args[3]
+    assert meta["tool_input"] == {"plan": ""}
+    assert meta["call_verified"] is False

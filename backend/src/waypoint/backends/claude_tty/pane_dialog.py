@@ -180,7 +180,7 @@ class _Folded:
         text = "\n".join(lines).casefold()
         return cls(text, _compact(text))
 
-    def has(self, *markers: str) -> bool:
+    def has_all(self, *markers: str) -> bool:
         return all(
             marker in self.text or _compact(marker) in self.compact
             for marker in map(str.casefold, markers)
@@ -195,10 +195,15 @@ def _shows_any(line: str, *markers: str) -> bool:
 
 def _last_index(lines: list[str], matches: Callable[[str], Any]) -> int | None:
     """The index of the lowest line ``matches`` accepts."""
-    return next(
-        (i for i in range(len(lines) - 1, -1, -1) if matches(lines[i])),
-        None,
-    )
+    return next((i for i in range(len(lines) - 1, -1, -1) if matches(lines[i])), None)
+
+
+def _first_index(
+    lines: list[str], matches: Callable[[str], Any], start: int = 0
+) -> int:
+    """The index of the first line from ``start`` that ``matches`` accepts, or the
+    number of lines."""
+    return next((i for i in range(start, len(lines)) if matches(lines[i])), len(lines))
 
 
 def joined(lines: list[str]) -> str:
@@ -421,7 +426,7 @@ def _is_column0_rule(line: str) -> bool:
 
 
 def _is_dashed_rule(line: str) -> bool:
-    """A dashed rule: a permission dialog shows its call between two."""
+    """A rule that frames a permission dialog's call."""
     return _DASHED_RULE_RE.fullmatch(line.strip()) is not None
 
 
@@ -620,13 +625,13 @@ def classify(screen: str) -> PaneScreen:
         return PaneScreen.APPROVAL
     if _asks_plan(lines):
         return PaneScreen.PLAN
-    if region.has(*_QUESTION_SELECT_MARKERS) or _is_multiple_choice_tab(lines):
+    if region.has_all(*_QUESTION_SELECT_MARKERS) or _is_multiple_choice_tab(lines):
         return PaneScreen.QUESTION
-    if region.has(_TRUST_MARKER) or region.has(_TRUST_OPTION, _HINT_CONFIRM):
+    if region.has_all(_TRUST_MARKER) or region.has_all(_TRUST_OPTION, _HINT_CONFIRM):
         return PaneScreen.TRUST
-    if region.has(*_MODEL_MARKERS):
+    if region.has_all(*_MODEL_MARKERS):
         return PaneScreen.MODEL_SELECTOR
-    if region.has(*_EFFORT_MARKERS):
+    if region.has_all(*_EFFORT_MARKERS):
         return PaneScreen.EFFORT_POPUP
     if _is_auto_mode_teaching(screen_lines, lines):
         return PaneScreen.AUTO_MODE_TEACHING
@@ -656,17 +661,17 @@ def _asks_permission(lines: list[str]) -> bool:
     """Whether the footer under the last "Do you want to …?" question's options is
     a permission dialog's."""
     footer = _footer_below_options(lines, _QUESTION_START_RE.match)
-    return footer is not None and _Folded.of(footer).has(_HINT_AMEND, _HINT_CANCEL)
+    return footer is not None and _Folded.of(footer).has_all(_HINT_AMEND, _HINT_CANCEL)
 
 
 def _asks_plan(lines: list[str]) -> bool:
     """Whether the footer under the last "Would you like to proceed?" question's
     options is the plan dialog's. An agent may quote that dialog."""
     footer = _footer_below_options(lines, _PLAN_QUESTION_RE.search)
-    return footer is not None and _Folded.of(footer).has(_PLAN_FOOTER)
+    return footer is not None and _Folded.of(footer).has_all(_PLAN_FOOTER)
 
 
-def _is_auto_mode_teaching(screen_lines: list[str], region: list[str]) -> bool:
+def _is_auto_mode_teaching(screen_lines: list[str], active: list[str]) -> bool:
     """Whether the popup below the last border is the auto-mode consent modal.
 
     Its highlighted row is an unnumbered ``❯`` one, which reads as a composer
@@ -675,8 +680,8 @@ def _is_auto_mode_teaching(screen_lines: list[str], region: list[str]) -> bool:
     lies above its composer's bottom border, labelled or not.
     """
     top = _last_index(screen_lines, _is_border)
-    popup = screen_lines[top + 1 :] if top is not None else region
-    return _Folded.of(popup).has(*_AUTO_MODE_TEACHING_MARKERS)
+    popup = screen_lines[top + 1 :] if top is not None else active
+    return _Folded.of(popup).has_all(*_AUTO_MODE_TEACHING_MARKERS)
 
 
 def _is_multiple_choice_tab(lines: list[str]) -> bool:
@@ -685,7 +690,7 @@ def _is_multiple_choice_tab(lines: list[str]) -> bool:
     checkbox rows quoted above its top rule do not count."""
     top = _last_rule_index(lines)
     popup = lines[top + 1 :] if top is not None else lines
-    return _Folded.of(popup).has(*_QUESTION_TOGGLE_MARKERS) and any(
+    return _Folded.of(popup).has_all(*_QUESTION_TOGGLE_MARKERS) and any(
         _CHECKBOX_OPTION_RE.match(line) for line in popup
     )
 
@@ -711,7 +716,7 @@ def _is_ruled_approval(lines: list[str]) -> bool:
     if top is None or not any(map(_is_dashed_rule, lines[top + 1 : question])):
         return False
     below = [line for line in lines[question + 1 :] if line.strip()]
-    options = _parse_options(below)
+    options = _numbered_run(_parse_options(below))
     labels = [option.label.lower() for option in options]
     return (
         any(option.selected for option in options)
@@ -728,13 +733,25 @@ def _is_ruled_approval(lines: list[str]) -> bool:
     )
 
 
+def _numbered_run(options: list[DialogOption]) -> list[DialogOption]:
+    """The options up to the first number that does not follow the one before: a
+    numbered queued message below the dialog starts a run of its own."""
+    run: list[DialogOption] = []
+    for option in options:
+        if run and option.number != run[-1].number + 1:
+            break
+        run.append(option)
+    return run
+
+
 def _is_approval_footer(line: str) -> bool:
     """Whether every ``·``-separated hint on ``line`` is a permission dialog's, or
     the start of one cut short with "…". A question popup's footer offers keys
     that a permission dialog's never does."""
     return all(
         any(
-            hint == part or (part.endswith("…") and hint.startswith(part[:-1].rstrip()))
+            hint == part
+            or (len(part) > 1 and part.endswith("…") and hint.startswith(part[:-1]))
             for hint in _APPROVAL_FOOTER_HINTS
         )
         for part in (part.strip().casefold() for part in line.split("·"))
@@ -877,15 +894,10 @@ def parse_approval(screen: str) -> ApprovalDialog | None:
     # Options live between the question and the footer; bounding the slice keeps
     # diff-preview lines like "  1 waypoint-probe" (no dot) and numbered list
     # content out of the option set.
-    footer_idx = next(
-        (
-            i
-            for i, line in enumerate(lines[question_idx:], question_idx)
-            if _shows_any(line, *_APPROVAL_FOOTER_HINTS)
-        ),
-        len(lines),
+    footer_idx = _first_index(
+        lines, lambda line: _shows_any(line, *_APPROVAL_FOOTER_HINTS), question_idx
     )
-    options = _parse_options(lines[question_idx + 1 : footer_idx])
+    options = _numbered_run(_parse_options(lines[question_idx + 1 : footer_idx]))
     width, heading, agent, matchable, header, body, extra = _split_dialog(
         lines[:question_idx]
     )
@@ -955,9 +967,7 @@ def _split_dialog(
     width = 0
     if top is not None:
         width = len(lines[top].rstrip())
-        start = next(
-            (i for i in range(top + 1, len(lines)) if lines[i].strip()), len(lines)
-        )
+        start = _first_index(lines, str.strip, top + 1)
         if start < len(lines):
             heading, agent, end, matchable = _read_heading(lines, start)
             lines = lines[end:]
@@ -996,13 +1006,8 @@ def parse_plan_dialog(screen: str) -> PlanDialog | None:
     # options, not on the plan-path line: the path is collected in its own pass
     # below, and keying the bound on it would slice the options away if a future
     # build rendered the path above them.
-    footer_idx = next(
-        (
-            i
-            for i, line in enumerate(lines[question_idx:], question_idx)
-            if _shows_any(line, _PLAN_FOOTER)
-        ),
-        len(lines),
+    footer_idx = _first_index(
+        lines, lambda line: _shows_any(line, _PLAN_FOOTER), question_idx
     )
     options = _parse_options(lines[question_idx + 1 : footer_idx])
 
@@ -1036,9 +1041,7 @@ _NOTEBOOK_CHANGE_RE = re.compile(r"^\s*(Replace|Insert|Delete) ")
 def _extract_bash_command(header: list[str], body: list[str] | None) -> str | None:
     if body is not None:
         # Hints and descriptions sit outside the ruled command body.
-        end = next(
-            (i for i, line in enumerate(body) if _is_dashed_rule(line)), len(body)
-        )
+        end = _first_index(body, _is_dashed_rule)
         return dedent("\n".join(unboxed(line) for line in body[:end])).strip() or None
     # Without a ruled body the command is the first line, unless a lone rule or
     # the tip shows the dialog was read short.
@@ -1105,12 +1108,5 @@ def parse_model_selector(screen: str) -> list[DialogOption] | None:
     # the live popup's options win over any the transcript quoted above it.
     lines = _active_region(screen.splitlines())
     start = _last_index(lines, lambda line: _shows_any(line, _MODEL_TITLE)) or 0
-    end = next(
-        (
-            i
-            for i, line in enumerate(lines[start:], start)
-            if _shows_any(line, _HINT_CANCEL)
-        ),
-        len(lines),
-    )
+    end = _first_index(lines, lambda line: _shows_any(line, _HINT_CANCEL), start)
     return _parse_options(lines[start:end])

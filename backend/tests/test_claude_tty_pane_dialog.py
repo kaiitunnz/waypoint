@@ -256,10 +256,13 @@ def test_a_narrow_question_popup_with_typed_text_is_no_approval() -> None:
         ("enter to confirm · s to use this session only", PaneScreen.OTHER),
         ("enter to confirm · esc to cancel ·", PaneScreen.OTHER),
         ("enter to confirm · ctrl+g to edit in Vim", PaneScreen.OTHER),
+        ("enter to confirm · ctrl+g to edi…", PaneScreen.OTHER),
+        ("enter to confirm · …", PaneScreen.OTHER),
         ("enter to select · esc to cancel", PaneScreen.QUESTION),
+        ("↑/↓ to navigate · enter to select · esc to cancel", PaneScreen.QUESTION),
     ],
 )
-def test_a_footerless_approval_takes_every_hint_on_its_footer(
+def test_a_ruled_approval_reads_only_permission_hints_on_its_footer(
     footer: str, expected: PaneScreen
 ) -> None:
     lines = _load("approval_fetch_subagent_2_1_345.txt").splitlines()
@@ -273,6 +276,46 @@ def test_dashed_rules_around_the_call_are_what_set_an_approval_apart() -> None:
     without = "\n".join(line for line in lines if not line.startswith("╌"))
     assert classify("\n".join(lines)) is PaneScreen.APPROVAL
     assert classify(without) is PaneScreen.OTHER
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("3. No, and tell Claude what to do differently", "3. Type something else"),
+        ("❯ 1. Yes", "  1. Yes"),
+        ("Yes", "Maybe"),
+    ],
+)
+def test_a_ruled_block_is_no_approval_without_its_yes_and_no_rows(
+    old: str, new: str
+) -> None:
+    screen = _load("approval_fetch_subagent_2_1_345.txt")
+    assert old in screen
+    assert classify(screen.replace(old, new)) is PaneScreen.OTHER
+
+
+@pytest.mark.parametrize(
+    "fixture, queued",
+    [
+        ("approval_fetch_subagent.txt", ["❯ 1. fix the bug"]),
+        ("approval_fetch_subagent_2_1_345.txt", ["❯ 1. fix the bug", "❯ 2. and more"]),
+        (
+            "approval_with_queued.txt",
+            ["❯ 1. fix the bug that is long enough", "       to wrap over two rows"],
+        ),
+    ],
+)
+def test_a_numbered_queued_message_below_a_ruled_approval_is_no_option(
+    fixture: str, queued: list[str]
+) -> None:
+    screen = _load(fixture)
+    if "QMSG" in screen:
+        screen = "\n".join(line for line in screen.splitlines() if "QMSG" not in line)
+    screen = "\n".join([screen.rstrip("\n"), "", *[f"  {row}" for row in queued], ""])
+    assert classify(screen) is PaneScreen.APPROVAL
+    assert (dialog := parse_approval(screen)) is not None
+    assert [option.number for option in dialog.options] == [1, 2, 3]
+    assert dialog.decline_option is dialog.options[-1]
 
 
 def test_question_footer_with_other_arrows_is_no_scroll_hint() -> None:
@@ -1595,27 +1638,27 @@ def test_hint_case_does_not_change_what_a_screen_is(fixture: str) -> None:
         assert lowered_approval.options == approval.options
 
 
+_APPROVAL_FOOTER = "Esc to cancel · Tab to amend"
+
+
 @pytest.mark.parametrize(
     "fixture",
-    [
-        "approval_bash.txt",
-        "approval_bash_wrapped_boxed.txt",
-        "approval_agent.txt",
-        "approval_with_queued.txt",
-        "approval_write.txt",
-    ],
+    sorted(
+        path.name
+        for path in FIXTURES.glob("*.txt")
+        if _APPROVAL_FOOTER in path.read_text()
+    ),
 )
 def test_approval_footer_order_does_not_matter(fixture: str) -> None:
     screen = _load(fixture)
-    footer = "Esc to cancel · Tab to amend"
-    swapped = screen.replace(footer, "tab to amend · esc to cancel")
+    swapped = screen.replace(_APPROVAL_FOOTER, "tab to amend · esc to cancel")
     assert swapped != screen
-    assert classify(screen) is PaneScreen.APPROVAL
-    assert classify(swapped) is PaneScreen.APPROVAL
-    assert (approval := parse_approval(screen)) is not None
-    assert (reordered := parse_approval(swapped)) is not None
-    assert reordered.identity == approval.identity
-    assert reordered.options == approval.options
+    assert classify(swapped) is classify(screen)
+    assert shows_blocking_dialog(swapped) is shows_blocking_dialog(screen)
+    if (approval := parse_approval(screen)) is not None:
+        assert (reordered := parse_approval(swapped)) is not None
+        assert reordered.identity == approval.identity
+        assert reordered.options == approval.options
 
 
 def test_numbered_queued_messages_below_the_footer_are_no_options() -> None:
@@ -1793,7 +1836,7 @@ def test_plan_dialog_with_a_whole_path_is_not_elided() -> None:
     assert dialog.path_elided is False
 
 
-def test_plan_markers_need_the_hint_under_the_options() -> None:
+def test_a_quoted_plan_question_needs_the_hint_under_its_options() -> None:
     # A bare question an agent quoted is no plan dialog.
     assert classify("Would you like to proceed?\n  ❯ 1. Yes\n    2. No") is (
         PaneScreen.OTHER

@@ -112,6 +112,16 @@ SHOWN: list[tuple[str, str, dict[str, Any]]] = [
         },
     ),
     (
+        "approval_bash_narrow_2_1_345.txt",
+        "Bash",
+        {"command": "touch narrow1", "description": "Create empty file narrow1"},
+    ),
+    (
+        "approval_bash_narrowest_2_1_345.txt",
+        "Bash",
+        {"command": "touch narrow3", "description": "Create empty file named narrow3"},
+    ),
+    (
         "approval_write_2_1_345.txt",
         "Write",
         {"file_path": f"{CWD}/probe_out.txt", "content": "probe-probe"},

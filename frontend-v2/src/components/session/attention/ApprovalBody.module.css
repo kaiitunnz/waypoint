@@ -7,6 +7,22 @@
   white-space: pre-wrap;
 }
 
+/* A table of a whole request fits the width too: equal columns, and a word splits where
+   its column is narrower than it. */
+.whole table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.whole table th,
+.whole table td {
+  overflow-wrap: anywhere;
+}
+
+.whole table img {
+  max-width: 100%;
+}
+
 .block {
   padding: 6px 9px;
   border-radius: 8px;

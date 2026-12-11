@@ -119,9 +119,21 @@
   margin-top: 6px;
 }
 
+/* A wide table scrolls inside its message. The scroller is the code block's: never
+   `overflow: auto`, and a table that fits has `data-fit` and no scrollbar. */
 .table {
-  overflow-x: auto;
+  /* A share of the width around it as well, so a column holding a long URL fits beside
+     a label on a phone. */
+  --column-cap: min(22rem, 60cqw);
+  --column-gap: 10px;
+
   margin-top: 6px;
+  overflow-x: scroll;
+  overflow-y: hidden;
+}
+
+.table[data-fit] {
+  overflow: clip;
 }
 
 .table table {
@@ -129,12 +141,24 @@
   font-size: var(--f-meta);
 }
 
+/* Words stay whole: under the message's `anywhere`, a column can shrink to one character.
+   `break-word` splits only a token wider than the cap. */
 .table th,
 .table td {
-  padding: 3px 10px 3px 0;
+  min-width: 5rem;
+  max-width: var(--column-cap);
+  padding: 3px var(--column-gap) 3px 0;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+/* A cell's cap does not shrink an image, which would paint over the next column. */
+.table img {
+  max-width: calc(var(--column-cap) - var(--column-gap));
+  height: auto;
 }
 
 .table th {

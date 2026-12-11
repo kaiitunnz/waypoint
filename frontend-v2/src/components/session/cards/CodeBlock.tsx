@@ -12,7 +12,7 @@ import styles from "./CodeBlock.module.css";
 import { CopyButton } from "./CopyButton";
 import highlight from "./Highlight.module.css";
 import { Tokens } from "./Tokens";
-import { useCodeFit } from "./useCodeFit";
+import { useScrollFit } from "./useScrollFit";
 
 interface CodeBlockProps {
   // The host's spacing around the block.
@@ -25,7 +25,7 @@ export function CodeBlock({ className, children }: CodeBlockProps) {
   const code = useMemo(() => nodeToText(children).replace(/\n$/, ""), [children]);
   const lang = useMemo(() => fenceLanguage(children), [children]);
   const lines = useHighlightedFence(code, lang);
-  const pre = useCodeFit(lines ?? code);
+  const pre = useScrollFit<HTMLPreElement>(lines ?? code);
 
   const copy = <CopyButton text={code} className={lang ? styles.barCopy : styles.gutterCopy} label="Copy code" />;
 

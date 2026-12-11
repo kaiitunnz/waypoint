@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Lang   Tools   Submit
+
+  Which language?
+  ❯ 1. Python
+       Python
+    2. Rust
+       Rust
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

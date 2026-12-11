@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from claude_tty_transcripts import FETCH_INPUT, FIXTURES, SUBAGENT_COMMAND
-from waypoint.backends.claude_tty.call_match import match_call
+from waypoint.backends.claude_tty.call_match import match_call, match_plan_call
 from waypoint.backends.claude_tty.pane_dialog import ApprovalDialog, parse_approval
 from waypoint.backends.claude_tty.pending_calls import PendingCall
 
@@ -93,6 +93,52 @@ SHOWN: list[tuple[str, str, dict[str, Any]]] = [
         "approval_edit.txt",
         "Edit",
         {"file_path": f"{CWD}/notes.txt", "old_string": "beta", "new_string": "BETA"},
+    ),
+    # Claude Code 2.1.345.
+    (
+        "approval_bash_2_1_345.txt",
+        "Bash",
+        {
+            "command": "mkdir /tmp/probe/repo/probe_subdir",
+            "description": "Create probe_subdir directory in work folder",
+        },
+    ),
+    (
+        "approval_with_queued_2_1_345.txt",
+        "Bash",
+        {
+            "command": "mkdir /tmp/probe/repo/qd2",
+            "description": "Create directory qd2 under probe work folder",
+        },
+    ),
+    (
+        "approval_bash_narrow_2_1_345.txt",
+        "Bash",
+        {"command": "touch narrow1", "description": "Create empty file narrow1"},
+    ),
+    (
+        "approval_bash_narrowest_2_1_345.txt",
+        "Bash",
+        {"command": "touch narrow3", "description": "Create empty file named narrow3"},
+    ),
+    (
+        "approval_write_2_1_345.txt",
+        "Write",
+        {"file_path": f"{CWD}/probe_out.txt", "content": "probe-probe"},
+    ),
+    (
+        "approval_edit_2_1_345.txt",
+        "Edit",
+        {"file_path": f"{CWD}/edit_me.txt", "old_string": "beta", "new_string": "BETA"},
+    ),
+    (
+        "approval_fetch_subagent_2_1_345.txt",
+        "WebFetch",
+        {
+            "url": "https://example.org/",
+            "prompt": "What is the exact text of the HTML <title> element of this "
+            "page? Reply with only the title string.",
+        },
     ),
     ("approval_read_wrapped.txt", "Read", SHOWN_READ),
     (
@@ -756,3 +802,47 @@ def test_an_edits_short_row_ends_at_a_space() -> None:
     }
     call = _call("Edit", edit)
     assert match_call(_dialog("approval_edit_wrapped_lines.txt"), [call]) == call
+
+
+PLAN_FILE = "/home/probe/.claude/plans/make-a-plan-0000.md"
+
+
+def _plan_call(
+    path: str = PLAN_FILE, tool_use_id: str = "p1", home: str | None = "/home/probe"
+) -> PendingCall:
+    return PendingCall(tool_use_id, "ExitPlanMode", {"planFilePath": path}, home=home)
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        PLAN_FILE,
+        "~/.claude/plans/make-a-plan-0000.md",
+        "…ke-a-plan-0000.md",
+        "~/.c…/make-a-plan-0000.md",
+        "~…/make-a-plan-0000.md",
+    ],
+)
+def test_plan_call_matches_the_path_the_footer_shows(shown: str) -> None:
+    call = _plan_call()
+    assert match_plan_call([call], shown) == call
+
+
+@pytest.mark.parametrize(
+    "shown, home",
+    [
+        ("~…/make-another-plan-0000.md", "/home/probe"),
+        ("~…/make-a-plan-0000.md", None),
+        ("/other/…/make-a-plan-0000.md", "/home/probe"),
+        ("…", "/home/probe"),
+    ],
+)
+def test_plan_call_rejects_a_path_that_is_not_its_own(
+    shown: str, home: str | None
+) -> None:
+    assert match_plan_call([_plan_call(home=home)], shown) is None
+
+
+def test_plan_path_cut_short_names_no_call_when_two_fit() -> None:
+    other = _plan_call("/home/probe/.claude-b/plans/make-a-plan-0000.md", "p2")
+    assert match_plan_call([_plan_call(), other], "…ke-a-plan-0000.md") is None

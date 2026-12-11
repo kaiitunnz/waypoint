@@ -1,0 +1,12 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Lang ✔   Tools   Submit
+
+  Which tools?
+  ❯ 1. [ ] Git
+           Git
+    2. [ ] Docker
+           Docker
+    3. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel

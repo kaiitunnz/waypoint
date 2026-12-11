@@ -1,0 +1,14 @@
+────────────────────────────────────────
+  Effort
+
+               ‹ medium ›
+
+    The default effort for this model
+
+
+             Ultracode  off
+             tab to toggle
+
+  ←/→ to adjust · s to use this
+  session only · enter to save · esc
+  to cancel

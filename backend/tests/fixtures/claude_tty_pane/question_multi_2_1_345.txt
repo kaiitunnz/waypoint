@@ -1,0 +1,14 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Toppings
+
+  Which toppings?
+  ❯ 1. [ ] Cheese
+           Add cheese
+    2. [ ] Olives
+           Add olives
+    3. [ ] Onions
+           Add onions
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

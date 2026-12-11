@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Claude Code reads this project, your recent Claude sessions, and optionally your shell history and other
+  repositories. Claude analyzes this data and customizes auto mode to make better decisions.
+
+    How you use Claude here     Mixed
+  ❯ Also scan shell history     on
+    Also scan your other repos  off
+
+    Continue
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

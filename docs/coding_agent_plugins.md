@@ -945,7 +945,9 @@ verification](pending_asks.md#call-verification)):
   on. It matches a call with `dangerouslyDisableSandbox`, and the plain heading
   one without.
 - A plan approval is verified when its text is the content of the plan file the
-  dialog names. An unreadable file gives no text.
+  dialog names. A footer too long for the pane cuts the path short, which the
+  pending ExitPlanMode call completes. Without that call, or with an unreadable
+  file, the card has no text.
 - A call Claude has not written to its transcript while the dialog is up, which
   is common on the main thread, stays unverified. So does a dialog on a pane too
   narrow for its heading to be read whole.

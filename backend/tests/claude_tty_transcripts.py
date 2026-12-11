@@ -27,6 +27,17 @@ FETCH_INPUT = {
     "prompt": "What is the exact text of the page's <title> (or the main heading if "
     "no title is present)? Report only the title text.",
 }
+# Approvals captured from Claude Code 2.1.345, 120 columns wide unless the name says
+# narrow: (fixture, tool, target, the row declining).
+APPROVALS_2_1_345 = [
+    ("approval_bash_2_1_345.txt", "Bash", "mkdir /tmp/probe/repo/probe_subdir", 4),
+    ("approval_bash_narrow_2_1_345.txt", "Bash", "touch narrow1", 4),
+    ("approval_bash_narrowest_2_1_345.txt", "Bash", "touch narrow3", 4),
+    ("approval_with_queued_2_1_345.txt", "Bash", "mkdir /tmp/probe/repo/qd2", 4),
+    ("approval_write_2_1_345.txt", "Write", "probe_out.txt", 3),
+    ("approval_edit_2_1_345.txt", "Edit", "edit_me.txt", 3),
+    ("approval_fetch_subagent_2_1_345.txt", "WebFetch", None, 3),
+]
 
 
 def use(

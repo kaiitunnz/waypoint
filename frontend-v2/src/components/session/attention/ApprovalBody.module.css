@@ -7,6 +7,20 @@
   white-space: pre-wrap;
 }
 
+/* No column may be off screen while a decision is live. A 1% width on every cell shares
+   the room evenly and still lets a formula widen its column. */
+.whole table {
+  --content-cap: 100%;
+  width: 100%;
+}
+
+.whole table th,
+.whole table td {
+  width: 1%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .block {
   padding: 6px 9px;
   border-radius: 8px;

@@ -19,6 +19,7 @@ import { isWorkspacePathHref, remarkLinkifyPaths } from "@waypoint/web-core/work
 import { useSessionContext } from "../SessionContext";
 import { CodeBlock } from "./CodeBlock";
 import styles from "./Markdown.module.css";
+import { useScrollFit } from "./useScrollFit";
 
 // Hoisted so the plugin arrays and component overrides keep one identity across
 // renders; with memo(), unchanged text skips the parse while a reply streams.
@@ -67,19 +68,36 @@ function MarkdownImage({ src, alt, title, width, height }: ComponentPropsWithout
   return <img src={resolved ?? src} alt={alt} title={title} width={width} height={height} />;
 }
 
+function MarkdownTable({ children }: ComponentPropsWithoutRef<"table">) {
+  const scroller = useScrollFit<HTMLDivElement>(children);
+  return (
+    <div ref={scroller} className={styles.table}>
+      <table>{children}</table>
+    </div>
+  );
+}
+
+// The column cap sits on a box inside the cell, which a formula can widen. `style` is the
+// column's alignment.
+function markdownCell(Tag: "td" | "th") {
+  return function MarkdownCell({ style, children }: ComponentPropsWithoutRef<"td">) {
+    return (
+      <Tag style={style}>
+        <div className={styles.cell}>{children}</div>
+      </Tag>
+    );
+  };
+}
+
 const COMPONENTS: Components = {
   a: MarkdownAnchor,
   img: MarkdownImage,
   pre({ children }) {
     return <CodeBlock className={styles.codeblock}>{children}</CodeBlock>;
   },
-  table({ children }) {
-    return (
-      <div className={styles.table}>
-        <table>{children}</table>
-      </div>
-    );
-  },
+  table: MarkdownTable,
+  td: markdownCell("td"),
+  th: markdownCell("th"),
   ol({ node, start, style, children, ...props }) {
     const items = node?.children.filter((child) => child.type === "element" && child.tagName === "li").length ?? 1;
     const markerStyle = { ...style, "--ol-marker-digits": orderedListMarkerDigits(start, items) } as CSSProperties;

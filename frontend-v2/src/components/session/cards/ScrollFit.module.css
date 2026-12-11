@@ -1,0 +1,10 @@
+/* Never `overflow: auto`: WebKit can add that scrollbar after layout without moving what follows,
+   so it covers the next line. `useScrollFit` sets `data-fit` on a block whose content fits. */
+.scroller {
+  overflow-x: scroll;
+  overflow-y: hidden;
+}
+
+.scroller[data-fit] {
+  overflow: clip;
+}

@@ -13,7 +13,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from waypoint.backends.approvals import open_approval_requests
 from waypoint.backends.claude_code.normalize import call_summary, format_approval_text
@@ -108,6 +108,16 @@ class PendingTtyApproval:
     restore_mode: str | None = None
     # A reply is being delivered, so the pane is about to move.
     replying: bool = False
+
+
+class _PlanRead(NamedTuple):
+    """The plan a dialog names, as read from its file."""
+
+    # The file's whole path; None when it cannot be resolved.
+    file: str | None
+    # The plan's text; None when the file cannot be read whole.
+    content: str | None
+    signature: str
 
 
 @dataclass
@@ -237,8 +247,7 @@ class DialogWatcher:
         # The popup kind already sent Esc this appearance, so one popup replacing
         # another still gets its own.
         self._dismissed_screen: pane_dialog.PaneScreen | None = None
-        # The whole path of each plan file the footer showed cut short, by the
-        # path as drawn.
+        # Whole plan-file paths, by the cut-short path the footer drew.
         self._plan_files: dict[str, str] = {}
         # (dialog signature, approval id) of cards an earlier tailer left open:
         # a matching dialog adopts its card; the rest expire on the first decided
@@ -596,16 +605,14 @@ class DialogWatcher:
         if not self._is_stable(identity):
             return
 
-        plan_file = await self._plan_file(dialog)
-        content = await asyncio.to_thread(self._read_plan, plan_file)
-        signature = _plan_signature(plan_file or dialog.plan_path, content)
+        plan = await self._read_plan_of(dialog)
         shown = self._surfaced
         same_dialog = shown is not None and shown.pending.identity == identity
         if shown is not None and same_dialog:
-            unchanged = signature == shown.pending.signature
+            unchanged = plan.signature == shown.pending.signature
             if self._card_open(shown):
                 # A failed read is not a changed plan.
-                if unchanged or content is None:
+                if unchanged or plan.content is None:
                     return
             else:
                 shown.polls_since_reply += 1
@@ -620,8 +627,8 @@ class DialogWatcher:
             call = match_plan_call(calls, dialog.plan_path, self._answered)
         if self._overtaken(entry):
             return
-        tool_input: dict[str, Any] = {"plan": content or ""}
-        if plan_path := call.input.get("planFilePath") if call else plan_file:
+        tool_input: dict[str, Any] = {"plan": plan.content or ""}
+        if plan_path := call.input.get("planFilePath") if call else plan.file:
             tool_input["planFilePath"] = plan_path
 
         option, restore_mode = approval
@@ -629,7 +636,7 @@ class DialogWatcher:
             tool_name="ExitPlanMode",
             approve_number=option.number,
             decline_number=None,
-            signature=signature,
+            signature=plan.signature,
             identity=identity,
             call=call,
             is_plan=True,
@@ -637,7 +644,9 @@ class DialogWatcher:
         )
         closing_note = _UPDATED_NOTE if same_dialog else _DIALOG_CLOSED_NOTE
         if await self._register(pending, closing_note):
-            await self._emit_card(pending, tool_input, verified=content is not None)
+            await self._emit_card(
+                pending, tool_input, verified=plan.content is not None
+            )
 
     async def _plan_refusal(
         self, session: SessionRecord, pane: str, pending: PendingTtyApproval
@@ -645,11 +654,10 @@ class DialogWatcher:
         dialog = await self._plan_on_screen(pane)
         if dialog is None:
             return STALE_REPLY_NOTE
-        plan_file = await self._plan_file(dialog)
-        content = await asyncio.to_thread(self._read_plan, plan_file)
-        if _plan_signature(plan_file or dialog.plan_path, content) != pending.signature:
+        plan = await self._read_plan_of(dialog)
+        if plan.signature != pending.signature:
             # A plan that can't be read may well be unchanged.
-            return UNCONFIRMED_REPLY_NOTE if content is None else STALE_REPLY_NOTE
+            return UNCONFIRMED_REPLY_NOTE if plan.content is None else STALE_REPLY_NOTE
         dialog = await self._plan_on_screen(pane)
         if dialog is None or _plan_identity(dialog.plan_path) != pending.identity:
             return STALE_REPLY_NOTE
@@ -661,10 +669,17 @@ class DialogWatcher:
             return STALE_REPLY_NOTE
         return None
 
+    async def _read_plan_of(self, dialog: pane_dialog.PlanDialog) -> _PlanRead:
+        file = await self._plan_file(dialog)
+        content = await asyncio.to_thread(self._read_plan, file)
+        return _PlanRead(
+            file, content, _plan_signature(file or dialog.plan_path, content)
+        )
+
     async def _plan_file(self, dialog: pane_dialog.PlanDialog) -> str | None:
-        """The whole path of the plan file ``dialog`` names, or None when it is
-        not known. A footer too long for the pane cuts the path short; the
-        pending ExitPlanMode call it matches names the whole one."""
+        """The plan file ``dialog`` names, whole: a footer too long for the pane
+        cuts its path short, and the pending ExitPlanMode call names the whole
+        one. None when it cannot be resolved."""
         shown = dialog.plan_path
         if shown is None or not dialog.path_elided:
             return shown
@@ -672,10 +687,11 @@ class DialogWatcher:
             return known
         calls = await asyncio.to_thread(self._calls.candidates, None)
         call = match_plan_call(calls, shown, self._answered)
-        if call is not None and (named := call.input.get("planFilePath")):
-            self._plan_files[shown] = named = str(named)
-            return named
-        return None
+        named = call.input.get("planFilePath") if call else None
+        if not isinstance(named, str) or not named:
+            return None
+        self._plan_files[shown] = named
+        return named
 
     async def _plan_on_screen(self, pane: str) -> pane_dialog.PlanDialog | None:
         snapshot = await self._runtime.tmux.capture_snapshot(pane)

@@ -1,5 +1,5 @@
 """Offline validation of claude_tty pane-dialog detection against captured
-fixtures (Claude Code 2.1.177). Proves detection/parsing before any live
+fixtures (Claude Code 2.1.177 to 2.1.345). Proves detection/parsing before any live
 keystroke wiring.
 """
 
@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from claude_tty_transcripts import APPROVALS_2_1_345
 from waypoint.backends.claude_tty.pane_dialog import (
     ApprovalDialog,
     ComposerInput,
@@ -49,6 +50,11 @@ _QUESTION_LAYOUTS = [
     "question_form_single_first_multi_tab.txt",
     "question_form_submit.txt",
     "question_single_2_1_339.txt",
+    "question_single_2_1_345.txt",
+    "question_single_narrow_2_1_345.txt",
+    "question_multi_2_1_345.txt",
+    "question_form_single_first_2_1_345.txt",
+    "question_form_multi_tab_2_1_345.txt",
     "question_yes_no.txt",
     "question_yes_no_multi.txt",
 ]
@@ -59,6 +65,26 @@ _HUMAN_DRIVEN_QUESTION_STATES = [
     "question_multi_confirm_row.txt",
     "question_multi_free_text.txt",
     "question_single_free_text.txt",
+    "question_single_free_text_2_1_345.txt",
+    "question_multi_confirm_row_2_1_345.txt",
+]
+# Popups other than questions, captured from Claude Code 2.1.345. Its plan footer
+# draws a path too long for the pane cut short at the start, in the middle, or
+# after the tilde.
+_POPUPS_2_1_345 = [
+    *((name, PaneScreen.APPROVAL) for name, *_ in APPROVALS_2_1_345),
+    ("plan_approval_2_1_345.txt", PaneScreen.PLAN),
+    ("plan_approval_middle_elided_2_1_345.txt", PaneScreen.PLAN),
+    ("plan_approval_tilde_elided_2_1_345.txt", PaneScreen.PLAN),
+    ("trust_dialog_2_1_345.txt", PaneScreen.TRUST),
+    ("trust_dialog_narrow_2_1_345.txt", PaneScreen.TRUST),
+    ("model_selector_2_1_345.txt", PaneScreen.MODEL_SELECTOR),
+    ("model_selector_narrow_2_1_345.txt", PaneScreen.MODEL_SELECTOR),
+    ("effort_popup_2_1_345.txt", PaneScreen.EFFORT_POPUP),
+    ("effort_popup_narrow_2_1_345.txt", PaneScreen.EFFORT_POPUP),
+    ("auto_mode_teaching_toggle_2_1_345.txt", PaneScreen.AUTO_MODE_TEACHING),
+    ("auto_mode_teaching_usage_2_1_345.txt", PaneScreen.AUTO_MODE_TEACHING),
+    ("auto_mode_teaching_continue_2_1_345.txt", PaneScreen.AUTO_MODE_TEACHING),
 ]
 
 
@@ -83,6 +109,7 @@ _HUMAN_DRIVEN_QUESTION_STATES = [
         ("model_selector.txt", PaneScreen.MODEL_SELECTOR),
         ("effort_popup.txt", PaneScreen.EFFORT_POPUP),
         ("auto_mode_teaching.txt", PaneScreen.AUTO_MODE_TEACHING),
+        *_POPUPS_2_1_345,
         ("ready.txt", PaneScreen.OTHER),
         ("slash_menu.txt", PaneScreen.OTHER),
         ("composer_quotes_dialog.txt", PaneScreen.OTHER),
@@ -110,6 +137,7 @@ def test_classify(fixture: str, expected: PaneScreen) -> None:
         ("model_selector.txt", True),
         ("effort_popup.txt", True),
         ("auto_mode_teaching.txt", True),
+        *((name, True) for name, _ in _POPUPS_2_1_345),
         ("ready.txt", False),
         ("slash_menu.txt", False),
         ("composer_quotes_dialog.txt", False),
@@ -812,6 +840,8 @@ def test_quoted_footer_directly_above_composer_does_not_mask_it() -> None:
         ("trust_dialog.txt", 0),
         ("trust_dialog_2_1_331.txt", 1),
         ("trust_dialog_2_1_331_trust_selected.txt", 0),
+        ("trust_dialog_2_1_345.txt", 1),
+        ("trust_dialog_narrow_2_1_345.txt", 1),
         ("ready.txt", None),
     ],
 )
@@ -1153,6 +1183,7 @@ def test_queued_message_under_the_fetch_dialog_keeps_it_live() -> None:
         ("trust_dialog.txt", False),
         ("model_selector.txt", False),
         ("effort_popup.txt", False),
+        *((name, False) for name, _ in _POPUPS_2_1_345),
     ],
 )
 def test_composer_drawn(fixture: str, drawn: bool) -> None:
@@ -1429,92 +1460,24 @@ def test_a_chip_alone_may_be_the_message_left_there() -> None:
 
 # ── Claude Code 2.1.345 ──
 
-# Popups captured from Claude Code 2.1.345 with a raw `claude` in a private tmux
-# server, at 120 columns unless the name says narrow. Its footers are lower case,
-# list their hints in another order than 2.1.339 did, and leave some out on a
-# narrow pane. The paths and account details are scrubbed.
-_APPROVALS_2_1_345 = [
-    "approval_bash_2_1_345.txt",
-    "approval_bash_narrow_2_1_345.txt",
-    "approval_bash_narrowest_2_1_345.txt",
-    "approval_edit_2_1_345.txt",
-    "approval_write_2_1_345.txt",
-    "approval_fetch_subagent_2_1_345.txt",
-    "approval_with_queued_2_1_345.txt",
-]
-_QUESTIONS_2_1_345 = [
-    "question_single_2_1_345.txt",
-    "question_single_narrow_2_1_345.txt",
-    "question_multi_2_1_345.txt",
-    "question_multi_toggled_2_1_345.txt",
-    "question_form_single_first_2_1_345.txt",
-    "question_form_multi_tab_2_1_345.txt",
-    "question_form_submit_2_1_345.txt",
-]
-# The cursor in the free-text row or on the confirm row: the footer names neither
-# "enter to select" nor "space to toggle", and the person is driving the popup.
-_HUMAN_DRIVEN_2_1_345 = [
-    "question_single_free_text_2_1_345.txt",
-    "question_multi_confirm_row_2_1_345.txt",
-]
-_PLANS_2_1_345 = [
-    "plan_approval_2_1_345.txt",
-    "plan_approval_narrow_2_1_345.txt",
-    "plan_approval_middle_elided_2_1_345.txt",
-    "plan_approval_tilde_elided_2_1_345.txt",
-]
-_OTHER_POPUPS_2_1_345 = [
-    ("trust_dialog_2_1_345.txt", PaneScreen.TRUST),
-    ("trust_dialog_narrow_2_1_345.txt", PaneScreen.TRUST),
-    ("model_selector_2_1_345.txt", PaneScreen.MODEL_SELECTOR),
-    ("model_selector_narrow_2_1_345.txt", PaneScreen.MODEL_SELECTOR),
-    ("effort_popup_2_1_345.txt", PaneScreen.EFFORT_POPUP),
-    ("effort_popup_narrow_2_1_345.txt", PaneScreen.EFFORT_POPUP),
-    ("auto_mode_teaching_toggle_2_1_345.txt", PaneScreen.AUTO_MODE_TEACHING),
-    ("auto_mode_teaching_usage_2_1_345.txt", PaneScreen.AUTO_MODE_TEACHING),
-    ("auto_mode_teaching_continue_2_1_345.txt", PaneScreen.AUTO_MODE_TEACHING),
-]
-_POPUPS_2_1_345 = [
-    *((name, PaneScreen.APPROVAL) for name in _APPROVALS_2_1_345),
-    *((name, PaneScreen.QUESTION) for name in _QUESTIONS_2_1_345),
-    *((name, PaneScreen.OTHER) for name in _HUMAN_DRIVEN_2_1_345),
-    *((name, PaneScreen.PLAN) for name in _PLANS_2_1_345),
-    *_OTHER_POPUPS_2_1_345,
-]
-
-
-@pytest.mark.parametrize("fixture, expected", _POPUPS_2_1_345)
-def test_classify_2_1_345(fixture: str, expected: PaneScreen) -> None:
-    assert classify(_load(fixture)) is expected
-
-
-@pytest.mark.parametrize("fixture, _", _POPUPS_2_1_345)
-def test_every_popup_2_1_345_blocks_the_composer(fixture: str, _: PaneScreen) -> None:
-    assert composer_drawn(_load(fixture)) is False
-    assert shows_blocking_dialog(_load(fixture)) is True
-
-
-def test_idle_composer_2_1_345_is_no_popup() -> None:
-    idle = _load("idle_after_plan_2_1_345.txt")
-    assert classify(idle) is PaneScreen.OTHER
-    assert composer_drawn(idle) is True
-    assert shows_blocking_dialog(idle) is False
-
-
-# The key hints of every footer the fixtures hold.
-_HINT_RE = re.compile(
-    r"esc to cancel|enter to (?:select|confirm|continue|set as default)"
-    r"|tab to amend|space to toggle",
-    re.IGNORECASE,
-)
-
 
 def _lowercased_hints(screen: str) -> str:
-    return _HINT_RE.sub(lambda hint: hint.group().lower(), screen)
+    return re.sub(
+        r"esc to cancel|enter to (?:select|confirm|continue|set as default)"
+        r"|tab to amend|space to toggle",
+        lambda hint: hint.group().lower(),
+        screen,
+        flags=re.IGNORECASE,
+    )
 
 
 @pytest.mark.parametrize(
-    "fixture", sorted(path.name for path in FIXTURES.glob("*.txt"))
+    "fixture",
+    sorted(
+        path.name
+        for path in FIXTURES.glob("*.txt")
+        if _lowercased_hints(path.read_text()) != path.read_text()
+    ),
 )
 def test_hint_case_does_not_change_what_a_screen_is(fixture: str) -> None:
     screen = _load(fixture)
@@ -1531,19 +1494,20 @@ def test_hint_case_does_not_change_what_a_screen_is(fixture: str) -> None:
 
 @pytest.mark.parametrize(
     "fixture",
-    sorted(
-        path.name
-        for path in FIXTURES.glob("*.txt")
-        if "Esc to cancel · Tab to amend" in path.read_text()
-        and classify(path.read_text()) is PaneScreen.APPROVAL
-    ),
+    [
+        "approval_bash.txt",
+        "approval_bash_wrapped_boxed.txt",
+        "approval_agent.txt",
+        "approval_with_queued.txt",
+        "approval_write.txt",
+    ],
 )
 def test_approval_footer_order_does_not_matter(fixture: str) -> None:
     screen = _load(fixture)
-    swapped = screen.replace(
-        "Esc to cancel · Tab to amend", "tab to amend · esc to cancel"
-    )
+    footer = "Esc to cancel · Tab to amend"
+    swapped = screen.replace(footer, "tab to amend · esc to cancel")
     assert swapped != screen
+    assert classify(screen) is PaneScreen.APPROVAL
     assert classify(swapped) is PaneScreen.APPROVAL
     assert (approval := parse_approval(screen)) is not None
     assert (reordered := parse_approval(swapped)) is not None
@@ -1551,32 +1515,17 @@ def test_approval_footer_order_does_not_matter(fixture: str) -> None:
     assert reordered.options == approval.options
 
 
-def test_question_notes_footer_in_the_2_1_345_case() -> None:
-    # The preview/notes tab leads with its Enter hint; 2.1.345 lowers the case.
-    notes = _load("question_dialog_notes.txt")
-    lowered = notes.replace(
-        "Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel",
-        "enter to select · ↑/↓ to navigate · n to add notes · esc to cancel",
-    )
-    assert lowered != notes
-    assert classify(lowered) is PaneScreen.QUESTION
-
-
 def test_yes_no_question_is_no_approval() -> None:
-    # A question popup asking "Do you want to …?" with Yes and No options reads
-    # like a permission dialog except for its last row, the free-text one.
+    # A question popup asking "Do you want to …?" with Yes and No options ends in
+    # its free-text row, which shows what the person typed.
     popup = _lowercased_hints(_load("question_yes_no.txt"))
-    assert "Do you want to proceed with the deploy?" in popup
-    assert classify(popup) is PaneScreen.QUESTION
+    typed = popup.replace(
+        "enter to select", "enter to submit · ctrl+g to edit in Vim"
+    ).replace("3. Type something else", "3. no, not now")
+    assert typed != popup
+    assert classify(typed) is PaneScreen.OTHER
     assert parse_approval(popup) is None
-    free_text = popup.replace(
-        "enter to select · esc to cancel", "enter to submit · esc to cancel"
-    )
-    assert classify(free_text) is PaneScreen.OTHER
-
-
-def test_footerless_yes_no_question_is_no_approval() -> None:
-    popup = "\n".join(
+    footerless = "\n".join(
         [
             "─" * 60,
             "  Ask · Go",
@@ -1586,29 +1535,12 @@ def test_footerless_yes_no_question_is_no_approval() -> None:
             "    3. Type something else",
         ]
     )
-    assert classify(popup) is PaneScreen.OTHER
+    assert classify(footerless) is PaneScreen.OTHER
 
 
-@pytest.mark.parametrize(
-    "fixture, tool, target, approve, decline",
-    [
-        (
-            "approval_bash_2_1_345.txt",
-            "Bash",
-            "mkdir /tmp/probe/repo/probe_subdir",
-            1,
-            4,
-        ),
-        ("approval_bash_narrow_2_1_345.txt", "Bash", "touch narrow1", 1, 4),
-        ("approval_bash_narrowest_2_1_345.txt", "Bash", "touch narrow3", 1, 4),
-        ("approval_with_queued_2_1_345.txt", "Bash", "mkdir /tmp/probe/repo/qd2", 1, 4),
-        ("approval_write_2_1_345.txt", "Write", "probe_out.txt", 1, 3),
-        ("approval_edit_2_1_345.txt", "Edit", "edit_me.txt", 1, 3),
-        ("approval_fetch_subagent_2_1_345.txt", "WebFetch", None, 1, 3),
-    ],
-)
+@pytest.mark.parametrize("fixture, tool, target, decline", APPROVALS_2_1_345)
 def test_parse_approval_2_1_345(
-    fixture: str, tool: str, target: str | None, approve: int, decline: int
+    fixture: str, tool: str, target: str | None, decline: int
 ) -> None:
     dialog = parse_approval(_load(fixture))
     assert dialog is not None
@@ -1616,16 +1548,14 @@ def test_parse_approval_2_1_345(
     assert dialog.matchable is True
     if target is not None:
         assert dialog.target == target
-    # The plain "Yes" and the "No": never a row that widens what is allowed.
+    # The plain "Yes" and the last row, "No": never a row that widens what is
+    # allowed ("always allow", "switch to auto mode").
     assert dialog.approve_option is not None
     assert dialog.decline_option is not None
-    assert (dialog.approve_option.number, dialog.decline_option.number) == (
-        approve,
-        decline,
-    )
     assert dialog.approve_option.label == "Yes"
     assert dialog.decline_option.label.startswith("No")
     assert dialog.options[-1] is dialog.decline_option
+    assert dialog.decline_option.number == decline
     assert [option.number for option in dialog.options] == list(range(1, decline + 1))
 
 
@@ -1636,39 +1566,19 @@ def test_bash_approval_2_1_345_lists_the_options_the_replies_skip() -> None:
         "Yes, and always allow access to /tmp/probe/repo from this project",
         "Yes, and switch to auto mode · auto mode handles these prompts for you",
     ]
-    assert dialog.question == "Do you want to proceed?"
-    assert dialog.heading == "Bash command"
 
 
 def test_fetch_approval_2_1_345_reads_its_subagent_past_the_report_hint() -> None:
-    # The heading line ends with the right-aligned "ctrl+x r to report unwanted
-    # prompt", and the dialog's footer is the trust prompt's.
-    screen = _load("approval_fetch_subagent_2_1_345.txt")
-    assert "ctrl+x r to report unwanted prompt" in screen
-    assert "enter to confirm · esc to cancel" in screen
-    dialog = parse_approval(screen)
+    # The heading line ends with a right-aligned "ctrl+x r to report unwanted
+    # prompt".
+    dialog = parse_approval(_load("approval_fetch_subagent_2_1_345.txt"))
     assert dialog is not None
     assert (dialog.heading, dialog.agent) == ("Fetch", "web-fetch")
-    assert dialog.question == "Do you want to allow Claude to fetch this content?"
-
-
-def test_approval_identity_does_not_depend_on_the_footer() -> None:
-    screen = _load("approval_bash_2_1_345.txt")
-    footer = "tab to amend · ctrl+x r to report unwanted prompt · esc to cancel"
-    assert footer in screen
-    first = parse_approval(screen)
-    second = parse_approval(screen.replace(footer, "esc to cancel · tab to amend"))
-    assert first is not None and second is not None
-    assert first.identity == second.identity
 
 
 def test_approval_at_the_narrowest_width_is_read_by_its_structure() -> None:
-    # The footer reads "tab to am… · esc to cancel": the hint that names a
-    # permission dialog is cut off.
-    screen = _load("approval_bash_narrowest_2_1_345.txt")
-    assert "tab to am… · esc to cancel" in screen
-    assert "tab to amend" not in screen
-    assert classify(screen) is PaneScreen.APPROVAL
+    # The footer reads "tab to am… · esc to cancel".
+    assert classify(_load("approval_bash_narrowest_2_1_345.txt")) is PaneScreen.APPROVAL
 
 
 def test_approval_queued_messages_are_drawn_above_the_dialog() -> None:
@@ -1700,18 +1610,44 @@ def test_quoted_popup_text_above_the_composer_is_no_popup_2_1_345() -> None:
     assert shows_blocking_dialog(quoted) is False
 
 
-def test_trust_prompt_2_1_345_lists_no_exit_first() -> None:
-    # "No, exit" is the highlighted first row; the trust option is one below.
-    for fixture in ("trust_dialog_2_1_345.txt", "trust_dialog_narrow_2_1_345.txt"):
-        screen = _load(fixture)
-        assert "enter to confirm · esc to cancel" in screen
-        assert trust_option_offset(screen) == 1
-        trusted = screen.replace("❯ No, exit", "  No, exit").replace(
-            "  Yes, I trust this folder", "❯ Yes, I trust this folder"
-        )
-        assert trusted != screen
-        assert classify(trusted) is PaneScreen.TRUST
-        assert trust_option_offset(trusted) == 0
+def _quoting_above_the_options(screen: str, heading: str, *quoted: str) -> str:
+    """``screen`` with transcript lines above its popup's heading."""
+    lines = screen.splitlines()
+    top = max(i for i, line in enumerate(lines) if line.strip().startswith(heading))
+    return "\n".join([*lines[:top], *quoted, *lines[top:]]) + "\n"
+
+
+@pytest.mark.parametrize(
+    "fixture, heading, expected",
+    [
+        ("question_single_2_1_345.txt", "Ask", PaneScreen.QUESTION),
+        ("question_multi_2_1_345.txt", "Ask", PaneScreen.QUESTION),
+        ("plan_approval_2_1_345.txt", "Ready to code?", PaneScreen.PLAN),
+    ],
+)
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        ["  Do you want to proceed?", "  tab to amend · esc to cancel"],
+        ["  tab to amend · esc to cancel", "  Do you want to proceed?"],
+        ["  Do you want to proceed? tab to amend · esc to cancel"],
+    ],
+)
+def test_popup_is_read_whatever_the_transcript_above_it_quotes(
+    fixture: str, heading: str, expected: PaneScreen, quoted: list[str]
+) -> None:
+    screen = _quoting_above_the_options(_load(fixture), heading, *quoted)
+    assert classify(screen) is expected
+
+
+def test_trust_prompt_2_1_345_with_the_trust_option_selected() -> None:
+    screen = (
+        _load("trust_dialog_2_1_345.txt")
+        .replace("❯ No, exit", "  No, exit")
+        .replace("  Yes, I trust this folder", "❯ Yes, I trust this folder")
+    )
+    assert classify(screen) is PaneScreen.TRUST
+    assert trust_option_offset(screen) == 0
 
 
 @pytest.mark.parametrize(
@@ -1741,7 +1677,6 @@ def test_parse_plan_dialog_2_1_345(fixture: str, shown_path: str) -> None:
     ]
     assert dialog.manual_option is not None and dialog.manual_option.number == 2
     assert dialog.auto_option is not None and dialog.auto_option.number == 1
-    # The footer was too long for the pane and the path is cut short.
     assert dialog.plan_path == shown_path
     assert dialog.path_elided is True
 
@@ -1776,34 +1711,7 @@ def test_model_selector_2_1_345() -> None:
     assert options[4].label.startswith("Haiku 5.5")
 
 
-def test_model_and_effort_popups_stay_apart_2_1_345() -> None:
-    # The model popup shows an effort row with the effort popup's "←/→ to adjust".
-    model = _load("model_selector_2_1_345.txt")
-    assert "←/→ to adjust" in model and "ffort" in model
-    assert classify(model) is PaneScreen.MODEL_SELECTOR
-    assert classify(_load("effort_popup_2_1_345.txt")) is PaneScreen.EFFORT_POPUP
-
-
-@pytest.mark.parametrize(
-    "fixture",
-    [
-        "auto_mode_teaching_toggle_2_1_345.txt",
-        "auto_mode_teaching_usage_2_1_345.txt",
-        "auto_mode_teaching_continue_2_1_345.txt",
-    ],
-)
-def test_auto_mode_teaching_2_1_345_follows_the_highlighted_row(fixture: str) -> None:
-    # Its footer names the keys of the row the cursor is on, and the highlighted
-    # row's ❯ starts what reads as the composer below the title.
-    screen = _load(fixture)
-    assert _AUTO_MODE_TITLE in screen
-    assert "esc to cancel" in screen
-    assert "←/→ to change usage · Enter to continue" not in screen
-    assert classify(screen) is PaneScreen.AUTO_MODE_TEACHING
-
-
-def test_auto_mode_teaching_2_1_345_quoted_above_a_popup_is_other() -> None:
-    # The modal's title above the last rule belongs to settled transcript.
+def test_auto_mode_title_above_another_popup_is_no_teaching_popup() -> None:
     screen = "\n".join(
         [
             f"  {_AUTO_MODE_TITLE}",

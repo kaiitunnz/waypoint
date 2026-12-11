@@ -16,9 +16,8 @@ The solid rule spans the pane, so it gives the width the text was wrapped to.
 Verified against fixtures captured from Claude Code 2.1.177 to 2.1.345 in
 ``tests/fixtures/claude_tty_pane/``.
 
-Key hints (``esc to cancel``, ``enter to select`` ...) are matched one by one and
-without regard to case: a footer lists them in no fixed order, in either case, and
-a narrow pane drops some.
+Key hints (``esc to cancel``, ``enter to select`` ...) are matched one by one,
+ignoring case: a footer lists them in no fixed order and a narrow pane drops some.
 """
 
 import hashlib
@@ -27,6 +26,7 @@ import unicodedata
 from dataclasses import dataclass
 from enum import StrEnum
 from textwrap import dedent
+from typing import Self
 
 from waypoint.backends.pane_text import (
     compact_as_typed,
@@ -47,9 +47,6 @@ class PaneScreen(StrEnum):
     OTHER = "other"
 
 
-# Key hints, in lower case: each is matched on its own, ignoring case and, as the
-# compact form of the screen allows, wrapping. A footer lists them in no fixed
-# order, and a narrow pane leaves some out, so no marker spans two of them.
 _HINT_CANCEL = "esc to cancel"
 _HINT_AMEND = "tab to amend"
 _HINT_SELECT = "enter to select"
@@ -57,59 +54,41 @@ _HINT_TOGGLE = "space to toggle"
 _HINT_CONFIRM = "enter to confirm"
 _HINT_CONTINUE = "enter to continue"
 _HINT_ADJUST = "←/→ to adjust"
-# Anchors are matched in both their literal form and a whitespace-stripped
-# ("compact") form, so a dialog that wraps or pads differently at the rendered
-# width still classifies — box-drawn popups reflow and a raw substring match is
-# brittle to that.
-#
-# Every popup ends in "esc to cancel", so what tells one from another is the
-# rest of its footer or its title: "tab to amend" for a permission dialog,
-# "enter to select" for a question.
+_HINT_NAVIGATE = "to navigate"
 _APPROVAL_HINTS = (_HINT_AMEND, _HINT_CANCEL)
-_APPROVAL_QUESTION_MARKER = "Do you want to"
-# The AskUserQuestion popup. We only need to recognize it — the dialog is
-# dismissed with Esc so the TUI flushes the structured questions to the
-# transcript, which is surfaced from there rather than parsed off the pane. Every
-# tab ends in "esc to cancel"; the single-choice, review and preview/notes tabs
-# add "enter to select" (unique to this popup among the screens we classify, as of
-# the fixture-pinned Claude Code version), the multiple-choice tab "space to
-# toggle". With the cursor on the confirm row or in the free-text row the footer
-# has neither, and the popup is left alone so a person driving it is not sent
-# Esc. The navigation hint and the "Type something" option vary by arity and
+# With the cursor on the confirm row or in the free-text row the footer has no
+# "enter to select", and the popup is left alone so a person driving it is not
+# sent Esc. The navigation hint and the "Type something" option vary by arity and
 # preview, so neither is a marker.
 _QUESTION_SELECT_MARKERS = (_HINT_SELECT, _HINT_CANCEL)
+# The multiple-choice tab's footer.
 _QUESTION_TOGGLE_MARKERS = (_HINT_TOGGLE, _HINT_CANCEL)
 # Other popups bind Space too, so a multiple-choice tab is also read by its
 # numbered checkbox rows.
 _CHECKBOX_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?\d+\.\s+\[.\]")
-# The ExitPlanMode dialog the TUI raises in plan mode. It carries neither the
-# approval hint ("tab to amend") nor a question one ("enter to select"), so it
-# falls through to OTHER unless recognized here. Two co-located parts of its
-# prompt anchor it — the hint under its options guards against a bare "Would you
-# like to proceed?" an agent merely quoted. Verified against
-# ``tests/fixtures/claude_tty_pane/plan_approval*.txt``.
+# The hint under the plan dialog's options, where they end.
 _PLAN_FOOTER = "to approve with this feedback"
+# Both are required: an agent may quote a bare "Would you like to proceed?".
 _PLAN_MARKERS = ("Would you like to proceed", _PLAN_FOOTER)
-_MODEL_MARKERS = ("Select model", _HINT_CANCEL)
+_MODEL_TITLE = "Select model"
+_MODEL_MARKERS = (_MODEL_TITLE, _HINT_CANCEL)
 _EFFORT_MARKERS = ("Effort", _HINT_ADJUST, _HINT_CANCEL)
-# The first-run auto-mode consent modal. The title and "esc to cancel" are both
-# required to classify: the hint is shared with other dialogs, so the title is
-# what keeps an adjacent screen from being cancelled by a partial match. The rest
-# of its footer follows the highlighted row.
+# The first-run auto-mode consent modal. Its footer follows the highlighted row
+# and "esc to cancel" is shared with other dialogs, so the title identifies it.
 _AUTO_MODE_TEACHING_MARKERS = ("Teach auto mode about your environment?", _HINT_CANCEL)
 _TRUST_MARKER = "Is this a project you created or one you trust?"
 # Claude Code 2.1.331 lists "No, exit" first, preselected and unnumbered. Its
 # ``❯`` row reads as a composer prompt, so the active region starts below the
 # question; the trust option and footer under it still identify the prompt.
 _TRUST_OPTION = "Yes, I trust this folder"
-_TRUST_FOOTER = _HINT_CONFIRM
 
 _OPTION_RE = re.compile(r"^\s*(❯)?\s*(\d+)\.\s+(.*\S)\s*$")
 _QUESTION_RE = re.compile(r"^\s*(Do you want to .*\?)\s*$", re.MULTILINE)
+_QUESTION_START_RE = re.compile(r"^\s*Do you want to ", re.IGNORECASE)
 _PLAN_QUESTION_RE = re.compile(r"Would you like to proceed\?")
 # The plan file the dialog footer names ("… · ~/.claude/plans/<slug>.md"), in
 # whichever config dir the session runs with. A footer too long for the pane cuts
-# the path short with "…", at its start or in its middle.
+# the path short with "…".
 _PLAN_PATH_RE = re.compile(
     r"(?:^|·)\s*((?:~|/)[^·…]*/plans/[^/·]+\.md|[^·]*…[^·]*\.md)"
 )
@@ -121,16 +100,15 @@ _PLAN_PATH_RE = re.compile(
 _COMPOSER_PROMPT_RE = re.compile(r"^\s*❯(?:\s|$)")
 _OPTION_PROMPT_RE = re.compile(r"^\s*❯\s*\d+\.")
 
-# Footer tokens marking the bottom edge of a live inline dialog. A trailing run of
-# blank / leading-❯ lines resting on one is queued-message or free-text-field
-# output, not the composer. "esc to cancel" ends every inline dialog `classify`
-# recognizes but the fetch one on older versions, which has no footer: its last
-# option ends "(esc)". The plan dialog is a full-pane overlay with nothing below
-# its footer, so it needs no token.
+# The bottom edge of a live inline dialog: its footer, or "(esc)" ending the last
+# option of one that has none. A trailing run of blank / leading-❯ lines resting
+# on it is queued-message or free-text-field output, not the composer. The plan
+# dialog is a full-pane overlay with nothing below its footer, so it needs no
+# token.
 _DIALOG_FOOTER_TOKENS = (_HINT_CANCEL, "(esc)")
-# What a permission dialog's footer holds; none of it is part of an option.
-_APPROVAL_FOOTER_HINTS = (_HINT_CANCEL, _HINT_AMEND, _HINT_CONFIRM)
-# Key hints an interactive popup shows, for popups no marker above names.
+# The hints a permission dialog's footer shows.
+_APPROVAL_FOOTER_HINTS = (_HINT_AMEND, _HINT_CANCEL, _HINT_CONFIRM)
+# Key hints of an interactive popup that `classify` does not name.
 _INTERACTIVE_HINTS = (
     _HINT_CANCEL,
     _HINT_CONFIRM,
@@ -181,20 +159,30 @@ def _compact(text: str) -> str:
     return strip_whitespace(text)
 
 
-def _contains(screen: str, screen_compact: str, marker: str) -> bool:
-    """Whether ``marker`` is on the screen, in whatever case."""
-    marker = marker.casefold()
-    return marker in screen.casefold() or _compact(marker) in screen_compact.casefold()
+@dataclass(frozen=True)
+class _Folded:
+    """Screen text to find markers in, in any case, literally or without
+    whitespace, so a popup that wraps or pads differently still matches."""
+
+    text: str
+    compact: str
+
+    @classmethod
+    def of(cls, lines: list[str]) -> Self:
+        text = "\n".join(lines).casefold()
+        return cls(text, _compact(text))
+
+    def has(self, *markers: str) -> bool:
+        return all(
+            marker in self.text or _compact(marker) in self.compact
+            for marker in map(str.casefold, markers)
+        )
 
 
-def _contains_all(screen: str, screen_compact: str, markers: tuple[str, ...]) -> bool:
-    return all(_contains(screen, screen_compact, marker) for marker in markers)
-
-
-def _has_hint(line: str, hints: tuple[str, ...]) -> bool:
-    """Whether ``line`` shows one of the key hints, in whatever case."""
+def _shows_any(line: str, markers: tuple[str, ...]) -> bool:
+    """Whether ``line`` shows one of the markers, in any case."""
     folded = line.casefold()
-    return any(hint in folded for hint in hints)
+    return any(marker.casefold() in folded for marker in markers)
 
 
 def joined(lines: list[str]) -> str:
@@ -406,7 +394,7 @@ def _rests_on_dialog_footer(lines: list[str], run_end: int) -> int | None:
     j = run_end
     while j >= 0 and (not lines[j].strip() or _is_composer_line(lines[j])):
         j -= 1
-    if j >= 0 and _has_hint(lines[j], _DIALOG_FOOTER_TOKENS):
+    if j >= 0 and _shows_any(lines[j], _DIALOG_FOOTER_TOKENS):
         return j
     return None
 
@@ -604,33 +592,45 @@ def classify(screen: str) -> PaneScreen:
     # a marker quoted in transcript content read as a live dialog.
     screen_lines = _strip_ansi(screen).splitlines()
     lines = _active_region(screen_lines)
-    region = "\n".join(lines)
-    compact = _compact(region)
-    if _contains_all(region, compact, (*_APPROVAL_HINTS, _APPROVAL_QUESTION_MARKER)):
+    region = _Folded.of(lines)
+    if _asks_permission(lines):
         return PaneScreen.APPROVAL
-    # Read by structure before any other marker: a dialog's footer may be cut
-    # short, the fetch dialog has none on older versions, and the prompt it shows
-    # may quote another dialog's text.
+    # Read by structure before any other marker: a footer may be cut short or
+    # absent, and the prompt may quote another dialog's text.
     if _is_ruled_approval(lines):
         return PaneScreen.APPROVAL
-    if _contains_all(region, compact, _PLAN_MARKERS):
+    if region.has(*_PLAN_MARKERS):
         return PaneScreen.PLAN
-    if _contains_all(region, compact, _QUESTION_SELECT_MARKERS) or (
-        _is_multiple_choice_tab(lines)
-    ):
+    if region.has(*_QUESTION_SELECT_MARKERS) or _is_multiple_choice_tab(lines):
         return PaneScreen.QUESTION
-    if _contains(region, compact, _TRUST_MARKER) or (
-        _contains(region, compact, _TRUST_OPTION)
-        and _contains(region, compact, _TRUST_FOOTER)
-    ):
+    if region.has(_TRUST_MARKER) or region.has(_TRUST_OPTION, _HINT_CONFIRM):
         return PaneScreen.TRUST
-    if _contains_all(region, compact, _MODEL_MARKERS):
+    if region.has(*_MODEL_MARKERS):
         return PaneScreen.MODEL_SELECTOR
-    if _contains_all(region, compact, _EFFORT_MARKERS):
+    if region.has(*_EFFORT_MARKERS):
         return PaneScreen.EFFORT_POPUP
     if _is_auto_mode_teaching(screen_lines, lines):
         return PaneScreen.AUTO_MODE_TEACHING
     return PaneScreen.OTHER
+
+
+def _asks_permission(lines: list[str]) -> bool:
+    """Whether the last "Do you want to" is followed by its options and then a
+    permission dialog's footer. Those words quoted in the transcript above a popup
+    are not: its footer or rule comes before any option."""
+    asked = [i for i, line in enumerate(lines) if _QUESTION_START_RE.match(line)]
+    if not asked:
+        return False
+    below = lines[asked[-1] + 1 :]
+    first = next((i for i, line in enumerate(below) if _OPTION_RE.match(line)), None)
+    return (
+        first is not None
+        and not any(
+            _is_column0_rule(line) or _shows_any(line, _APPROVAL_FOOTER_HINTS)
+            for line in below[:first]
+        )
+        and _Folded.of(below[first:]).has(*_APPROVAL_HINTS)
+    )
 
 
 def _is_auto_mode_teaching(screen_lines: list[str], region: list[str]) -> bool:
@@ -641,8 +641,8 @@ def _is_auto_mode_teaching(screen_lines: list[str], region: list[str]) -> bool:
     boxed layout, the active region is the popup.
     """
     top = _last_rule_index(screen_lines)
-    popup = "\n".join(screen_lines[top + 1 :] if top is not None else region)
-    return _contains_all(popup, _compact(popup), _AUTO_MODE_TEACHING_MARKERS)
+    popup = screen_lines[top + 1 :] if top is not None else region
+    return _Folded.of(popup).has(*_AUTO_MODE_TEACHING_MARKERS)
 
 
 def _is_multiple_choice_tab(lines: list[str]) -> bool:
@@ -651,9 +651,7 @@ def _is_multiple_choice_tab(lines: list[str]) -> bool:
     checkbox rows quoted above its top rule do not count."""
     top = _last_rule_index(lines)
     popup = lines[top + 1 :] if top is not None else lines
-    text = "\n".join(popup)
-    compact = _compact(text)
-    return _contains_all(text, compact, _QUESTION_TOGGLE_MARKERS) and any(
+    return _Folded.of(popup).has(*_QUESTION_TOGGLE_MARKERS) and any(
         _CHECKBOX_OPTION_RE.match(line) for line in popup
     )
 
@@ -667,12 +665,12 @@ def _question_index(lines: list[str]) -> int | None:
 
 
 def _is_ruled_approval(lines: list[str]) -> bool:
-    """A ruled block ending in a question and its Yes … No options, with nothing
-    else below them but queued messages and a footer, if any: a footer cut short
-    names no hint to read, and the fetch dialog has none on older versions.
+    """A ruled block whose "Do you want to …?" question is followed only by Yes … No
+    options, their details, queued messages and a footer, if any. Reads a dialog
+    whose footer is cut short or absent.
 
-    The last option is "No": a question popup's is its free-text row, so a
-    "Do you want to …?" question it asks is not read as a permission dialog.
+    The last option must be "No": a question popup ends in its free-text row. Its
+    footer offers navigation keys, which a permission dialog's never does.
     """
     if (question := _question_index(lines)) is None:
         return False
@@ -690,7 +688,10 @@ def _is_ruled_approval(lines: list[str]) -> bool:
             or _is_composer_line(line)
             or line.startswith(_OPTION_DETAIL_INDENT)
             or _is_scroll_hint(line)
-            or _has_hint(line, _APPROVAL_FOOTER_HINTS)
+            or (
+                _shows_any(line, _APPROVAL_FOOTER_HINTS)
+                and not _shows_any(line, (_HINT_NAVIGATE,))
+            )
             for line in below
         )
     )
@@ -698,7 +699,7 @@ def _is_ruled_approval(lines: list[str]) -> bool:
 
 def _is_scroll_hint(line: str) -> bool:
     """A "↑ …" line that is no footer: a popup's footer can start with ↑/↓ too."""
-    return line.strip().startswith(_MORE_LINES_PREFIX) and not _has_hint(
+    return line.strip().startswith(_MORE_LINES_PREFIX) and not _shows_any(
         line, _DIALOG_FOOTER_TOKENS
     )
 
@@ -726,7 +727,7 @@ def _is_interactive_line(line: str) -> bool:
     return bool(
         _OPTION_PROMPT_RE.match(line)
         or _QUESTION_RE.match(line)
-        or _has_hint(line, _INTERACTIVE_HINTS)
+        or _shows_any(line, _INTERACTIVE_HINTS)
     )
 
 
@@ -758,7 +759,7 @@ def trust_option_offset(screen: str) -> int | None:
         default=None,
     )
     trust = max(
-        (i for i, row in enumerate(rows) if _TRUST_OPTION.casefold() in row.casefold()),
+        (i for i, row in enumerate(rows) if _shows_any(row, (_TRUST_OPTION,))),
         default=None,
     )
     if selected is None or trust is None:
@@ -836,7 +837,7 @@ def parse_approval(screen: str) -> ApprovalDialog | None:
         (
             i
             for i, line in enumerate(lines[question_idx:], question_idx)
-            if _has_hint(line, _APPROVAL_FOOTER_HINTS)
+            if _shows_any(line, _APPROVAL_FOOTER_HINTS)
         ),
         len(lines),
     )
@@ -961,7 +962,7 @@ def parse_plan_dialog(screen: str) -> PlanDialog | None:
         (
             i
             for i, line in enumerate(lines[question_idx:], question_idx)
-            if _PLAN_FOOTER in line.casefold()
+            if _shows_any(line, (_PLAN_FOOTER,))
         ),
         len(lines),
     )
@@ -1074,7 +1075,7 @@ def parse_model_selector(screen: str) -> list[DialogOption] | None:
         (
             i
             for i in range(len(lines) - 1, -1, -1)
-            if "select model" in lines[i].casefold()
+            if _shows_any(lines[i], (_MODEL_TITLE,))
         ),
         0,
     )
@@ -1082,7 +1083,7 @@ def parse_model_selector(screen: str) -> list[DialogOption] | None:
         (
             i
             for i, line in enumerate(lines[start:], start)
-            if _has_hint(line, (_HINT_CANCEL,))
+            if _shows_any(line, (_HINT_CANCEL,))
         ),
         len(lines),
     )

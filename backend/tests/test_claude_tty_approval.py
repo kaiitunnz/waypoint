@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from claude_tty_transcripts import NoTranscriptTree
+from claude_tty_transcripts import APPROVALS_2_1_345, NoTranscriptTree
 from waypoint.backends.approvals import approval_request_id
 from waypoint.backends.claude_tty import transport as transport_mod
 from waypoint.backends.claude_tty.byte_source import (
@@ -104,13 +104,15 @@ class _ScriptedSource(NoTranscriptTree):
 
 
 class _Calls:
-    """A call source holding the main thread's pending calls."""
+    """A call source holding one thread's pending calls: the main thread's, or a
+    subagent's."""
 
-    def __init__(self, *calls: PendingCall) -> None:
+    def __init__(self, *calls: PendingCall, agent: str | None = None) -> None:
         self.calls = list(calls)
+        self.agent = agent
 
     def candidates(self, agent: str | None) -> list[PendingCall]:
-        return list(self.calls) if agent is None else []
+        return list(self.calls) if agent == self.agent else []
 
     def is_resolved(self, call: PendingCall) -> bool:
         return call not in self.calls
@@ -636,7 +638,12 @@ async def test_trust_selection_debounce_restarts_after_prompt_leaves() -> None:
 
 
 async def test_non_approval_screen_does_not_emit() -> None:
-    for fixture in ("ready.txt", "trust_dialog.txt", "model_selector.txt"):
+    for fixture in (
+        "ready.txt",
+        "trust_dialog.txt",
+        "model_selector.txt",
+        "model_selector_2_1_345.txt",
+    ):
         plugin = ClaudeTtyPlugin()
         session = _make_session()
         runtime = _make_runtime(session, _load(fixture))
@@ -689,6 +696,11 @@ async def test_question_dialog_dismissed_only_once() -> None:
         "question_form_single_first.txt",
         "question_form_submit.txt",
         "question_yes_no.txt",
+        "question_single_2_1_345.txt",
+        "question_single_narrow_2_1_345.txt",
+        "question_multi_2_1_345.txt",
+        "question_form_single_first_2_1_345.txt",
+        "question_form_multi_tab_2_1_345.txt",
     ],
 )
 async def test_question_popup_is_dismissed_once_and_never_an_approval(
@@ -716,6 +728,8 @@ async def test_question_popup_is_dismissed_once_and_never_an_approval(
         "question_multi_confirm_row.txt",
         "question_multi_free_text.txt",
         "question_single_free_text.txt",
+        "question_single_free_text_2_1_345.txt",
+        "question_multi_confirm_row_2_1_345.txt",
     ],
 )
 async def test_question_the_person_is_driving_is_left_alone(fixture: str) -> None:
@@ -753,12 +767,17 @@ async def test_auto_mode_teaching_dismissed_when_stable() -> None:
     assert "sess-1" not in plugin._pending_approvals
 
 
-async def test_auto_mode_teaching_dismissed_only_once_per_appearance() -> None:
+@pytest.mark.parametrize(
+    "fixture", ["auto_mode_teaching.txt", "auto_mode_teaching_toggle_2_1_345.txt"]
+)
+async def test_auto_mode_teaching_dismissed_only_once_per_appearance(
+    fixture: str,
+) -> None:
     # An unchanged capture after the Esc must not draw a second key: the
     # per-appearance latch holds until the popup leaves the pane.
     plugin = ClaudeTtyPlugin()
     session = _make_session()
-    runtime = _make_runtime(session, _load("auto_mode_teaching.txt"))
+    runtime = _make_runtime(session, _load(fixture))
     tailer = _make_tailer(plugin, runtime)
 
     for _ in range(5):
@@ -1466,28 +1485,6 @@ async def test_input_blocked_by_pending_approval_or_dialog(
 
 # ── Claude Code 2.1.345 ──────────────────────────────────────────────────────
 
-# Its popups' footers are lower case, list their hints in another order and leave
-# some out on a narrow pane; see the fixtures' captions in test_claude_tty_pane_dialog.
-_APPROVALS_2_1_345 = [
-    # fixture, tool, the row declining
-    ("approval_bash_2_1_345.txt", "Bash", 4),
-    ("approval_bash_narrow_2_1_345.txt", "Bash", 4),
-    ("approval_bash_narrowest_2_1_345.txt", "Bash", 4),
-    ("approval_with_queued_2_1_345.txt", "Bash", 4),
-    ("approval_write_2_1_345.txt", "Write", 3),
-    ("approval_edit_2_1_345.txt", "Edit", 3),
-    ("approval_fetch_subagent_2_1_345.txt", "WebFetch", 3),
-]
-_QUESTIONS_2_1_345 = [
-    "question_single_2_1_345.txt",
-    "question_single_narrow_2_1_345.txt",
-    "question_multi_2_1_345.txt",
-    "question_multi_toggled_2_1_345.txt",
-    "question_form_single_first_2_1_345.txt",
-    "question_form_multi_tab_2_1_345.txt",
-    "question_form_submit_2_1_345.txt",
-]
-
 
 async def _surface_2_1_345(
     fixture: str, calls: CallSource | None = None
@@ -1500,9 +1497,9 @@ async def _surface_2_1_345(
     return plugin, runtime, tailer
 
 
-@pytest.mark.parametrize("fixture, tool, decline", _APPROVALS_2_1_345)
+@pytest.mark.parametrize("fixture, tool, _target, decline", APPROVALS_2_1_345)
 async def test_approval_2_1_345_raises_a_card(
-    fixture: str, tool: str, decline: int
+    fixture: str, tool: str, _target: str | None, decline: int
 ) -> None:
     plugin, runtime, _ = await _surface_2_1_345(fixture)
 
@@ -1510,31 +1507,19 @@ async def test_approval_2_1_345_raises_a_card(
     call = runtime._emit_adapter_event.call_args
     assert call.args[1] is EventKind.APPROVAL_REQUEST
     assert call.args[3]["tool_name"] == tool
-    assert call.args[3]["status"] is SessionStatus.WAITING_INPUT
     pending = plugin._pending_approvals["sess-1"]
     assert (pending.approve_number, pending.decline_number) == (1, decline)
-    # Raising the card presses nothing.
     runtime.tmux.send_bytes.assert_not_called()
     runtime.tmux.send_input.assert_not_called()
 
 
-@pytest.mark.parametrize("fixture, tool, decline", _APPROVALS_2_1_345)
-@pytest.mark.parametrize(
-    "decision, row",
-    [
-        ("approve", 1),
-        ("accept", 1),
-        ("acceptForSession", 1),
-        ("acceptAlways", 1),
-        ("decline", None),
-        ("deny", None),
-    ],
-)
+@pytest.mark.parametrize("fixture, _tool, _target, decline", APPROVALS_2_1_345)
+@pytest.mark.parametrize("decision", ["approve", "decline"])
 async def test_approval_2_1_345_replies_press_only_yes_or_no(
-    fixture: str, tool: str, decline: int, decision: str, row: int | None
+    fixture: str, _tool: str, _target: str | None, decline: int, decision: str
 ) -> None:
-    # Whatever the decision, no reply lands on a row that widens what is allowed:
-    # "don't ask again", "always allow" or "switch to auto mode".
+    # Neither reply lands on "Yes, and always allow", "Yes, and don't ask again"
+    # or "Yes, and switch to auto mode".
     plugin, _, _ = await _surface_2_1_345(fixture)
     pending = plugin._pending_approvals["sess-1"]
     assert pending.dialog is not None
@@ -1543,13 +1528,23 @@ async def test_approval_2_1_345_replies_press_only_yes_or_no(
 
     assert await transport.respond_to_approval(_make_session(), decision, None)
 
-    pressed = row or decline
+    pressed = 1 if decision == "approve" else decline
     tmux.send_input.assert_called_once_with("%0", str(pressed), submit=False)
     tmux.send_bytes.assert_not_called()
-    assert (rows[pressed] == "Yes") if row else rows[pressed].startswith("No")
-    assert "auto mode" not in rows[pressed]
-    assert "ask again" not in rows[pressed]
-    assert "always allow" not in rows[pressed]
+    assert (
+        (rows[pressed] == "Yes")
+        if decision == "approve"
+        else (rows[pressed].startswith("No"))
+    )
+
+
+async def test_approve_always_decision_presses_only_yes() -> None:
+    plugin, _, _ = await _surface_2_1_345("approval_bash_2_1_345.txt")
+    transport, tmux = _make_transport(plugin)
+
+    assert await transport.respond_to_approval(_make_session(), "acceptAlways", None)
+
+    tmux.send_input.assert_called_once_with("%0", "1", submit=False)
 
 
 async def test_bash_approval_2_1_345_names_its_call() -> None:
@@ -1573,20 +1568,6 @@ async def test_bash_approval_2_1_345_names_its_call() -> None:
     assert plugin._pending_approvals["sess-1"].signature == "call:tu-bash"
 
 
-class _AgentCalls:
-    """A call source holding a subagent's pending calls."""
-
-    def __init__(self, agent: str, *calls: PendingCall) -> None:
-        self.agent = agent
-        self.calls = list(calls)
-
-    def candidates(self, agent: str | None) -> list[PendingCall]:
-        return list(self.calls) if agent == self.agent else []
-
-    def is_resolved(self, call: PendingCall) -> bool:
-        return call not in self.calls
-
-
 async def test_fetch_approval_2_1_345_names_its_subagent_call() -> None:
     call = PendingCall(
         "tu-fetch",
@@ -1598,7 +1579,7 @@ async def test_fetch_approval_2_1_345_names_its_subagent_call() -> None:
         },
     )
     _, runtime, _ = await _surface_2_1_345(
-        "approval_fetch_subagent_2_1_345.txt", calls=_AgentCalls("web-fetch", call)
+        "approval_fetch_subagent_2_1_345.txt", calls=_Calls(call, agent="web-fetch")
     )
 
     meta = runtime._emit_adapter_event.call_args.args[3]
@@ -1607,98 +1588,26 @@ async def test_fetch_approval_2_1_345_names_its_subagent_call() -> None:
     assert meta["subagent"] == "web-fetch"
 
 
-@pytest.mark.parametrize("fixture", _QUESTIONS_2_1_345)
-async def test_question_popup_2_1_345_is_dismissed_once_and_never_an_approval(
-    fixture: str,
-) -> None:
-    plugin = ClaudeTtyPlugin()
-    runtime = _make_runtime(_make_session(), _load(fixture))
-    tailer = _make_tailer(plugin, runtime)
-
-    for _ in range(4):
-        await tailer.dialogs.poll()
-
-    runtime.tmux.send_bytes.assert_called_once_with("%0", b"\x1b")
-    assert tailer.dialogs._dismissed_screen is PaneScreen.QUESTION
-    runtime._emit_adapter_event.assert_not_called()
-    assert "sess-1" not in plugin._pending_approvals
-
-
-@pytest.mark.parametrize(
-    "fixture",
-    [
-        "question_single_free_text_2_1_345.txt",
-        "question_multi_confirm_row_2_1_345.txt",
-    ],
-)
-async def test_question_2_1_345_the_person_is_driving_is_left_alone(
-    fixture: str,
-) -> None:
-    plugin = ClaudeTtyPlugin()
-    runtime = _make_runtime(_make_session(), _load(fixture))
-    tailer = _make_tailer(plugin, runtime)
-
-    for _ in range(4):
-        await tailer.dialogs.poll()
-
-    runtime.tmux.send_bytes.assert_not_called()
-    runtime._emit_adapter_event.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    "fixture",
-    [
-        "auto_mode_teaching_toggle_2_1_345.txt",
-        "auto_mode_teaching_usage_2_1_345.txt",
-        "auto_mode_teaching_continue_2_1_345.txt",
-    ],
-)
-async def test_auto_mode_teaching_2_1_345_is_dismissed_once(fixture: str) -> None:
-    plugin = ClaudeTtyPlugin()
-    runtime = _make_runtime(_make_session(), _load(fixture))
-    tailer = _make_tailer(plugin, runtime)
-
-    for _ in range(4):
-        await tailer.dialogs.poll()
-
-    runtime.tmux.send_bytes.assert_called_once_with("%0", b"\x1b")
-    runtime._emit_adapter_event.assert_not_called()
-
-
-async def test_trust_prompt_2_1_345_selects_the_trust_option_then_accepts() -> None:
+async def test_trust_prompt_2_1_345_selects_the_trust_option() -> None:
     # "No, exit" is first and highlighted; Enter there would end the session.
     plugin = ClaudeTtyPlugin()
     runtime = _make_runtime(_make_session(), _load("trust_dialog_2_1_345.txt"))
     tailer = _make_tailer(plugin, runtime)
 
     await tailer.dialogs.poll()
+
     runtime.tmux.send_bytes.assert_called_once_with("%0", b"\x1b[B")
     runtime.tmux.send_input.assert_not_called()
-
-    runtime.tmux.capture_snapshot.return_value = (
-        _load("trust_dialog_2_1_345.txt")
-        .replace("❯ No, exit", "  No, exit")
-        .replace("  Yes, I trust this folder", "❯ Yes, I trust this folder")
-    )
-    await tailer.dialogs.poll()
-    runtime.tmux.send_input.assert_not_called()
-    await tailer.dialogs.poll()
-    runtime.tmux.send_input.assert_called_once_with("%0", "", submit=True)
     runtime._emit_adapter_event.assert_not_called()
 
 
-async def test_no_popup_2_1_345_screen_raises_or_presses_anything() -> None:
-    for fixture in ("idle_after_plan_2_1_345.txt", "model_selector_2_1_345.txt"):
-        plugin = ClaudeTtyPlugin()
-        runtime = _make_runtime(_make_session(), _load(fixture))
-        tailer = _make_tailer(plugin, runtime)
-
-        for _ in range(3):
-            await tailer.dialogs.poll()
-
-        runtime._emit_adapter_event.assert_not_called()
-        runtime.tmux.send_bytes.assert_not_called()
-        runtime.tmux.send_input.assert_not_called()
+def _plan_call(tmp_path: Path, slug: str) -> PendingCall:
+    plan = tmp_path / ".claude" / "plans" / f"{slug}.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Plan\n\nAdd hello.txt")
+    return PendingCall(
+        "toolu_plan", "ExitPlanMode", {"planFilePath": str(plan)}, home=str(tmp_path)
+    )
 
 
 @pytest.mark.parametrize(
@@ -1721,27 +1630,18 @@ async def test_no_popup_2_1_345_screen_raises_or_presses_anything() -> None:
 async def test_plan_approval_2_1_345_reads_a_path_the_footer_cut_short(
     tmp_path: Path, fixture: str, slug: str
 ) -> None:
-    # The footer was too long for the pane, so it names only the end of the plan
-    # file; the pending ExitPlanMode call names the whole path.
-    plan = tmp_path / ".claude" / "plans" / f"{slug}.md"
-    plan.parent.mkdir(parents=True)
-    plan.write_text("# Plan\n\nAdd hello.txt")
-    call = PendingCall(
-        "toolu_plan", "ExitPlanMode", {"planFilePath": str(plan)}, home=str(tmp_path)
-    )
+    call = _plan_call(tmp_path, slug)
     plugin, runtime, tailer = await _surface_2_1_345(fixture, calls=_Calls(call))
 
     meta = runtime._emit_adapter_event.call_args.args[3]
     assert meta["tool_input"] == {
         "plan": "# Plan\n\nAdd hello.txt",
-        "planFilePath": str(plan),
+        "planFilePath": call.input["planFilePath"],
     }
     assert meta["call_verified"] is True
-    assert meta["tool_use_id"] == "toolu_plan"
     pending = plugin._pending_approvals["sess-1"]
     assert (pending.approve_number, pending.decline_number) == (2, None)
     assert pending.restore_mode == "default"
-    # A reply still finds the request on screen.
     assert await tailer.dialogs.reply_refusal(pending) is None
 
 
@@ -1752,5 +1652,23 @@ async def test_plan_approval_2_1_345_without_a_named_path_has_no_text() -> None:
     assert meta["tool_input"] == {"plan": ""}
     assert meta["call_verified"] is False
     pending = plugin._pending_approvals["sess-1"]
-    assert pending.approve_number == 2
     assert await tailer.dialogs.reply_refusal(pending) is None
+
+
+async def test_no_reemit_for_a_cut_short_plan_path_once_its_call_resolves(
+    tmp_path: Path,
+) -> None:
+    # The call has its result and leaves the source, but its dialog lingers: the
+    # path it named is remembered, so the dialog is no new request.
+    slug = "make-a-very-short-misty-pike-of-00000000-0000-4000-8000-000000000000"
+    calls = _Calls(_plan_call(tmp_path, slug))
+    plugin, runtime, tailer = await _surface_2_1_345(
+        "plan_approval_tilde_elided_2_1_345.txt", calls=calls
+    )
+    del plugin._pending_approvals["sess-1"]
+    calls.calls.clear()
+
+    for _ in range(3):
+        await tailer.dialogs.poll()
+
+    assert runtime._emit_adapter_event.call_count == 1

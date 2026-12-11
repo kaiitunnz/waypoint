@@ -1,11 +1,3 @@
- ▐▛███▛█   Claude Code v2.1.345
-▝▜██████▀  Haiku 5.5 · Claude Pro
- ▝▝   ▝▝   /tmp/probe/repo
-
-⚠ Notice · run /login to renew
-
-❯ Run exactly this shell command, nothing else: mkdir /tmp/probe/repo/qd2
-
 ● Bash(mkdir /tmp/probe/repo/qd2)
   ⎿  Waiting…
 

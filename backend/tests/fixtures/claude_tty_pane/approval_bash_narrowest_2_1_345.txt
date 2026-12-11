@@ -1,19 +1,3 @@
-           Claude Code
-           v2.1.345
- ▐▛███▛█   Haiku 5.5
-▝▜██████▀  Claude Pro
- ▝▝   ▝▝   /…/tmp/probe/w
-           ork
-
-⚠ Notice · run /login to renew
-
-❯ Run exactly this shell
-  command, nothing else:
-  touch narrow3
-
-● Bash(touch narrow3)
-  ⎿  Waiting…
-
 ────────────────────────────
  Bash command
  Create empty file named

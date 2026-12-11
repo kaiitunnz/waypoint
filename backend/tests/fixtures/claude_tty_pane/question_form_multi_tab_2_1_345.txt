@@ -1,24 +1,3 @@
- ▐▛███▛█   Claude Code v2.1.345
-▝▜██████▀  Haiku 5.5 · Claude Pro
- ▝▝   ▝▝   /tmp/probe/repo
-
-⚠ Notice · run /login to renew
-
-❯ Call the AskUserQuestion tool once with a single question 'Which color do you prefer?' and three options: Red, Green,
-  Blue (header Color, single choice). Do nothing else.
-
-● Declined to answer Claude's questions:
-  ⎿  · Which color do you prefer? (Red / Green / Blue)
-
-❯ Call the AskUserQuestion tool once with a single multiSelect question 'Which toppings?' with options Cheese, Olives,
-  Onions (header Toppings). Do nothing else.
-
-● Declined to answer Claude's questions:
-  ⎿  · Which toppings? (Cheese / Olives / Onions)
-
-❯ Call the AskUserQuestion tool once with TWO questions: first single choice 'Which language?' options Python, Rust
-  (header Lang); second multiSelect 'Which tools?' options Git, Docker (header Tools). Do nothing else.
-
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   Ask  Lang ✔   Tools   Submit
 

@@ -1,15 +1,3 @@
- ▐▛███▛█   Claude Code v2.1.345
-▝▜██████▀  Haiku 5.5 · Claude Pro
- ▝▝   ▝▝   /…/tmp/probe/work
-
-⚠ Notice · run /login to renew
-
-❯ Run exactly this shell command,
-  nothing else: touch narrow1
-
-● Bash(touch narrow1)
-  ⎿  Waiting…
-
 ────────────────────────────────────────
  Bash command
  Create empty file narrow1

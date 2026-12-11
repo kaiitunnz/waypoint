@@ -1,15 +1,3 @@
- ▐▛███▛█   Claude Code v2.1.345
- ▐▛███▛█   Claude Code v2.1.345
-▝▜██████▀  Haiku 5.5 · Claude Pro
- ▝▝   ▝▝   /…/tmp/probe/work2
-
-⚠ Notice · run /login to renew
-
-❯ /model
-  ⎿  Kept model as Haiku 5.5
-
-❯ /effort
-
 ────────────────────────────────────────
   Effort
 

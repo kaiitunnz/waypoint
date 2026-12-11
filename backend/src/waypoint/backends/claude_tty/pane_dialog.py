@@ -617,14 +617,21 @@ def classify(screen: str) -> PaneScreen:
 
 def _asks_permission(lines: list[str]) -> bool:
     """Whether the footer under the last option of the last "Do you want to"
-    question is a permission dialog's. A dialog quoted in the transcript above a
-    popup is followed by that popup's own options and footer."""
+    question is a permission dialog's, with no rule below it. A dialog quoted in
+    the transcript above a popup is followed by that popup's own options, footer or
+    top rule."""
     asked = [i for i, line in enumerate(lines) if _QUESTION_START_RE.match(line)]
     if not asked:
         return False
     below = lines[asked[-1] + 1 :]
-    options = [i for i, line in enumerate(below) if _OPTION_RE.match(line)]
-    return bool(options) and _Folded.of(below[options[-1] + 1 :]).has(
+    # Queued messages below the footer are not options.
+    while below and (not below[-1].strip() or below[-1].lstrip().startswith("❯")):
+        below.pop()
+    option_rows = [i for i, line in enumerate(below) if _OPTION_RE.match(line)]
+    if not option_rows:
+        return False
+    footer = below[option_rows[-1] + 1 :]
+    return not any(map(_is_column0_rule, footer)) and _Folded.of(footer).has(
         _HINT_AMEND, _HINT_CANCEL
     )
 

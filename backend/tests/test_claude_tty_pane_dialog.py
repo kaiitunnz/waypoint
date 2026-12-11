@@ -312,8 +312,10 @@ def test_approval_and_plan_keep_precedence_over_a_question_footer() -> None:
     approval = _load("approval_bash.txt").replace(
         " Do you want to proceed?", f"{extra} Do you want to proceed?"
     )
-    plan = _load("plan_approval.txt") + extra
-    assert extra in approval
+    plan = _load("plan_approval.txt").replace(
+        "Would you like to proceed", f"{extra}Would you like to proceed"
+    )
+    assert extra in approval and extra in plan
     assert classify(approval) is PaneScreen.APPROVAL
     assert classify(plan) is PaneScreen.PLAN
 
@@ -1537,6 +1539,21 @@ def test_approval_footer_order_does_not_matter(fixture: str) -> None:
     assert reordered.options == approval.options
 
 
+def test_numbered_queued_messages_below_the_footer_are_no_options() -> None:
+    screen = _load("approval_with_queued.txt")
+    queued = [
+        line for line in screen.splitlines() if line.lstrip().startswith("❯ QMSG")
+    ]
+    assert queued
+    numbered = screen
+    for number, line in enumerate(queued, 1):
+        numbered = numbered.replace(line, f"  ❯ {number}. fix the typo")
+    assert numbered != screen
+    assert classify(numbered) is PaneScreen.APPROVAL
+    assert (dialog := parse_approval(numbered)) is not None
+    assert [option.number for option in dialog.options] == [1, 2, 3]
+
+
 # ── Claude Code 2.1.345 ──
 
 
@@ -1615,7 +1632,7 @@ def test_quoted_popup_text_above_the_composer_is_no_popup_2_1_345() -> None:
 def _quoting_above_the_popup(screen: str, border: str, *quoted: str) -> str:
     """``screen`` with transcript lines above its popup's top border."""
     lines = screen.splitlines()
-    top = max(i for i, line in enumerate(lines) if line.startswith(border))
+    top = next(i for i, line in enumerate(lines) if line.startswith(border))
     return "\n".join([*lines[:top], *quoted, *lines[top:]]) + "\n"
 
 
@@ -1624,6 +1641,7 @@ def _quoting_above_the_popup(screen: str, border: str, *quoted: str) -> str:
     [
         ("question_single_2_1_345.txt", "─" * 20, PaneScreen.QUESTION),
         ("question_multi_2_1_345.txt", "─" * 20, PaneScreen.QUESTION),
+        ("effort_popup_2_1_345.txt", "─" * 20, PaneScreen.EFFORT_POPUP),
         ("plan_approval_2_1_345.txt", "▔", PaneScreen.PLAN),
     ],
 )

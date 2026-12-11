@@ -120,7 +120,11 @@
 }
 
 .table {
-  overflow-x: auto;
+  composes: scroller from "./ScrollFit.module.css";
+  --column-gap: 10px;
+  /* `cqw` lets a long URL's column fit beside a label on a phone. */
+  --content-cap: calc(min(22rem, 60cqw) - var(--column-gap));
+
   margin-top: 6px;
 }
 
@@ -129,12 +133,38 @@
   font-size: var(--f-meta);
 }
 
+/* Under the message's `anywhere`, a column can shrink to one character. */
 .table th,
 .table td {
-  padding: 3px 10px 3px 0;
+  min-width: 5rem;
+  padding: 3px var(--column-gap) 3px 0;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+/* On the cell itself a `max-width` also holds the column under a formula. An image keeps its
+   own size inside a capped box, so it takes the cap too. */
+.cell,
+.table img {
+  max-width: var(--content-cap);
+}
+
+/* A block box here would put each cell of a copied row on its own line. */
+.cell {
+  display: inline-block;
+  vertical-align: top;
+}
+
+/* An empty inline block still takes a line. */
+.cell:empty {
+  display: none;
+}
+
+/* KaTeX cannot wrap a fraction or a bracketed expression. */
+.cell:has(:global(.katex)) {
+  min-width: min-content;
 }
 
 .table th {

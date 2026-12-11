@@ -32,12 +32,9 @@
   margin: 9px 6px 0 4px;
 }
 
-/* Never `overflow: auto`: WebKit can add that scrollbar after layout without moving what follows,
-   so it covers the next line. A block whose code fits has `data-fit` and no scrollbar. */
 .pre {
+  composes: scroller from "./ScrollFit.module.css";
   margin: 0;
-  overflow-x: scroll;
-  overflow-y: hidden;
   font-family: var(--mono);
   font-size: var(--f-diff);
   line-height: var(--lh-diff);
@@ -53,10 +50,6 @@
 .withGutter .pre {
   padding: 8px 2px 8px 12px;
   border-radius: 8px 0 0 8px;
-}
-
-.pre[data-fit] {
-  overflow: clip;
 }
 
 .pre code {

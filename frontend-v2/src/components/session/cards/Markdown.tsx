@@ -77,6 +77,18 @@ function MarkdownTable({ children }: ComponentPropsWithoutRef<"table">) {
   );
 }
 
+// The column cap sits on a block inside the cell, which a formula can widen. `style` is the
+// column's alignment.
+function markdownCell(Tag: "td" | "th") {
+  return function MarkdownCell({ style, children }: ComponentPropsWithoutRef<"td">) {
+    return (
+      <Tag style={style}>
+        <div className={styles.cell}>{children}</div>
+      </Tag>
+    );
+  };
+}
+
 const COMPONENTS: Components = {
   a: MarkdownAnchor,
   img: MarkdownImage,
@@ -84,6 +96,8 @@ const COMPONENTS: Components = {
     return <CodeBlock className={styles.codeblock}>{children}</CodeBlock>;
   },
   table: MarkdownTable,
+  td: markdownCell("td"),
+  th: markdownCell("th"),
   ol({ node, start, style, children, ...props }) {
     const items = node?.children.filter((child) => child.type === "element" && child.tagName === "li").length ?? 1;
     const markerStyle = { ...style, "--ol-marker-digits": orderedListMarkerDigits(start, items) } as CSSProperties;

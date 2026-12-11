@@ -121,9 +121,9 @@
 
 .table {
   composes: scroller from "./ScrollFit.module.css";
-  /* `cqw` lets a long URL's column fit beside a label on a phone. */
-  --column-cap: min(22rem, 60cqw);
   --column-gap: 10px;
+  /* `cqw` lets a long URL's column fit beside a label on a phone. */
+  --content-cap: calc(min(22rem, 60cqw) - var(--column-gap));
 
   margin-top: 6px;
 }
@@ -137,7 +137,6 @@
 .table th,
 .table td {
   min-width: 5rem;
-  max-width: var(--column-cap);
   padding: 3px var(--column-gap) 3px 0;
   border-bottom: 1px solid var(--line);
   text-align: left;
@@ -145,9 +144,16 @@
   overflow-wrap: break-word;
 }
 
-/* A cell's cap does not shrink an image, which would paint over the next column. */
+/* On the cell itself a `max-width` also holds the column under a formula. An image keeps its
+   own size inside a capped block, so it takes the cap too. */
+.cell,
 .table img {
-  max-width: calc(var(--column-cap) - var(--column-gap));
+  max-width: var(--content-cap);
+}
+
+/* KaTeX cannot wrap a fraction or a bracketed expression. */
+.cell:has(:global(.katex)) {
+  min-width: min-content;
 }
 
 .table th {

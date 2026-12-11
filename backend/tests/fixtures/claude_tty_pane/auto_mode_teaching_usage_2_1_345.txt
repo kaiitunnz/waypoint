@@ -1,0 +1,118 @@
+ ▐▛███▛█   Claude Code v2.1.345
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   /tmp/probe/repo
+
+⚠ Notice · run /login to renew
+
+❯ Call the AskUserQuestion tool once with a single question 'Which color do you prefer?' and three options: Red, Green,
+  Blue (header Color, single choice). Do nothing else.
+
+● Declined to answer Claude's questions:
+  ⎿  · Which color do you prefer? (Red / Green / Blue)
+
+❯ Call the AskUserQuestion tool once with a single multiSelect question 'Which toppings?' with options Cheese, Olives,
+  Onions (header Toppings). Do nothing else.
+
+● Declined to answer Claude's questions:
+  ⎿  · Which toppings? (Cheese / Olives / Onions)
+
+❯ Call the AskUserQuestion tool once with TWO questions: first single choice 'Which language?' options Python, Rust
+  (header Lang); second multiSelect 'Which tools?' options Git, Docker (header Tools). Do nothing else.
+
+  ⎿  · Which color do you prefer? (Red / Green / Blue)
+
+❯ Call the AskUserQuestion tool once with a single multiSelect question 'Which toppings?' with options Cheese, Olives,
+  Onions (header Toppings). Do nothing else.
+
+● Declined to answer Claude's questions:
+  ⎿  · Which toppings? (Cheese / Olives / Onions)
+
+❯ Call the AskUserQuestion tool once with TWO questions: first single choice 'Which language?' options Python, Rust
+  (header Lang); second multiSelect 'Which tools?' options Git, Docker (header Tools). Do nothing else.
+
+● Declined to answer Claude's questions:
+  ⎿  · Which language? (Python / Rust)
+     · Which tools? (Git / Docker)
+
+❯ Call the AskUserQuestion tool once with a single question 'Which layout?' (header Layout) with two options, each
+  having a multi-line markdown preview field: 'Grid' with preview a small ASCII grid of 3 lines, and 'List' with
+  preview a 3-line bullet list. Do nothing else.
+
+● Declined to answer Claude's questions:
+  ⎿  · Which layout? (Grid / List)
+
+❯ Call the AskUserQuestion tool once with one question 'Which layout?' (header Layout), two options with label Grid and
+  List, a short description each, and ALSO set the optional 'preview' field of each option to a multi-line string (use
+  having a multi-line markdown preview field: 'Grid' with preview a small ASCII grid of 3 lines, and 'List' with
+  preview a 3-line bullet list. Do nothing else.
+
+● Declined to answer Claude's questions:
+  ⎿  · Which layout? (Grid / List)
+
+❯ Call the AskUserQuestion tool once with one question 'Which layout?' (header Layout), two options with label Grid and
+  List, a short description each, and ALSO set the optional 'preview' field of each option to a multi-line string (use
+  real newlines, not backticks): for Grid a 3-line ASCII box, for List three lines starting with '-'. Do nothing else.
+
+● I've stopped calling the tool. The last four attempts were each rejected or interrupted, so I don't want to keep
+  retrying without knowing what you want.
+
+  One problem with the last request: the AskUserQuestion schema I have doesn't include a preview field on options (only
+  label and description). If I add it, the call will likely fail validation. Here are two ways forward:
+
+  1. I put the ASCII grid and bullet list inside each option's description as markdown. That's the closest the tool
+     supports.
+  2. I skip the tool and show the two layouts as text in my reply.
+
+  Also, if the rejections mean you want me to stop asking questions, tell me and I'll proceed without the prompt.
+
+✻ Baked for 3s · done 8:55 AM
+
+❯ Run exactly this shell command, nothing else: mkdir /tmp/probe/repo/probe_subdir
+
+● Bash(mkdir /tmp/probe/repo/probe_subdir)
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ Create a new file named probe_out.txt in the current directory containing exactly the text: probe-probe. Use the
+  Write tool.
+
+● Write(probe_out.txt)
+  ⎿  Rejected write to probe_out.txt
+      1 probe-probe
+
+❯ In edit_me.txt in the current directory replace the line 'beta' with 'BETA'. Use the Edit tool, nothing else.
+
+● Update(edit_me.txt)
+  ⎿  Rejected update to edit_me.txt
+      1  alpha
+      2 -beta
+      2 +BETA
+      3  gamma
+
+❯ Use the WebFetch tool to fetch https://example.org/ and say its title. Nothing else.
+
+● Fetch(https://example.org/)
+  ⎿  Interrupted · What should Claude do instead?
+
+● The web-fetch agent call was interrupted before it ran, so I don't have the title of ]8;id=14c0kke;https://example.org/\https://example.org/]8;;\. WebFetch
+  isn't available in this session; the system message pointed me to the web-fetch agent, and I tried that, but you
+  interrupted it.
+
+  If you want me to retry the fetch, say so and I'll run it again.
+
+✻ Sautéed for 7s · done 8:59 AM
+
+❯ /auto-mode-setup
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Claude Code reads this project, your recent Claude sessions, and optionally your shell history and other
+  repositories. Claude analyzes this data and customizes auto mode to make better decisions.
+
+  ❯ How you use Claude here     ‹ Mixed ›
+    Also scan shell history     on
+    Also scan your other repos  off
+
+    Continue
+
+  ↑/↓ to navigate · ←/→ to adjust · esc to cancel

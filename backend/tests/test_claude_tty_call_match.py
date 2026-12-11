@@ -94,6 +94,42 @@ SHOWN: list[tuple[str, str, dict[str, Any]]] = [
         "Edit",
         {"file_path": f"{CWD}/notes.txt", "old_string": "beta", "new_string": "BETA"},
     ),
+    # Claude Code 2.1.345.
+    (
+        "approval_bash_2_1_345.txt",
+        "Bash",
+        {
+            "command": "mkdir /tmp/probe/repo/probe_subdir",
+            "description": "Create probe_subdir directory in work folder",
+        },
+    ),
+    (
+        "approval_with_queued_2_1_345.txt",
+        "Bash",
+        {
+            "command": "mkdir /tmp/probe/repo/qd2",
+            "description": "Create directory qd2 under probe work folder",
+        },
+    ),
+    (
+        "approval_write_2_1_345.txt",
+        "Write",
+        {"file_path": f"{CWD}/probe_out.txt", "content": "probe-probe"},
+    ),
+    (
+        "approval_edit_2_1_345.txt",
+        "Edit",
+        {"file_path": f"{CWD}/edit_me.txt", "old_string": "beta", "new_string": "BETA"},
+    ),
+    (
+        "approval_fetch_subagent_2_1_345.txt",
+        "WebFetch",
+        {
+            "url": "https://example.org/",
+            "prompt": "What is the exact text of the HTML <title> element of this "
+            "page? Reply with only the title string.",
+        },
+    ),
     ("approval_read_wrapped.txt", "Read", SHOWN_READ),
     (
         "approval_notebook.txt",

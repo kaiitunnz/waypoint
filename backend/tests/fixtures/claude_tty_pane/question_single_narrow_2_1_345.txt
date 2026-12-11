@@ -1,0 +1,22 @@
+ ▐▛███▛█   Claude Code v2.1.345
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   /…/tmp/probe/work
+
+⚠ Notice · run /login to renew
+
+❯ Call the AskUserQuestion tool once
+  with a single question 'Which color?'
+  and options: Red, Green (header
+  Color). Nothing else.
+
+────────────────────────────────────────
+  Ask · Color
+
+  Which color?
+  ❯ 1. Red
+       Red
+    2. Green
+       Green
+    3. Type something else
+
+  enter to select · esc to cancel

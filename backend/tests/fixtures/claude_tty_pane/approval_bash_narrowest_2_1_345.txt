@@ -1,0 +1,38 @@
+           Claude Code
+           v2.1.345
+ ▐▛███▛█   Haiku 5.5
+▝▜██████▀  Claude Pro
+ ▝▝   ▝▝   /…/tmp/probe/w
+           ork
+
+⚠ Notice · run /login to renew
+
+❯ Run exactly this shell
+  command, nothing else:
+  touch narrow3
+
+● Bash(touch narrow3)
+  ⎿  Waiting…
+
+────────────────────────────
+ Bash command
+ Create empty file named
+ narrow3
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch narrow3
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow
+      access to /tmp/pr
+      obe/repo from
+      this project
+   3. Yes, and switch to
+      auto mode · auto mode
+      handles these
+      prompts for you
+   4. No
+
+ tab to am… · esc to cancel

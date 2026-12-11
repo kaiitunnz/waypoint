@@ -13,8 +13,12 @@ A permission dialog is a ruled block: a solid rule, a heading naming the tool
 rules, a "Do you want to …?" question, numbered options and, usually, a footer.
 The solid rule spans the pane, so it gives the width the text was wrapped to.
 
-Verified against fixtures captured from Claude Code 2.1.177 to 2.1.339 in
+Verified against fixtures captured from Claude Code 2.1.177 to 2.1.345 in
 ``tests/fixtures/claude_tty_pane/``.
+
+Key hints (``esc to cancel``, ``enter to select`` ...) are matched one by one and
+without regard to case: a footer lists them in no fixed order, in either case, and
+a narrow pane drops some.
 """
 
 import hashlib
@@ -43,63 +47,72 @@ class PaneScreen(StrEnum):
     OTHER = "other"
 
 
-# Footer signatures uniquely identify each popup. The approval and trust dialogs
-# both end in "Esc to cancel", so the distinguishing token is "Tab to amend"
-# (approval) vs "Enter to confirm" anchored to the trust question.
-#
+# Key hints, in lower case: each is matched on its own, ignoring case and, as the
+# compact form of the screen allows, wrapping. A footer lists them in no fixed
+# order, and a narrow pane leaves some out, so no marker spans two of them.
+_HINT_CANCEL = "esc to cancel"
+_HINT_AMEND = "tab to amend"
+_HINT_SELECT = "enter to select"
+_HINT_TOGGLE = "space to toggle"
+_HINT_CONFIRM = "enter to confirm"
+_HINT_CONTINUE = "enter to continue"
+_HINT_ADJUST = "←/→ to adjust"
 # Anchors are matched in both their literal form and a whitespace-stripped
 # ("compact") form, so a dialog that wraps or pads differently at the rendered
 # width still classifies — box-drawn popups reflow and a raw substring match is
 # brittle to that.
-_APPROVAL_FOOTER = "Esc to cancel · Tab to amend"
+#
+# Every popup ends in "esc to cancel", so what tells one from another is the
+# rest of its footer or its title: "tab to amend" for a permission dialog,
+# "enter to select" for a question.
+_APPROVAL_HINTS = (_HINT_AMEND, _HINT_CANCEL)
 _APPROVAL_QUESTION_MARKER = "Do you want to"
 # The AskUserQuestion popup. We only need to recognize it — the dialog is
 # dismissed with Esc so the TUI flushes the structured questions to the
 # transcript, which is surfaced from there rather than parsed off the pane. Every
-# tab ends in "Esc to cancel"; the single-choice, review and preview/notes tabs
-# add "Enter to select" (unique to this popup among the screens we classify, as of
-# the fixture-pinned Claude Code version), the multiple-choice tab "Space to
+# tab ends in "esc to cancel"; the single-choice, review and preview/notes tabs
+# add "enter to select" (unique to this popup among the screens we classify, as of
+# the fixture-pinned Claude Code version), the multiple-choice tab "space to
 # toggle". With the cursor on the confirm row or in the free-text row the footer
 # has neither, and the popup is left alone so a person driving it is not sent
 # Esc. The navigation hint and the "Type something" option vary by arity and
 # preview, so neither is a marker.
-_QUESTION_SELECT_MARKERS = ("Enter to select", "Esc to cancel")
-_QUESTION_TOGGLE_MARKERS = ("Space to toggle", "Esc to cancel")
+_QUESTION_SELECT_MARKERS = (_HINT_SELECT, _HINT_CANCEL)
+_QUESTION_TOGGLE_MARKERS = (_HINT_TOGGLE, _HINT_CANCEL)
 # Other popups bind Space too, so a multiple-choice tab is also read by its
 # numbered checkbox rows.
 _CHECKBOX_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?\d+\.\s+\[.\]")
 # The ExitPlanMode dialog the TUI raises in plan mode. It carries neither the
-# approval footer ("Tab to amend") nor a question footer ("Enter to select"),
-# so it falls through to OTHER unless recognized here. Two co-located substrings
-# of its prompt anchor it — "ready to execute" guards against a bare "Would you
+# approval hint ("tab to amend") nor a question one ("enter to select"), so it
+# falls through to OTHER unless recognized here. Two co-located parts of its
+# prompt anchor it — the hint under its options guards against a bare "Would you
 # like to proceed?" an agent merely quoted. Verified against
-# ``tests/fixtures/claude_tty_pane/plan_approval.txt`` (Claude Code 2.1.186).
-_PLAN_MARKERS = ("ready to execute", "Would you like to proceed")
-_MODEL_FOOTER = "Enter to set as default"
-_MODEL_MARKER = "Select model"
-_EFFORT_FOOTER = "←/→ to adjust · Enter to confirm"
-_EFFORT_MARKER = "Effort"
-# The first-run auto-mode consent modal. Title and full footer are both required
-# to classify: the footer's "Esc to cancel" is shared with other dialogs, so the
-# title is what keeps an adjacent screen from being cancelled by a partial match.
-_AUTO_MODE_TEACHING_TITLE = "Teach auto mode about your environment?"
-_AUTO_MODE_TEACHING_FOOTER = "←/→ to change usage · Enter to continue · Esc to cancel"
+# ``tests/fixtures/claude_tty_pane/plan_approval*.txt``.
+_PLAN_FOOTER = "to approve with this feedback"
+_PLAN_MARKERS = ("Would you like to proceed", _PLAN_FOOTER)
+_MODEL_MARKERS = ("Select model", _HINT_CANCEL)
+_EFFORT_MARKERS = ("Effort", _HINT_ADJUST, _HINT_CANCEL)
+# The first-run auto-mode consent modal. The title and "esc to cancel" are both
+# required to classify: the hint is shared with other dialogs, so the title is
+# what keeps an adjacent screen from being cancelled by a partial match. The rest
+# of its footer follows the highlighted row.
+_AUTO_MODE_TEACHING_MARKERS = ("Teach auto mode about your environment?", _HINT_CANCEL)
 _TRUST_MARKER = "Is this a project you created or one you trust?"
 # Claude Code 2.1.331 lists "No, exit" first, preselected and unnumbered. Its
 # ``❯`` row reads as a composer prompt, so the active region starts below the
 # question; the trust option and footer under it still identify the prompt.
 _TRUST_OPTION = "Yes, I trust this folder"
-_TRUST_FOOTER = "Enter to confirm"
+_TRUST_FOOTER = _HINT_CONFIRM
 
 _OPTION_RE = re.compile(r"^\s*(❯)?\s*(\d+)\.\s+(.*\S)\s*$")
 _QUESTION_RE = re.compile(r"^\s*(Do you want to .*\?)\s*$", re.MULTILINE)
 _PLAN_QUESTION_RE = re.compile(r"Would you like to proceed\?")
 # The plan file the dialog footer names ("… · ~/.claude/plans/<slug>.md"), in
-# whichever config dir the session runs with.
-_PLAN_PATH_RE = re.compile(r"(?:^|·)\s*((?:~|/)[^·]*/plans/[^/·]+\.md)")
-# Sub-hint line that sits directly below the plan options; bounds the option
-# slice so it is not scanned past the interactive rows.
-_PLAN_FOOTER = "to approve with this feedback"
+# whichever config dir the session runs with. A footer too long for the pane cuts
+# the path short with "…", at its start or in its middle.
+_PLAN_PATH_RE = re.compile(
+    r"(?:^|·)\s*((?:~|/)[^·…]*/plans/[^/·]+\.md|[^·]*…[^·]*\.md)"
+)
 # The live composer is a ``❯`` prompt at the start of the line (after any pad).
 # A ``❯`` embedded mid-line is content — a diff-preview row, a quoted glyph, a
 # command — not a prompt, and must not be read as one. A dialog's selected
@@ -110,23 +123,28 @@ _OPTION_PROMPT_RE = re.compile(r"^\s*❯\s*\d+\.")
 
 # Footer tokens marking the bottom edge of a live inline dialog. A trailing run of
 # blank / leading-❯ lines resting on one is queued-message or free-text-field
-# output, not the composer. "Esc to cancel" ends every inline dialog `classify`
-# recognizes but the fetch one, which has no footer: its last option ends "(esc)".
-# The plan dialog is a full-pane overlay with nothing below its footer, so it
-# needs no token.
-_DIALOG_FOOTER_TOKENS = ("Esc to cancel", "(esc)")
+# output, not the composer. "esc to cancel" ends every inline dialog `classify`
+# recognizes but the fetch one on older versions, which has no footer: its last
+# option ends "(esc)". The plan dialog is a full-pane overlay with nothing below
+# its footer, so it needs no token.
+_DIALOG_FOOTER_TOKENS = (_HINT_CANCEL, "(esc)")
+# What a permission dialog's footer holds; none of it is part of an option.
+_APPROVAL_FOOTER_HINTS = (_HINT_CANCEL, _HINT_AMEND, _HINT_CONFIRM)
 # Key hints an interactive popup shows, for popups no marker above names.
 _INTERACTIVE_HINTS = (
-    "Esc to cancel",
-    "Enter to confirm",
-    "Enter to select",
-    "Enter to continue",
+    _HINT_CANCEL,
+    _HINT_CONFIRM,
+    _HINT_SELECT,
+    _HINT_CONTINUE,
     "(esc)",
 )
 # The composer's top and bottom borders: full-width rules of this character.
 _RULE_CHAR = "─"
 _MIN_RULE_WIDTH = 20
 _DASHED_RULE_RE = re.compile(r"[╌─]{20,}")
+# The hint a heading line ends with, right-aligned, where the footer has no room
+# for it.
+_REPORT_HINT_RE = re.compile(r"\s{2,}ctrl\+x r to report unwanted prompt\s*$", re.I)
 # Where a subagent's suffix starts on the heading line, and the suffix whole.
 _AGENT_MARK_RE = re.compile(r"(?<= )·(?= from\b|$)")
 _AGENT_SUFFIX_RE = re.compile(r"· from the (.+?) agent")
@@ -164,7 +182,19 @@ def _compact(text: str) -> str:
 
 
 def _contains(screen: str, screen_compact: str, marker: str) -> bool:
-    return marker in screen or _compact(marker) in screen_compact
+    """Whether ``marker`` is on the screen, in whatever case."""
+    marker = marker.casefold()
+    return marker in screen.casefold() or _compact(marker) in screen_compact.casefold()
+
+
+def _contains_all(screen: str, screen_compact: str, markers: tuple[str, ...]) -> bool:
+    return all(_contains(screen, screen_compact, marker) for marker in markers)
+
+
+def _has_hint(line: str, hints: tuple[str, ...]) -> bool:
+    """Whether ``line`` shows one of the key hints, in whatever case."""
+    folded = line.casefold()
+    return any(hint in folded for hint in hints)
 
 
 def joined(lines: list[str]) -> str:
@@ -293,7 +323,13 @@ class PlanDialog:
     """
 
     options: list[DialogOption]
+    # The plan file as the footer shows it: whole, or cut short with "…" where the
+    # footer is too long for the pane.
     plan_path: str | None
+
+    @property
+    def path_elided(self) -> bool:
+        return self.plan_path is not None and "…" in self.plan_path
 
     @property
     def manual_option(self) -> DialogOption | None:
@@ -370,7 +406,7 @@ def _rests_on_dialog_footer(lines: list[str], run_end: int) -> int | None:
     j = run_end
     while j >= 0 and (not lines[j].strip() or _is_composer_line(lines[j])):
         j -= 1
-    if j >= 0 and any(token in lines[j] for token in _DIALOG_FOOTER_TOKENS):
+    if j >= 0 and _has_hint(lines[j], _DIALOG_FOOTER_TOKENS):
         return j
     return None
 
@@ -566,41 +602,47 @@ def classify(screen: str) -> PaneScreen:
     # Match only within the active region (the bottom-most dialog/composer block),
     # not the whole pane: substring/compact matching against scrollback would let
     # a marker quoted in transcript content read as a live dialog.
-    lines = _active_region(_strip_ansi(screen).splitlines())
+    screen_lines = _strip_ansi(screen).splitlines()
+    lines = _active_region(screen_lines)
     region = "\n".join(lines)
     compact = _compact(region)
-    if _contains(region, compact, _APPROVAL_FOOTER) and _contains(
-        region, compact, _APPROVAL_QUESTION_MARKER
-    ):
+    if _contains_all(region, compact, (*_APPROVAL_HINTS, _APPROVAL_QUESTION_MARKER)):
         return PaneScreen.APPROVAL
-    # Read by structure before any other marker: the fetch dialog has no footer,
-    # and the prompt it shows may quote another dialog's text.
-    if _is_footerless_approval(lines):
+    # Read by structure before any other marker: a dialog's footer may be cut
+    # short, the fetch dialog has none on older versions, and the prompt it shows
+    # may quote another dialog's text.
+    if _is_ruled_approval(lines):
         return PaneScreen.APPROVAL
-    if all(_contains(region, compact, marker) for marker in _PLAN_MARKERS):
+    if _contains_all(region, compact, _PLAN_MARKERS):
         return PaneScreen.PLAN
-    if all(
-        _contains(region, compact, marker) for marker in _QUESTION_SELECT_MARKERS
-    ) or _is_multiple_choice_tab(lines):
+    if _contains_all(region, compact, _QUESTION_SELECT_MARKERS) or (
+        _is_multiple_choice_tab(lines)
+    ):
         return PaneScreen.QUESTION
     if _contains(region, compact, _TRUST_MARKER) or (
         _contains(region, compact, _TRUST_OPTION)
         and _contains(region, compact, _TRUST_FOOTER)
     ):
         return PaneScreen.TRUST
-    if _contains(region, compact, _MODEL_FOOTER) and _contains(
-        region, compact, _MODEL_MARKER
-    ):
+    if _contains_all(region, compact, _MODEL_MARKERS):
         return PaneScreen.MODEL_SELECTOR
-    if _contains(region, compact, _EFFORT_FOOTER) and _contains(
-        region, compact, _EFFORT_MARKER
-    ):
+    if _contains_all(region, compact, _EFFORT_MARKERS):
         return PaneScreen.EFFORT_POPUP
-    if _contains(region, compact, _AUTO_MODE_TEACHING_TITLE) and _contains(
-        region, compact, _AUTO_MODE_TEACHING_FOOTER
-    ):
+    if _is_auto_mode_teaching(screen_lines, lines):
         return PaneScreen.AUTO_MODE_TEACHING
     return PaneScreen.OTHER
+
+
+def _is_auto_mode_teaching(screen_lines: list[str], region: list[str]) -> bool:
+    """Whether the popup below the last rule is the auto-mode consent modal.
+
+    Its highlighted row is an unnumbered ``❯`` one, which reads as a composer
+    prompt and starts the active region below the title. Without a rule, as in the
+    boxed layout, the active region is the popup.
+    """
+    top = _last_rule_index(screen_lines)
+    popup = "\n".join(screen_lines[top + 1 :] if top is not None else region)
+    return _contains_all(popup, _compact(popup), _AUTO_MODE_TEACHING_MARKERS)
 
 
 def _is_multiple_choice_tab(lines: list[str]) -> bool:
@@ -611,9 +653,9 @@ def _is_multiple_choice_tab(lines: list[str]) -> bool:
     popup = lines[top + 1 :] if top is not None else lines
     text = "\n".join(popup)
     compact = _compact(text)
-    return all(
-        _contains(text, compact, marker) for marker in _QUESTION_TOGGLE_MARKERS
-    ) and any(_CHECKBOX_OPTION_RE.match(line) for line in popup)
+    return _contains_all(text, compact, _QUESTION_TOGGLE_MARKERS) and any(
+        _CHECKBOX_OPTION_RE.match(line) for line in popup
+    )
 
 
 def _question_index(lines: list[str]) -> int | None:
@@ -624,9 +666,14 @@ def _question_index(lines: list[str]) -> int | None:
     )
 
 
-def _is_footerless_approval(lines: list[str]) -> bool:
-    """A ruled block ending in a question and its Yes/No options, with nothing
-    else below them but queued messages: the fetch dialog has no footer."""
+def _is_ruled_approval(lines: list[str]) -> bool:
+    """A ruled block ending in a question and its Yes … No options, with nothing
+    else below them but queued messages and a footer, if any: a footer cut short
+    names no hint to read, and the fetch dialog has none on older versions.
+
+    The last option is "No": a question popup's is its free-text row, so a
+    "Do you want to …?" question it asks is not read as a permission dialog.
+    """
     if (question := _question_index(lines)) is None:
         return False
     if not any(_is_column0_rule(line) for line in lines[:question]):
@@ -637,12 +684,13 @@ def _is_footerless_approval(lines: list[str]) -> bool:
     return (
         any(option.selected for option in options)
         and any(label.startswith("yes") for label in labels)
-        and any(label.startswith("no") for label in labels)
+        and labels[-1].startswith("no")
         and all(
             _OPTION_RE.match(line)
             or _is_composer_line(line)
             or line.startswith(_OPTION_DETAIL_INDENT)
             or _is_scroll_hint(line)
+            or _has_hint(line, _APPROVAL_FOOTER_HINTS)
             for line in below
         )
     )
@@ -650,8 +698,8 @@ def _is_footerless_approval(lines: list[str]) -> bool:
 
 def _is_scroll_hint(line: str) -> bool:
     """A "↑ …" line that is no footer: a popup's footer can start with ↑/↓ too."""
-    return line.strip().startswith(_MORE_LINES_PREFIX) and not any(
-        token in line for token in _DIALOG_FOOTER_TOKENS
+    return line.strip().startswith(_MORE_LINES_PREFIX) and not _has_hint(
+        line, _DIALOG_FOOTER_TOKENS
     )
 
 
@@ -678,7 +726,7 @@ def _is_interactive_line(line: str) -> bool:
     return bool(
         _OPTION_PROMPT_RE.match(line)
         or _QUESTION_RE.match(line)
-        or any(hint in line for hint in _INTERACTIVE_HINTS)
+        or _has_hint(line, _INTERACTIVE_HINTS)
     )
 
 
@@ -709,7 +757,10 @@ def trust_option_offset(screen: str) -> int | None:
         (i for i, row in enumerate(rows) if _COMPOSER_PROMPT_RE.match(row)),
         default=None,
     )
-    trust = max((i for i, row in enumerate(rows) if _TRUST_OPTION in row), default=None)
+    trust = max(
+        (i for i, row in enumerate(rows) if _TRUST_OPTION.casefold() in row.casefold()),
+        default=None,
+    )
     if selected is None or trust is None:
         return None
     return trust - selected
@@ -785,7 +836,7 @@ def parse_approval(screen: str) -> ApprovalDialog | None:
         (
             i
             for i, line in enumerate(lines[question_idx:], question_idx)
-            if _APPROVAL_FOOTER in line
+            if _has_hint(line, _APPROVAL_FOOTER_HINTS)
         ),
         len(lines),
     )
@@ -826,7 +877,7 @@ def _read_heading(lines: list[str], start: int) -> tuple[str, str | None, int, b
     later lines are indented to where its ``·`` stands. Text below a heading
     without one is the call's, which the model wrote.
     """
-    first = lines[start].rstrip()
+    first = _REPORT_HINT_RE.sub("", lines[start]).rstrip()
     if (mark := _AGENT_MARK_RE.search(first)) is None:
         below = lines[start + 1].strip() if start + 1 < len(lines) else ""
         # A suffix on a line of its own is no known layout.
@@ -910,7 +961,7 @@ def parse_plan_dialog(screen: str) -> PlanDialog | None:
         (
             i
             for i, line in enumerate(lines[question_idx:], question_idx)
-            if _PLAN_FOOTER in line
+            if _PLAN_FOOTER in line.casefold()
         ),
         len(lines),
     )
@@ -1020,10 +1071,19 @@ def parse_model_selector(screen: str) -> list[DialogOption] | None:
     # the live popup's options win over any the transcript quoted above it.
     lines = _active_region(screen.splitlines())
     start = next(
-        (i for i in range(len(lines) - 1, -1, -1) if "Select model" in lines[i]), 0
+        (
+            i
+            for i in range(len(lines) - 1, -1, -1)
+            if "select model" in lines[i].casefold()
+        ),
+        0,
     )
     end = next(
-        (i for i, line in enumerate(lines[start:], start) if _MODEL_FOOTER in line),
+        (
+            i
+            for i, line in enumerate(lines[start:], start)
+            if _has_hint(line, (_HINT_CANCEL,))
+        ),
         len(lines),
     )
     return _parse_options(lines[start:end])

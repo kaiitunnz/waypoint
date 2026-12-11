@@ -334,7 +334,11 @@ def _path_matches(shown: str, path: str, call: PendingCall) -> bool:
     if call.cwd:
         forms.append(posixpath.relpath(path, call.cwd))
     if shown.startswith("~/"):
-        return call.home is not None and path == call.home.rstrip("/") + shown[1:]
+        if call.home is None:
+            return False
+        shown = call.home.rstrip("/") + shown[1:]
+        if "…" not in shown:
+            return path == shown
     if "…" in shown:
         # A tall dialog cuts the path's start or middle out.
         head, _, tail = shown.rpartition("…")

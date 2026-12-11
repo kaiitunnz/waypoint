@@ -237,6 +237,9 @@ class DialogWatcher:
         # The popup kind already sent Esc this appearance, so one popup replacing
         # another still gets its own.
         self._dismissed_screen: pane_dialog.PaneScreen | None = None
+        # The whole path of each plan file the footer showed cut short, by the
+        # path as drawn.
+        self._plan_files: dict[str, str] = {}
         # (dialog signature, approval id) of cards an earlier tailer left open:
         # a matching dialog adopts its card; the rest expire on the first decided
         # screen.
@@ -593,8 +596,9 @@ class DialogWatcher:
         if not self._is_stable(identity):
             return
 
-        content = await asyncio.to_thread(self._read_plan, dialog.plan_path)
-        signature = _plan_signature(dialog.plan_path, content)
+        plan_file = await self._plan_file(dialog)
+        content = await asyncio.to_thread(self._read_plan, plan_file)
+        signature = _plan_signature(plan_file or dialog.plan_path, content)
         shown = self._surfaced
         same_dialog = shown is not None and shown.pending.identity == identity
         if shown is not None and same_dialog:
@@ -617,7 +621,7 @@ class DialogWatcher:
         if self._overtaken(entry):
             return
         tool_input: dict[str, Any] = {"plan": content or ""}
-        if plan_path := call.input.get("planFilePath") if call else dialog.plan_path:
+        if plan_path := call.input.get("planFilePath") if call else plan_file:
             tool_input["planFilePath"] = plan_path
 
         option, restore_mode = approval
@@ -641,8 +645,9 @@ class DialogWatcher:
         dialog = await self._plan_on_screen(pane)
         if dialog is None:
             return STALE_REPLY_NOTE
-        content = await asyncio.to_thread(self._read_plan, dialog.plan_path)
-        if _plan_signature(dialog.plan_path, content) != pending.signature:
+        plan_file = await self._plan_file(dialog)
+        content = await asyncio.to_thread(self._read_plan, plan_file)
+        if _plan_signature(plan_file or dialog.plan_path, content) != pending.signature:
             # A plan that can't be read may well be unchanged.
             return UNCONFIRMED_REPLY_NOTE if content is None else STALE_REPLY_NOTE
         dialog = await self._plan_on_screen(pane)
@@ -654,6 +659,22 @@ class DialogWatcher:
             pending.restore_mode,
         ):
             return STALE_REPLY_NOTE
+        return None
+
+    async def _plan_file(self, dialog: pane_dialog.PlanDialog) -> str | None:
+        """The whole path of the plan file ``dialog`` names, or None when it is
+        not known. A footer too long for the pane cuts the path short; the
+        pending ExitPlanMode call it matches names the whole one."""
+        shown = dialog.plan_path
+        if shown is None or not dialog.path_elided:
+            return shown
+        if (known := self._plan_files.get(shown)) is not None:
+            return known
+        calls = await asyncio.to_thread(self._calls.candidates, None)
+        call = match_plan_call(calls, shown, self._answered)
+        if call is not None and (named := call.input.get("planFilePath")):
+            self._plan_files[shown] = named = str(named)
+            return named
         return None
 
     async def _plan_on_screen(self, pane: str) -> pane_dialog.PlanDialog | None:

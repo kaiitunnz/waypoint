@@ -119,20 +119,13 @@
   margin-top: 6px;
 }
 
-/* Never `overflow: auto`, for the reason CodeBlock.module.css gives. */
 .table {
-  /* A share of the host's query container as well, so a column holding a long URL fits
-     beside a label on a phone. */
+  composes: scroller from "./ScrollFit.module.css";
+  /* `cqw` lets a long URL's column fit beside a label on a phone. */
   --column-cap: min(22rem, 60cqw);
   --column-gap: 10px;
 
   margin-top: 6px;
-  overflow-x: scroll;
-  overflow-y: hidden;
-}
-
-.table[data-fit] {
-  overflow: clip;
 }
 
 .table table {
@@ -140,8 +133,7 @@
   font-size: var(--f-meta);
 }
 
-/* Words stay whole: under the message's `anywhere`, a column can shrink to one character.
-   `break-word` splits only a token wider than the cap. */
+/* Under the message's `anywhere`, a column can shrink to one character. */
 .table th,
 .table td {
   min-width: 5rem;
@@ -150,14 +142,12 @@
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
-  word-break: normal;
   overflow-wrap: break-word;
 }
 
 /* A cell's cap does not shrink an image, which would paint over the next column. */
 .table img {
   max-width: calc(var(--column-cap) - var(--column-gap));
-  height: auto;
 }
 
 .table th {

@@ -7,8 +7,8 @@
   white-space: pre-wrap;
 }
 
-/* No column may be off screen while a decision is live. Equal 1% widths share the room
-   evenly and, unlike `table-layout: fixed`, still widen a column for a formula. */
+/* No column may be off screen while a decision is live. A 1% width on every cell shares
+   the room evenly and still lets a formula widen its column. */
 .whole table {
   width: 100%;
 }

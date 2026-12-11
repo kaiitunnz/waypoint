@@ -16,7 +16,7 @@
 
 /* Rendered Markdown scrolls as the last thing in its column. */
 .rendered {
-  /* A table's column cap takes its share of this width, not of the tree beside it. */
+  /* A table's column cap takes its share of this width. */
   container-type: inline-size;
   flex: 1 1 auto;
   min-height: 0;

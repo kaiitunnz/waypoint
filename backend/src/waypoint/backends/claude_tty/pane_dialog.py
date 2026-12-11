@@ -55,7 +55,6 @@ _HINT_CONFIRM = "enter to confirm"
 _HINT_CONTINUE = "enter to continue"
 _HINT_ADJUST = "←/→ to adjust"
 _HINT_NAVIGATE = "to navigate"
-_APPROVAL_HINTS = (_HINT_AMEND, _HINT_CANCEL)
 # With the cursor on the confirm row or in the free-text row the footer has no
 # "enter to select", and the popup is left alone so a person driving it is not
 # sent Esc. The navigation hint and the "Type something" option vary by arity and
@@ -84,7 +83,7 @@ _TRUST_OPTION = "Yes, I trust this folder"
 
 _OPTION_RE = re.compile(r"^\s*(❯)?\s*(\d+)\.\s+(.*\S)\s*$")
 _QUESTION_RE = re.compile(r"^\s*(Do you want to .*\?)\s*$", re.MULTILINE)
-_QUESTION_START_RE = re.compile(r"^\s*Do you want to ", re.IGNORECASE)
+_QUESTION_START_RE = re.compile(r"^\s*Do you want to ")
 _PLAN_QUESTION_RE = re.compile(r"Would you like to proceed\?")
 # The plan file the dialog footer names ("… · ~/.claude/plans/<slug>.md"), in
 # whichever config dir the session runs with. A footer too long for the pane cuts
@@ -164,7 +163,9 @@ class _Folded:
     """Screen text to find markers in, in any case, literally or without
     whitespace, so a popup that wraps or pads differently still matches."""
 
+    # Case-folded, lines joined.
     text: str
+    # The same without whitespace.
     compact: str
 
     @classmethod
@@ -615,21 +616,16 @@ def classify(screen: str) -> PaneScreen:
 
 
 def _asks_permission(lines: list[str]) -> bool:
-    """Whether the last "Do you want to" is followed by its options and then a
-    permission dialog's footer. Those words quoted in the transcript above a popup
-    are not: its footer or rule comes before any option."""
+    """Whether the footer under the last option of the last "Do you want to"
+    question is a permission dialog's. A dialog quoted in the transcript above a
+    popup is followed by that popup's own options and footer."""
     asked = [i for i, line in enumerate(lines) if _QUESTION_START_RE.match(line)]
     if not asked:
         return False
     below = lines[asked[-1] + 1 :]
-    first = next((i for i, line in enumerate(below) if _OPTION_RE.match(line)), None)
-    return (
-        first is not None
-        and not any(
-            _is_column0_rule(line) or _shows_any(line, _APPROVAL_FOOTER_HINTS)
-            for line in below[:first]
-        )
-        and _Folded.of(below[first:]).has(*_APPROVAL_HINTS)
+    options = [i for i, line in enumerate(below) if _OPTION_RE.match(line)]
+    return bool(options) and _Folded.of(below[options[-1] + 1 :]).has(
+        _HINT_AMEND, _HINT_CANCEL
     )
 
 

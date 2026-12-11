@@ -117,6 +117,7 @@ class _PlanRead(NamedTuple):
     file: str | None
     # The plan's text; None when the file cannot be read whole.
     content: str | None
+    # Names the request a card was raised for; changes with the plan's text.
     signature: str
 
 

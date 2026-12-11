@@ -178,6 +178,24 @@ def test_yes_no_question_is_not_an_approval() -> None:
     assert "Do you want to proceed" in screen
     assert classify(screen) is PaneScreen.QUESTION
     assert parse_approval(screen) is None
+    # Its free-text row shows what the person typed, which may start with "No".
+    typed = (
+        _lowercased_hints(screen)
+        .replace("enter to select", "enter to submit · ctrl+g to edit in Vim")
+        .replace("3. Type something else", "3. no, not now")
+    )
+    assert classify(typed) is PaneScreen.OTHER
+    footerless = "\n".join(
+        [
+            "─" * 60,
+            "  Ask · Go",
+            "  Do you want to proceed with the deploy?",
+            "  ❯ 1. Yes",
+            "    2. No",
+            "    3. Type something else",
+        ]
+    )
+    assert classify(footerless) is PaneScreen.OTHER
 
 
 def test_question_footer_with_other_arrows_is_no_scroll_hint() -> None:
@@ -289,11 +307,15 @@ def test_multiple_choice_tab_with_its_top_rule_off_screen_classifies() -> None:
 
 
 def test_approval_and_plan_keep_precedence_over_a_question_footer() -> None:
-    approval = _load("approval_bash.txt")
-    plan = _load("plan_approval.txt")
     extra = "\n  1. [ ] box\n  ↑/↓ to navigate · Space to toggle · Esc to cancel\n"
-    assert classify(approval + extra) is PaneScreen.APPROVAL
-    assert classify(plan + extra) is PaneScreen.PLAN
+    # In the dialog's body, as in a command that prints them.
+    approval = _load("approval_bash.txt").replace(
+        " Do you want to proceed?", f"{extra} Do you want to proceed?"
+    )
+    plan = _load("plan_approval.txt") + extra
+    assert extra in approval
+    assert classify(approval) is PaneScreen.APPROVAL
+    assert classify(plan) is PaneScreen.PLAN
 
 
 def test_question_with_queued_message_below_the_toggle_footer() -> None:
@@ -1458,7 +1480,7 @@ def test_a_chip_alone_may_be_the_message_left_there() -> None:
     assert not typed.holds_message("/tmp/red.png")
 
 
-# ── Claude Code 2.1.345 ──
+# ── Hint case and order ──
 
 
 def _lowercased_hints(screen: str) -> str:
@@ -1515,27 +1537,7 @@ def test_approval_footer_order_does_not_matter(fixture: str) -> None:
     assert reordered.options == approval.options
 
 
-def test_yes_no_question_is_no_approval() -> None:
-    # A question popup asking "Do you want to …?" with Yes and No options ends in
-    # its free-text row, which shows what the person typed.
-    popup = _lowercased_hints(_load("question_yes_no.txt"))
-    typed = popup.replace(
-        "enter to select", "enter to submit · ctrl+g to edit in Vim"
-    ).replace("3. Type something else", "3. no, not now")
-    assert typed != popup
-    assert classify(typed) is PaneScreen.OTHER
-    assert parse_approval(popup) is None
-    footerless = "\n".join(
-        [
-            "─" * 60,
-            "  Ask · Go",
-            "  Do you want to proceed with the deploy?",
-            "  ❯ 1. Yes",
-            "    2. No",
-            "    3. Type something else",
-        ]
-    )
-    assert classify(footerless) is PaneScreen.OTHER
+# ── Claude Code 2.1.345 ──
 
 
 @pytest.mark.parametrize("fixture, tool, target, decline", APPROVALS_2_1_345)
@@ -1610,19 +1612,19 @@ def test_quoted_popup_text_above_the_composer_is_no_popup_2_1_345() -> None:
     assert shows_blocking_dialog(quoted) is False
 
 
-def _quoting_above_the_options(screen: str, heading: str, *quoted: str) -> str:
-    """``screen`` with transcript lines above its popup's heading."""
+def _quoting_above_the_popup(screen: str, border: str, *quoted: str) -> str:
+    """``screen`` with transcript lines above its popup's top border."""
     lines = screen.splitlines()
-    top = max(i for i, line in enumerate(lines) if line.strip().startswith(heading))
+    top = max(i for i, line in enumerate(lines) if line.startswith(border))
     return "\n".join([*lines[:top], *quoted, *lines[top:]]) + "\n"
 
 
 @pytest.mark.parametrize(
-    "fixture, heading, expected",
+    "fixture, border, expected",
     [
-        ("question_single_2_1_345.txt", "Ask", PaneScreen.QUESTION),
-        ("question_multi_2_1_345.txt", "Ask", PaneScreen.QUESTION),
-        ("plan_approval_2_1_345.txt", "Ready to code?", PaneScreen.PLAN),
+        ("question_single_2_1_345.txt", "─" * 20, PaneScreen.QUESTION),
+        ("question_multi_2_1_345.txt", "─" * 20, PaneScreen.QUESTION),
+        ("plan_approval_2_1_345.txt", "▔", PaneScreen.PLAN),
     ],
 )
 @pytest.mark.parametrize(
@@ -1631,12 +1633,18 @@ def _quoting_above_the_options(screen: str, heading: str, *quoted: str) -> str:
         ["  Do you want to proceed?", "  tab to amend · esc to cancel"],
         ["  tab to amend · esc to cancel", "  Do you want to proceed?"],
         ["  Do you want to proceed? tab to amend · esc to cancel"],
+        [
+            "  Do you want to proceed?",
+            "  ❯ 1. Yes",
+            "    2. No",
+            "  tab to amend · esc to cancel",
+        ],
     ],
 )
 def test_popup_is_read_whatever_the_transcript_above_it_quotes(
-    fixture: str, heading: str, expected: PaneScreen, quoted: list[str]
+    fixture: str, border: str, expected: PaneScreen, quoted: list[str]
 ) -> None:
-    screen = _quoting_above_the_options(_load(fixture), heading, *quoted)
+    screen = _quoting_above_the_popup(_load(fixture), border, *quoted)
     assert classify(screen) is expected
 
 

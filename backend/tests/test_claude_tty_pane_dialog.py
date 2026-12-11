@@ -29,6 +29,7 @@ from waypoint.backends.pane_text import strip_ansi
 
 FIXTURES = Path(__file__).parent / "fixtures" / "claude_tty_pane"
 _RULE = "─" * 40
+_DASHED = "╌" * 40
 
 
 def _load(name: str) -> str:
@@ -198,6 +199,82 @@ def test_yes_no_question_is_not_an_approval() -> None:
     assert classify(footerless) is PaneScreen.OTHER
 
 
+@pytest.mark.parametrize(
+    "footer",
+    ["enter to confirm · esc to cancel", "Enter to confirm", "esc to cancel"],
+)
+def test_a_startup_prompt_asking_do_you_want_is_no_approval(footer: str) -> None:
+    # Approving it would switch the account's billing, and a card would show the
+    # key.
+    screen = "\n".join(
+        [
+            _RULE,
+            " Detected a custom API key in your environment",
+            "",
+            " ANTHROPIC_API_KEY: sk-ant-...abcd",
+            "",
+            " Do you want to use this API key?",
+            "",
+            "   1. Yes",
+            " ❯ 2. No (recommended)",
+            "",
+            f" {footer}",
+        ]
+    )
+    assert classify(screen) is PaneScreen.OTHER
+    assert parse_approval(screen) is None
+    assert shows_blocking_dialog(screen) is True
+
+
+def test_a_narrow_question_popup_with_typed_text_is_no_approval() -> None:
+    # A pane too narrow for the footer leaves "esc to cancel", and the free-text row
+    # holds what the person typed.
+    screen = "\n".join(
+        [
+            "─" * 28,
+            "  Ask · Go",
+            "  Do you want to deploy?",
+            "    1. Yes",
+            "       Ship it",
+            "    2. No",
+            "       Hold off",
+            "  ❯ 3. no, wait for CI",
+            "  esc to cancel",
+        ]
+    )
+    assert classify(screen) is PaneScreen.OTHER
+    assert parse_approval(screen) is None
+
+
+@pytest.mark.parametrize(
+    "footer, expected",
+    [
+        ("enter to confirm · esc to cancel", PaneScreen.APPROVAL),
+        ("ESC TO CANCEL · Enter to confirm", PaneScreen.APPROVAL),
+        ("enter to confirm · ctrl+x r to report unw…", PaneScreen.APPROVAL),
+        ("tab to am… · esc to cancel", PaneScreen.APPROVAL),
+        ("enter to confirm · s to use this session only", PaneScreen.OTHER),
+        ("enter to confirm · esc to cancel ·", PaneScreen.OTHER),
+        ("enter to confirm · ctrl+g to edit in Vim", PaneScreen.OTHER),
+        ("enter to select · esc to cancel", PaneScreen.QUESTION),
+    ],
+)
+def test_a_footerless_approval_takes_every_hint_on_its_footer(
+    footer: str, expected: PaneScreen
+) -> None:
+    lines = _load("approval_fetch_subagent_2_1_345.txt").splitlines()
+    assert lines[-1].strip() == "enter to confirm · esc to cancel"
+    screen = "\n".join([*lines[:-1], f" {footer}"])
+    assert classify(screen) is expected
+
+
+def test_dashed_rules_around_the_call_are_what_set_an_approval_apart() -> None:
+    lines = _load("approval_fetch_subagent_2_1_345.txt").splitlines()
+    without = "\n".join(line for line in lines if not line.startswith("╌"))
+    assert classify("\n".join(lines)) is PaneScreen.APPROVAL
+    assert classify(without) is PaneScreen.OTHER
+
+
 def test_question_footer_with_other_arrows_is_no_scroll_hint() -> None:
     screen = _load("question_yes_no.txt").replace("↑/↓ to navigate", "↑↓ to navigate")
     assert "↑↓ to navigate" in screen
@@ -210,7 +287,9 @@ def test_scrolled_fetch_dialog_is_still_a_footerless_approval() -> None:
         [
             _RULE,
             " Fetch",
+            _DASHED,
             "   https://example.com",
+            _DASHED,
             "",
             " Do you want to allow Claude to fetch this content?",
             " ❯ 1. Yes",
@@ -1716,12 +1795,38 @@ def test_plan_dialog_with_a_whole_path_is_not_elided() -> None:
 
 def test_plan_markers_need_the_hint_under_the_options() -> None:
     # A bare question an agent quoted is no plan dialog.
-    assert classify("Would you like to proceed?\n  ❯ 1. Yes\n    2. No") is not (
-        PaneScreen.PLAN
+    assert classify("Would you like to proceed?\n  ❯ 1. Yes\n    2. No") is (
+        PaneScreen.OTHER
     )
-    assert (
-        classify("  Would you like to proceed?\n  esc to cancel") is not PaneScreen.PLAN
+    assert classify("  Would you like to proceed?\n  esc to cancel") is PaneScreen.OTHER
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "    Would you like to proceed?",
+        "    Claude has written up a plan and is ready to execute. "
+        "Would you like to proceed?",
+    ],
+)
+def test_a_quoted_plan_dialog_above_a_popup_is_no_plan(question: str) -> None:
+    quoted = "\n".join(
+        [
+            "❯ what does the plan dialog look like?",
+            "",
+            "● It reads:",
+            "",
+            question,
+            "    ❯ 1. Yes, and use auto mode",
+            "      2. Yes, manually approve edits",
+            "      3. Tell Claude what to change",
+            "         shift+tab to approve with this feedback",
+            "",
+        ]
     )
+    screen = f"{quoted}\n{_load('question_single_2_1_345.txt')}"
+    assert classify(screen) is PaneScreen.QUESTION
+    assert parse_plan_dialog(screen) is None
 
 
 def test_model_selector_2_1_345() -> None:
@@ -1755,3 +1860,21 @@ def test_auto_mode_title_above_another_popup_is_no_teaching_popup() -> None:
     assert classify(screen.replace("Select model", "Something else")) is (
         PaneScreen.OTHER
     )
+
+
+def test_a_draft_quoting_the_auto_mode_popup_is_no_popup() -> None:
+    # The composer's bottom border carries a label while its input overflows.
+    screen = "\n".join(
+        [
+            "● Done.",
+            "",
+            _RULE,
+            "❯ Please add a fixture for this popup:",
+            f"  {_AUTO_MODE_TITLE}",
+            f"  {_AUTO_MODE_FOOTER}",
+            "─── ↓ 12 more " + "─" * 25,
+            "  ⏸ manual mode on",
+        ]
+    )
+    assert classify(screen) is PaneScreen.OTHER
+    assert shows_blocking_dialog(screen) is False

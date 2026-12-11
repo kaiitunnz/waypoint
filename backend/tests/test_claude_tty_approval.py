@@ -1672,3 +1672,25 @@ async def test_no_reemit_for_a_cut_short_plan_path_once_its_call_resolves(
         await tailer.dialogs.poll()
 
     assert runtime._emit_adapter_event.call_count == 1
+
+
+async def test_a_cut_short_plan_path_is_forgotten_when_its_dialog_closes(
+    tmp_path: Path,
+) -> None:
+    slug = "make-a-very-short-misty-pike-of-00000000-0000-4000-8000-000000000000"
+    calls = _Calls(_plan_call(tmp_path, slug))
+    _, runtime, tailer = await _surface_2_1_345(
+        "plan_approval_tilde_elided_2_1_345.txt", calls=calls
+    )
+    shown = runtime.tmux.capture_snapshot.return_value
+    calls.calls.clear()
+
+    runtime.tmux.capture_snapshot.return_value = _load("ready.txt")
+    await tailer.dialogs.poll()
+    runtime.tmux.capture_snapshot.return_value = shown
+    await tailer.dialogs.poll()
+    await tailer.dialogs.poll()
+
+    meta = runtime._emit_adapter_event.call_args.args[3]
+    assert meta["tool_input"] == {"plan": ""}
+    assert meta["call_verified"] is False

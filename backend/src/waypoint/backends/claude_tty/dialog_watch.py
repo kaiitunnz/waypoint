@@ -121,6 +121,15 @@ class _PlanRead(NamedTuple):
     signature: str
 
 
+class _PlanPath(NamedTuple):
+    """A plan file path the footer cut short, and the whole path."""
+
+    # The path as the footer drew it.
+    drawn: str
+    # The path the pending ExitPlanMode call names.
+    whole: str
+
+
 @dataclass
 class _Surfaced:
     """The dialog the current card was raised for."""
@@ -248,8 +257,8 @@ class DialogWatcher:
         # The popup kind already sent Esc this appearance, so one popup replacing
         # another still gets its own.
         self._dismissed_screen: pane_dialog.PaneScreen | None = None
-        # Whole plan-file paths, by the cut-short path the footer drew.
-        self._plan_files: dict[str, str] = {}
+        # The plan path on screen, once the footer's cut-short one is resolved.
+        self._plan_path: _PlanPath | None = None
         # (dialog signature, approval id) of cards an earlier tailer left open:
         # a matching dialog adopts its card; the rest expire on the first decided
         # screen.
@@ -316,6 +325,7 @@ class DialogWatcher:
     def forget(self) -> None:
         """Treat whatever dialog is on screen as not yet raised."""
         self._surfaced = None
+        self._plan_path = None
         self._reset_debounce()
 
     def mark_answered(self, pending: PendingTtyApproval) -> None:
@@ -684,14 +694,14 @@ class DialogWatcher:
         shown = dialog.plan_path
         if shown is None or not dialog.path_elided:
             return shown
-        if (known := self._plan_files.get(shown)) is not None:
-            return known
+        if (known := self._plan_path) is not None and known.drawn == shown:
+            return known.whole
         calls = await asyncio.to_thread(self._calls.candidates, None)
         call = match_plan_call(calls, shown, self._answered)
         named = call.input.get("planFilePath") if call else None
         if not isinstance(named, str) or not named:
             return None
-        self._plan_files[shown] = named
+        self._plan_path = _PlanPath(shown, named)
         return named
 
     async def _plan_on_screen(self, pane: str) -> pane_dialog.PlanDialog | None:

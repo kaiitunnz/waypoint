@@ -333,7 +333,7 @@ def _path_matches(shown: str, path: str, call: PendingCall) -> bool:
     forms = [path]
     if call.cwd:
         forms.append(posixpath.relpath(path, call.cwd))
-    if shown.startswith("~/"):
+    if shown.startswith(("~/", "~…")):
         if call.home is None:
             return False
         shown = call.home.rstrip("/") + shown[1:]

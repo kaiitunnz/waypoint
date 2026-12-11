@@ -1461,6 +1461,7 @@ _PLANS_2_1_345 = [
     "plan_approval_2_1_345.txt",
     "plan_approval_narrow_2_1_345.txt",
     "plan_approval_middle_elided_2_1_345.txt",
+    "plan_approval_tilde_elided_2_1_345.txt",
 ]
 _OTHER_POPUPS_2_1_345 = [
     ("trust_dialog_2_1_345.txt", PaneScreen.TRUST),
@@ -1723,6 +1724,10 @@ def test_trust_prompt_2_1_345_lists_no_exit_first() -> None:
         (
             "plan_approval_middle_elided_2_1_345.txt",
             "~/.c…/make-a-very-short-humble-fern-of-00000000-0000-4000-8000-000000000000.md",
+        ),
+        (
+            "plan_approval_tilde_elided_2_1_345.txt",
+            "~…/make-a-very-short-misty-pike-of-00000000-0000-4000-8000-000000000000.md",
         ),
     ],
 )

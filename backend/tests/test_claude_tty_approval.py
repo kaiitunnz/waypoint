@@ -1712,6 +1712,10 @@ async def test_no_popup_2_1_345_screen_raises_or_presses_anything() -> None:
             "plan_approval_middle_elided_2_1_345.txt",
             "make-a-very-short-humble-fern-of-00000000-0000-4000-8000-000000000000",
         ),
+        (
+            "plan_approval_tilde_elided_2_1_345.txt",
+            "make-a-very-short-misty-pike-of-00000000-0000-4000-8000-000000000000",
+        ),
     ],
 )
 async def test_plan_approval_2_1_345_reads_a_path_the_footer_cut_short(

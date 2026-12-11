@@ -119,11 +119,10 @@
   margin-top: 6px;
 }
 
-/* A wide table scrolls inside its message. The scroller is the code block's: never
-   `overflow: auto`, and a table that fits has `data-fit` and no scrollbar. */
+/* Never `overflow: auto`, for the reason CodeBlock.module.css gives. */
 .table {
-  /* A share of the width around it as well, so a column holding a long URL fits beside
-     a label on a phone. */
+  /* A share of the host's query container as well, so a column holding a long URL fits
+     beside a label on a phone. */
   --column-cap: min(22rem, 60cqw);
   --column-gap: 10px;
 

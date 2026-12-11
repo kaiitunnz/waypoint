@@ -7,15 +7,17 @@
   white-space: pre-wrap;
 }
 
-/* A table of a whole request fits the width too: equal columns, and a word splits where
-   its column is narrower than it. */
+/* No column may be off screen while a decision is live. Equal 1% widths share the room
+   evenly and, unlike `table-layout: fixed`, still widen a column for a formula. */
 .whole table {
   width: 100%;
-  table-layout: fixed;
 }
 
 .whole table th,
 .whole table td {
+  width: 1%;
+  min-width: 0;
+  max-width: none;
   overflow-wrap: anywhere;
 }
 

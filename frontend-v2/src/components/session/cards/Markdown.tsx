@@ -77,7 +77,7 @@ function MarkdownTable({ children }: ComponentPropsWithoutRef<"table">) {
   );
 }
 
-// The column cap sits on a block inside the cell, which a formula can widen. `style` is the
+// The column cap sits on a box inside the cell, which a formula can widen. `style` is the
 // column's alignment.
 function markdownCell(Tag: "td" | "th") {
   return function MarkdownCell({ style, children }: ComponentPropsWithoutRef<"td">) {

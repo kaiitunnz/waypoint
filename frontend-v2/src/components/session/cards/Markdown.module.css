@@ -145,10 +145,21 @@
 }
 
 /* On the cell itself a `max-width` also holds the column under a formula. An image keeps its
-   own size inside a capped block, so it takes the cap too. */
+   own size inside a capped box, so it takes the cap too. */
 .cell,
 .table img {
   max-width: var(--content-cap);
+}
+
+/* A block box here would put each cell of a copied row on its own line. */
+.cell {
+  display: inline-block;
+  vertical-align: top;
+}
+
+/* An empty inline block still takes a line. */
+.cell:empty {
+  display: none;
 }
 
 /* KaTeX cannot wrap a fraction or a bracketed expression. */

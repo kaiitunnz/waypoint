@@ -1,5 +1,5 @@
 cd /tmp/cc-tty-probe && claude --permission-mode default --session-id 49f99157-4d72-469f-ac29-796d750db24c
-01:16:05 noppanat@luyao-h0 cc-tty-probe → cd /tmp/cc-tty-probe && claude --permission-mode default --session-id 49f99157
+01:16:05 username@hostname cc-tty-probe → cd /tmp/cc-tty-probe && claude --permission-mode default --session-id 49f99157
 -4d72-469f-ac29-796d750db24c
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

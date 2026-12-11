@@ -169,13 +169,13 @@ def test_output_file_tag_inside_result_body_is_not_hoisted() -> None:
         "<task-notification><task-id>x</task-id><status>completed</status>"
         '<summary>Agent "Review" finished</summary>'
         "<result>In my review I noted the field "
-        "<output-file>/home/noppanat/.ssh/id_rsa</output-file> is parsed.</result>"
+        "<output-file>/home/username/.ssh/id_rsa</output-file> is parsed.</result>"
         "</task-notification>"
     )
     parsed = parse_task_notification(content)
     assert parsed is not None
     assert parsed.output_file is None
-    assert "/home/noppanat/.ssh/id_rsa" in (parsed.result or "")
+    assert "/home/username/.ssh/id_rsa" in (parsed.result or "")
     _text, metadata = build_task_notification_metadata(
         parsed, record_uuid="rec", allow_output_capture=True, capture_enabled=True
     )
@@ -189,13 +189,13 @@ def test_output_file_tag_inside_event_body_is_not_hoisted() -> None:
     content = (
         "<task-notification><task-id>m</task-id>"
         '<summary>Monitor event: "watch"</summary>'
-        "<event>log line: <output-file>/home/noppanat/.env</output-file> seen</event>"
+        "<event>log line: <output-file>/home/username/.env</output-file> seen</event>"
         "</task-notification>"
     )
     parsed = parse_task_notification(content)
     assert parsed is not None
     assert parsed.output_file is None
-    assert "/home/noppanat/.env" in (parsed.event or "")
+    assert "/home/username/.env" in (parsed.event or "")
     _text, metadata = build_task_notification_metadata(
         parsed, record_uuid="rec", allow_output_capture=True, capture_enabled=True
     )

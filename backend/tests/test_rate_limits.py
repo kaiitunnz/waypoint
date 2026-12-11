@@ -73,7 +73,7 @@ def test_parse_codex_usage_payload_extracts_windows_and_credits() -> None:
                 "unlimited": False,
                 "balance": 42.5,
             },
-            "email": "noppanat@example.com",
+            "email": "username@example.com",
         },
         now=datetime(2026, 5, 10, 8, 0, tzinfo=UTC),
         notes=["CLI OAuth"],
@@ -81,7 +81,7 @@ def test_parse_codex_usage_payload_extracts_windows_and_credits() -> None:
     assert snapshot is not None
     assert snapshot.source == "codex"
     assert snapshot.updated_at == datetime(2026, 5, 10, 8, 0, tzinfo=UTC)
-    assert snapshot.notes == ["CLI OAuth", "plan: education", "noppanat@example.com"]
+    assert snapshot.notes == ["CLI OAuth", "plan: education", "username@example.com"]
     assert [window.label for window in snapshot.windows] == ["5h", "Weekly"]
     assert snapshot.windows[0].used_percent == 22.0
     assert snapshot.windows[0].window_minutes == 300
@@ -782,7 +782,7 @@ def test_parse_codex_usage_payload_emits_empty_snapshot_for_education_plan() -> 
             "rate_limit": None,
             "code_review_rate_limit": None,
             "additional_rate_limits": None,
-            "email": "noppanat@example.com",
+            "email": "username@example.com",
         },
         now=datetime(2026, 5, 11, 0, 0, tzinfo=UTC),
     )
@@ -793,7 +793,7 @@ def test_parse_codex_usage_payload_emits_empty_snapshot_for_education_plan() -> 
     assert snapshot.notes == [
         "CLI OAuth",
         "plan: education",
-        "noppanat@example.com",
+        "username@example.com",
     ]
 
 

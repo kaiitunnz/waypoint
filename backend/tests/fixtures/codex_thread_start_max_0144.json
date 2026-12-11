@@ -15,8 +15,8 @@
     "status": {
       "type": "idle"
     },
-    "path": "/home/noppanat/.codex-nus/sessions/2026/07/10/rollout-2026-07-10T03-17-25-019f4850-3c73-7dd1-a69d-ee4c8b40f3ab.jsonl",
-    "cwd": "/home/noppanat/waypoint",
+    "path": "/home/username/.codex-alt/sessions/2026/07/10/rollout-2026-07-10T03-17-25-019f4850-3c73-7dd1-a69d-ee4c8b40f3ab.jsonl",
+    "cwd": "/home/username/waypoint",
     "cliVersion": "0.144.0",
     "source": "vscode",
     "threadSource": null,
@@ -29,12 +29,12 @@
   "model": "gpt-5.5",
   "modelProvider": "openai",
   "serviceTier": null,
-  "cwd": "/home/noppanat/waypoint",
+  "cwd": "/home/username/waypoint",
   "runtimeWorkspaceRoots": [
-    "/home/noppanat/waypoint"
+    "/home/username/waypoint"
   ],
   "instructionSources": [
-    "/home/noppanat/waypoint/AGENTS.md"
+    "/home/username/waypoint/AGENTS.md"
   ],
   "approvalPolicy": "on-request",
   "approvalsReviewer": "user",

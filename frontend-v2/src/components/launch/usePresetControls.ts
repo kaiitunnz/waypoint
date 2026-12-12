@@ -6,13 +6,14 @@ import { isAuthError } from "@waypoint/web-core/api";
 import { humaniseBackend } from "@waypoint/web-core/backends";
 import type { LaunchContext } from "@waypoint/web-core/hooks/useLaunchContext";
 import type { LaunchForm } from "@waypoint/web-core/hooks/useLaunchForm";
+import { inheritedKeys } from "@waypoint/web-core/launch/env";
 import { loadPresetSpec, presetBackendUnsupported, presetNeedsFullSpec } from "@waypoint/web-core/launch/presets";
 import type { SessionPresetSummary, SessionPresetWriteRequest } from "@waypoint/web-core/types";
 
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 
-import { SAME_AS_SESSION, type SessionSourceInput } from "./useLaunchFromSession";
+import { INHERITED_NOT_SAVED, SAME_AS_SESSION, type SessionSourceInput } from "./useLaunchFromSession";
 
 // The row that fills the form from the open session.
 export interface SourceControl {
@@ -81,6 +82,8 @@ export function usePresetControls(
   const [pendingDelete, setPendingDelete] = useState<SessionPresetSummary | null>(null);
   const [saving, setSaving] = useState(false);
   const { presets } = launch;
+  // A preset the latest read no longer lists, deleted or renamed elsewhere, is not chosen.
+  const chosenId = selectedId !== null && presets.some((preset) => preset.id === selectedId) ? selectedId : null;
 
   // The session's variables join the form once they are known, if it still starts from it.
   const settings = sourceInput?.settings ?? null;
@@ -163,9 +166,9 @@ export function usePresetControls(
     source,
     presets,
     defaultPresetId: launch.defaultPresetId,
-    selectedId,
-    selected: presets.find((preset) => preset.id === selectedId) ?? null,
-    noPreset: selectedId === null && !sourceSelected,
+    selectedId: chosenId,
+    selected: presets.find((preset) => preset.id === chosenId) ?? null,
+    noPreset: chosenId === null && !sourceSelected,
     busy,
     select: (id) => {
       const summary = presets.find((preset) => preset.id === id);
@@ -182,7 +185,7 @@ export function usePresetControls(
     update: (preset) =>
       void run(async () => {
         await launch.savePreset({ spec: form.presetSpec() }, preset.id);
-        toast({ message: `Updated ${preset.name}` });
+        toast({ message: `Updated ${preset.name}${inheritedKeys(form.envEntries).length > 0 ? `. ${INHERITED_NOT_SAVED}` : ""}` });
       }, "failed to update preset"),
     setDefault: (preset) =>
       void run(async () => {

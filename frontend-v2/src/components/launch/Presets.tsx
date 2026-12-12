@@ -32,6 +32,7 @@ import { Toggle } from "@/components/ui/Toggle";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 
+import { INHERITED_NOT_SAVED } from "./useLaunchFromSession";
 import type { PresetControls, SourceControl } from "./usePresetControls";
 import styles from "./Presets.module.css";
 
@@ -434,7 +435,7 @@ function PresetSaveDialog({
               </span>
             ))}
           </p>
-          {inheritsEnv ? <p className={styles.captureNote}>Variables inherited from this session are not saved.</p> : null}
+          {inheritsEnv ? <p className={styles.captureNote}>{INHERITED_NOT_SAVED}</p> : null}
         </div>
         <label className={styles.toggleRow}>
           <span>Make this the default preset</span>

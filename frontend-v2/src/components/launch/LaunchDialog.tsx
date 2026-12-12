@@ -99,7 +99,7 @@ export function LaunchDialog({ request, launch, onClose, scope, fromSession, ret
   if (!launch.ready) {
     if (!waited) setWaited(true);
     return (
-      <Dialog open title={TITLES[request.mode]} onClose={onClose} returnFocus={returnFocus} size="xl" tall={fill}>
+      <Dialog open title={TITLES[request.mode]} onClose={onClose} returnFocus={returnFocus} size={fill ? "xl" : undefined} tall={fill}>
         <p className={styles.loading}>Loading…</p>
       </Dialog>
     );
@@ -113,7 +113,7 @@ export function LaunchDialog({ request, launch, onClose, scope, fromSession, ret
       fromSession={fromSession}
       returnFocus={returnFocus}
       fill={fill}
-      still={waited}
+      still={fill && waited}
     />
   );
 }

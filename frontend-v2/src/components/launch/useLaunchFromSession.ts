@@ -10,6 +10,7 @@ import type { Backend, SessionRecord } from "@waypoint/web-core/types";
 import { handleAuthFailure } from "@/lib/auth";
 
 export const SAME_AS_SESSION = "Same as this session";
+export const INHERITED_NOT_SAVED = "Variables inherited from this session are not saved.";
 
 // "Same as this session": the open session a launch can start from.
 export interface SessionSourceInput {

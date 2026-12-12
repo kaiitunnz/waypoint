@@ -27,12 +27,15 @@ interface SessionLauncherProps {
 // preset and "Same as this session". The target is the form's own, so the home's saved choice is untouched.
 export default function SessionLauncher({ session, returnFocus, onClose }: SessionLauncherProps) {
   const { host, token, launchTargets } = useShellData();
-  const [targetId, setTargetId] = useState(() =>
-    session ? resolveSessionTarget(launchTargets.targets, session.launch_target_id, launchTargets.activeTargetId) : launchTargets.activeTargetId,
-  );
-  const activeTargetId = session ? targetId : launchTargets.activeTargetId;
-  const launch = useLaunchContext(host, token, launchTargets.targets, activeTargetId, handleAuthFailure, remembered);
-  const scope = useMemo(() => (session ? { activeTargetId: targetId, select: setTargetId } : undefined), [session, targetId]);
+  // The session's own target until the person picks another, resolved as the shell's targets arrive.
+  const [picked, setPicked] = useState<string | null>(null);
+  const targetId =
+    picked ??
+    (session
+      ? resolveSessionTarget(launchTargets.targets, session.launch_target_id, launchTargets.activeTargetId)
+      : launchTargets.activeTargetId);
+  const launch = useLaunchContext(host, token, launchTargets.targets, targetId, handleAuthFailure, remembered);
+  const scope = useMemo(() => (session ? { activeTargetId: targetId, select: setPicked } : undefined), [session, targetId]);
   return (
     <LaunchDialog
       request={REQUEST}

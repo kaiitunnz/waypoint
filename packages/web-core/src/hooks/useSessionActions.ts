@@ -11,6 +11,7 @@ import {
   setSessionTitle,
 } from "../api";
 import { revertTitle } from "../sessionActions";
+import { draftStore } from "../session/draftStore";
 import {
   applySessionState,
   forgetHistorySession,
@@ -93,6 +94,7 @@ export function useSessionActions(
           await deleteSession(host, token, sessionId);
           removeSessions((session) => session.id === sessionId);
           forgetHistorySession(host, sessionId);
+          draftStore.forget(host, sessionId);
           onRemoved?.();
         }, "failed to delete session"),
       removeExited: () =>
@@ -100,7 +102,11 @@ export function useSessionActions(
           await deleteExitedSessions(host, token);
           // The server deletes in the background; each deletion's list frame moves
           // the counts, and this drops the rows already on screen.
-          removeSessions((session) => session.status === "exited");
+          removeSessions((session) => {
+            const exited = session.status === "exited";
+            if (exited) draftStore.forget(host, session.id);
+            return exited;
+          });
           invalidateSessionHistory(host);
         }, "failed to delete exited sessions"),
     };

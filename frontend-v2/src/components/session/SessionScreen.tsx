@@ -23,6 +23,7 @@ import { COMPACT_HEADER_WIDTH, NAV_RAIL_WIDTH, railFolds } from "@waypoint/web-c
 import { renderedPaneWidth } from "@waypoint/web-core/paneResize";
 import { pendingPlanApproval, pendingSessionApprovals } from "@waypoint/web-core/session/approvals";
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
+import { draftStore } from "@waypoint/web-core/session/draftStore";
 import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deriveTranscript, TRANSCRIPT_DENSITIES, type TranscriptDensity } from "@waypoint/web-core/session/transcriptView";
@@ -170,6 +171,12 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   useEffect(() => () => dismiss("session-error"), [dismiss]);
 
   useSessionNotices({ host, token, session, modelNotice: stream.modelNotice, clipboard: stream.clipboard });
+
+  // A session the backend does not know keeps no unsent text.
+  const notFound = stream.errorStatus === 404;
+  useEffect(() => {
+    if (notFound) draftStore.forget(host, id);
+  }, [notFound, host, id]);
 
   const agent = session ? agentModelLabel(session, catalog) : "";
   const agentName = (session && agentLabel(session, catalog)) || "Agent";

@@ -6,6 +6,7 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { isAuthError } from "@waypoint/web-core/api";
 import { supportsAttachments, type BackendCatalog } from "@waypoint/web-core/backends";
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
+import { draftStore } from "@waypoint/web-core/session/draftStore";
 import { isExitedSession } from "@waypoint/web-core/session/send";
 import type { TerminalConnectionState } from "@waypoint/web-core/session/terminalConnection";
 import { submitTerminalMessage } from "@waypoint/web-core/sessionDelivery";
@@ -15,6 +16,7 @@ import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
+import { useMountedRef } from "@/lib/useMountedRef";
 
 import styles from "./Composer.module.css";
 import { ComposerDialogs, ComposerInput, ComposerMenus, ComposerTray, useComposerField } from "./ComposerField";
@@ -61,6 +63,7 @@ export function TerminalCompose({
   const pointer = usePointerUI();
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const mounted = useMountedRef();
   const root = useRef<HTMLDivElement>(null);
   const regionId = useId();
 
@@ -73,7 +76,7 @@ export function TerminalCompose({
     paths: open,
     mentions: open && attachmentsEnabled,
   });
-  const { draft, setDraft, field, attachments, completions, reportError } = composerField;
+  const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError } = composerField;
   useComposerSizing(root, field, draft, pointer);
 
   const canSend =
@@ -92,7 +95,10 @@ export function TerminalCompose({
   async function send() {
     if (!canSend) return;
     const attachmentIds = attachments.readyIds;
+    const text = draft;
+    let delivered = false;
     setSending(true);
+    holdDraft();
     try {
       const { result, openSessionId } = await submitTerminalMessage({
         host,
@@ -100,7 +106,7 @@ export function TerminalCompose({
         sessionId,
         session,
         catalog,
-        text: draft,
+        text,
         attachmentIds,
         sendOverSocket: submit,
       });
@@ -110,6 +116,7 @@ export function TerminalCompose({
         );
         return;
       }
+      delivered = true;
       setDraft("");
       attachments.release(attachmentIds);
       completions.reset();
@@ -119,6 +126,9 @@ export function TerminalCompose({
       else reportError(error instanceof Error ? error.message : "failed to send input");
     } finally {
       setSending(false);
+      releaseDraft();
+      // The person left before the send failed: the text waits for their return.
+      if (!delivered && !mounted.current) draftStore.restore(host, sessionId, text);
     }
   }
 

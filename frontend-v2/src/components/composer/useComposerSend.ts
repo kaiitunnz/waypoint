@@ -6,6 +6,7 @@ import { ApiError, createMessageSchedule, isAuthError, postAction } from "@waypo
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import type { useAttachments } from "@waypoint/web-core/hooks/useAttachments";
 import type { OptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
+import { draftStore } from "@waypoint/web-core/session/draftStore";
 import { composerAvailability, draftAfterFailedSend } from "@waypoint/web-core/session/send";
 import type { SendMode } from "@waypoint/web-core/session/sendModes";
 import { deliverInput, FollowUpError } from "@waypoint/web-core/sessionDelivery";
@@ -44,6 +45,9 @@ interface Options {
   catalog: BackendCatalog;
   draft: string;
   setDraft: (update: string | ((current: string) => string)) => void;
+  // Keep the stored copy of the text out of a send in flight.
+  holdDraft: () => void;
+  releaseDraft: () => void;
   attachments: ReturnType<typeof useAttachments>;
   commandInvocation: (text: string) => SessionCommandInvocation | undefined;
   resetCompletions: () => void;
@@ -65,6 +69,8 @@ export function useComposerSend({
   catalog,
   draft,
   setDraft,
+  holdDraft,
+  releaseDraft,
   attachments,
   commandInvocation,
   resetCompletions,
@@ -100,6 +106,7 @@ export function useComposerSend({
     inFlight.current = true;
     setSending(true);
     setFailure(null);
+    holdDraft();
     const immediate = payload.mode === "now";
     const sent = attachments.items.flatMap((item) =>
       item.spec && payload.attachmentIds.includes(item.spec.id) ? [item.spec] : [],
@@ -157,7 +164,9 @@ export function useComposerSend({
       }
       const message = error instanceof Error ? error.message : "failed to send input";
       if (!mounted.current) {
-        // The person has left this session: name where the message was going.
+        // The person has left this session: name where the message was going, and keep its text
+        // for when they return.
+        draftStore.restore(host, sessionId, origin.draft);
         const opened = error instanceof FollowUpError ? error.sessionId : undefined;
         toast({
           message: `Not sent to ${opened ? "the new session" : (session?.title ?? "the session")}: ${message}`,
@@ -187,6 +196,7 @@ export function useComposerSend({
     } finally {
       inFlight.current = false;
       setSending(false);
+      releaseDraft();
     }
   }
 

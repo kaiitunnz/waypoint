@@ -8,7 +8,7 @@ import type { SessionStanding } from "@waypoint/web-core/sessionPresentation";
 import { GlassBar } from "@/components/ui/GlassBar";
 import { Icon } from "@/components/ui/Icon";
 
-import { NewSessionButton } from "./newSession/NewSession";
+import { NewSessionButton } from "./newSession/NewSessionButton";
 import { PanelButton, type PanelControl } from "./PanelButton";
 import { SessionStatusLine } from "./SessionStatusLine";
 import { TitleInput } from "./TitleInput";

@@ -14,8 +14,8 @@ import {
   initialLaunchForm,
   launchCapabilities,
   presetSpecFromForm,
-  scheduleLaunchRequest,
   resetAgentScope,
+  scheduleLaunchRequest,
   withInheritedEnv,
   type LaunchFormContext,
 } from "./form";
@@ -257,11 +257,7 @@ describe("starting from a session", () => {
   const session: LaunchSession = {
     id: "s1",
     backend: "claude_code",
-    source: "managed",
     transport: "claude_tty",
-    title: "Fix the cache",
-    cwd: "/repo/other",
-    launch_target_id: null,
     model: "opus",
     effort: "high",
     permission_mode: "plan",
@@ -377,16 +373,5 @@ describe("starting from a session", () => {
       expect(next.inheritFrom).toBeNull();
       expect(next.envEntries.some((entry) => entry.inherited)).toBe(false);
     }
-  });
-
-  it("lists no row for the old account's configuration directory, so no account carries it over", () => {
-    const withProfile = sourceEnvEntries({
-      launch_env_keys: ["CLAUDE_CONFIG_DIR", "GH_TOKEN"],
-      protected_launch_env_keys: ["WAYPOINT_SESSION_ID", "CLAUDE_CONFIG_DIR"],
-    });
-    const form = withInheritedEnv(applySessionSource(initialLaunchForm("codex", "/home", context), session, context), "s1", withProfile);
-    const request = createSessionRequest(form, launchCapabilities(form, context, null), null, null);
-    expect(request.inherit_launch_env?.keys).toEqual(["GH_TOKEN"]);
-    expect(request.launch_env).toEqual({});
   });
 });

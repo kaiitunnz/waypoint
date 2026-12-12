@@ -9,8 +9,8 @@ export interface EnvEntry {
   original?: string;
   removed?: boolean;
   added?: boolean;
-  // Held by a session whose values never reach the browser: untouched, the row
-  // starts the launch with that session's value, and the empty `value` is never sent.
+  // Taken from a session whose values the browser never holds: while untouched, the launch
+  // takes the session's value and the empty `value` is not sent.
   inherited?: boolean;
 }
 

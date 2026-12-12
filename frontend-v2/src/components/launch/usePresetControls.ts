@@ -13,7 +13,14 @@ import type { SessionPresetSummary, SessionPresetWriteRequest } from "@waypoint/
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 
-import { INHERITED_NOT_SAVED, SAME_AS_SESSION, type SessionSourceInput } from "./useLaunchFromSession";
+import type { SessionSourceInput } from "./useLaunchOver";
+
+const SAME_AS_SESSION = "Same as this session";
+const INHERITED_NOT_SAVED = "Variables inherited from this session are not saved.";
+
+// What fills the form: a preset (none, when the id is null) or the open session.
+type Selection = { kind: "preset"; id: string | null } | { kind: "source" };
+const NO_PRESET: Selection = { kind: "preset", id: null };
 
 // The row that fills the form from the open session.
 export interface SourceControl {
@@ -36,6 +43,8 @@ export interface PresetControls {
   selected: SessionPresetSummary | null;
   // Neither a preset nor the session is chosen.
   noPreset: boolean;
+  // Said where a preset is saved or updated from a form that holds variables of the session.
+  inheritNote: string | null;
   busy: boolean;
   select: (id: string | null) => void;
   // Overwrites a preset's settings with the form's; its name and description stay.
@@ -59,18 +68,14 @@ export function usePresetControls(
   sourceInput: SessionSourceInput | null = null,
 ): PresetControls {
   const { toast } = useToast();
-  const [selectedId, setSelectedId] = useState<string | null>(initialId);
-  const [sourceSelected, setSourceSelected] = useState(false);
-  // Each choice of the source starts its variables over.
-  const [sourceChoice, setSourceChoice] = useState(0);
+  // A new object for each choice of the source, which starts its variables over.
+  const [selection, setSelection] = useState<Selection>({ kind: "preset", id: initialId });
   // Another target clears the agent's settings, so the form no longer holds the preset.
   const [presetTarget, setPresetTarget] = useState(launchTargetId);
   if (presetTarget !== launchTargetId) {
     setPresetTarget(launchTargetId);
-    setSelectedId(null);
-    setSourceSelected(false);
+    setSelection(NO_PRESET);
   }
-  if (sourceSelected && !sourceInput) setSourceSelected(false);
   // Only the latest choice on the current target fills the form; a slower fetch
   // for an earlier one is dropped.
   const latest = useRef(0);
@@ -82,16 +87,19 @@ export function usePresetControls(
   const [pendingDelete, setPendingDelete] = useState<SessionPresetSummary | null>(null);
   const [saving, setSaving] = useState(false);
   const { presets } = launch;
-  // A preset the latest read no longer lists, deleted or renamed elsewhere, is not chosen.
-  const chosenId = selectedId !== null && presets.some((preset) => preset.id === selectedId) ? selectedId : null;
+  const sourceSelected = selection.kind === "source";
+  // A preset the latest read does not list is not chosen.
+  const chosenId =
+    selection.kind === "preset" && presets.some((preset) => preset.id === selection.id) ? selection.id : null;
+  const inheritNote = inheritedKeys(form.envEntries).length > 0 ? INHERITED_NOT_SAVED : null;
 
   // The session's variables join the form once they are known, if it still starts from it.
   const settings = sourceInput?.settings ?? null;
   const sessionId = sourceInput?.session.id ?? null;
   const { inheritEnv } = form;
   useEffect(() => {
-    if (sourceSelected && sessionId && settings?.status === "ready") inheritEnv(sessionId, settings.entries);
-  }, [sourceSelected, sourceChoice, sessionId, settings?.status, settings?.entries, inheritEnv]);
+    if (selection.kind === "source" && sessionId && settings?.status === "ready") inheritEnv(sessionId, settings.entries);
+  }, [selection, sessionId, settings?.status, settings?.entries, inheritEnv]);
 
   function fail(error: unknown, fallback: string) {
     if (isAuthError(error)) {
@@ -111,7 +119,7 @@ export function usePresetControls(
     } catch (error) {
       if (!current()) return;
       // Half-filled, an Update would overwrite the preset's variables with none.
-      setSelectedId(null);
+      setSelection(NO_PRESET);
       fail(error, "failed to load preset");
     }
   }
@@ -153,9 +161,7 @@ export function usePresetControls(
           }
           // A preset still loading must not fill the form over the session.
           latest.current += 1;
-          setSelectedId(null);
-          setSourceSelected(true);
-          setSourceChoice((choice) => choice + 1);
+          setSelection({ kind: "source" });
           form.applySource(sourceInput.session);
         },
         retry: sourceInput.settings.retry,
@@ -169,6 +175,7 @@ export function usePresetControls(
     selectedId: chosenId,
     selected: presets.find((preset) => preset.id === chosenId) ?? null,
     noPreset: chosenId === null && !sourceSelected,
+    inheritNote,
     busy,
     select: (id) => {
       const summary = presets.find((preset) => preset.id === id);
@@ -178,14 +185,13 @@ export function usePresetControls(
         return;
       }
       const request = ++latest.current;
-      setSelectedId(id);
-      setSourceSelected(false);
+      setSelection({ kind: "preset", id });
       if (id) void apply(id, request, launchTargetId);
     },
     update: (preset) =>
       void run(async () => {
         await launch.savePreset({ spec: form.presetSpec() }, preset.id);
-        toast({ message: `Updated ${preset.name}${inheritedKeys(form.envEntries).length > 0 ? `. ${INHERITED_NOT_SAVED}` : ""}` });
+        toast({ message: `Updated ${preset.name}${inheritNote ? `. ${inheritNote}` : ""}` });
       }, "failed to update preset"),
     setDefault: (preset) =>
       void run(async () => {
@@ -199,7 +205,7 @@ export function usePresetControls(
       if (!preset) return;
       await run(async () => {
         await launch.deletePreset(preset.id);
-        if (selectedId === preset.id) setSelectedId(null);
+        setSelection((current) => (current.kind === "preset" && current.id === preset.id ? NO_PRESET : current));
         toast({ message: `Deleted ${preset.name}` });
       }, "failed to delete preset");
     },
@@ -212,7 +218,7 @@ export function usePresetControls(
         const created = await launch.savePreset(payload, null);
         // The form already holds the new preset's settings, so it is selected as is, unless it starts
         // from a session: its inherited variables are not the preset's.
-        if (created && !sourceSelected) setSelectedId(created);
+        if (created) setSelection((current) => (current.kind === "source" ? current : { kind: "preset", id: created }));
         setSaving(false);
         toast({ message: `Saved ${payload.name ?? "preset"}` });
       }, "failed to save preset"),

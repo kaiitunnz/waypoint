@@ -6,10 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { seedRecentCwdsFromHistory } from "@waypoint/web-core/launch/folders";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
-import { Icon } from "@/components/ui/Icon";
-import { IconButton } from "@/components/ui/IconButton";
 import { useToast } from "@/components/ui/Toast";
-import { usePointerUI } from "@/lib/layout";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 
 // A page opened before a redeploy can no longer fetch the chunk: it closes the form and says why.
@@ -33,9 +30,7 @@ const SessionLauncher = dynamic(
 
 // The launch form over the session screen. Its state lives with the screen, so the form outlives the rail's
 // drawer and the touch sheet that opened it; render `launcher` once. `fallbackFocus` finds where the focus goes
-// when the form closes and the button that opened it has gone with its drawer or sheet. The form starts from the
-// session's own record once it has loaded and from the live list's until then; where the backend knows no such
-// session it is the home's form.
+// when the form closes and the button that opened it has gone with its drawer or sheet.
 export function useNewSession(
   sessionId: string,
   session: SessionRecord | null,
@@ -43,6 +38,7 @@ export function useNewSession(
 ): { open: () => void; launcher: ReactNode } {
   const { host } = useShellData();
   const { sessions, schedules } = useSessionsData();
+  // The session's own record, else the live list's.
   const known = session ?? sessions?.find((item) => item.id === sessionId) ?? null;
   const latest = useRef({ known, sessions, schedules });
   useLayoutEffect(() => {
@@ -65,22 +61,4 @@ export function useNewSession(
     [opened, close],
   );
   return { open, launcher };
-}
-
-// A quiet icon button; the brass stays with the form's Launch.
-export function NewSessionButton({ onNewSession }: { onNewSession: () => void }) {
-  const small = usePointerUI();
-  return (
-    <IconButton
-      label="New session"
-      size={small ? "sm" : "md"}
-      onClick={(event) => {
-        // Safari does not focus a clicked button, and the form returns the focus to what held it.
-        event.currentTarget.focus();
-        onNewSession();
-      }}
-    >
-      <Icon name="plus" size={small ? 18 : 20} />
-    </IconButton>
-  );
 }

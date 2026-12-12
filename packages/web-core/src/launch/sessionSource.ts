@@ -6,11 +6,7 @@ export type LaunchSession = Pick<
   SessionRecord,
   | "id"
   | "backend"
-  | "source"
   | "transport"
-  | "title"
-  | "cwd"
-  | "launch_target_id"
   | "model"
   | "effort"
   | "permission_mode"

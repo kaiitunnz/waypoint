@@ -38,18 +38,22 @@ export interface LaunchContext {
   deletePreset: (presetId: string) => Promise<void>;
 }
 
-// A read of `/api/me` kept across forms by a caller that opens one on demand: the next form opens
-// ready while the read is repeated behind it, so its presets are fresh a moment later.
+// The last `/api/me` read, for a caller that opens a form on demand: the next form opens from it
+// while the read repeats.
 export interface MeMemo {
-  host: string;
-  token: string;
-  me: MeResponse;
+  // The read kept for this host and token.
+  recall: (host: string, token: string) => MeResponse | null;
+  keep: (host: string, token: string, me: MeResponse) => void;
 }
 
-// What an earlier read left for this host and token, never another backend's.
-export function recalledMe(memo: { current: MeMemo | null } | undefined, host: string, token: string): MeResponse | null {
-  const kept = memo?.current;
-  return kept && kept.host === host && kept.token === token ? kept.me : null;
+export function createMeMemo(): MeMemo {
+  let kept: { host: string; token: string; me: MeResponse } | null = null;
+  return {
+    recall: (host, token) => (kept && kept.host === host && kept.token === token ? kept.me : null),
+    keep: (host, token, me) => {
+      kept = { host, token, me };
+    },
+  };
 }
 
 const NO_PRESETS: SessionPresetSummary[] = [];
@@ -58,16 +62,16 @@ const NO_OPTIONS: UsageProviderOption[] = [];
 // What launching needs from `/api/me`: the agent catalog, host defaults, saved
 // presets and usage providers, with the launch defaults for the active target.
 // Launch targets and their connect state come from the caller's own feed.
-// `onAuthFailure` must be stable. A `memo` seeds the context from the last read and keeps each new one.
+// `onAuthFailure` must be stable. A `memo` seeds the context and keeps each read.
 export function useLaunchContext(
   host: string,
   token: string,
   targets: LaunchTargetSummary[],
   activeTargetId: string,
   onAuthFailure: () => void,
-  memo?: { current: MeMemo | null },
+  memo?: MeMemo,
 ): LaunchContext {
-  const [me, setMe] = useState<MeResponse | null>(() => recalledMe(memo, host, token));
+  const [me, setMe] = useState<MeResponse | null>(() => memo?.recall(host, token) ?? null);
 
   // `isCurrent` drops a response that arrives after the host or token changed.
   const load = useCallback(
@@ -76,7 +80,7 @@ export function useLaunchContext(
         const response = await fetchMe(host, token);
         if (isCurrent()) {
           setMe(response);
-          if (memo) memo.current = { host, token, me: response };
+          memo?.keep(host, token, response);
         }
       } catch (error) {
         if (isCurrent() && isAuthError(error)) onAuthFailure();

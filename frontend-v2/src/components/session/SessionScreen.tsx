@@ -55,9 +55,9 @@ import { WorkspaceProvider, type WorkspaceBridge } from "@/components/workspace/
 import { WorkspaceSheet } from "@/components/workspace/WorkspaceSheet";
 
 import { AttentionStack } from "./attention/AttentionStack";
-import { useNewSession } from "./newSession/NewSession";
 import { useSessionNotices } from "./attention/useSessionNotices";
 import { DensityToggle } from "./DensityToggle";
+import { useNewSession } from "./newSession/useNewSession";
 import { panelToggle, type PanelControl } from "./PanelButton";
 import { screenMenus } from "./screenMenus";
 import { AskControllerProvider, SessionContextProvider } from "./SessionContext";
@@ -645,7 +645,11 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                     catalog={catalog}
                     onAction={onAction}
                     control={panels.rail}
-                    onNewSession={newSession.open}
+                    // The form opens over the screen, so the drawer gives way to it.
+                    onNewSession={() => {
+                      newSession.open();
+                      panels.closeDrawer();
+                    }}
                     onPick={panels.pickFromDrawer}
                   />
                 </SideDrawer>

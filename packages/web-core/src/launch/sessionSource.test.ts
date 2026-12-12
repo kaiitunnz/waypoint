@@ -12,11 +12,7 @@ import {
 const session: LaunchSession = {
   id: "s1",
   backend: "claude_code",
-  source: "managed",
   transport: "claude_tty",
-  title: "Fix the cache",
-  cwd: "/repo",
-  launch_target_id: null,
   model: "opus[1m]",
   effort: "high",
   permission_mode: "auto",

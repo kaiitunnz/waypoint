@@ -121,9 +121,8 @@ export function applyPresetSpec(state: LaunchFormState, spec: SessionPresetSpec,
 }
 
 // Fills the form from an open session as a preset would, except that its variables
-// stay on the server: the rows arrive with `withInheritedEnv`, once they are known.
-// A session launched without a permission mode runs the agent's default, not the
-// mode the form happened to hold.
+// stay on the server: the rows arrive with `withInheritedEnv`. A session without a
+// permission mode takes the agent's default.
 export function applySessionSource(state: LaunchFormState, session: LaunchSession, context: LaunchFormContext): LaunchFormState {
   const filled = applyPresetSpec(state, sourceSpec(session), context);
   return { ...filled, permissionMode: session.permission_mode || DEFAULT_PERMISSION_MODE, inheritFrom: session.id };

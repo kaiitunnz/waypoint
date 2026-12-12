@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type RefObject } from "react";
 
-import { useLaunchContext, type MeMemo } from "@waypoint/web-core/hooks/useLaunchContext";
+import { createMeMemo, useLaunchContext } from "@waypoint/web-core/hooks/useLaunchContext";
 import { resolveSessionTarget } from "@waypoint/web-core/launchTargets";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
@@ -12,8 +12,7 @@ import { useShellData } from "@/lib/shell-data";
 
 const REQUEST: LaunchRequest = { mode: "new", preset: { kind: "default" } };
 
-// The last read of `/api/me`, so the next form opens ready while the read repeats behind it.
-const remembered: { current: MeMemo | null } = { current: null };
+const meMemo = createMeMemo();
 
 interface SessionLauncherProps {
   // The session as it was when the form opened, so the form does not follow its stream. None where the
@@ -34,15 +33,17 @@ export default function SessionLauncher({ session, returnFocus, onClose }: Sessi
     (session
       ? resolveSessionTarget(launchTargets.targets, session.launch_target_id, launchTargets.activeTargetId)
       : launchTargets.activeTargetId);
-  const launch = useLaunchContext(host, token, launchTargets.targets, targetId, handleAuthFailure, remembered);
-  const scope = useMemo(() => (session ? { activeTargetId: targetId, select: setPicked } : undefined), [session, targetId]);
+  const launch = useLaunchContext(host, token, launchTargets.targets, targetId, handleAuthFailure, meMemo);
+  const over = useMemo(
+    () => (session ? { session, activeTargetId: targetId, selectTarget: setPicked } : undefined),
+    [session, targetId],
+  );
   return (
     <LaunchDialog
       request={REQUEST}
       launch={launch}
       onClose={onClose}
-      scope={scope}
-      fromSession={session ?? undefined}
+      over={over}
       returnFocus={returnFocus}
       fill
     />

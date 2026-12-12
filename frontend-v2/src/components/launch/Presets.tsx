@@ -32,7 +32,6 @@ import { Toggle } from "@/components/ui/Toggle";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 
-import { INHERITED_NOT_SAVED } from "./useLaunchFromSession";
 import type { PresetControls, SourceControl } from "./usePresetControls";
 import styles from "./Presets.module.css";
 
@@ -218,7 +217,6 @@ function PresetPicker({
     controls.select(id);
     onDone();
   };
-
   return (
     <div className={styles.picker}>
       <div className={styles.pickerTop}>
@@ -322,15 +320,12 @@ export function PresetDialogs({
   catalog,
   profiles,
   usageProviders,
-  inheritsEnv,
 }: {
   controls: PresetControls;
   spec: SessionPresetSpec;
   catalog: BackendCatalog;
   profiles: AccountProfile[];
   usageProviders: UsageProviderOption[];
-  // The form holds variables inherited from a session, which a preset never takes.
-  inheritsEnv: boolean;
 }) {
   return (
     <>
@@ -340,7 +335,7 @@ export function PresetDialogs({
           catalog={catalog}
           profiles={profiles}
           usageProviders={usageProviders}
-          inheritsEnv={inheritsEnv}
+          inheritNote={controls.inheritNote}
           busy={controls.busy}
           onClose={controls.closeSave}
           onSave={controls.save}
@@ -363,7 +358,7 @@ function PresetSaveDialog({
   catalog,
   profiles,
   usageProviders,
-  inheritsEnv,
+  inheritNote,
   busy,
   onClose,
   onSave,
@@ -372,7 +367,7 @@ function PresetSaveDialog({
   catalog: BackendCatalog;
   profiles: AccountProfile[];
   usageProviders: UsageProviderOption[];
-  inheritsEnv: boolean;
+  inheritNote: string | null;
   busy: boolean;
   onClose: () => void;
   onSave: (payload: SessionPresetWriteRequest) => Promise<void>;
@@ -435,7 +430,7 @@ function PresetSaveDialog({
               </span>
             ))}
           </p>
-          {inheritsEnv ? <p className={styles.captureNote}>{INHERITED_NOT_SAVED}</p> : null}
+          {inheritNote ? <p className={styles.captureNote}>{inheritNote}</p> : null}
         </div>
         <label className={styles.toggleRow}>
           <span>Make this the default preset</span>

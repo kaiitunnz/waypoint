@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   connectLaunchTarget,
@@ -23,7 +23,7 @@ export interface LaunchTargetsState {
   // The selected SSH launch target for this host; "" means the host itself.
   activeTargetId: string;
   selectTarget: (targetId: string) => void;
-  // Reads a password-auth target's connection again; a target without a password does nothing.
+  // Reads a password-auth target's connection again.
   checkTarget: (targetId: string) => void;
   connect: (targetId: string, password: string) => Promise<SshConnectOutcome>;
   // Resolves to the failure message, or null once disconnected.
@@ -62,8 +62,8 @@ export function useLaunchTargets(
     };
   }, [host, token, onAuthFailure]);
 
-  // A password-auth target may have lost its ControlMaster since the last look.
-  // The connection is a fact about the target, so a check for any target updates the shared list.
+  // A password-auth target may have lost its ControlMaster since the last look. The connection is a
+  // fact about the target, so a check for any target updates the shared list.
   const checkTarget = useCallback(
     (targetId: string, isCurrent: () => boolean = () => true) => {
       if (!host || !token || !targetId) return;
@@ -133,19 +133,8 @@ export function useLaunchTargets(
     [host, token, onAuthFailure],
   );
 
-  const targetsRef = useRef(targets);
-  useEffect(() => {
-    targetsRef.current = targets;
-  });
-  const check = useCallback(
-    (targetId: string) => {
-      if (targetsRef.current.find((target) => target.id === targetId)?.auth === "password") checkTarget(targetId);
-    },
-    [checkTarget],
-  );
-
   return useMemo(
-    () => ({ targets, activeTargetId, selectTarget, checkTarget: check, connect, disconnect }),
-    [targets, activeTargetId, selectTarget, check, connect, disconnect],
+    () => ({ targets, activeTargetId, selectTarget, checkTarget, connect, disconnect }),
+    [targets, activeTargetId, selectTarget, checkTarget, connect, disconnect],
   );
 }

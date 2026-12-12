@@ -1,20 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { useCallback, useMemo, useState, type RefObject } from "react";
 
 import { attachTmux, createSchedule, createSession } from "@waypoint/web-core/api";
 import type { LaunchContext } from "@waypoint/web-core/hooks/useLaunchContext";
 import { useLaunchForm } from "@waypoint/web-core/hooks/useLaunchForm";
-import { inheritedKeys } from "@waypoint/web-core/launch/env";
 import { attachRequest, attachTargetError } from "@waypoint/web-core/launch/attach";
 import { classifyLaunchFailure } from "@waypoint/web-core/launch/failure";
 import { openingPreset, type PresetSelection } from "@waypoint/web-core/launch/presets";
 import { withScheduleTiming } from "@waypoint/web-core/launch/schedule";
-import { isSessionTarget } from "@waypoint/web-core/launchTargets";
 import { sessionHref } from "@waypoint/web-core/shellNav";
 import { pushRecentCwd, readRecentCwds } from "@waypoint/web-core/store";
-import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { SshConnectDialog } from "@/components/hosts/SshConnectDialog";
 import { ActionChip } from "@/components/ui/ActionChip";
@@ -36,7 +33,7 @@ import { PresetDialogs, PresetRow, PresetsColumn } from "./Presets";
 import { ResumePane } from "./ResumePane";
 import { initialScheduleState, ScheduleWhen, type ScheduleState } from "./ScheduleWhen";
 import { TargetChip } from "./TargetChip";
-import { useLaunchFromSession } from "./useLaunchFromSession";
+import { useLaunchOver, type LaunchOver } from "./useLaunchOver";
 import { usePresetControls } from "./usePresetControls";
 import { useResume } from "./useResume";
 import styles from "./LaunchDialog.module.css";
@@ -71,20 +68,12 @@ const PRIMARY: Record<LaunchMode, string> = {
   schedule: "Schedule",
 };
 
-// A form of its own target, apart from the one the home saves.
-export interface LaunchTargetScope {
-  activeTargetId: string;
-  select: (targetId: string) => void;
-}
-
 interface LaunchDialogProps {
   request: LaunchRequest | null;
   launch: LaunchContext;
   onClose: () => void;
-  // Where the form launches, when not on the home's saved target; choosing one here leaves that selection alone.
-  scope?: LaunchTargetScope;
-  // The open session the form starts from: its folder, and "Same as this session".
-  fromSession?: SessionRecord;
+  // The form is over an open session: its folder, "Same as this session" and a launch target of its own.
+  over?: LaunchOver;
   // Takes the focus on close when the opener has gone.
   returnFocus?: RefObject<HTMLElement | null>;
   // A form that opens before its reads are in: a touch sheet fills its height, so it keeps its size when they arrive.
@@ -92,12 +81,11 @@ interface LaunchDialogProps {
 }
 
 // Launch, resume, attach or schedule a session. The form starts fresh on each open.
-export function LaunchDialog({ request, launch, onClose, scope, fromSession, returnFocus, fill }: LaunchDialogProps) {
+export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill }: LaunchDialogProps) {
   // The form takes the place of the sheet that waited for it, without rising again.
-  const [waited, setWaited] = useState(false);
+  const [readyAtOpen] = useState(launch.ready);
   if (!request) return null;
   if (!launch.ready) {
-    if (!waited) setWaited(true);
     return (
       <Dialog open title={TITLES[request.mode]} onClose={onClose} returnFocus={returnFocus} size={fill ? "xl" : undefined} tall={fill}>
         <p className={styles.loading}>Loading…</p>
@@ -109,11 +97,10 @@ export function LaunchDialog({ request, launch, onClose, scope, fromSession, ret
       request={request}
       launch={launch}
       onClose={onClose}
-      scope={scope}
-      fromSession={fromSession}
+      over={over}
       returnFocus={returnFocus}
       fill={fill}
-      still={fill && waited}
+      still={fill && !readyAtOpen}
     />
   );
 }
@@ -122,38 +109,18 @@ function LaunchSurface({
   request,
   launch,
   onClose,
-  scope,
-  fromSession,
+  over,
   returnFocus,
   fill,
   still,
-}: {
-  request: LaunchRequest;
-  launch: LaunchContext;
-  onClose: () => void;
-  scope?: LaunchTargetScope;
-  fromSession?: SessionRecord;
-  returnFocus?: RefObject<HTMLElement | null>;
-  fill?: boolean;
-  still?: boolean;
-}) {
+}: Omit<LaunchDialogProps, "request"> & { request: LaunchRequest; still?: boolean }) {
   const { host, token, launchTargets } = useShellData();
   const router = useRouter();
   const { toast } = useToast();
   const pointer = usePointerUI();
   const wide = useMultiColumn();
   const { catalog, defaults } = launch;
-  const targetId = scope ? scope.activeTargetId : launchTargets.activeTargetId;
-  const selectTarget = scope ? scope.select : launchTargets.selectTarget;
-  const activeTarget = launchTargets.targets.find((target) => target.id === targetId) ?? null;
-  // The shared list checks its own active target; a form of its own target is checked here.
-  const { checkTarget } = launchTargets;
-  useEffect(() => {
-    if (scope) checkTarget(targetId);
-  }, [scope, targetId, checkTarget]);
-  // The session's folder is a path on its own target, so it is the start only there.
-  const sessionFolder = fromSession && isSessionTarget(fromSession, targetId) ? fromSession.cwd : null;
-  const source = useLaunchFromSession(fromSession, host, token, targetId, defaults.launchableBackends, catalog);
+  const { targetId, selectTarget, activeTarget, folder, source } = useLaunchOver(over, launch);
   const [mode, setMode] = useState<LaunchMode>(request.mode);
 
   const [opening] = useState(() => openingPreset(launch.presets, launch.defaultPresetId, request.preset, defaults.launchableBackends));
@@ -164,7 +131,7 @@ function LaunchSurface({
     fetchModels: mode === "new" || mode === "schedule",
     launchableBackends: defaults.launchableBackends,
     defaultBackend: defaults.defaultBackend,
-    defaultCwd: sessionFolder ?? defaults.defaultCwd,
+    defaultCwd: folder ?? defaults.defaultCwd,
     launchTargetId: targetId || null,
     defaultLaunchEnvByBackend: defaults.defaultLaunchEnvByBackend,
     accountProfilesByBackend: defaults.accountProfilesByBackend,
@@ -440,7 +407,6 @@ function LaunchSurface({
         catalog={catalog}
         profiles={form.caps.accountProfiles}
         usageProviders={launch.usageProviderOptions}
-        inheritsEnv={inheritedKeys(form.envEntries).length > 0}
       />
       {sshRetry && activeTarget ? (
         <SshConnectDialog

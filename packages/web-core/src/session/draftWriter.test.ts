@@ -146,6 +146,23 @@ describe("draft writer", () => {
       draft.dispose();
       expect(store.read(HOST, "s1")).toBe("next more");
     });
+
+    it("stores the sent text typed again, while the send is out and when it ends", () => {
+      const { draft, store } = writer();
+      draft.set("continue");
+      advance(500);
+      draft.hold();
+      draft.set("");
+      draft.set("continue");
+      advance(500);
+      expect(store.read(HOST, "s1")).toBe("continue");
+
+      draft.set("");
+      draft.set("continue");
+      draft.release(true);
+      advance(500);
+      expect(store.read(HOST, "s1")).toBe("continue");
+    });
   });
 
   describe("a send that went", () => {

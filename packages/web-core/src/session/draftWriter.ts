@@ -10,8 +10,10 @@ export class DraftWriter {
   // What the store holds, as far as this writer knows.
   private written: string;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  // The text of a send in flight, which is not stored while it is out.
+  // The text of a send in flight, which is not stored while it is out and the field has not changed.
   private sending: string | null = null;
+  // The field has changed since the send started: what it holds is ordinary text, the sent text typed again included.
+  private edited = false;
   private disposed = false;
 
   constructor(
@@ -27,6 +29,7 @@ export class DraftWriter {
 
   set(text: string): void {
     if (this.disposed) return;
+    if (this.sending !== null && text !== this.text) this.edited = true;
     this.text = text;
     this.schedule();
   }
@@ -36,6 +39,7 @@ export class DraftWriter {
   hold(): void {
     if (this.disposed) return;
     this.sending = this.text;
+    this.edited = false;
     this.cancel();
     this.store.clear(this.host, this.sessionId);
     this.written = "";
@@ -49,7 +53,7 @@ export class DraftWriter {
     this.sending = null;
     if (text === null) return;
     if (sent) {
-      if (this.text !== text) return;
+      if (this.edited) return;
       if (this.disposed) {
         // The field went with the text still in it: it keeps `kept`, which nothing else stores.
         if (kept !== "") this.store.restore(this.host, this.sessionId, kept);
@@ -95,7 +99,8 @@ export class DraftWriter {
   }
 
   private pending(): boolean {
-    return !this.disposed && this.text !== this.written && this.text !== this.sending;
+    const held = this.sending !== null && !this.edited;
+    return !this.disposed && this.text !== this.written && !held;
   }
 
   private commit(): void {

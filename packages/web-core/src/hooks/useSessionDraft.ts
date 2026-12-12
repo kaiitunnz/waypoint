@@ -5,11 +5,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { draftStore } from "../session/draftStore";
 import { DraftWriter } from "../session/draftWriter";
 
-// A field's text with its stored copy. The text is read once when the field mounts. A change costs a
-// ref write and a timer reset, with no storage; the store is written after a pause, when the field is
-// left, when the page is hidden and on `pagehide` (iOS drops a background app without warning).
-// `hold` and `release` bracket a send: its text stays out of storage while it is out, and `release`
-// says whether it went (see `DraftWriter`).
+// A field's text with its stored copy. The text is read once when the field mounts, so the caller mounts
+// the field again for another session. A change costs a ref write and a timer reset, with no storage; the
+// store is written after a pause, when the field is left, when the page is hidden and on `pagehide` (iOS
+// drops a background app without warning). `hold` and `release` bracket a send: its text stays out of
+// storage while it is out, and `release` says whether it went (see `DraftWriter`).
 export function useSessionDraft(host: string, sessionId: string) {
   const [draft, setDraft] = useState(() => draftStore.read(host, sessionId));
   const latest = useRef(draft);

@@ -141,7 +141,6 @@ const PROVIDER_ERROR_LABELS: Record<string, ProviderHealthLine> = {
   unknown: { text: "error", danger: true },
   permission_denied: { text: "permission denied", danger: false },
   usage_unavailable: { text: "usage unavailable", danger: false },
-  no_matching_usage: { text: "no usage", danger: false },
 };
 
 export function providerHealthLine(status: ProviderUsageStatus): ProviderHealthLine | null {

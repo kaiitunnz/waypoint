@@ -385,7 +385,6 @@ ProviderErrorState = Literal[
     "identity_failed",
     "permission_denied",
     "usage_unavailable",
-    "no_matching_usage",
     "network",
     "unknown",
 ]

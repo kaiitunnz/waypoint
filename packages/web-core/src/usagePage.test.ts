@@ -219,12 +219,11 @@ describe("providerProblem", () => {
     expect(of("unknown")).toMatchObject({ text: "Error", severity: "hard" });
     expect(of("permission_denied")).toMatchObject({ text: "Permission denied", severity: "soft" });
     expect(of("usage_unavailable")).toMatchObject({ text: "Usage unavailable", severity: "soft" });
-    expect(of("no_matching_usage")).toMatchObject({ text: "No matching usage", severity: "soft" });
   });
 
   it("picks the worst when several are reported and reads a key it does not know as an error", () => {
     const mixed = providerProblem(
-      status({ error_counts: { no_matching_usage: 2, permission_denied: 1, identity_failed: 1 } }),
+      status({ error_counts: { usage_unavailable: 2, permission_denied: 1, identity_failed: 1 } }),
       NOW,
     );
     expect(mixed).toMatchObject({ text: "Token not accepted", severity: "hard" });

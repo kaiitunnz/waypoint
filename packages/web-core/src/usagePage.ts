@@ -150,7 +150,6 @@ const PROBLEMS: Record<ProviderErrorState, { text: string; severity: ProviderPro
   unknown: { text: "Error", severity: "hard" },
   permission_denied: { text: "Permission denied", severity: "soft" },
   usage_unavailable: { text: "Usage unavailable", severity: "soft" },
-  no_matching_usage: { text: "No matching usage", severity: "soft" },
 };
 
 // One problem per provider, the worst its refresh reported; null when it is off or has none. A card passes

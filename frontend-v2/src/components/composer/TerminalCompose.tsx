@@ -6,7 +6,6 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { isAuthError } from "@waypoint/web-core/api";
 import { supportsAttachments, type BackendCatalog } from "@waypoint/web-core/backends";
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
-import { draftStore } from "@waypoint/web-core/session/draftStore";
 import { isExitedSession } from "@waypoint/web-core/session/send";
 import type { TerminalConnectionState } from "@waypoint/web-core/session/terminalConnection";
 import { submitTerminalMessage } from "@waypoint/web-core/sessionDelivery";
@@ -16,7 +15,6 @@ import { handleAuthFailure } from "@/lib/auth";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
-import { useMountedRef } from "@/lib/useMountedRef";
 
 import styles from "./Composer.module.css";
 import { ComposerDialogs, ComposerInput, ComposerMenus, ComposerTray, useComposerField } from "./ComposerField";
@@ -63,7 +61,6 @@ export function TerminalCompose({
   const pointer = usePointerUI();
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
-  const mounted = useMountedRef();
   const root = useRef<HTMLDivElement>(null);
   const regionId = useId();
 
@@ -126,9 +123,7 @@ export function TerminalCompose({
       else reportError(error instanceof Error ? error.message : "failed to send input");
     } finally {
       setSending(false);
-      releaseDraft(delivered);
-      // The person left before the send failed: the text waits for their return.
-      if (!delivered && !mounted.current) draftStore.restore(host, sessionId, text);
+      releaseDraft(delivered, "");
     }
   }
 

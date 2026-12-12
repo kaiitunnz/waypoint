@@ -338,18 +338,38 @@ describe("draft writer", () => {
     expect(store.read(HOST, "s1")).toBe("next more");
   });
 
-  it("does nothing once disposed, so a send that ends after the person left stores nothing", () => {
+  it("stores nothing for a send that went and ends after the person left", () => {
     const { draft, timers, store } = writer();
     draft.set("queued");
     timers.advance(500);
     draft.hold();
     draft.dispose();
-    draft.release(false);
+    draft.release(true);
     draft.set("queued");
     draft.flush();
     timers.advance(2000);
     expect(store.read(HOST, "s1")).toBe("");
     expect(timers.pending.size).toBe(0);
+  });
+
+  it("stores the text of a send that failed after the person left, unless newer text is stored", () => {
+    const { draft, timers, store } = writer();
+    draft.set("will fail");
+    timers.advance(500);
+    draft.hold();
+    draft.dispose();
+    draft.release(false);
+    expect(store.read(HOST, "s1")).toBe("will fail");
+    expect(timers.pending.size).toBe(0);
+
+    const other = writer();
+    other.draft.set("old");
+    other.timers.advance(500);
+    other.draft.hold();
+    other.draft.dispose();
+    other.store.write(HOST, "s1", "typed since, in another field");
+    other.draft.release(false);
+    expect(other.store.read(HOST, "s1")).toBe("typed since, in another field");
   });
 
   it("never rewrites the text it opened with, so another tab's clear is not undone", () => {
@@ -381,6 +401,7 @@ describe("draft writer", () => {
     timers.advance(500);
     draft.hold();
     draft.release(false);
+    expect(store.read(HOST, "s1")).toBe("queued");
     draft.dispose();
     timers.advance(2000);
     expect(store.read(HOST, "s1")).toBe("queued");
@@ -392,6 +413,7 @@ describe("draft writer", () => {
     timers.advance(500);
     draft.hold();
     draft.release(false);
+    expect(store.read(HOST, "s1")).toBe("terminal text");
     draft.flush();
     expect(store.read(HOST, "s1")).toBe("terminal text");
   });
@@ -446,6 +468,55 @@ describe("draft writer", () => {
     expect(store.read(HOST, "s1")).toBe("will fail");
     timers.advance(500);
     expect(store.read(HOST, "s1")).toBe("will fail");
+  });
+
+  it("stores at once the text of an immediate send that failed, though the field was emptied for it", () => {
+    const { draft, timers, store } = writer();
+    draft.set("will fail");
+    timers.advance(500);
+    draft.hold();
+    draft.set("");
+    draft.release(false);
+    expect(store.read(HOST, "s1")).toBe("will fail");
+    draft.set("will fail");
+    timers.advance(500);
+    expect(store.read(HOST, "s1")).toBe("will fail");
+  });
+
+  it("keeps the text of a failed immediate send when the field never gets it back, as after an expired login", () => {
+    const { draft, timers, store } = writer();
+    draft.set("will fail");
+    timers.advance(500);
+    draft.hold();
+    draft.set("");
+    draft.release(false);
+    draft.dispose();
+    timers.advance(2000);
+    expect(store.read(HOST, "s1")).toBe("will fail");
+  });
+
+  it("does not bring a failed text back once the person empties the field that got it again", () => {
+    const { draft, timers, store } = writer();
+    draft.set("will fail");
+    timers.advance(500);
+    draft.hold();
+    draft.set("");
+    draft.release(false);
+    draft.set("will fail");
+    draft.set("");
+    timers.advance(2000);
+    expect(store.read(HOST, "s1")).toBe("");
+  });
+
+  it("stores the text a sent send left in the field", () => {
+    const { draft, timers, store } = writer();
+    draft.set("edited while it went");
+    timers.advance(500);
+    draft.hold();
+    draft.release(true, "edited while it went");
+    expect(store.read(HOST, "s1")).toBe("");
+    timers.advance(500);
+    expect(store.read(HOST, "s1")).toBe("edited while it went");
   });
 
   it("survives a blocked store while typing, and stores the next text once it recovers", () => {

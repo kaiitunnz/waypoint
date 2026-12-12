@@ -124,9 +124,11 @@ export function createDraftStore({ storage = browserStorage, now = Date.now, idl
     schedulePrune();
   }
 
-  // For a send that failed after the person left: keeps the text unless newer text is stored.
-  function restore(host: string, sessionId: string, text: string): void {
-    if (read(host, sessionId) === "") write(host, sessionId, text);
+  // For a send that did not go: keeps its text unless newer text is stored. Whether it stored the text.
+  function restore(host: string, sessionId: string, text: string): boolean {
+    if (read(host, sessionId) !== "") return false;
+    write(host, sessionId, text);
+    return true;
   }
 
   // The session is gone, deleted here or unknown to the backend: its text goes and no writer brings it back.
@@ -195,19 +197,29 @@ export class DraftWriter {
     this.written = "";
   }
 
-  // The send has ended. A text that went is never stored again, though the field may not have
-  // reported its emptied state yet. A text that did not go is stored at once, wherever the person
-  // is by the time it fails, and the field keeps it.
-  release(sent: boolean): void {
-    if (this.disposed) return;
+  // The send has ended. A text that went is never stored again, and the field keeps `kept` of it,
+  // which stands as its text until the field reports. A text that did not go is stored at once unless
+  // newer text is there, however it failed and even once the field is gone.
+  release(sent: boolean, kept = ""): void {
     const text = this.sending;
     this.sending = null;
+    if (text === null) return;
     if (sent) {
-      if (this.text === text) this.text = "";
+      if (!this.disposed && this.text === text) {
+        this.text = kept;
+        this.schedule();
+      }
       return;
     }
-    this.cancel();
-    this.commit();
+    if (!this.disposed) {
+      this.cancel();
+      this.commit();
+    }
+    // The field may be empty for the send; what the store now holds stands as its text until it reports.
+    if (this.store.restore(this.host, this.sessionId, text) && !this.disposed) {
+      this.text = text;
+      this.written = text;
+    }
   }
 
   // Leaving the session or the page: whatever the field holds is stored now.

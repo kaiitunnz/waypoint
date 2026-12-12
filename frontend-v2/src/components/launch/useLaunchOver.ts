@@ -16,7 +16,10 @@ import { useShellData } from "@/lib/shell-data";
 // A launch form over an open session: the session it starts from, and the launch target it has of its
 // own, so choosing one there leaves the home's saved selection alone.
 export interface LaunchOver extends Pick<LaunchTargetsState, "activeTargetId" | "selectTarget"> {
-  session: SessionRecord;
+  // None where the backend knows no such session.
+  session: SessionRecord | null;
+  // Nothing is known of the session yet: the form waits for it.
+  waiting?: boolean;
 }
 
 // "Same as this session": the open session a launch can start from.
@@ -44,7 +47,7 @@ export function useLaunchOver(over: LaunchOver | undefined, launch: LaunchContex
     if (needsCheck) checkTarget(targetId);
   }, [needsCheck, targetId, checkTarget]);
 
-  const own = over && isSessionTarget(over.session, targetId) ? over.session : null;
+  const own = over?.session && isSessionTarget(over.session, targetId) ? over.session : null;
   // The assistant's variables are never inherited, so nothing is read for it.
   const offered = own !== null && canStartFromSession(own);
   const unsupported = own && offered ? sessionBackendUnsupported(own, launch.defaults.launchableBackends) : null;

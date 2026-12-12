@@ -82,10 +82,8 @@ interface LaunchDialogProps {
 
 // Launch, resume, attach or schedule a session. The form starts fresh on each open.
 export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill }: LaunchDialogProps) {
-  // Recorded at open: a form that waited for its reads takes the loading sheet's place without rising again.
-  const [readyAtOpen] = useState(launch.ready);
   if (!request) return null;
-  if (!launch.ready) {
+  if (!launch.ready || over?.waiting) {
     return (
       <Dialog open title={TITLES[request.mode]} onClose={onClose} returnFocus={returnFocus} size={fill ? "xl" : undefined} tall={fill}>
         <p className={styles.loading}>Loading…</p>
@@ -100,7 +98,7 @@ export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill
       over={over}
       returnFocus={returnFocus}
       fill={fill}
-      still={fill && !readyAtOpen}
+      still={fill}
     />
   );
 }

@@ -38,55 +38,33 @@ export interface LaunchContext {
   deletePreset: (presetId: string) => Promise<void>;
 }
 
-// The last `/api/me` read, for a caller that opens a form on demand: the next form opens from it
-// while the read repeats.
-export interface MeMemo {
-  // The read kept for this host and token.
-  recall: (host: string, token: string) => MeResponse | null;
-  keep: (host: string, token: string, me: MeResponse) => void;
-}
-
-export function createMeMemo(): MeMemo {
-  let kept: { host: string; token: string; me: MeResponse } | null = null;
-  return {
-    recall: (host, token) => (kept && kept.host === host && kept.token === token ? kept.me : null),
-    keep: (host, token, me) => {
-      kept = { host, token, me };
-    },
-  };
-}
-
 const NO_PRESETS: SessionPresetSummary[] = [];
 const NO_OPTIONS: UsageProviderOption[] = [];
 
 // What launching needs from `/api/me`: the agent catalog, host defaults, saved
 // presets and usage providers, with the launch defaults for the active target.
 // Launch targets and their connect state come from the caller's own feed.
-// `onAuthFailure` must be stable. A `memo` seeds the context and keeps each read.
+// `onAuthFailure` must be stable.
 export function useLaunchContext(
   host: string,
   token: string,
   targets: LaunchTargetSummary[],
   activeTargetId: string,
   onAuthFailure: () => void,
-  memo?: MeMemo,
 ): LaunchContext {
-  const [me, setMe] = useState<MeResponse | null>(() => memo?.recall(host, token) ?? null);
+  const [me, setMe] = useState<MeResponse | null>(null);
 
   // `isCurrent` drops a response that arrives after the host or token changed.
   const load = useCallback(
     async (isCurrent: () => boolean) => {
       try {
         const response = await fetchMe(host, token);
-        if (isCurrent()) {
-          setMe(response);
-          memo?.keep(host, token, response);
-        }
+        if (isCurrent()) setMe(response);
       } catch (error) {
         if (isCurrent() && isAuthError(error)) onAuthFailure();
       }
     },
-    [host, token, onAuthFailure, memo],
+    [host, token, onAuthFailure],
   );
   const refresh = useCallback(() => load(() => true), [load]);
 

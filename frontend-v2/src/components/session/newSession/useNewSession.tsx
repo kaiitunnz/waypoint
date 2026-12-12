@@ -34,29 +34,36 @@ const SessionLauncher = dynamic(
 export function useNewSession(
   sessionId: string,
   session: SessionRecord | null,
+  // The session's own read ended without a record.
+  failed: boolean,
   fallbackFocus: () => HTMLElement | null,
 ): { open: () => void; launcher: ReactNode } {
   const { host } = useShellData();
   const { sessions, schedules } = useSessionsData();
   const known = session ?? sessions?.find((item) => item.id === sessionId) ?? null;
-  const latest = useRef({ known, sessions, schedules });
+  const latest = useRef({ known, failed, sessions, schedules });
   useLayoutEffect(() => {
-    latest.current = { known, sessions, schedules };
+    latest.current = { known, failed, sessions, schedules };
   });
-  // The record the form opened on, which it keeps while the session streams on.
-  const [opened, setOpened] = useState<{ session: SessionRecord | null } | null>(null);
+  // The record the form opened on, which it keeps while the session streams on. A form opened before the
+  // session or its list had answered waits, and takes the first record that arrives.
+  const [opened, setOpened] = useState<{ session: SessionRecord | null; waiting: boolean } | null>(null);
+  if (opened?.waiting && (known || failed)) setOpened({ session: known, waiting: false });
   const returnFocus = useRef<HTMLElement | null>(null);
   const open = useCallback(() => {
     const now = latest.current;
     // Folders the server knows join the recent folders, as on the home.
     if (now.sessions) seedRecentCwdsFromHistory(host, now.sessions, now.schedules);
     returnFocus.current = fallbackFocus();
-    setOpened({ session: now.known });
+    setOpened({ session: now.known, waiting: !now.known && !now.failed });
   }, [host, fallbackFocus]);
   const close = useCallback(() => setOpened(null), []);
   // The same element between renders, so the screen's stream does not render the form.
   const launcher = useMemo(
-    () => (opened ? <SessionLauncher session={opened.session} returnFocus={returnFocus} onClose={close} /> : null),
+    () =>
+      opened ? (
+        <SessionLauncher session={opened.session} waiting={opened.waiting} returnFocus={returnFocus} onClose={close} />
+      ) : null,
     [opened, close],
   );
   return { open, launcher };

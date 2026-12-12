@@ -1,5 +1,3 @@
-import type { BackendCatalog } from "../backends";
-import { agentModelLabel } from "../sessionPresentation";
 import type { Backend, SessionLaunchSettings, SessionPresetSpec, SessionRecord } from "../types";
 import type { EnvEntry } from "./env";
 
@@ -61,7 +59,27 @@ export function sourceEnvEntries(settings: Pick<SessionLaunchSettings, "launch_e
   );
 }
 
-// "Claude Code, Opus 5.5".
-export function sourceSubLabel(session: SessionRecord, catalog: BackendCatalog): string {
-  return agentModelLabel(session, catalog);
+// What one read of a session's variables came back with, for the attempt that asked.
+export interface LaunchSourceRead {
+  attempt: number;
+  entries: EnvEntry[] | null;
+  error: string | null;
+}
+
+export interface LaunchSourceView {
+  // `idle` while the source cannot be used; the rows are known only when `ready`.
+  status: "idle" | "loading" | "ready" | "error";
+  entries: EnvEntry[];
+  error: string | null;
+}
+
+const NO_ENTRIES: EnvEntry[] = [];
+
+// A read that answers an earlier attempt is not this attempt's answer: a retry shows loading until its own arrives.
+export function launchSourceView(read: LaunchSourceRead, attempt: number, enabled: boolean): LaunchSourceView {
+  if (!enabled) return { status: "idle", entries: NO_ENTRIES, error: null };
+  if (read.attempt !== attempt) return { status: "loading", entries: NO_ENTRIES, error: null };
+  if (read.entries) return { status: "ready", entries: read.entries, error: null };
+  if (read.error) return { status: "error", entries: NO_ENTRIES, error: read.error };
+  return { status: "loading", entries: NO_ENTRIES, error: null };
 }

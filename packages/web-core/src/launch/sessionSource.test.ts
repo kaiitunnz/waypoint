@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCatalog } from "../backends";
-import { launchCatalogDescriptors } from "../test-helpers";
-import type { SessionRecord } from "../types";
 import {
   canStartFromSession,
+  launchSourceView,
   sessionBackendUnsupported,
   sourceEnvEntries,
   sourceSpec,
-  sourceSubLabel,
   type LaunchSession,
 } from "./sessionSource";
 
@@ -90,9 +87,28 @@ describe("session checks", () => {
     expect(sessionBackendUnsupported(session, ["codex"])).toBe("claude_code");
     expect(sessionBackendUnsupported(session, ["codex", "claude_code"])).toBeNull();
   });
+});
 
-  it("labels the agent and model", () => {
-    const catalog = buildCatalog(launchCatalogDescriptors());
-    expect(sourceSubLabel({ ...session, resolved_model: null } as SessionRecord, catalog)).toContain("Opus");
+describe("launchSourceView", () => {
+  const rows = [{ id: 1, key: "A", value: "", inherited: true }];
+
+  it("is idle while the source cannot be used", () => {
+    expect(launchSourceView({ attempt: 0, entries: rows, error: null }, 0, false).status).toBe("idle");
+  });
+
+  it("is loading until the attempt's own answer arrives, then ready with its rows", () => {
+    expect(launchSourceView({ attempt: 0, entries: null, error: null }, 0, true).status).toBe("loading");
+    expect(launchSourceView({ attempt: 0, entries: rows, error: null }, 0, true)).toMatchObject({ status: "ready", entries: rows });
+  });
+
+  it("shows the error of a failed read, and loading again once a retry starts", () => {
+    expect(launchSourceView({ attempt: 0, entries: null, error: "boom" }, 0, true)).toMatchObject({ status: "error", error: "boom" });
+    const retrying = launchSourceView({ attempt: 0, entries: null, error: "boom" }, 1, true);
+    expect(retrying).toMatchObject({ status: "loading", error: null });
+    expect(retrying.entries).toEqual([]);
+  });
+
+  it("does not hand the rows of an earlier attempt to a retry", () => {
+    expect(launchSourceView({ attempt: 0, entries: rows, error: null }, 1, true).entries).toEqual([]);
   });
 });

@@ -102,11 +102,7 @@ export function useSessionActions(
           await deleteExitedSessions(host, token);
           // The server deletes in the background; each deletion's list frame moves
           // the counts, and this drops the rows already on screen.
-          removeSessions((session) => {
-            const exited = session.status === "exited";
-            if (exited) draftStore.forget(host, session.id);
-            return exited;
-          });
+          removeSessions((session) => session.status === "exited");
           invalidateSessionHistory(host);
         }, "failed to delete exited sessions"),
     };

@@ -56,7 +56,7 @@ const webStorage = (area: "localStorage" | "sessionStorage") => (): Storage | nu
   }
 };
 
-const browserStorage = webStorage("localStorage");
+export const browserStorage = webStorage("localStorage");
 // Storage of this window alone: it survives a reload, and a new window starts empty.
 export const windowStorage = webStorage("sessionStorage");
 

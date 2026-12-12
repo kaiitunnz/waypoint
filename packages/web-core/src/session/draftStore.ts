@@ -2,6 +2,8 @@
 // One localStorage key per session holds `{ t, v }` (time written, text). Every storage call
 // is guarded: a full, blocked or corrupt store degrades to no persistence and never throws.
 
+import { browserStorage } from "../storedFlag";
+
 const PREFIX = "waypoint.draft/";
 
 export const DRAFT_PAUSE_MS = 500;
@@ -21,14 +23,6 @@ export interface DraftStoreOptions {
   now?: () => number;
   // Runs the pruning off the main path.
   idle?: (run: () => void) => void;
-}
-
-function browserStorage(): StorageLike | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch {
-    return null;
-  }
 }
 
 function whenIdle(run: () => void): void {
@@ -169,6 +163,9 @@ export class DraftWriter {
   private timer: unknown = null;
   // The text of a send in flight, which is not stored while it is out.
   private sending: string | null = null;
+  // The text a send held, once it has ended and until the field's own text is reported again: the
+  // field may not have caught up with what the send did to it, so a flush must not store it.
+  private ended: string | null = null;
   private disposed = false;
 
   constructor(
@@ -187,16 +184,8 @@ export class DraftWriter {
   set(text: string): void {
     if (this.disposed) return;
     this.text = text;
-    this.cancel();
-    if (!this.pending()) return;
-    if (text === "") {
-      this.commit();
-      return;
-    }
-    this.timer = this.timers.set(() => {
-      this.timer = null;
-      this.commit();
-    }, this.pauseMs);
+    this.ended = null;
+    this.schedule();
   }
 
   // A send has started: the stored text goes at once, and that text is not stored again while the
@@ -205,27 +194,44 @@ export class DraftWriter {
   hold(): void {
     if (this.disposed) return;
     this.sending = this.text;
+    this.ended = null;
     this.cancel();
     this.store.clear(this.host, this.sessionId);
     this.written = "";
   }
 
-  // The send has ended. Text still in the field, because the send failed or only queued it, is kept again.
+  // The send has ended. Text still in the field, because the send failed or only queued it, is stored again
+  // after the pause.
   release(): void {
     if (this.disposed) return;
+    this.ended = this.sending;
     this.sending = null;
-    this.set(this.text);
+    this.schedule();
   }
 
   // Leaving the session or the page: whatever the field holds is stored now.
   flush(): void {
     this.cancel();
-    this.commit();
+    if (this.text !== this.ended) this.commit();
   }
 
   dispose(): void {
     this.flush();
     this.disposed = true;
+  }
+
+  private schedule(): void {
+    this.cancel();
+    if (!this.pending()) return;
+    if (this.text === "") {
+      this.commit();
+      return;
+    }
+    this.timer = this.timers.set(() => {
+      this.timer = null;
+      this.ended = null;
+      this.commit();
+    }, this.pauseMs);
   }
 
   private pending(): boolean {

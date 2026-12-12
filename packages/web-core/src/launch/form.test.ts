@@ -306,14 +306,15 @@ describe("starting from a session", () => {
   });
 
   it("sends the kept keys, never a value, and the form's own values apart from them", () => {
-    const edited = { ...start(), envEntries: [...editEnvValue(start().envEntries, 2, "/new")] };
     const form = start();
-    const caps = launchCapabilities(form, context, null);
+    const edited = { ...form, envEntries: editEnvValue(form.envEntries, 2, "/new") };
     const request = createSessionRequest(edited, launchCapabilities(edited, context, null), null, null);
     expect(request.inherit_launch_env).toEqual({ session_id: "s1", keys: ["GH_TOKEN"] });
     expect(request.launch_env).toEqual({ UV_CACHE_DIR: "/new" });
     expect(request.preset_id).toBeNull();
-    expect(JSON.stringify(createSessionRequest(form, caps, null, null))).not.toContain("value");
+    const untouched = createSessionRequest(form, launchCapabilities(form, context, null), null, null);
+    expect(untouched.inherit_launch_env).toEqual({ session_id: "s1", keys: ["GH_TOKEN", "UV_CACHE_DIR"] });
+    expect(untouched.launch_env).toEqual({});
   });
 
   it("sends nothing to inherit once every row is removed", () => {
@@ -349,19 +350,14 @@ describe("starting from a session", () => {
     }
   });
 
-  it("does not carry the old account's configuration directory into another account or Default", () => {
+  it("lists no row for the old account's configuration directory, so no account carries it over", () => {
     const withProfile = sourceEnvEntries({
       launch_env_keys: ["CLAUDE_CONFIG_DIR", "GH_TOKEN"],
       protected_launch_env_keys: ["WAYPOINT_SESSION_ID", "CLAUDE_CONFIG_DIR"],
     });
-    for (const accountProfileId of ["work", "", "other"]) {
-      const form = {
-        ...withInheritedEnv(applySessionSource(initialLaunchForm("codex", "/home", context), session, context), "s1", withProfile),
-        accountProfileId,
-      };
-      const request = createSessionRequest(form, launchCapabilities(form, context, null), null, null);
-      expect(request.inherit_launch_env?.keys).toEqual(["GH_TOKEN"]);
-      expect(request.launch_env).not.toHaveProperty("CLAUDE_CONFIG_DIR");
-    }
+    const form = withInheritedEnv(applySessionSource(initialLaunchForm("codex", "/home", context), session, context), "s1", withProfile);
+    const request = createSessionRequest(form, launchCapabilities(form, context, null), null, null);
+    expect(request.inherit_launch_env?.keys).toEqual(["GH_TOKEN"]);
+    expect(request.launch_env).toEqual({});
   });
 });

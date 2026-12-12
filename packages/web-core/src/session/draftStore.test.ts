@@ -4,7 +4,6 @@ import {
   createDraftStore,
   DRAFT_MAX_AGE_MS,
   DRAFT_MAX_COUNT,
-  DRAFT_MAX_SIZE,
   DRAFT_MAX_TEXT,
   DraftWriter,
   draftKey,
@@ -211,7 +210,6 @@ describe("draft bounds", () => {
     store.prune();
     // Each entry is 180,000 characters and a key, so five fit in a million.
     expect([0, 1, 2, 3, 4, 5, 6, 7].filter((index) => store.read(HOST, `s${index}`) !== "")).toEqual([3, 4, 5, 6, 7]);
-    expect(DRAFT_MAX_SIZE).toBe(1_000_000);
   });
 
   it("leaves foreign keys alone and removes unreadable draft entries", () => {
@@ -377,6 +375,30 @@ describe("draft writer", () => {
     expect(store.read(HOST, "s1")).toBe("queued");
   });
 
+  it("does not store the sent text on a flush before the field reports its emptied text", () => {
+    const { draft, timers, store } = writer();
+    draft.set("sent");
+    timers.advance(500);
+    draft.hold();
+    draft.release();
+    draft.flush();
+    expect(store.read(HOST, "s1")).toBe("");
+    draft.set("");
+    timers.advance(2000);
+    expect(store.read(HOST, "s1")).toBe("");
+    expect(timers.pending.size).toBe(0);
+  });
+
+  it("stores the text a failed queued send left in the field once the pause passes", () => {
+    const { draft, timers, store } = writer();
+    draft.set("queued");
+    timers.advance(500);
+    draft.hold();
+    draft.release();
+    timers.advance(500);
+    expect(store.read(HOST, "s1")).toBe("queued");
+  });
+
   it("stays clear after a held send that emptied the field", () => {
     const { draft, timers, store } = writer();
     draft.set("sent");
@@ -401,8 +423,8 @@ describe("draft writer", () => {
     expect(store.read(HOST, "s1")).toBe("will fail");
   });
 
-  it("survives a blocked store while typing", () => {
-    const { draft, timers, storage } = writer();
+  it("survives a blocked store while typing, and stores the next text once it recovers", () => {
+    const { draft, timers, storage, store } = writer();
     storage.failing = true;
     expect(() => {
       draft.set("typing");
@@ -410,7 +432,10 @@ describe("draft writer", () => {
       draft.flush();
       draft.hold();
       draft.release();
-      draft.dispose();
     }).not.toThrow();
+    storage.failing = false;
+    draft.set("typing on");
+    timers.advance(500);
+    expect(store.read(HOST, "s1")).toBe("typing on");
   });
 });

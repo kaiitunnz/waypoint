@@ -92,7 +92,6 @@ export function TerminalCompose({
   async function send() {
     if (!canSend) return;
     const attachmentIds = attachments.readyIds;
-    const text = draft;
     let delivered = false;
     setSending(true);
     holdDraft();
@@ -103,7 +102,7 @@ export function TerminalCompose({
         sessionId,
         session,
         catalog,
-        text,
+        text: draft,
         attachmentIds,
         sendOverSocket: submit,
       });

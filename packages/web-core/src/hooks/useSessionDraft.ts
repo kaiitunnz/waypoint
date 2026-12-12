@@ -1,22 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { draftStore, DraftWriter } from "../session/draftStore";
+import { draftStore } from "../session/draftStore";
+import { DraftWriter } from "../session/draftWriter";
 
-export interface SessionDraft {
-  // A send has started: its text is not stored while it is out.
-  hold: () => void;
-  // The send has ended, and whether the text went; `kept` is what the field holds once it is sent. A
-  // text that did not go is stored at once, even when the field has gone.
-  release: (sent: boolean, kept?: string) => void;
-}
-
-// The stored copy of a field's text, which the caller read once when the field mounted. A change
-// costs a ref write and a timer reset, with no state and no storage; the store is written after
-// a pause, when the field is left, when the page is hidden and on `pagehide`, where iOS drops a
-// background app without warning.
-export function useSessionDraft(host: string, sessionId: string, draft: string): SessionDraft {
+// A field's text with its stored copy. The text is read once when the field mounts. A change costs a
+// ref write and a timer reset, with no storage; the store is written after a pause, when the field is
+// left, when the page is hidden and on `pagehide` (iOS drops a background app without warning).
+// `hold` and `release` bracket a send: its text stays out of storage while it is out, and `release`
+// says whether it went (see `DraftWriter`).
+export function useSessionDraft(host: string, sessionId: string) {
+  const [draft, setDraft] = useState(() => draftStore.read(host, sessionId));
   const latest = useRef(draft);
   const writer = useRef<DraftWriter | null>(null);
 
@@ -43,5 +38,5 @@ export function useSessionDraft(host: string, sessionId: string, draft: string):
 
   const hold = useCallback(() => writer.current?.hold(), []);
   const release = useCallback((sent: boolean, kept?: string) => writer.current?.release(sent, kept), []);
-  return { hold, release };
+  return { draft, setDraft, hold, release };
 }

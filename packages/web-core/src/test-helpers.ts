@@ -150,3 +150,31 @@ export function launchCatalogDescriptors(): BackendDescriptor[] {
     } as BackendDescriptor,
   ];
 }
+
+// A Storage that counts its calls and can be made to fail.
+export class MemoryStorage {
+  readonly data = new Map<string, string>();
+  reads = 0;
+  writes = 0;
+  failing = false;
+  get length() {
+    return this.data.size;
+  }
+  key(index: number) {
+    return [...this.data.keys()][index] ?? null;
+  }
+  getItem(key: string) {
+    if (this.failing) throw new Error("blocked");
+    this.reads += 1;
+    return this.data.get(key) ?? null;
+  }
+  setItem(key: string, value: string) {
+    if (this.failing) throw new Error("full");
+    this.writes += 1;
+    this.data.set(key, value);
+  }
+  removeItem(key: string) {
+    if (this.failing) throw new Error("blocked");
+    this.data.delete(key);
+  }
+}

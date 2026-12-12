@@ -15,19 +15,28 @@ no provider cards appear.
 ## Lumid
 
 The Lumid provider identifies each configured personal-access token (PAT) via
-`GET https://lum.id/api/v1/user`, then publishes only that account's matching row
-from `GET https://lum.id/api/v1/admin/claude-user-usage` (matched on email,
-case-insensitively). Other users returned by the admin endpoint are never shown.
-It maps the row to a 5-hour and a 7-day window with used/limit tokens,
-percentages, and the 7-day request count. The limits are the user's own caps,
-with the response's top-level `five_hour_tokens` and `seven_day_tokens`
-standing in where a user has none. When Lumid reports the user's 7-day cost
-and per-model usage, they appear as `total_cost_7d` and `model_breakdown`,
-with costs in US dollars.
+`GET https://lum.id/api/v1/user`, then publishes that account's usage from
+`GET https://lum.id/api/v1/me/claude-usage`. It maps the response to a short
+window and a 7-day window with used/limit tokens and percentages. Both count
+only the pooled Claude models, which are the ones Lumid limits. The short
+window takes the length Lumid reports (`short_window_label`, such as `4h`), and
+5 hours without one. The limits are the account's own caps; an account with
+none, or an unlimited one, shows its usage without a limit.
 
-Each window shows its reset time when Lumid supplies one, and the account
-its last request. Lumid's `0001-01-01T00:00:00Z` (no usage in the window, no
-request), an omitted field, and `null` are hidden, each field on its own.
+The 7-day request count, cost (`total_cost_7d`) and per-model usage
+(`model_breakdown`) cover every model, including those without a limit such as
+DeepSeek. Costs are in US dollars.
+
+A PAT that may read `GET https://lum.id/api/v1/admin/claude-user-usage` also
+gets, from its own row (matched on email, case-insensitively), the time of the
+last request and the Opus quota: a `4h Opus` and a `Weekly Opus` window, for an
+account that has an Opus limit. They reset with the two windows above. When the
+listing cannot be read, these are left out and the rest is unaffected. Other
+users in the listing are never shown.
+
+Each window shows its reset time when Lumid supplies one. Lumid's
+`0001-01-01T00:00:00Z` (no usage in the window, no request), an omitted field,
+and `null` are hidden, each field on its own.
 
 ### Setup
 
@@ -78,8 +87,7 @@ and `GET /api/usage` even when no account resolves:
 |---|---|
 | `missing_token` | `token_env` is unset or empty. |
 | `identity_failed` | `/user` did not authenticate the PAT. |
-| `permission_denied` | The PAT lacks access to Claude user usage; the last-good card stays stale. |
-| `no_matching_usage` | No usage row matched the account email. |
+| `permission_denied` | Lumid refused the PAT its Claude usage; the last-good card stays stale. |
 | `usage_unavailable` | The usage endpoint returned an unexpected or malformed response. |
 | `network` | The request timed out or could not connect. |
 

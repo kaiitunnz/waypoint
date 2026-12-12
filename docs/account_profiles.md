@@ -275,8 +275,7 @@ waypoint sessions settings <session-id> --account-profile work --dry-run   # or 
   host profiles; the choice is carried into the session and into any preset you
   save from the form.
 - A launch that starts from an open session (**Same as this session**) takes its
-  account and leaves the profile's config-dir variable out of the variables it
-  inherits, so the new session's account is the one the form shows (see
+  account; the profile's config-dir variable is not inherited (see
   [`launch_env_inheritance.md`](launch_env_inheritance.md)).
 - A session's profile appears as a badge on its header, its list card, and any
   scheduled-session row.

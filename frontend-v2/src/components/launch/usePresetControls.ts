@@ -88,7 +88,7 @@ export function usePresetControls(
   const [saving, setSaving] = useState(false);
   const { presets } = launch;
   const sourceSelected = selection.kind === "source";
-  // A preset the latest read does not list is not chosen.
+  // The form can open from an earlier read: a preset deleted since then is not chosen.
   const chosenId =
     selection.kind === "preset" && presets.some((preset) => preset.id === selection.id) ? selection.id : null;
   const inheritNote = inheritedKeys(form.envEntries).length > 0 ? INHERITED_NOT_SAVED : null;

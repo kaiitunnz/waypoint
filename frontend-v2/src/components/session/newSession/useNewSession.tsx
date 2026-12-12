@@ -38,7 +38,6 @@ export function useNewSession(
 ): { open: () => void; launcher: ReactNode } {
   const { host } = useShellData();
   const { sessions, schedules } = useSessionsData();
-  // The session's own record, else the live list's.
   const known = session ?? sessions?.find((item) => item.id === sessionId) ?? null;
   const latest = useRef({ known, sessions, schedules });
   useLayoutEffect(() => {

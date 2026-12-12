@@ -82,7 +82,7 @@ interface LaunchDialogProps {
 
 // Launch, resume, attach or schedule a session. The form starts fresh on each open.
 export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill }: LaunchDialogProps) {
-  // The form takes the place of the sheet that waited for it, without rising again.
+  // Recorded at open: a form that waited for its reads takes the loading sheet's place without rising again.
   const [readyAtOpen] = useState(launch.ready);
   if (!request) return null;
   if (!launch.ready) {

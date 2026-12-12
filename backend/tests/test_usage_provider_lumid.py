@@ -198,6 +198,10 @@ async def test_short_window_takes_the_length_lumid_reports(
     assert (seven.label, seven.window_minutes) == ("7d", 10_080)
 
 
+_FIVE_RESET = "2026-07-27T05:00:00Z"
+_SEVEN_RESET = "2026-08-01T00:00:00Z"
+
+
 def _listing(*rows: dict[str, Any]) -> dict[str, Any]:
     return {"ret_code": 0, "message": "ok", "data": {"users": list(rows)}}
 
@@ -215,6 +219,9 @@ def _listing_row(email: str = _EMAIL, **fields: Any) -> dict[str, Any]:
         "opus_five_hour_limit": 600_000,
         "opus_seven_day_limit": 4_000_000,
         "last_ts": "2026-07-24T12:33:46.107Z",
+        # The windows the row's figures belong to: the listing is cached.
+        "five_hour_reset": _FIVE_RESET,
+        "seven_day_reset": _SEVEN_RESET,
     } | fields
 
 
@@ -222,9 +229,7 @@ async def _bucket_with_listing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listing: dict[str, Any] | int
 ) -> Any:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
-    usage = _usage(
-        five_reset="2026-07-27T05:00:00Z", seven_reset="2026-08-01T00:00:00Z"
-    )
+    usage = _usage(five_reset=_FIVE_RESET, seven_reset=_SEVEN_RESET)
     provider = _provider(
         _storage(tmp_path), _routes(_user_ok(), _usage_ok(usage), listing)
     )
@@ -316,6 +321,39 @@ async def test_zero_time_last_request_is_hidden(
     )
     assert bucket.metadata.last_ts is None
     assert len(bucket.snapshot.windows) == 4
+
+
+@pytest.mark.parametrize(
+    ("fields", "labels"),
+    [
+        ({"five_hour_reset": "2026-07-27T04:00:00Z"}, ["Weekly Opus"]),
+        ({"seven_day_reset": "2026-07-31T00:00:00Z"}, ["4h Opus"]),
+        # Lumid leaves the reset of an idle window out of a row.
+        ({"five_hour_reset": None, "seven_day_reset": None}, []),
+        ({"five_hour_reset": "0001-01-01T00:00:00Z"}, ["Weekly Opus"]),
+    ],
+)
+async def test_a_cached_row_from_another_window_shows_no_opus_quota(
+    fields: dict[str, Any],
+    labels: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = {k: v for k, v in _listing_row(**fields).items() if v is not None}
+    bucket = await _bucket_with_listing(tmp_path, monkeypatch, _listing(row))
+    assert [w.label for w in bucket.snapshot.windows] == ["4h", "7d", *labels]
+
+
+async def test_a_window_that_has_only_a_limit_still_shows_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bucket = await _bucket_with_listing(
+        tmp_path,
+        monkeypatch,
+        _listing(_listing_row(opus_five_hour_tokens=0, opus_seven_day_tokens=450_000)),
+    )
+    labels = [(w.label, w.used_tokens) for w in bucket.snapshot.windows[2:]]
+    assert labels == [("Weekly Opus", 450_000)]
 
 
 async def test_zero_usage_is_valid(
@@ -868,3 +906,292 @@ async def test_non_finite_fractional_and_oversized_figures_are_unusable(
         (None, None),
         (None, None),
     ]
+
+
+class _Lumid:
+    """A mutable stand-in for Lumid: set a field, then refresh."""
+
+    def __init__(self) -> None:
+        self.usage: dict[str, Any] = _usage(
+            five_reset=_FIVE_RESET, seven_reset=_SEVEN_RESET
+        )
+        self.listing: Any = _listing(_listing_row())
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/v1/user":
+            return httpx.Response(200, json=_user_ok())
+        if path == "/api/v1/me/claude-usage":
+            return httpx.Response(200, json=_usage_ok(self.usage))
+        listing = self.listing
+        if isinstance(listing, Exception):
+            raise listing
+        if isinstance(listing, int):
+            return httpx.Response(listing, json={"ret_code": 1})
+        if isinstance(listing, str):
+            return httpx.Response(200, content=listing)
+        return httpx.Response(200, json=listing)
+
+
+def _opus(bucket: Any) -> list[tuple[str, int | None]]:
+    return [(w.label, w.used_tokens) for w in bucket.snapshot.windows[2:]]
+
+
+_KEPT = [("4h Opus", 300_000), ("Weekly Opus", 400_000)]
+_LAST_REQUEST = datetime(2026, 7, 24, 12, 33, 46, 107_000, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ReadTimeout("slow"),
+        httpx.ConnectError("down"),
+        500,
+        503,
+        408,
+        429,
+        "not json",
+        {"ret_code": 5},
+        {"ret_code": 0, "data": None},
+        {"ret_code": 0, "data": {"users": "oops"}},
+        _listing(_listing_row(last_ts="soon")),
+    ],
+    ids=lambda failure: type(failure).__name__ + str(failure)[:12],
+)
+async def test_a_listing_that_fails_for_a_passing_reason_keeps_its_last_reading(
+    failure: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    lumid = _Lumid()
+    provider = _provider(_storage(tmp_path), lumid)
+    try:
+        await provider.refresh(force=True)
+        assert _opus(provider.buckets()[0]) == _KEPT
+        lumid.usage |= {"five_hour_tokens": 1_300_000}
+        lumid.listing = failure
+        result = await provider.refresh(force=True)
+        # The failed read neither fails the refresh nor stalls the usage it carries.
+        assert (result.ok_count, result.errors) == (1, [])
+        bucket = provider.buckets()[0]
+        assert bucket.snapshot.windows[0].used_tokens == 1_300_000
+        assert _opus(bucket) == _KEPT
+        assert bucket.metadata.last_ts == _LAST_REQUEST
+    finally:
+        await provider.aclose()
+
+
+async def test_the_kept_reading_survives_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    lumid = _Lumid()
+    first = _provider(_storage(tmp_path), lumid)
+    await first.refresh(force=True)
+    await first.aclose()
+    lumid.listing = httpx.ReadTimeout("slow")
+    second = _provider(_storage(tmp_path), lumid)
+    second.load_durable()
+    try:
+        await second.refresh(force=True)
+        assert _opus(second.buckets()[0]) == _KEPT
+        assert second.buckets()[0].metadata.last_ts == _LAST_REQUEST
+    finally:
+        await second.aclose()
+
+
+@pytest.mark.parametrize("window", ["short", "weekly", "both"])
+@pytest.mark.parametrize("reset", ["new", "idle"])
+async def test_a_kept_window_is_dropped_once_its_lumid_window_has_ended(
+    window: str, reset: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    lumid = _Lumid()
+    provider = _provider(_storage(tmp_path), lumid)
+    try:
+        await provider.refresh(force=True)
+        # Past the reset the account's window is a new one, or idle; an early reset by
+        # Lumid looks the same.
+        lumid.listing = httpx.ReadTimeout("slow")
+        ended = {"five_hour_reset": "2026-07-27T09:00:00Z"} if reset == "new" else {}
+        ended_seven = (
+            {"seven_day_reset": "2026-08-08T00:00:00Z"} if reset == "new" else {}
+        )
+        idle = {"five_hour_reset": "", "seven_day_reset": ""}
+        if window in ("short", "both"):
+            lumid.usage |= ended or {"five_hour_reset": idle["five_hour_reset"]}
+        if window in ("weekly", "both"):
+            lumid.usage |= ended_seven or {"seven_day_reset": idle["seven_day_reset"]}
+        await provider.refresh(force=True)
+        bucket = provider.buckets()[0]
+        expected = {
+            "short": [("Weekly Opus", 400_000)],
+            "weekly": [("4h Opus", 300_000)],
+            "both": [],
+        }[window]
+        assert _opus(bucket) == expected
+        # The last request is a fact about the past, not about a window.
+        assert bucket.metadata.last_ts == _LAST_REQUEST
+    finally:
+        await provider.aclose()
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [401, 403, 404, 400],
+)
+async def test_a_refused_listing_clears_the_opus_quota_and_last_request(
+    refusal: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    lumid = _Lumid()
+    provider = _provider(_storage(tmp_path), lumid)
+    try:
+        await provider.refresh(force=True)
+        lumid.listing = refusal
+        result = await provider.refresh(force=True)
+        assert (result.ok_count, result.errors) == (1, [])
+        bucket = provider.buckets()[0]
+        assert _opus(bucket) == []
+        assert bucket.metadata.last_ts is None
+    finally:
+        await provider.aclose()
+
+
+@pytest.mark.parametrize(
+    ("listing", "last_request"),
+    [
+        (_listing(), None),
+        (_listing(_listing_row("other@x.com")), None),
+        # The row is read and says the account has no Opus limit; its last request stands.
+        (
+            _listing(_listing_row(opus_five_hour_limit=0, opus_seven_day_limit=0)),
+            _LAST_REQUEST,
+        ),
+    ],
+    ids=["empty", "someone else", "no Opus limit"],
+)
+async def test_a_listing_that_reads_well_without_the_opus_quota_clears_it(
+    listing: dict[str, Any],
+    last_request: datetime | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    lumid = _Lumid()
+    provider = _provider(_storage(tmp_path), lumid)
+    try:
+        await provider.refresh(force=True)
+        lumid.listing = listing
+        await provider.refresh(force=True)
+        bucket = provider.buckets()[0]
+        assert _opus(bucket) == []
+        assert bucket.metadata.last_ts == last_request
+    finally:
+        await provider.aclose()
+
+
+async def test_the_two_reads_run_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    in_flight = {"usage": asyncio.Event(), "listing": asyncio.Event()}
+    lumid = _Lumid()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        name = {
+            "/api/v1/me/claude-usage": "usage",
+            "/api/v1/admin/claude-user-usage": "listing",
+        }.get(request.url.path)
+        if name is not None:
+            # Each read waits for the other to be in flight, so one that starts only after
+            # the other has finished never completes.
+            in_flight[name].set()
+            other = in_flight["listing" if name == "usage" else "usage"]
+            await asyncio.wait_for(other.wait(), 5)
+        return lumid(request)
+
+    provider = _provider(_storage(tmp_path), handler)
+    try:
+        result = await provider.refresh(force=True)
+        assert (result.ok_count, result.errors) == (1, [])
+        assert _opus(provider.buckets()[0]) == _KEPT
+    finally:
+        await provider.aclose()
+
+
+@pytest.mark.parametrize("tokens", ["tok_plain,tok_admin", "tok_admin,tok_plain"])
+async def test_two_tokens_of_one_account_publish_the_one_whose_listing_was_read(
+    tokens: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", tokens)
+    lumid = _Lumid()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = request.headers["Authorization"].removeprefix("Bearer ")
+        if request.url.path.endswith("claude-user-usage") and token == "tok_plain":
+            return httpx.Response(403, json={"ret_code": 1})
+        return lumid(request)
+
+    provider = _provider(_storage(tmp_path), handler)
+    try:
+        result = await provider.refresh(force=True)
+        assert (result.ok_count, result.errors) == (2, [])
+        (bucket,) = provider.buckets()
+        assert _opus(bucket) == _KEPT
+        assert bucket.metadata.last_ts == _LAST_REQUEST
+    finally:
+        await provider.aclose()
+
+
+async def test_a_failed_usage_read_does_not_wait_for_the_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    never = asyncio.Event()
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/user":
+            return httpx.Response(200, json=_user_ok())
+        if request.url.path == "/api/v1/me/claude-usage":
+            await asyncio.wait_for(started.wait(), 5)
+            return httpx.Response(500)
+        started.set()
+        try:
+            await never.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return httpx.Response(403)
+
+    provider = _provider(_storage(tmp_path), handler)
+    try:
+        result = await asyncio.wait_for(provider.refresh(force=True), 5)
+        assert result.errors == ["usage_unavailable"]
+        await asyncio.wait_for(cancelled.wait(), 5)
+    finally:
+        await provider.aclose()
+
+
+async def test_the_slow_listing_gets_a_longer_read_timeout_than_the_other_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    lumid = _Lumid()
+    reads: dict[str, float] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        reads[request.url.path] = request.extensions["timeout"]["read"]
+        return lumid(request)
+
+    provider = _provider(_storage(tmp_path), handler)
+    try:
+        await provider.refresh(force=True)
+    finally:
+        await provider.aclose()
+    assert reads == {
+        "/api/v1/user": 5.0,
+        "/api/v1/me/claude-usage": 5.0,
+        "/api/v1/admin/claude-user-usage": 30.0,
+    }

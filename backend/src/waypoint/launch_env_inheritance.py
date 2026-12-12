@@ -87,9 +87,9 @@ def overlay_inherited_env(
 
     ``launch_env`` counts as explicit afterwards, so the agent's default
     environment is not added: a request that inherits spells out its environment,
-    as the launch form does.
+    as the launch form does. Inheriting nothing leaves the request as it was.
     """
-    if inherited_env is None:
+    if not inherited_env:
         return dict(merged)
     own = merged.get("launch_env")
     result = dict(merged)

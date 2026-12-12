@@ -163,10 +163,42 @@ async def test_inheriting_makes_the_environment_explicit(tmp_path: Path) -> None
         await client.post(
             "/api/sessions",
             headers=_auth(token),
+            json=_body(inherit_launch_env={"session_id": "src-1", "keys": ["PLAIN"]}),
+        )
+    assert seen[0].launch_env == {"PLAIN": "plain"}
+    assert "launch_env" in seen[0].model_fields_set
+
+
+async def test_inheriting_no_key_leaves_the_default_environment_alone(
+    tmp_path: Path,
+) -> None:
+    app, token = _build(tmp_path)
+    _source(app)
+    seen = _capture_create(app)
+    async with _client(app) as client:
+        await client.post(
+            "/api/sessions",
+            headers=_auth(token),
             json=_body(inherit_launch_env={"session_id": "src-1", "keys": []}),
         )
-    assert seen[0].launch_env == {}
-    assert "launch_env" in seen[0].model_fields_set
+    assert "launch_env" not in seen[0].model_fields_set
+
+
+async def test_a_source_whose_agent_is_gone_does_not_break_the_request(
+    tmp_path: Path,
+) -> None:
+    app, token = _build(tmp_path)
+    _source(app)
+    app.state.context.runtime.registry.has_backend = lambda _backend: False
+    seen = _capture_create(app)
+    async with _client(app) as client:
+        resp = await client.post(
+            "/api/sessions",
+            headers=_auth(token),
+            json=_body(inherit_launch_env={"session_id": "src-1", "keys": ["PLAIN"]}),
+        )
+    assert resp.status_code == 200
+    assert seen[0].launch_env == {"PLAIN": "plain"}
 
 
 async def test_preset_env_sits_between_inherited_and_explicit(tmp_path: Path) -> None:

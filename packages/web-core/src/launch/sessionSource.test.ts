@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   canStartFromSession,
+  followEnabled,
   launchSourceView,
   sessionBackendUnsupported,
   sourceEnvEntries,
@@ -106,5 +107,25 @@ describe("launchSourceView", () => {
 
   it("does not hand the rows of an earlier attempt to a retry", () => {
     expect(launchSourceView({ attempt: 0, entries: rows, error: null }, 1, true).entries).toEqual([]);
+  });
+});
+
+describe("followEnabled", () => {
+  const rows = [{ id: 1, key: "A", value: "", inherited: true }];
+  const answered = { attempt: 0, entries: rows, error: null };
+
+  it("keeps the attempt while the read stays as it is", () => {
+    const run = { enabled: true, attempt: 0 };
+    expect(followEnabled(run, true)).toBe(run);
+  });
+
+  it("takes a new attempt when the read is enabled again, so its earlier answer shows as loading", () => {
+    let run = { enabled: true, attempt: 0 };
+    expect(launchSourceView(answered, run.attempt, run.enabled).status).toBe("ready");
+    run = followEnabled(run, false);
+    expect(launchSourceView(answered, run.attempt, run.enabled).status).toBe("idle");
+    run = followEnabled(run, true);
+    expect(run.enabled).toBe(true);
+    expect(launchSourceView(answered, run.attempt, run.enabled)).toMatchObject({ status: "loading", entries: [] });
   });
 });

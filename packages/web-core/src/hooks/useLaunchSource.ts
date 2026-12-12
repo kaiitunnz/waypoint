@@ -3,7 +3,14 @@
 import { useEffect, useState } from "react";
 
 import { fetchLaunchSettings, isAuthError } from "../api";
-import { launchSourceView, sourceEnvEntries, type LaunchSourceRead, type LaunchSourceView } from "../launch/sessionSource";
+import {
+  followEnabled,
+  launchSourceView,
+  sourceEnvEntries,
+  type LaunchSourceRead,
+  type LaunchSourceRun,
+  type LaunchSourceView,
+} from "../launch/sessionSource";
 
 export interface LaunchSourceState extends LaunchSourceView {
   retry: () => void;
@@ -19,10 +26,10 @@ export function useLaunchSource(
   onAuthFailure: () => void,
 ): LaunchSourceState {
   const [read, setRead] = useState<LaunchSourceRead>({ attempt: 0, entries: null, error: null });
-  // A retry and a read enabled again each ask anew, so an earlier answer is never taken for theirs.
-  const [run, setRun] = useState({ enabled, attempt: 0 });
-  if (run.enabled !== enabled) setRun({ enabled, attempt: run.attempt + 1 });
-  const { attempt } = run;
+  const [run, setRun] = useState<LaunchSourceRun>({ enabled, attempt: 0 });
+  const followed = followEnabled(run, enabled);
+  if (followed !== run) setRun(followed);
+  const { attempt } = followed;
 
   useEffect(() => {
     if (!enabled) return;

@@ -71,7 +71,19 @@ export interface LaunchSourceView {
 
 const NO_ENTRIES: EnvEntry[] = [];
 
-// A read that answers an earlier attempt is not this attempt's answer: a retry shows loading until its own arrives.
+// The attempt a read asks for, and whether it is enabled.
+export interface LaunchSourceRun {
+  enabled: boolean;
+  attempt: number;
+}
+
+// A read enabled again asks anew, so the answer to its earlier ask is never taken for its own.
+export function followEnabled(run: LaunchSourceRun, enabled: boolean): LaunchSourceRun {
+  return run.enabled === enabled ? run : { enabled, attempt: run.attempt + 1 };
+}
+
+// A read that answers an earlier attempt is not this attempt's answer: a retry, or a read enabled again,
+// shows loading until its own arrives.
 export function launchSourceView(read: LaunchSourceRead, attempt: number, enabled: boolean): LaunchSourceView {
   if (!enabled) return { status: "idle", entries: NO_ENTRIES, error: null };
   if (read.attempt !== attempt) return { status: "loading", entries: NO_ENTRIES, error: null };

@@ -45,9 +45,10 @@ export class DraftWriter {
     this.written = "";
   }
 
-  // The send has ended. A text that went is never stored again, and the field keeps `kept` of it,
-  // which stands as its text until the field reports. A text that did not go is stored at once unless
-  // newer text is there, however it failed and even once the field is gone.
+  // The send has ended. A text that went is not stored again, unless the field has changed since the
+  // send started, and the field keeps `kept` of it, which stands as its text until the field reports. A
+  // text that did not go is stored at once unless newer text is there, however it failed and even once
+  // the field is gone.
   release(sent: boolean, kept = ""): void {
     const text = this.sending;
     this.sending = null;

@@ -274,6 +274,10 @@ waypoint sessions settings <session-id> --account-profile work --dry-run   # or 
 - The launch and schedule forms show an **Account** selector for backends that
   host profiles; the choice is carried into the session and into any preset you
   save from the form.
+- A launch that starts from an open session (**Same as this session**) takes its
+  account and leaves the profile's config-dir variable out of the variables it
+  inherits, so the new session's account is the one the form shows (see
+  [`launch_env_inheritance.md`](launch_env_inheritance.md)).
 - A session's profile appears as a badge on its header, its list card, and any
   scheduled-session row.
 - The running-session settings ("tune") popover has an **Account** selector that

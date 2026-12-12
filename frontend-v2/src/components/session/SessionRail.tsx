@@ -23,6 +23,7 @@ import { useShowExited } from "@/lib/show-exited";
 import { cx } from "@/lib/cx";
 import { useSessionsData } from "@/lib/shell-data";
 
+import { NewSessionButton } from "./newSession/NewSession";
 import { PanelButton, type PanelControl } from "./PanelButton";
 import styles from "./SessionRail.module.css";
 
@@ -109,11 +110,12 @@ interface SessionRailProps {
   // A row's menu choice; the caller renders the dialogs, which outlive a drawer.
   onAction: (action: SessionAction, session: SessionRecord) => void;
   control: PanelControl;
+  onNewSession: () => void;
   // For the rail drawn as a drawer: a session picked in it.
   onPick?: (anotherSession: boolean) => void;
 }
 
-export function SessionRail({ currentId, catalog, onAction, control, onPick }: SessionRailProps) {
+export function SessionRail({ currentId, catalog, onAction, control, onNewSession, onPick }: SessionRailProps) {
   const feed = useSessionsData();
   const switcher = useSwitcher();
   const now = useServerNow();
@@ -181,6 +183,13 @@ export function SessionRail({ currentId, catalog, onAction, control, onPick }: S
         <IconButton label="Search sessions" size="sm" onClick={switcher.open}>
           <Icon name="search" size={18} />
         </IconButton>
+        {/* The form opens over the screen, so a drawer gives way to it. */}
+        <NewSessionButton
+          onNewSession={() => {
+            onNewSession();
+            if (!control.inColumn) control.toggle();
+          }}
+        />
       </div>
       <div ref={scroller} className={styles.scroll} onScroll={(event) => (scrollTop = event.currentTarget.scrollTop)}>
         {SECTIONS.map((section) => {

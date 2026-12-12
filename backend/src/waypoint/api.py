@@ -59,6 +59,7 @@ from waypoint.context_watch.api_models import (
     WatchUpdateRequest,
 )
 from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY
+from waypoint.launch_env_inheritance import inherited_launch_env
 from waypoint.notifications.contracts import NotificationStatus
 from waypoint.presets import (
     redact_preset,
@@ -269,6 +270,17 @@ def _default_preset_id(context: "AppContext") -> str | None:
 def _usage_provider_options(context: "AppContext") -> list[UsageProviderOption]:
     providers = context.runtime.usage_providers
     return providers.options() if providers is not None else []
+
+
+def _inherited_env(
+    context: "AppContext", request: SessionLaunchRequest | ScheduleLaunchRequest
+) -> dict[str, str] | None:
+    """The variables a launch or schedule request asks to copy from a session."""
+    if request.inherit_launch_env is None:
+        return None
+    return inherited_launch_env(
+        context.storage, context.runtime.registry, request.inherit_launch_env
+    )
 
 
 def _forwards_mouse_modes(caps: BackendCapabilities, handshake: Any) -> bool:
@@ -571,7 +583,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: SessionLaunchRequest,
         _: Annotated[str, Depends(token_dependency())],
     ) -> Any:
-        resolved, preset = resolve_session_create_request(context.storage, request)
+        resolved, preset = resolve_session_create_request(
+            context.storage, request, _inherited_env(context, request)
+        )
         session = await context.runtime.create_session(
             resolved,
             preset_id=preset.id if preset else None,
@@ -2064,7 +2078,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: ScheduleLaunchRequest,
         _: Annotated[str, Depends(token_dependency())],
     ) -> Any:
-        resolved, preset = resolve_schedule_create_request(context.storage, request)
+        resolved, preset = resolve_schedule_create_request(
+            context.storage, request, _inherited_env(context, request)
+        )
         schedule = context.runtime.scheduler.create_schedule(
             resolved,
             preset_id=preset.id if preset else None,

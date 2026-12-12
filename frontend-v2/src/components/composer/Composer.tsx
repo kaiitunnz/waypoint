@@ -80,7 +80,7 @@ export function Composer({
     paths: !disabled,
     mentions: attachmentsEnabled,
   });
-  const { draft, setDraft, field, attachments, completions, reportError } = composerField;
+  const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError } = composerField;
 
   const openSession = useCallback((id: string) => router.push(`/session/${id}`), [router]);
   // For a control about to remove itself: its focus goes to the field. On touch
@@ -97,6 +97,8 @@ export function Composer({
     catalog,
     draft,
     setDraft,
+    holdDraft,
+    releaseDraft,
     attachments,
     commandInvocation: completions.selectedCommandInvocation,
     resetCompletions: completions.reset,

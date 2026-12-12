@@ -1472,6 +1472,18 @@ class SessionCreateRequest(BaseModel):
     usage_provider_account_key: str | None = None
 
 
+class LaunchEnvInheritance(BaseModel):
+    """Names launch-env variables to copy from an existing session.
+
+    Resolved at the API boundary (see ``launch_env_inheritance``): the browser
+    never receives a session's environment values, so a client that wants a
+    new launch to carry some of them names the source and the keys instead.
+    """
+
+    session_id: str
+    keys: list[str] = Field(default_factory=list)
+
+
 class SessionLaunchRequest(SessionCreateRequest):
     # Boundary input for POST /api/sessions: ``backend`` may be omitted
     # when a preset (or the default) supplies it.
@@ -1483,6 +1495,9 @@ class SessionLaunchRequest(SessionCreateRequest):
     # here (this type is only ever an input, never used where the parent is).
     backend: BackendId | None = None  # type: ignore[assignment]
     cwd: str | None = None  # type: ignore[assignment]
+    # Copy these variables from another session's launch env. Explicit
+    # ``launch_env`` values win. Never reaches the runtime.
+    inherit_launch_env: LaunchEnvInheritance | None = None
 
 
 SessionTitle = Annotated[
@@ -1870,6 +1885,8 @@ class ScheduleLaunchRequest(ScheduleCreateRequest):
     # Boundary input for POST /api/schedules — see SessionLaunchRequest.
     backend: BackendId | None = None  # type: ignore[assignment]
     cwd: str | None = None  # type: ignore[assignment]
+    # The values are copied when the schedule is created.
+    inherit_launch_env: LaunchEnvInheritance | None = None
 
 
 class SchedulePreviewRequest(BaseModel):

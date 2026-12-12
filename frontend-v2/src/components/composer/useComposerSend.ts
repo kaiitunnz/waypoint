@@ -44,6 +44,9 @@ interface Options {
   catalog: BackendCatalog;
   draft: string;
   setDraft: (update: string | ((current: string) => string)) => void;
+  // Keep the stored copy of the text out of a send in flight, and store it again at once when it did not go.
+  holdDraft: () => void;
+  releaseDraft: (sent: boolean, kept: string) => void;
   attachments: ReturnType<typeof useAttachments>;
   commandInvocation: (text: string) => SessionCommandInvocation | undefined;
   resetCompletions: () => void;
@@ -65,6 +68,8 @@ export function useComposerSend({
   catalog,
   draft,
   setDraft,
+  holdDraft,
+  releaseDraft,
   attachments,
   commandInvocation,
   resetCompletions,
@@ -100,6 +105,8 @@ export function useComposerSend({
     inFlight.current = true;
     setSending(true);
     setFailure(null);
+    holdDraft();
+    let delivered = false;
     const immediate = payload.mode === "now";
     const sent = attachments.items.flatMap((item) =>
       item.spec && payload.attachmentIds.includes(item.spec.id) ? [item.spec] : [],
@@ -122,6 +129,7 @@ export function useComposerSend({
           command: payload.command,
           attachments: payload.attachmentIds.length ? payload.attachmentIds : undefined,
         });
+        delivered = true;
         attachments.release(payload.attachmentIds);
         // A control command's text lands in the other session, not this one.
         settle?.(!openSessionId);
@@ -143,6 +151,7 @@ export function useComposerSend({
           command: payload.command ?? null,
           attachments: payload.attachmentIds,
         });
+        delivered = true;
         setDraft((current) => (current === origin.draft ? origin.rest : current));
         resetCompletions();
         attachments.release(payload.attachmentIds);
@@ -187,6 +196,7 @@ export function useComposerSend({
     } finally {
       inFlight.current = false;
       setSending(false);
+      releaseDraft(delivered, origin.rest);
     }
   }
 

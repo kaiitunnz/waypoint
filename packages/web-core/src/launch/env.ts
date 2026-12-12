@@ -9,6 +9,9 @@ export interface EnvEntry {
   original?: string;
   removed?: boolean;
   added?: boolean;
+  // Held by a session whose values never reach the browser: untouched, the row
+  // starts the launch with that session's value, and the empty `value` is never sent.
+  inherited?: boolean;
 }
 
 // Ids are stable and increasing, so keys survive edits and removals.
@@ -16,16 +19,27 @@ export function recordToEntries(record: Record<string, string> | undefined): Env
   return Object.entries(record ?? {}).map(([key, value], index) => ({ id: index + 1, key, value }));
 }
 
-// Keys are trimmed, blank keys and removed rows dropped, and the last value wins on
-// a duplicate key.
+// Whether a row still takes its value from the session it was inherited from. A
+// blank replacement counts as untouched, so it cannot wipe a stored secret.
+function keepsInherited(entry: EnvEntry): boolean {
+  return entry.inherited === true && !entry.removed && (entry.original === undefined || entry.value === "");
+}
+
+// Keys are trimmed, blank keys, removed rows and rows left to inherit dropped, and
+// the last value wins on a duplicate key.
 export function entriesToRecord(entries: EnvEntry[]): Record<string, string> {
   const record: Record<string, string> = {};
   for (const entry of entries) {
     const key = entry.key.trim();
-    if (!key || entry.removed) continue;
+    if (!key || entry.removed || keepsInherited(entry)) continue;
     record[key] = entry.value;
   }
   return record;
+}
+
+// The keys whose values the launch takes from the session they were inherited from.
+export function inheritedKeys(entries: EnvEntry[]): string[] {
+  return [...new Set(entries.filter(keepsInherited).map((entry) => entry.key.trim()).filter(Boolean))];
 }
 
 function nextEnvId(entries: EnvEntry[]): number {
@@ -68,7 +82,8 @@ export function undoEnvEntry(entries: EnvEntry[], id: number): EnvEntry[] {
   return entries.flatMap((entry) => {
     if (entry.id !== id) return [entry];
     if (entry.added) return [];
-    return [{ id: entry.id, key: entry.key, value: entry.original ?? entry.value }];
+    const restored: EnvEntry = { id: entry.id, key: entry.key, value: entry.original ?? entry.value };
+    return [entry.inherited ? { ...restored, inherited: true } : restored];
   });
 }
 

@@ -47,6 +47,10 @@
   animation: rise 180ms ease-out;
 }
 
+.sheet.sheetStill {
+  animation: none;
+}
+
 .sheetTall {
   height: calc(min(100%, var(--visible-height)) - var(--safe-top) - 8px);
 }

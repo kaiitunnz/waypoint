@@ -27,7 +27,7 @@ interface EnvRowsProps {
   onChange: (entries: EnvEntry[]) => void;
   disabled?: boolean;
   // Values are unknown (a running session's): an untouched row shows a mask, and every value
-  // typed is masked, whatever its key.
+  // typed is masked, whatever its key. A row inherited from a session is such a row.
   valuesHidden?: boolean;
 }
 
@@ -49,7 +49,8 @@ export function EnvRows({ entries, onChange, disabled, valuesHidden }: EnvRowsPr
           {entries.map((entry) => {
             const state = envRowState(entry);
             const label = entry.key || "variable";
-            const secret = valuesHidden || isSecretEnvKey(entry.key);
+            const hidden = valuesHidden || entry.inherited === true;
+            const secret = hidden || isSecretEnvKey(entry.key);
             return (
               <li key={entry.id} className={cx(styles.row, state === "add" && styles.added)}>
                 {state === "add" ? (
@@ -77,10 +78,10 @@ export function EnvRows({ entries, onChange, disabled, valuesHidden }: EnvRowsPr
                       className={styles.value}
                       text={secret ? null : entry.value}
                       always={!secret && envValueDisplay(entry.key, entry.value) !== entry.value}
-                      title={valuesHidden || entry.value ? undefined : "Empty"}
+                      title={hidden || entry.value ? undefined : "Empty"}
                       mono
                     >
-                      {valuesHidden ? ENV_MASK : envValueDisplay(entry.key, entry.value)}
+                      {hidden ? ENV_MASK : envValueDisplay(entry.key, entry.value)}
                     </Cut>
                   ) : (
                     <TextInput

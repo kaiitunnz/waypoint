@@ -305,6 +305,12 @@
   gap: 6px;
 }
 
+.captureNote {
+  margin: 0;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}
+
 .chip {
   padding: 2px 8px;
   border: 1px solid var(--line);

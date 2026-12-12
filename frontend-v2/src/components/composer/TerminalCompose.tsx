@@ -73,7 +73,7 @@ export function TerminalCompose({
     paths: open,
     mentions: open && attachmentsEnabled,
   });
-  const { draft, setDraft, field, attachments, completions, reportError } = composerField;
+  const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError } = composerField;
   useComposerSizing(root, field, draft, pointer);
 
   const canSend =
@@ -92,7 +92,10 @@ export function TerminalCompose({
   async function send() {
     if (!canSend) return;
     const attachmentIds = attachments.readyIds;
+    const text = draft;
+    let delivered = false;
     setSending(true);
+    holdDraft();
     try {
       const { result, openSessionId } = await submitTerminalMessage({
         host,
@@ -100,7 +103,7 @@ export function TerminalCompose({
         sessionId,
         session,
         catalog,
-        text: draft,
+        text,
         attachmentIds,
         sendOverSocket: submit,
       });
@@ -110,6 +113,7 @@ export function TerminalCompose({
         );
         return;
       }
+      delivered = true;
       setDraft("");
       attachments.release(attachmentIds);
       completions.reset();
@@ -119,6 +123,7 @@ export function TerminalCompose({
       else reportError(error instanceof Error ? error.message : "failed to send input");
     } finally {
       setSending(false);
+      releaseDraft(delivered, "");
     }
   }
 

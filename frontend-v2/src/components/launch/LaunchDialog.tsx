@@ -1,17 +1,20 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
 
 import { attachTmux, createSchedule, createSession } from "@waypoint/web-core/api";
 import type { LaunchContext } from "@waypoint/web-core/hooks/useLaunchContext";
 import { useLaunchForm } from "@waypoint/web-core/hooks/useLaunchForm";
+import { inheritedKeys } from "@waypoint/web-core/launch/env";
 import { attachRequest, attachTargetError } from "@waypoint/web-core/launch/attach";
 import { classifyLaunchFailure } from "@waypoint/web-core/launch/failure";
 import { openingPreset, type PresetSelection } from "@waypoint/web-core/launch/presets";
 import { withScheduleTiming } from "@waypoint/web-core/launch/schedule";
+import { isSessionTarget } from "@waypoint/web-core/launchTargets";
 import { sessionHref } from "@waypoint/web-core/shellNav";
 import { pushRecentCwd, readRecentCwds } from "@waypoint/web-core/store";
+import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { SshConnectDialog } from "@/components/hosts/SshConnectDialog";
 import { ActionChip } from "@/components/ui/ActionChip";
@@ -33,6 +36,7 @@ import { PresetDialogs, PresetRow, PresetsColumn } from "./Presets";
 import { ResumePane } from "./ResumePane";
 import { initialScheduleState, ScheduleWhen, type ScheduleState } from "./ScheduleWhen";
 import { TargetChip } from "./TargetChip";
+import { useLaunchFromSession } from "./useLaunchFromSession";
 import { usePresetControls } from "./usePresetControls";
 import { useResume } from "./useResume";
 import styles from "./LaunchDialog.module.css";
@@ -67,34 +71,89 @@ const PRIMARY: Record<LaunchMode, string> = {
   schedule: "Schedule",
 };
 
+// A form of its own target, apart from the one the home saves.
+export interface LaunchTargetScope {
+  activeTargetId: string;
+  select: (targetId: string) => void;
+}
+
 interface LaunchDialogProps {
   request: LaunchRequest | null;
   launch: LaunchContext;
   onClose: () => void;
+  // Where the form launches, when not on the home's saved target; choosing one here leaves that selection alone.
+  scope?: LaunchTargetScope;
+  // The open session the form starts from: its folder, and "Same as this session".
+  fromSession?: SessionRecord;
+  // Takes the focus on close when the opener has gone.
+  returnFocus?: RefObject<HTMLElement | null>;
+  // A form that opens before its reads are in: a touch sheet fills its height, so it keeps its size when they arrive.
+  fill?: boolean;
 }
 
 // Launch, resume, attach or schedule a session. The form starts fresh on each open.
-export function LaunchDialog({ request, launch, onClose }: LaunchDialogProps) {
+export function LaunchDialog({ request, launch, onClose, scope, fromSession, returnFocus, fill }: LaunchDialogProps) {
+  // The form takes the place of the sheet that waited for it, without rising again.
+  const [waited, setWaited] = useState(false);
   if (!request) return null;
   if (!launch.ready) {
+    if (!waited) setWaited(true);
     return (
-      <Dialog open title={TITLES[request.mode]} onClose={onClose}>
+      <Dialog open title={TITLES[request.mode]} onClose={onClose} returnFocus={returnFocus} size={fill ? "xl" : undefined} tall={fill}>
         <p className={styles.loading}>Loading…</p>
       </Dialog>
     );
   }
-  return <LaunchSurface request={request} launch={launch} onClose={onClose} />;
+  return (
+    <LaunchSurface
+      request={request}
+      launch={launch}
+      onClose={onClose}
+      scope={scope}
+      fromSession={fromSession}
+      returnFocus={returnFocus}
+      fill={fill}
+      still={fill && waited}
+    />
+  );
 }
 
-function LaunchSurface({ request, launch, onClose }: { request: LaunchRequest; launch: LaunchContext; onClose: () => void }) {
+function LaunchSurface({
+  request,
+  launch,
+  onClose,
+  scope,
+  fromSession,
+  returnFocus,
+  fill,
+  still,
+}: {
+  request: LaunchRequest;
+  launch: LaunchContext;
+  onClose: () => void;
+  scope?: LaunchTargetScope;
+  fromSession?: SessionRecord;
+  returnFocus?: RefObject<HTMLElement | null>;
+  fill?: boolean;
+  still?: boolean;
+}) {
   const { host, token, launchTargets } = useShellData();
   const router = useRouter();
   const { toast } = useToast();
   const pointer = usePointerUI();
   const wide = useMultiColumn();
   const { catalog, defaults } = launch;
-  const targetId = launchTargets.activeTargetId;
+  const targetId = scope ? scope.activeTargetId : launchTargets.activeTargetId;
+  const selectTarget = scope ? scope.select : launchTargets.selectTarget;
   const activeTarget = launchTargets.targets.find((target) => target.id === targetId) ?? null;
+  // The shared list checks its own active target; a form of its own target is checked here.
+  const { checkTarget } = launchTargets;
+  useEffect(() => {
+    if (scope) checkTarget(targetId);
+  }, [scope, targetId, checkTarget]);
+  // The session's folder is a path on its own target, so it is the start only there.
+  const sessionFolder = fromSession && isSessionTarget(fromSession, targetId) ? fromSession.cwd : null;
+  const source = useLaunchFromSession(fromSession, host, token, targetId, defaults.launchableBackends, catalog);
   const [mode, setMode] = useState<LaunchMode>(request.mode);
 
   const [opening] = useState(() => openingPreset(launch.presets, launch.defaultPresetId, request.preset, defaults.launchableBackends));
@@ -105,7 +164,7 @@ function LaunchSurface({ request, launch, onClose }: { request: LaunchRequest; l
     fetchModels: mode === "new" || mode === "schedule",
     launchableBackends: defaults.launchableBackends,
     defaultBackend: defaults.defaultBackend,
-    defaultCwd: defaults.defaultCwd,
+    defaultCwd: sessionFolder ?? defaults.defaultCwd,
     launchTargetId: targetId || null,
     defaultLaunchEnvByBackend: defaults.defaultLaunchEnvByBackend,
     accountProfilesByBackend: defaults.accountProfilesByBackend,
@@ -113,7 +172,7 @@ function LaunchSurface({ request, launch, onClose }: { request: LaunchRequest; l
     catalog,
     initialPreset: opening.spec,
   });
-  const presets = usePresetControls(launch, form, opening.id, targetId);
+  const presets = usePresetControls(launch, form, opening.id, targetId, source);
 
   const recents = useMemo(() => readRecentCwds(host, targetId), [host, targetId]);
 
@@ -235,13 +294,16 @@ function LaunchSurface({ request, launch, onClose }: { request: LaunchRequest; l
     }
   }
 
+  const formMode = mode === "new" || mode === "schedule";
+  // A launch from "Same as this session" waits for its variables, and cannot go without them.
+  const chosen = formMode && presets.source?.selected ? presets.source : null;
   const blocked =
+    (chosen !== null && (chosen.loading || chosen.error !== null)) ||
     (mode === "resume" && !resume.selected) ||
     (mode === "attach" && attachTargetError(attach.target) !== null) ||
     (mode === "schedule" && schedule.timingMode === "repeat" && !schedule.recurrenceValid);
   const primaryLabel = mode === "new" && pointer ? "Launch session" : PRIMARY[mode];
 
-  const formMode = mode === "new" || mode === "schedule";
   const column = pointer && wide && formMode;
   const modes = (
     <SegmentedControl
@@ -258,7 +320,7 @@ function LaunchSurface({ request, launch, onClose }: { request: LaunchRequest; l
     <div className={styles.header}>
       <div className={styles.titleBlock}>
         <h2 className={styles.title}>{TITLES[mode]}</h2>
-        <TargetChip disabled={busy} />
+        <TargetChip activeId={targetId} onSelect={selectTarget} disabled={busy} />
       </div>
       {pointer ? modes : null}
     </div>
@@ -281,22 +343,31 @@ function LaunchSurface({ request, launch, onClose }: { request: LaunchRequest; l
     </LaunchFields>
   );
 
-  const notice = failure ? (
+  // What went wrong with the session's variables outranks a failed launch: nothing launches without them.
+  const problem =
+    chosen?.error != null
+      ? { message: `Couldn't read this session's variables: ${chosen.error}`, retry: chosen.retry, retryDisabled: false, dismiss: null }
+      : failure
+        ? { message: failure.message, retry: failure.retry ? submit : null, retryDisabled: busy || blocked, dismiss: () => setFailure(null) }
+        : null;
+  const notice = problem ? (
     <div className={styles.notice} role="alert">
       <span className={styles.noticeGlyph}>
         <Icon name="alert" size={16} />
       </span>
-      <p className={styles.noticeText}>{failure.message}</p>
-      {failure.retry ? (
-        <ActionChip icon="refresh" disabled={busy || blocked} onClick={submit}>
+      <p className={styles.noticeText}>{problem.message}</p>
+      {problem.retry ? (
+        <ActionChip icon="refresh" disabled={problem.retryDisabled} onClick={problem.retry}>
           Retry
         </ActionChip>
       ) : (
         <span />
       )}
-      <IconButton label="Dismiss" size="sm" onClick={() => setFailure(null)}>
-        <Icon name="close" size={16} />
-      </IconButton>
+      {problem.dismiss ? (
+        <IconButton label="Dismiss" size="sm" onClick={problem.dismiss}>
+          <Icon name="close" size={16} />
+        </IconButton>
+      ) : null}
     </div>
   ) : null;
 
@@ -338,9 +409,12 @@ function LaunchSurface({ request, launch, onClose }: { request: LaunchRequest; l
         footer={footer}
         size="xl"
         flush
+        tall={fill}
+        still={still}
+        returnFocus={returnFocus}
         onSubmit={busy || blocked ? undefined : submit}
       >
-        <div className={cx(pointer && styles.pointerLayout, column && styles.withColumn)}>
+        <div className={cx(pointer && styles.pointerLayout, column && styles.withColumn, fill && !pointer && styles.fill)}>
           {column ? <PresetsColumn controls={presets} catalog={catalog} /> : null}
           <div className={styles.main}>
             {pointer ? null : <div className={styles.touchModes}>{modes}</div>}
@@ -366,6 +440,7 @@ function LaunchSurface({ request, launch, onClose }: { request: LaunchRequest; l
         catalog={catalog}
         profiles={form.caps.accountProfiles}
         usageProviders={launch.usageProviderOptions}
+        inheritsEnv={inheritedKeys(form.envEntries).length > 0}
       />
       {sshRetry && activeTarget ? (
         <SshConnectDialog

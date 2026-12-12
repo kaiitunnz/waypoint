@@ -8,6 +8,7 @@ import type { SessionStanding } from "@waypoint/web-core/sessionPresentation";
 import { GlassBar } from "@/components/ui/GlassBar";
 import { Icon } from "@/components/ui/Icon";
 
+import { NewSessionButton } from "./newSession/NewSession";
 import { PanelButton, type PanelControl } from "./PanelButton";
 import { SessionStatusLine } from "./SessionStatusLine";
 import { TitleInput } from "./TitleInput";
@@ -20,6 +21,7 @@ interface SessionHeaderProps extends SessionTitleSource {
   onSwitch: () => void;
   rail: PanelControl;
   pane: PanelControl;
+  onNewSession: () => void;
   view: ReactNode;
   density: ReactNode;
   overflow: ReactNode;
@@ -67,12 +69,13 @@ function EditableTitle({ title, edit, onSwitch }: EditableTitleProps) {
   );
 }
 
-export function SessionHeader({ session, agentName, rename, standing, agent, onSwitch, rail, pane, view, density, overflow }: SessionHeaderProps) {
+export function SessionHeader({ session, agentName, rename, standing, agent, onSwitch, rail, pane, onNewSession, view, density, overflow }: SessionHeaderProps) {
   const { title, edit } = useSessionTitle({ session, agentName, rename });
   return (
     <GlassBar>
       <div className={styles.bar}>
         <PanelButton panel="rail" control={rail} inHeader />
+        {rail.inColumn ? null : <NewSessionButton onNewSession={onNewSession} />}
         <div className={styles.ttl}>
           {edit ? (
             <EditableTitle title={title} edit={edit} onSwitch={onSwitch} />

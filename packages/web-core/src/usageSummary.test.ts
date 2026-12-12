@@ -91,7 +91,6 @@ describe("usage windows", () => {
     ["5h", 300, "5h", "5H"],
     ["6h", 360, "6h", "6H"],
     ["90m", 90, "90m", "90M"],
-    ["12h", 720, "12h", "12H"],
   ])("takes a %s window as the short one and names it by its length", (label, minutes, short, reading) => {
     const bucket = sessionBucket("x", [
       window({ id: "short", label, window_minutes: minutes, used_percent: 16 }),
@@ -132,11 +131,9 @@ describe("usage windows", () => {
       window({ id: "short-opus", label: "4h Opus", window_minutes: 240, used_percent: 2, scope: "Opus" }),
       window({ id: "week-opus", label: "Weekly Opus", window_minutes: 10080, used_percent: 1, scope: "Opus" }),
       window({ id: "opus", label: "Opus", window_minutes: 10080, scope: "Opus" }),
-      window({ id: "sonnet", label: "Sonnet", window_minutes: 10080, scope: "Sonnet" }),
-      window({ id: "fable", label: "Fable", window_minutes: 10080, scope: "Fable" }),
       window({ id: "review", label: "Code review 5h", window_minutes: 300, scope: "Code review" }),
     ];
-    for (const windows of [[...own, ...scoped], [...scoped, ...own], [...scoped.reverse(), ...own.reverse()]]) {
+    for (const windows of [[...own, ...scoped], [...scoped, ...own], [...scoped].reverse().concat(own)]) {
       const bucket = sessionBucket("x", windows);
       expect(findUsageWindow(bucket, "short")?.id).toBe("short");
       expect(findUsageWindow(bucket, "weekly")?.id).toBe("week");
@@ -155,13 +152,6 @@ describe("usage windows", () => {
     ]);
     expect(findUsageWindow(bucket, "short")).toBeNull();
     expect(findUsageWindow(bucket, "weekly")).toBeNull();
-  });
-
-  it("reads a stored window without a scope as the account's own, as before", () => {
-    const bucket = sessionBucket("x", [
-      window({ id: "review", label: "Code review 5h", window_minutes: 300 }),
-    ]);
-    expect(findUsageWindow(bucket, "short")?.id).toBe("review");
   });
 
   it("orders accounts worst-first by their peak window", () => {

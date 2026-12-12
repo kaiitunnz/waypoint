@@ -14,7 +14,7 @@ import type {
 } from "./types";
 import { rateLimitWindowPercent, usageTone, type UsageTone } from "./usage";
 import { sameSelection, selectionFromRecord, type UsageLimitSourceValue } from "./usageLimitSource";
-import { formatResetsIn, isShortMinutes, labelMinutes } from "./usageSummary";
+import { formatResetsIn, shortLengthTitle } from "./usageSummary";
 
 export const SESSION_FOLD = 4;
 
@@ -70,8 +70,8 @@ const WEEKLY_ALIASES = new Set(["weekly", "7d"]);
 
 function windowTitle(window: UsageWindow): string {
   const label = window.label.trim();
-  const minutes = labelMinutes(label);
-  if (isShortMinutes(minutes)) return minutes % 60 === 0 ? `${minutes / 60}-hour` : `${minutes}-minute`;
+  const length = shortLengthTitle(label);
+  if (length) return length;
   if (WEEKLY_ALIASES.has(label.toLowerCase())) return "Weekly";
   if (label) return label;
   const id = window.id.replace(/[_-]+/g, " ").trim();

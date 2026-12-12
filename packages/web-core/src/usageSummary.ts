@@ -26,31 +26,30 @@ const WEEK_MINUTES = 7 * DAY_MINUTES;
 
 type WindowSource = { snapshot: { windows: UsageWindow[] } };
 
-// The length a label such as "5h" or "90m" names, in minutes; null for any other label.
-export function labelMinutes(label: string): number | null {
+const labelMinutes = (label: string): number | null => {
   const match = /^(\d+)\s*([hm])$/i.exec(label.trim());
-  if (!match) return null;
-  const minutes = Number(match[1]) * (match[2].toLowerCase() === "h" ? 60 : 1);
+  const minutes = match ? Number(match[1]) * (match[2].toLowerCase() === "h" ? 60 : 1) : 0;
   return minutes > 0 ? minutes : null;
-}
+};
 
-// A window's length in minutes: its own, else the one its label names.
+// A window can report no minutes; its label then names the length.
 function windowMinutes(window: UsageWindow): number | null {
   const minutes = window.window_minutes;
   if (typeof minutes === "number" && Number.isFinite(minutes) && minutes > 0) return minutes;
   return labelMinutes(window.label || "");
 }
 
-// Whether a length is a short window's: under a day.
-export const isShortMinutes = (minutes: number | null): minutes is number =>
-  minutes !== null && minutes < DAY_MINUTES;
+const isShort = (minutes: number | null): minutes is number => minutes !== null && minutes < DAY_MINUTES;
+
+const lengthParts = (minutes: number): [number, "h" | "m"] =>
+  minutes % 60 === 0 ? [minutes / 60, "h"] : [Math.round(minutes), "m"];
 
 // A window limited to a model or a feature is never the account's own, wherever it sits in the list.
 export function findUsageWindow(bucket: WindowSource, kind: UsageWindowKind): UsageWindow | null {
   return (
     bucket.snapshot.windows.find((window) => {
       if (window.scope) return false;
-      if (kind === "short") return isShortMinutes(windowMinutes(window));
+      if (kind === "short") return isShort(windowMinutes(window));
       const label = (window.label || "").toLowerCase();
       return label.includes("week") || label.includes("7d") || window.window_minutes === WEEK_MINUTES;
     }) ?? null
@@ -61,7 +60,16 @@ export function findUsageWindow(bucket: WindowSource, kind: UsageWindowKind): Us
 export function shortWindowLabel(window: UsageWindow | null): string {
   const minutes = window ? windowMinutes(window) : null;
   if (minutes === null) return "5h";
-  return minutes % 60 === 0 ? `${minutes / 60}h` : `${Math.round(minutes)}m`;
+  const [count, unit] = lengthParts(minutes);
+  return `${count}${unit}`;
+}
+
+// "5-hour", "4-hour" or "90-minute" for a label that is itself a length under a day; null for any other.
+export function shortLengthTitle(label: string): string | null {
+  const minutes = labelMinutes(label);
+  if (!isShort(minutes)) return null;
+  const [count, unit] = lengthParts(minutes);
+  return `${count}-${unit === "h" ? "hour" : "minute"}`;
 }
 
 export function bucketPeak(bucket: WindowSource): number {

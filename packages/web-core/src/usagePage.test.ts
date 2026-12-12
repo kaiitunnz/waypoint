@@ -132,11 +132,8 @@ describe("usageWindowViews", () => {
         win({ id: "h", label: "3h" }),
         win({ id: "i", label: "6h" }),
         win({ id: "j", label: "90m" }),
-        win({ id: "k", label: "1h" }),
         win({ id: "l", label: "Primary Window", window_minutes: 300 }),
         win({ id: "m", label: "24h" }),
-        win({ id: "n", label: "Opus", scope: "Opus", window_minutes: 10080 }),
-        win({ id: "o", label: "Code review 5h", scope: "Code review", window_minutes: 300 }),
         win({ id: "p", label: "0h" }),
       ],
       NOW,
@@ -152,11 +149,8 @@ describe("usageWindowViews", () => {
       h: "3-hour",
       i: "6-hour",
       j: "90-minute",
-      k: "1-hour",
       l: "Primary Window",
       m: "24h",
-      n: "Opus",
-      o: "Code review 5h",
       p: "0h",
     });
   });

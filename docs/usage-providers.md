@@ -43,10 +43,10 @@ Lumid refuses the PAT, or the listing has no row for the account, the Opus
 windows and the last request are dropped; a row with no Opus limit drops only the
 Opus windows. Other users in the listing are never shown.
 
-Each window shows its reset time when Lumid supplies one. Lumid marks a window
-with no usage, or an account with no request, with an empty string,
-`0001-01-01T00:00:00Z`, an omitted field or `null`; each such time is hidden on
-its own.
+Each window shows its reset time when Lumid supplies one. Lumid sends an empty
+string for the reset of a window with no usage and `0001-01-01T00:00:00Z` for the
+last request of an account that made none, and the listing may omit a time; each
+is hidden on its own.
 
 ### Setup
 

@@ -303,11 +303,12 @@ async def test_opus_windows_need_a_limit_and_a_count(
     assert [w.label for w in bucket.snapshot.windows] == ["4h", "7d", *labels]
 
 
-async def test_zero_time_last_request_is_hidden(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("last_ts", ["0001-01-01T00:00:00Z", ""])
+async def test_a_last_request_with_no_time_is_hidden(
+    last_ts: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bucket = await _bucket_with_listing(
-        tmp_path, monkeypatch, _listing(_listing_row(last_ts="0001-01-01T00:00:00Z"))
+        tmp_path, monkeypatch, _listing(_listing_row(last_ts=last_ts))
     )
     assert bucket.metadata.last_ts is None
     assert len(bucket.snapshot.windows) == 4

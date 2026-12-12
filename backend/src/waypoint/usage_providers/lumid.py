@@ -161,8 +161,9 @@ class _UsageEnvelope(BaseModel):
 
 class _ListingRow(BaseModel):
     model_config = ConfigDict(extra="ignore")
+    # The zero time for an account that made no request.
     last_ts: _Time = None
-    # The listing is cached, so the window its short-window Opus tokens belong to can be an earlier one.
+    # The listing is cached: the window the row's short-window figures belong to.
     five_hour_reset: _Time = None
     # The same for the 7-day window.
     seven_day_reset: _Time = None
@@ -170,7 +171,7 @@ class _ListingRow(BaseModel):
     opus_seven_day_tokens: _Count = None
     # A limit of 0 means the account has no Opus quota of its own.
     opus_five_hour_limit: _Number = None
-    # A limit of 0 means the account has no Opus quota of its own.
+    # The same for the 7-day window.
     opus_seven_day_limit: _Number = None
 
 
@@ -199,12 +200,14 @@ class _ListingState(IntEnum):
 @dataclass
 class _Listing:
     state: _ListingState
+    # Set only when the listing was read and lists the account.
     row: _ListingRow | None = None
 
 
 class _Published(NamedTuple):
     # How the listing read went for the credential that read this snapshot.
     listing: _ListingState
+    # The snapshot published for the account.
     snapshot: ProviderUsageSnapshot
 
 
@@ -443,18 +446,18 @@ class LumidUsageProvider:
             short_label,
             usage.five_hour_tokens,
             usage.five_hour_pct,
-            _usable_cap(usage.cap_5h, usage.cap_unlimited),
-            short_minutes,
-            usage.five_hour_reset,
+            cap=_usable_cap(usage.cap_5h, usage.cap_unlimited),
+            minutes=short_minutes,
+            resets_at=usage.five_hour_reset,
         )
         seven = _window(
             "lumid-seven-day",
             "7d",
             usage.seven_day_tokens,
             usage.seven_day_pct,
-            _usable_cap(usage.cap_7d, usage.cap_unlimited),
-            _SEVEN_DAY_MINUTES,
-            usage.seven_day_reset,
+            cap=_usable_cap(usage.cap_7d, usage.cap_unlimited),
+            minutes=_SEVEN_DAY_MINUTES,
+            resets_at=usage.seven_day_reset,
         )
         opus, last_ts = _listing_readings(short, seven, listing, previous)
         return ProviderUsageSnapshot(
@@ -550,6 +553,7 @@ def _window(
     label: str,
     used: int,
     percent: float,
+    *,
     cap: int | None,
     minutes: int | None,
     resets_at: datetime | None,
@@ -596,10 +600,10 @@ def _opus_window(
         label,
         used,
         used / cap * 100,
-        cap,
-        pool.window_minutes,
-        pool.resets_at,
-        "Opus",
+        cap=cap,
+        minutes=pool.window_minutes,
+        resets_at=pool.resets_at,
+        scope="Opus",
     )
 
 

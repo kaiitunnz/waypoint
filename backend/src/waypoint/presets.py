@@ -10,12 +10,14 @@ Two concerns live here:
 * :class:`PresetManager` — CRUD orchestration over storage, id generation, and
   the single-default invariant.
 * :func:`resolve_session_create_request` / :func:`resolve_schedule_create_request`
-  — the boundary merge: overlay a preset under the explicit request fields and
-  re-validate into a strict request.
+  — the boundary merge: overlay a preset, and the variables inherited from a
+  session, under the explicit request fields and re-validate into a strict
+  request.
 """
 
 import secrets
 import sqlite3
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
@@ -56,7 +58,7 @@ _LIST_FIELDS = ("args", "config_overrides")
 _MAP_FIELDS = ("launch_env", "tags")
 
 # Request-only control fields that must never flow into the resolved launch.
-_CONTROL_FIELDS = ("preset_id", "use_default_preset")
+_CONTROL_FIELDS = ("preset_id", "use_default_preset", "inherit_launch_env")
 
 
 def redact_preset(record: SessionPresetRecord) -> SessionPresetSummary:
@@ -228,7 +230,12 @@ def _select_preset(
     return None
 
 
-def _merge(request: object, preset: SessionPresetRecord | None) -> dict[str, object]:
+def _merge(
+    request: object,
+    preset: SessionPresetRecord | None,
+    inherited_env: Mapping[str, str] | None,
+) -> dict[str, object]:
+    """Explicit request fields, then the preset's, then inherited launch variables."""
     req_fields = type(request).model_fields  # type: ignore[attr-defined]
     explicit = request.model_fields_set  # type: ignore[attr-defined]
     merged: dict[str, object] = {
@@ -236,9 +243,25 @@ def _merge(request: object, preset: SessionPresetRecord | None) -> dict[str, obj
         for name in req_fields
         if name in explicit and name not in _CONTROL_FIELDS
     }
-    if preset is None:
-        return merged
-    spec = preset.spec
+    if preset is not None:
+        _overlay_preset(merged, req_fields, explicit, preset.spec)
+    if inherited_env:
+        # An inheriting request has an explicit ``launch_env``: the agent's default environment
+        # is not added.
+        own = merged.get("launch_env")
+        merged["launch_env"] = {
+            **inherited_env,
+            **(own if isinstance(own, dict) else {}),
+        }
+    return merged
+
+
+def _overlay_preset(
+    merged: dict[str, object],
+    req_fields: Mapping[str, object],
+    explicit: set[str],
+    spec: SessionPresetSpec,
+) -> None:
     for name in _SCALAR_FIELDS:
         if name in req_fields and name not in explicit:
             value = getattr(spec, name)
@@ -264,7 +287,6 @@ def _merge(request: object, preset: SessionPresetRecord | None) -> dict[str, obj
         and spec.usage_limit_source == "usage_provider"
     ):
         merged.update({name: getattr(spec, name) for name in USAGE_SELECTION_FIELDS})
-    return merged
 
 
 def _validation_detail(exc: ValidationError, preset: SessionPresetRecord | None) -> str:
@@ -279,10 +301,12 @@ def _validation_detail(exc: ValidationError, preset: SessionPresetRecord | None)
 
 
 def resolve_session_create_request(
-    storage: Storage, request: SessionLaunchRequest
+    storage: Storage,
+    request: SessionLaunchRequest,
+    inherited_env: Mapping[str, str] | None = None,
 ) -> tuple[SessionCreateRequest, SessionPresetRecord | None]:
     preset = _select_preset(storage, request.preset_id, request.use_default_preset)
-    merged = _merge(request, preset)
+    merged = _merge(request, preset, inherited_env)
     try:
         resolved = SessionCreateRequest.model_validate(merged)
     except ValidationError as exc:
@@ -294,10 +318,12 @@ def resolve_session_create_request(
 
 
 def resolve_schedule_create_request(
-    storage: Storage, request: ScheduleLaunchRequest
+    storage: Storage,
+    request: ScheduleLaunchRequest,
+    inherited_env: Mapping[str, str] | None = None,
 ) -> tuple[ScheduleCreateRequest, SessionPresetRecord | None]:
     preset = _select_preset(storage, request.preset_id, request.use_default_preset)
-    merged = _merge(request, preset)
+    merged = _merge(request, preset, inherited_env)
     try:
         resolved = ScheduleCreateRequest.model_validate(merged)
     except ValidationError as exc:

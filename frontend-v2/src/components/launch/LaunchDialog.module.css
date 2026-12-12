@@ -63,6 +63,21 @@
   padding: 16px 24px 20px;
 }
 
+/* A touch sheet that fills its height: the form's body scrolls on its own, under the fixed header and footer. */
+.fill {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.fill .main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .withColumn {
   display: grid;
   grid-template-columns: 268px minmax(0, 1fr);

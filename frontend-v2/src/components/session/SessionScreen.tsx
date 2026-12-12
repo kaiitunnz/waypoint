@@ -23,6 +23,7 @@ import { COMPACT_HEADER_WIDTH, NAV_RAIL_WIDTH, railFolds } from "@waypoint/web-c
 import { renderedPaneWidth } from "@waypoint/web-core/paneResize";
 import { pendingPlanApproval, pendingSessionApprovals } from "@waypoint/web-core/session/approvals";
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
+import { draftStore } from "@waypoint/web-core/session/draftStore";
 import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deriveTranscript, TRANSCRIPT_DENSITIES, type TranscriptDensity } from "@waypoint/web-core/session/transcriptView";
@@ -56,7 +57,8 @@ import { WorkspaceSheet } from "@/components/workspace/WorkspaceSheet";
 import { AttentionStack } from "./attention/AttentionStack";
 import { useSessionNotices } from "./attention/useSessionNotices";
 import { DensityToggle } from "./DensityToggle";
-import type { PanelControl } from "./PanelButton";
+import { useNewSession } from "./newSession/useNewSession";
+import { panelToggle, type PanelControl } from "./PanelButton";
 import { screenMenus } from "./screenMenus";
 import { AskControllerProvider, SessionContextProvider } from "./SessionContext";
 import { SessionBar } from "./SessionBar";
@@ -76,6 +78,10 @@ import { useSessionPanels } from "./useSessionPanels";
 import { ViewSwitch, type SessionView } from "./ViewSwitch";
 
 const isNarrowHeader = (width: number) => width < COMPACT_HEADER_WIDTH;
+
+// Where the focus returns when the new-session form closes and its button went with a drawer or the sheet: the
+// rail's toggle on a pointer, the ⋯ button on touch.
+const afterNewSession = () => panelToggle("rail") ?? document.querySelector<HTMLElement>("[data-session-details]");
 
 // `initialView` is the view asked for on arrival; a session without it shows its own.
 export function SessionScreen({ id, initialView }: { id: string; initialView: SessionView }) {
@@ -170,6 +176,12 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   useEffect(() => () => dismiss("session-error"), [dismiss]);
 
   useSessionNotices({ host, token, session, modelNotice: stream.modelNotice, clipboard: stream.clipboard });
+
+  // A session the backend does not know keeps no unsent text.
+  const notFound = stream.errorStatus === 404;
+  useEffect(() => {
+    if (notFound) draftStore.forget(host, id);
+  }, [notFound, host, id]);
 
   const agent = session ? agentModelLabel(session, catalog) : "";
   const agentName = (session && agentLabel(session, catalog)) || "Agent";
@@ -379,6 +391,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     showWorkspaceRef.current = showWorkspace;
   });
 
+  const newSession = useNewSession(id, session, loadFailed ? (notFound ? "missing" : "failed") : null, afterNewSession);
   const runAction = (surface: "pane" | "sheet") => (action: InspectorActionId) => {
     if (!session) return;
     // A dialog opens over the screen, not over the sheet it came from.
@@ -386,6 +399,9 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     switch (action) {
       case "switch":
         switcher.open();
+        break;
+      case "new":
+        newSession.open();
         break;
       case "terminal":
         switchView("terminal");
@@ -470,7 +486,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
         extra={menus.session}
       />
     ) : (
-      <IconButton label="Session details" size="sm" aria-haspopup="dialog" aria-expanded={sheetOpen} onClick={() => setSheetOpen(true)}>
+      <IconButton label="Session details" size="sm" aria-haspopup="dialog" aria-expanded={sheetOpen} data-session-details="" onClick={() => setSheetOpen(true)}>
         <Icon name="more" size={20} />
       </IconButton>
     )
@@ -532,7 +548,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
         >
           <PaneWidthProvider wide={paneWide} onSettled={setWorkspacePaneWidth}>
             <div ref={measureScreen} className={cx(styles.screen, railColumn && styles.railOpen, paneColumn && styles.paneOpen)}>
-              {railColumn ? <SessionRail currentId={id} catalog={catalog} onAction={onAction} control={panels.rail} /> : null}
+              {railColumn ? <SessionRail currentId={id} catalog={catalog} onAction={onAction} control={panels.rail} onNewSession={newSession.open} /> : null}
               <section ref={conversationRef} className={cx(styles.conv, terminalView && styles.terminal)} aria-label="Conversation">
                 {pointer ? (
                   <SessionHeader
@@ -628,6 +644,11 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                     catalog={catalog}
                     onAction={onAction}
                     control={panels.rail}
+                    // The form opens over the screen, so the drawer gives way to it.
+                    onNewSession={() => {
+                      newSession.open();
+                      panels.closeDrawer();
+                    }}
                     onPick={panels.pickFromDrawer}
                   />
                 </SideDrawer>
@@ -656,6 +677,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
             ) : null}
             {panels.mode === "none" ? <WorkspaceSheet open={workspaceSheetOpen} onClose={() => setWorkspaceSheetOpen(false)} /> : null}
             {dialogs}
+            {newSession.launcher}
           </PaneWidthProvider>
         </WorkspaceProvider>
       </AskControllerProvider>

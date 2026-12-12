@@ -30,25 +30,23 @@ DeepSeek. Costs are in US dollars.
 
 A PAT that may read `GET https://lum.id/api/v1/admin/claude-user-usage` also
 gets, from its own row (matched on email, case-insensitively), the time of the
-last request and the Opus quota: a `4h Opus` (named for the short window) and a
-`Weekly Opus` window, each shown while the account has an Opus limit and has
-used Opus in that window. Each carries the scope `Opus` and resets with the
-account's window. Lumid serves the listing from a cache and can reset a window
-early, so a row's Opus tokens count only while its reset for that window equals
-the account's own. The usage and the listing are read at once, and the listing
-may take 30 seconds, since Lumid computes it in up to 11. When it cannot be read
-just now (a timeout, a network error, a 5xx, a 408 or 429, or an unusable
-reply), the account keeps its last Opus windows while they belong to its current
-window, and its last request. When Lumid refuses the PAT (any other 4xx), or the
-listing is read and has no row or no Opus limit for the account, they are
-dropped. A failed listing read never fails the refresh. Of several PATs that
-resolve to one account, the one whose listing was read is published. Other users
-in the listing are never shown.
+last request and the Opus quota: a `<short> Opus` (such as `4h Opus`) and a
+`Weekly Opus` window, each shown while the account has an Opus limit and has used
+Opus in that window. Each carries the scope `Opus` and resets with the account's
+window. Lumid caches the listing and can reset a window early, so a row counts
+only while its reset for the window equals the account's own.
 
-Each window shows its reset time when Lumid supplies one. A window with no usage
-has none: Lumid sends an empty string (`/me/claude-usage`) or leaves the field out
-(the listing). An empty string, `0001-01-01T00:00:00Z` (no usage in the window, no
-request), an omitted field, and `null` are hidden, each field on its own.
+The listing is optional, may take up to 30 seconds, and a failed read never fails
+the refresh. When it cannot be read just now, the account keeps its last Opus
+windows while they belong to its current window, and its last request. When
+Lumid refuses the PAT, or the listing has no row for the account, the Opus
+windows and the last request are dropped; a row with no Opus limit drops only the
+Opus windows. Other users in the listing are never shown.
+
+Each window shows its reset time when Lumid supplies one. Lumid marks a window
+with no usage, or an account with no request, with an empty string,
+`0001-01-01T00:00:00Z`, an omitted field or `null`; each such time is hidden on
+its own.
 
 ### Setup
 
@@ -79,8 +77,8 @@ request), an omitted field, and `null` are hidden, each field on its own.
    provider health; the home panel shows it tagged `Lumid`.
 
 Several PATs may resolve to the same Lumid account; the provider publishes one
-card per account, from the PAT whose admin listing was read, then the freshest
-snapshot. Removing a PAT (and restarting) drops any account that no configured
+card per account, taken from a PAT that could read the admin listing when there
+is one. Removing a PAT (and restarting) drops any account that no configured
 credential still observes.
 
 ## Refresh

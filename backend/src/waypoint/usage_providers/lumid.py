@@ -18,13 +18,15 @@ import logging
 import math
 import os
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
-from typing import Annotated, Any
+from typing import Annotated, Any, NamedTuple
 
 import httpx
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -102,10 +104,16 @@ def _empty_is_none(value: Any) -> Any:
     return None if value == "" else value
 
 
+def _drop_zero_time(value: datetime | None) -> datetime | None:
+    return None if value == _ZERO_TIME else value
+
+
 _Number = Annotated[float | None, BeforeValidator(_finite_number)]
 _Count = Annotated[int | None, BeforeValidator(_whole_number)]
 _Flag = Annotated[bool | None, BeforeValidator(_flag)]
-_Reset = Annotated[datetime | None, BeforeValidator(_empty_is_none)]
+_Time = Annotated[
+    datetime | None, BeforeValidator(_empty_is_none), AfterValidator(_drop_zero_time)
+]
 
 
 class _ModelUsage(BaseModel):
@@ -120,8 +128,8 @@ class _UsageData(BaseModel):
     seven_day_tokens: int
     five_hour_pct: float
     seven_day_pct: float
-    five_hour_reset: _Reset = None
-    seven_day_reset: _Reset = None
+    five_hour_reset: _Time = None
+    seven_day_reset: _Time = None
     # The ``five_hour_*`` fields describe a window of this length, whatever their name says.
     short_window_label: Any = None
     # An unusable value below reads as None so the limits above survive.
@@ -144,11 +152,6 @@ class _UsageData(BaseModel):
             if name and isinstance(entry, dict)
         }
 
-    @field_validator("five_hour_reset", "seven_day_reset")
-    @classmethod
-    def _drop_zero_time(cls, value: datetime | None) -> datetime | None:
-        return None if value == _ZERO_TIME else value
-
 
 class _UsageEnvelope(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -158,21 +161,17 @@ class _UsageEnvelope(BaseModel):
 
 class _ListingRow(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    email: str
-    last_ts: datetime | None = None
-    # The listing is cached, so its reset says which window its Opus tokens belong to.
-    five_hour_reset: _Reset = None
-    seven_day_reset: _Reset = None
-    # A limit of 0 means the account has no Opus quota of its own.
+    last_ts: _Time = None
+    # The listing is cached, so the window its short-window Opus tokens belong to can be an earlier one.
+    five_hour_reset: _Time = None
+    # The same for the 7-day window.
+    seven_day_reset: _Time = None
     opus_five_hour_tokens: _Count = None
     opus_seven_day_tokens: _Count = None
+    # A limit of 0 means the account has no Opus quota of its own.
     opus_five_hour_limit: _Number = None
+    # A limit of 0 means the account has no Opus quota of its own.
     opus_seven_day_limit: _Number = None
-
-    @field_validator("last_ts", "five_hour_reset", "seven_day_reset")
-    @classmethod
-    def _drop_zero_time(cls, value: datetime | None) -> datetime | None:
-        return None if value == _ZERO_TIME else value
 
 
 class _ListingData(BaseModel):
@@ -186,21 +185,27 @@ class _ListingEnvelope(BaseModel):
     data: _ListingData | None = None
 
 
+# How reading the admin listing went, worst to best: of one account's snapshots, the
+# highest is published.
 class _ListingState(IntEnum):
-    """How reading the admin listing went; a higher value is a better reading."""
-
     # Lumid refuses this token the listing (a 4xx, other than a timeout or rate limit).
     REFUSED = 0
     # It could not be read just now: a timeout, network error, 5xx, or an unusable reply.
     UNREADABLE = 1
+    # The listing was read, whether or not it lists the account.
     READ = 2
 
 
 @dataclass
 class _Listing:
     state: _ListingState
-    # The account's row, when it was read and the account is listed.
     row: _ListingRow | None = None
+
+
+class _Published(NamedTuple):
+    # How the listing read went for the credential that read this snapshot.
+    listing: _ListingState
+    snapshot: ProviderUsageSnapshot
 
 
 @dataclass
@@ -376,7 +381,6 @@ class LumidUsageProvider:
     async def _read_listing(
         self, client: httpx.AsyncClient, headers: dict[str, str], email: str
     ) -> _Listing:
-        """The account's row in the admin listing, which most PATs may not read."""
         try:
             resp = await client.get(
                 _LISTING_PATH,
@@ -434,59 +438,25 @@ class LumidUsageProvider:
         observed_at: datetime,
     ) -> ProviderUsageSnapshot:
         short_label, short_minutes = _short_window(usage.short_window_label)
-        short_cap = _usable_cap(usage.cap_5h, usage.cap_unlimited)
-        seven_cap = _usable_cap(usage.cap_7d, usage.cap_unlimited)
-        short = UsageWindow(
-            id="lumid-five-hour",
-            label=short_label,
-            used_percent=usage.five_hour_pct,
-            used_tokens=usage.five_hour_tokens,
-            limit_tokens=short_cap,
-            remaining_tokens=_remaining(short_cap, usage.five_hour_tokens),
-            window_minutes=short_minutes,
-            resets_at=usage.five_hour_reset,
+        short = _window(
+            "lumid-five-hour",
+            short_label,
+            usage.five_hour_tokens,
+            usage.five_hour_pct,
+            _usable_cap(usage.cap_5h, usage.cap_unlimited),
+            short_minutes,
+            usage.five_hour_reset,
         )
-        seven = UsageWindow(
-            id="lumid-seven-day",
-            label="7d",
-            used_percent=usage.seven_day_pct,
-            used_tokens=usage.seven_day_tokens,
-            limit_tokens=seven_cap,
-            remaining_tokens=_remaining(seven_cap, usage.seven_day_tokens),
-            window_minutes=_SEVEN_DAY_MINUTES,
-            resets_at=usage.seven_day_reset,
+        seven = _window(
+            "lumid-seven-day",
+            "7d",
+            usage.seven_day_tokens,
+            usage.seven_day_pct,
+            _usable_cap(usage.cap_7d, usage.cap_unlimited),
+            _SEVEN_DAY_MINUTES,
+            usage.seven_day_reset,
         )
-        row = listing.row
-        if row is not None:
-            # The Opus quota sits inside the pool's and resets with it.
-            opus = _opus_window(
-                short,
-                f"{short_label} Opus",
-                row.opus_five_hour_tokens,
-                row.opus_five_hour_limit,
-                row.five_hour_reset,
-            ) + _opus_window(
-                seven,
-                "Weekly Opus",
-                row.opus_seven_day_tokens,
-                row.opus_seven_day_limit,
-                row.seven_day_reset,
-            )
-            last_ts = row.last_ts
-        elif listing.state is _ListingState.UNREADABLE and previous is not None:
-            # A listing that cannot be read just now leaves what it last said, for as long
-            # as it describes the account's current window.
-            opus = [
-                window
-                for pool in (short, seven)
-                for window in previous.snapshot.windows
-                if window.id == f"{pool.id}-opus"
-                and pool.resets_at is not None
-                and window.resets_at == pool.resets_at
-            ]
-            last_ts = previous.metadata.last_ts
-        else:
-            opus, last_ts = [], None
+        opus, last_ts = _listing_readings(short, seven, listing, previous)
         return ProviderUsageSnapshot(
             provider_id=self.id,
             provider_type=self.type,
@@ -516,12 +486,10 @@ class LumidUsageProvider:
         ok_count = 0
 
         # Merge successful snapshots by account, keeping the one whose admin listing was
-        # read best, then the freshest, and track which credentials observed each
+        # read best (the first of equals), and track which credentials observed each
         # account for reconciliation.
-        best: dict[
-            str, tuple[tuple[_ListingState, datetime], ProviderUsageSnapshot]
-        ] = {}
-        creds_by_account: dict[str, list[str]] = {}
+        best: dict[str, _Published] = {}
+        creds_by_account: defaultdict[str, list[str]] = defaultdict(list)
         active_credentials: set[str] = set()
 
         for res in results:
@@ -530,17 +498,16 @@ class LumidUsageProvider:
                 ok_count += 1
                 result_counts["success"] = result_counts.get("success", 0) + 1
                 key = res.snapshot.account_key
-                creds_by_account.setdefault(key, []).append(res.credential_digest)
-                rank = (res.listing, res.snapshot.observed_at)
+                creds_by_account[key].append(res.credential_digest)
                 held = best.get(key)
-                if held is None or rank > held[0]:
-                    best[key] = (rank, res.snapshot)
+                if held is None or res.listing > held.listing:
+                    best[key] = _Published(res.listing, res.snapshot)
             elif res.error is not None:
                 error_counts[res.error] = error_counts.get(res.error, 0) + 1
                 errors.append(res.error)
 
-        for key, (_, snapshot) in best.items():
-            self._store.upsert_snapshot(snapshot, creds_by_account[key])
+        for key, published in best.items():
+            self._store.upsert_snapshot(published.snapshot, creds_by_account[key])
         self._store.reconcile(self.id, active_credentials)
         self.load_durable()
 
@@ -563,8 +530,6 @@ class LumidUsageProvider:
 
 
 def _short_window(label: Any) -> tuple[str, int]:
-    """The label Lumid reports for its short window (``4h``, ``90m``) and its length in
-    minutes; 4 hours without a usable one."""
     match = _WINDOW_LABEL.fullmatch(label.strip()) if isinstance(label, str) else None
     if match is None:
         return _DEFAULT_SHORT_WINDOW
@@ -572,7 +537,7 @@ def _short_window(label: Any) -> tuple[str, int]:
     return (match[0], minutes) if minutes > 0 else _DEFAULT_SHORT_WINDOW
 
 
-def _usable_cap(cap: float | None, unlimited: bool | None) -> int | None:
+def _usable_cap(cap: float | None, unlimited: bool | None = None) -> int | None:
     # A cap below 1 truncates to a zero limit, and one past SQLite's INTEGER range cannot
     # be stored by telemetry.
     if unlimited or cap is None or not 1 <= cap < _CAP_LIMIT:
@@ -580,8 +545,31 @@ def _usable_cap(cap: float | None, unlimited: bool | None) -> int | None:
     return int(cap)
 
 
-def _remaining(cap: int | None, used: int) -> int | None:
-    return None if cap is None else max(cap - used, 0)
+def _window(
+    window_id: str,
+    label: str,
+    used: int,
+    percent: float,
+    cap: int | None,
+    minutes: int | None,
+    resets_at: datetime | None,
+    scope: str | None = None,
+) -> UsageWindow:
+    return UsageWindow(
+        id=window_id,
+        label=label,
+        used_percent=percent,
+        used_tokens=used,
+        limit_tokens=cap,
+        remaining_tokens=None if cap is None else max(cap - used, 0),
+        window_minutes=minutes,
+        resets_at=resets_at,
+        scope=scope,
+    )
+
+
+def _opus_id(pool: UsageWindow) -> str:
+    return f"{pool.id}-opus"
 
 
 def _opus_window(
@@ -590,8 +578,8 @@ def _opus_window(
     used: int | None,
     limit: float | None,
     row_reset: datetime | None,
-) -> list[UsageWindow]:
-    cap = _usable_cap(limit, None)
+) -> UsageWindow | None:
+    cap = _usable_cap(limit)
     # Shown only once Opus has been used, as Claude's own per-model windows are, and only
     # while the row describes the account's current window: the listing is cached, and
     # Lumid can reset a window early.
@@ -602,20 +590,55 @@ def _opus_window(
         or pool.resets_at is None
         or row_reset != pool.resets_at
     ):
-        return []
-    return [
-        UsageWindow(
-            id=f"{pool.id}-opus",
-            label=label,
-            scope="Opus",
-            used_percent=used / cap * 100,
-            used_tokens=used,
-            limit_tokens=cap,
-            remaining_tokens=_remaining(cap, used),
-            window_minutes=pool.window_minutes,
-            resets_at=pool.resets_at,
-        )
-    ]
+        return None
+    return _window(
+        _opus_id(pool),
+        label,
+        used,
+        used / cap * 100,
+        cap,
+        pool.window_minutes,
+        pool.resets_at,
+        "Opus",
+    )
+
+
+def _listing_readings(
+    short: UsageWindow,
+    seven: UsageWindow,
+    listing: _Listing,
+    previous: ProviderUsageSnapshot | None,
+) -> tuple[list[UsageWindow], datetime | None]:
+    if (row := listing.row) is not None:
+        opus = [
+            _opus_window(
+                short,
+                f"{short.label} Opus",
+                row.opus_five_hour_tokens,
+                row.opus_five_hour_limit,
+                row.five_hour_reset,
+            ),
+            _opus_window(
+                seven,
+                "Weekly Opus",
+                row.opus_seven_day_tokens,
+                row.opus_seven_day_limit,
+                row.seven_day_reset,
+            ),
+        ]
+        return [window for window in opus if window is not None], row.last_ts
+    if listing.state is _ListingState.UNREADABLE and previous is not None:
+        # A listing that cannot be read just now leaves what it last said, for as long
+        # as it describes the account's current window.
+        return [
+            window
+            for pool in (short, seven)
+            for window in previous.snapshot.windows
+            if window.id == _opus_id(pool)
+            and pool.resets_at is not None
+            and window.resets_at == pool.resets_at
+        ], previous.metadata.last_ts
+    return [], None
 
 
 def _dollars(cents: float | None) -> float | None:

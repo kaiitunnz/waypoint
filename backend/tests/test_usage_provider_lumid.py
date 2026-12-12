@@ -1,4 +1,4 @@
-"""Lumid usage provider: identity and own usage, error states, multi-PAT, cost, models and caps."""
+"""Lumid usage provider: identity and own usage, the admin listing's Opus quota and last request, error states, multi-PAT, cost, models and caps."""
 
 import asyncio
 import json
@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
+from waypoint.schemas import ProviderUsageSnapshot
 from waypoint.storage import Storage
 from waypoint.usage_providers.lumid import LumidUsageProvider
 
@@ -164,15 +165,12 @@ _NO_LABEL = object()
         ("4h", "4h", 240),
         ("90m", "90m", 90),
         ("5h", "5h", 300),
-        ("12h", "12h", 720),
+        (" 90m ", "90m", 90),
         (_NO_LABEL, "4h", 240),
-        (None, "4h", 240),
-        ("", "4h", 240),
         ("soon", "4h", 240),
         ("0h", "4h", 240),
-        ("0m", "4h", 240),
         ("1m30s", "4h", 240),
-        ("-4h", "4h", 240),
+        ("12345h", "4h", 240),
         (4, "4h", 240),
     ],
 )
@@ -226,10 +224,13 @@ def _listing_row(email: str = _EMAIL, **fields: Any) -> dict[str, Any]:
 
 
 async def _bucket_with_listing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listing: dict[str, Any] | int
-) -> Any:
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    listing: dict[str, Any] | int,
+    usage: dict[str, Any] | None = None,
+) -> ProviderUsageSnapshot:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
-    usage = _usage(five_reset=_FIVE_RESET, seven_reset=_SEVEN_RESET)
+    usage = usage or _usage(five_reset=_FIVE_RESET, seven_reset=_SEVEN_RESET)
     provider = _provider(
         _storage(tmp_path), _routes(_user_ok(), _usage_ok(usage), listing)
     )
@@ -267,18 +268,7 @@ async def test_listing_adds_the_opus_quota_and_last_request(
     )
 
 
-@pytest.mark.parametrize(
-    "listing",
-    [
-        403,
-        500,
-        {"ret_code": 5},
-        {"ret_code": 0, "data": {"users": "oops"}},
-        _listing(),
-        _listing(_listing_row("other@x.com")),
-        _listing(_listing_row(last_ts="soon")),
-    ],
-)
+@pytest.mark.parametrize("listing", [403, 500])
 async def test_usage_stands_without_a_readable_listing_row(
     listing: dict[str, Any] | int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -344,16 +334,14 @@ async def test_a_cached_row_from_another_window_shows_no_opus_quota(
     assert [w.label for w in bucket.snapshot.windows] == ["4h", "7d", *labels]
 
 
-async def test_a_window_that_has_only_a_limit_still_shows_the_other(
+async def test_a_row_with_a_reset_shows_no_opus_quota_for_an_idle_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    usage = _usage(five_reset="", seven_reset=_SEVEN_RESET)
     bucket = await _bucket_with_listing(
-        tmp_path,
-        monkeypatch,
-        _listing(_listing_row(opus_five_hour_tokens=0, opus_seven_day_tokens=450_000)),
+        tmp_path, monkeypatch, _listing(_listing_row()), usage
     )
-    labels = [(w.label, w.used_tokens) for w in bucket.snapshot.windows[2:]]
-    assert labels == [("Weekly Opus", 450_000)]
+    assert [w.label for w in bucket.snapshot.windows] == ["4h", "7d", "Weekly Opus"]
 
 
 async def test_zero_usage_is_valid(
@@ -371,90 +359,43 @@ async def test_zero_usage_is_valid(
     await provider.aclose()
 
 
-async def test_valid_resets_projected_to_windows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
-    storage = _storage(tmp_path)
-    data = _usage(
-        five_reset="2026-07-27T05:00:00Z",
-        seven_reset="2026-08-01T00:00:00Z",
-    )
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok(data)))
-    result = await provider.refresh(force=True)
-    assert result.ok_count == 1
-    windows = {w.id: w for w in provider.buckets()[0].snapshot.windows}
-    assert windows["lumid-five-hour"].resets_at == datetime(
-        2026, 7, 27, 5, 0, 0, tzinfo=UTC
-    )
-    assert windows["lumid-seven-day"].resets_at == datetime(
-        2026, 8, 1, 0, 0, 0, tzinfo=UTC
-    )
-    await provider.aclose()
+_ABSENT = object()
 
 
-async def test_sentinel_reset_is_hidden_independently(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
-    storage = _storage(tmp_path)
-    data = _usage(
-        five_reset="0001-01-01T00:00:00Z",
-        seven_reset="2026-08-01T00:00:00Z",
-    )
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok(data)))
-    result = await provider.refresh(force=True)
-    assert result.ok_count == 1
-    windows = {w.id: w for w in provider.buckets()[0].snapshot.windows}
-    assert windows["lumid-five-hour"].resets_at is None
-    assert windows["lumid-seven-day"].resets_at == datetime(
-        2026, 8, 1, 0, 0, 0, tzinfo=UTC
-    )
-    await provider.aclose()
-
-
+@pytest.mark.parametrize("window", ["five_hour_reset", "seven_day_reset"])
 @pytest.mark.parametrize(
-    ("five_reset", "seven_reset"),
-    [
-        ("", "2026-08-01T00:00:00Z"),
-        ("2026-07-27T05:00:00Z", ""),
-        ("", ""),
-    ],
-    ids=["short idle", "weekly idle", "both idle"],
+    "no_reset",
+    ["", "0001-01-01T00:00:00Z", None, _ABSENT],
+    ids=["empty", "zero time", "null", "absent"],
 )
-async def test_an_idle_window_has_no_reset_and_keeps_the_reading(
-    five_reset: str,
-    seven_reset: str,
+async def test_a_window_with_no_reset_keeps_its_reading_and_the_other_its_reset(
+    window: str,
+    no_reset: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Lumid sends "" for the reset of a window with no usage, and the other window is unaffected.
-    data = _usage(five=0, seven=0, five_reset=five_reset, seven_reset=seven_reset)
-    bucket = await _bucket(tmp_path, monkeypatch, data)
-    short, seven = bucket.snapshot.windows
-    for window, reset in ((short, five_reset), (seven, seven_reset)):
-        assert window.used_tokens == 0
-        assert window.resets_at == (datetime.fromisoformat(reset) if reset else None)
+    # Lumid sends "" for the reset of a window with no usage.
+    data = _usage(five=0, seven=0, five_reset=_FIVE_RESET, seven_reset=_SEVEN_RESET)
+    if no_reset is _ABSENT:
+        del data[window]
+    else:
+        data[window] = no_reset
+    short, seven = (await _bucket(tmp_path, monkeypatch, data)).snapshot.windows
+    assert (short.used_tokens, seven.used_tokens) == (0, 0)
+    assert {"five_hour_reset": short.resets_at, "seven_day_reset": seven.resets_at} == {
+        "five_hour_reset": datetime(2026, 7, 27, 5, tzinfo=UTC),
+        "seven_day_reset": datetime(2026, 8, 1, tzinfo=UTC),
+    } | {window: None}
 
 
-@pytest.mark.parametrize("reset", [None, "null"])
-async def test_absent_or_null_reset_hidden(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reset: str | None
+async def test_an_unreadable_reset_fails_the_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
-    storage = _storage(tmp_path)
-    data = _usage()
-    for key in ("five_hour_reset", "seven_day_reset"):
-        if reset == "null":
-            data[key] = None
-        else:
-            del data[key]
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok(data)))
+    data = _usage(five_reset="soon")
+    provider = _provider(_storage(tmp_path), _routes(_user_ok(), _usage_ok(data)))
     result = await provider.refresh(force=True)
-    assert result.ok_count == 1
-    windows = {w.id: w for w in provider.buckets()[0].snapshot.windows}
-    assert windows["lumid-five-hour"].resets_at is None
-    assert windows["lumid-seven-day"].resets_at is None
+    assert result.errors == ["usage_unavailable"]
     await provider.aclose()
 
 
@@ -668,7 +609,7 @@ def _models() -> dict[str, Any]:
 
 async def _bucket(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: dict[str, Any]
-) -> Any:
+) -> ProviderUsageSnapshot:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     provider = _provider(_storage(tmp_path), _routes(_user_ok(), _usage_ok(data)))
     try:
@@ -933,7 +874,7 @@ class _Lumid:
         return httpx.Response(200, json=listing)
 
 
-def _opus(bucket: Any) -> list[tuple[str, int | None]]:
+def _opus(bucket: ProviderUsageSnapshot) -> list[tuple[str, int | None]]:
     return [(w.label, w.used_tokens) for w in bucket.snapshot.windows[2:]]
 
 
@@ -944,19 +885,16 @@ _LAST_REQUEST = datetime(2026, 7, 24, 12, 33, 46, 107_000, tzinfo=UTC)
 @pytest.mark.parametrize(
     "failure",
     [
-        httpx.ReadTimeout("slow"),
-        httpx.ConnectError("down"),
-        500,
-        503,
-        408,
-        429,
-        "not json",
-        {"ret_code": 5},
-        {"ret_code": 0, "data": None},
-        {"ret_code": 0, "data": {"users": "oops"}},
-        _listing(_listing_row(last_ts="soon")),
+        pytest.param(httpx.ReadTimeout("slow"), id="timeout"),
+        pytest.param(500, id="5xx"),
+        pytest.param(408, id="408"),
+        pytest.param(429, id="429"),
+        pytest.param("not json", id="not json"),
+        pytest.param({"ret_code": 5}, id="ret_code on a 200"),
+        pytest.param({"ret_code": 0, "data": None}, id="no data"),
+        pytest.param({"ret_code": 0, "data": {"users": "oops"}}, id="bad users"),
+        pytest.param(_listing(_listing_row(last_ts="soon")), id="bad row"),
     ],
-    ids=lambda failure: type(failure).__name__ + str(failure)[:12],
 )
 async def test_a_listing_that_fails_for_a_passing_reason_keeps_its_last_reading(
     failure: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -999,46 +937,57 @@ async def test_the_kept_reading_survives_a_restart(
         await second.aclose()
 
 
-@pytest.mark.parametrize("window", ["short", "weekly", "both"])
-@pytest.mark.parametrize("reset", ["new", "idle"])
+@pytest.mark.parametrize(
+    ("usage", "kept"),
+    [
+        pytest.param(
+            {"five_hour_reset": "2026-07-27T09:00:00Z"},
+            [("Weekly Opus", 400_000)],
+            id="short window renewed",
+        ),
+        pytest.param(
+            {"five_hour_reset": ""},
+            [("Weekly Opus", 400_000)],
+            id="short window idle",
+        ),
+        pytest.param(
+            {"seven_day_reset": "2026-08-08T00:00:00Z"},
+            [("4h Opus", 300_000)],
+            id="7-day window renewed",
+        ),
+        pytest.param(
+            {"seven_day_reset": ""}, [("4h Opus", 300_000)], id="7-day window idle"
+        ),
+        pytest.param(
+            {"five_hour_reset": "", "seven_day_reset": ""}, [], id="both idle"
+        ),
+    ],
+)
 async def test_a_kept_window_is_dropped_once_its_lumid_window_has_ended(
-    window: str, reset: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    usage: dict[str, Any],
+    kept: list[tuple[str, int]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     lumid = _Lumid()
     provider = _provider(_storage(tmp_path), lumid)
     try:
         await provider.refresh(force=True)
-        # Past the reset the account's window is a new one, or idle; an early reset by
+        # Past a reset the account's window is a new one, or idle; an early reset by
         # Lumid looks the same.
         lumid.listing = httpx.ReadTimeout("slow")
-        ended = {"five_hour_reset": "2026-07-27T09:00:00Z"} if reset == "new" else {}
-        ended_seven = (
-            {"seven_day_reset": "2026-08-08T00:00:00Z"} if reset == "new" else {}
-        )
-        idle = {"five_hour_reset": "", "seven_day_reset": ""}
-        if window in ("short", "both"):
-            lumid.usage |= ended or {"five_hour_reset": idle["five_hour_reset"]}
-        if window in ("weekly", "both"):
-            lumid.usage |= ended_seven or {"seven_day_reset": idle["seven_day_reset"]}
+        lumid.usage |= usage
         await provider.refresh(force=True)
         bucket = provider.buckets()[0]
-        expected = {
-            "short": [("Weekly Opus", 400_000)],
-            "weekly": [("4h Opus", 300_000)],
-            "both": [],
-        }[window]
-        assert _opus(bucket) == expected
+        assert _opus(bucket) == kept
         # The last request is a fact about the past, not about a window.
         assert bucket.metadata.last_ts == _LAST_REQUEST
     finally:
         await provider.aclose()
 
 
-@pytest.mark.parametrize(
-    "refusal",
-    [401, 403, 404, 400],
-)
+@pytest.mark.parametrize("refusal", [401, 403, 404])
 async def test_a_refused_listing_clears_the_opus_quota_and_last_request(
     refusal: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

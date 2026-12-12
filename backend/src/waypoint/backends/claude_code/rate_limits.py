@@ -31,13 +31,12 @@ _CLAUDE_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 _CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 _CLAUDE_MESSAGES_MODEL = "claude-haiku-4-5-20251001"
 _CLAUDE_MESSAGES_VERSION = "2023-06-01"
-# (payload key, label, minutes, scope): a per-model window is scoped to its model.
-_WINDOWS: tuple[tuple[str, str, int, str | None], ...] = (
-    ("five_hour", "5h", 5 * 60, None),
-    ("seven_day", "Weekly", 7 * 24 * 60, None),
-    ("seven_day_opus", "Opus", 7 * 24 * 60, "Opus"),
-    ("seven_day_sonnet", "Sonnet", 7 * 24 * 60, "Sonnet"),
-    ("seven_day_fable", "Fable", 7 * 24 * 60, "Fable"),
+_WINDOWS: tuple[tuple[str, str, int], ...] = (
+    ("five_hour", "5h", 5 * 60),
+    ("seven_day", "Weekly", 7 * 24 * 60),
+    ("seven_day_opus", "Opus", 7 * 24 * 60),
+    ("seven_day_sonnet", "Sonnet", 7 * 24 * 60),
+    ("seven_day_fable", "Fable", 7 * 24 * 60),
 )
 # Windows the account-wide plan always carries; the per-model windows are
 # gated in parse_claude_usage_payload.
@@ -61,7 +60,7 @@ def parse_claude_usage_payload(
         return None
 
     windows: list[UsageWindow] = []
-    for key, label, minutes, scope in _WINDOWS:
+    for key, label, minutes in _WINDOWS:
         window = raw.get(key)
         if not isinstance(window, dict):
             continue
@@ -81,7 +80,7 @@ def parse_claude_usage_payload(
                 used_percent=percent,
                 window_minutes=minutes,
                 resets_at=resets_at,
-                scope=scope,
+                scope=None if key in _PRIMARY_WINDOW_KEYS else label,
             )
         )
 

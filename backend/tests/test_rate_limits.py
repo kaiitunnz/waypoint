@@ -772,22 +772,13 @@ def test_parse_codex_usage_payload_names_windows_by_container() -> None:
         }
     )
     assert snapshot is not None
-    assert [(w.id, w.label, w.used_percent) for w in snapshot.windows] == [
-        ("five-hour", "5h", 18.0),
-        ("weekly", "Weekly", 21.0),
-        ("code-review-weekly", "Code review Weekly", 3.0),
-        ("gpt-6-1-sol-five-hour", "GPT-6.1 Sol 5h", 40.0),
-        ("gpt-6-1-sol-weekly", "GPT-6.1 Sol Weekly", 50.0),
-        ("limit-2-weekly", "Limit 2 Weekly", 60.0),
-    ]
-    # A window outside the top-level rate_limit is scoped to its container.
-    assert [(w.id, w.scope) for w in snapshot.windows] == [
-        ("five-hour", None),
-        ("weekly", None),
-        ("code-review-weekly", "Code review"),
-        ("gpt-6-1-sol-five-hour", "GPT-6.1 Sol"),
-        ("gpt-6-1-sol-weekly", "GPT-6.1 Sol"),
-        ("limit-2-weekly", "Limit 2"),
+    assert [(w.id, w.label, w.used_percent, w.scope) for w in snapshot.windows] == [
+        ("five-hour", "5h", 18.0, None),
+        ("weekly", "Weekly", 21.0, None),
+        ("code-review-weekly", "Code review Weekly", 3.0, "Code review"),
+        ("gpt-6-1-sol-five-hour", "GPT-6.1 Sol 5h", 40.0, "GPT-6.1 Sol"),
+        ("gpt-6-1-sol-weekly", "GPT-6.1 Sol Weekly", 50.0, "GPT-6.1 Sol"),
+        ("limit-2-weekly", "Limit 2 Weekly", 60.0, "Limit 2"),
     ]
 
 

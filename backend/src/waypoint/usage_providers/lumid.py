@@ -518,7 +518,9 @@ class LumidUsageProvider:
         # Merge successful snapshots by account, keeping the one whose admin listing was
         # read best, then the freshest, and track which credentials observed each
         # account for reconciliation.
-        best: dict[str, _CredResult] = {}
+        best: dict[
+            str, tuple[tuple[_ListingState, datetime], ProviderUsageSnapshot]
+        ] = {}
         creds_by_account: dict[str, list[str]] = {}
         active_credentials: set[str] = set()
 
@@ -529,16 +531,16 @@ class LumidUsageProvider:
                 result_counts["success"] = result_counts.get("success", 0) + 1
                 key = res.snapshot.account_key
                 creds_by_account.setdefault(key, []).append(res.credential_digest)
+                rank = (res.listing, res.snapshot.observed_at)
                 held = best.get(key)
-                if held is None or _rank(res) > _rank(held):
-                    best[key] = res
+                if held is None or rank > held[0]:
+                    best[key] = (rank, res.snapshot)
             elif res.error is not None:
                 error_counts[res.error] = error_counts.get(res.error, 0) + 1
                 errors.append(res.error)
 
-        for key, held in best.items():
-            assert held.snapshot is not None
-            self._store.upsert_snapshot(held.snapshot, creds_by_account[key])
+        for key, (_, snapshot) in best.items():
+            self._store.upsert_snapshot(snapshot, creds_by_account[key])
         self._store.reconcile(self.id, active_credentials)
         self.load_durable()
 
@@ -558,11 +560,6 @@ class LumidUsageProvider:
             last_success_at=self._status.last_success_at,
             errors=errors,
         )
-
-
-def _rank(res: _CredResult) -> tuple[_ListingState, datetime]:
-    assert res.snapshot is not None
-    return res.listing, res.snapshot.observed_at
 
 
 def _short_window(label: Any) -> tuple[str, int]:

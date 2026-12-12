@@ -45,6 +45,8 @@ export interface LaunchFormContext {
   accountProfilesByBackend: Record<Backend, AccountProfile[]>;
 }
 
+const DEFAULT_PERMISSION_MODE = "default";
+
 export function initialLaunchForm(defaultBackend: Backend, defaultCwd: string, context: LaunchFormContext): LaunchFormState {
   return {
     backend: defaultBackend,
@@ -52,7 +54,7 @@ export function initialLaunchForm(defaultBackend: Backend, defaultCwd: string, c
     accountProfileId: "",
     cwd: defaultCwd,
     title: "",
-    permissionMode: "default",
+    permissionMode: DEFAULT_PERMISSION_MODE,
     model: "",
     effort: "",
     customArgsText: "",
@@ -120,8 +122,11 @@ export function applyPresetSpec(state: LaunchFormState, spec: SessionPresetSpec,
 
 // Fills the form from an open session as a preset would, except that its variables
 // stay on the server: the rows arrive with `withInheritedEnv`, once they are known.
+// A session launched without a permission mode runs the agent's default, not the
+// mode the form happened to hold.
 export function applySessionSource(state: LaunchFormState, session: LaunchSession, context: LaunchFormContext): LaunchFormState {
-  return { ...applyPresetSpec(state, sourceSpec(session), context), inheritFrom: session.id };
+  const filled = applyPresetSpec(state, sourceSpec(session), context);
+  return { ...filled, permissionMode: session.permission_mode || DEFAULT_PERMISSION_MODE, inheritFrom: session.id };
 }
 
 // The inherited rows, unless the form has left the session since (another agent or target).
@@ -199,7 +204,7 @@ export function clampLaunchForm(
   const transport = clampTransport(state.transport, state.backend, context.catalog);
   const permissionMode = caps.permissionOptions.some((option) => option.id === state.permissionMode)
     ? state.permissionMode
-    : (caps.permissionOptions[0]?.id ?? "default");
+    : (caps.permissionOptions[0]?.id ?? DEFAULT_PERMISSION_MODE);
   // Wait for the model list: before it loads no level can be told invalid, and a
   // preset's effort must survive until its model arrives.
   const effort = modelInfo && state.effort && !caps.effortOptions.includes(state.effort) ? "" : state.effort;

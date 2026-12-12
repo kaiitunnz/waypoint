@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildCatalog } from "../backends";
 import { launchCatalogDescriptors } from "../test-helpers";
-import type { BackendModelListResponse } from "../types";
+import type { BackendModelListResponse, SessionPresetSpec } from "../types";
 import {
   advancedOverrides,
   applyPresetSpec,
@@ -292,6 +292,35 @@ describe("starting from a session", () => {
       title: "mine",
       inheritFrom: "s1",
     });
+  });
+
+  it("takes nothing from the form it replaces: a session without a setting starts without it", () => {
+    const bare: LaunchSession = {
+      ...session,
+      model: null,
+      effort: null,
+      permission_mode: null,
+      args: [],
+      config_overrides: [],
+      account_profile_id: null,
+      usage_limit_source: "plugin",
+    };
+    const preset: SessionPresetSpec = { backend: "claude_code", transport: "claude_tty", permission_mode: "auto", model: "haiku", effort: "low", account_profile_id: "work", args: ["--x"], config_overrides: ['k="v"'], usage_limit_source: "usage_provider", usage_provider_id: "lumid", usage_provider_account_key: "me", launch_env: { A: "1" } };
+    for (const base of ["claude_code", "codex"] as const) {
+      const form = applyPresetSpec(initialLaunchForm(base, "/home", context), preset, context);
+      expect(applySessionSource(form, bare, context)).toMatchObject({
+        backend: "claude_code",
+        transport: "claude_tty",
+        permissionMode: "default",
+        model: "",
+        effort: "",
+        accountProfileId: "",
+        customArgsText: "",
+        configOverridesText: "",
+        usageSelection: { source: "plugin" },
+        envEntries: [],
+      });
+    }
   });
 
   it("holds no variables until their rows arrive, and then only the session's", () => {

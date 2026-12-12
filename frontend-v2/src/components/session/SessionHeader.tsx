@@ -21,8 +21,7 @@ interface SessionHeaderProps extends SessionTitleSource {
   onSwitch: () => void;
   rail: PanelControl;
   pane: PanelControl;
-  // Null while the session has not loaded.
-  onNewSession: (() => void) | null;
+  onNewSession: () => void;
   view: ReactNode;
   density: ReactNode;
   overflow: ReactNode;

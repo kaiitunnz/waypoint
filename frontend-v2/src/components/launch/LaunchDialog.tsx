@@ -87,14 +87,19 @@ interface LaunchDialogProps {
   fromSession?: SessionRecord;
   // Takes the focus on close when the opener has gone.
   returnFocus?: RefObject<HTMLElement | null>;
+  // A form that opens before its reads are in: a touch sheet fills its height, so it keeps its size when they arrive.
+  fill?: boolean;
 }
 
 // Launch, resume, attach or schedule a session. The form starts fresh on each open.
-export function LaunchDialog({ request, launch, onClose, scope, fromSession, returnFocus }: LaunchDialogProps) {
+export function LaunchDialog({ request, launch, onClose, scope, fromSession, returnFocus, fill }: LaunchDialogProps) {
+  // The form takes the place of the sheet that waited for it, without rising again.
+  const [waited, setWaited] = useState(false);
   if (!request) return null;
   if (!launch.ready) {
+    if (!waited) setWaited(true);
     return (
-      <Dialog open title={TITLES[request.mode]} onClose={onClose} returnFocus={returnFocus}>
+      <Dialog open title={TITLES[request.mode]} onClose={onClose} returnFocus={returnFocus} size="xl" tall={fill}>
         <p className={styles.loading}>Loading…</p>
       </Dialog>
     );
@@ -107,6 +112,8 @@ export function LaunchDialog({ request, launch, onClose, scope, fromSession, ret
       scope={scope}
       fromSession={fromSession}
       returnFocus={returnFocus}
+      fill={fill}
+      still={waited}
     />
   );
 }
@@ -118,6 +125,8 @@ function LaunchSurface({
   scope,
   fromSession,
   returnFocus,
+  fill,
+  still,
 }: {
   request: LaunchRequest;
   launch: LaunchContext;
@@ -125,6 +134,8 @@ function LaunchSurface({
   scope?: LaunchTargetScope;
   fromSession?: SessionRecord;
   returnFocus?: RefObject<HTMLElement | null>;
+  fill?: boolean;
+  still?: boolean;
 }) {
   const { host, token, launchTargets } = useShellData();
   const router = useRouter();
@@ -398,10 +409,12 @@ function LaunchSurface({
         footer={footer}
         size="xl"
         flush
+        tall={fill}
+        still={still}
         returnFocus={returnFocus}
         onSubmit={busy || blocked ? undefined : submit}
       >
-        <div className={cx(pointer && styles.pointerLayout, column && styles.withColumn)}>
+        <div className={cx(pointer && styles.pointerLayout, column && styles.withColumn, fill && !pointer && styles.fill)}>
           {column ? <PresetsColumn controls={presets} catalog={catalog} /> : null}
           <div className={styles.main}>
             {pointer ? null : <div className={styles.touchModes}>{modes}</div>}

@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type RefObject } from "react";
 
-import { useLaunchContext } from "@waypoint/web-core/hooks/useLaunchContext";
+import { useLaunchContext, type MeMemo } from "@waypoint/web-core/hooks/useLaunchContext";
 import { resolveSessionTarget } from "@waypoint/web-core/launchTargets";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
@@ -12,8 +12,13 @@ import { useShellData } from "@/lib/shell-data";
 
 const REQUEST: LaunchRequest = { mode: "new", preset: { kind: "default" } };
 
+// The last read of `/api/me`, so the next form opens ready while the read repeats behind it.
+const remembered: { current: MeMemo | null } = { current: null };
+
 interface SessionLauncherProps {
-  session: SessionRecord;
+  // The session as it was when the form opened, so the form does not follow its stream. None where the
+  // backend has no such session: the form is then the home's.
+  session: SessionRecord | null;
   returnFocus: RefObject<HTMLElement | null>;
   onClose: () => void;
 }
@@ -22,19 +27,21 @@ interface SessionLauncherProps {
 // preset and "Same as this session". The target is the form's own, so the home's saved choice is untouched.
 export default function SessionLauncher({ session, returnFocus, onClose }: SessionLauncherProps) {
   const { host, token, launchTargets } = useShellData();
-  const [targetId, setTargetId] = useState(
-    () => resolveSessionTarget(launchTargets.targets, session.launch_target_id, launchTargets.activeTargetId),
+  const [targetId, setTargetId] = useState(() =>
+    session ? resolveSessionTarget(launchTargets.targets, session.launch_target_id, launchTargets.activeTargetId) : launchTargets.activeTargetId,
   );
-  const launch = useLaunchContext(host, token, launchTargets.targets, targetId, handleAuthFailure);
-  const scope = useMemo(() => ({ activeTargetId: targetId, select: setTargetId }), [targetId]);
+  const activeTargetId = session ? targetId : launchTargets.activeTargetId;
+  const launch = useLaunchContext(host, token, launchTargets.targets, activeTargetId, handleAuthFailure, remembered);
+  const scope = useMemo(() => (session ? { activeTargetId: targetId, select: setTargetId } : undefined), [session, targetId]);
   return (
     <LaunchDialog
       request={REQUEST}
       launch={launch}
       onClose={onClose}
       scope={scope}
-      fromSession={session}
+      fromSession={session ?? undefined}
       returnFocus={returnFocus}
+      fill
     />
   );
 }

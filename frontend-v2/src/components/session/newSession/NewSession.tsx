@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { seedRecentCwdsFromHistory } from "@waypoint/web-core/launch/folders";
 import type { SessionRecord } from "@waypoint/web-core/types";
@@ -33,38 +33,51 @@ const SessionLauncher = dynamic(
 
 // The launch form over the session screen. Its state lives with the screen, so the form outlives the rail's
 // drawer and the touch sheet that opened it; render `launcher` once. `fallbackFocus` finds where the focus goes
-// when the form closes and the button that opened it has gone with its drawer or sheet.
+// when the form closes and the button that opened it has gone with its drawer or sheet. The form starts from the
+// session's own record once it has loaded and from the live list's until then; where the backend knows no such
+// session it is the home's form.
 export function useNewSession(
+  sessionId: string,
   session: SessionRecord | null,
   fallbackFocus: () => HTMLElement | null,
-): { open: (() => void) | null; launcher: ReactNode } {
+): { open: () => void; launcher: ReactNode } {
   const { host } = useShellData();
   const { sessions, schedules } = useSessionsData();
-  const [opened, setOpened] = useState(false);
+  const known = session ?? sessions?.find((item) => item.id === sessionId) ?? null;
+  const latest = useRef({ known, sessions, schedules });
+  useLayoutEffect(() => {
+    latest.current = { known, sessions, schedules };
+  });
+  // The record the form opened on, which it keeps while the session streams on.
+  const [opened, setOpened] = useState<{ session: SessionRecord | null } | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const open = useCallback(() => {
+    const now = latest.current;
     // Folders the server knows join the recent folders, as on the home.
-    if (sessions) seedRecentCwdsFromHistory(host, sessions, schedules);
+    if (now.sessions) seedRecentCwdsFromHistory(host, now.sessions, now.schedules);
     returnFocus.current = fallbackFocus();
-    setOpened(true);
-  }, [host, sessions, schedules, fallbackFocus]);
-  const launcher =
-    opened && session ? <SessionLauncher session={session} returnFocus={returnFocus} onClose={() => setOpened(false)} /> : null;
-  return { open: session ? open : null, launcher };
+    setOpened({ session: now.known });
+  }, [host, fallbackFocus]);
+  const close = useCallback(() => setOpened(null), []);
+  // The same element between renders, so the screen's stream does not render the form.
+  const launcher = useMemo(
+    () => (opened ? <SessionLauncher session={opened.session} returnFocus={returnFocus} onClose={close} /> : null),
+    [opened, close],
+  );
+  return { open, launcher };
 }
 
-// A quiet icon button; the brass stays with the form's Launch. It waits for the session to load.
-export function NewSessionButton({ onNewSession }: { onNewSession: (() => void) | null }) {
+// A quiet icon button; the brass stays with the form's Launch.
+export function NewSessionButton({ onNewSession }: { onNewSession: () => void }) {
   const small = usePointerUI();
   return (
     <IconButton
       label="New session"
       size={small ? "sm" : "md"}
-      disabled={onNewSession === null}
       onClick={(event) => {
         // Safari does not focus a clicked button, and the form returns the focus to what held it.
         event.currentTarget.focus();
-        onNewSession?.();
+        onNewSession();
       }}
     >
       <Icon name="plus" size={small ? 18 : 20} />

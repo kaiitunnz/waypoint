@@ -391,7 +391,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     showWorkspaceRef.current = showWorkspace;
   });
 
-  const newSession = useNewSession(id, session, loadFailed, afterNewSession);
+  const newSession = useNewSession(id, session, loadFailed ? (notFound ? "missing" : "failed") : null, afterNewSession);
   const runAction = (surface: "pane" | "sheet") => (action: InspectorActionId) => {
     if (!session) return;
     // A dialog opens over the screen, not over the sheet it came from.

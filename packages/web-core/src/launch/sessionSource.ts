@@ -23,6 +23,13 @@ export function canStartFromSession(session: Pick<SessionRecord, "source">): boo
   return session.source !== "assistant";
 }
 
+// Whether the form can give up on the session. A 404 is final at once. Any other failure may pass, as
+// the session screen retries it, so it is final once the list, which would hold the session, has
+// answered without it.
+export function sessionUnreadable(read: { known: boolean; missing: boolean; failed: boolean; listed: boolean }): boolean {
+  return !read.known && (read.missing || (read.failed && read.listed));
+}
+
 // The session's agent when the host or target cannot launch it, as for a preset.
 export function sessionBackendUnsupported(session: Pick<SessionRecord, "backend">, launchable: Backend[]): Backend | null {
   return launchable.includes(session.backend) ? null : session.backend;

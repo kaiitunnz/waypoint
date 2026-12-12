@@ -5,6 +5,7 @@ import {
   followEnabled,
   launchSourceView,
   sessionBackendUnsupported,
+  sessionUnreadable,
   sourceEnvEntries,
   sourceSpec,
   type LaunchSession,
@@ -127,5 +128,24 @@ describe("followEnabled", () => {
     run = followEnabled(run, true);
     expect(run.enabled).toBe(true);
     expect(launchSourceView(answered, run.attempt, run.enabled)).toMatchObject({ status: "loading", entries: [] });
+  });
+});
+
+describe("sessionUnreadable", () => {
+  const read = { known: false, missing: false, failed: false, listed: false };
+
+  it("is never so while a record is held or nothing has failed", () => {
+    expect(sessionUnreadable(read)).toBe(false);
+    expect(sessionUnreadable({ ...read, listed: true })).toBe(false);
+    expect(sessionUnreadable({ ...read, known: true, missing: true, failed: true, listed: true })).toBe(false);
+  });
+
+  it("is so at once for a session the backend does not know", () => {
+    expect(sessionUnreadable({ ...read, failed: true, missing: true })).toBe(true);
+  });
+
+  it("is so for any other failure only once the list has answered without the session", () => {
+    expect(sessionUnreadable({ ...read, failed: true })).toBe(false);
+    expect(sessionUnreadable({ ...read, failed: true, listed: true })).toBe(true);
   });
 });

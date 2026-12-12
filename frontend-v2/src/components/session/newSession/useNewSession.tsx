@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { seedRecentCwdsFromHistory } from "@waypoint/web-core/launch/folders";
+import { sessionUnreadable } from "@waypoint/web-core/launch/sessionSource";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { useToast } from "@/components/ui/Toast";
@@ -34,28 +35,34 @@ const SessionLauncher = dynamic(
 export function useNewSession(
   sessionId: string,
   session: SessionRecord | null,
-  // The session's own read ended without a record.
-  failed: boolean,
+  // How the session's own read ended without a record: a 404, or another failure that the screen retries.
+  failure: "missing" | "failed" | null,
   fallbackFocus: () => HTMLElement | null,
 ): { open: () => void; launcher: ReactNode } {
   const { host } = useShellData();
   const { sessions, schedules } = useSessionsData();
   const known = session ?? sessions?.find((item) => item.id === sessionId) ?? null;
-  const latest = useRef({ known, failed, sessions, schedules });
+  const unreadable = sessionUnreadable({
+    known: known !== null,
+    missing: failure === "missing",
+    failed: failure !== null,
+    listed: sessions !== null,
+  });
+  const latest = useRef({ known, unreadable, sessions, schedules });
   useLayoutEffect(() => {
-    latest.current = { known, failed, sessions, schedules };
+    latest.current = { known, unreadable, sessions, schedules };
   });
   // The record the form opened on, which it keeps while the session streams on. A form opened before the
   // session or its list had answered waits, and takes the first record that arrives.
   const [opened, setOpened] = useState<{ session: SessionRecord | null; waiting: boolean } | null>(null);
-  if (opened?.waiting && (known || failed)) setOpened({ session: known, waiting: false });
+  if (opened?.waiting && (known || unreadable)) setOpened({ session: known, waiting: false });
   const returnFocus = useRef<HTMLElement | null>(null);
   const open = useCallback(() => {
     const now = latest.current;
     // Folders the server knows join the recent folders, as on the home.
     if (now.sessions) seedRecentCwdsFromHistory(host, now.sessions, now.schedules);
     returnFocus.current = fallbackFocus();
-    setOpened({ session: now.known, waiting: !now.known && !now.failed });
+    setOpened({ session: now.known, waiting: !now.known && !now.unreadable });
   }, [host, fallbackFocus]);
   const close = useCallback(() => setOpened(null), []);
   // The same element between renders, so the screen's stream does not render the form.

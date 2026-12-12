@@ -87,6 +87,8 @@ export interface LaunchForm {
   applySource: (session: LaunchSession) => void;
   // Gives the session's variable rows to the form while it still starts from that session.
   inheritEnv: (sessionId: string, entries: EnvEntry[]) => void;
+  // The session the form starts from, until the agent or the target changes.
+  inheritFrom: string | null;
   presetSpec: () => SessionPresetSpec;
   createRequest: (presetId: string | null) => SessionCreateRequest;
   scheduleRequest: (initialPrompt: string, presetId: string | null) => ScheduleCreateRequest;
@@ -235,6 +237,7 @@ export function useLaunchForm({
     applyPreset,
     applySource,
     inheritEnv,
+    inheritFrom: state.inheritFrom,
     presetSpec,
     createRequest,
     scheduleRequest,

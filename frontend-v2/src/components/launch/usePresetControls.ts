@@ -93,13 +93,19 @@ export function usePresetControls(
     selection.kind === "preset" && presets.some((preset) => preset.id === selection.id) ? selection.id : null;
   const inheritNote = inheritedKeys(form.envEntries).length > 0 ? INHERITED_NOT_SAVED : null;
 
-  // The session's variables join the form once they are known, if it still starts from it.
+  // The session's variables join the form once they are known, once for each choice of the session: a
+  // later read does not undo the person's edits.
   const settings = sourceInput?.settings ?? null;
   const sessionId = sourceInput?.session.id ?? null;
-  const { inheritEnv } = form;
+  const { inheritEnv, inheritFrom } = form;
+  const filled = useRef<Selection | null>(null);
   useEffect(() => {
-    if (selection.kind === "source" && sessionId && settings?.status === "ready") inheritEnv(sessionId, settings.entries);
+    if (selection.kind !== "source" || !sessionId || settings?.status !== "ready" || filled.current === selection) return;
+    filled.current = selection;
+    inheritEnv(sessionId, settings.entries);
   }, [selection, sessionId, settings?.status, settings?.entries, inheritEnv]);
+  // Changing the agent or the target drops the variables: nothing then waits for them.
+  const fromSession = sourceSelected && sessionId !== null && inheritFrom === sessionId;
 
   function fail(error: unknown, fallback: string) {
     if (isAuthError(error)) {
@@ -149,8 +155,8 @@ export function usePresetControls(
         label: SAME_AS_SESSION,
         sub: sourceInput.sub,
         selected: sourceSelected,
-        loading: sourceSelected && sourceInput.settings.status === "loading",
-        error: sourceSelected && sourceInput.settings.status === "error" ? sourceInput.settings.error : null,
+        loading: fromSession && sourceInput.settings.status === "loading",
+        error: fromSession && sourceInput.settings.status === "error" ? sourceInput.settings.error : null,
         select: () => {
           if (sourceInput.unsupported) {
             toast({

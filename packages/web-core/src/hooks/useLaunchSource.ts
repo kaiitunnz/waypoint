@@ -19,7 +19,10 @@ export function useLaunchSource(
   onAuthFailure: () => void,
 ): LaunchSourceState {
   const [read, setRead] = useState<LaunchSourceRead>({ attempt: 0, entries: null, error: null });
-  const [attempt, setAttempt] = useState(0);
+  // A retry and a read enabled again each ask anew, so an earlier answer is never taken for theirs.
+  const [run, setRun] = useState({ enabled, attempt: 0 });
+  if (run.enabled !== enabled) setRun({ enabled, attempt: run.attempt + 1 });
+  const { attempt } = run;
 
   useEffect(() => {
     if (!enabled) return;
@@ -38,5 +41,5 @@ export function useLaunchSource(
     };
   }, [host, token, sessionId, enabled, attempt, onAuthFailure]);
 
-  return { ...launchSourceView(read, attempt, enabled), retry: () => setAttempt((value) => value + 1) };
+  return { ...launchSourceView(read, attempt, enabled), retry: () => setRun((current) => ({ ...current, attempt: current.attempt + 1 })) };
 }

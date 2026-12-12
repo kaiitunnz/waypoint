@@ -275,7 +275,6 @@ def _usage_provider_options(context: "AppContext") -> list[UsageProviderOption]:
 def _inherited_env(
     context: "AppContext", request: SessionLaunchRequest | ScheduleLaunchRequest
 ) -> dict[str, str] | None:
-    """The variables a launch or schedule request asks to copy from a session."""
     if request.inherit_launch_env is None:
         return None
     return inherited_launch_env(

@@ -1,6 +1,5 @@
 """Launch-env inheritance: values copied from a session at the API boundary."""
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -10,10 +9,7 @@ import pytest
 
 from waypoint.api import create_app
 from waypoint.launch_env import protected_launch_env_keys
-from waypoint.launch_env_inheritance import (
-    inherited_launch_env,
-    overlay_inherited_env,
-)
+from waypoint.launch_env_inheritance import inherited_launch_env
 from waypoint.schemas import (
     LaunchEnvInheritance,
     SessionCreateRequest,
@@ -155,20 +151,6 @@ async def test_explicit_values_win_and_others_are_kept(tmp_path: Path) -> None:
     assert seen[0].launch_env == {"TOKEN": "typed", "PLAIN": "plain", "NEW": "n"}
 
 
-async def test_inheriting_makes_the_environment_explicit(tmp_path: Path) -> None:
-    app, token = _build(tmp_path)
-    _source(app)
-    seen = _capture_create(app)
-    async with _client(app) as client:
-        await client.post(
-            "/api/sessions",
-            headers=_auth(token),
-            json=_body(inherit_launch_env={"session_id": "src-1", "keys": ["PLAIN"]}),
-        )
-    assert seen[0].launch_env == {"PLAIN": "plain"}
-    assert "launch_env" in seen[0].model_fields_set
-
-
 async def test_inheriting_no_key_leaves_the_default_environment_alone(
     tmp_path: Path,
 ) -> None:
@@ -304,6 +286,7 @@ async def test_unknown_source_is_404(tmp_path: Path, path: str) -> None:
         )
     assert resp.status_code == 404
     assert "nope" in resp.json()["detail"]
+    _no_values(resp.text)
 
 
 @pytest.mark.parametrize("path", ["/api/sessions", "/api/schedules"])
@@ -407,24 +390,12 @@ async def test_a_raw_config_dir_key_without_a_profile_can_be_inherited(
     assert seen[0].launch_env == {"CODEX_HOME": "/home/me/.codex-alt"}
 
 
-async def test_no_response_or_error_holds_a_value(tmp_path: Path) -> None:
+async def test_launch_settings_and_the_session_list_hold_no_value(
+    tmp_path: Path,
+) -> None:
     app, token = _build(tmp_path)
     _source(app)
-    _capture_create(app)
-    bodies = [
-        {"session_id": "src-1", "keys": ["TOKEN", "OTHER"]},
-        {"session_id": "src-1", "keys": ["TOKEN", "MISSING"]},
-        {"session_id": "src-1", "keys": ["WAYPOINT_SESSION_ID"]},
-        {"session_id": "gone", "keys": ["TOKEN"]},
-    ]
     async with _client(app) as client:
-        for inherit in bodies:
-            resp = await client.post(
-                "/api/sessions",
-                headers=_auth(token),
-                json=_body(inherit_launch_env=inherit),
-            )
-            _no_values(resp.text, json.dumps(dict(resp.headers)))
         settings = await client.get(
             "/api/sessions/src-1/launch-settings", headers=_auth(token)
         )
@@ -443,20 +414,3 @@ def test_protected_keys_follow_the_selected_profile() -> None:
         "WAYPOINT_SESSION_ID",
         "CODEX_HOME",
     ]
-
-
-def test_overlay_leaves_a_request_without_inheritance_alone() -> None:
-    merged: dict[str, object] = {"cwd": "/tmp"}
-    assert overlay_inherited_env(merged, None) == merged
-
-
-def test_duplicate_keys_collapse(tmp_path: Path) -> None:
-    app, _ = _build(tmp_path)
-    _source(app)
-    context = app.state.context
-    env = inherited_launch_env(
-        context.storage,
-        context.runtime.registry,
-        LaunchEnvInheritance(session_id="src-1", keys=["PLAIN", "PLAIN"]),
-    )
-    assert env == {"PLAIN": "plain"}

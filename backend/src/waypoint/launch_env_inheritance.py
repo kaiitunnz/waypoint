@@ -1,13 +1,10 @@
-"""Launch-env inheritance: copy variables from an existing session at the API boundary.
+"""Copies variables from an existing session's launch env into a launch or schedule request.
 
-A session's launch environment is private: the browser only ever learns its
-keys. A client that wants a new launch to start with some of those variables
-sends ``inherit_launch_env`` (the source session and the keys) and the values are
-copied here, before the request is validated, exactly as a preset is overlaid.
-The runtime, the scheduler and the agent plugins never see the field.
+The browser learns a session's variable keys and never a value, so a client names the
+source session and keys (``inherit_launch_env``) and the values are copied here, at the API
+boundary, as a preset is overlaid. The runtime, the scheduler and the agent plugins never
+see the field.
 """
-
-from collections.abc import Mapping
 
 from fastapi import HTTPException, status
 
@@ -59,20 +56,3 @@ def inherited_launch_env(
             )
         env[key] = source.launch_env[key]
     return env
-
-
-def overlay_inherited_env(
-    merged: Mapping[str, object], inherited_env: Mapping[str, str] | None
-) -> dict[str, object]:
-    """``merged`` with ``launch_env`` made of the inherited variables under its own.
-
-    ``launch_env`` counts as explicit afterwards, so the agent's default
-    environment is not added: a request that inherits spells out its environment,
-    as the launch form does. Inheriting nothing leaves the request as it was.
-    """
-    if not inherited_env:
-        return dict(merged)
-    own = merged.get("launch_env")
-    result = dict(merged)
-    result["launch_env"] = {**inherited_env, **(own if isinstance(own, dict) else {})}
-    return result

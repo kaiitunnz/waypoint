@@ -23,7 +23,6 @@ from datetime import UTC, datetime
 from fastapi import HTTPException, status
 from pydantic import ValidationError
 
-from waypoint.launch_env_inheritance import overlay_inherited_env
 from waypoint.schemas import (
     USAGE_SELECTION_FIELDS,
     ScheduleCreateRequest,
@@ -231,7 +230,12 @@ def _select_preset(
     return None
 
 
-def _merge(request: object, preset: SessionPresetRecord | None) -> dict[str, object]:
+def _merge(
+    request: object,
+    preset: SessionPresetRecord | None,
+    inherited_env: Mapping[str, str] | None,
+) -> dict[str, object]:
+    """Explicit request fields, then the preset's, then inherited launch variables."""
     req_fields = type(request).model_fields  # type: ignore[attr-defined]
     explicit = request.model_fields_set  # type: ignore[attr-defined]
     merged: dict[str, object] = {
@@ -239,9 +243,25 @@ def _merge(request: object, preset: SessionPresetRecord | None) -> dict[str, obj
         for name in req_fields
         if name in explicit and name not in _CONTROL_FIELDS
     }
-    if preset is None:
-        return merged
-    spec = preset.spec
+    if preset is not None:
+        _overlay_preset(merged, req_fields, explicit, preset.spec)
+    if inherited_env:
+        # An inheriting request has an explicit ``launch_env``: the agent's default environment
+        # is not added.
+        own = merged.get("launch_env")
+        merged["launch_env"] = {
+            **inherited_env,
+            **(own if isinstance(own, dict) else {}),
+        }
+    return merged
+
+
+def _overlay_preset(
+    merged: dict[str, object],
+    req_fields: Mapping[str, object],
+    explicit: set[str],
+    spec: SessionPresetSpec,
+) -> None:
     for name in _SCALAR_FIELDS:
         if name in req_fields and name not in explicit:
             value = getattr(spec, name)
@@ -267,7 +287,6 @@ def _merge(request: object, preset: SessionPresetRecord | None) -> dict[str, obj
         and spec.usage_limit_source == "usage_provider"
     ):
         merged.update({name: getattr(spec, name) for name in USAGE_SELECTION_FIELDS})
-    return merged
 
 
 def _validation_detail(exc: ValidationError, preset: SessionPresetRecord | None) -> str:
@@ -286,9 +305,8 @@ def resolve_session_create_request(
     request: SessionLaunchRequest,
     inherited_env: Mapping[str, str] | None = None,
 ) -> tuple[SessionCreateRequest, SessionPresetRecord | None]:
-    """Merge the preset and the inherited env (see ``launch_env_inheritance``)."""
     preset = _select_preset(storage, request.preset_id, request.use_default_preset)
-    merged = overlay_inherited_env(_merge(request, preset), inherited_env)
+    merged = _merge(request, preset, inherited_env)
     try:
         resolved = SessionCreateRequest.model_validate(merged)
     except ValidationError as exc:
@@ -304,9 +322,8 @@ def resolve_schedule_create_request(
     request: ScheduleLaunchRequest,
     inherited_env: Mapping[str, str] | None = None,
 ) -> tuple[ScheduleCreateRequest, SessionPresetRecord | None]:
-    """Merge the preset and the inherited env (see ``launch_env_inheritance``)."""
     preset = _select_preset(storage, request.preset_id, request.use_default_preset)
-    merged = overlay_inherited_env(_merge(request, preset), inherited_env)
+    merged = _merge(request, preset, inherited_env)
     try:
         resolved = ScheduleCreateRequest.model_validate(merged)
     except ValidationError as exc:

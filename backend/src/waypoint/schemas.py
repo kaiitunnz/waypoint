@@ -1473,11 +1473,10 @@ class SessionCreateRequest(BaseModel):
 
 
 class LaunchEnvInheritance(BaseModel):
-    """Names launch-env variables to copy from an existing session.
+    """Launch-env variables to copy from an existing session, by key.
 
-    Resolved at the API boundary (see ``launch_env_inheritance``): the browser
-    never receives a session's environment values, so a client that wants a
-    new launch to carry some of them names the source and the keys instead.
+    Resolved at the API boundary (see ``launch_env_inheritance``); the runtime
+    never sees it.
     """
 
     session_id: str
@@ -1495,8 +1494,8 @@ class SessionLaunchRequest(SessionCreateRequest):
     # here (this type is only ever an input, never used where the parent is).
     backend: BackendId | None = None  # type: ignore[assignment]
     cwd: str | None = None  # type: ignore[assignment]
-    # Copy these variables from another session's launch env. Explicit
-    # ``launch_env`` values win. Never reaches the runtime.
+    # Copy these variables from another session's launch env; explicit
+    # ``launch_env`` values win.
     inherit_launch_env: LaunchEnvInheritance | None = None
 
 

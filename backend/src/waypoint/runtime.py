@@ -3667,8 +3667,6 @@ class SessionRuntime:
         )
         transport_options = self._transport_switch_options(session, caps)
         config_dir_env_var = caps.config_dir_env_var
-        # The selected profile owns its config-dir key; it must not be
-        # editable as a raw env var while that profile is active.
         protected_keys = protected_launch_env_keys(
             config_dir_env_var, session.account_profile_id
         )

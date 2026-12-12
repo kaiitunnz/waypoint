@@ -813,6 +813,13 @@ export interface ScheduledSession {
   last_failure_reason?: string | null;
 }
 
+// Variables a launch copies from an existing session, whose values never reach
+// the browser: only the keys travel. Values in `launch_env` win.
+export interface LaunchEnvInheritance {
+  session_id: string;
+  keys: string[];
+}
+
 // The body of `POST /api/sessions`.
 export interface SessionCreateRequest {
   backend: Backend;
@@ -831,6 +838,7 @@ export interface SessionCreateRequest {
   args: string[];
   config_overrides: string[];
   launch_env: Record<string, string>;
+  inherit_launch_env?: LaunchEnvInheritance;
   // Provenance only: the fields are already resolved.
   preset_id: string | null;
 }
@@ -847,6 +855,8 @@ export interface ScheduleCreateRequest {
   args?: string[];
   config_overrides?: string[];
   launch_env?: Record<string, string>;
+  // Copied when the schedule is created.
+  inherit_launch_env?: LaunchEnvInheritance;
   initial_prompt?: string | null;
   permission_mode?: string | null;
   model?: string | null;

@@ -4,14 +4,16 @@ import type {
   Backend,
   BackendModelListResponse,
   BackendPermissionMode,
+  LaunchEnvInheritance,
   ScheduleCreateRequest,
   SessionCreateRequest,
   SessionPresetSpec,
   SessionTransport,
 } from "../types";
 import { PLUGIN_SELECTION, type UsageLimitSourceValue } from "../usageLimitSource";
-import { entriesToRecord, envSummary, recordToEntries, type EnvEntry } from "./env";
+import { entriesToRecord, envSummary, inheritedKeys, recordToEntries, type EnvEntry } from "./env";
 import { effortLevelsFor } from "./models";
+import { sourceSpec, type LaunchSession } from "./sessionSource";
 
 // One launch's fields. cwd and title belong to the launch; the rest can come from a preset.
 export interface LaunchFormState {
@@ -26,6 +28,8 @@ export interface LaunchFormState {
   customArgsText: string;
   configOverridesText: string;
   envEntries: EnvEntry[];
+  // The session whose variables the inherited rows of `envEntries` stand for.
+  inheritFrom: string | null;
   // Independent of the agent, so agent and interface changes keep it.
   usageSelection: UsageLimitSourceValue;
 }
@@ -54,6 +58,7 @@ export function initialLaunchForm(defaultBackend: Backend, defaultCwd: string, c
     customArgsText: "",
     configOverridesText: "",
     envEntries: recordToEntries(context.defaultLaunchEnvByBackend[defaultBackend]),
+    inheritFrom: null,
     usageSelection: PLUGIN_SELECTION,
   };
 }
@@ -66,7 +71,8 @@ export function clampTransport(current: SessionTransport, backend: Backend, cata
 }
 
 // Clears what belongs to one agent: models, effort levels and profiles do not
-// carry over, and the environment returns to the agent's defaults.
+// carry over, and the environment returns to the agent's defaults, so variables
+// inherited from a session go too.
 export function resetAgentScope(state: LaunchFormState, context: LaunchFormContext): LaunchFormState {
   return {
     ...state,
@@ -74,6 +80,7 @@ export function resetAgentScope(state: LaunchFormState, context: LaunchFormConte
     effort: "",
     accountProfileId: "",
     envEntries: recordToEntries(context.defaultLaunchEnvByBackend[state.backend]),
+    inheritFrom: null,
   };
 }
 
@@ -106,8 +113,20 @@ export function applyPresetSpec(state: LaunchFormState, spec: SessionPresetSpec,
     effort: spec.effort ?? "",
     accountProfileId: spec.account_profile_id ?? "",
     envEntries: recordToEntries(spec.launch_env ?? {}),
+    inheritFrom: null,
     transport: spec.transport || base.transport,
   };
+}
+
+// Fills the form from an open session as a preset would, except that its variables
+// stay on the server: the rows arrive with `withInheritedEnv`, once they are known.
+export function applySessionSource(state: LaunchFormState, session: LaunchSession, context: LaunchFormContext): LaunchFormState {
+  return { ...applyPresetSpec(state, sourceSpec(session), context), inheritFrom: session.id };
+}
+
+// The inherited rows, unless the form has left the session since (another agent or target).
+export function withInheritedEnv(state: LaunchFormState, sessionId: string, entries: EnvEntry[]): LaunchFormState {
+  return state.inheritFrom === sessionId ? { ...state, envEntries: entries } : state;
 }
 
 export function effortOptionsFor(modelInfo: BackendModelListResponse | null, model: string): string[] {
@@ -206,7 +225,8 @@ const lines = (text: string) =>
     .filter(Boolean);
 
 // What a launch pins besides cwd, title and the launch target; a preset saved
-// from the form holds exactly these.
+// from the form holds exactly these. Variables inherited from a session are left
+// out: a preset's values can be read back by the browser.
 function launchFields(state: LaunchFormState, caps: LaunchCapabilities) {
   return {
     backend: state.backend,
@@ -228,6 +248,11 @@ export function presetSpecFromForm(state: LaunchFormState, caps: LaunchCapabilit
   return launchFields(state, caps);
 }
 
+function inheritance(state: LaunchFormState): { inherit_launch_env?: LaunchEnvInheritance } {
+  const keys = inheritedKeys(state.envEntries);
+  return state.inheritFrom && keys.length > 0 ? { inherit_launch_env: { session_id: state.inheritFrom, keys } } : {};
+}
+
 export function createSessionRequest(
   state: LaunchFormState,
   caps: LaunchCapabilities,
@@ -241,6 +266,7 @@ export function createSessionRequest(
     launch_target_id: launchTargetId || null,
     source_mode: "managed",
     preset_id: presetId,
+    ...inheritance(state),
   };
 }
 
@@ -261,6 +287,7 @@ export function scheduleLaunchRequest(
     launch_mode: "auto",
     initial_prompt: initialPrompt.trim() || null,
     preset_id: presetId,
+    ...inheritance(state),
   };
 }
 

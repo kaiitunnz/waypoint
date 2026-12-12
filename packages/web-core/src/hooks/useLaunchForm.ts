@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { BackendCatalog } from "../backends";
 import type { EnvEntry } from "../launch/env";
+import type { LaunchSession } from "../launch/sessionSource";
 import {
   applyPresetSpec,
+  applySessionSource,
   changeAgent,
   clampLaunchForm,
   createSessionRequest,
@@ -14,6 +16,7 @@ import {
   presetSpecFromForm,
   resetAgentScope,
   scheduleLaunchRequest,
+  withInheritedEnv,
   type LaunchCapabilities,
   type LaunchFormContext,
   type LaunchFormState,
@@ -80,6 +83,10 @@ export interface LaunchForm {
   setUsageSelection: (value: UsageLimitSourceValue) => void;
   changeBackend: (backend: Backend) => void;
   applyPreset: (spec: SessionPresetSpec) => void;
+  // Fills the form as an open session has it, as a preset would; its variables follow with `inheritEnv`.
+  applySource: (session: LaunchSession) => void;
+  // Gives the session's variable rows to the form while it still starts from that session.
+  inheritEnv: (sessionId: string, entries: EnvEntry[]) => void;
   presetSpec: () => SessionPresetSpec;
   createRequest: (presetId: string | null) => SessionCreateRequest;
   scheduleRequest: (initialPrompt: string, presetId: string | null) => ScheduleCreateRequest;
@@ -163,6 +170,14 @@ export function useLaunchForm({
     setState((current) => applyPresetSpec(current, spec, contextRef.current));
   }, []);
 
+  const applySource = useCallback((session: LaunchSession) => {
+    setState((current) => applySessionSource(current, session, contextRef.current));
+  }, []);
+
+  const inheritEnv = useCallback((sessionId: string, entries: EnvEntry[]) => {
+    setState((current) => withInheritedEnv(current, sessionId, entries));
+  }, []);
+
   const setCwd = useCallback((cwd: string) => patch({ cwd }), [patch]);
   const setTitle = useCallback((title: string) => patch({ title }), [patch]);
   const setModel = useCallback((model: string) => patch({ model }), [patch]);
@@ -218,6 +233,8 @@ export function useLaunchForm({
     setUsageSelection,
     changeBackend,
     applyPreset,
+    applySource,
+    inheritEnv,
     presetSpec,
     createRequest,
     scheduleRequest,

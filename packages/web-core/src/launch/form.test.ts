@@ -6,6 +6,7 @@ import type { BackendModelListResponse } from "../types";
 import {
   advancedOverrides,
   applyPresetSpec,
+  applySessionSource,
   changeAgent,
   clampLaunchForm,
   createSessionRequest,
@@ -14,8 +15,12 @@ import {
   launchCapabilities,
   presetSpecFromForm,
   scheduleLaunchRequest,
+  resetAgentScope,
+  withInheritedEnv,
   type LaunchFormContext,
 } from "./form";
+import { editEnvValue, stageEnvRemoval } from "./env";
+import { sourceEnvEntries, type LaunchSession } from "./sessionSource";
 
 const catalog = buildCatalog(launchCatalogDescriptors());
 const context: LaunchFormContext = {
@@ -245,5 +250,118 @@ describe("requests", () => {
     };
     expect(advancedOverrides(busy, caps)).toEqual(["usage", "environment", "arguments"]);
     expect(advancedOverrides({ ...state, customArgsText: " " }, caps)).toEqual([]);
+  });
+});
+
+describe("starting from a session", () => {
+  const session: LaunchSession = {
+    id: "s1",
+    backend: "claude_code",
+    source: "managed",
+    transport: "claude_tty",
+    title: "Fix the cache",
+    cwd: "/repo/other",
+    launch_target_id: null,
+    model: "opus",
+    effort: "high",
+    permission_mode: "plan",
+    args: ["--verbose"],
+    config_overrides: ['a="b"'],
+    account_profile_id: "work",
+    usage_limit_source: "plugin",
+    usage_provider_id: null,
+    usage_provider_account_key: null,
+  };
+  const rows = sourceEnvEntries({ launch_env_keys: ["GH_TOKEN", "UV_CACHE_DIR"], protected_launch_env_keys: [] });
+  const start = () => {
+    const form = { ...initialLaunchForm("codex", "/home", context), title: "mine" };
+    return withInheritedEnv(applySessionSource(form, session, context), "s1", rows);
+  };
+
+  it("fills what a preset fills from the session and keeps the folder and the title", () => {
+    expect(start()).toMatchObject({
+      backend: "claude_code",
+      transport: "claude_tty",
+      accountProfileId: "work",
+      model: "opus",
+      effort: "high",
+      permissionMode: "plan",
+      customArgsText: "--verbose",
+      configOverridesText: 'a="b"',
+      cwd: "/home",
+      title: "mine",
+      inheritFrom: "s1",
+    });
+  });
+
+  it("holds no variables until their rows arrive, and then only the session's", () => {
+    const pending = applySessionSource(initialLaunchForm("codex", "/home", context), session, context);
+    expect(pending.envEntries).toEqual([]);
+    expect(start().envEntries.map((entry) => entry.key)).toEqual(["GH_TOKEN", "UV_CACHE_DIR"]);
+  });
+
+  it("drops late rows once the form has left the session", () => {
+    const left = changeAgent(applySessionSource(initialLaunchForm("codex", "/home", context), session, context), "codex", context);
+    expect(withInheritedEnv(left, "s1", rows)).toBe(left);
+  });
+
+  it("sends the kept keys, never a value, and the form's own values apart from them", () => {
+    const edited = { ...start(), envEntries: [...editEnvValue(start().envEntries, 2, "/new")] };
+    const form = start();
+    const caps = launchCapabilities(form, context, null);
+    const request = createSessionRequest(edited, launchCapabilities(edited, context, null), null, null);
+    expect(request.inherit_launch_env).toEqual({ session_id: "s1", keys: ["GH_TOKEN"] });
+    expect(request.launch_env).toEqual({ UV_CACHE_DIR: "/new" });
+    expect(request.preset_id).toBeNull();
+    expect(JSON.stringify(createSessionRequest(form, caps, null, null))).not.toContain("value");
+  });
+
+  it("sends nothing to inherit once every row is removed", () => {
+    let form = start();
+    for (const entry of form.envEntries) form = { ...form, envEntries: stageEnvRemoval(form.envEntries, entry.id) };
+    expect(createSessionRequest(form, launchCapabilities(form, context, null), null, null)).not.toHaveProperty("inherit_launch_env");
+  });
+
+  it("sends the same field with a schedule", () => {
+    const form = start();
+    const request = scheduleLaunchRequest(form, launchCapabilities(form, context, null), null, "go", null);
+    expect(request.inherit_launch_env).toEqual({ session_id: "s1", keys: ["GH_TOKEN", "UV_CACHE_DIR"] });
+  });
+
+  it("leaves the inherited variables out of a preset saved from the form", () => {
+    const form = { ...start(), envEntries: [...start().envEntries, { id: 9, key: "DEBUG", value: "1", added: true }] };
+    expect(presetSpecFromForm(form, launchCapabilities(form, context, null)).launch_env).toEqual({ DEBUG: "1" });
+  });
+
+  it("counts the inherited rows as environment overrides", () => {
+    const form = start();
+    expect(advancedOverrides(form, launchCapabilities(form, context, null))).toContain("environment");
+  });
+
+  it("drops the inherited rows on an agent or target change and when a preset fills the form", () => {
+    for (const next of [
+      changeAgent(start(), "codex", context),
+      resetAgentScope(start(), context),
+      applyPresetSpec(start(), { backend: "claude_code", launch_env: { A: "1" } }, context),
+    ]) {
+      expect(next.inheritFrom).toBeNull();
+      expect(next.envEntries.some((entry) => entry.inherited)).toBe(false);
+    }
+  });
+
+  it("does not carry the old account's configuration directory into another account or Default", () => {
+    const withProfile = sourceEnvEntries({
+      launch_env_keys: ["CLAUDE_CONFIG_DIR", "GH_TOKEN"],
+      protected_launch_env_keys: ["WAYPOINT_SESSION_ID", "CLAUDE_CONFIG_DIR"],
+    });
+    for (const accountProfileId of ["work", "", "other"]) {
+      const form = {
+        ...withInheritedEnv(applySessionSource(initialLaunchForm("codex", "/home", context), session, context), "s1", withProfile),
+        accountProfileId,
+      };
+      const request = createSessionRequest(form, launchCapabilities(form, context, null), null, null);
+      expect(request.inherit_launch_env?.keys).toEqual(["GH_TOKEN"]);
+      expect(request.launch_env).not.toHaveProperty("CLAUDE_CONFIG_DIR");
+    }
   });
 });

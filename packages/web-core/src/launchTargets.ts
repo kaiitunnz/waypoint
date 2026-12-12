@@ -23,3 +23,17 @@ export function resolveActiveTargetId(
 ): string {
   return targets.some((target) => target.id === storedId) ? storedId : "";
 }
+
+// Where a launch from an open session starts. A session on this host or on a target the
+// backend still lists keeps its place; one on a target that is gone starts where the
+// home does, and its folder, a path on that other machine, is not carried.
+export function resolveSessionTarget(
+  targets: LaunchTargetSummary[],
+  sessionTargetId: string | null | undefined,
+  homeTargetId: string,
+): { targetId: string; keepsFolder: boolean } {
+  if (!sessionTargetId) return { targetId: "", keepsFolder: true };
+  return targets.some((target) => target.id === sessionTargetId)
+    ? { targetId: sessionTargetId, keepsFolder: true }
+    : { targetId: homeTargetId, keepsFolder: false };
+}

@@ -1,7 +1,6 @@
 ---
 name: waypoint-lead
-description: Lead long-running development with the human from one Waypoint session, shipping one pull request per worker session.
-disable-model-invocation: true
+description: Use when the human asks for `/waypoint-lead`, anywhere in a message, to lead long-running development with them from one Waypoint session, shipping one pull request per worker session. Load it only when the human names it; where a task merely fits, suggest it.
 ---
 
 # Waypoint Lead
@@ -111,7 +110,7 @@ Rewrite the NOW snapshot before every compaction. Compact a worker by asking it 
 
 **Resume** after a compaction, restart, reattach or machine move, and on go, before anything else:
 
-1. Read this file again from disk (you cannot invoke this skill yourself), then [`references/environment.md`](references/environment.md) and the whole runbook, NOW first.
+1. Read this file again from disk, then [`references/environment.md`](references/environment.md) and the whole runbook, NOW first.
 2. If it says PARKED and the human has not said go, wait.
 3. Check the runbook against reality: `waypoint sessions list --mine`, open pull requests, worktrees, the watches (`waypoint-context`, `status`), what serves each leased service, each worker's latest report, and each inbox item you wait on (its wait returns at once if it resolved while you were away). Observed state wins; correct the runbook.
 4. Re-arm what died: inbox waits and backstops for workers that should be working, and any context watch `status` does not list (watches live in the backend, so they survive restarts and box moves). Reattach only sessions that are `exited` or `error` (reattaching a live one restarts it), and message only workers that should be working.

@@ -336,6 +336,7 @@ describe("starting from a session", () => {
     const form = withInheritedEnv({ ...filled, envEntries: added }, "s1", rows);
     expect(form.envEntries.map((entry) => entry.key)).toEqual(["GH_TOKEN", "UV_CACHE_DIR", "FOO"]);
     expect(new Set(form.envEntries.map((entry) => entry.id)).size).toBe(3);
+    expect(form.envEntries[2].id).toBe(added[0].id);
     const request = createSessionRequest(form, launchCapabilities(form, context, null), null, null);
     expect(request.inherit_launch_env).toEqual({ session_id: "s1", keys: ["GH_TOKEN", "UV_CACHE_DIR"] });
     expect(request.launch_env).toEqual({ FOO: "bar" });

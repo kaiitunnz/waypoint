@@ -57,10 +57,11 @@ describe("sourceSpec", () => {
 });
 
 describe("sourceEnvEntries", () => {
-  it("lists a row per key with no value, marked as inherited, numbered by position", () => {
-    expect(sourceEnvEntries({ launch_env_keys: ["A", "B"], protected_launch_env_keys: ["WAYPOINT_SESSION_ID"] })).toEqual([
-      { id: 1, key: "A", value: "", inherited: true },
-      { id: 2, key: "B", value: "", inherited: true },
+  it("lists a row per key with no value, marked as inherited", () => {
+    const entries = sourceEnvEntries({ launch_env_keys: ["A", "B"], protected_launch_env_keys: ["WAYPOINT_SESSION_ID"] });
+    expect(entries).toMatchObject([
+      { key: "A", value: "", inherited: true },
+      { key: "B", value: "", inherited: true },
     ]);
   });
 
@@ -70,7 +71,6 @@ describe("sourceEnvEntries", () => {
       protected_launch_env_keys: ["WAYPOINT_SESSION_ID", "CLAUDE_CONFIG_DIR"],
     });
     expect(entries.map((entry) => entry.key)).toEqual(["GH_TOKEN"]);
-    expect(entries[0].id).toBe(2);
   });
 });
 
@@ -132,20 +132,17 @@ describe("followEnabled", () => {
 });
 
 describe("sessionUnreadable", () => {
-  const read = { known: false, missing: false, failed: false, listed: false };
-
-  it("is never so while a record is held or nothing has failed", () => {
-    expect(sessionUnreadable(read)).toBe(false);
-    expect(sessionUnreadable({ ...read, listed: true })).toBe(false);
-    expect(sessionUnreadable({ ...read, known: true, missing: true, failed: true, listed: true })).toBe(false);
+  it("is not so while nothing has failed", () => {
+    expect(sessionUnreadable(null, false)).toBe(false);
+    expect(sessionUnreadable(null, true)).toBe(false);
   });
 
   it("is so at once for a session the backend does not know", () => {
-    expect(sessionUnreadable({ ...read, failed: true, missing: true })).toBe(true);
+    expect(sessionUnreadable("missing", false)).toBe(true);
   });
 
-  it("is so for any other failure only once the list has answered without the session", () => {
-    expect(sessionUnreadable({ ...read, failed: true })).toBe(false);
-    expect(sessionUnreadable({ ...read, failed: true, listed: true })).toBe(true);
+  it("is so for any other failure only once the list has answered", () => {
+    expect(sessionUnreadable("failed", false)).toBe(false);
+    expect(sessionUnreadable("failed", true)).toBe(true);
   });
 });

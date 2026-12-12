@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { seedRecentCwdsFromHistory } from "@waypoint/web-core/launch/folders";
-import { sessionUnreadable } from "@waypoint/web-core/launch/sessionSource";
+import { sessionUnreadable, type SessionReadFailure } from "@waypoint/web-core/launch/sessionSource";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { useToast } from "@/components/ui/Toast";
@@ -35,19 +35,13 @@ const SessionLauncher = dynamic(
 export function useNewSession(
   sessionId: string,
   session: SessionRecord | null,
-  // How the session's own read ended without a record: a 404, or another failure that the screen retries.
-  failure: "missing" | "failed" | null,
+  failure: SessionReadFailure,
   fallbackFocus: () => HTMLElement | null,
 ): { open: () => void; launcher: ReactNode } {
   const { host } = useShellData();
   const { sessions, schedules } = useSessionsData();
   const known = session ?? sessions?.find((item) => item.id === sessionId) ?? null;
-  const unreadable = sessionUnreadable({
-    known: known !== null,
-    missing: failure === "missing",
-    failed: failure !== null,
-    listed: sessions !== null,
-  });
+  const unreadable = known === null && sessionUnreadable(failure, sessions !== null);
   const latest = useRef({ known, unreadable, sessions, schedules });
   useLayoutEffect(() => {
     latest.current = { known, unreadable, sessions, schedules };

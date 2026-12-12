@@ -23,11 +23,14 @@ export function canStartFromSession(session: Pick<SessionRecord, "source">): boo
   return session.source !== "assistant";
 }
 
-// Whether the form can give up on the session. A 404 is final at once. Any other failure may pass, as
-// the session screen retries it, so it is final once the list, which would hold the session, has
-// answered without it.
-export function sessionUnreadable(read: { known: boolean; missing: boolean; failed: boolean; listed: boolean }): boolean {
-  return !read.known && (read.missing || (read.failed && read.listed));
+// How the session's own read failed: a 404, or another failure that the session screen retries.
+export type SessionReadFailure = "missing" | "failed" | null;
+
+// Whether a form that holds no record can give up on the session. A 404 is final at once. Any other
+// failure may pass, so it is final once the list of live and pinned sessions has answered without the
+// session. That list says nothing of an exited session that is not pinned.
+export function sessionUnreadable(failure: SessionReadFailure, listed: boolean): boolean {
+  return failure === "missing" || (failure === "failed" && listed);
 }
 
 // The session's agent when the host or target cannot launch it, as for a preset.
@@ -52,8 +55,8 @@ export function sourceSpec(session: LaunchSession): SessionPresetSpec {
   };
 }
 
-// One row per variable the session holds, none showing a value. The keys the
-// runtime or the account profile owns are left out: a launch on another account
+// One row per variable the session holds, none showing a value; the form numbers them when it takes
+// them. The keys the runtime or the account profile owns are left out: a launch on another account
 // must not start on the old one's configuration directory.
 export function sourceEnvEntries(settings: Pick<SessionLaunchSettings, "launch_env_keys" | "protected_launch_env_keys">): EnvEntry[] {
   const protectedKeys = new Set(settings.protected_launch_env_keys);

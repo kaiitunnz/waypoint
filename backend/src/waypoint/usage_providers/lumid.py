@@ -2,8 +2,12 @@
 
 All Lumid-specific HTTP, bearer authentication, endpoint paths, and response
 parsing live here; nothing outside this module references Lumid. The provider
-identifies each configured PAT via ``/api/v1/user`` and publishes only that
-owner's matching ``/api/v1/admin/claude-user-usage`` row.
+identifies each configured PAT via ``/api/v1/user`` and publishes that owner's
+``/api/v1/me/claude-usage``, whose windows count only the pooled Claude models
+the caps limit. Only the admin listing, ``/api/v1/admin/claude-user-usage``,
+carries the Opus quota and the last request, so a PAT that can read it adds those
+from its owner's row. The row's plain window figures also count unlimited models
+such as DeepSeek, so they are never used.
 
 Secrets never leave process memory: PATs are read from the environment at
 refresh, held only for the request, and never logged, persisted, or returned.
@@ -13,6 +17,7 @@ import asyncio
 import logging
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -42,8 +47,9 @@ log = logging.getLogger(__name__)
 
 _BASE_URL = "https://lum.id"
 _USER_PATH = "/api/v1/user"
-_USAGE_PATH = "/api/v1/admin/claude-user-usage"
-_FIVE_HOUR_MINUTES = 300
+_USAGE_PATH = "/api/v1/me/claude-usage"
+_LISTING_PATH = "/api/v1/admin/claude-user-usage"
+_DEFAULT_SHORT_WINDOW_HOURS = 5
 _SEVEN_DAY_MINUTES = 7 * 24 * 60
 _MAX_CONCURRENCY = 4
 
@@ -98,22 +104,22 @@ class _ModelUsage(BaseModel):
     cost_cents_7d: _Number = None
 
 
-class _UsageRow(BaseModel):
+class _UsageData(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    email: str
     five_hour_tokens: int
     seven_day_tokens: int
     five_hour_pct: float
     seven_day_pct: float
-    requests_7d: int | None = None
-    last_ts: datetime | None = None
     five_hour_reset: datetime | None = None
     seven_day_reset: datetime | None = None
-    # Shaped after Lumid's server source (lumid-identity admin_claude_quota.go), not a
-    # recorded response. An unusable value reads as None so the limits above survive.
+    # The ``five_hour_*`` fields describe a window of this length, whatever their name says.
+    short_window_label: Any = None
+    # An unusable value below reads as None so the limits above survive.
     cap_5h: _Number = None
     cap_7d: _Number = None
     cap_unlimited: _Flag = None
+    # Unlike the windows, these three cover every model.
+    requests_7d: _Count = None
     cost_cents_7d: _Number = None
     models: dict[str, _ModelUsage] | None = None
 
@@ -128,23 +134,43 @@ class _UsageRow(BaseModel):
             if name and isinstance(entry, dict)
         }
 
-    @field_validator("five_hour_reset", "seven_day_reset", "last_ts")
+    @field_validator("five_hour_reset", "seven_day_reset")
     @classmethod
     def _drop_zero_time(cls, value: datetime | None) -> datetime | None:
         return None if value == _ZERO_TIME else value
-
-
-class _UsageData(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-    five_hour_tokens: int  # common cap
-    seven_day_tokens: int  # common cap
-    users: list[_UsageRow] = []
 
 
 class _UsageEnvelope(BaseModel):
     model_config = ConfigDict(extra="ignore")
     ret_code: int
     data: _UsageData | None = None
+
+
+class _ListingRow(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    email: str
+    last_ts: datetime | None = None
+    # A limit of 0 means the account has no Opus quota of its own.
+    opus_five_hour_tokens: _Count = None
+    opus_seven_day_tokens: _Count = None
+    opus_five_hour_limit: _Number = None
+    opus_seven_day_limit: _Number = None
+
+    @field_validator("last_ts")
+    @classmethod
+    def _drop_zero_time(cls, value: datetime | None) -> datetime | None:
+        return None if value == _ZERO_TIME else value
+
+
+class _ListingData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    users: list[dict[str, Any]] = []
+
+
+class _ListingEnvelope(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    ret_code: int
+    data: _ListingData | None = None
 
 
 @dataclass
@@ -295,14 +321,26 @@ class LumidUsageProvider:
                 credential_digest, email=email, error="usage_unavailable"
             )
 
-        row = _select_row(usage_data.users, email)
-        if row is None:
-            return _CredResult(
-                credential_digest, email=email, error="no_matching_usage"
-            )
-
-        snapshot = self._build_snapshot(email, row, usage_data, observed_at)
+        row = await self._fetch_listing_row(client, headers, email)
+        snapshot = self._build_snapshot(email, usage_data, row, observed_at)
         return _CredResult(credential_digest, email=email, snapshot=snapshot)
+
+    async def _fetch_listing_row(
+        self, client: httpx.AsyncClient, headers: dict[str, str], email: str
+    ) -> _ListingRow | None:
+        """The account's row in the admin listing, or None when it cannot be read: most
+        PATs may not, and the usage above stands without it."""
+        try:
+            resp = await client.get(_LISTING_PATH, headers=headers)
+            envelope = _ListingEnvelope.model_validate(resp.json())
+            if envelope.ret_code != 0 or envelope.data is None:
+                return None
+            for entry in envelope.data.users:
+                if str(entry.get("email")).strip().lower() == email:
+                    return _ListingRow.model_validate(entry)
+        except (httpx.HTTPError, ValueError):
+            pass
+        return None
 
     def _parse_email(self, resp: httpx.Response) -> str | None:
         try:
@@ -326,34 +364,49 @@ class LumidUsageProvider:
     def _build_snapshot(
         self,
         email: str,
-        row: _UsageRow,
         usage: _UsageData,
+        row: _ListingRow | None,
         observed_at: datetime,
     ) -> ProviderUsageSnapshot:
-        five_cap = _user_cap(row.cap_5h, row.cap_unlimited, usage.five_hour_tokens)
-        seven_cap = _user_cap(row.cap_7d, row.cap_unlimited, usage.seven_day_tokens)
+        short_hours = _short_window_hours(usage.short_window_label)
+        short_cap = _usable_cap(usage.cap_5h, usage.cap_unlimited)
+        seven_cap = _usable_cap(usage.cap_7d, usage.cap_unlimited)
         windows = [
             UsageWindow(
                 id="lumid-five-hour",
-                label="5h",
-                used_percent=row.five_hour_pct,
-                used_tokens=row.five_hour_tokens,
-                limit_tokens=five_cap,
-                remaining_tokens=max(five_cap - row.five_hour_tokens, 0),
-                window_minutes=_FIVE_HOUR_MINUTES,
-                resets_at=row.five_hour_reset,
+                label=f"{short_hours}h",
+                used_percent=usage.five_hour_pct,
+                used_tokens=usage.five_hour_tokens,
+                limit_tokens=short_cap,
+                remaining_tokens=_remaining(short_cap, usage.five_hour_tokens),
+                window_minutes=short_hours * 60,
+                resets_at=usage.five_hour_reset,
             ),
             UsageWindow(
                 id="lumid-seven-day",
                 label="7d",
-                used_percent=row.seven_day_pct,
-                used_tokens=row.seven_day_tokens,
+                used_percent=usage.seven_day_pct,
+                used_tokens=usage.seven_day_tokens,
                 limit_tokens=seven_cap,
-                remaining_tokens=max(seven_cap - row.seven_day_tokens, 0),
+                remaining_tokens=_remaining(seven_cap, usage.seven_day_tokens),
                 window_minutes=_SEVEN_DAY_MINUTES,
-                resets_at=row.seven_day_reset,
+                resets_at=usage.seven_day_reset,
             ),
         ]
+        if row is not None:
+            # The Opus quota sits inside the pool's and resets with it.
+            windows += _opus_window(
+                windows[0],
+                f"{short_hours}h Opus",
+                row.opus_five_hour_tokens,
+                row.opus_five_hour_limit,
+            )
+            windows += _opus_window(
+                windows[1],
+                "Weekly Opus",
+                row.opus_seven_day_tokens,
+                row.opus_seven_day_limit,
+            )
         account_key = self._store.account_key_digest(self.id, email)
         return ProviderUsageSnapshot(
             provider_id=self.id,
@@ -366,10 +419,10 @@ class LumidUsageProvider:
                 windows=windows,
             ),
             metadata=ProviderUsageMetadata(
-                requests_7d=row.requests_7d,
-                last_ts=row.last_ts,
-                total_cost_7d=_dollars(row.cost_cents_7d),
-                model_breakdown=_model_breakdown(row.models),
+                requests_7d=usage.requests_7d,
+                last_ts=row.last_ts if row else None,
+                total_cost_7d=_dollars(usage.cost_cents_7d),
+                model_breakdown=_model_breakdown(usage.models),
             ),
             observed_at=observed_at,
             last_success_at=observed_at,
@@ -426,20 +479,41 @@ class LumidUsageProvider:
         )
 
 
-def _select_row(rows: list[_UsageRow], email: str) -> _UsageRow | None:
-    for row in rows:
-        if row.email.strip().lower() == email:
-            return row
-    return None
+def _short_window_hours(label: Any) -> int:
+    match = re.fullmatch(r"([1-9]\d?)h", label) if isinstance(label, str) else None
+    return int(match[1]) if match else _DEFAULT_SHORT_WINDOW_HOURS
 
 
-def _user_cap(cap: float | None, unlimited: bool | None, common: int) -> int:
-    # The row's percentages divide by the user's own cap. An uncapped user has no meaningful
-    # one, a cap below 1 truncates to a zero limit, and one past SQLite's INTEGER range
-    # cannot be stored by telemetry.
+def _usable_cap(cap: float | None, unlimited: bool | None) -> int | None:
+    # A cap below 1 truncates to a zero limit, and one past SQLite's INTEGER range cannot
+    # be stored by telemetry.
     if unlimited or cap is None or not 1 <= cap < _CAP_LIMIT:
-        return common
+        return None
     return int(cap)
+
+
+def _remaining(cap: int | None, used: int) -> int | None:
+    return None if cap is None else max(cap - used, 0)
+
+
+def _opus_window(
+    pool: UsageWindow, label: str, used: int | None, limit: float | None
+) -> list[UsageWindow]:
+    cap = _usable_cap(limit, None)
+    if cap is None or used is None:
+        return []
+    return [
+        UsageWindow(
+            id=f"{pool.id}-opus",
+            label=label,
+            used_percent=used / cap * 100,
+            used_tokens=used,
+            limit_tokens=cap,
+            remaining_tokens=_remaining(cap, used),
+            window_minutes=pool.window_minutes,
+            resets_at=pool.resets_at,
+        )
+    ]
 
 
 def _dollars(cents: float | None) -> float | None:

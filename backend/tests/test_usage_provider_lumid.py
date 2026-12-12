@@ -1,4 +1,4 @@
-"""Lumid usage provider: identity+usage selection, error states, multi-PAT, cost, models and caps."""
+"""Lumid usage provider: identity and own usage, error states, multi-PAT, cost, models and caps."""
 
 import asyncio
 import json
@@ -27,44 +27,38 @@ def _user_ok(email: str = _EMAIL) -> dict[str, Any]:
     return {"ret_code": 0, "message": "ok", "data": {"email": email, "id": "x"}}
 
 
-def _usage_ok(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    return {
-        "ret_code": 0,
-        "message": "ok",
-        "data": {
-            "five_hour_tokens": 2_000_000,
-            "seven_day_tokens": 20_000_000,
-            "users": rows,
-        },
-    }
+def _usage_ok(data: dict[str, Any]) -> dict[str, Any]:
+    return {"ret_code": 0, "message": "ok", "data": data}
 
 
-def _row(
-    email: str = _EMAIL,
+def _usage(
     five: int = 1_240_000,
     seven: int = 1_350_000,
     five_reset: str | None = None,
     seven_reset: str | None = None,
 ) -> dict[str, Any]:
-    row: dict[str, Any] = {
-        "email": email,
+    data: dict[str, Any] = {
         "five_hour_tokens": five,
         "seven_day_tokens": seven,
         "five_hour_pct": five / 2_000_000 * 100,
         "seven_day_pct": seven / 20_000_000 * 100,
+        "cap_5h": 2_000_000,
+        "cap_7d": 20_000_000,
+        "cap_unlimited": False,
+        "short_window_label": "4h",
         "requests_7d": 355,
-        "last_ts": "2026-07-24T12:33:46.107Z",
     }
     if five_reset is not None:
-        row["five_hour_reset"] = five_reset
+        data["five_hour_reset"] = five_reset
     if seven_reset is not None:
-        row["seven_day_reset"] = seven_reset
-    return row
+        data["seven_day_reset"] = seven_reset
+    return data
 
 
 def _routes(
     user: dict[str, Any] | int,
     usage: dict[str, Any] | int | str,
+    listing: dict[str, Any] | int = 403,
 ) -> Handler:
     """A MockTransport handler. Int values become that HTTP status with an empty
     body; dicts become 200 with the JSON body and a str is sent as the raw body."""
@@ -75,6 +69,10 @@ def _routes(
                 return httpx.Response(user, json={"ret_code": 1})
             return httpx.Response(200, json=user)
         if request.url.path == "/api/v1/admin/claude-user-usage":
+            if isinstance(listing, int):
+                return httpx.Response(listing, json={"ret_code": 1})
+            return httpx.Response(200, json=listing)
+        if request.url.path == "/api/v1/me/claude-usage":
             if isinstance(usage, int):
                 return httpx.Response(usage, json={"ret_code": 1})
             if isinstance(usage, str):
@@ -108,12 +106,12 @@ def _storage(tmp_path: Path) -> Storage:
     return Storage(tmp_path / "db.sqlite")
 
 
-async def test_success_selects_matching_row(
+async def test_success_publishes_the_accounts_usage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     storage = _storage(tmp_path)
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok([_row()])))
+    provider = _provider(storage, _routes(_user_ok(), _usage_ok(_usage())))
     result = await provider.refresh(force=True)
     assert result.ok_count == 1
     buckets = provider.buckets()
@@ -134,8 +132,8 @@ async def test_refresh_preserves_low_percentages(
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     storage = _storage(tmp_path)
-    row = _row(five=int(percent * 20_000), seven=int(percent * 200_000))
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok([row])))
+    data = _usage(five=int(percent * 20_000), seven=int(percent * 200_000))
+    provider = _provider(storage, _routes(_user_ok(), _usage_ok(data)))
     try:
         result = await provider.refresh(force=True)
         assert result.ok_count == 1
@@ -145,14 +143,13 @@ async def test_refresh_preserves_low_percentages(
         await provider.aclose()
 
 
-async def test_case_insensitive_match(
+async def test_account_label_is_the_lowercased_email(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
-    storage = _storage(tmp_path)
     provider = _provider(
-        storage,
-        _routes(_user_ok("PERSON.NAME@EXAMPLE.COM"), _usage_ok([_row(email=_EMAIL)])),
+        _storage(tmp_path),
+        _routes(_user_ok("PERSON.NAME@EXAMPLE.COM"), _usage_ok(_usage())),
     )
     result = await provider.refresh(force=True)
     assert result.ok_count == 1
@@ -160,31 +157,157 @@ async def test_case_insensitive_match(
     await provider.aclose()
 
 
-async def test_only_matching_row_selected(
+@pytest.mark.parametrize(
+    ("reported", "label", "minutes"),
+    [
+        ("4h", "4h", 240),
+        ("5h", "5h", 300),
+        (None, "5h", 300),
+        ("soon", "5h", 300),
+        ("0h", "5h", 300),
+        (4, "5h", 300),
+    ],
+)
+async def test_short_window_takes_the_length_lumid_reports(
+    reported: Any,
+    label: str,
+    minutes: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bucket = await _bucket(
+        tmp_path, monkeypatch, _usage() | {"short_window_label": reported}
+    )
+    short, seven = bucket.snapshot.windows
+    assert (short.id, short.label, short.window_minutes) == (
+        "lumid-five-hour",
+        label,
+        minutes,
+    )
+    assert (seven.label, seven.window_minutes) == ("7d", 10_080)
+
+
+def _listing(*rows: dict[str, Any]) -> dict[str, Any]:
+    return {"ret_code": 0, "message": "ok", "data": {"users": list(rows)}}
+
+
+def _listing_row(email: str = _EMAIL, **fields: Any) -> dict[str, Any]:
+    # The plain figures count unlimited models too, as Lumid's do.
+    return {
+        "email": email,
+        "five_hour_tokens": 1_900_000,
+        "seven_day_tokens": 19_000_000,
+        "five_hour_pct": 95.0,
+        "seven_day_pct": 95.0,
+        "opus_five_hour_tokens": 300_000,
+        "opus_seven_day_tokens": 400_000,
+        "opus_five_hour_limit": 600_000,
+        "opus_seven_day_limit": 4_000_000,
+        "last_ts": "2026-07-24T12:33:46.107Z",
+    } | fields
+
+
+async def _bucket_with_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listing: dict[str, Any] | int
+) -> Any:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    usage = _usage(
+        five_reset="2026-07-27T05:00:00Z", seven_reset="2026-08-01T00:00:00Z"
+    )
+    provider = _provider(
+        _storage(tmp_path), _routes(_user_ok(), _usage_ok(usage), listing)
+    )
+    try:
+        result = await provider.refresh(force=True)
+        assert (result.ok_count, result.errors) == (1, [])
+        return provider.buckets()[0]
+    finally:
+        await provider.aclose()
+
+
+async def test_listing_adds_the_opus_quota_and_last_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
-    storage = _storage(tmp_path)
-    rows = [
-        _row(email="other@x.com", five=9),
-        _row(),
-        _row(email="third@x.com", five=7),
-    ]
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok(rows)))
-    await provider.refresh(force=True)
-    buckets = provider.buckets()
-    assert len(buckets) == 1
-    assert buckets[0].account_label == _EMAIL
-    await provider.aclose()
+    other = _listing_row("other@x.com", opus_five_hour_tokens=9)
+    bucket = await _bucket_with_listing(
+        tmp_path, monkeypatch, _listing(other, _listing_row("Person.Name@Example.com"))
+    )
+    short, seven, short_opus, seven_opus = bucket.snapshot.windows
+    # The pool's windows keep the account's own figures, not the row's.
+    assert (short.used_tokens, seven.used_tokens) == (1_240_000, 1_350_000)
+    assert (short_opus.id, short_opus.label) == ("lumid-five-hour-opus", "4h Opus")
+    assert (seven_opus.id, seven_opus.label) == ("lumid-seven-day-opus", "Weekly Opus")
+    assert [
+        (w.used_percent, w.used_tokens, w.limit_tokens, w.remaining_tokens)
+        for w in (short_opus, seven_opus)
+    ] == [(50.0, 300_000, 600_000, 300_000), (10.0, 400_000, 4_000_000, 3_600_000)]
+    for opus, pool in ((short_opus, short), (seven_opus, seven)):
+        assert opus.window_minutes == pool.window_minutes
+        assert opus.resets_at == pool.resets_at is not None
+    assert bucket.metadata.last_ts == datetime(
+        2026, 7, 24, 12, 33, 46, 107_000, tzinfo=UTC
+    )
 
 
-async def test_zero_usage_row_is_valid(
+@pytest.mark.parametrize(
+    "listing",
+    [
+        403,
+        500,
+        {"ret_code": 5},
+        {"ret_code": 0, "data": {"users": "oops"}},
+        _listing(),
+        _listing(_listing_row("other@x.com")),
+        _listing(_listing_row(last_ts="soon")),
+    ],
+)
+async def test_usage_stands_without_a_readable_listing_row(
+    listing: dict[str, Any] | int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bucket = await _bucket_with_listing(tmp_path, monkeypatch, listing)
+    assert [w.label for w in bucket.snapshot.windows] == ["4h", "7d"]
+    assert bucket.metadata.last_ts is None
+    assert bucket.metadata.requests_7d == 355
+
+
+@pytest.mark.parametrize(
+    ("fields", "labels"),
+    [
+        ({"opus_five_hour_limit": 0, "opus_seven_day_limit": 0}, []),
+        ({"opus_five_hour_limit": None, "opus_seven_day_limit": "big"}, []),
+        ({"opus_five_hour_limit": 0}, ["Weekly Opus"]),
+        ({"opus_seven_day_tokens": None}, ["4h Opus"]),
+    ],
+)
+async def test_opus_windows_need_a_limit_and_a_count(
+    fields: dict[str, Any],
+    labels: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bucket = await _bucket_with_listing(
+        tmp_path, monkeypatch, _listing(_listing_row(**fields))
+    )
+    assert [w.label for w in bucket.snapshot.windows] == ["4h", "7d", *labels]
+
+
+async def test_zero_time_last_request_is_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bucket = await _bucket_with_listing(
+        tmp_path, monkeypatch, _listing(_listing_row(last_ts="0001-01-01T00:00:00Z"))
+    )
+    assert bucket.metadata.last_ts is None
+    assert len(bucket.snapshot.windows) == 4
+
+
+async def test_zero_usage_is_valid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     storage = _storage(tmp_path)
     provider = _provider(
-        storage, _routes(_user_ok(), _usage_ok([_row(five=0, seven=0)]))
+        storage, _routes(_user_ok(), _usage_ok(_usage(five=0, seven=0)))
     )
     result = await provider.refresh(force=True)
     assert result.ok_count == 1
@@ -198,11 +321,11 @@ async def test_valid_resets_projected_to_windows(
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     storage = _storage(tmp_path)
-    row = _row(
+    data = _usage(
         five_reset="2026-07-27T05:00:00Z",
         seven_reset="2026-08-01T00:00:00Z",
     )
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok([row])))
+    provider = _provider(storage, _routes(_user_ok(), _usage_ok(data)))
     result = await provider.refresh(force=True)
     assert result.ok_count == 1
     windows = {w.id: w for w in provider.buckets()[0].snapshot.windows}
@@ -220,11 +343,11 @@ async def test_sentinel_reset_is_hidden_independently(
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     storage = _storage(tmp_path)
-    row = _row(
+    data = _usage(
         five_reset="0001-01-01T00:00:00Z",
         seven_reset="2026-08-01T00:00:00Z",
     )
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok([row])))
+    provider = _provider(storage, _routes(_user_ok(), _usage_ok(data)))
     result = await provider.refresh(force=True)
     assert result.ok_count == 1
     windows = {w.id: w for w in provider.buckets()[0].snapshot.windows}
@@ -235,33 +358,17 @@ async def test_sentinel_reset_is_hidden_independently(
     await provider.aclose()
 
 
-async def test_zero_time_last_request_is_hidden(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
-    provider = _provider(
-        _storage(tmp_path),
-        _routes(_user_ok(), _usage_ok([_row() | {"last_ts": "0001-01-01T00:00:00Z"}])),
-    )
-    result = await provider.refresh(force=True)
-    assert result.ok_count == 1
-    metadata = provider.buckets()[0].metadata
-    assert metadata.last_ts is None
-    assert metadata.requests_7d == 355
-    await provider.aclose()
-
-
 @pytest.mark.parametrize("reset", [None, "null"])
 async def test_absent_or_null_reset_hidden(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reset: str | None
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     storage = _storage(tmp_path)
-    row = _row()
+    data = _usage()
     if reset == "null":
-        row["five_hour_reset"] = None
-        row["seven_day_reset"] = None
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok([row])))
+        data["five_hour_reset"] = None
+        data["seven_day_reset"] = None
+    provider = _provider(storage, _routes(_user_ok(), _usage_ok(data)))
     result = await provider.refresh(force=True)
     assert result.ok_count == 1
     windows = {w.id: w for w in provider.buckets()[0].snapshot.windows}
@@ -270,23 +377,10 @@ async def test_absent_or_null_reset_hidden(
     await provider.aclose()
 
 
-async def test_no_matching_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
-    storage = _storage(tmp_path)
-    provider = _provider(
-        storage, _routes(_user_ok(), _usage_ok([_row(email="other@x.com")]))
-    )
-    result = await provider.refresh(force=True)
-    assert result.ok_count == 0
-    assert "no_matching_usage" in result.errors
-    assert provider.buckets() == []
-    await provider.aclose()
-
-
 async def test_missing_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LUMID_TEST_TOKENS", raising=False)
     storage = _storage(tmp_path)
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok([_row()])))
+    provider = _provider(storage, _routes(_user_ok(), _usage_ok(_usage())))
     result = await provider.refresh(force=True)
     assert result.errors == ["missing_token"]
     assert provider.status().error_counts.get("missing_token") == 1
@@ -297,7 +391,7 @@ async def test_missing_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 async def test_identity_401(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     storage = _storage(tmp_path)
-    provider = _provider(storage, _routes(401, _usage_ok([_row()])))
+    provider = _provider(storage, _routes(401, _usage_ok(_usage())))
     result = await provider.refresh(force=True)
     assert "identity_failed" in result.errors
     assert provider.buckets() == []
@@ -309,7 +403,7 @@ async def test_usage_403_is_permission_denied_keeps_last_good(
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     storage = _storage(tmp_path)
-    good = _provider(storage, _routes(_user_ok(), _usage_ok([_row()])))
+    good = _provider(storage, _routes(_user_ok(), _usage_ok(_usage())))
     await good.refresh(force=True)
     await good.aclose()
     # A new refresh where usage returns 403 must keep the last-good snapshot.
@@ -373,7 +467,7 @@ async def test_multi_pat_same_owner_deduped(
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a, tok_b , tok_a")
     storage = _storage(tmp_path)
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok([_row()])))
+    provider = _provider(storage, _routes(_user_ok(), _usage_ok(_usage())))
     result = await provider.refresh(force=True)
     # tok_a deduped: two distinct tokens, both same owner -> one bucket.
     assert result.ok_count == 2
@@ -392,7 +486,7 @@ async def test_multi_pat_distinct_owners(
         email = _EMAIL if token == "tok_a" else "second@x.com"
         if request.url.path == "/api/v1/user":
             return httpx.Response(200, json=_user_ok(email))
-        return httpx.Response(200, json=_usage_ok([_row(), _row(email="second@x.com")]))
+        return httpx.Response(200, json=_usage_ok(_usage()))
 
     provider = _provider(storage, handler)
     result = await provider.refresh(force=True)
@@ -414,7 +508,7 @@ async def test_one_pat_fails_other_succeeds(
             return httpx.Response(401)
         if request.url.path == "/api/v1/user":
             return httpx.Response(200, json=_user_ok())
-        return httpx.Response(200, json=_usage_ok([_row()]))
+        return httpx.Response(200, json=_usage_ok(_usage()))
 
     provider = _provider(storage, handler)
     result = await provider.refresh(force=True)
@@ -434,7 +528,7 @@ async def test_removed_pat_account_cleanup(
         email = _EMAIL if token == "tok_a" else "second@x.com"
         if request.url.path == "/api/v1/user":
             return httpx.Response(200, json=_user_ok(email))
-        return httpx.Response(200, json=_usage_ok([_row(), _row(email="second@x.com")]))
+        return httpx.Response(200, json=_usage_ok(_usage()))
 
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a,tok_b")
     provider = _provider(storage, handler)
@@ -454,7 +548,7 @@ async def test_no_secret_leak_in_store_or_result(
     sentinel = "lm_pat_live_SENTINEL_SECRET_9f2c"
     monkeypatch.setenv("LUMID_TEST_TOKENS", sentinel)
     storage = _storage(tmp_path)
-    provider = _provider(storage, _routes(_user_ok(), _usage_ok([_row()])))
+    provider = _provider(storage, _routes(_user_ok(), _usage_ok(_usage())))
     result = await provider.refresh(force=True)
     # Not in the refresh result / status.
     assert sentinel not in result.model_dump_json()
@@ -492,10 +586,10 @@ def _models() -> dict[str, Any]:
 
 
 async def _bucket(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: dict[str, Any]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: dict[str, Any]
 ) -> Any:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
-    provider = _provider(_storage(tmp_path), _routes(_user_ok(), _usage_ok([row])))
+    provider = _provider(_storage(tmp_path), _routes(_user_ok(), _usage_ok(data)))
     try:
         result = await provider.refresh(force=True)
         assert result.ok_count == 1
@@ -507,8 +601,8 @@ async def _bucket(
 async def test_cost_and_models_projected_to_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row = _row() | {"cost_cents_7d": 17_570, "models": _models(), "providers": {}}
-    metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
+    data = _usage() | {"cost_cents_7d": 17_570, "models": _models(), "providers": {}}
+    metadata = (await _bucket(tmp_path, monkeypatch, data)).metadata
     assert metadata.total_cost_7d == 175.7
     assert metadata.model_breakdown is not None
     assert {m.model: (m.tokens, m.cost) for m in metadata.model_breakdown} == {
@@ -521,7 +615,7 @@ async def test_cost_and_models_projected_to_metadata(
 async def test_absent_cost_and_models_are_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    metadata = (await _bucket(tmp_path, monkeypatch, _row())).metadata
+    metadata = (await _bucket(tmp_path, monkeypatch, _usage())).metadata
     assert metadata.total_cost_7d is None
     assert metadata.model_breakdown is None
 
@@ -529,18 +623,18 @@ async def test_absent_cost_and_models_are_none(
 async def test_empty_models_and_zero_cost_are_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row = _row() | {"cost_cents_7d": 0, "models": {}}
-    metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
+    data = _usage() | {"cost_cents_7d": 0, "models": {}}
+    metadata = (await _bucket(tmp_path, monkeypatch, data)).metadata
     assert metadata.total_cost_7d == 0.0
     assert metadata.model_breakdown == []
 
 
 @pytest.mark.parametrize("models", [None, "oops", ["a", "b"], 3])
-async def test_unusable_models_do_not_fail_the_row(
+async def test_unusable_models_do_not_fail_the_read(
     models: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row = _row() | {"cost_cents_7d": "n/a", "models": models}
-    bucket = await _bucket(tmp_path, monkeypatch, row)
+    data = _usage() | {"cost_cents_7d": "n/a", "models": models}
+    bucket = await _bucket(tmp_path, monkeypatch, data)
     assert bucket.metadata.total_cost_7d is None
     assert bucket.metadata.model_breakdown is None
     assert bucket.metadata.requests_7d == 355
@@ -549,7 +643,7 @@ async def test_unusable_models_do_not_fail_the_row(
 async def test_unusable_model_entries_are_dropped_or_blanked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row = _row() | {
+    data = _usage() | {
         "models": {
             "ok": {"tokens_7d": 5, "cost_cents_7d": 250},
             "bad-figures": {"tokens_7d": "x", "cost_cents_7d": True},
@@ -557,7 +651,7 @@ async def test_unusable_model_entries_are_dropped_or_blanked(
             "": {"tokens_7d": 9, "cost_cents_7d": 9},
         }
     }
-    metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
+    metadata = (await _bucket(tmp_path, monkeypatch, data)).metadata
     assert metadata.model_breakdown is not None
     assert [(m.model, m.tokens, m.cost) for m in metadata.model_breakdown] == [
         ("ok", 5, 2.5),
@@ -568,13 +662,13 @@ async def test_unusable_model_entries_are_dropped_or_blanked(
 async def test_users_own_caps_set_the_token_limits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row = _row(five=1_240_000, seven=1_350_000) | {
+    data = _usage(five=1_240_000, seven=1_350_000) | {
         "cap_5h": 1_500_000,
         "cap_7d": 15_000_000,
         "cap_unlimited": False,
     }
     windows = {
-        w.id: w for w in (await _bucket(tmp_path, monkeypatch, row)).snapshot.windows
+        w.id: w for w in (await _bucket(tmp_path, monkeypatch, data)).snapshot.windows
     }
     five, seven = windows["lumid-five-hour"], windows["lumid-seven-day"]
     assert (five.limit_tokens, five.remaining_tokens) == (1_500_000, 260_000)
@@ -584,18 +678,17 @@ async def test_users_own_caps_set_the_token_limits(
 async def test_each_window_takes_its_own_cap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row = _row(five=1_240_000, seven=1_350_000) | {"cap_5h": 1_500_000}
-    windows = {
-        w.id: w for w in (await _bucket(tmp_path, monkeypatch, row)).snapshot.windows
-    }
-    assert windows["lumid-five-hour"].limit_tokens == 1_500_000
-    assert windows["lumid-seven-day"].limit_tokens == 20_000_000
+    bucket = await _bucket(
+        tmp_path, monkeypatch, _usage() | {"cap_5h": 1_500_000, "cap_7d": None}
+    )
+    short, seven = bucket.snapshot.windows
+    assert short.limit_tokens == 1_500_000
+    assert (seven.limit_tokens, seven.remaining_tokens) == (None, None)
 
 
 @pytest.mark.parametrize(
     "caps",
     [
-        {},
         {"cap_5h": None, "cap_7d": None},
         {"cap_5h": 0, "cap_7d": -1},
         {"cap_5h": "big", "cap_7d": "bigger"},
@@ -604,25 +697,25 @@ async def test_each_window_takes_its_own_cap(
         {"cap_5h": 1_500_000, "cap_7d": 15_000_000, "cap_unlimited": True},
     ],
 )
-async def test_common_caps_stand_in_without_usable_user_caps(
+async def test_no_limit_is_shown_without_a_usable_cap(
     caps: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row = _row(five=1_240_000, seven=1_350_000) | caps
-    windows = {
-        w.id: w for w in (await _bucket(tmp_path, monkeypatch, row)).snapshot.windows
-    }
-    assert windows["lumid-five-hour"].limit_tokens == 2_000_000
-    assert windows["lumid-five-hour"].remaining_tokens == 760_000
-    assert windows["lumid-seven-day"].limit_tokens == 20_000_000
+    data = _usage(five=1_240_000, seven=1_350_000) | caps
+    windows = (await _bucket(tmp_path, monkeypatch, data)).snapshot.windows
+    assert [(w.limit_tokens, w.remaining_tokens) for w in windows] == [
+        (None, None),
+        (None, None),
+    ]
+    assert [w.used_tokens for w in windows] == [1_240_000, 1_350_000]
 
 
 async def test_caps_at_the_ends_of_the_usable_range_are_used(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     largest = 2.0**63 - 1024
-    row = _row() | {"cap_5h": 1, "cap_7d": largest}
+    data = _usage() | {"cap_5h": 1, "cap_7d": largest}
     windows = {
-        w.id: w for w in (await _bucket(tmp_path, monkeypatch, row)).snapshot.windows
+        w.id: w for w in (await _bucket(tmp_path, monkeypatch, data)).snapshot.windows
     }
     assert windows["lumid-five-hour"].limit_tokens == 1
     assert windows["lumid-seven-day"].limit_tokens == int(largest)
@@ -645,7 +738,7 @@ async def test_an_account_read_is_stamped_with_the_attempt_that_read_it(
             await release.wait()
         if forbidden[0]:
             return httpx.Response(403, json={"ret_code": 1})
-        return httpx.Response(200, json=_usage_ok([_row()]))
+        return httpx.Response(200, json=_usage_ok(_usage()))
 
     provider = _provider(_storage(tmp_path), handler)
     try:
@@ -681,9 +774,13 @@ async def test_an_account_read_is_stamped_with_the_attempt_that_read_it(
 async def test_a_non_boolean_unlimited_flag_is_ignored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row = _row() | {"cap_5h": 1_500_000, "cap_7d": 15_000_000, "cap_unlimited": "yes"}
+    data = _usage() | {
+        "cap_5h": 1_500_000,
+        "cap_7d": 15_000_000,
+        "cap_unlimited": "yes",
+    }
     windows = {
-        w.id: w for w in (await _bucket(tmp_path, monkeypatch, row)).snapshot.windows
+        w.id: w for w in (await _bucket(tmp_path, monkeypatch, data)).snapshot.windows
     }
     assert windows["lumid-five-hour"].limit_tokens == 1_500_000
 
@@ -691,11 +788,11 @@ async def test_a_non_boolean_unlimited_flag_is_ignored(
 async def test_fractional_cents_are_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row = _row() | {
+    data = _usage() | {
         "cost_cents_7d": 0.4,
         "models": {"tiny": {"tokens_7d": 10, "cost_cents_7d": 0.4}},
     }
-    metadata = (await _bucket(tmp_path, monkeypatch, row)).metadata
+    metadata = (await _bucket(tmp_path, monkeypatch, data)).metadata
     assert metadata.total_cost_7d == pytest.approx(0.004)
     assert metadata.model_breakdown is not None
     assert metadata.model_breakdown[0].cost == pytest.approx(0.004)
@@ -705,7 +802,7 @@ async def test_non_finite_fractional_and_oversized_figures_are_unusable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
-    row = _row() | {
+    data = _usage() | {
         "cap_5h": "INF",
         "cost_cents_7d": "INF",
         "models": {
@@ -713,7 +810,7 @@ async def test_non_finite_fractional_and_oversized_figures_are_unusable(
             "huge": {"tokens_7d": 10**400, "cost_cents_7d": 10**400},
         },
     }
-    body = json.dumps(_usage_ok([row])).replace('"INF"', "1e999")
+    body = json.dumps(_usage_ok(data)).replace('"INF"', "1e999")
     provider = _provider(_storage(tmp_path), _routes(_user_ok(), body))
     try:
         result = await provider.refresh(force=True)
@@ -721,7 +818,7 @@ async def test_non_finite_fractional_and_oversized_figures_are_unusable(
         bucket = provider.buckets()[0]
     finally:
         await provider.aclose()
-    assert bucket.snapshot.windows[0].limit_tokens == 2_000_000
+    assert bucket.snapshot.windows[0].limit_tokens is None
     assert bucket.metadata.total_cost_7d is None
     assert bucket.metadata.model_breakdown is not None
     assert [(m.tokens, m.cost) for m in bucket.metadata.model_breakdown] == [

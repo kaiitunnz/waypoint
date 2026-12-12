@@ -624,7 +624,7 @@ async def _bucket(
 async def test_cost_and_models_projected_to_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    data = _usage() | {"cost_cents_7d": 17_570, "models": _models(), "providers": {}}
+    data = _usage() | {"cost_cents_7d": 17_570, "models": _models()}
     metadata = (await _bucket(tmp_path, monkeypatch, data)).metadata
     assert metadata.total_cost_7d == 175.7
     assert metadata.model_breakdown is not None
@@ -1093,6 +1093,31 @@ async def test_two_tokens_of_one_account_publish_the_one_whose_listing_was_read(
         await provider.aclose()
 
 
+@pytest.mark.parametrize("tokens", ["tok_plain,tok_admin", "tok_admin,tok_plain"])
+async def test_an_unreadable_listing_beats_a_refused_one_between_two_tokens(
+    tokens: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", tokens)
+    lumid = _Lumid()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = request.headers["Authorization"].removeprefix("Bearer ")
+        if request.url.path.endswith("claude-user-usage") and token == "tok_plain":
+            return httpx.Response(403, json={"ret_code": 1})
+        return lumid(request)
+
+    provider = _provider(_storage(tmp_path), handler)
+    try:
+        await provider.refresh(force=True)
+        lumid.listing = httpx.ReadTimeout("slow")
+        await provider.refresh(force=True)
+        (bucket,) = provider.buckets()
+        assert _opus(bucket) == _KEPT
+        assert bucket.metadata.last_ts == _LAST_REQUEST
+    finally:
+        await provider.aclose()
+
+
 async def test_a_failed_usage_read_does_not_wait_for_the_listing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1143,5 +1168,5 @@ async def test_the_slow_listing_gets_a_longer_read_timeout_than_the_other_calls(
     assert reads == {
         "/api/v1/user": 5.0,
         "/api/v1/me/claude-usage": 5.0,
-        "/api/v1/admin/claude-user-usage": 30.0,
+        "/api/v1/admin/claude-user-usage": 20.0,
     }

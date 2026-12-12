@@ -56,8 +56,9 @@ _DEFAULT_SHORT_WINDOW = ("4h", 4 * 60)
 _WINDOW_LABEL = re.compile(r"(\d{1,4})([hm])")
 _SEVEN_DAY_MINUTES = 7 * 24 * 60
 _MAX_CONCURRENCY = 4
-# Lumid computes its admin listing uncached in 6 to 11 s, which a 10 s timeout cuts off.
-_LISTING_TIMEOUT = 30.0
+# Lumid computes its admin listing uncached in 6 to 11 s, which a 10 s timeout cuts off;
+# `waypoint usage --refresh` gives up after 30 s, so the read stays under that.
+_LISTING_TIMEOUT = 20.0
 
 # Lumid's stand-in for a time it has none: the reset of a window with no usage, the last
 # request of an account that made none.
@@ -584,9 +585,9 @@ def _opus_window(
     row_reset: datetime | None,
 ) -> UsageWindow | None:
     cap = _usable_cap(limit)
-    # Shown only once Opus has been used, as Claude's own per-model windows are, and only
-    # while the row describes the account's current window: the listing is cached, and
-    # Lumid can reset a window early.
+    # Shown only once Opus has been used in the window, and only while the row describes
+    # the account's current window: the listing is cached, and Lumid can reset a window
+    # early.
     if (
         cap is None
         or used is None

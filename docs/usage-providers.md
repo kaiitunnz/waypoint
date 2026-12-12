@@ -36,7 +36,7 @@ Opus in that window. Each carries the scope `Opus` and resets with the account's
 window. Lumid caches the listing and can reset a window early, so a row counts
 only while its reset for the window equals the account's own.
 
-The listing is optional, may take up to 30 seconds, and a failed read never fails
+The listing is optional, may take up to 20 seconds, and a failed read never fails
 the refresh. When it cannot be read just now, the account keeps its last Opus
 windows while they belong to its current window, and its last request. When
 Lumid refuses the PAT, or the listing has no row for the account, the Opus

@@ -18,6 +18,7 @@ import {
 
 // ─── Account windows ───
 
+// "5h" is the short window, 5 hours long for every agent and 4 for Lumid.
 export type UsageWindowKind = "5h" | "weekly";
 
 type WindowSource = { snapshot: { windows: UsageWindow[] } };
@@ -25,7 +26,10 @@ type WindowSource = { snapshot: { windows: UsageWindow[] } };
 export function findUsageWindow(bucket: WindowSource, kind: UsageWindowKind): UsageWindow | null {
   for (const window of bucket.snapshot.windows) {
     const label = (window.label || "").toLowerCase();
-    if (kind === "5h" && (label.includes("5h") || window.window_minutes === 300)) {
+    if (
+      kind === "5h" &&
+      (/\b[45]h\b/.test(label) || window.window_minutes === 300 || window.window_minutes === 240)
+    ) {
       return window;
     }
     if (
@@ -36,6 +40,11 @@ export function findUsageWindow(bucket: WindowSource, kind: UsageWindowKind): Us
     }
   }
   return null;
+}
+
+// "4h" for a four-hour window, else "5h".
+export function shortWindowLabel(window: UsageWindow | null): "4h" | "5h" {
+  return window?.window_minutes === 240 ? "4h" : "5h";
 }
 
 export function bucketPeak(bucket: WindowSource): number {
@@ -71,7 +80,7 @@ export function formatResetsIn(iso: string | null | undefined, now: number = ser
 
 export interface WindowReading {
   kind: UsageWindowKind;
-  label: "5H" | "WK";
+  label: "4H" | "5H" | "WK";
   percent: number;
   tone: UsageTone;
   // "1h 12m", or the backend's own description when it gives no reset time.
@@ -83,7 +92,7 @@ function readWindow(kind: UsageWindowKind, window: UsageWindow | null, now: numb
   if (!window || percent === null) return null;
   return {
     kind,
-    label: kind === "5h" ? "5H" : "WK",
+    label: kind === "weekly" ? "WK" : shortWindowLabel(window) === "4h" ? "4H" : "5H",
     percent,
     tone: usageTone(percent),
     resetsIn: formatResetsIn(window.resets_at, now) ?? window.reset_description ?? null,
@@ -100,7 +109,7 @@ export interface ConstrainedWindow extends WindowReading {
   accountLabel: string;
 }
 
-// The window closest to its limit across every account; the 5-hour window wins a tie.
+// The window closest to its limit across every account; the short window wins a tie.
 export function mostConstrainedWindow(
   buckets: UsageDashboardBucket[],
   now: number = serverNow(),

@@ -12,7 +12,7 @@ export function ProviderDetails({ details }: { details: ProviderDetailsView }) {
   const cost = models.some((model) => model.cost !== null);
   return (
     <div className={styles.details}>
-      <CardHeading>Last 7 days</CardHeading>
+      <CardHeading>Last 7 days, all models</CardHeading>
       {stats.length > 0 ? (
         <dl className={styles.stats}>
           {stats.map((stat) => (

@@ -50,7 +50,7 @@ export function formatAgo(iso: string | null | undefined, now: number = serverNo
 
 export interface UsageWindowView {
   id: string;
-  // "5-hour" and "Weekly" for the two kinds every agent reports; any other window keeps its own label.
+  // "5-hour" (Lumid's "4-hour") and "Weekly" for the two kinds every agent reports; any other window keeps its own label.
   title: string;
   // Null when the API gives none: an empty track and a dash.
   percent: number | null;
@@ -66,6 +66,7 @@ export interface UsageWindowView {
 
 // The labels the agents and Lumid report for the two shared kinds.
 const KNOWN_TITLES = new Map([
+  ["4h", "4-hour"],
   ["5h", "5-hour"],
   ["weekly", "Weekly"],
   ["7d", "Weekly"],

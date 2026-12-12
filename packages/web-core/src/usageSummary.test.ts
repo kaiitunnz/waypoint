@@ -21,6 +21,7 @@ import {
   orderBucketsWorstFirst,
   overallUsageTone,
   providerHealthLine,
+  shortWindowLabel,
   summarizeChannels,
   summarizeScheduled,
   unresolvedProviderHealth,
@@ -81,6 +82,23 @@ describe("usage windows", () => {
     expect(
       findUsageWindow(sessionBucket("x", [window({ label: "x", window_minutes: 10080 })]), "weekly"),
     ).not.toBeNull();
+  });
+
+  it("finds and labels Lumid's 4h window, ahead of its Opus quota", () => {
+    const bucket = sessionBucket("x", [
+      window({ id: "short", label: "4h", window_minutes: 240, used_percent: 16 }),
+      window({ id: "week", label: "7d", window_minutes: 10080, used_percent: 6 }),
+      window({ id: "short-opus", label: "4h Opus", window_minutes: 240, used_percent: 2 }),
+      window({ id: "week-opus", label: "Weekly Opus", window_minutes: 10080, used_percent: 1 }),
+    ]);
+    expect(findUsageWindow(bucket, "5h")?.id).toBe("short");
+    expect(findUsageWindow(bucket, "weekly")?.id).toBe("week");
+    expect(accountWindows(bucket, NOW).map((reading) => [reading.label, reading.percent])).toEqual([
+      ["4H", 16],
+      ["WK", 6],
+    ]);
+    expect(shortWindowLabel(findUsageWindow(bucket, "5h"))).toBe("4h");
+    expect(shortWindowLabel(null)).toBe("5h");
   });
 
   it("orders accounts worst-first by their peak window", () => {

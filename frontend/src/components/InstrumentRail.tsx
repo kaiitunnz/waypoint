@@ -15,6 +15,7 @@ import {
   findUsageWindow,
   orderBucketsWorstFirst,
   overallUsageTone,
+  shortWindowLabel,
   summarizeChannels,
   summarizeScheduled,
   unresolvedProviderHealth,
@@ -179,7 +180,10 @@ function TelemetryTile({
                   {bucketSourceLabel(bucket, catalog)}
                 </span>
               </span>
-              <UsageWindowMeter label="5h" window={findUsageWindow(bucket, "5h")} />
+              <UsageWindowMeter
+                label={shortWindowLabel(findUsageWindow(bucket, "5h"))}
+                window={findUsageWindow(bucket, "5h")}
+              />
               <UsageWindowMeter label="wk" window={findUsageWindow(bucket, "weekly")} />
             </li>
           ))}

@@ -127,10 +127,20 @@ describe("usageWindowViews", () => {
         win({ id: "c", label: "7d" }),
         win({ id: "d", label: "Weekly Opus" }),
         win({ id: "e", label: "5H" }),
+        win({ id: "f", label: "4h" }),
+        win({ id: "g", label: "4h Opus" }),
       ],
       NOW,
     );
-    expect(views.map((view) => view.title)).toEqual(["5-hour", "Weekly", "Weekly", "Weekly Opus", "5-hour"]);
+    expect(views.map((view) => view.title)).toEqual([
+      "5-hour",
+      "Weekly",
+      "Weekly",
+      "Weekly Opus",
+      "5-hour",
+      "4-hour",
+      "4h Opus",
+    ]);
   });
 
   it("falls back to the id for an empty label and to Window for neither", () => {

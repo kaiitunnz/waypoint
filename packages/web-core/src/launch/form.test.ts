@@ -19,7 +19,7 @@ import {
   withInheritedEnv,
   type LaunchFormContext,
 } from "./form";
-import { editEnvValue, stageEnvRemoval } from "./env";
+import { addEnvEntry, editEnvValue, stageEnvRemoval, updateEnvEntry } from "./env";
 import { sourceEnvEntries, type LaunchSession } from "./sessionSource";
 
 const catalog = buildCatalog(launchCatalogDescriptors());
@@ -328,6 +328,17 @@ describe("starting from a session", () => {
   it("drops late rows once the form has left the session", () => {
     const left = changeAgent(applySessionSource(initialLaunchForm("codex", "/home", context), session, context), "codex", context);
     expect(withInheritedEnv(left, "s1", rows)).toBe(left);
+  });
+
+  it("keeps the rows the person added before the read answered, after the inherited ones, with ids of their own", () => {
+    const filled = applySessionSource(initialLaunchForm("codex", "/home", context), session, context);
+    const added = updateEnvEntry(addEnvEntry(filled.envEntries), 1, { key: "FOO", value: "bar" });
+    const form = withInheritedEnv({ ...filled, envEntries: added }, "s1", rows);
+    expect(form.envEntries.map((entry) => entry.key)).toEqual(["GH_TOKEN", "UV_CACHE_DIR", "FOO"]);
+    expect(new Set(form.envEntries.map((entry) => entry.id)).size).toBe(3);
+    const request = createSessionRequest(form, launchCapabilities(form, context, null), null, null);
+    expect(request.inherit_launch_env).toEqual({ session_id: "s1", keys: ["GH_TOKEN", "UV_CACHE_DIR"] });
+    expect(request.launch_env).toEqual({ FOO: "bar" });
   });
 
   it("sends the kept keys, never a value, and the form's own values apart from them", () => {

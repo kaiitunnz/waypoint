@@ -128,9 +128,13 @@ export function applySessionSource(state: LaunchFormState, session: LaunchSessio
   return { ...filled, permissionMode: session.permission_mode || DEFAULT_PERMISSION_MODE, inheritFrom: session.id };
 }
 
-// The inherited rows, unless the form has left the session since (another agent or target).
+// The inherited rows, unless the form has left the session since (another agent or target). Rows the
+// person added before they arrived stay, after them, and keep their ids.
 export function withInheritedEnv(state: LaunchFormState, sessionId: string, entries: EnvEntry[]): LaunchFormState {
-  return state.inheritFrom === sessionId ? { ...state, envEntries: entries } : state;
+  if (state.inheritFrom !== sessionId) return state;
+  const taken = state.envEntries.reduce((max, entry) => Math.max(max, entry.id), 0);
+  const inherited = entries.map((entry, index) => ({ ...entry, id: taken + index + 1 }));
+  return { ...state, envEntries: [...inherited, ...state.envEntries] };
 }
 
 export function effortOptionsFor(modelInfo: BackendModelListResponse | null, model: string): string[] {

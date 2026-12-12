@@ -124,7 +124,7 @@ export function createDraftStore({ storage = browserStorage, now = Date.now, idl
     schedulePrune();
   }
 
-  // For a send that did not go: keeps its text unless newer text is stored. Whether it stored the text.
+  // For a send that did not go: keeps its text unless newer text is stored, which returns false.
   function restore(host: string, sessionId: string, text: string): boolean {
     if (read(host, sessionId) !== "") return false;
     write(host, sessionId, text);
@@ -205,10 +205,14 @@ export class DraftWriter {
     this.sending = null;
     if (text === null) return;
     if (sent) {
-      if (!this.disposed && this.text === text) {
-        this.text = kept;
-        this.schedule();
+      if (this.text !== text) return;
+      if (this.disposed) {
+        // The field went with the text still in it: it keeps `kept`, which nothing else stores.
+        if (kept !== "") this.store.restore(this.host, this.sessionId, kept);
+        return;
       }
+      this.text = kept;
+      this.schedule();
       return;
     }
     if (!this.disposed) {

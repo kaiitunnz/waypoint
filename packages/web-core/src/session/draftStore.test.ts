@@ -137,10 +137,10 @@ describe("draft store", () => {
 
   it("restores a text only where nothing is stored", () => {
     const { store } = setup();
-    store.restore(HOST, "s1", "failed");
+    expect(store.restore(HOST, "s1", "failed")).toBe(true);
     expect(store.read(HOST, "s1")).toBe("failed");
     store.write(HOST, "s1", "newer");
-    store.restore(HOST, "s1", "failed again");
+    expect(store.restore(HOST, "s1", "failed again")).toBe(false);
     expect(store.read(HOST, "s1")).toBe("newer");
   });
 
@@ -336,6 +336,16 @@ describe("draft writer", () => {
     draft.set("next more");
     draft.dispose();
     expect(store.read(HOST, "s1")).toBe("next more");
+  });
+
+  it("stores what the field kept of a send that went after the person left", () => {
+    const { draft, timers, store } = writer();
+    draft.set("edited");
+    timers.advance(500);
+    draft.hold();
+    draft.dispose();
+    draft.release(true, "edited");
+    expect(store.read(HOST, "s1")).toBe("edited");
   });
 
   it("stores nothing for a send that went and ends after the person left", () => {

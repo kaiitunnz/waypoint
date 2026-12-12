@@ -84,9 +84,15 @@ interface LaunchDialogProps {
 export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill }: LaunchDialogProps) {
   if (!request) return null;
   if (!launch.ready || over?.waiting) {
+    // A form over a session says why it cannot open; the home's keeps waiting.
+    const failure = over && launch.error !== null ? launch.error : null;
     return (
       <Dialog open title={TITLES[request.mode]} onClose={onClose} returnFocus={returnFocus} size={fill ? "xl" : undefined} tall={fill}>
-        <p className={styles.loading}>Loading…</p>
+        {failure !== null ? (
+          <Notice message={`Couldn't load the launch settings: ${failure}`} retry={() => void launch.refresh()} />
+        ) : (
+          <p className={styles.loading}>Loading…</p>
+        )}
       </Dialog>
     );
   }
@@ -99,6 +105,36 @@ export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill
       returnFocus={returnFocus}
       fill={fill}
     />
+  );
+}
+
+interface NoticeProps {
+  message: string;
+  retry: (() => void) | null;
+  retryDisabled?: boolean;
+  dismiss?: (() => void) | null;
+}
+
+function Notice({ message, retry, retryDisabled = false, dismiss = null }: NoticeProps) {
+  return (
+    <div className={styles.notice} role="alert">
+      <span className={styles.noticeGlyph}>
+        <Icon name="alert" size={16} />
+      </span>
+      <p className={styles.noticeText}>{message}</p>
+      {retry ? (
+        <ActionChip icon="refresh" disabled={retryDisabled} onClick={retry}>
+          Retry
+        </ActionChip>
+      ) : (
+        <span />
+      )}
+      {dismiss ? (
+        <IconButton label="Dismiss" size="sm" onClick={dismiss}>
+          <Icon name="close" size={16} />
+        </IconButton>
+      ) : null}
+    </div>
   );
 }
 
@@ -314,24 +350,7 @@ function LaunchSurface({
         ? { message: failure.message, retry: failure.retry ? submit : null, retryDisabled: busy || blocked, dismiss: () => setFailure(null) }
         : null;
   const notice = problem ? (
-    <div className={styles.notice} role="alert">
-      <span className={styles.noticeGlyph}>
-        <Icon name="alert" size={16} />
-      </span>
-      <p className={styles.noticeText}>{problem.message}</p>
-      {problem.retry ? (
-        <ActionChip icon="refresh" disabled={problem.retryDisabled} onClick={problem.retry}>
-          Retry
-        </ActionChip>
-      ) : (
-        <span />
-      )}
-      {problem.dismiss ? (
-        <IconButton label="Dismiss" size="sm" onClick={problem.dismiss}>
-          <Icon name="close" size={16} />
-        </IconButton>
-      ) : null}
-    </div>
+    <Notice message={problem.message} retry={problem.retry} retryDisabled={problem.retryDisabled} dismiss={problem.dismiss} />
   ) : null;
 
   const footer = (

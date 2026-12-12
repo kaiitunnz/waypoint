@@ -49,7 +49,8 @@ _BASE_URL = "https://lum.id"
 _USER_PATH = "/api/v1/user"
 _USAGE_PATH = "/api/v1/me/claude-usage"
 _LISTING_PATH = "/api/v1/admin/claude-user-usage"
-_DEFAULT_SHORT_WINDOW_HOURS = 5
+_DEFAULT_SHORT_WINDOW = ("4h", 4 * 60)
+_WINDOW_LABEL = re.compile(r"(\d{1,4})([hm])")
 _SEVEN_DAY_MINUTES = 7 * 24 * 60
 _MAX_CONCURRENCY = 4
 
@@ -93,9 +94,15 @@ def _flag(value: Any) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def _empty_is_none(value: Any) -> Any:
+    # The reset of an idle window is "", not an omitted field.
+    return None if value == "" else value
+
+
 _Number = Annotated[float | None, BeforeValidator(_finite_number)]
 _Count = Annotated[int | None, BeforeValidator(_whole_number)]
 _Flag = Annotated[bool | None, BeforeValidator(_flag)]
+_Reset = Annotated[datetime | None, BeforeValidator(_empty_is_none)]
 
 
 class _ModelUsage(BaseModel):
@@ -110,8 +117,8 @@ class _UsageData(BaseModel):
     seven_day_tokens: int
     five_hour_pct: float
     seven_day_pct: float
-    five_hour_reset: datetime | None = None
-    seven_day_reset: datetime | None = None
+    five_hour_reset: _Reset = None
+    seven_day_reset: _Reset = None
     # The ``five_hour_*`` fields describe a window of this length, whatever their name says.
     short_window_label: Any = None
     # An unusable value below reads as None so the limits above survive.
@@ -368,18 +375,18 @@ class LumidUsageProvider:
         row: _ListingRow | None,
         observed_at: datetime,
     ) -> ProviderUsageSnapshot:
-        short_hours = _short_window_hours(usage.short_window_label)
+        short_label, short_minutes = _short_window(usage.short_window_label)
         short_cap = _usable_cap(usage.cap_5h, usage.cap_unlimited)
         seven_cap = _usable_cap(usage.cap_7d, usage.cap_unlimited)
         windows = [
             UsageWindow(
                 id="lumid-five-hour",
-                label=f"{short_hours}h",
+                label=short_label,
                 used_percent=usage.five_hour_pct,
                 used_tokens=usage.five_hour_tokens,
                 limit_tokens=short_cap,
                 remaining_tokens=_remaining(short_cap, usage.five_hour_tokens),
-                window_minutes=short_hours * 60,
+                window_minutes=short_minutes,
                 resets_at=usage.five_hour_reset,
             ),
             UsageWindow(
@@ -397,7 +404,7 @@ class LumidUsageProvider:
             # The Opus quota sits inside the pool's and resets with it.
             windows += _opus_window(
                 windows[0],
-                f"{short_hours}h Opus",
+                f"{short_label} Opus",
                 row.opus_five_hour_tokens,
                 row.opus_five_hour_limit,
             )
@@ -479,9 +486,14 @@ class LumidUsageProvider:
         )
 
 
-def _short_window_hours(label: Any) -> int:
-    match = re.fullmatch(r"([1-9]\d?)h", label) if isinstance(label, str) else None
-    return int(match[1]) if match else _DEFAULT_SHORT_WINDOW_HOURS
+def _short_window(label: Any) -> tuple[str, int]:
+    """The label Lumid reports for its short window (``4h``, ``90m``) and its length in
+    minutes; 4 hours without a usable one."""
+    match = _WINDOW_LABEL.fullmatch(label.strip()) if isinstance(label, str) else None
+    if match is None:
+        return _DEFAULT_SHORT_WINDOW
+    minutes = int(match[1]) * (60 if match[2] == "h" else 1)
+    return (match[0], minutes) if minutes > 0 else _DEFAULT_SHORT_WINDOW
 
 
 def _usable_cap(cap: float | None, unlimited: bool | None) -> int | None:

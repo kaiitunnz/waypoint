@@ -34,25 +34,23 @@ def _usage_ok(data: dict[str, Any]) -> dict[str, Any]:
 def _usage(
     five: int = 1_240_000,
     seven: int = 1_350_000,
-    five_reset: str | None = None,
-    seven_reset: str | None = None,
+    five_reset: str = "",
+    seven_reset: str = "",
 ) -> dict[str, Any]:
-    data: dict[str, Any] = {
+    # Lumid's own shape: both resets are always present, and "" marks an idle window.
+    return {
         "five_hour_tokens": five,
         "seven_day_tokens": seven,
         "five_hour_pct": five / 2_000_000 * 100,
         "seven_day_pct": seven / 20_000_000 * 100,
+        "five_hour_reset": five_reset,
+        "seven_day_reset": seven_reset,
         "cap_5h": 2_000_000,
         "cap_7d": 20_000_000,
         "cap_unlimited": False,
         "short_window_label": "4h",
         "requests_7d": 355,
     }
-    if five_reset is not None:
-        data["five_hour_reset"] = five_reset
-    if seven_reset is not None:
-        data["seven_day_reset"] = seven_reset
-    return data
 
 
 def _routes(
@@ -157,15 +155,25 @@ async def test_account_label_is_the_lowercased_email(
     await provider.aclose()
 
 
+_NO_LABEL = object()
+
+
 @pytest.mark.parametrize(
     ("reported", "label", "minutes"),
     [
         ("4h", "4h", 240),
+        ("90m", "90m", 90),
         ("5h", "5h", 300),
-        (None, "5h", 300),
-        ("soon", "5h", 300),
-        ("0h", "5h", 300),
-        (4, "5h", 300),
+        ("12h", "12h", 720),
+        (_NO_LABEL, "4h", 240),
+        (None, "4h", 240),
+        ("", "4h", 240),
+        ("soon", "4h", 240),
+        ("0h", "4h", 240),
+        ("0m", "4h", 240),
+        ("1m30s", "4h", 240),
+        ("-4h", "4h", 240),
+        (4, "4h", 240),
     ],
 )
 async def test_short_window_takes_the_length_lumid_reports(
@@ -175,9 +183,12 @@ async def test_short_window_takes_the_length_lumid_reports(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    bucket = await _bucket(
-        tmp_path, monkeypatch, _usage() | {"short_window_label": reported}
-    )
+    data = _usage()
+    if reported is _NO_LABEL:
+        del data["short_window_label"]
+    else:
+        data["short_window_label"] = reported
+    bucket = await _bucket(tmp_path, monkeypatch, data)
     short, seven = bucket.snapshot.windows
     assert (short.id, short.label, short.window_minutes) == (
         "lumid-five-hour",
@@ -358,6 +369,30 @@ async def test_sentinel_reset_is_hidden_independently(
     await provider.aclose()
 
 
+@pytest.mark.parametrize(
+    ("five_reset", "seven_reset"),
+    [
+        ("", "2026-08-01T00:00:00Z"),
+        ("2026-07-27T05:00:00Z", ""),
+        ("", ""),
+    ],
+    ids=["short idle", "weekly idle", "both idle"],
+)
+async def test_an_idle_window_has_no_reset_and_keeps_the_reading(
+    five_reset: str,
+    seven_reset: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Lumid sends "" for the reset of a window with no usage, and the other window is unaffected.
+    data = _usage(five=0, seven=0, five_reset=five_reset, seven_reset=seven_reset)
+    bucket = await _bucket(tmp_path, monkeypatch, data)
+    short, seven = bucket.snapshot.windows
+    for window, reset in ((short, five_reset), (seven, seven_reset)):
+        assert window.used_tokens == 0
+        assert window.resets_at == (datetime.fromisoformat(reset) if reset else None)
+
+
 @pytest.mark.parametrize("reset", [None, "null"])
 async def test_absent_or_null_reset_hidden(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reset: str | None
@@ -365,9 +400,11 @@ async def test_absent_or_null_reset_hidden(
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     storage = _storage(tmp_path)
     data = _usage()
-    if reset == "null":
-        data["five_hour_reset"] = None
-        data["seven_day_reset"] = None
+    for key in ("five_hour_reset", "seven_day_reset"):
+        if reset == "null":
+            data[key] = None
+        else:
+            del data[key]
     provider = _provider(storage, _routes(_user_ok(), _usage_ok(data)))
     result = await provider.refresh(force=True)
     assert result.ok_count == 1

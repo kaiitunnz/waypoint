@@ -14,6 +14,7 @@ The API copies each named variable from the source session's private launch envi
 - **Explicit environment.** Naming at least one key makes `launch_env` explicit, so the agent's default environment is not added; the v2 launch form always sends its own rows. A request that names no key is unchanged.
 - **Refusals.** An unknown source session is a 404. The personal assistant, a key the source does not hold and a protected key are 400s. Messages name keys and never values.
 - **Protected keys.** `WAYPOINT_SESSION_ID` is owned by the runtime. While the source has an account profile, the agent's config-dir variable (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) is owned by that profile: a copy would start a launch on another account, or on Default, in the old account's directory. These are the `protected_launch_env_keys` that `launch-settings` returns.
+- **Targets.** The request's launch target is not compared with the source's: the API copies what the source holds. The v2 launch form offers the source only while it launches on the source's own target, as the variables belong to that host.
 - **Schedules.** A schedule copies the values when it is created, as a preset's values are copied. Later changes to the source session do not reach it.
 - **Presets.** A preset's values can be read back by the browser, so a client does not save inherited variables into one.
 

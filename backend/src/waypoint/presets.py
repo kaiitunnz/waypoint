@@ -10,8 +10,9 @@ Two concerns live here:
 * :class:`PresetManager` — CRUD orchestration over storage, id generation, and
   the single-default invariant.
 * :func:`resolve_session_create_request` / :func:`resolve_schedule_create_request`
-  — the boundary merge: overlay a preset under the explicit request fields and
-  re-validate into a strict request.
+  — the boundary merge: overlay a preset, and the variables inherited from a
+  session, under the explicit request fields and re-validate into a strict
+  request.
 """
 
 import secrets
@@ -303,6 +304,7 @@ def resolve_schedule_create_request(
     request: ScheduleLaunchRequest,
     inherited_env: Mapping[str, str] | None = None,
 ) -> tuple[ScheduleCreateRequest, SessionPresetRecord | None]:
+    """Merge the preset and the inherited env (see ``launch_env_inheritance``)."""
     preset = _select_preset(storage, request.preset_id, request.use_default_preset)
     merged = overlay_inherited_env(_merge(request, preset), inherited_env)
     try:

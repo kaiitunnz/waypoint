@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useCallback, useId, useRef, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { insertTrigger, useCommandCompletions } from "@waypoint/web-core/composer-completions";
@@ -8,6 +8,7 @@ import { attachFromPaste } from "@waypoint/web-core/fileDrop";
 import { useFileMentions } from "@waypoint/web-core/hooks/use-file-mentions";
 import { useAttachments } from "@waypoint/web-core/hooks/useAttachments";
 import { useFileDragVisible } from "@waypoint/web-core/hooks/useFileDragVisible";
+import { useSessionDraft } from "@waypoint/web-core/hooks/useSessionDraft";
 import type { SessionAttachment, SessionRecord } from "@waypoint/web-core/types";
 
 import { useToast } from "@/components/ui/Toast";
@@ -31,11 +32,13 @@ interface FieldOptions {
   mentions: boolean;
 }
 
-// A composer's text field with its attachments, completions and mentions.
+// A composer's text field with its attachments, completions and mentions. It opens with the
+// session's unsent text, which is kept on this device while the field holds it.
 export function useComposerField({ sessionId, attachmentsEnabled, commands, paths, mentions: mentionsEnabled }: FieldOptions) {
   const { host, token } = useShellData();
   const { toast } = useToast();
-  const [draft, setDraft] = useState("");
+  const stored = useSessionDraft(host, sessionId);
+  const { draft, setDraft } = stored;
   const field = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const menuId = useId();
@@ -76,6 +79,8 @@ export function useComposerField({ sessionId, attachmentsEnabled, commands, path
     attachmentsEnabled,
     draft,
     setDraft,
+    holdDraft: stored.hold,
+    releaseDraft: stored.release,
     field,
     fileInput,
     menuId,

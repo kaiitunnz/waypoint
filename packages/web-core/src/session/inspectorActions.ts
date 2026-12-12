@@ -2,6 +2,7 @@ import type { SessionRecord } from "../types";
 
 export type InspectorActionId =
   | "switch"
+  | "new"
   | "terminal"
   | "chat"
   | "files"
@@ -58,6 +59,7 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
   if (surface === "pane") return { tiles: [], foot: { reconnect, end } };
   const tiles: (InspectorAction | null)[] = [
     { id: "switch", label: "Switch" },
+    { id: "new", label: "New session" },
     hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
     hasFiles ? { id: "files", label: "Files" } : null,
     { id: "workspace", label: "Workspace" },

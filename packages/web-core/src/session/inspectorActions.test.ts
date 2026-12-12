@@ -27,7 +27,13 @@ describe("sessionEndAction", () => {
 
 describe("inspectorActions on the sheet", () => {
   it("lists every tile for a live chat session with a terminal pane", () => {
-    expect(ids()).toEqual(["switch", "terminal", "files", "workspace", "settings", "rename", "pin", "refresh", "terminate"]);
+    expect(ids()).toEqual(["switch", "new", "terminal", "files", "workspace", "settings", "rename", "pin", "refresh", "terminate"]);
+  });
+
+  it("puts New session right after Switch, on every view and for an exited session too", () => {
+    expect(tiles()[1]).toEqual({ id: "new", label: "New session" });
+    expect(ids({ view: "terminal", hasPane: false, hasFiles: false })[1]).toBe("new");
+    expect(ids({ session: exited, dormant: true })[1]).toBe("new");
   });
 
   it("offers Chat in the terminal view and no switch for a terminal-only or pane-less transport", () => {

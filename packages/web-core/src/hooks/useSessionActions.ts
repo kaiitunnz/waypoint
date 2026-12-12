@@ -11,6 +11,7 @@ import {
   setSessionTitle,
 } from "../api";
 import { revertTitle } from "../sessionActions";
+import { draftStore } from "../session/draftStore";
 import {
   applySessionState,
   forgetHistorySession,
@@ -93,6 +94,7 @@ export function useSessionActions(
           await deleteSession(host, token, sessionId);
           removeSessions((session) => session.id === sessionId);
           forgetHistorySession(host, sessionId);
+          draftStore.forget(host, sessionId);
           onRemoved?.();
         }, "failed to delete session"),
       removeExited: () =>

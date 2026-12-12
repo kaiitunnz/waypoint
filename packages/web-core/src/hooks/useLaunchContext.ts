@@ -25,6 +25,8 @@ import type {
 export interface LaunchContext {
   // False until `/api/me` has answered once and the catalog holds its agents.
   ready: boolean;
+  // Why the latest read failed, other than an expired login; `refresh` reads again.
+  error: string | null;
   catalog: BackendCatalog;
   defaults: LaunchDefaults;
   presets: SessionPresetSummary[];
@@ -53,20 +55,29 @@ export function useLaunchContext(
   onAuthFailure: () => void,
 ): LaunchContext {
   const [me, setMe] = useState<MeResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   // `isCurrent` drops a response that arrives after the host or token changed.
   const load = useCallback(
     async (isCurrent: () => boolean) => {
       try {
         const response = await fetchMe(host, token);
-        if (isCurrent()) setMe(response);
-      } catch (error) {
-        if (isCurrent() && isAuthError(error)) onAuthFailure();
+        if (isCurrent()) {
+          setMe(response);
+          setError(null);
+        }
+      } catch (failure) {
+        if (!isCurrent()) return;
+        if (isAuthError(failure)) onAuthFailure();
+        else setError(failure instanceof Error ? failure.message : "failed to load the launch settings");
       }
     },
     [host, token, onAuthFailure],
   );
-  const refresh = useCallback(() => load(() => true), [load]);
+  const refresh = useCallback(() => {
+    setError(null);
+    return load(() => true);
+  }, [load]);
 
   useEffect(() => {
     if (!host || !token) return;
@@ -75,6 +86,7 @@ export function useLaunchContext(
     return () => {
       current = false;
       setMe(null);
+      setError(null);
     };
   }, [host, token, load]);
 
@@ -132,6 +144,7 @@ export function useLaunchContext(
 
   return {
     ready: me !== null && (catalog.ids().length > 0 || !me.backends?.length),
+    error,
     catalog,
     defaults,
     presets: me?.session_presets ?? NO_PRESETS,

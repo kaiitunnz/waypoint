@@ -24,3 +24,20 @@ def validate_launch_env(value: Any) -> dict[str, str]:
 
 
 LaunchEnv = Annotated[dict[str, str], BeforeValidator(validate_launch_env)]
+
+# Set by the runtime on every launch.
+SESSION_ID_ENV_KEY = "WAYPOINT_SESSION_ID"
+
+
+def protected_launch_env_keys(
+    config_dir_env_var: str | None, account_profile_id: str | None
+) -> list[str]:
+    """Keys a client may not edit, remove or inherit.
+
+    The runtime owns ``WAYPOINT_SESSION_ID``. A selected profile owns the agent's
+    config-dir key: a copy of it would start a launch on the wrong account.
+    """
+    keys = [SESSION_ID_ENV_KEY]
+    if config_dir_env_var and account_profile_id:
+        keys.append(config_dir_env_var)
+    return keys

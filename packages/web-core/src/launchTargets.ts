@@ -23,3 +23,20 @@ export function resolveActiveTargetId(
 ): string {
   return targets.some((target) => target.id === storedId) ? storedId : "";
 }
+
+// Where a launch from an open session starts: a session on this host or on a target the backend
+// still lists keeps its place, and one on a target that is gone starts where the home does.
+export function resolveSessionTarget(
+  targets: LaunchTargetSummary[],
+  sessionTargetId: string | null | undefined,
+  homeTargetId: string,
+): string {
+  if (!sessionTargetId) return "";
+  return targets.some((target) => target.id === sessionTargetId) ? sessionTargetId : homeTargetId;
+}
+
+// Whether a launch target is the one the session runs on. Its folder is a path on that host and
+// its variables live there, so "Same as this session" and the session's folder apply only there.
+export function isSessionTarget(session: { launch_target_id?: string | null }, targetId: string): boolean {
+  return targetId === (session.launch_target_id ?? "");
+}

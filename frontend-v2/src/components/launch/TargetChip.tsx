@@ -24,20 +24,27 @@ function lampFor(target: LaunchTargetSummary | null): { state: LampState; label:
   return { state: sshLamp(target), label: "SSH target" };
 }
 
+interface TargetChipProps {
+  // The target the form launches on, and how a choice reaches it.
+  activeId: string;
+  onSelect: (targetId: string) => void;
+  disabled?: boolean;
+}
+
 // "on <target> ▾": where the session launches, this host or an SSH target. A
 // password-auth target is connected from here.
-export function TargetChip({ disabled }: { disabled?: boolean }) {
+export function TargetChip({ activeId, onSelect, disabled }: TargetChipProps) {
   const { host, launchTargets } = useShellData();
   const [open, setOpen] = useState(false);
   const [connecting, setConnecting] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const active = launchTargets.targets.find((target) => target.id === launchTargets.activeTargetId) ?? null;
+  const active = launchTargets.targets.find((target) => target.id === activeId) ?? null;
   const hostName = describeHost(host, { recents: readRecentHosts() });
   const lamp = lampFor(active);
   const connectingTarget = launchTargets.targets.find((target) => target.id === connecting) ?? null;
 
   const choose = (target: LaunchTargetSummary | null) => {
-    launchTargets.selectTarget(target?.id ?? "");
+    onSelect(target?.id ?? "");
     setOpen(false);
     if (target && needsPassword(target)) setConnecting(target.id);
   };
@@ -69,7 +76,7 @@ export function TargetChip({ disabled }: { disabled?: boolean }) {
       <Flyout open={open} onClose={() => setOpen(false)} triggerRef={trigger} title="Launch on" width={300} flush>
         <ul className={styles.list} role="listbox" aria-label="Launch on">
           {rows.map((row) => {
-            const selected = row.key === launchTargets.activeTargetId;
+            const selected = row.key === activeId;
             const rowLamp = lampFor(row.target);
             return (
               <li key={row.key || "host"} role="none">

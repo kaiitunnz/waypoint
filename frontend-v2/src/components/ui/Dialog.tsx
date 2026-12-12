@@ -31,6 +31,8 @@ interface DialogProps {
   closeAlign?: "center" | "start";
   // Sheet only: fills the height instead of fitting its content, so what it shows can change without resizing it.
   tall?: boolean;
+  // Sheet only: no entry animation, for a sheet that takes the place of one of the same size.
+  still?: boolean;
   // The `header` carries its own way out, so the sheet draws no close.
   hideClose?: boolean;
   // The dialog's primary action, run by Enter (see `useDialog`). Omit it for a
@@ -54,6 +56,7 @@ function Surface({
   header,
   closeAlign = "center",
   tall,
+  still,
   hideClose,
   onSubmit,
   returnFocus,
@@ -99,7 +102,7 @@ function Surface({
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={isSheet ? cx(styles.sheet, tall && styles.sheetTall) : cx(styles.modal, size === "lg" && styles.modalLg, size === "xl" && styles.modalXl)}
+        className={isSheet ? cx(styles.sheet, tall && styles.sheetTall, still && styles.sheetStill) : cx(styles.modal, size === "lg" && styles.modalLg, size === "xl" && styles.modalXl)}
         style={drag ? { transform: `translateY(${drag}px)`, transition: "none" } : undefined}
       >
         {isSheet ? (

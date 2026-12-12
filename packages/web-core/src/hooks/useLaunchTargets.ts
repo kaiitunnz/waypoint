@@ -23,6 +23,8 @@ export interface LaunchTargetsState {
   // The selected SSH launch target for this host; "" means the host itself.
   activeTargetId: string;
   selectTarget: (targetId: string) => void;
+  // Reads a password-auth target's connection again.
+  checkTarget: (targetId: string) => void;
   connect: (targetId: string, password: string) => Promise<SshConnectOutcome>;
   // Resolves to the failure message, or null once disconnected.
   disconnect: (targetId: string) => Promise<string | null>;
@@ -60,27 +62,32 @@ export function useLaunchTargets(
     };
   }, [host, token, onAuthFailure]);
 
-  // A password-auth target may have lost its ControlMaster since the last
-  // look; ask once when it becomes active.
+  // A password-auth target may have lost its ControlMaster since the last look. The connection is a
+  // fact about the target, so a check for any target updates the shared list.
+  const checkTarget = useCallback(
+    (targetId: string, isCurrent: () => boolean = () => true) => {
+      if (!host || !token || !targetId) return;
+      fetchLaunchTargetStatus(host, token, targetId)
+        .then((status) => {
+          if (isCurrent()) setTargets((current) => markTargetConnected(current, targetId, status.connected));
+        })
+        .catch((statusError) => {
+          if (isCurrent() && isAuthError(statusError)) onAuthFailure?.();
+        });
+    },
+    [host, token, onAuthFailure],
+  );
+
+  // Ask once when the shared target becomes active.
   const activeAuth = targets.find((target) => target.id === activeTargetId)?.auth ?? null;
   useEffect(() => {
-    if (!host || !token || !activeTargetId || activeAuth !== "password") {
-      return;
-    }
+    if (activeAuth !== "password") return;
     let active = true;
-    fetchLaunchTargetStatus(host, token, activeTargetId)
-      .then((status) => {
-        if (active) {
-          setTargets((current) => markTargetConnected(current, activeTargetId, status.connected));
-        }
-      })
-      .catch((statusError) => {
-        if (active && isAuthError(statusError)) onAuthFailure?.();
-      });
+    checkTarget(activeTargetId, () => active);
     return () => {
       active = false;
     };
-  }, [host, token, activeTargetId, activeAuth, onAuthFailure]);
+  }, [activeTargetId, activeAuth, checkTarget]);
 
   const selectTarget = useCallback(
     (targetId: string) => {
@@ -127,7 +134,7 @@ export function useLaunchTargets(
   );
 
   return useMemo(
-    () => ({ targets, activeTargetId, selectTarget, connect, disconnect }),
-    [targets, activeTargetId, selectTarget, connect, disconnect],
+    () => ({ targets, activeTargetId, selectTarget, checkTarget, connect, disconnect }),
+    [targets, activeTargetId, selectTarget, checkTarget, connect, disconnect],
   );
 }

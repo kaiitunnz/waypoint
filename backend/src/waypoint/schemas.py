@@ -324,6 +324,9 @@ class UsageWindow(BaseModel):
     window_minutes: int | None = None
     resets_at: datetime | None = None
     reset_description: str | None = None
+    # What the window is limited to, such as a model or a feature; None for the
+    # account's own window.
+    scope: str | None = None
 
 
 UsageLimitSource = Literal["plugin", "usage_provider"]
@@ -382,7 +385,6 @@ ProviderErrorState = Literal[
     "identity_failed",
     "permission_denied",
     "usage_unavailable",
-    "no_matching_usage",
     "network",
     "unknown",
 ]

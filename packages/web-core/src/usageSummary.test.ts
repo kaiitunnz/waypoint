@@ -21,6 +21,7 @@ import {
   orderBucketsWorstFirst,
   overallUsageTone,
   providerHealthLine,
+  shortWindowLabel,
   summarizeChannels,
   summarizeScheduled,
   unresolvedProviderHealth,
@@ -70,17 +71,87 @@ const status = (errors: Record<string, number>): ProviderUsageStatus => ({
 });
 
 describe("usage windows", () => {
-  it("finds the 5h window by label or minutes and the weekly one by label, 7d or minutes", () => {
+  it("finds the short window by minutes or label and the weekly one by label, 7d or minutes", () => {
     const bucket = sessionBucket("Max", [
       window({ label: "primary", window_minutes: 300 }),
       window({ label: "weekly cap", window_minutes: null, used_percent: 30 }),
     ]);
-    expect(findUsageWindow(bucket, "5h")?.window_minutes).toBe(300);
+    expect(findUsageWindow(bucket, "short")?.window_minutes).toBe(300);
     expect(findUsageWindow(bucket, "weekly")?.used_percent).toBe(30);
-    expect(findUsageWindow(sessionBucket("x", []), "5h")).toBeNull();
+    expect(findUsageWindow(sessionBucket("x", []), "short")).toBeNull();
     expect(
       findUsageWindow(sessionBucket("x", [window({ label: "x", window_minutes: 10080 })]), "weekly"),
     ).not.toBeNull();
+    expect(findUsageWindow(sessionBucket("x", [window({ label: "5h", window_minutes: null })]), "short")).not.toBeNull();
+  });
+
+  it.each([
+    ["3h", 180, "3h", "3H"],
+    ["4h", 240, "4h", "4H"],
+    ["5h", 300, "5h", "5H"],
+    ["6h", 360, "6h", "6H"],
+    ["90m", 90, "90m", "90M"],
+  ])("takes a %s window as the short one and names it by its length", (label, minutes, short, reading) => {
+    const bucket = sessionBucket("x", [
+      window({ id: "short", label, window_minutes: minutes, used_percent: 16 }),
+      window({ id: "week", label: "7d", window_minutes: 10080, used_percent: 6 }),
+    ]);
+    const found = findUsageWindow(bucket, "short");
+    expect(found?.id).toBe("short");
+    expect(shortWindowLabel(found)).toBe(short);
+    expect(accountWindows(bucket, NOW).map((r) => [r.kind, r.label, r.percent])).toEqual([
+      ["short", reading, 16],
+      ["weekly", "WK", 6],
+    ]);
+  });
+
+  it("names a short window by its label when it reports no minutes", () => {
+    expect(shortWindowLabel(window({ label: "90m", window_minutes: null }))).toBe("90m");
+    expect(shortWindowLabel(window({ label: "5H", window_minutes: undefined }))).toBe("5h");
+  });
+
+  it("keeps the 5h placeholder while an account has no short window", () => {
+    expect(shortWindowLabel(null)).toBe("5h");
+    const weeklyOnly = sessionBucket("x", [window({ label: "7d", window_minutes: 10080 })]);
+    expect(findUsageWindow(weeklyOnly, "short")).toBeNull();
+    expect(accountWindows(weeklyOnly, NOW).map((r) => r.label)).toEqual(["WK"]);
+  });
+
+  it("never takes a day-long or longer window for the short one", () => {
+    const bucket = sessionBucket("x", [window({ label: "24h", window_minutes: 1440 })]);
+    expect(findUsageWindow(bucket, "short")).toBeNull();
+  });
+
+  it("never takes a scoped window for the account's own, wherever it sits", () => {
+    const own = [
+      window({ id: "short", label: "4h", window_minutes: 240, used_percent: 16 }),
+      window({ id: "week", label: "7d", window_minutes: 10080, used_percent: 6 }),
+    ];
+    const scoped = [
+      window({ id: "short-opus", label: "4h Opus", window_minutes: 240, used_percent: 2, scope: "Opus" }),
+      window({ id: "week-opus", label: "Weekly Opus", window_minutes: 10080, used_percent: 1, scope: "Opus" }),
+      window({ id: "opus", label: "Opus", window_minutes: 10080, scope: "Opus" }),
+      window({ id: "review", label: "Code review 5h", window_minutes: 300, scope: "Code review" }),
+    ];
+    for (const windows of [[...own, ...scoped], [...scoped, ...own], [...scoped].reverse().concat(own)]) {
+      const bucket = sessionBucket("x", windows);
+      expect(findUsageWindow(bucket, "short")?.id).toBe("short");
+      expect(findUsageWindow(bucket, "weekly")?.id).toBe("week");
+      expect(accountWindows(bucket, NOW).map((r) => [r.label, r.percent])).toEqual([
+        ["4H", 16],
+        ["WK", 6],
+      ]);
+    }
+  });
+
+  it("leaves an account with only scoped windows without a short or weekly one", () => {
+    // Codex without a top-level window: its code review limit is not the account's.
+    const bucket = sessionBucket("x", [
+      window({ id: "review", label: "Code review 5h", window_minutes: 300, scope: "Code review" }),
+      window({ id: "review-week", label: "Code review Weekly", window_minutes: 10080, scope: "Code review" }),
+    ]);
+    expect(findUsageWindow(bucket, "short")).toBeNull();
+    expect(findUsageWindow(bucket, "weekly")).toBeNull();
   });
 
   it("orders accounts worst-first by their peak window", () => {
@@ -130,7 +201,7 @@ describe("usage windows", () => {
       window({ label: "week", used_percent: 95, reset_description: "Mon" }),
     ]);
     expect(accountWindows(bucket, NOW)).toEqual([
-      { kind: "5h", label: "5H", percent: 40, tone: "good", resetsIn: "5m" },
+      { kind: "short", label: "5H", percent: 40, tone: "good", resetsIn: "5m" },
       { kind: "weekly", label: "WK", percent: 95, tone: "danger", resetsIn: "Mon" },
     ]);
     expect(accountWindows(sessionBucket("none", []), NOW)).toEqual([]);

@@ -80,6 +80,7 @@ def parse_claude_usage_payload(
                 used_percent=percent,
                 window_minutes=minutes,
                 resets_at=resets_at,
+                scope=None if key in _PRIMARY_WINDOW_KEYS else label,
             )
         )
 

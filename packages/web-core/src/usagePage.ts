@@ -14,7 +14,7 @@ import type {
 } from "./types";
 import { rateLimitWindowPercent, usageTone, type UsageTone } from "./usage";
 import { sameSelection, selectionFromRecord, type UsageLimitSourceValue } from "./usageLimitSource";
-import { formatResetsIn } from "./usageSummary";
+import { formatResetsIn, shortLengthTitle } from "./usageSummary";
 
 export const SESSION_FOLD = 4;
 
@@ -50,7 +50,8 @@ export function formatAgo(iso: string | null | undefined, now: number = serverNo
 
 export interface UsageWindowView {
   id: string;
-  // "5-hour" and "Weekly" for the two kinds every agent reports; any other window keeps its own label.
+  // A label that is a length under a day names itself ("5-hour", "90-minute"), "weekly" and "7d" read "Weekly", and any other
+  // window keeps its own label.
   title: string;
   // Null when the API gives none: an empty track and a dash.
   percent: number | null;
@@ -64,18 +65,14 @@ export interface UsageWindowView {
   tokens: string | null;
 }
 
-// The labels the agents and Lumid report for the two shared kinds.
-const KNOWN_TITLES = new Map([
-  ["5h", "5-hour"],
-  ["weekly", "Weekly"],
-  ["7d", "Weekly"],
-]);
-
 // Exact aliases only: "Weekly Opus" is its own window and keeps its label.
+const WEEKLY_ALIASES = new Set(["weekly", "7d"]);
+
 function windowTitle(window: UsageWindow): string {
   const label = window.label.trim();
-  const known = KNOWN_TITLES.get(label.toLowerCase());
-  if (known) return known;
+  const length = shortLengthTitle(label);
+  if (length) return length;
+  if (WEEKLY_ALIASES.has(label.toLowerCase())) return "Weekly";
   if (label) return label;
   const id = window.id.replace(/[_-]+/g, " ").trim();
   return id ? id.charAt(0).toUpperCase() + id.slice(1) : "Window";
@@ -149,7 +146,6 @@ const PROBLEMS: Record<ProviderErrorState, { text: string; severity: ProviderPro
   unknown: { text: "Error", severity: "hard" },
   permission_denied: { text: "Permission denied", severity: "soft" },
   usage_unavailable: { text: "Usage unavailable", severity: "soft" },
-  no_matching_usage: { text: "No matching usage", severity: "soft" },
 };
 
 // One problem per provider, the worst its refresh reported; null when it is off or has none. A card passes

@@ -15,19 +15,38 @@ no provider cards appear.
 ## Lumid
 
 The Lumid provider identifies each configured personal-access token (PAT) via
-`GET https://lum.id/api/v1/user`, then publishes only that account's matching row
-from `GET https://lum.id/api/v1/admin/claude-user-usage` (matched on email,
-case-insensitively). Other users returned by the admin endpoint are never shown.
-It maps the row to a 5-hour and a 7-day window with used/limit tokens,
-percentages, and the 7-day request count. The limits are the user's own caps,
-with the response's top-level `five_hour_tokens` and `seven_day_tokens`
-standing in where a user has none. When Lumid reports the user's 7-day cost
-and per-model usage, they appear as `total_cost_7d` and `model_breakdown`,
-with costs in US dollars.
+`GET https://lum.id/api/v1/user`, then publishes that account's usage from
+`GET https://lum.id/api/v1/me/claude-usage`. It maps the response to a short
+window and a 7-day window with used/limit tokens and percentages. Both count
+only the pooled Claude models, which are the ones Lumid limits. The short
+window takes the label Lumid reports (`short_window_label`, such as `4h` or
+`90m`) with the matching length, and 4 hours without a usable one. The limits
+are the account's own caps; an account with none, or an unlimited one, shows
+its usage without a limit.
 
-Each window shows its reset time when Lumid supplies one, and the account
-its last request. Lumid's `0001-01-01T00:00:00Z` (no usage in the window, no
-request), an omitted field, and `null` are hidden, each field on its own.
+The 7-day request count, cost (`total_cost_7d`) and per-model usage
+(`model_breakdown`) cover every model, including those without a limit such as
+DeepSeek. Costs are in US dollars.
+
+A PAT that may read `GET https://lum.id/api/v1/admin/claude-user-usage` also
+gets, from its own row (matched on email, case-insensitively), the time of the
+last request and the Opus quota: a `<short> Opus` (such as `4h Opus`) and a
+`Weekly Opus` window, each shown while the account has an Opus limit and has used
+Opus in that window. Each carries the scope `Opus` and resets with the account's
+window. Lumid caches the listing and can reset a window early, so a row counts
+only while its reset for the window equals the account's own.
+
+The listing is optional, may take up to 20 seconds, and a failed read never fails
+the refresh. When it cannot be read just now, the account keeps its last Opus
+windows while they belong to its current window, and its last request. When
+Lumid refuses the PAT, or the listing has no row for the account, the Opus
+windows and the last request are dropped; a row with no Opus limit drops only the
+Opus windows. Other users in the listing are never shown.
+
+Each window shows its reset time when Lumid supplies one. Lumid sends an empty
+string for the reset of a window with no usage and `0001-01-01T00:00:00Z` for the
+last request of an account that made none, and the listing may omit a time; each
+is hidden on its own.
 
 ### Setup
 
@@ -58,8 +77,9 @@ request), an omitted field, and `null` are hidden, each field on its own.
    provider health; the home panel shows it tagged `Lumid`.
 
 Several PATs may resolve to the same Lumid account; the provider publishes one
-card per account and keeps the freshest snapshot. Removing a PAT (and
-restarting) drops any account that no configured credential still observes.
+card per account, taken from a PAT that could read the admin listing when there
+is one. Removing a PAT (and restarting) drops any account that no configured
+credential still observes.
 
 ## Refresh
 
@@ -78,8 +98,7 @@ and `GET /api/usage` even when no account resolves:
 |---|---|
 | `missing_token` | `token_env` is unset or empty. |
 | `identity_failed` | `/user` did not authenticate the PAT. |
-| `permission_denied` | The PAT lacks access to Claude user usage; the last-good card stays stale. |
-| `no_matching_usage` | No usage row matched the account email. |
+| `permission_denied` | Lumid refused the PAT its Claude usage; the last-good card stays stale. |
 | `usage_unavailable` | The usage endpoint returned an unexpected or malformed response. |
 | `network` | The request timed out or could not connect. |
 

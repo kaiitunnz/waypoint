@@ -119,7 +119,7 @@ describe("formatAgo", () => {
 });
 
 describe("usageWindowViews", () => {
-  it("titles the two known kinds by exact alias and keeps every other label", () => {
+  it("titles a label that is a length by it, the weekly aliases as Weekly, and keeps every other label", () => {
     const views = usageWindowViews(
       [
         win({ id: "a", label: "5h" }),
@@ -127,10 +127,32 @@ describe("usageWindowViews", () => {
         win({ id: "c", label: "7d" }),
         win({ id: "d", label: "Weekly Opus" }),
         win({ id: "e", label: "5H" }),
+        win({ id: "f", label: "4h" }),
+        win({ id: "g", label: "4h Opus", scope: "Opus" }),
+        win({ id: "h", label: "3h" }),
+        win({ id: "i", label: "6h" }),
+        win({ id: "j", label: "90m" }),
+        win({ id: "l", label: "Primary Window", window_minutes: 300 }),
+        win({ id: "m", label: "24h" }),
+        win({ id: "p", label: "0h" }),
       ],
       NOW,
     );
-    expect(views.map((view) => view.title)).toEqual(["5-hour", "Weekly", "Weekly", "Weekly Opus", "5-hour"]);
+    expect(Object.fromEntries(views.map((view) => [view.id, view.title]))).toEqual({
+      a: "5-hour",
+      b: "Weekly",
+      c: "Weekly",
+      d: "Weekly Opus",
+      e: "5-hour",
+      f: "4-hour",
+      g: "4h Opus",
+      h: "3-hour",
+      i: "6-hour",
+      j: "90-minute",
+      l: "Primary Window",
+      m: "24h",
+      p: "0h",
+    });
   });
 
   it("falls back to the id for an empty label and to Window for neither", () => {
@@ -209,12 +231,11 @@ describe("providerProblem", () => {
     expect(of("unknown")).toMatchObject({ text: "Error", severity: "hard" });
     expect(of("permission_denied")).toMatchObject({ text: "Permission denied", severity: "soft" });
     expect(of("usage_unavailable")).toMatchObject({ text: "Usage unavailable", severity: "soft" });
-    expect(of("no_matching_usage")).toMatchObject({ text: "No matching usage", severity: "soft" });
   });
 
   it("picks the worst when several are reported and reads a key it does not know as an error", () => {
     const mixed = providerProblem(
-      status({ error_counts: { no_matching_usage: 2, permission_denied: 1, identity_failed: 1 } }),
+      status({ error_counts: { usage_unavailable: 2, permission_denied: 1, identity_failed: 1 } }),
       NOW,
     );
     expect(mixed).toMatchObject({ text: "Token not accepted", severity: "hard" });

@@ -2,8 +2,12 @@
 
 All Lumid-specific HTTP, bearer authentication, endpoint paths, and response
 parsing live here; nothing outside this module references Lumid. The provider
-identifies each configured PAT via ``/api/v1/user`` and publishes only that
-owner's matching ``/api/v1/admin/claude-user-usage`` row.
+identifies each configured PAT via ``/api/v1/user`` and publishes that owner's
+``/api/v1/me/claude-usage``, whose windows count only the pooled Claude models
+the caps limit. Only the admin listing, ``/api/v1/admin/claude-user-usage``,
+carries the Opus quota and the last request, so a PAT that can read it adds those
+from its owner's row. The row's plain window figures also count unlimited models
+such as DeepSeek, so they are never used.
 
 Secrets never leave process memory: PATs are read from the environment at
 refresh, held only for the request, and never logged, persisted, or returned.
@@ -13,12 +17,16 @@ import asyncio
 import logging
 import math
 import os
+import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from enum import IntEnum
+from typing import Annotated, Any, NamedTuple
 
 import httpx
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -42,10 +50,15 @@ log = logging.getLogger(__name__)
 
 _BASE_URL = "https://lum.id"
 _USER_PATH = "/api/v1/user"
-_USAGE_PATH = "/api/v1/admin/claude-user-usage"
-_FIVE_HOUR_MINUTES = 300
+_USAGE_PATH = "/api/v1/me/claude-usage"
+_LISTING_PATH = "/api/v1/admin/claude-user-usage"
+_DEFAULT_SHORT_WINDOW = ("4h", 4 * 60)
+_WINDOW_LABEL = re.compile(r"(\d{1,4})([hm])")
 _SEVEN_DAY_MINUTES = 7 * 24 * 60
 _MAX_CONCURRENCY = 4
+# Lumid computes its admin listing uncached in 6 to 11 s, so it gets a longer read timeout
+# than the other calls, kept under the 30 s at which `waypoint usage --refresh` gives up.
+_LISTING_TIMEOUT = 20.0
 
 # Lumid's stand-in for a time it has none: the reset of a window with no usage, the last
 # request of an account that made none.
@@ -87,9 +100,21 @@ def _flag(value: Any) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def _empty_is_none(value: Any) -> Any:
+    # The reset of an idle window is "", not an omitted field.
+    return None if value == "" else value
+
+
+def _drop_zero_time(value: datetime | None) -> datetime | None:
+    return None if value == _ZERO_TIME else value
+
+
 _Number = Annotated[float | None, BeforeValidator(_finite_number)]
 _Count = Annotated[int | None, BeforeValidator(_whole_number)]
 _Flag = Annotated[bool | None, BeforeValidator(_flag)]
+_Time = Annotated[
+    datetime | None, BeforeValidator(_empty_is_none), AfterValidator(_drop_zero_time)
+]
 
 
 class _ModelUsage(BaseModel):
@@ -98,22 +123,22 @@ class _ModelUsage(BaseModel):
     cost_cents_7d: _Number = None
 
 
-class _UsageRow(BaseModel):
+class _UsageData(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    email: str
     five_hour_tokens: int
     seven_day_tokens: int
     five_hour_pct: float
     seven_day_pct: float
-    requests_7d: int | None = None
-    last_ts: datetime | None = None
-    five_hour_reset: datetime | None = None
-    seven_day_reset: datetime | None = None
-    # Shaped after Lumid's server source (lumid-identity admin_claude_quota.go), not a
-    # recorded response. An unusable value reads as None so the limits above survive.
+    five_hour_reset: _Time = None
+    seven_day_reset: _Time = None
+    # The ``five_hour_*`` fields describe a window of this length, whatever their name says.
+    short_window_label: Any = None
+    # An unusable value below reads as None so the limits above survive.
     cap_5h: _Number = None
     cap_7d: _Number = None
     cap_unlimited: _Flag = None
+    # Unlike the windows, these three cover every model.
+    requests_7d: _Count = None
     cost_cents_7d: _Number = None
     models: dict[str, _ModelUsage] | None = None
 
@@ -128,23 +153,63 @@ class _UsageRow(BaseModel):
             if name and isinstance(entry, dict)
         }
 
-    @field_validator("five_hour_reset", "seven_day_reset", "last_ts")
-    @classmethod
-    def _drop_zero_time(cls, value: datetime | None) -> datetime | None:
-        return None if value == _ZERO_TIME else value
-
-
-class _UsageData(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-    five_hour_tokens: int  # common cap
-    seven_day_tokens: int  # common cap
-    users: list[_UsageRow] = []
-
 
 class _UsageEnvelope(BaseModel):
     model_config = ConfigDict(extra="ignore")
     ret_code: int
     data: _UsageData | None = None
+
+
+class _ListingRow(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    # The zero time for an account that made no request.
+    last_ts: _Time = None
+    # The listing is cached: the window the row's short-window figures belong to.
+    five_hour_reset: _Time = None
+    # The same for the 7-day window.
+    seven_day_reset: _Time = None
+    opus_five_hour_tokens: _Count = None
+    opus_seven_day_tokens: _Count = None
+    # A limit of 0 means the account has no Opus quota of its own.
+    opus_five_hour_limit: _Number = None
+    # The same for the 7-day window.
+    opus_seven_day_limit: _Number = None
+
+
+class _ListingData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    users: list[dict[str, Any]] = []
+
+
+class _ListingEnvelope(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    ret_code: int
+    data: _ListingData | None = None
+
+
+# How reading the admin listing went, worst to best: of one account's snapshots, the
+# highest is published.
+class _ListingState(IntEnum):
+    # Lumid refuses this token the listing (a 4xx, other than a timeout or rate limit).
+    REFUSED = 0
+    # It could not be read just now: a timeout, network error, 5xx, or an unusable reply.
+    UNREADABLE = 1
+    # The listing was read, whether or not it lists the account.
+    READ = 2
+
+
+@dataclass
+class _Listing:
+    state: _ListingState
+    # Set only when the listing was read and lists the account.
+    row: _ListingRow | None = None
+
+
+class _Published(NamedTuple):
+    # How the listing read went for the credential that read this snapshot.
+    listing: _ListingState
+    # The snapshot published for the account.
+    snapshot: ProviderUsageSnapshot
 
 
 @dataclass
@@ -153,6 +218,7 @@ class _CredResult:
     email: str | None = None
     snapshot: ProviderUsageSnapshot | None = None
     error: ProviderErrorState | None = None
+    listing: _ListingState = _ListingState.REFUSED
 
 
 @dataclass
@@ -281,28 +347,71 @@ class LumidUsageProvider:
         if email is None:
             return _CredResult(credential_digest, error="identity_failed")
 
+        account_key = self._store.account_key_digest(self.id, email)
+        # The listing is slow, so it is read alongside the usage: a refresh takes the
+        # longer of the two, and a failed usage read does not wait for the listing.
+        listing_read = asyncio.create_task(self._read_listing(client, headers, email))
         try:
-            usage_resp = await client.get(_USAGE_PATH, headers=headers)
+            usage = await self._read_usage(client, headers)
+            if isinstance(usage, str):
+                return _CredResult(credential_digest, email=email, error=usage)
+            listing = await listing_read
+        finally:
+            listing_read.cancel()
+        snapshot = self._build_snapshot(
+            email,
+            account_key,
+            usage,
+            listing,
+            self._snapshots.get(account_key),
+            observed_at,
+        )
+        return _CredResult(
+            credential_digest, email=email, snapshot=snapshot, listing=listing.state
+        )
+
+    async def _read_usage(
+        self, client: httpx.AsyncClient, headers: dict[str, str]
+    ) -> _UsageData | ProviderErrorState:
+        try:
+            resp = await client.get(_USAGE_PATH, headers=headers)
         except httpx.HTTPError:
-            return _CredResult(credential_digest, email=email, error="network")
-        if usage_resp.status_code in (401, 403):
-            return _CredResult(
-                credential_digest, email=email, error="permission_denied"
-            )
-        usage_data = self._parse_usage(usage_resp)
-        if usage_data is None:
-            return _CredResult(
-                credential_digest, email=email, error="usage_unavailable"
-            )
+            return "network"
+        if resp.status_code in (401, 403):
+            return "permission_denied"
+        usage = self._parse_usage(resp)
+        return "usage_unavailable" if usage is None else usage
 
-        row = _select_row(usage_data.users, email)
-        if row is None:
-            return _CredResult(
-                credential_digest, email=email, error="no_matching_usage"
+    async def _read_listing(
+        self, client: httpx.AsyncClient, headers: dict[str, str], email: str
+    ) -> _Listing:
+        try:
+            resp = await client.get(
+                _LISTING_PATH,
+                headers=headers,
+                timeout=httpx.Timeout(
+                    max(self._http_timeout, _LISTING_TIMEOUT),
+                    connect=self._http_timeout,
+                ),
             )
-
-        snapshot = self._build_snapshot(email, row, usage_data, observed_at)
-        return _CredResult(credential_digest, email=email, snapshot=snapshot)
+        except httpx.HTTPError:
+            return _Listing(_ListingState.UNREADABLE)
+        if 400 <= resp.status_code < 500 and resp.status_code not in (408, 429):
+            return _Listing(_ListingState.REFUSED)
+        if not resp.is_success:
+            return _Listing(_ListingState.UNREADABLE)
+        try:
+            envelope = _ListingEnvelope.model_validate(resp.json())
+            if envelope.ret_code != 0 or envelope.data is None:
+                return _Listing(_ListingState.UNREADABLE)
+            for entry in envelope.data.users:
+                if str(entry.get("email")).strip().lower() == email:
+                    return _Listing(
+                        _ListingState.READ, _ListingRow.model_validate(entry)
+                    )
+        except ValueError:
+            return _Listing(_ListingState.UNREADABLE)
+        return _Listing(_ListingState.READ)
 
     def _parse_email(self, resp: httpx.Response) -> str | None:
         try:
@@ -326,35 +435,32 @@ class LumidUsageProvider:
     def _build_snapshot(
         self,
         email: str,
-        row: _UsageRow,
+        account_key: str,
         usage: _UsageData,
+        listing: _Listing,
+        previous: ProviderUsageSnapshot | None,
         observed_at: datetime,
     ) -> ProviderUsageSnapshot:
-        five_cap = _user_cap(row.cap_5h, row.cap_unlimited, usage.five_hour_tokens)
-        seven_cap = _user_cap(row.cap_7d, row.cap_unlimited, usage.seven_day_tokens)
-        windows = [
-            UsageWindow(
-                id="lumid-five-hour",
-                label="5h",
-                used_percent=row.five_hour_pct,
-                used_tokens=row.five_hour_tokens,
-                limit_tokens=five_cap,
-                remaining_tokens=max(five_cap - row.five_hour_tokens, 0),
-                window_minutes=_FIVE_HOUR_MINUTES,
-                resets_at=row.five_hour_reset,
-            ),
-            UsageWindow(
-                id="lumid-seven-day",
-                label="7d",
-                used_percent=row.seven_day_pct,
-                used_tokens=row.seven_day_tokens,
-                limit_tokens=seven_cap,
-                remaining_tokens=max(seven_cap - row.seven_day_tokens, 0),
-                window_minutes=_SEVEN_DAY_MINUTES,
-                resets_at=row.seven_day_reset,
-            ),
-        ]
-        account_key = self._store.account_key_digest(self.id, email)
+        short_label, short_minutes = _short_window(usage.short_window_label)
+        short = _window(
+            "lumid-five-hour",
+            short_label,
+            usage.five_hour_tokens,
+            usage.five_hour_pct,
+            cap=_usable_cap(usage.cap_5h, usage.cap_unlimited),
+            minutes=short_minutes,
+            resets_at=usage.five_hour_reset,
+        )
+        seven = _window(
+            "lumid-seven-day",
+            "7d",
+            usage.seven_day_tokens,
+            usage.seven_day_pct,
+            cap=_usable_cap(usage.cap_7d, usage.cap_unlimited),
+            minutes=_SEVEN_DAY_MINUTES,
+            resets_at=usage.seven_day_reset,
+        )
+        opus, last_ts = _listing_readings(short, seven, listing, previous)
         return ProviderUsageSnapshot(
             provider_id=self.id,
             provider_type=self.type,
@@ -363,13 +469,13 @@ class LumidUsageProvider:
             snapshot=ProviderRateLimitUsage(
                 source_id=self.type,
                 updated_at=observed_at,
-                windows=windows,
+                windows=[short, seven, *opus],
             ),
             metadata=ProviderUsageMetadata(
-                requests_7d=row.requests_7d,
-                last_ts=row.last_ts,
-                total_cost_7d=_dollars(row.cost_cents_7d),
-                model_breakdown=_model_breakdown(row.models),
+                requests_7d=usage.requests_7d,
+                last_ts=last_ts,
+                total_cost_7d=_dollars(usage.cost_cents_7d),
+                model_breakdown=_model_breakdown(usage.models),
             ),
             observed_at=observed_at,
             last_success_at=observed_at,
@@ -383,10 +489,11 @@ class LumidUsageProvider:
         errors: list[ProviderErrorState] = []
         ok_count = 0
 
-        # Merge successful snapshots by account, keeping the freshest, and track
-        # which credentials observed each account for reconciliation.
-        fresh: dict[str, ProviderUsageSnapshot] = {}
-        creds_by_account: dict[str, list[str]] = {}
+        # Merge successful snapshots by account, keeping the one whose admin listing was
+        # read best (the first of equals), and track which credentials observed each
+        # account for reconciliation.
+        best: dict[str, _Published] = {}
+        creds_by_account: defaultdict[str, list[str]] = defaultdict(list)
         active_credentials: set[str] = set()
 
         for res in results:
@@ -395,16 +502,16 @@ class LumidUsageProvider:
                 ok_count += 1
                 result_counts["success"] = result_counts.get("success", 0) + 1
                 key = res.snapshot.account_key
-                creds_by_account.setdefault(key, []).append(res.credential_digest)
-                existing = fresh.get(key)
-                if existing is None or res.snapshot.observed_at > existing.observed_at:
-                    fresh[key] = res.snapshot
+                creds_by_account[key].append(res.credential_digest)
+                held = best.get(key)
+                if held is None or res.listing > held.listing:
+                    best[key] = _Published(res.listing, res.snapshot)
             elif res.error is not None:
                 error_counts[res.error] = error_counts.get(res.error, 0) + 1
                 errors.append(res.error)
 
-        for key, snapshot in fresh.items():
-            self._store.upsert_snapshot(snapshot, creds_by_account[key])
+        for key, published in best.items():
+            self._store.upsert_snapshot(published.snapshot, creds_by_account[key])
         self._store.reconcile(self.id, active_credentials)
         self.load_durable()
 
@@ -426,20 +533,117 @@ class LumidUsageProvider:
         )
 
 
-def _select_row(rows: list[_UsageRow], email: str) -> _UsageRow | None:
-    for row in rows:
-        if row.email.strip().lower() == email:
-            return row
-    return None
+def _short_window(label: Any) -> tuple[str, int]:
+    match = _WINDOW_LABEL.fullmatch(label.strip()) if isinstance(label, str) else None
+    if match is None:
+        return _DEFAULT_SHORT_WINDOW
+    minutes = int(match[1]) * (60 if match[2] == "h" else 1)
+    return (match[0], minutes) if minutes > 0 else _DEFAULT_SHORT_WINDOW
 
 
-def _user_cap(cap: float | None, unlimited: bool | None, common: int) -> int:
-    # The row's percentages divide by the user's own cap. An uncapped user has no meaningful
-    # one, a cap below 1 truncates to a zero limit, and one past SQLite's INTEGER range
-    # cannot be stored by telemetry.
+def _usable_cap(cap: float | None, unlimited: bool | None = None) -> int | None:
+    # A cap below 1 truncates to a zero limit, and one past SQLite's INTEGER range cannot
+    # be stored by telemetry.
     if unlimited or cap is None or not 1 <= cap < _CAP_LIMIT:
-        return common
+        return None
     return int(cap)
+
+
+def _window(
+    window_id: str,
+    label: str,
+    used: int,
+    percent: float,
+    *,
+    cap: int | None,
+    minutes: int | None,
+    resets_at: datetime | None,
+    scope: str | None = None,
+) -> UsageWindow:
+    return UsageWindow(
+        id=window_id,
+        label=label,
+        used_percent=percent,
+        used_tokens=used,
+        limit_tokens=cap,
+        remaining_tokens=None if cap is None else max(cap - used, 0),
+        window_minutes=minutes,
+        resets_at=resets_at,
+        scope=scope,
+    )
+
+
+def _opus_id(pool: UsageWindow) -> str:
+    return f"{pool.id}-opus"
+
+
+def _opus_window(
+    pool: UsageWindow,
+    label: str,
+    used: int | None,
+    limit: float | None,
+    row_reset: datetime | None,
+) -> UsageWindow | None:
+    cap = _usable_cap(limit)
+    # Shown only while the account has an Opus limit and has used Opus in the window, and
+    # only while the row describes the account's current window: the listing is cached,
+    # and Lumid can reset a window early.
+    if (
+        cap is None
+        or used is None
+        or used <= 0
+        or pool.resets_at is None
+        or row_reset != pool.resets_at
+    ):
+        return None
+    return _window(
+        _opus_id(pool),
+        label,
+        used,
+        used / cap * 100,
+        cap=cap,
+        minutes=pool.window_minutes,
+        resets_at=pool.resets_at,
+        scope="Opus",
+    )
+
+
+def _listing_readings(
+    short: UsageWindow,
+    seven: UsageWindow,
+    listing: _Listing,
+    previous: ProviderUsageSnapshot | None,
+) -> tuple[list[UsageWindow], datetime | None]:
+    if (row := listing.row) is not None:
+        opus = [
+            _opus_window(
+                short,
+                f"{short.label} Opus",
+                row.opus_five_hour_tokens,
+                row.opus_five_hour_limit,
+                row.five_hour_reset,
+            ),
+            _opus_window(
+                seven,
+                "Weekly Opus",
+                row.opus_seven_day_tokens,
+                row.opus_seven_day_limit,
+                row.seven_day_reset,
+            ),
+        ]
+        return [window for window in opus if window is not None], row.last_ts
+    if listing.state is _ListingState.UNREADABLE and previous is not None:
+        # A listing that cannot be read just now leaves what it last said, for as long
+        # as it describes the account's current window.
+        return [
+            window
+            for pool in (short, seven)
+            for window in previous.snapshot.windows
+            if window.id == _opus_id(pool)
+            and pool.resets_at is not None
+            and window.resets_at == pool.resets_at
+        ], previous.metadata.last_ts
+    return [], None
 
 
 def _dollars(cents: float | None) -> float | None:

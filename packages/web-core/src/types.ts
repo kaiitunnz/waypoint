@@ -69,6 +69,8 @@ export interface UsageWindow {
   window_minutes?: number | null;
   resets_at?: string | null;
   reset_description?: string | null;
+  // What the window is limited to, such as a model or a feature; absent for the account's own window.
+  scope?: string | null;
 }
 
 export type UsageLimitSource = "plugin" | "usage_provider";
@@ -167,7 +169,6 @@ export type ProviderErrorState =
   | "identity_failed"
   | "permission_denied"
   | "usage_unavailable"
-  | "no_matching_usage"
   | "network"
   | "unknown";
 

@@ -98,7 +98,6 @@ export function LaunchDialog({ request, launch, onClose, over, returnFocus, fill
       over={over}
       returnFocus={returnFocus}
       fill={fill}
-      still={fill}
     />
   );
 }
@@ -110,8 +109,7 @@ function LaunchSurface({
   over,
   returnFocus,
   fill,
-  still,
-}: Omit<LaunchDialogProps, "request"> & { request: LaunchRequest; still?: boolean }) {
+}: Omit<LaunchDialogProps, "request"> & { request: LaunchRequest }) {
   const { host, token, launchTargets } = useShellData();
   const router = useRouter();
   const { toast } = useToast();
@@ -375,7 +373,7 @@ function LaunchSurface({
         size="xl"
         flush
         tall={fill}
-        still={still}
+        still={fill}
         returnFocus={returnFocus}
         onSubmit={busy || blocked ? undefined : submit}
       >

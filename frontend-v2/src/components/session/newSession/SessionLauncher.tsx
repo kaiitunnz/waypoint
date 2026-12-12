@@ -14,7 +14,7 @@ const REQUEST: LaunchRequest = { mode: "new", preset: { kind: "default" } };
 
 interface SessionLauncherProps {
   // The session as it was when the form opened, so the form does not follow its stream. None where the
-  // backend has no such session: the form then has no source and starts on the home's target.
+  // session cannot be read: the form then has no source and starts on the home's target.
   session: SessionRecord | null;
   // Nothing is known of the session yet.
   waiting: boolean;

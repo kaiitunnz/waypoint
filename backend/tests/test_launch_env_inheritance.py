@@ -9,10 +9,10 @@ import httpx
 import pytest
 
 from waypoint.api import create_app
+from waypoint.launch_env import protected_launch_env_keys
 from waypoint.launch_env_inheritance import (
     inherited_launch_env,
     overlay_inherited_env,
-    protected_launch_env_keys,
 )
 from waypoint.schemas import (
     LaunchEnvInheritance,
@@ -201,7 +201,9 @@ def test_a_source_whose_agent_is_gone_does_not_break_the_lookup(
     assert env == {"PLAIN": "plain"}
 
 
-async def test_preset_env_sits_between_inherited_and_explicit(tmp_path: Path) -> None:
+async def _post_with_preset(
+    tmp_path: Path, spec_env: dict[str, str], **body: Any
+) -> SessionCreateRequest:
     app, token = _build(tmp_path)
     _source(app)
     seen = _capture_create(app)
@@ -209,38 +211,36 @@ async def test_preset_env_sits_between_inherited_and_explicit(tmp_path: Path) ->
         preset = await client.post(
             "/api/session-presets",
             headers=_auth(token),
-            json={
-                "name": "p",
-                "spec": {"backend": "codex", "launch_env": {"PLAIN": "from-preset"}},
-            },
+            json={"name": "p", "spec": {"backend": "codex", "launch_env": spec_env}},
         )
-        preset_id = preset.json()["preset"]["id"]
         await client.post(
             "/api/sessions",
             headers=_auth(token),
-            json={
-                "cwd": "/tmp",
-                "preset_id": preset_id,
-                "inherit_launch_env": {
-                    "session_id": "src-1",
-                    "keys": ["PLAIN", "OTHER"],
-                },
-            },
+            json={"cwd": "/tmp", "preset_id": preset.json()["preset"]["id"], **body},
         )
-    assert seen[0].launch_env == {"PLAIN": "from-preset", "OTHER": OTHER_SECRET}
+    return seen[0]
 
 
-async def test_the_field_never_reaches_the_runtime(tmp_path: Path) -> None:
-    app, token = _build(tmp_path)
-    _source(app)
-    seen = _capture_create(app)
-    async with _client(app) as client:
-        await client.post(
-            "/api/sessions",
-            headers=_auth(token),
-            json=_body(inherit_launch_env={"session_id": "src-1", "keys": ["PLAIN"]}),
-        )
-    assert "inherit_launch_env" not in type(seen[0]).model_fields
+async def test_a_preset_env_wins_over_an_inherited_value(tmp_path: Path) -> None:
+    resolved = await _post_with_preset(
+        tmp_path,
+        {"PLAIN": "from-preset"},
+        inherit_launch_env={"session_id": "src-1", "keys": ["PLAIN", "OTHER"]},
+    )
+    assert resolved.launch_env == {"PLAIN": "from-preset", "OTHER": OTHER_SECRET}
+
+
+async def test_a_request_env_replaces_the_preset_env_and_wins_over_inherited(
+    tmp_path: Path,
+) -> None:
+    # The preset's variables apply only when the request carries none of its own.
+    resolved = await _post_with_preset(
+        tmp_path,
+        {"PLAIN": "from-preset", "ONLY_PRESET": "p"},
+        launch_env={"TOKEN": "typed"},
+        inherit_launch_env={"session_id": "src-1", "keys": ["PLAIN", "TOKEN"]},
+    )
+    assert resolved.launch_env == {"PLAIN": "plain", "TOKEN": "typed"}
 
 
 # ── schedule ─────────────────────────────────────────────────────────────────

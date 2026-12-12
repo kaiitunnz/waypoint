@@ -82,7 +82,7 @@ from waypoint.context_watch.service import ContextWatchService
 from waypoint.git_meta import resolve_git_meta
 from waypoint.held import HeldQueue, UnsentMessageKeptError
 from waypoint.item_streams import ItemStreams
-from waypoint.launch_env_inheritance import protected_launch_env_keys
+from waypoint.launch_env import SESSION_ID_ENV_KEY, protected_launch_env_keys
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.manager import ManagerRegistry
 from waypoint.notifications import (
@@ -1324,7 +1324,7 @@ class SessionRuntime:
         if session_id:
             # Runtime-owned keys win even if a user-supplied launch env tried
             # to shadow them.
-            env["WAYPOINT_SESSION_ID"] = session_id
+            env[SESSION_ID_ENV_KEY] = session_id
         return env
 
     def account_lookup_env(
@@ -3889,10 +3889,10 @@ class SessionRuntime:
         )
         new_env = dict(session.launch_env)
         for key in request.env_unset:
-            if key == "WAYPOINT_SESSION_ID":
+            if key == SESSION_ID_ENV_KEY:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="cannot unset WAYPOINT_SESSION_ID",
+                    detail=f"cannot unset {SESSION_ID_ENV_KEY}",
                 )
             new_env.pop(key, None)
         new_env.update(request.env_set)

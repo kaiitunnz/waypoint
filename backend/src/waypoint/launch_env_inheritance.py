@@ -12,28 +12,9 @@ from collections.abc import Mapping
 from fastapi import HTTPException, status
 
 from waypoint.backends.registry import BackendRegistry
+from waypoint.launch_env import protected_launch_env_keys
 from waypoint.schemas import LaunchEnvInheritance, SessionSource
 from waypoint.storage import Storage
-
-# Set by the runtime on every launch; a copy would point the new session at the
-# source's id.
-SESSION_ID_ENV_KEY = "WAYPOINT_SESSION_ID"
-
-
-def protected_launch_env_keys(
-    config_dir_env_var: str | None, account_profile_id: str | None
-) -> list[str]:
-    """Keys no client may edit, remove or inherit.
-
-    The runtime owns ``WAYPOINT_SESSION_ID``. While a profile is selected it owns
-    the agent's config-dir key as well: a stored copy names the account the
-    session started on, and carrying it into a launch that chose another account
-    (or none) would start that launch on the wrong one.
-    """
-    keys = [SESSION_ID_ENV_KEY]
-    if config_dir_env_var and account_profile_id:
-        keys.append(config_dir_env_var)
-    return keys
 
 
 def inherited_launch_env(

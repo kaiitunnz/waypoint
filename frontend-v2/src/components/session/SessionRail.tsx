@@ -110,11 +110,13 @@ interface SessionRailProps {
   // A row's menu choice; the caller renders the dialogs, which outlive a drawer.
   onAction: (action: SessionAction, session: SessionRecord) => void;
   control: PanelControl;
+  // Null while the open session has not loaded.
+  onNewSession: (() => void) | null;
   // For the rail drawn as a drawer: a session picked in it.
   onPick?: (anotherSession: boolean) => void;
 }
 
-export function SessionRail({ currentId, catalog, onAction, control, onPick }: SessionRailProps) {
+export function SessionRail({ currentId, catalog, onAction, control, onNewSession, onPick }: SessionRailProps) {
   const feed = useSessionsData();
   const switcher = useSwitcher();
   const now = useServerNow();
@@ -183,7 +185,15 @@ export function SessionRail({ currentId, catalog, onAction, control, onPick }: S
           <Icon name="search" size={18} />
         </IconButton>
         {/* The form opens over the screen, so a drawer gives way to it. */}
-        <NewSessionButton onOpen={() => (control.inColumn ? undefined : control.toggle())} />
+        <NewSessionButton
+          onNewSession={
+            onNewSession &&
+            (() => {
+              onNewSession();
+              if (!control.inColumn) control.toggle();
+            })
+          }
+        />
       </div>
       <div ref={scroller} className={styles.scroll} onScroll={(event) => (scrollTop = event.currentTarget.scrollTop)}>
         {SECTIONS.map((section) => {

@@ -2,7 +2,9 @@
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { useLaunchSource, type LaunchSourceState } from "@waypoint/web-core/hooks/useLaunchSource";
-import { canStartFromSession, sessionBackendUnsupported, sourceSubLabel } from "@waypoint/web-core/launch/sessionSource";
+import { canStartFromSession, sessionBackendUnsupported } from "@waypoint/web-core/launch/sessionSource";
+import { isSessionTarget } from "@waypoint/web-core/launchTargets";
+import { agentModelLabel } from "@waypoint/web-core/sessionPresentation";
 import type { Backend, SessionRecord } from "@waypoint/web-core/types";
 
 import { handleAuthFailure } from "@/lib/auth";
@@ -30,9 +32,9 @@ export function useLaunchFromSession(
   launchable: Backend[],
   catalog: BackendCatalog,
 ): SessionSourceInput | null {
-  const offered = session !== undefined && canStartFromSession(session) && targetId === (session.launch_target_id ?? "");
+  const offered = session !== undefined && canStartFromSession(session) && isSessionTarget(session, targetId);
   const unsupported = session && offered ? sessionBackendUnsupported(session, launchable) : null;
   const settings = useLaunchSource(host, token, session?.id ?? "", offered && unsupported === null, handleAuthFailure);
   if (!session || !offered) return null;
-  return { session, sub: sourceSubLabel(session, catalog), unsupported, settings };
+  return { session, sub: agentModelLabel(session, catalog), unsupported, settings };
 }

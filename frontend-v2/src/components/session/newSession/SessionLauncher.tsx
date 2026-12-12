@@ -23,7 +23,7 @@ interface SessionLauncherProps {
 export default function SessionLauncher({ session, returnFocus, onClose }: SessionLauncherProps) {
   const { host, token, launchTargets } = useShellData();
   const [targetId, setTargetId] = useState(
-    () => resolveSessionTarget(launchTargets.targets, session.launch_target_id, launchTargets.activeTargetId).targetId,
+    () => resolveSessionTarget(launchTargets.targets, session.launch_target_id, launchTargets.activeTargetId),
   );
   const launch = useLaunchContext(host, token, launchTargets.targets, targetId, handleAuthFailure);
   const scope = useMemo(() => ({ activeTargetId: targetId, select: setTargetId }), [targetId]);

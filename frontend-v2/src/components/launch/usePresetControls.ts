@@ -33,6 +33,8 @@ export interface PresetControls {
   defaultPresetId: string | null;
   selectedId: string | null;
   selected: SessionPresetSummary | null;
+  // Neither a preset nor the session is chosen.
+  noPreset: boolean;
   busy: boolean;
   select: (id: string | null) => void;
   // Overwrites a preset's settings with the form's; its name and description stay.
@@ -163,6 +165,7 @@ export function usePresetControls(
     defaultPresetId: launch.defaultPresetId,
     selectedId,
     selected: presets.find((preset) => preset.id === selectedId) ?? null,
+    noPreset: selectedId === null && !sourceSelected,
     busy,
     select: (id) => {
       const summary = presets.find((preset) => preset.id === id);
@@ -204,8 +207,9 @@ export function usePresetControls(
     save: (payload) =>
       run(async () => {
         const created = await launch.savePreset(payload, null);
-        // The form already holds the new preset's settings, so it is selected as is.
-        if (created) setSelectedId(created);
+        // The form already holds the new preset's settings, so it is selected as is, unless it starts
+        // from a session: its inherited variables are not the preset's.
+        if (created && !sourceSelected) setSelectedId(created);
         setSaving(false);
         toast({ message: `Saved ${payload.name ?? "preset"}` });
       }, "failed to save preset"),

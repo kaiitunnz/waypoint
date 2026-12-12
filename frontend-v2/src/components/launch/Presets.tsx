@@ -83,7 +83,6 @@ function onMenu(controls: PresetControls, preset: SessionPresetSummary, id: stri
 
 // The presets column of the launch modal on a wide pointer client.
 export function PresetsColumn({ controls, catalog }: { controls: PresetControls; catalog: BackendCatalog }) {
-  const noPreset = controls.selectedId === null && !controls.source?.selected;
   const ordered = useMemo(
     () => orderPresets(controls.presets, controls.defaultPresetId),
     [controls.presets, controls.defaultPresetId],
@@ -109,8 +108,8 @@ export function PresetsColumn({ controls, catalog }: { controls: PresetControls;
         <li>
           <button
             type="button"
-            className={cx(styles.columnRow, noPreset && styles.selected)}
-            aria-current={noPreset || undefined}
+            className={cx(styles.columnRow, controls.noPreset && styles.selected)}
+            aria-current={controls.noPreset || undefined}
             onClick={() => controls.select(null)}
           >
             <span className={styles.text}>
@@ -218,7 +217,7 @@ function PresetPicker({
     controls.select(id);
     onDone();
   };
-  const noPreset = controls.selectedId === null && !controls.source?.selected;
+
   return (
     <div className={styles.picker}>
       <div className={styles.pickerTop}>
@@ -255,11 +254,11 @@ function PresetPicker({
             <li>
               <button
                 type="button"
-                className={cx(styles.pickerRow, noPreset && styles.selected)}
-                aria-current={noPreset || undefined}
+                className={cx(styles.pickerRow, controls.noPreset && styles.selected)}
+                aria-current={controls.noPreset || undefined}
                 onClick={() => choose(null)}
               >
-                <span className={styles.check}>{noPreset ? <Icon name="check" size={18} /> : null}</span>
+                <span className={styles.check}>{controls.noPreset ? <Icon name="check" size={18} /> : null}</span>
                 <span className={styles.plain}>{NO_PRESET}</span>
               </button>
             </li>

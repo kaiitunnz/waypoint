@@ -22,7 +22,10 @@ const PANELS: Record<SidePanel, { label: string; icon: IconName }> = {
 
 const toggleSelector = (panel: SidePanel) => `[data-panel-toggle="${panel}"]`;
 
-export const focusPanelToggle = (panel: SidePanel) => document.querySelector<HTMLElement>(toggleSelector(panel))?.focus();
+// The panel's toggle where it shows: the header's comes before a drawer's in the document.
+export const panelToggle = (panel: SidePanel) => document.querySelector<HTMLElement>(toggleSelector(panel));
+
+export const focusPanelToggle = (panel: SidePanel) => panelToggle(panel)?.focus();
 
 interface PanelButtonProps {
   panel: SidePanel;

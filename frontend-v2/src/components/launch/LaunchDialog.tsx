@@ -11,6 +11,7 @@ import { attachRequest, attachTargetError } from "@waypoint/web-core/launch/atta
 import { classifyLaunchFailure } from "@waypoint/web-core/launch/failure";
 import { openingPreset, type PresetSelection } from "@waypoint/web-core/launch/presets";
 import { withScheduleTiming } from "@waypoint/web-core/launch/schedule";
+import { isSessionTarget } from "@waypoint/web-core/launchTargets";
 import { sessionHref } from "@waypoint/web-core/shellNav";
 import { pushRecentCwd, readRecentCwds } from "@waypoint/web-core/store";
 import type { SessionRecord } from "@waypoint/web-core/types";
@@ -140,7 +141,7 @@ function LaunchSurface({
     if (scope) checkTarget(targetId);
   }, [scope, targetId, checkTarget]);
   // The session's folder is a path on its own target, so it is the start only there.
-  const sessionFolder = fromSession && targetId === (fromSession.launch_target_id ?? "") ? fromSession.cwd : null;
+  const sessionFolder = fromSession && isSessionTarget(fromSession, targetId) ? fromSession.cwd : null;
   const source = useLaunchFromSession(fromSession, host, token, targetId, defaults.launchableBackends, catalog);
   const [mode, setMode] = useState<LaunchMode>(request.mode);
 
@@ -282,16 +283,16 @@ function LaunchSurface({
     }
   }
 
+  const formMode = mode === "new" || mode === "schedule";
   // A launch from "Same as this session" waits for its variables, and cannot go without them.
-  const sourceWaiting = mode === "new" || mode === "schedule" ? presets.source?.selected && (presets.source.loading || presets.source.error !== null) : false;
+  const chosen = formMode && presets.source?.selected ? presets.source : null;
   const blocked =
-    Boolean(sourceWaiting) ||
+    (chosen !== null && (chosen.loading || chosen.error !== null)) ||
     (mode === "resume" && !resume.selected) ||
     (mode === "attach" && attachTargetError(attach.target) !== null) ||
     (mode === "schedule" && schedule.timingMode === "repeat" && !schedule.recurrenceValid);
   const primaryLabel = mode === "new" && pointer ? "Launch session" : PRIMARY[mode];
 
-  const formMode = mode === "new" || mode === "schedule";
   const column = pointer && wide && formMode;
   const modes = (
     <SegmentedControl
@@ -332,37 +333,32 @@ function LaunchSurface({
   );
 
   // What went wrong with the session's variables outranks a failed launch: nothing launches without them.
-  const sourceError = presets.source?.selected && formMode ? presets.source.error : null;
-  const notice =
-    sourceError !== null ? (
-      <div className={styles.notice} role="alert">
-        <span className={styles.noticeGlyph}>
-          <Icon name="alert" size={16} />
-        </span>
-        <p className={styles.noticeText}>{`Couldn't read this session's variables: ${sourceError}`}</p>
-        <ActionChip icon="refresh" onClick={() => presets.source?.retry()}>
+  const problem =
+    chosen?.error != null
+      ? { message: `Couldn't read this session's variables: ${chosen.error}`, retry: chosen.retry, retryDisabled: false, dismiss: null }
+      : failure
+        ? { message: failure.message, retry: failure.retry ? submit : null, retryDisabled: busy || blocked, dismiss: () => setFailure(null) }
+        : null;
+  const notice = problem ? (
+    <div className={styles.notice} role="alert">
+      <span className={styles.noticeGlyph}>
+        <Icon name="alert" size={16} />
+      </span>
+      <p className={styles.noticeText}>{problem.message}</p>
+      {problem.retry ? (
+        <ActionChip icon="refresh" disabled={problem.retryDisabled} onClick={problem.retry}>
           Retry
         </ActionChip>
+      ) : (
         <span />
-      </div>
-    ) : failure ? (
-      <div className={styles.notice} role="alert">
-        <span className={styles.noticeGlyph}>
-          <Icon name="alert" size={16} />
-        </span>
-        <p className={styles.noticeText}>{failure.message}</p>
-        {failure.retry ? (
-          <ActionChip icon="refresh" disabled={busy || blocked} onClick={submit}>
-            Retry
-          </ActionChip>
-        ) : (
-          <span />
-        )}
-        <IconButton label="Dismiss" size="sm" onClick={() => setFailure(null)}>
+      )}
+      {problem.dismiss ? (
+        <IconButton label="Dismiss" size="sm" onClick={problem.dismiss}>
           <Icon name="close" size={16} />
         </IconButton>
-      </div>
-    ) : null;
+      ) : null}
+    </div>
+  ) : null;
 
   const footer = (
     <div className={styles.footer}>

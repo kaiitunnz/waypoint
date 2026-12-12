@@ -126,7 +126,7 @@ export function TerminalCompose({
       else reportError(error instanceof Error ? error.message : "failed to send input");
     } finally {
       setSending(false);
-      releaseDraft();
+      releaseDraft(delivered);
       // The person left before the send failed: the text waits for their return.
       if (!delivered && !mounted.current) draftStore.restore(host, sessionId, text);
     }

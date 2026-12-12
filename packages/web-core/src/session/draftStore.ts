@@ -163,9 +163,6 @@ export class DraftWriter {
   private timer: unknown = null;
   // The text of a send in flight, which is not stored while it is out.
   private sending: string | null = null;
-  // The text a send held, once it has ended and until the field's own text is reported again: the
-  // field may not have caught up with what the send did to it, so a flush must not store it.
-  private ended: string | null = null;
   private disposed = false;
 
   constructor(
@@ -184,7 +181,6 @@ export class DraftWriter {
   set(text: string): void {
     if (this.disposed) return;
     this.text = text;
-    this.ended = null;
     this.schedule();
   }
 
@@ -194,25 +190,30 @@ export class DraftWriter {
   hold(): void {
     if (this.disposed) return;
     this.sending = this.text;
-    this.ended = null;
     this.cancel();
     this.store.clear(this.host, this.sessionId);
     this.written = "";
   }
 
-  // The send has ended. Text still in the field, because the send failed or only queued it, is stored again
-  // after the pause.
-  release(): void {
+  // The send has ended. A text that went is never stored again, though the field may not have
+  // reported its emptied state yet. A text that did not go is stored at once, wherever the person
+  // is by the time it fails, and the field keeps it.
+  release(sent: boolean): void {
     if (this.disposed) return;
-    this.ended = this.sending;
+    const text = this.sending;
     this.sending = null;
-    this.schedule();
+    if (sent) {
+      if (this.text === text) this.text = "";
+      return;
+    }
+    this.cancel();
+    this.commit();
   }
 
   // Leaving the session or the page: whatever the field holds is stored now.
   flush(): void {
     this.cancel();
-    if (this.text !== this.ended) this.commit();
+    this.commit();
   }
 
   dispose(): void {
@@ -229,7 +230,6 @@ export class DraftWriter {
     }
     this.timer = this.timers.set(() => {
       this.timer = null;
-      this.ended = null;
       this.commit();
     }, this.pauseMs);
   }

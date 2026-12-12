@@ -344,7 +344,7 @@ describe("draft writer", () => {
     timers.advance(500);
     draft.hold();
     draft.dispose();
-    draft.release();
+    draft.release(false);
     draft.set("queued");
     draft.flush();
     timers.advance(2000);
@@ -364,15 +364,36 @@ describe("draft writer", () => {
     expect(store.read(HOST, "s1")).toBe("");
   });
 
-  it("keeps the text again after a held send that left it in the field", () => {
+  it("stores at once the text a send that did not go left in the field", () => {
     const { draft, timers, store } = writer();
     draft.set("queued");
     timers.advance(500);
     draft.hold();
-    draft.release();
     expect(store.read(HOST, "s1")).toBe("");
-    timers.advance(500);
+    draft.release(false);
     expect(store.read(HOST, "s1")).toBe("queued");
+    expect(timers.pending.size).toBe(0);
+  });
+
+  it("keeps the text of a send that failed when the person leaves before the pause is over", () => {
+    const { draft, timers, store } = writer();
+    draft.set("queued");
+    timers.advance(500);
+    draft.hold();
+    draft.release(false);
+    draft.dispose();
+    timers.advance(2000);
+    expect(store.read(HOST, "s1")).toBe("queued");
+  });
+
+  it("keeps the text of a send that failed even when the page is hidden at once", () => {
+    const { draft, timers, store } = writer();
+    draft.set("terminal text");
+    timers.advance(500);
+    draft.hold();
+    draft.release(false);
+    draft.flush();
+    expect(store.read(HOST, "s1")).toBe("terminal text");
   });
 
   it("does not store the sent text on a flush before the field reports its emptied text", () => {
@@ -380,23 +401,26 @@ describe("draft writer", () => {
     draft.set("sent");
     timers.advance(500);
     draft.hold();
-    draft.release();
+    draft.release(true);
     draft.flush();
+    draft.dispose();
     expect(store.read(HOST, "s1")).toBe("");
-    draft.set("");
     timers.advance(2000);
     expect(store.read(HOST, "s1")).toBe("");
     expect(timers.pending.size).toBe(0);
   });
 
-  it("stores the text a failed queued send left in the field once the pause passes", () => {
+  it("stores the text typed while a send was out, once the send went", () => {
     const { draft, timers, store } = writer();
-    draft.set("queued");
+    draft.set("sent");
     timers.advance(500);
     draft.hold();
-    draft.release();
-    timers.advance(500);
-    expect(store.read(HOST, "s1")).toBe("queued");
+    draft.set("");
+    draft.set("next");
+    draft.release(true);
+    draft.dispose();
+    timers.advance(2000);
+    expect(store.read(HOST, "s1")).toBe("next");
   });
 
   it("stays clear after a held send that emptied the field", () => {
@@ -405,7 +429,7 @@ describe("draft writer", () => {
     timers.advance(500);
     draft.hold();
     draft.set("");
-    draft.release();
+    draft.release(true);
     timers.advance(2000);
     expect(store.read(HOST, "s1")).toBe("");
     expect(timers.pending.size).toBe(0);
@@ -418,7 +442,8 @@ describe("draft writer", () => {
     draft.hold();
     draft.set("");
     draft.set("will fail");
-    draft.release();
+    draft.release(false);
+    expect(store.read(HOST, "s1")).toBe("will fail");
     timers.advance(500);
     expect(store.read(HOST, "s1")).toBe("will fail");
   });
@@ -431,7 +456,7 @@ describe("draft writer", () => {
       timers.advance(500);
       draft.flush();
       draft.hold();
-      draft.release();
+      draft.release(false);
     }).not.toThrow();
     storage.failing = false;
     draft.set("typing on");

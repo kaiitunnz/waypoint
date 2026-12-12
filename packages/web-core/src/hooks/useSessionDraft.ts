@@ -7,8 +7,8 @@ import { draftStore, DraftWriter } from "../session/draftStore";
 export interface SessionDraft {
   // A send has started: its text is not stored while it is out.
   hold: () => void;
-  // The send has ended; text still in the field is stored again.
-  release: () => void;
+  // The send has ended, and whether the text went: a text that did not is stored at once.
+  release: (sent: boolean) => void;
 }
 
 // The stored copy of a field's text, which the caller read once when the field mounted. A change
@@ -42,6 +42,6 @@ export function useSessionDraft(host: string, sessionId: string, draft: string):
   }, [draft]);
 
   const hold = useCallback(() => writer.current?.hold(), []);
-  const release = useCallback(() => writer.current?.release(), []);
+  const release = useCallback((sent: boolean) => writer.current?.release(sent), []);
   return { hold, release };
 }

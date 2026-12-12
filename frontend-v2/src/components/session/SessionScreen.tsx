@@ -560,7 +560,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                     onSwitch={switcher.open}
                     rail={panels.rail}
                     pane={sidePane}
-                    onNewSession={newSession.open}
                     view={viewSwitch}
                     density={inlineDensity}
                     overflow={overflow}

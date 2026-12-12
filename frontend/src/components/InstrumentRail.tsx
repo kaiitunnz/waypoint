@@ -181,8 +181,8 @@ function TelemetryTile({
                 </span>
               </span>
               <UsageWindowMeter
-                label={shortWindowLabel(findUsageWindow(bucket, "5h"))}
-                window={findUsageWindow(bucket, "5h")}
+                label={shortWindowLabel(findUsageWindow(bucket, "short"))}
+                window={findUsageWindow(bucket, "short")}
               />
               <UsageWindowMeter label="wk" window={findUsageWindow(bucket, "weekly")} />
             </li>

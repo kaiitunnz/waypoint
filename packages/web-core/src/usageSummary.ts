@@ -18,33 +18,50 @@ import {
 
 // ─── Account windows ───
 
-// "5h" is the short window, 5 hours long for every agent and 4 for Lumid.
-export type UsageWindowKind = "5h" | "weekly";
+// The account's own windows: the short one, shorter than a day, and the weekly one.
+export type UsageWindowKind = "short" | "weekly";
+
+const DAY_MINUTES = 24 * 60;
+const WEEK_MINUTES = 7 * DAY_MINUTES;
 
 type WindowSource = { snapshot: { windows: UsageWindow[] } };
 
-export function findUsageWindow(bucket: WindowSource, kind: UsageWindowKind): UsageWindow | null {
-  for (const window of bucket.snapshot.windows) {
-    const label = (window.label || "").toLowerCase();
-    if (
-      kind === "5h" &&
-      (/\b[45]h\b/.test(label) || window.window_minutes === 300 || window.window_minutes === 240)
-    ) {
-      return window;
-    }
-    if (
-      kind === "weekly" &&
-      (label.includes("week") || label.includes("7d") || window.window_minutes === 7 * 24 * 60)
-    ) {
-      return window;
-    }
-  }
-  return null;
+// The length a label such as "5h" or "90m" names, in minutes; null for any other label.
+export function labelMinutes(label: string): number | null {
+  const match = /^(\d+)\s*([hm])$/i.exec(label.trim());
+  if (!match) return null;
+  const minutes = Number(match[1]) * (match[2].toLowerCase() === "h" ? 60 : 1);
+  return minutes > 0 ? minutes : null;
 }
 
-// "4h" for a four-hour window, else "5h".
-export function shortWindowLabel(window: UsageWindow | null): "4h" | "5h" {
-  return window?.window_minutes === 240 ? "4h" : "5h";
+// A window's length in minutes: its own, else the one its label names.
+function windowMinutes(window: UsageWindow): number | null {
+  const minutes = window.window_minutes;
+  if (typeof minutes === "number" && Number.isFinite(minutes) && minutes > 0) return minutes;
+  return labelMinutes(window.label || "");
+}
+
+// Whether a length is a short window's: under a day.
+export const isShortMinutes = (minutes: number | null): minutes is number =>
+  minutes !== null && minutes < DAY_MINUTES;
+
+// A window limited to a model or a feature is never the account's own, wherever it sits in the list.
+export function findUsageWindow(bucket: WindowSource, kind: UsageWindowKind): UsageWindow | null {
+  return (
+    bucket.snapshot.windows.find((window) => {
+      if (window.scope) return false;
+      if (kind === "short") return isShortMinutes(windowMinutes(window));
+      const label = (window.label || "").toLowerCase();
+      return label.includes("week") || label.includes("7d") || window.window_minutes === WEEK_MINUTES;
+    }) ?? null
+  );
+}
+
+// The short window named by its length ("5h", "4h", "90m"); "5h" while an account has none.
+export function shortWindowLabel(window: UsageWindow | null): string {
+  const minutes = window ? windowMinutes(window) : null;
+  if (minutes === null) return "5h";
+  return minutes % 60 === 0 ? `${minutes / 60}h` : `${Math.round(minutes)}m`;
 }
 
 export function bucketPeak(bucket: WindowSource): number {
@@ -80,7 +97,7 @@ export function formatResetsIn(iso: string | null | undefined, now: number = ser
 
 export interface WindowReading {
   kind: UsageWindowKind;
-  label: "4H" | "5H" | "WK";
+  label: string;
   percent: number;
   tone: UsageTone;
   // "1h 12m", or the backend's own description when it gives no reset time.
@@ -92,7 +109,7 @@ function readWindow(kind: UsageWindowKind, window: UsageWindow | null, now: numb
   if (!window || percent === null) return null;
   return {
     kind,
-    label: kind === "weekly" ? "WK" : shortWindowLabel(window) === "4h" ? "4H" : "5H",
+    label: kind === "weekly" ? "WK" : shortWindowLabel(window).toUpperCase(),
     percent,
     tone: usageTone(percent),
     resetsIn: formatResetsIn(window.resets_at, now) ?? window.reset_description ?? null,
@@ -100,7 +117,7 @@ function readWindow(kind: UsageWindowKind, window: UsageWindow | null, now: numb
 }
 
 export function accountWindows(bucket: UsageDashboardBucket, now: number = serverNow()): WindowReading[] {
-  return (["5h", "weekly"] as const)
+  return (["short", "weekly"] as const)
     .map((kind) => readWindow(kind, findUsageWindow(bucket, kind), now))
     .filter((reading): reading is WindowReading => reading !== null);
 }
@@ -120,7 +137,7 @@ export function mostConstrainedWindow(
       const beats =
         best === null ||
         reading.percent > best.percent ||
-        (reading.percent === best.percent && reading.kind === "5h" && best.kind !== "5h");
+        (reading.percent === best.percent && reading.kind === "short" && best.kind !== "short");
       if (beats) best = { ...reading, accountLabel: bucket.account_label };
     }
   }

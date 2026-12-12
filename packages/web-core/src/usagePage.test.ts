@@ -119,7 +119,7 @@ describe("formatAgo", () => {
 });
 
 describe("usageWindowViews", () => {
-  it("titles the two known kinds by exact alias and keeps every other label", () => {
+  it("titles a label that is a length by it, the weekly aliases as Weekly, and keeps every other label", () => {
     const views = usageWindowViews(
       [
         win({ id: "a", label: "5h" }),
@@ -128,19 +128,37 @@ describe("usageWindowViews", () => {
         win({ id: "d", label: "Weekly Opus" }),
         win({ id: "e", label: "5H" }),
         win({ id: "f", label: "4h" }),
-        win({ id: "g", label: "4h Opus" }),
+        win({ id: "g", label: "4h Opus", scope: "Opus" }),
+        win({ id: "h", label: "3h" }),
+        win({ id: "i", label: "6h" }),
+        win({ id: "j", label: "90m" }),
+        win({ id: "k", label: "1h" }),
+        win({ id: "l", label: "Primary Window", window_minutes: 300 }),
+        win({ id: "m", label: "24h" }),
+        win({ id: "n", label: "Opus", scope: "Opus", window_minutes: 10080 }),
+        win({ id: "o", label: "Code review 5h", scope: "Code review", window_minutes: 300 }),
+        win({ id: "p", label: "0h" }),
       ],
       NOW,
     );
-    expect(views.map((view) => view.title)).toEqual([
-      "5-hour",
-      "Weekly",
-      "Weekly",
-      "Weekly Opus",
-      "5-hour",
-      "4-hour",
-      "4h Opus",
-    ]);
+    expect(Object.fromEntries(views.map((view) => [view.id, view.title]))).toEqual({
+      a: "5-hour",
+      b: "Weekly",
+      c: "Weekly",
+      d: "Weekly Opus",
+      e: "5-hour",
+      f: "4-hour",
+      g: "4h Opus",
+      h: "3-hour",
+      i: "6-hour",
+      j: "90-minute",
+      k: "1-hour",
+      l: "Primary Window",
+      m: "24h",
+      n: "Opus",
+      o: "Code review 5h",
+      p: "0h",
+    });
   });
 
   it("falls back to the id for an empty label and to Window for neither", () => {

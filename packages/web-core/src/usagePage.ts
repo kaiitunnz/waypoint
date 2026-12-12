@@ -14,7 +14,7 @@ import type {
 } from "./types";
 import { rateLimitWindowPercent, usageTone, type UsageTone } from "./usage";
 import { sameSelection, selectionFromRecord, type UsageLimitSourceValue } from "./usageLimitSource";
-import { formatResetsIn } from "./usageSummary";
+import { formatResetsIn, isShortMinutes, labelMinutes } from "./usageSummary";
 
 export const SESSION_FOLD = 4;
 
@@ -50,7 +50,8 @@ export function formatAgo(iso: string | null | undefined, now: number = serverNo
 
 export interface UsageWindowView {
   id: string;
-  // "5-hour" (Lumid's "4-hour") and "Weekly" for the two kinds every agent reports; any other window keeps its own label.
+  // A label that is a length under a day names itself ("5-hour", "90-minute"), "weekly" and "7d" read "Weekly", and any other
+  // window keeps its own label.
   title: string;
   // Null when the API gives none: an empty track and a dash.
   percent: number | null;
@@ -64,19 +65,14 @@ export interface UsageWindowView {
   tokens: string | null;
 }
 
-// The labels the agents and Lumid report for the two shared kinds.
-const KNOWN_TITLES = new Map([
-  ["4h", "4-hour"],
-  ["5h", "5-hour"],
-  ["weekly", "Weekly"],
-  ["7d", "Weekly"],
-]);
-
 // Exact aliases only: "Weekly Opus" is its own window and keeps its label.
+const WEEKLY_ALIASES = new Set(["weekly", "7d"]);
+
 function windowTitle(window: UsageWindow): string {
   const label = window.label.trim();
-  const known = KNOWN_TITLES.get(label.toLowerCase());
-  if (known) return known;
+  const minutes = labelMinutes(label);
+  if (isShortMinutes(minutes)) return minutes % 60 === 0 ? `${minutes / 60}-hour` : `${minutes}-minute`;
+  if (WEEKLY_ALIASES.has(label.toLowerCase())) return "Weekly";
   if (label) return label;
   const id = window.id.replace(/[_-]+/g, " ").trim();
   return id ? id.charAt(0).toUpperCase() + id.slice(1) : "Window";

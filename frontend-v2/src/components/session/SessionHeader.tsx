@@ -8,6 +8,7 @@ import type { SessionStanding } from "@waypoint/web-core/sessionPresentation";
 import { GlassBar } from "@/components/ui/GlassBar";
 import { Icon } from "@/components/ui/Icon";
 
+import { NewSessionButton } from "./newSession/NewSession";
 import { PanelButton, type PanelControl } from "./PanelButton";
 import { SessionStatusLine } from "./SessionStatusLine";
 import { TitleInput } from "./TitleInput";
@@ -73,6 +74,7 @@ export function SessionHeader({ session, agentName, rename, standing, agent, onS
     <GlassBar>
       <div className={styles.bar}>
         <PanelButton panel="rail" control={rail} inHeader />
+        {rail.inColumn ? null : <NewSessionButton />}
         <div className={styles.ttl}>
           {edit ? (
             <EditableTitle title={title} edit={edit} onSwitch={onSwitch} />

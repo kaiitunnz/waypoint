@@ -23,6 +23,7 @@ import { useShowExited } from "@/lib/show-exited";
 import { cx } from "@/lib/cx";
 import { useSessionsData } from "@/lib/shell-data";
 
+import { NewSessionButton } from "./newSession/NewSession";
 import { PanelButton, type PanelControl } from "./PanelButton";
 import styles from "./SessionRail.module.css";
 
@@ -181,6 +182,8 @@ export function SessionRail({ currentId, catalog, onAction, control, onPick }: S
         <IconButton label="Search sessions" size="sm" onClick={switcher.open}>
           <Icon name="search" size={18} />
         </IconButton>
+        {/* The form opens over the screen, so a drawer gives way to it. */}
+        <NewSessionButton onOpen={() => (control.inColumn ? undefined : control.toggle())} />
       </div>
       <div ref={scroller} className={styles.scroll} onScroll={(event) => (scrollTop = event.currentTarget.scrollTop)}>
         {SECTIONS.map((section) => {

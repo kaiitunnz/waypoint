@@ -32,7 +32,7 @@ import { Toggle } from "@/components/ui/Toggle";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 
-import type { PresetControls } from "./usePresetControls";
+import type { PresetControls, SourceControl } from "./usePresetControls";
 import styles from "./Presets.module.css";
 
 const NO_PRESET = "No preset";
@@ -43,6 +43,15 @@ function PresetName({ preset, catalog }: { preset: SessionPresetSummary; catalog
     <span className={styles.text}>
       <span className={styles.name}>{preset.name}</span>
       {sub ? <span className={styles.sub}>{sub}</span> : null}
+    </span>
+  );
+}
+
+function SourceName({ source }: { source: SourceControl }) {
+  return (
+    <span className={styles.text}>
+      <span className={styles.plain}>{source.label}</span>
+      {source.sub ? <span className={styles.sub}>{source.sub}</span> : null}
     </span>
   );
 }
@@ -74,6 +83,7 @@ function onMenu(controls: PresetControls, preset: SessionPresetSummary, id: stri
 
 // The presets column of the launch modal on a wide pointer client.
 export function PresetsColumn({ controls, catalog }: { controls: PresetControls; catalog: BackendCatalog }) {
+  const noPreset = controls.selectedId === null && !controls.source?.selected;
   const ordered = useMemo(
     () => orderPresets(controls.presets, controls.defaultPresetId),
     [controls.presets, controls.defaultPresetId],
@@ -84,11 +94,23 @@ export function PresetsColumn({ controls, catalog }: { controls: PresetControls;
         Presets <span className={styles.count}>{controls.presets.length}</span>
       </h3>
       <ul className={styles.columnList}>
+        {controls.source ? (
+          <li>
+            <button
+              type="button"
+              className={cx(styles.columnRow, controls.source.selected && styles.selected)}
+              aria-current={controls.source.selected || undefined}
+              onClick={controls.source.select}
+            >
+              <SourceName source={controls.source} />
+            </button>
+          </li>
+        ) : null}
         <li>
           <button
             type="button"
-            className={cx(styles.columnRow, controls.selectedId === null && styles.selected)}
-            aria-current={controls.selectedId === null || undefined}
+            className={cx(styles.columnRow, noPreset && styles.selected)}
+            aria-current={noPreset || undefined}
             onClick={() => controls.select(null)}
           >
             <span className={styles.text}>
@@ -139,7 +161,7 @@ export function PresetRow({ controls, catalog }: { controls: PresetControls; cat
   const pointer = usePointerUI();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const name = controls.selected?.name ?? NO_PRESET;
+  const name = controls.source?.selected ? controls.source.label : (controls.selected?.name ?? NO_PRESET);
   const close = () => setOpen(false);
   return (
     <>
@@ -196,6 +218,7 @@ function PresetPicker({
     controls.select(id);
     onDone();
   };
+  const noPreset = controls.selectedId === null && !controls.source?.selected;
   return (
     <div className={styles.picker}>
       <div className={styles.pickerTop}>
@@ -212,17 +235,35 @@ function PresetPicker({
       </div>
       <ul className={styles.pickerList}>
         {query.trim() ? null : (
-          <li>
-            <button
-              type="button"
-              className={cx(styles.pickerRow, controls.selectedId === null && styles.selected)}
-              aria-current={controls.selectedId === null || undefined}
-              onClick={() => choose(null)}
-            >
-              <span className={styles.check}>{controls.selectedId === null ? <Icon name="check" size={18} /> : null}</span>
-              <span className={styles.plain}>{NO_PRESET}</span>
-            </button>
-          </li>
+          <>
+            {controls.source ? (
+              <li>
+                <button
+                  type="button"
+                  className={cx(styles.pickerRow, controls.source.selected && styles.selected)}
+                  aria-current={controls.source.selected || undefined}
+                  onClick={() => {
+                    controls.source?.select();
+                    onDone();
+                  }}
+                >
+                  <span className={styles.check}>{controls.source.selected ? <Icon name="check" size={18} /> : null}</span>
+                  <SourceName source={controls.source} />
+                </button>
+              </li>
+            ) : null}
+            <li>
+              <button
+                type="button"
+                className={cx(styles.pickerRow, noPreset && styles.selected)}
+                aria-current={noPreset || undefined}
+                onClick={() => choose(null)}
+              >
+                <span className={styles.check}>{noPreset ? <Icon name="check" size={18} /> : null}</span>
+                <span className={styles.plain}>{NO_PRESET}</span>
+              </button>
+            </li>
+          </>
         )}
         {shown.map((preset) => {
           const selected = preset.id === controls.selectedId;
@@ -281,12 +322,15 @@ export function PresetDialogs({
   catalog,
   profiles,
   usageProviders,
+  inheritsEnv,
 }: {
   controls: PresetControls;
   spec: SessionPresetSpec;
   catalog: BackendCatalog;
   profiles: AccountProfile[];
   usageProviders: UsageProviderOption[];
+  // The form holds variables inherited from a session, which a preset never takes.
+  inheritsEnv: boolean;
 }) {
   return (
     <>
@@ -296,6 +340,7 @@ export function PresetDialogs({
           catalog={catalog}
           profiles={profiles}
           usageProviders={usageProviders}
+          inheritsEnv={inheritsEnv}
           busy={controls.busy}
           onClose={controls.closeSave}
           onSave={controls.save}
@@ -318,6 +363,7 @@ function PresetSaveDialog({
   catalog,
   profiles,
   usageProviders,
+  inheritsEnv,
   busy,
   onClose,
   onSave,
@@ -326,6 +372,7 @@ function PresetSaveDialog({
   catalog: BackendCatalog;
   profiles: AccountProfile[];
   usageProviders: UsageProviderOption[];
+  inheritsEnv: boolean;
   busy: boolean;
   onClose: () => void;
   onSave: (payload: SessionPresetWriteRequest) => Promise<void>;
@@ -388,6 +435,7 @@ function PresetSaveDialog({
               </span>
             ))}
           </p>
+          {inheritsEnv ? <p className={styles.captureNote}>Variables inherited from this session are not saved.</p> : null}
         </div>
         <label className={styles.toggleRow}>
           <span>Make this the default preset</span>

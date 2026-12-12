@@ -12,7 +12,23 @@ import type { SessionPresetSummary, SessionPresetWriteRequest } from "@waypoint/
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
 
+import { SAME_AS_SESSION, type SessionSourceInput } from "./useLaunchFromSession";
+
+// The row that fills the form from the open session.
+export interface SourceControl {
+  label: string;
+  sub: string;
+  selected: boolean;
+  // Launch waits until the session's variables have arrived.
+  loading: boolean;
+  error: string | null;
+  select: () => void;
+  retry: () => void;
+}
+
 export interface PresetControls {
+  // Null where the form does not start from a session, or its session cannot be a source.
+  source: SourceControl | null;
   presets: SessionPresetSummary[];
   defaultPresetId: string | null;
   selectedId: string | null;
@@ -37,15 +53,21 @@ export function usePresetControls(
   form: LaunchForm,
   initialId: string | null,
   launchTargetId: string,
+  sourceInput: SessionSourceInput | null = null,
 ): PresetControls {
   const { toast } = useToast();
   const [selectedId, setSelectedId] = useState<string | null>(initialId);
+  const [sourceSelected, setSourceSelected] = useState(false);
+  // Each choice of the source starts its variables over.
+  const [sourceChoice, setSourceChoice] = useState(0);
   // Another target clears the agent's settings, so the form no longer holds the preset.
   const [presetTarget, setPresetTarget] = useState(launchTargetId);
   if (presetTarget !== launchTargetId) {
     setPresetTarget(launchTargetId);
     setSelectedId(null);
+    setSourceSelected(false);
   }
+  if (sourceSelected && !sourceInput) setSourceSelected(false);
   // Only the latest choice on the current target fills the form; a slower fetch
   // for an earlier one is dropped.
   const latest = useRef(0);
@@ -57,6 +79,14 @@ export function usePresetControls(
   const [pendingDelete, setPendingDelete] = useState<SessionPresetSummary | null>(null);
   const [saving, setSaving] = useState(false);
   const { presets } = launch;
+
+  // The session's variables join the form once they are known, if it still starts from it.
+  const settings = sourceInput?.settings ?? null;
+  const sessionId = sourceInput?.session.id ?? null;
+  const { inheritEnv } = form;
+  useEffect(() => {
+    if (sourceSelected && sessionId && settings?.status === "ready") inheritEnv(sessionId, settings.entries);
+  }, [sourceSelected, sourceChoice, sessionId, settings?.status, settings?.entries, inheritEnv]);
 
   function fail(error: unknown, fallback: string) {
     if (isAuthError(error)) {
@@ -101,7 +131,34 @@ export function usePresetControls(
     }
   }
 
+  const source: SourceControl | null = sourceInput
+    ? {
+        label: SAME_AS_SESSION,
+        sub: sourceInput.sub,
+        selected: sourceSelected,
+        loading: sourceSelected && sourceInput.settings.status === "loading",
+        error: sourceSelected && sourceInput.settings.status === "error" ? sourceInput.settings.error : null,
+        select: () => {
+          if (sourceInput.unsupported) {
+            toast({
+              message: `This session uses ${humaniseBackend(sourceInput.unsupported, launch.catalog)}, which this target can't launch`,
+              tone: "error",
+            });
+            return;
+          }
+          // A preset still loading must not fill the form over the session.
+          latest.current += 1;
+          setSelectedId(null);
+          setSourceSelected(true);
+          setSourceChoice((choice) => choice + 1);
+          form.applySource(sourceInput.session);
+        },
+        retry: sourceInput.settings.retry,
+      }
+    : null;
+
   return {
+    source,
     presets,
     defaultPresetId: launch.defaultPresetId,
     selectedId,
@@ -116,6 +173,7 @@ export function usePresetControls(
       }
       const request = ++latest.current;
       setSelectedId(id);
+      setSourceSelected(false);
       if (id) void apply(id, request, launchTargetId);
     },
     update: (preset) =>

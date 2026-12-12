@@ -248,6 +248,8 @@ async def test_listing_adds_the_opus_quota_and_last_request(
     assert (short.used_tokens, seven.used_tokens) == (1_240_000, 1_350_000)
     assert (short_opus.id, short_opus.label) == ("lumid-five-hour-opus", "4h Opus")
     assert (seven_opus.id, seven_opus.label) == ("lumid-seven-day-opus", "Weekly Opus")
+    assert (short.scope, seven.scope) == (None, None)
+    assert (short_opus.scope, seven_opus.scope) == ("Opus", "Opus")
     assert [
         (w.used_percent, w.used_tokens, w.limit_tokens, w.remaining_tokens)
         for w in (short_opus, seven_opus)
@@ -288,6 +290,10 @@ async def test_usage_stands_without_a_readable_listing_row(
         ({"opus_five_hour_limit": None, "opus_seven_day_limit": "big"}, []),
         ({"opus_five_hour_limit": 0}, ["Weekly Opus"]),
         ({"opus_seven_day_tokens": None}, ["4h Opus"]),
+        # An Opus window shows only once Opus has been used in it.
+        ({"opus_five_hour_tokens": 0}, ["Weekly Opus"]),
+        ({"opus_seven_day_tokens": 0}, ["4h Opus"]),
+        ({"opus_five_hour_tokens": 0, "opus_seven_day_tokens": 0}, []),
     ],
 )
 async def test_opus_windows_need_a_limit_and_a_count(

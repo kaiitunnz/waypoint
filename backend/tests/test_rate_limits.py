@@ -294,6 +294,27 @@ def test_parse_claude_usage_payload_normalizes_windows() -> None:
     assert snapshot.windows[2].used_percent == 12.0
 
 
+def test_parse_claude_usage_payload_scopes_per_model_windows() -> None:
+    window = {"utilization": 12.0, "resets_at": "2026-05-12T01:00:00Z"}
+    snapshot = parse_claude_usage_payload(
+        {
+            "five_hour": window,
+            "seven_day": window,
+            "seven_day_opus": window,
+            "seven_day_sonnet": window,
+            "seven_day_fable": window,
+        }
+    )
+    assert snapshot is not None
+    assert [(w.label, w.scope) for w in snapshot.windows] == [
+        ("5h", None),
+        ("Weekly", None),
+        ("Opus", "Opus"),
+        ("Sonnet", "Sonnet"),
+        ("Fable", "Fable"),
+    ]
+
+
 @pytest.mark.parametrize("percent", [0, 0.01, 0.5, 1, 2, 100])
 @pytest.mark.parametrize("as_string", [False, True])
 def test_parse_claude_usage_payload_preserves_percentages(
@@ -758,6 +779,15 @@ def test_parse_codex_usage_payload_names_windows_by_container() -> None:
         ("gpt-6-1-sol-five-hour", "GPT-6.1 Sol 5h", 40.0),
         ("gpt-6-1-sol-weekly", "GPT-6.1 Sol Weekly", 50.0),
         ("limit-2-weekly", "Limit 2 Weekly", 60.0),
+    ]
+    # A window outside the top-level rate_limit is scoped to its container.
+    assert [(w.id, w.scope) for w in snapshot.windows] == [
+        ("five-hour", None),
+        ("weekly", None),
+        ("code-review-weekly", "Code review"),
+        ("gpt-6-1-sol-five-hour", "GPT-6.1 Sol"),
+        ("gpt-6-1-sol-weekly", "GPT-6.1 Sol"),
+        ("limit-2-weekly", "Limit 2"),
     ]
 
 

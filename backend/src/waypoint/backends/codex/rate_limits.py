@@ -372,6 +372,7 @@ def _collect_codex_windows(raw: dict[str, Any]) -> list[UsageWindow]:
                 update={
                     "id": f"{_slug(name)}-{window.id}",
                     "label": f"{name} {window.label}",
+                    "scope": name,
                 }
             )
         windows.append((group, sort_key, window))

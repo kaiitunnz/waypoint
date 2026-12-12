@@ -512,12 +512,14 @@ def _opus_window(
     pool: UsageWindow, label: str, used: int | None, limit: float | None
 ) -> list[UsageWindow]:
     cap = _usable_cap(limit, None)
-    if cap is None or used is None:
+    # Shown only once Opus has been used, as Claude's own per-model windows are.
+    if cap is None or used is None or used <= 0:
         return []
     return [
         UsageWindow(
             id=f"{pool.id}-opus",
             label=label,
+            scope="Opus",
             used_percent=used / cap * 100,
             used_tokens=used,
             limit_tokens=cap,

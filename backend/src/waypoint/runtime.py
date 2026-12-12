@@ -82,6 +82,7 @@ from waypoint.context_watch.service import ContextWatchService
 from waypoint.git_meta import resolve_git_meta
 from waypoint.held import HeldQueue, UnsentMessageKeptError
 from waypoint.item_streams import ItemStreams
+from waypoint.launch_env_inheritance import protected_launch_env_keys
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.manager import ManagerRegistry
 from waypoint.notifications import (
@@ -3666,11 +3667,11 @@ class SessionRuntime:
         )
         transport_options = self._transport_switch_options(session, caps)
         config_dir_env_var = caps.config_dir_env_var
-        protected_launch_env_keys = ["WAYPOINT_SESSION_ID"]
-        if config_dir_env_var and session.account_profile_id:
-            # The selected profile owns its config-dir key; it must not be
-            # editable as a raw env var while that profile is active.
-            protected_launch_env_keys.append(config_dir_env_var)
+        # The selected profile owns its config-dir key; it must not be
+        # editable as a raw env var while that profile is active.
+        protected_keys = protected_launch_env_keys(
+            config_dir_env_var, session.account_profile_id
+        )
         return LaunchSettingsResponse(
             backend=session.backend,
             transport=session.transport,
@@ -3682,7 +3683,7 @@ class SessionRuntime:
             config_overrides=list(session.config_overrides),
             # Redacted: only the env keys, never their (possibly secret) values.
             launch_env_keys=sorted(session.launch_env.keys()),
-            protected_launch_env_keys=protected_launch_env_keys,
+            protected_launch_env_keys=protected_keys,
             config_dir_env_var=config_dir_env_var,
             supports_custom_args=caps.supports_custom_cli_args,
             supports_config_overrides=caps.supports_config_overrides,

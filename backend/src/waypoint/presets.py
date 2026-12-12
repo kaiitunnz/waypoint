@@ -16,11 +16,13 @@ Two concerns live here:
 
 import secrets
 import sqlite3
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
 
+from waypoint.launch_env_inheritance import overlay_inherited_env
 from waypoint.schemas import (
     USAGE_SELECTION_FIELDS,
     ScheduleCreateRequest,
@@ -56,7 +58,7 @@ _LIST_FIELDS = ("args", "config_overrides")
 _MAP_FIELDS = ("launch_env", "tags")
 
 # Request-only control fields that must never flow into the resolved launch.
-_CONTROL_FIELDS = ("preset_id", "use_default_preset")
+_CONTROL_FIELDS = ("preset_id", "use_default_preset", "inherit_launch_env")
 
 
 def redact_preset(record: SessionPresetRecord) -> SessionPresetSummary:
@@ -279,10 +281,13 @@ def _validation_detail(exc: ValidationError, preset: SessionPresetRecord | None)
 
 
 def resolve_session_create_request(
-    storage: Storage, request: SessionLaunchRequest
+    storage: Storage,
+    request: SessionLaunchRequest,
+    inherited_env: Mapping[str, str] | None = None,
 ) -> tuple[SessionCreateRequest, SessionPresetRecord | None]:
+    """Merge the preset and the inherited env (see ``launch_env_inheritance``)."""
     preset = _select_preset(storage, request.preset_id, request.use_default_preset)
-    merged = _merge(request, preset)
+    merged = overlay_inherited_env(_merge(request, preset), inherited_env)
     try:
         resolved = SessionCreateRequest.model_validate(merged)
     except ValidationError as exc:
@@ -294,10 +299,12 @@ def resolve_session_create_request(
 
 
 def resolve_schedule_create_request(
-    storage: Storage, request: ScheduleLaunchRequest
+    storage: Storage,
+    request: ScheduleLaunchRequest,
+    inherited_env: Mapping[str, str] | None = None,
 ) -> tuple[ScheduleCreateRequest, SessionPresetRecord | None]:
     preset = _select_preset(storage, request.preset_id, request.use_default_preset)
-    merged = _merge(request, preset)
+    merged = overlay_inherited_env(_merge(request, preset), inherited_env)
     try:
         resolved = ScheduleCreateRequest.model_validate(merged)
     except ValidationError as exc:

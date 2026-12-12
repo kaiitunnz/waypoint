@@ -1069,12 +1069,8 @@ async def test_the_two_reads_run_together(
         await provider.aclose()
 
 
-@pytest.mark.parametrize("tokens", ["tok_plain,tok_admin", "tok_admin,tok_plain"])
-async def test_two_tokens_of_one_account_publish_the_one_whose_listing_was_read(
-    tokens: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("LUMID_TEST_TOKENS", tokens)
-    lumid = _Lumid()
+def _plain_token_is_refused(lumid: _Lumid) -> Handler:
+    """Lumid, except that the token `tok_plain` may not read the admin listing."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         token = request.headers["Authorization"].removeprefix("Bearer ")
@@ -1082,7 +1078,16 @@ async def test_two_tokens_of_one_account_publish_the_one_whose_listing_was_read(
             return httpx.Response(403, json={"ret_code": 1})
         return lumid(request)
 
-    provider = _provider(_storage(tmp_path), handler)
+    return handler
+
+
+@pytest.mark.parametrize("tokens", ["tok_plain,tok_admin", "tok_admin,tok_plain"])
+async def test_two_tokens_of_one_account_publish_the_one_whose_listing_was_read(
+    tokens: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", tokens)
+    lumid = _Lumid()
+    provider = _provider(_storage(tmp_path), _plain_token_is_refused(lumid))
     try:
         result = await provider.refresh(force=True)
         assert (result.ok_count, result.errors) == (2, [])
@@ -1099,16 +1104,10 @@ async def test_an_unreadable_listing_beats_a_refused_one_between_two_tokens(
 ) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", tokens)
     lumid = _Lumid()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        token = request.headers["Authorization"].removeprefix("Bearer ")
-        if request.url.path.endswith("claude-user-usage") and token == "tok_plain":
-            return httpx.Response(403, json={"ret_code": 1})
-        return lumid(request)
-
-    provider = _provider(_storage(tmp_path), handler)
+    provider = _provider(_storage(tmp_path), _plain_token_is_refused(lumid))
     try:
         await provider.refresh(force=True)
+        assert _opus(provider.buckets()[0]) == _KEPT
         lumid.listing = httpx.ReadTimeout("slow")
         await provider.refresh(force=True)
         (bucket,) = provider.buckets()

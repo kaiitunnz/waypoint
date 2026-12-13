@@ -159,3 +159,54 @@ def description_input(
         return None
     description = tool_input.get("description")
     return description if isinstance(description, str) else None
+
+
+# The tool name of a shell command the human ran in the session. It is the one
+# marker of a human's command: a ``tool_call`` and ``tool_result`` pair keyed by
+# ``item_id``, built by ``user_shell_call`` and ``user_shell_result`` for every
+# agent, so no consumer treats it as the agent's own tool call.
+USER_SHELL_TOOL = "UserShell"
+USER_SHELL_ITEM_TYPE = "user_shell"
+
+
+def user_shell_call(
+    item_id: str, command: str, method: str, *, cwd: str | None = None
+) -> tuple[str, dict[str, Any]]:
+    """The text and metadata of the call event of a human's shell command."""
+    tool_input: dict[str, Any] = {"command": command}
+    if cwd:
+        tool_input["cwd"] = cwd
+    return f"$ {command}", {
+        "method": method,
+        "item_id": item_id,
+        "tool_use_id": item_id,
+        "item_type": USER_SHELL_ITEM_TYPE,
+        "tool_name": USER_SHELL_TOOL,
+        "tool_input": tool_input,
+    }
+
+
+def user_shell_result(
+    item_id: str,
+    output: str,
+    method: str,
+    *,
+    is_error: bool,
+    exit_code: int | None = None,
+    duration_ms: int | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """The text (the output alone) and metadata of the result event of a human's
+    shell command. ``exit_code`` is absent where the agent reports none."""
+    metadata: dict[str, Any] = {
+        "method": method,
+        "item_id": item_id,
+        "tool_use_id": item_id,
+        "item_type": USER_SHELL_ITEM_TYPE,
+        "tool_name": USER_SHELL_TOOL,
+        "is_error": is_error,
+    }
+    if exit_code is not None:
+        metadata["exit_code"] = exit_code
+    if duration_ms is not None:
+        metadata["duration_ms"] = duration_ms
+    return output, metadata

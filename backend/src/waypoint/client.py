@@ -571,6 +571,17 @@ class WaypointClient:
         send_flag = "delivered" if session.get("status") == "running" else "unknown"
         return {**session, "send": send_flag}
 
+    def run_shell(self, session_id: str, command: str) -> dict[str, Any]:
+        """Run a shell command for the human in the session."""
+        payload = self._request(
+            "POST",
+            f"/api/sessions/{session_id}/shell",
+            json={"command": command},
+            timeout=_SEND_TIMEOUT_SECONDS,
+        ).json()
+        session: dict[str, Any] = payload["session"]
+        return session
+
     def answer_question(
         self,
         session_id: str,

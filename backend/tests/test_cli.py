@@ -2487,6 +2487,62 @@ def test_sessions_send_attachment_id_passes_ids_to_send_input(
     assert state["input_body"]["attachments"] == ["id-aaa", "id-bbb"]
 
 
+def test_sessions_shell_posts_the_command_and_prints_the_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WAYPOINT_TOKEN", "t")
+    # An agent's own session id is not sent: only the human runs commands.
+    monkeypatch.setenv("WAYPOINT_SESSION_ID", "peer")
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"session": {"id": "s1", "status": "idle"}})
+
+    def fake_client(settings: Settings, **_: object) -> WaypointClient:
+        http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://t")
+        return WaypointClient(settings, token="t", client=http)
+
+    monkeypatch.setattr("waypoint.cli.WaypointClient", fake_client)
+    result = runner.invoke(
+        app,
+        [
+            "--config",
+            str(_config(tmp_path)),
+            "sessions",
+            "shell",
+            "s1",
+            "ls -l | wc -l",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert seen == [("/api/sessions/s1/shell", {"command": "ls -l | wc -l"})]
+    assert json.loads(result.output) == {"session": {"id": "s1", "status": "idle"}}
+
+
+def test_sessions_shell_reports_a_session_that_does_not_run_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WAYPOINT_TOKEN", "t")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            409, json={"detail": "this session does not run shell commands"}
+        )
+
+    def fake_client(settings: Settings, **_: object) -> WaypointClient:
+        http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://t")
+        return WaypointClient(settings, token="t", client=http)
+
+    monkeypatch.setattr("waypoint.cli.WaypointClient", fake_client)
+    result = runner.invoke(
+        app,
+        ["--config", str(_config(tmp_path)), "sessions", "shell", "s1", "ls"],
+    )
+    assert result.exit_code == 1
+    assert "does not run shell commands" in result.output
+
+
 def test_sessions_send_stamps_sender_and_reports_held(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

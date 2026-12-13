@@ -20,6 +20,26 @@ input box. If the error says it was cleared from the input, send again. Otherwis
 text may be left in the box: have the human submit or clear it in the Terminal
 view, then send again unless the agent already got this message.
 
+## Shell commands
+
+```bash
+waypoint sessions shell <session-id> <command>
+```
+
+Runs `<command>` in the session's folder as the human's, the way `!` does in the
+agent's own UI. The transcript shows the command and its output as the human's,
+and the agent's model sees the output. It prints the session, not the output; read
+the output with `sessions events`. It is never held, whatever the session's state,
+and works on `claude_tty`, Codex and OpenCode sessions; headless Claude and tmux
+sessions answer `409`. Use it only when the human asks: Codex runs the command
+without the thread's sandbox.
+
+The agent handles a command sent during a turn its own way: the Claude terminal
+queues it until the turn ends, Codex and OpenCode run it at once beside the turn.
+A command that waits for input or runs long keeps running with no way to stop it
+from Waypoint. The Claude terminal reports no exit status, so a failure is
+recognized only by its error output.
+
 ## Held messages
 
 ```bash

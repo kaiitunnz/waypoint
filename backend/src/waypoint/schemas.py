@@ -1544,6 +1544,12 @@ class SessionInputRequest(BaseModel):
     sender_session_id: str | None = None
 
 
+class SessionShellRequest(BaseModel):
+    """A shell command the human runs in the session."""
+
+    command: str = Field(min_length=1, pattern=r"\S")
+
+
 class SessionApprovalRequest(BaseModel):
     decision: str
     text: str | None = None

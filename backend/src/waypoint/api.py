@@ -127,6 +127,7 @@ from waypoint.schemas import (
     SessionPresetListResponse,
     SessionPresetUpdateRequest,
     SessionRecord,
+    SessionShellRequest,
     SessionStatus,
     SessionTagsUpdateRequest,
     SessionTitleRequest,
@@ -766,6 +767,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "session": session.model_dump(mode="json"),
             "held_message": result.model_dump(mode="json"),
         }
+
+    @app.post("/api/sessions/{session_id}/shell")
+    async def session_shell(
+        session_id: str,
+        request: SessionShellRequest,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> Any:
+        session = await context.runtime.run_shell(session_id, request.command)
+        return {"session": session.model_dump(mode="json")}
 
     @app.post(
         "/api/sessions/{session_id}/presence",

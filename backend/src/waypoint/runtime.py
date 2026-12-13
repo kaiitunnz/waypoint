@@ -53,6 +53,7 @@ from waypoint.backends.base import (
     ContextUsageRebasing,
     DefaultConfigDirProviding,
     FreshThreadRestarting,
+    ShellCommands,
     config_dir_for,
 )
 from waypoint.backends.capabilities import BackendCapabilities
@@ -2942,6 +2943,21 @@ class SessionRuntime:
         self, session_id: str, request: SessionInputRequest
     ) -> SessionRecord:
         return await self.dispatch_input(await self.prepare_input(session_id, request))
+
+    async def run_shell(self, session_id: str, command: str) -> SessionRecord:
+        """Run ``command`` for the human, as the agent's own ``!`` does. Nothing is
+        recorded here: the agent's stream carries the command and its output."""
+        session = self.require_drivable(session_id)
+        transport = self.transport_for(session)
+        if not isinstance(transport, ShellCommands):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="this session does not run shell commands",
+            )
+        if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
+            session = await self._reattach_session(session)
+        await transport.run_shell_command(session, command)
+        return self.get_session(session.id)
 
     async def prepare_input(
         self, session_id: str, request: SessionInputRequest

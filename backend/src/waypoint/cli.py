@@ -2183,6 +2183,28 @@ def sessions_send(
         raise typer.Exit(code=1)
 
 
+@sessions_app.command("shell")
+def sessions_shell(
+    ctx: typer.Context,
+    session_id: Annotated[str, typer.Argument()],
+    command: Annotated[str, typer.Argument()],
+) -> None:
+    """Run a shell command in a session, as the agent's own ``!`` does.
+
+    The command runs in the session's folder as the human's, not the agent's. The
+    agent runs it its own way and its model sees the output; read it from the
+    transcript (`sessions events`). A command sent during a turn is handled as the
+    agent does: the Claude terminal queues it until the turn ends, Codex and
+    OpenCode run it at once. Refused with 409 for a session that does not run
+    shell commands (headless Claude, tmux).
+    """
+    result = _run_client(
+        _settings_from_ctx(ctx),
+        lambda c: {"session": c.run_shell(session_id, command)},
+    )
+    typer.echo(json.dumps(result, indent=2))
+
+
 @sessions_app.command("upload")
 def sessions_upload(
     ctx: typer.Context,

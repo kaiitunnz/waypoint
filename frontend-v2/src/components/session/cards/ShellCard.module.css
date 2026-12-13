@@ -1,5 +1,6 @@
 /* A command the human ran, on their side like their messages. */
 .card {
+  composes: glyphs from "./CallRow.module.css";
   align-self: flex-end;
   width: 85%;
   min-width: 0;
@@ -54,7 +55,7 @@
 }
 
 .reason {
-  margin: 4px 0 0 23px;
+  margin: 4px 0 0 calc(var(--glyph-column) + var(--glyph-gap));
   color: var(--muted);
 }
 
@@ -79,11 +80,5 @@
 @container (min-width: 600px) {
   .card {
     width: 78%;
-  }
-}
-
-@container (max-width: 440px) {
-  .reason {
-    margin-left: 16px;
   }
 }

@@ -1,31 +1,39 @@
 /* A command the human ran, on their side like their messages. */
 .card {
-  composes: glyphs from "./CallRow.module.css";
   align-self: flex-end;
+  display: flex;
+  flex-direction: column;
   width: 85%;
   min-width: 0;
-  padding: 7px 11px 6px;
-  border-radius: var(--r-bubble);
-  border-top-right-radius: 4px;
-  background: var(--bubble-user);
-  color: var(--text-strong);
-  font-size: var(--f-meta);
-}
-
-.refused {
-  opacity: 0.75;
 }
 
 /* The session that sent the command, over it. */
 .from {
+  align-self: flex-end;
   margin: 0 0 2px;
   color: var(--muted);
   font-size: var(--f-stamp);
   line-height: 14px;
 }
 
+.block {
+  composes: glyphs from "./CallRow.module.css";
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-bubble);
+  border-top-right-radius: 4px;
+  background: var(--sunken);
+  color: var(--text-strong);
+  font-size: var(--f-meta);
+}
+
+.refused {
+  opacity: 0.8;
+}
+
 .head {
   composes: head from "./CallRow.module.css";
+  padding: 8px 11px;
 }
 
 /* In the glyph column, on the command's first line. */
@@ -55,26 +63,34 @@
 }
 
 .reason {
-  margin: 4px 0 0 calc(var(--glyph-column) + var(--glyph-gap));
+  margin: -2px 0 0;
+  padding: 0 11px 8px calc(11px + var(--glyph-column) + var(--glyph-gap));
   color: var(--muted);
 }
 
-.inset {
-  composes: inset from "./CallRow.module.css";
+/* The output, under a hairline. */
+.body {
+  padding: 8px 11px 9px;
+  border-top: 1px solid var(--line);
 }
 
 .out {
-  composes: out from "./CallRow.module.css";
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--f-diff);
   font-variant-ligatures: none;
+  line-height: var(--lh-diff);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .foot {
-  display: flex;
-  justify-content: flex-end;
+  align-self: flex-end;
   margin-top: 2px;
+  color: var(--faint);
   font-size: var(--f-stamp);
   line-height: 14px;
-  color: color-mix(in srgb, var(--text) 72%, transparent);
 }
 
 @container (min-width: 600px) {

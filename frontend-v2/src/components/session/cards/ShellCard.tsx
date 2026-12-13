@@ -57,26 +57,28 @@ interface ShellCardProps {
   ts: string;
 }
 
-// A command the human ran.
+// A command the human ran: one sunken block on their side, the command line over its output.
 export function ShellCard({ view, ts }: ShellCardProps) {
   return (
-    <div className={cx(styles.card, view.state === "not_run" && styles.refused)} role="group" aria-label="Command">
+    <div className={styles.card} role="group" aria-label="Command">
       {view.sender ? <p className={styles.from}>From {view.sender}</p> : null}
-      <div className={styles.head}>
-        <ShellPrompt className={styles.prompt} />
-        <div className={styles.command}>
-          <CommandText text={view.command} />
+      <div className={cx(styles.block, view.state === "not_run" && styles.refused)}>
+        <div className={styles.head}>
+          <ShellPrompt className={styles.prompt} />
+          <div className={styles.command}>
+            <CommandText text={view.command} />
+          </div>
+          <span className={styles.status}>
+            <Status view={view} />
+          </span>
         </div>
-        <span className={styles.status}>
-          <Status view={view} />
-        </span>
+        {view.reason ? <p className={styles.reason}>{view.reason}</p> : null}
+        {view.output ? (
+          <div className={styles.body}>
+            <FoldedText text={view.output} className={styles.out} />
+          </div>
+        ) : null}
       </div>
-      {view.reason ? <p className={styles.reason}>{view.reason}</p> : null}
-      {view.output ? (
-        <div className={styles.inset}>
-          <FoldedText text={view.output} className={styles.out} />
-        </div>
-      ) : null}
       <div className={styles.foot}>
         <EventTime ts={ts} />
       </div>

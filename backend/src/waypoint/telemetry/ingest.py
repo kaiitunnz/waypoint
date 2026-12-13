@@ -24,7 +24,7 @@ from typing import Any
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.approvals import is_approve_decision
-from waypoint.backends.events import USER_SHELL_TOOL
+from waypoint.backends.events import USER_SHELL_SENT_KEY, USER_SHELL_TOOL
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -291,7 +291,12 @@ class TelemetryIngester:
                 tags,
             )
 
-        if event.kind == EventKind.USER_INPUT:
+        if event.kind == EventKind.USER_INPUT and event.metadata.get(
+            USER_SHELL_SENT_KEY
+        ):
+            # The message that stands for a command the human ran, not a prompt.
+            pass
+        elif event.kind == EventKind.USER_INPUT:
             self._enqueue(
                 TurnFact(
                     fact_id=f"{session.id}:{event.sequence}",

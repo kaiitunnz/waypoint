@@ -18,7 +18,6 @@
 
 .block {
   composes: glyphs from "./CallRow.module.css";
-  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--r-bubble);
   border-top-right-radius: 4px;
@@ -68,7 +67,6 @@
   color: var(--muted);
 }
 
-/* The output, under a hairline. */
 .body {
   padding: 8px 11px 9px;
   border-top: 1px solid var(--line);

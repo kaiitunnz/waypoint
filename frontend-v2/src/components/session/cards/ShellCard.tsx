@@ -57,7 +57,7 @@ interface ShellCardProps {
   ts: string;
 }
 
-// A command the human ran: one sunken block on their side, the command line over its output.
+// A command the human ran.
 export function ShellCard({ view, ts }: ShellCardProps) {
   return (
     <div className={styles.card} role="group" aria-label="Command">

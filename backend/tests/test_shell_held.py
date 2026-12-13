@@ -217,4 +217,6 @@ async def test_a_held_command_for_a_session_that_stopped_running_commands_is_not
     assert runtime.storage.list_held_messages("s1") == []
     (note,) = runtime.storage.list_events("s1")
     assert note.kind == EventKind.SYSTEM_NOTE
-    assert note.text.startswith("Command not run: this session does not run")
+    assert note.text == (
+        "Command not run: this session does not run shell commands (`ls`)"
+    )

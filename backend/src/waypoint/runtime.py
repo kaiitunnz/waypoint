@@ -3044,7 +3044,8 @@ class SessionRuntime:
             except HTTPException as exc:
                 # It was held while the session could run it.
                 await self._record_system_event(
-                    session.id, f"Command not run: {exc.detail}"
+                    session.id,
+                    f"Command not run: {exc.detail} (`{request.text}`)",
                 )
                 raise
             if await transport.input_blocked(session):

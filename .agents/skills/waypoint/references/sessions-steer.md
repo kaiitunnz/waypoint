@@ -47,9 +47,10 @@ the command but its output may not appear: do not send it again.
 
 A command sent during a turn is handled as the agent does: the Claude terminal
 queues it until the turn ends, Codex and OpenCode run it at once beside the turn.
-A command that waits for input or runs long keeps running. Interrupting an idle
-Codex session stops its command; no other command has a stop control. A Claude
-terminal's command result carries no exit status.
+A command that waits for input or runs long keeps running. A command sent to an
+idle Codex session stops when the session is interrupted; a Claude terminal's or
+OpenCode's command has no stop control. A Claude terminal's command result
+carries no exit status.
 
 ## Held messages
 

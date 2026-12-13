@@ -16,6 +16,7 @@ from opencode_stubs import (
     model_entry,
 )
 from waypoint.attachments import ResolvedAttachment
+from waypoint.backends.base import ShellOutputUnavailable
 from waypoint.backends.opencode import adapter as adapter_module
 from waypoint.backends.opencode.adapter import (
     MigrationGate,
@@ -1601,7 +1602,7 @@ async def test_a_command_the_server_refuses_fails_the_call() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_command_that_never_starts_fails_the_call(
+async def test_a_command_that_is_never_reported_was_sent_but_is_unseen(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _fake()
@@ -1609,7 +1610,7 @@ async def test_a_command_that_never_starts_fails_the_call(
     monkeypatch.setattr(adapter_module, "_SHELL_START_TIMEOUT_SECONDS", 0.05)
     async with driving(fake) as (adapter, _emitted):
         _register(adapter)
-        with pytest.raises(OpenCodeError, match="did not start"):
+        with pytest.raises(ShellOutputUnavailable, match="did not report"):
             await adapter.run_shell("local", "echo hi")
         fake.shell_running.set()
 

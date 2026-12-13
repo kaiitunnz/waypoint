@@ -24,6 +24,7 @@ from typing import Any
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.attachments import ResolvedAttachment
+from waypoint.backends.base import ShellOutputUnavailable
 from waypoint.backends.opencode import normalize
 from waypoint.backends.opencode.catalog import Model, model_id, model_ref, parse_models
 from waypoint.backends.opencode.client import (
@@ -1644,7 +1645,9 @@ class OpenCodeAdapter:
         try:
             await asyncio.wait_for(accepted, _SHELL_START_TIMEOUT_SECONDS)
         except TimeoutError as exc:
-            raise OpenCodeError("OpenCode did not start the command") from exc
+            raise ShellOutputUnavailable(
+                "OpenCode did not report the command, so its output may not appear"
+            ) from exc
         finally:
             with suppress(ValueError):
                 state.shell_waiters.remove(accepted)

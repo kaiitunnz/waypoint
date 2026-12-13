@@ -2197,7 +2197,9 @@ def sessions_shell(
     agent does: the Claude terminal queues it until the turn ends, Codex and
     OpenCode run it at once. Refused with 409 for a session that does not run
     shell commands (headless Claude, tmux) and for one that cannot take it now
-    (a dialog or an approval is waiting, or Codex is compacting).
+    (a dialog or an approval is waiting, or Codex is compacting). A
+    ``Command sent`` note in the transcript means the agent took the command but
+    its output may not appear: do not send it again.
     """
     result = _run_client(
         _settings_from_ctx(ctx),

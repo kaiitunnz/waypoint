@@ -823,7 +823,9 @@ How each agent takes a command:
 - `opencode_http` posts to the session's `shell` route, which answers when the
   command exits. The transport waits for `session.shell.started`, leaves the
   request running and returns; its output arrives with `session.shell.ended`.
-  A command sent during a turn runs at once.
+  A command sent during a turn runs at once. If `session.shell.started` does
+  not arrive within 15 s the request keeps running and the transport raises
+  `ShellOutputUnavailable`.
 
 `claude_cli` and `tmux` do not offer it: a `!` there is text. No transport
 supports stdin to the command or stopping it; the agent's own limits apply.

@@ -1,23 +1,9 @@
-/* A command the human ran, on their side like their messages. */
+/* A command the human ran: one sunken block on their side. */
 .card {
+  composes: glyphs from "./CallRow.module.css";
   align-self: flex-end;
-  display: flex;
-  flex-direction: column;
   width: 85%;
   min-width: 0;
-}
-
-/* The session that sent the command, over it. */
-.from {
-  align-self: flex-end;
-  margin: 0 0 2px;
-  color: var(--muted);
-  font-size: var(--f-stamp);
-  line-height: 14px;
-}
-
-.block {
-  composes: glyphs from "./CallRow.module.css";
   border: 1px solid var(--line);
   border-radius: var(--r-bubble);
   border-top-right-radius: 4px;
@@ -30,9 +16,23 @@
   opacity: 0.8;
 }
 
+/* The session that sent the command, over its line and in step with it. */
+.from {
+  margin: 0;
+  padding: 8px 11px 0 calc(11px + var(--glyph-column) + var(--glyph-gap));
+  color: var(--faint);
+  font-size: var(--f-stamp);
+  line-height: 14px;
+  overflow-wrap: anywhere;
+}
+
 .head {
   composes: head from "./CallRow.module.css";
   padding: 8px 11px;
+}
+
+.from + .head {
+  padding-top: 3px;
 }
 
 /* In the glyph column, on the command's first line. */
@@ -83,12 +83,14 @@
   white-space: pre-wrap;
 }
 
-.foot {
-  align-self: flex-end;
-  margin-top: 2px;
+/* The time, after the state. */
+.stamp {
   color: var(--faint);
   font-size: var(--f-stamp);
-  line-height: 14px;
+}
+
+.dot {
+  margin: 0 5px;
 }
 
 @container (min-width: 600px) {

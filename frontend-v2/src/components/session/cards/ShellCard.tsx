@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { formatCallDuration } from "@waypoint/web-core/session/toolRun";
 import type { UserShellView } from "@waypoint/web-core/session/userShell";
 
@@ -10,7 +12,8 @@ import { EventTime } from "./EventTime";
 import { FoldedText } from "./FoldedText";
 import styles from "./ShellCard.module.css";
 
-function Status({ view }: { view: UserShellView }) {
+// What the command's state says, null where it has nothing to say.
+function statusOf(view: UserShellView): ReactNode {
   const { state, exitCode, durationMs } = view;
   const duration = durationMs !== null ? ` ${formatCallDuration(durationMs)}` : "";
   switch (state) {
@@ -42,7 +45,7 @@ function Status({ view }: { view: UserShellView }) {
         </span>
       );
     case "finished":
-      return <span className={styles.quiet}>{duration.trim()}</span>;
+      return duration ? <span className={styles.quiet}>{duration.trim()}</span> : null;
     case "sent":
       return <span className={styles.quiet}>Sent</span>;
     case "not_run":
@@ -59,29 +62,29 @@ interface ShellCardProps {
 
 // A command the human ran.
 export function ShellCard({ view, ts }: ShellCardProps) {
+  const status = statusOf(view);
   return (
-    <div className={styles.card} role="group" aria-label="Command">
+    <div className={cx(styles.card, view.state === "not_run" && styles.refused)} role="group" aria-label="Command">
       {view.sender ? <p className={styles.from}>From {view.sender}</p> : null}
-      <div className={cx(styles.block, view.state === "not_run" && styles.refused)}>
-        <div className={styles.head}>
-          <ShellPrompt className={styles.prompt} />
-          <div className={styles.command}>
-            <CommandText text={view.command} />
-          </div>
-          <span className={styles.status}>
-            <Status view={view} />
-          </span>
+      <div className={styles.head}>
+        <ShellPrompt className={styles.prompt} />
+        <div className={styles.command}>
+          <CommandText text={view.command} />
         </div>
-        {view.reason ? <p className={styles.reason}>{view.reason}</p> : null}
-        {view.output ? (
-          <div className={styles.body}>
-            <FoldedText text={view.output} className={styles.out} />
-          </div>
-        ) : null}
+        <span className={styles.status}>
+          {status}
+          <span className={styles.stamp}>
+            {status ? <span className={styles.dot}>·</span> : null}
+            <EventTime ts={ts} />
+          </span>
+        </span>
       </div>
-      <div className={styles.foot}>
-        <EventTime ts={ts} />
-      </div>
+      {view.reason ? <p className={styles.reason}>{view.reason}</p> : null}
+      {view.output ? (
+        <div className={styles.body}>
+          <FoldedText text={view.output} className={styles.out} />
+        </div>
+      ) : null}
     </div>
   );
 }

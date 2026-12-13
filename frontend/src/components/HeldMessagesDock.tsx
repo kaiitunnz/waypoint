@@ -176,7 +176,7 @@ export function HeldMessagesDock({
                   <HoldReason message={m} focus={focus} />
                   <ExpandableText
                     className="held-dock-item-text"
-                    text={heldMessageText(m)}
+                    text={m.shell ? `$ ${heldMessageText(m)}` : heldMessageText(m)}
                     collapsedMaxHeight="3em"
                   />
                 </div>

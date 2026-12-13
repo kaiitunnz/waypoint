@@ -13,7 +13,7 @@ export function messageText(text: string, attached: number): string {
 }
 
 export function heldMessageText(message: HeldMessage): string {
-  return messageText(message.shell ? `$ ${message.text}` : message.text, message.attachments.length);
+  return messageText(message.text, message.attachments.length);
 }
 
 // `manual`: only the human releases the hold.

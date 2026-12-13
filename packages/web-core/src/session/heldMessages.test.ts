@@ -33,7 +33,7 @@ describe("a held shell command", () => {
     const command = held({ shell: true, text: "make test", sender_title: "Lead", sender_session_id: "s9" });
     expect(heldMessageOriginLabel(command)).toBe("Command from Lead");
     expect(heldMessageOriginLabel(held({ shell: true }))).toBe("Command from a session");
-    expect(heldMessageText(command)).toBe("$ make test");
+    expect(heldMessageText(command)).toBe("make test");
   });
 });
 

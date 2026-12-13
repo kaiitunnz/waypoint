@@ -66,7 +66,7 @@ describe("queueItemView", () => {
     );
     const view = queueItemView(item, { focus: false });
     expect(view.origin).toBe("Command from Lead");
-    expect(view.text).toBe("$ make test");
+    expect(view.text).toBe("make test");
     expect(view.command).toBe(true);
   });
 

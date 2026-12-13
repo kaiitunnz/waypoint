@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/Button";
 import { cx } from "@/lib/cx";
 
 import { Clamped } from "../cards/Clamped";
+import { ShellPrompt } from "../cards/CommandText";
 import styles from "./QueueList.module.css";
 
 export interface QueueHandlers {
@@ -105,6 +106,11 @@ export function QueueList({ items, focus, onAction, onReleaseAll, onCancelAll }:
               </div>
               {view.reason ? <p className={cx(styles.reason, view.manual && styles.manual)}>{view.reason}</p> : null}
               <Clamped lines={3} className={cx(styles.text, view.command && styles.command)}>
+                {view.command ? (
+                  <>
+                    <ShellPrompt />{" "}
+                  </>
+                ) : null}
                 {view.text}
               </Clamped>
               <div className={styles.actions}>

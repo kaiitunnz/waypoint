@@ -15,20 +15,25 @@ import json
 import os
 import re
 import textwrap
+import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from waypoint.backends.claude_code.thinking_signature import is_narration_signature
-from waypoint.backends.events import description_input
+from waypoint.backends.events import (
+    description_input,
+    user_shell_call,
+    user_shell_result,
+)
 from waypoint.backends.task_notifications import (
     CAPTURE_DISABLED,
     NOT_CAPTURED_ON_IMPORT,
     TaskNotification,
     task_notification_event,
 )
-from waypoint.schemas import SessionStatus
+from waypoint.schemas import EventKind, SessionStatus
 
 
 def format_status_event(event: dict[str, Any]) -> tuple[str, SessionStatus | None]:
@@ -756,3 +761,66 @@ def format_task_snapshot(todos: list[dict[str, Any]]) -> str:
         )
         lines.append(f"{glyphs.get(status, '[ ]')} {text}")
     return "\n".join(lines)
+
+
+# How the TUI records a ``!`` command: the command in one ``user`` record, and,
+# once it exits, its output in another whose ``parentUuid`` is the first's uuid.
+# The records carry no exit status, so a command's result is never marked failed.
+_SHELL_INPUT_RE = re.compile(r"<bash-input>(.*)</bash-input>", re.DOTALL)
+_SHELL_OUTPUT_RE = re.compile(
+    r"<bash-stdout>(.*)</bash-stdout>\s*<bash-stderr>(.*)</bash-stderr>", re.DOTALL
+)
+
+
+def shell_input_command(content: Any) -> str | None:
+    """The command of a ``<bash-input>`` record's content, else None."""
+    if not isinstance(content, str):
+        return None
+    match = _SHELL_INPUT_RE.fullmatch(content)
+    return match[1] if match else None
+
+
+@dataclass
+class ShellCalls:
+    """The ``!`` commands of a transcript that have no output record yet, so the
+    output record can be paired with its command. Live tailing, the tailer's
+    replay and history import each hold one."""
+
+    open: dict[str, None] = field(default_factory=dict)
+
+    def record_events(
+        self, record: dict[str, Any]
+    ) -> list[tuple[EventKind, str, dict[str, Any]]]:
+        """The call or result event of a ``!`` record, none for another record."""
+        content = (record.get("message") or {}).get("content")
+        if (command := shell_input_command(content)) is not None:
+            item_id = str(record.get("uuid") or uuid.uuid4().hex)
+            self.open[item_id] = None
+            text, metadata = user_shell_call(item_id, command, "user.bash_input")
+            return [(EventKind.TOOL_CALL, text, metadata)]
+        if not isinstance(content, str) or not (
+            output := _SHELL_OUTPUT_RE.fullmatch(content)
+        ):
+            return []
+        stdout, stderr = output[1], output[2]
+        parent = record.get("parentUuid")
+        if isinstance(parent, str) and parent in self.open:
+            item_id = parent
+        elif len(self.open) == 1:
+            item_id = next(iter(self.open))
+        else:
+            item_id = parent if isinstance(parent, str) else uuid.uuid4().hex
+        self.open.pop(item_id, None)
+        text, metadata = user_shell_result(
+            item_id,
+            _shell_output_text(stdout, stderr),
+            "user.bash_output",
+            is_error=False,
+        )
+        return [(EventKind.TOOL_RESULT, text, metadata)]
+
+
+def _shell_output_text(stdout: str, stderr: str) -> str:
+    if stdout and stderr and not stdout.endswith("\n"):
+        return f"{stdout}\n{stderr}"
+    return stdout + stderr

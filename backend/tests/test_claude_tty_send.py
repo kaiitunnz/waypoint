@@ -52,6 +52,8 @@ class Pane:
         self.text = text
         self.shell = False
         self.submitted: list[str] = []
+        # The submitted texts that ran as ``!`` commands.
+        self.commands: list[str] = []
         # Another screen in the composer's place.
         self.screen: str | None = None
         # Snapshots before typed text shows.
@@ -97,7 +99,11 @@ class Pane:
     def _type(self, _target: str, segments: Any, *_: Any, **__: Any) -> None:
         if self.swallow_typing:
             return
-        self.text += "".join(chunk for chunk, _paste in segments)
+        typed = "".join(chunk for chunk, _paste in segments)
+        # A ``!`` typed into an empty input turns the TUI's input to shell mode.
+        if not self.text and not self.shell and typed.startswith("!"):
+            self.shell, typed = True, typed[1:]
+        self.text += typed
         self._pending = self.render_delay
 
     def _enter(self, *_: Any) -> None:
@@ -107,6 +113,8 @@ class Pane:
         if ignored or not self.text:
             return
         self.submitted.append(self.text)
+        if self.shell:
+            self.commands.append(self.text)
         self.text, self.shell = "", False
 
     def _keys(self, _target: str, data: bytes) -> None:
@@ -626,3 +634,36 @@ async def test_the_submit_budget_outlasts_image_ingestion() -> None:
     pane.tmux.submit.side_effect = ingest
     await transport.send_input(session, "[Image #1] msg")
     assert pane.enters == 20
+
+
+async def test_a_shell_command_is_typed_behind_a_bang_and_submitted() -> None:
+    pane = Pane()
+    transport, session = _transport(pane)
+
+    await transport.run_shell_command(session, "ls -l | wc -l")
+
+    assert pane.commands == ["ls -l | wc -l"]
+    assert pane.enters == 1
+    assert not pane.shell
+    assert pane.text == ""
+
+
+async def test_a_shell_command_waits_behind_a_dialog() -> None:
+    transport, tmux, session = _screen_transport(APPROVAL)
+    with pytest.raises(InputBlockedError):
+        await transport.run_shell_command(session, "ls")
+    _assert_untouched(tmux)
+
+
+async def test_a_shell_command_is_refused_while_an_earlier_send_is_in_the_input() -> (
+    None
+):
+    pane = Pane()
+    pane.swallow_enter = True
+    pane.swallow_delete = True
+    transport, session = _transport(pane)
+    await _failure(transport, session, "unfinished")
+
+    with pytest.raises(InputOccupiedError):
+        await transport.run_shell_command(session, "ls")
+    assert pane.submitted == []

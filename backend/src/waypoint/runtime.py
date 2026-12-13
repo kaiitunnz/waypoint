@@ -2945,8 +2945,13 @@ class SessionRuntime:
         return await self.dispatch_input(await self.prepare_input(session_id, request))
 
     async def run_shell(self, session_id: str, command: str) -> SessionRecord:
-        """Run ``command`` for the human, as the agent's own ``!`` does. Nothing is
-        recorded here: the agent's stream carries the command and its output."""
+        """Run ``command`` for the human, as the agent's own ``!`` does.
+
+        The command is recorded as the human's ``!command`` message, as a plain
+        send of it is, before the agent is called; the clients fold that message
+        into the command's card when the agent's stream shows the command. The
+        status is the agent's to move.
+        """
         session = self.require_drivable(session_id)
         transport = self.transport_for(session)
         if not isinstance(transport, ShellCommands):
@@ -2956,7 +2961,14 @@ class SessionRuntime:
             )
         if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
             session = await self._reattach_session(session)
-        await transport.run_shell_command(session, command)
+        await self._record_user_event(session.id, f"!{command}", True, status=None)
+        try:
+            await transport.run_shell_command(session, command)
+        except HTTPException as exc:
+            await self._record_system_event(
+                session.id, f"Command not run: {exc.detail}"
+            )
+            raise
         return self.get_session(session.id)
 
     async def prepare_input(
@@ -5328,11 +5340,13 @@ class SessionRuntime:
         session_id: str,
         text: str,
         submit: bool,
-        status: SessionStatus = SessionStatus.RUNNING,
+        status: SessionStatus | None = SessionStatus.RUNNING,
         extra_metadata: dict[str, Any] | None = None,
         attachments: list[AttachmentSpec] | None = None,
     ) -> None:
-        metadata: dict[str, Any] = {"submit": submit, "status": status}
+        metadata: dict[str, Any] = {"submit": submit}
+        if status is not None:
+            metadata["status"] = status
         if attachments:
             metadata["attachments"] = [
                 spec.model_dump(mode="json") for spec in attachments

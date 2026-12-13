@@ -14,7 +14,7 @@ from waypoint.backends.events import (
     user_shell_result,
 )
 from waypoint.runtime import SessionRuntime
-from waypoint.schemas import SessionRecord, SessionStatus
+from waypoint.schemas import EventKind, SessionRecord, SessionStatus
 
 
 class ShellTransport:
@@ -58,9 +58,13 @@ async def test_the_endpoint_hands_the_command_to_the_transport(
     assert response.status_code == 200
     assert response.json()["session"]["id"] == "s1"
     assert transport.commands == [("s1", "ls -l | wc -l")]
-    # The agent's own stream records the command: nothing is recorded here, and
-    # the session's status is the agent's to move.
-    assert runtime.storage.list_events("s1") == []
+    # Recorded as the human's message, as a plain send of it is, with no status:
+    # the agent's own stream records the command and moves the status.
+    events = runtime.storage.list_events("s1")
+    assert [(e.kind, e.text) for e in events] == [
+        (EventKind.USER_INPUT, "!ls -l | wc -l")
+    ]
+    assert "status" not in events[0].metadata
     assert runtime.get_session("s1").status == SessionStatus.IDLE
 
 
@@ -76,6 +80,7 @@ async def test_a_session_whose_transport_runs_no_commands_is_refused(
         )
     assert response.status_code == 409
     assert "shell commands" in response.json()["detail"]
+    assert runtime.storage.list_events("s1") == []
 
 
 @pytest.mark.parametrize("command", ["", "   ", "\n\t"])
@@ -118,6 +123,12 @@ async def test_the_transport_error_reaches_the_caller(
         )
     assert response.status_code == 409
     assert response.json()["detail"] == "a dialog"
+    # The message stays in the transcript, with the reason the command did not run.
+    events = runtime.storage.list_events("s1")
+    assert [(e.kind, e.text) for e in events] == [
+        (EventKind.USER_INPUT, "!ls"),
+        (EventKind.SYSTEM_NOTE, "Command not run: a dialog"),
+    ]
 
 
 @pytest.mark.parametrize("status", [SessionStatus.EXITED, SessionStatus.ERROR])

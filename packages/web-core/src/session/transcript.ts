@@ -434,10 +434,14 @@ function foldShellMessages(items: LeafItem[]): LeafItem[] {
   const unclaimed = new Map<string, number[]>();
   const claimed = new Set<number>();
   const refused = new Set<number>();
+  for (const item of items) {
+    if (item.kind !== "single") continue;
+    const sequence = refusedShellSequence(item.event);
+    if (sequence !== null) refused.add(sequence);
+  }
   items.forEach((item, index) => {
     if (item.kind === "single") {
-      const sequence = refusedShellSequence(item.event);
-      if (sequence !== null) refused.add(sequence);
+      if (refused.has(item.event.sequence)) return;
       const command = bangCommand(item.event);
       if (command === null) return;
       const indexes = unclaimed.get(command);

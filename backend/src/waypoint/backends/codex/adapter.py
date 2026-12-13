@@ -81,6 +81,8 @@ log = logging.getLogger("waypoint.codex")
 # How long a manual compaction, or a shell command, may take to surface its turn
 # before the session settles without progress.
 COMPACTION_TURN_TIMEOUT_SECONDS = 10.0
+# How long a turn the server opened waits for the stream of the turn it follows.
+_STREAM_END_WAIT_SECONDS = 5.0
 # What the app server answers a steer into a turn that has ended.
 _NO_ACTIVE_TURN = "no active turn to steer"
 
@@ -903,7 +905,9 @@ class CodexAppServerAdapter:
         previous = state.stream_task
         if previous is not None and not previous.done():
             with suppress(Exception):
-                await asyncio.wait_for(asyncio.shield(previous), 5.0)
+                await asyncio.wait_for(
+                    asyncio.shield(previous), _STREAM_END_WAIT_SECONDS
+                )
 
     async def set_model(self, session_id: str, model: str | None) -> None:
         """Update the session's sticky model.
@@ -1433,6 +1437,13 @@ def _end_compaction(state: CodexSessionState) -> None:
 
 
 def _end_turn(state: CodexSessionState) -> None:
+    """End the turn a stream followed. A stream that ends after another took the
+    state over leaves it alone."""
+    if (
+        state.stream_task is not None
+        and state.stream_task is not asyncio.current_task()
+    ):
+        return
     state.active_turn_id = None
     state.stream_task = None
     state.compacting = False

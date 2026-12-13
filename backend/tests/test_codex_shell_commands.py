@@ -2,6 +2,7 @@
 streams it, and as a thread read returns it."""
 
 import asyncio
+import queue
 import threading
 import time
 from collections.abc import Callable
@@ -346,6 +347,69 @@ async def test_input_after_a_command_whose_turn_just_ended_starts_a_turn() -> No
         assert state.stream_task is not None
         assert state.starting_turns == 0
     finally:
+        fake.close()
+        await _stream_ended(state)
+
+
+@pytest.mark.asyncio
+async def test_a_stream_that_ends_late_leaves_the_turn_that_followed_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter, fake = await _session([])
+    state = adapter._sessions["sess"]
+    monkeypatch.setattr(adapter_module, "_STREAM_END_WAIT_SECONDS", 0.1)
+    queues: dict[str, queue.Queue[Any]] = {
+        "turn-s": queue.Queue(),
+        "turn-1": queue.Queue(),
+    }
+
+    def next_turn_notification(turn_id: str) -> Any:
+        note = queues[turn_id].get()
+        if note is None:
+            raise RuntimeError("closed")
+        return note
+
+    fake.next_turn_notification = next_turn_notification
+    # The old stream is held up in an item near its end, as a subagent's report
+    # read can hold it, and reaches its turn's end only after the next turn began.
+    held = asyncio.Event()
+    emit = adapter._emit_notification
+
+    async def hold_up(
+        st: Any, method: str, payload: dict[str, Any], settle: bool = False
+    ) -> None:
+        if method == "item/completed" and payload.get("turnId") == "turn-s":
+            await held.wait()
+        await emit(st, method, payload, settle=settle)
+
+    monkeypatch.setattr(adapter, "_emit_notification", hold_up)
+    queues["turn-s"].put(_item_notification("item/completed", _item("completed")))
+    queues["turn-s"].put(_turn_notifications("turn-s")[-1])
+    state.active_turn_id = "turn-s"
+    state.stream_task = asyncio.create_task(adapter._stream_turn(state, "turn-s"))
+    old_stream = state.stream_task
+    await asyncio.sleep(0.05)
+
+    def refuse(thread_id: str, turn_id: str, text: Any) -> None:
+        raise InvalidRequestError(-32600, "no active turn to steer")
+
+    fake.turn_steer = refuse
+    try:
+        await adapter.send_input("sess", "ok")
+        new_stream = state.stream_task
+        assert state.active_turn_id == "turn-1" and new_stream is not old_stream
+        held.set()
+        await asyncio.wait_for(old_stream, timeout=2)
+
+        # The old stream's end is not the new turn's.
+        assert state.active_turn_id == "turn-1"
+        assert state.stream_task is new_stream
+        with pytest.raises(RuntimeError, match="turn is active"):
+            adapter.begin_compaction("sess")
+    finally:
+        held.set()
+        for notes in queues.values():
+            notes.put(None)
         fake.close()
         await _stream_ended(state)
 

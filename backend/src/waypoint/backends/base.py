@@ -251,8 +251,9 @@ class ContextCompaction(Protocol):
 
 
 class ShellOutputUnavailable(Exception):
-    """``run_shell_command`` sent the command, but the agent's stream will not
-    show it, so no output follows. The message says why; the command may have run."""
+    """``run_shell_command`` sent the command, but the agent's stream will not, or
+    may not, show it, so no output may follow. The message says why; the command
+    may have run."""
 
 
 @runtime_checkable

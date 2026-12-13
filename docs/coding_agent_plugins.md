@@ -776,7 +776,7 @@ id. `POST /api/sessions/{id}/shell` (`{"command": "..."}`, the same as
 `waypoint sessions shell`) answers 409 for a session whose transport lacks the
 protocol, and raises the transport's own `HTTPException` where the agent cannot
 take a command now. A transport that sent the command but knows the agent's
-stream will not show it raises `ShellOutputUnavailable`: the call succeeds, and
+stream will not, or may not, show it raises `ShellOutputUnavailable`: the call succeeds, and
 the runtime notes it. An exited session is reattached as `/input` does.
 
 The agent's own stream shows the command and its output. The transport never

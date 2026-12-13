@@ -1609,9 +1609,10 @@ async def test_a_command_that_is_never_reported_was_sent_but_is_unseen(
     fake.shell_running = asyncio.Event()
     monkeypatch.setattr(adapter_module, "_SHELL_START_TIMEOUT_SECONDS", 0.05)
     async with driving(fake) as (adapter, _emitted):
-        _register(adapter)
+        state = _register(adapter)
         with pytest.raises(ShellOutputUnavailable, match="did not report"):
             await adapter.run_shell("local", "echo hi")
+        assert state.shell_waiters == []
         fake.shell_running.set()
 
 
@@ -1621,8 +1622,9 @@ async def test_a_request_that_fails_after_the_start_is_noted_in_the_session() ->
     fake.failures[("POST", "/api/session/ses_root/shell")] = 500
     async with driving(fake) as (adapter, emitted):
         state = _register(adapter)
+        # What a call that timed out leaves: its wait is cancelled, the request runs on.
         started: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        started.set_result(None)
+        started.cancel()
         await adapter._post_shell(state, "echo hi", started)
 
     ((text, metadata),) = emitted.of(EventKind.SYSTEM_NOTE)

@@ -68,7 +68,8 @@ QUESTION_SEED_RETRY_SECONDS = 30.0
 # How long a finished subagent has to wake its parent before the session is
 # reported idle.
 SUBAGENT_SETTLE_SECONDS = 5.0
-# How long a shell command has to start before the request is reported failed.
+# How long to wait for a shell command to start before it is reported sent, its
+# output unseen.
 _SHELL_START_TIMEOUT_SECONDS = 15.0
 _LIST_PAGE = 200
 _LIST_LIMIT = 500

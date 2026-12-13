@@ -10,7 +10,7 @@ import {
 } from "./shellMode";
 
 describe("entering shell mode", () => {
-  it("takes a ! typed first in an empty field, where the session offers commands", () => {
+  it("takes a ! typed at the start of the field, where the session offers commands", () => {
     expect(shellFieldAfterEdit(EMPTY_SHELL_FIELD, "!", true)).toEqual({ shell: true, text: "" });
   });
 
@@ -21,7 +21,11 @@ describe("entering shell mode", () => {
   it("leaves a ! elsewhere as text", () => {
     expect(shellFieldAfterEdit(EMPTY_SHELL_FIELD, "!", false)).toEqual({ shell: false, text: "!" });
     expect(shellFieldAfterEdit({ shell: false, text: "hi" }, "hi!", true)).toEqual({ shell: false, text: "hi!" });
-    expect(shellFieldAfterEdit({ shell: false, text: "a" }, "!a", true)).toEqual({ shell: false, text: "!a" });
+    expect(shellFieldAfterEdit({ shell: false, text: "hi" }, "h!i", true)).toEqual({ shell: false, text: "h!i" });
+  });
+
+  it("takes a ! typed before text, which then is the command", () => {
+    expect(shellFieldAfterEdit({ shell: false, text: "ls" }, "!ls", true)).toEqual({ shell: true, text: "ls" });
   });
 
   it("keeps a ! typed in shell mode as part of the command", () => {

@@ -10,11 +10,12 @@ export const SHELL_MARK = "!";
 
 export const EMPTY_SHELL_FIELD: ShellField = { shell: false, text: "" };
 
-// The field after its text was edited to `next`. A `!` at the start of an empty
-// field, typed or pasted, turns shell mode on where the session offers it and
-// takes the `!` out of the text; anywhere else it is text.
+// The field after its text was edited to `next`. A `!` at the start of the field,
+// typed or pasted, turns shell mode on where the session offers commands and
+// takes the `!` out of the text; anywhere else it is text. So on such a session
+// no message starts with a `!`: a leading one is always the mode.
 export function shellFieldAfterEdit(field: ShellField, next: string, offered: boolean): ShellField {
-  if (!field.shell && offered && field.text === "" && next.startsWith(SHELL_MARK)) {
+  if (!field.shell && offered && next.startsWith(SHELL_MARK)) {
     return { shell: true, text: next.slice(SHELL_MARK.length) };
   }
   return { shell: field.shell, text: next };

@@ -9,9 +9,11 @@ import { useFileMentions } from "@waypoint/web-core/hooks/use-file-mentions";
 import { useAttachments } from "@waypoint/web-core/hooks/useAttachments";
 import { useFileDragVisible } from "@waypoint/web-core/hooks/useFileDragVisible";
 import { useSessionDraft } from "@waypoint/web-core/hooks/useSessionDraft";
+import { shellDraftOf, shellFieldAfterEdit, shellFieldAfterKey, shellFieldFromDraft } from "@waypoint/web-core/session/shellMode";
 import type { SessionAttachment, SessionRecord } from "@waypoint/web-core/types";
 
 import { useToast } from "@/components/ui/Toast";
+import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
 
 import { AttachmentTray } from "./AttachmentTray";
@@ -30,15 +32,27 @@ interface FieldOptions {
   paths: boolean;
   // `@` mentions of the session's files.
   mentions: boolean;
+  // The session runs shell commands: a `!` at the start of the field is shell mode.
+  shells: boolean;
 }
 
 // A composer's text field with its attachments, completions and mentions. It opens with the
 // session's unsent text, which is kept on this device while the field holds it.
-export function useComposerField({ sessionId, attachmentsEnabled, commands, paths, mentions: mentionsEnabled }: FieldOptions) {
+export function useComposerField({
+  sessionId,
+  attachmentsEnabled,
+  commands,
+  paths,
+  mentions: mentionsEnabled,
+  shells,
+}: FieldOptions) {
   const { host, token } = useShellData();
   const { toast } = useToast();
   const stored = useSessionDraft(host, sessionId);
   const { draft, setDraft } = stored;
+  // Shell mode is the `!` the field starts with, so the unsent draft keeps it. The field shows the
+  // command without it.
+  const shellField = shellFieldFromDraft(draft, shells);
   const field = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const menuId = useId();
@@ -56,8 +70,8 @@ export function useComposerField({ sessionId, attachmentsEnabled, commands, path
     sessionId,
     draft,
     setDraft,
-    enabled: commands,
-    pathEnabled: paths,
+    enabled: commands && !shellField.shell,
+    pathEnabled: paths && !shellField.shell,
     textareaRef: field,
   });
   const mentions = useFileMentions({
@@ -66,7 +80,7 @@ export function useComposerField({ sessionId, attachmentsEnabled, commands, path
     sessionId,
     draft,
     setDraft,
-    enabled: mentionsEnabled,
+    enabled: mentionsEnabled && !shellField.shell,
     onReference: attachments.referenceExisting,
     textareaRef: field,
   });
@@ -79,6 +93,23 @@ export function useComposerField({ sessionId, attachmentsEnabled, commands, path
     attachmentsEnabled,
     draft,
     setDraft,
+    shell: shellField.shell,
+    // What the field shows: the command, or the message.
+    text: shellField.text,
+    onEdit: (value: string) => setDraft(shellDraftOf(shellFieldAfterEdit(shellField, value, shells))),
+    // Backspace on an empty field and Escape leave shell mode. True when the key did.
+    handleShellKey: (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      const next = shellFieldAfterKey(shellField, event.key);
+      if (next === null) return false;
+      event.preventDefault();
+      setDraft(shellDraftOf(next));
+      return true;
+    },
+    // Turns shell mode on: the field's text becomes the command.
+    enterShell: () => {
+      if (!shellField.shell) setDraft(shellDraftOf({ shell: true, text: shellField.text }));
+      field.current?.focus();
+    },
     holdDraft: stored.hold,
     releaseDraft: stored.release,
     field,
@@ -93,7 +124,7 @@ export function useComposerField({ sessionId, attachmentsEnabled, commands, path
     handleMenuKey: (event: KeyboardEvent<HTMLTextAreaElement>) =>
       mentions.handleKey(event) || completions.handleSuggestionKey(event),
     onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => {
-      if (!attachmentsEnabled) return;
+      if (!attachmentsEnabled || shellField.shell) return;
       attachFromPaste(event, attachments.addFiles);
     },
     insert: (trigger: "/" | "@") => {
@@ -123,22 +154,33 @@ interface ComposerInputProps {
 }
 
 export function ComposerInput({ field, placeholder, label, disabled, onKeyDown }: ComposerInputProps) {
-  const { field: ref, draft, setDraft, onPaste, highlighted, menuId } = field;
+  const { field: ref, shell, text, onEdit, onPaste, highlighted, menuId } = field;
   return (
-    <textarea
-      ref={ref}
-      className={styles.field}
-      rows={1}
-      value={draft}
-      disabled={disabled}
-      placeholder={placeholder}
-      aria-label={label}
-      aria-controls={highlighted === null ? undefined : menuId}
-      aria-activedescendant={highlighted === null ? undefined : suggestionId(menuId, highlighted)}
-      onChange={(event) => setDraft(event.target.value)}
-      onKeyDown={onKeyDown}
-      onPaste={onPaste}
-    />
+    <div className={styles.fieldBox}>
+      {shell ? (
+        <span className={styles.shellMark} aria-hidden="true">
+          !
+        </span>
+      ) : null}
+      <textarea
+        ref={ref}
+        className={cx(styles.field, shell && styles.shellField)}
+        rows={1}
+        value={text}
+        disabled={disabled}
+        placeholder={shell ? "Command" : placeholder}
+        aria-label={shell ? "Command" : label}
+        aria-controls={highlighted === null ? undefined : menuId}
+        aria-activedescendant={highlighted === null ? undefined : suggestionId(menuId, highlighted)}
+        // A command is not text to correct.
+        spellCheck={shell ? false : undefined}
+        autoCapitalize={shell ? "off" : undefined}
+        autoCorrect={shell ? "off" : undefined}
+        onChange={(event) => onEdit(event.target.value)}
+        onKeyDown={onKeyDown}
+        onPaste={onPaste}
+      />
+    </div>
   );
 }
 
@@ -149,8 +191,9 @@ interface ComposerTrayProps {
   keepFocus?: () => void;
 }
 
-export function ComposerTray({ field: { attachments }, locked, keepFocus }: ComposerTrayProps) {
-  if (!attachments.hasItems) return null;
+export function ComposerTray({ field: { attachments, shell }, locked, keepFocus }: ComposerTrayProps) {
+  // A command carries no files; the tray keeps them for the next message.
+  if (!attachments.hasItems || shell) return null;
   return (
     <div className={styles.tray}>
       <AttachmentTray

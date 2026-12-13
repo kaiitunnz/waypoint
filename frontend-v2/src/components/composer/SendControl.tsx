@@ -82,17 +82,28 @@ function SendGlyph({ sending }: { sending: boolean }) {
   return sending ? <span className={styles.spinner} aria-hidden="true" /> : <Icon name="arrow-up" size={20} strokeWidth={2.2} />;
 }
 
-// Where a message can only go now: no send menu.
-export function SendButton({ canSend, sending, onSend }: { canSend: boolean; sending: boolean; onSend: () => void }) {
+// Where a message can only go now: no send menu. A command runs, not sends.
+export function SendButton({
+  canSend,
+  sending,
+  onSend,
+  run = false,
+}: {
+  canSend: boolean;
+  sending: boolean;
+  onSend: () => void;
+  run?: boolean;
+}) {
+  const label = run ? (sending ? "Running…" : "Run") : sending ? "Sending…" : "Send";
   return (
     <button
       type="button"
       className={cx(styles.send, canSend && styles.ready)}
       disabled={!canSend}
-      aria-label={sending ? "Sending…" : "Send"}
+      aria-label={label}
       onClick={onSend}
     >
-      <SendGlyph sending={sending} />
+      {sending ? <span className={styles.spinner} aria-hidden="true" /> : <Icon name={run ? "play" : "arrow-up"} size={20} strokeWidth={2.2} />}
     </button>
   );
 }

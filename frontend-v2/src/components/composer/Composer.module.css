@@ -48,17 +48,36 @@
   flex: none;
 }
 
+/* The box is the field's boundary and holds shell mode's mark at its start. */
+.fieldBox {
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 0 16px;
+  border: 1px solid var(--field-line);
+  border-radius: 22px;
+  background: var(--field);
+}
+
+.fieldBox:has(.field:focus-visible) {
+  border-color: color-mix(in srgb, var(--text-strong) 70%, transparent);
+}
+
+.fieldBox:has(.field:disabled) {
+  opacity: 0.55;
+}
+
 .field {
   display: block;
   flex: 1 1 0;
   min-width: 0;
-  min-height: 44px;
-  max-height: min(180px, calc(var(--visible-height) * 0.34));
-  padding: 11px 16px;
+  min-height: 42px;
+  max-height: min(178px, calc(var(--visible-height) * 0.34));
+  padding: 11px 0;
   overflow-y: auto;
-  border: 1px solid var(--field-line);
-  border-radius: 22px;
-  background: var(--field);
+  border: 0;
+  background: transparent;
   color: var(--text-strong);
   font: inherit;
   /* 16px or more: iOS zooms the page when a smaller field takes focus. */
@@ -72,12 +91,21 @@
   color: var(--faint);
 }
 
-.field:focus-visible {
-  border-color: color-mix(in srgb, var(--text-strong) 70%, transparent);
+/* A command is a machine string. */
+.shellField {
+  font-family: var(--mono);
+  font-variant-ligatures: none;
 }
 
-.field:disabled {
-  opacity: 0.55;
+/* The `!` that stands for shell mode: a command's colour, at the field's start. */
+.shellMark {
+  flex: none;
+  padding: 11px 8px 0 0;
+  color: var(--tool-bash);
+  font-family: var(--mono);
+  font-size: var(--f-body);
+  font-weight: 600;
+  line-height: 20px;
 }
 
 .actions {
@@ -173,14 +201,22 @@
     padding: 0 6px;
   }
 
-  .field {
+  .fieldBox {
     flex-basis: 100%;
-    min-height: 40px;
-    max-height: min(240px, 40dvh);
-    padding: 10px 8px 6px;
+    padding: 0 8px;
     border: 0;
     border-radius: 0;
     background: transparent;
+  }
+
+  .field {
+    min-height: 40px;
+    max-height: min(240px, 40dvh);
+    padding: 10px 0 6px;
+  }
+
+  .shellMark {
+    padding: 10px 6px 0 0;
   }
 
   /* Room for a mode's name: a narrow column wraps the row before less. */

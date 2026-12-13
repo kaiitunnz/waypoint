@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useRef, type KeyboardEvent } from "react";
 
-import { fidelityFor, supportsAttachments, type BackendCatalog } from "@waypoint/web-core/backends";
+import { fidelityFor, supportsAttachments, supportsShellCommands, type BackendCatalog } from "@waypoint/web-core/backends";
 import type { OptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
 import { useTaskDismissal } from "@waypoint/web-core/hooks/useTaskDismissal";
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
@@ -19,7 +19,7 @@ import styles from "./Composer.module.css";
 import { ComposerDialogs, ComposerInput, ComposerMenus, ComposerTray, useComposerField } from "./ComposerField";
 import { FocusPill } from "./FocusPill";
 import { PlusMenu, type PlusAction } from "./PlusMenu";
-import { SendControl, StopButton } from "./SendControl";
+import { SendButton, SendControl, StopButton } from "./SendControl";
 import { SendError } from "./SendError";
 import { TasksControl } from "./TasksControl";
 import { TuneControl } from "./TuneControl";
@@ -73,14 +73,16 @@ export function Composer({
   const { disabled, dormant } = composerAvailability(session, catalog);
   const structured = session !== null && fidelityFor(session.transport, catalog) === "structured";
   const attachmentsEnabled = session !== null && supportsAttachments(session.backend, catalog);
+  const shells = session !== null && supportsShellCommands(session.transport, catalog);
   const composerField = useComposerField({
     sessionId,
     attachmentsEnabled,
     commands: structured,
     paths: !disabled,
     mentions: attachmentsEnabled,
+    shells,
   });
-  const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError } = composerField;
+  const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError, shell } = composerField;
 
   const openSession = useCallback((id: string) => router.push(`/session/${id}`), [router]);
   // For a control about to remove itself: its focus goes to the field. On touch
@@ -96,6 +98,7 @@ export function Composer({
     session,
     catalog,
     draft,
+    shell,
     setDraft,
     holdDraft,
     releaseDraft,
@@ -115,7 +118,7 @@ export function Composer({
   const taskDock = useTaskDismissal({ host, token, sessionId, session, todo, onSession, onError: reportFailure });
 
   const focus = useSessionFocus({ host, token, sessionId, session, onSession });
-  useComposerSizing(root, field, draft, pointer);
+  useComposerSizing(root, field, composerField.text, pointer);
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // Safari delivers the Enter that confirms a composition after it ends, as 229.
@@ -124,12 +127,13 @@ export function Composer({
       event.preventDefault();
       return;
     }
-    if (composerField.handleMenuKey(event)) return;
+    if (composerField.handleMenuKey(event) || composerField.handleShellKey(event)) return;
     if (!isModifiedEnterShortcut(event)) return;
     event.preventDefault();
     send("now");
   }
 
+  // A command takes no files, completions or mentions, and is not scheduled.
   const actions: PlusAction[] = [
     ...(attachmentsEnabled
       ? [
@@ -137,19 +141,22 @@ export function Composer({
             id: "attach",
             label: "Attach files",
             icon: "paperclip" as const,
-            disabled,
+            disabled: disabled || shell,
             run: () => composerField.fileInput.current?.click(),
           },
           { id: "files", label: "Session files", icon: "files" as const, run: () => onFilesOpenChange(true) },
         ]
       : []),
-    { id: "schedule", label: "Schedule message", icon: "clock", disabled: session === null, run: () => onScheduleOpenChange(true) },
+    ...(shells
+      ? [{ id: "shell", label: "Run a command", icon: "terminal" as const, disabled: disabled || shell, run: composerField.enterShell }]
+      : []),
+    { id: "schedule", label: "Schedule message", icon: "clock", disabled: session === null || shell, run: () => onScheduleOpenChange(true) },
     ...(tasks && taskDock.dismissed ? [{ id: "tasks", label: "Show tasks", icon: "check" as const, run: taskDock.show }] : []),
     ...(structured
-      ? [{ id: "command", label: "Insert command", icon: "slash" as const, disabled, run: () => composerField.insert("/") }]
+      ? [{ id: "command", label: "Insert command", icon: "slash" as const, disabled: disabled || shell, run: () => composerField.insert("/") }]
       : []),
     ...(attachmentsEnabled
-      ? [{ id: "mention", label: "Insert mention", icon: "at" as const, disabled, run: () => composerField.insert("@") }]
+      ? [{ id: "mention", label: "Insert mention", icon: "at" as const, disabled: disabled || shell, run: () => composerField.insert("@") }]
       : []),
   ];
 
@@ -202,7 +209,19 @@ export function Composer({
           }}
         />
       ) : null}
-      <SendControl canSend={canSend} sending={sending} dormant={dormant} onSend={send} keepFocus={keepFocus} />
+      {shell ? (
+        <SendButton
+          run
+          canSend={canSend}
+          sending={sending}
+          onSend={() => {
+            keepFocus();
+            send("now");
+          }}
+        />
+      ) : (
+        <SendControl canSend={canSend} sending={sending} dormant={dormant} onSend={send} keepFocus={keepFocus} />
+      )}
     </div>
   );
 

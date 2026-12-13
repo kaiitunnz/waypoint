@@ -5,8 +5,17 @@ import { parseTaskNotification, planTextForEvent } from "@waypoint/web-core/even
 import { cardKindOf, pairCardKindOf } from "@waypoint/web-core/session/cardKind";
 import { modelChangeText } from "@waypoint/web-core/session/cardText";
 import { summarizeNotificationRun } from "@waypoint/web-core/session/taskNotificationView";
-import { itemKey, primaryEvent, type LeafItem, type Repeat, type TranscriptItem } from "@waypoint/web-core/session/transcript";
+import {
+  itemKey,
+  primaryEvent,
+  type LeafItem,
+  type Repeat,
+  type SentShell,
+  type ToolPair,
+  type TranscriptItem,
+} from "@waypoint/web-core/session/transcript";
 import { runCallsOf } from "@waypoint/web-core/session/turns";
+import { sentShellView, userShellView } from "@waypoint/web-core/session/userShell";
 import type { EventRecord } from "@waypoint/web-core/types";
 
 import { AnswerCard } from "./cards/AnswerCard";
@@ -17,6 +26,7 @@ import { HeuristicCard } from "./cards/HeuristicCard";
 import { PlanCard } from "./cards/PlanCard";
 import { Reasoning } from "./cards/Reasoning";
 import { RunLine } from "./cards/RunLine";
+import { ShellCard } from "./cards/ShellCard";
 import { SentFiles } from "./cards/SentFiles";
 import { SystemRule } from "./cards/SystemRule";
 import { TaskNote } from "./cards/TaskNote";
@@ -49,14 +59,27 @@ function NotificationRun({ items }: { items: LeafItem[] }) {
   );
 }
 
-function Single({ event, first, repeat }: { event: EventRecord; first: boolean; repeat?: Repeat }) {
-  const { full, structured } = useSessionContext();
+function Single({
+  event,
+  first,
+  repeat,
+  shell,
+}: {
+  event: EventRecord;
+  first: boolean;
+  repeat?: Repeat;
+  shell?: SentShell;
+}) {
+  const { full, structured, commandsRun } = useSessionContext();
   if (!structured) return <HeuristicCard event={event} />;
   switch (cardKindOf(event)) {
     case "user_message":
       return <Bubble tone="user" first={first} text={event.text} ts={event.ts} attachments={attachmentSpecsFor(event)} />;
     case "ask_answer":
       return <AnswerCard event={event} first={first} />;
+    case "user_shell":
+      // The command as sent, until the agent's own record of it replaces it.
+      return shell ? <ShellCard view={sentShellView(event, shell.refused, commandsRun)} ts={event.ts} /> : null;
     case "agent_message":
       return <Bubble tone="agent" first={first} text={event.text} ts={event.ts} attachments={attachmentSpecsFor(event)} />;
     case "status":
@@ -91,6 +114,11 @@ function Single({ event, first, repeat }: { event: EventRecord; first: boolean; 
   }
 }
 
+function UserShell({ pair }: { pair: ToolPair }) {
+  const { commandsRun } = useSessionContext();
+  return <ShellCard view={userShellView(pair, commandsRun)} ts={pair.call?.ts ?? pair.ts} />;
+}
+
 export function ItemView({ item, first, live }: ItemViewProps) {
   switch (item.kind) {
     case "tool_run":
@@ -100,10 +128,12 @@ export function ItemView({ item, first, live }: ItemViewProps) {
     case "pair": {
       const calls = runCallsOf(item);
       if (calls.length > 0) return <ToolRun items={calls} working={live} />;
-      if (pairCardKindOf(item.pair) === "send_file") return <SentFiles event={primaryEvent(item)} />;
+      const kind = pairCardKindOf(item.pair);
+      if (kind === "send_file") return <SentFiles event={primaryEvent(item)} />;
+      if (kind === "user_shell") return <UserShell pair={item.pair} />;
       return item.pair.call ? <AskCard event={item.pair.call} /> : null;
     }
     case "single":
-      return <Single event={item.event} first={first} repeat={item.repeat} />;
+      return <Single event={item.event} first={first} repeat={item.repeat} shell={item.shell} />;
   }
 }

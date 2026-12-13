@@ -16,6 +16,7 @@ export type IconName =
   | "more"
   | "chat"
   | "terminal"
+  | "play"
   | "copy"
   | "panel-right"
   | "panel-left"
@@ -131,6 +132,7 @@ const PATHS: Record<IconName, ReactNode> = {
   "arrow-down": <path d="M12 5v14M6 13l6 6 6-6" />,
   "arrow-up": <path d="M12 19V5M6 11l6-6 6 6" />,
   stop: <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none" />,
+  play: <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none" />,
   paperclip: <path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6" />,
   files: <path d="M3.5 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />,
   file: (

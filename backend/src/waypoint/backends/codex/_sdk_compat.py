@@ -311,6 +311,7 @@ def start_thread_turn(
     start: Callable[[], object],
     timeout: float,
     cancelled: threading.Event | None = None,
+    reported: Callable[[], bool] | None = None,
 ) -> str | None:
     """Run ``start``, a request that makes the app server open a turn the caller
     never started (a compaction, a shell command), and register that turn for
@@ -319,7 +320,8 @@ def start_thread_turn(
     Blocking; run it on a worker thread. Returns the new turn's id, after which
     ``client.next_turn_notification(turn_id)`` replays the buffered
     ``turn/started`` and everything after it, or ``None`` when no new turn for
-    the thread appears within ``timeout`` seconds or ``cancelled`` is set.
+    the thread appears within ``timeout`` seconds, ``cancelled`` is set or
+    ``reported`` says the request's effect showed up in a turn already streaming.
     """
     router = client._router
     with client._thread_start_lock(thread_id):
@@ -327,7 +329,9 @@ def start_thread_turn(
         # attaches, so nothing the new turn emits early is lost.
         with router.pending_turn(thread_id) as cursors:
             start()
-            turn_id = _await_new_turn(router, thread_id, cursors, timeout, cancelled)
+            turn_id = _await_new_turn(
+                router, thread_id, cursors, timeout, cancelled, reported
+            )
             if turn_id is not None:
                 router.prepare_turn(turn_id, thread_id, cursors, for_handle=False)
             return turn_id
@@ -339,6 +343,7 @@ def _await_new_turn(
     cursors: dict[str, int],
     timeout: float,
     cancelled: threading.Event | None,
+    reported: Callable[[], bool] | None,
 ) -> str | None:
     deadline = time.monotonic() + timeout
     while True:
@@ -350,8 +355,10 @@ def _await_new_turn(
                     and _opens_with_turn_started(state)
                 ):
                     return str(turn_id)
-        if (cancelled is not None and cancelled.is_set()) or (
-            time.monotonic() >= deadline
+        if (
+            (cancelled is not None and cancelled.is_set())
+            or (reported is not None and reported())
+            or time.monotonic() >= deadline
         ):
             return None
         time.sleep(_COMPACTION_POLL_SECONDS)

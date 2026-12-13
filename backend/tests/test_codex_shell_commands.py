@@ -3,6 +3,7 @@ streams it, and as a thread read returns it."""
 
 import asyncio
 import threading
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
@@ -61,7 +62,9 @@ def _delta(item_id: str, text: str) -> FakeNotification:
 
 
 def _patch_turn(
-    monkeypatch: pytest.MonkeyPatch, turn_id: str | None
+    monkeypatch: pytest.MonkeyPatch,
+    turn_id: str | None,
+    on_start: Callable[[], None] | None = None,
 ) -> list[tuple[Any, ...]]:
     calls: list[tuple[Any, ...]] = []
 
@@ -71,9 +74,12 @@ def _patch_turn(
         start: Any,
         timeout: float,
         cancelled: threading.Event | None = None,
+        reported: Callable[[], bool] | None = None,
     ) -> str | None:
         start()
-        calls.append((thread_id, timeout))
+        if on_start is not None:
+            on_start()
+        calls.append((thread_id, timeout, reported is not None and reported()))
         return turn_id
 
     monkeypatch.setattr(adapter_module, "start_thread_turn", start_thread_turn)
@@ -111,7 +117,7 @@ async def test_a_command_on_an_idle_thread_streams_its_own_turn(
     assert ("request", ("thread/shellCommand", _request("echo hi; sleep 1"))) in (
         fake.calls
     )
-    assert calls == [(THREAD, adapter_module.COMPACTION_TURN_TIMEOUT_SECONDS)]
+    assert calls == [(THREAD, adapter_module.COMPACTION_TURN_TIMEOUT_SECONDS, False)]
     assert fake.turn_notification_ids[0] == "turn-s"
     by_kind = [(entry[1], entry[2], entry[3]) for entry in emitted]
     call = next(e for e in by_kind if e[0] == EventKind.TOOL_CALL)
@@ -177,16 +183,53 @@ async def test_a_command_during_a_turn_runs_beside_it(
     adapter, fake = await _session(emitted)
     state = adapter._sessions["sess"]
     state.active_turn_id = "turn-1"
-    calls = _patch_turn(monkeypatch, None)
+    # The turn's own stream shows the command as it starts.
+    calls = _patch_turn(
+        monkeypatch,
+        None,
+        lambda: setattr(state, "user_shell_started", state.user_shell_started + 1),
+    )
 
     await adapter.run_shell_command("sess", "ls")
 
     # Nothing is taken over: the turn's own stream carries the command's items.
-    assert calls == [(THREAD, adapter_module.SHELL_TURN_CHECK_SECONDS)]
+    assert calls == [(THREAD, adapter_module.COMPACTION_TURN_TIMEOUT_SECONDS, True)]
     assert state.active_turn_id == "turn-1"
     assert state.stream_task is None
     assert not [e for e in emitted if e[1] == EventKind.SYSTEM_NOTE]
     assert state.starting_turns == 0
+
+
+@pytest.mark.asyncio
+async def test_a_command_during_a_turn_that_is_never_seen_is_unseen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    emitted: list = []
+    adapter, _ = await _session(emitted)
+    state = adapter._sessions["sess"]
+    state.active_turn_id = "turn-1"
+    # Neither the turn's stream nor a turn of the server's own shows it.
+    calls = _patch_turn(monkeypatch, None)
+
+    with pytest.raises(ShellOutputUnavailable):
+        await adapter.run_shell_command("sess", "ls")
+
+    # The wait was the full one, since the turn may have ended just before.
+    assert calls == [(THREAD, adapter_module.COMPACTION_TURN_TIMEOUT_SECONDS, False)]
+    assert state.starting_turns == 0
+
+
+@pytest.mark.asyncio
+async def test_the_start_of_a_command_is_counted_for_the_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter, _ = await _session([])
+    state = adapter._sessions["sess"]
+
+    adapter._mark_user_shell(state, "item/started", _item(), "cmd-1", {})
+    adapter._mark_user_shell(state, "item/completed", _item("completed"), "cmd-1", {})
+
+    assert state.user_shell_started == 1
 
 
 @pytest.mark.asyncio

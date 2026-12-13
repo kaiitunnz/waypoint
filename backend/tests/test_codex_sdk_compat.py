@@ -38,6 +38,7 @@ from waypoint.backends.codex._sdk_compat import (
     install_activity_kind_tolerance,
     install_thread_item_tolerance,
     start_compaction_turn,
+    start_thread_turn,
 )
 from waypoint.backends.codex.adapter import CodexAppServerAdapter
 from waypoint.backends.codex.plugin import CodexPlugin, CodexPluginConfig
@@ -420,6 +421,20 @@ def test_start_compaction_turn_ignores_late_events_of_finished_turns() -> None:
 
     client.thread_compact = compact_with_late_event  # type: ignore[method-assign]
     assert start_compaction_turn(cast(CodexClient, client), "th1", timeout=0.1) is None
+
+
+def test_start_thread_turn_stops_when_the_request_was_reported() -> None:
+    client = _CompactingClient(emits_turn=False)
+    started = time.monotonic()
+    turn_id = start_thread_turn(
+        cast(CodexClient, client),
+        "th1",
+        lambda: client.thread_compact("th1"),
+        timeout=5,
+        reported=lambda: True,
+    )
+    assert turn_id is None
+    assert time.monotonic() - started < 1
 
 
 def test_start_compaction_turn_stops_when_cancelled() -> None:

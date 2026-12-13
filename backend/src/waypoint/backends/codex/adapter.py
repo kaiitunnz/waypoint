@@ -76,12 +76,9 @@ from waypoint.schemas import (
 
 log = logging.getLogger("waypoint.codex")
 
-# How long a manual compaction may take to surface its turn before the session
-# settles without progress.
+# How long a manual compaction, or a shell command, may take to surface its turn
+# before the session settles without progress.
 COMPACTION_TURN_TIMEOUT_SECONDS = 10.0
-# How long a shell command sent while a turn runs waits to see whether the server
-# opened a turn of its own for it (the turn having ended just before).
-SHELL_TURN_CHECK_SECONDS = 0.3
 
 
 class CodexCompactingError(RuntimeError):
@@ -235,6 +232,9 @@ class CodexSessionState:
     # Ids of the command items the human ran, which carry their ``source`` on
     # their start but not on their output deltas.
     user_shell_item_ids: set[str] = field(default_factory=set)
+    # How many of the human's commands have started, so a request can tell its own
+    # showed up in a turn already streaming.
+    user_shell_started: int = 0
     unknown_methods_logged: set[str] = field(default_factory=set)
     logged_methods: set[str] = field(default_factory=set)
     file_diff_previews: dict[str, DiffPreviewPayload] = field(default_factory=dict)
@@ -803,7 +803,14 @@ class CodexAppServerAdapter:
                 response_model=ThreadShellCommandResponse,
             )
 
-        mid_turn = state.active_turn_id is not None or state.starting_turns > 0
+        # A command sent during a turn runs inside it, and its stream shows the
+        # command; one sent as the turn ends makes the server open a turn of its
+        # own. So wait for either.
+        started = state.user_shell_started
+
+        def reported() -> bool:
+            return state.user_shell_started > started
+
         # Held until the new turn is adopted, so a /compact or another command in
         # the window sees the thread as busy.
         state.starting_turns += 1
@@ -814,12 +821,9 @@ class CodexAppServerAdapter:
                 state.client,
                 state.thread_id,
                 start,
-                (
-                    SHELL_TURN_CHECK_SECONDS
-                    if mid_turn
-                    else COMPACTION_TURN_TIMEOUT_SECONDS
-                ),
+                COMPACTION_TURN_TIMEOUT_SECONDS,
                 cancelled,
+                reported,
             )
             if turn_id is not None:
                 await self._adopt_turn(state, turn_id)
@@ -828,7 +832,7 @@ class CodexAppServerAdapter:
             raise
         finally:
             state.starting_turns -= 1
-        if turn_id is None and not mid_turn:
+        if turn_id is None and not reported():
             raise ShellOutputUnavailable(
                 "Codex did not report the command, so its output is unavailable"
             )
@@ -1219,6 +1223,7 @@ class CodexAppServerAdapter:
         if isinstance(item, dict) and is_user_shell(item):
             if method == "item/started":
                 state.user_shell_item_ids.add(item_id)
+                state.user_shell_started += 1
             elif method == "item/completed":
                 state.user_shell_item_ids.discard(item_id)
         elif method == COMMAND_OUTPUT_DELTA and item_id in state.user_shell_item_ids:

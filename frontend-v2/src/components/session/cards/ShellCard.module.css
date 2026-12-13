@@ -34,6 +34,7 @@
 .command {
   min-width: 0;
   color: var(--text-strong);
+  font-variant-ligatures: none;
 }
 
 .status {
@@ -65,6 +66,7 @@
 .out {
   composes: block from "./FoldedText.module.css";
   color: var(--muted);
+  font-variant-ligatures: none;
 }
 
 .foot {

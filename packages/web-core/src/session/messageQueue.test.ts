@@ -56,6 +56,15 @@ describe("queueItemView", () => {
     expect(view.manual).toBe(true);
     expect(view.text).toBe("held a (+1 file)");
     expect(view.actions).toEqual(["release", "cancel"]);
+    expect(view.command).toBe(false);
+  });
+
+  it("marks a held command as one", () => {
+    const [item] = buildMessageQueue(
+      [held("a", { shell: true, text: "make test", sender_title: "Lead", origin: "agent" })],
+      [],
+    );
+    expect(queueItemView(item, { focus: false }).command).toBe(true);
   });
 
   it("describes a recurring schedule with its cadence and actions", () => {

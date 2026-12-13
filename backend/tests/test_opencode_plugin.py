@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from waypoint.attachments import ResolvedAttachment
+from waypoint.backends.base import ShellOutputUnavailable
 from waypoint.backends.opencode.adapter import OpenCodeError
 from waypoint.backends.opencode.catalog import Model
 from waypoint.backends.opencode.plugin import (
@@ -692,6 +693,13 @@ class _FakeAdapter:
     ) -> None:
         self.calls.append(("send_input", session_id, (text,)))
 
+    async def run_shell(self, session_id: str, command: str) -> None:
+        if command == "refused":
+            raise OpenCodeError("OpenCode failed to run the command: 400")
+        if command == "unseen":
+            raise ShellOutputUnavailable("not reported")
+        self.calls.append(("run_shell", session_id, (command,)))
+
     async def interrupt(self, session_id: str) -> None:
         self.calls.append(("interrupt", session_id, ()))
 
@@ -1166,3 +1174,24 @@ async def test_a_questions_change_reaches_the_tracker_and_the_asks_feed(
 
     runtime.questions.mark_dirty.assert_called_once_with("sess-1")
     runtime.asks.mark_dirty.assert_called_once_with("sess-1")
+
+
+@pytest.mark.asyncio
+async def test_transport_runs_a_shell_command_and_reports_a_refusal() -> None:
+    plugin = OpenCodePlugin()
+    adapter = _FakeAdapter()
+    runtime = _runtime()
+    session = _session(cwd="/tmp")
+    _live(plugin, runtime, session, adapter)
+    transport = OpenCodeTransport(runtime=runtime, plugin=plugin)
+
+    await transport.run_shell_command(session, "ls")
+    with pytest.raises(HTTPException) as refused:
+        await transport.run_shell_command(session, "refused")
+    # A command sent whose output is unseen is not an HTTP error.
+    with pytest.raises(ShellOutputUnavailable):
+        await transport.run_shell_command(session, "unseen")
+
+    assert adapter.calls == [("run_shell", session.id, ("ls",))]
+    assert refused.value.status_code == 400
+    assert "failed to run the command" in refused.value.detail

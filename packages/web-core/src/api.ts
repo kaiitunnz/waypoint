@@ -1771,6 +1771,25 @@ export async function sendInput(
   await ensureOk(response, "failed to send input");
 }
 
+// Runs a shell command for the human in the session, as the agent's own `!` does.
+// The reply comes once the agent has accepted it, not when it ends.
+export async function runShell(
+  host: string,
+  token: string,
+  sessionId: string,
+  command: string,
+): Promise<void> {
+  const response = await fetch(`${host}/api/sessions/${sessionId}/shell`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ command }),
+  });
+  await ensureOk(response, "failed to run the command");
+}
+
 export async function uploadAttachment(
   host: string,
   token: string,

@@ -10,6 +10,7 @@ import {
 import { isTodoListEvent } from "../todos";
 import type { EventRecord } from "../types";
 import { stripAnsi } from "./terminalText";
+import { foldShellMessages, type SentShell, type ShellNote, shellNotes, type ShellSender, USER_SHELL_TOOL } from "./userShell";
 
 export interface ToolPair {
   call: EventRecord | null;
@@ -28,8 +29,9 @@ export interface Repeat {
 }
 
 export type LeafItem =
-  | { kind: "single"; event: EventRecord; repeat?: Repeat }
-  | { kind: "pair"; event: EventRecord; pair: ToolPair };
+  | { kind: "single"; event: EventRecord; repeat?: Repeat; shell?: SentShell }
+  // `sentBy`: the session that sent this pair's command.
+  | { kind: "pair"; event: EventRecord; pair: ToolPair; sentBy?: ShellSender };
 
 export type TranscriptItem =
   | LeafItem
@@ -292,7 +294,10 @@ function planDecisionItemId(event: EventRecord): string | null {
   return typeof decision === "string" ? planItemId : null;
 }
 
-export function buildTranscriptItems(events: EventRecord[]): TranscriptItem[] {
+export function buildTranscriptItems(
+  events: EventRecord[],
+  notes: Map<number, ShellNote> = shellNotes(events),
+): TranscriptItem[] {
   const result: LeafItem[] = [];
   const pairIndex = new Map<string, number>();
   for (const event of events) {
@@ -332,6 +337,8 @@ export function buildTranscriptItems(events: EventRecord[]): TranscriptItem[] {
     item.pair.ts = event.ts;
     item.pair.sequence = Math.max(item.pair.sequence, event.sequence);
   }
+
+  const items = foldShellMessages(result, notes);
 
   // "content"      → user messages, agent text, approvals, ask-questions:
   //                  always breaks (and terminates) the current tool run.
@@ -390,7 +397,7 @@ export function buildTranscriptItems(events: EventRecord[]): TranscriptItem[] {
     run = null;
   };
 
-  for (const item of result) {
+  for (const item of items) {
     const cls = classifyItem(item);
     if (cls === "tool" || cls === "notification") {
       if (run && run.kind !== cls) flush();
@@ -452,7 +459,7 @@ export function isToolResultDelta(event: EventRecord): boolean {
 // Tool calls that render as their own card instead of folding into a collapsed
 // tool run.
 export function isStandaloneToolCard(toolName: string | null): boolean {
-  return toolName === "AskUserQuestion" || toolName === "SendUserFile";
+  return toolName === "AskUserQuestion" || toolName === "SendUserFile" || toolName === USER_SHELL_TOOL;
 }
 
 export function sanitizeEvent(event: EventRecord): EventRecord {

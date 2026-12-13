@@ -16,6 +16,7 @@ interface SessionContextValue {
   full: boolean;
   // Structured transports have cards; the rest show raw events.
   structured: boolean;
+  exited: boolean;
   // Opens the session's files, or null where the session has none to show.
   openFiles: (() => void) | null;
   // Opens a path the transcript shows (absolute, `~/` or relative) in the workspace explorer. `bare` marks a

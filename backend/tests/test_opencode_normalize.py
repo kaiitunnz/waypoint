@@ -3,6 +3,8 @@
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+
 from waypoint.backends.opencode import normalize
 from waypoint.backends.opencode.forms import parse_form
 from waypoint.backends.opencode.sessions import Permission
@@ -188,6 +190,8 @@ def test_history_replays_the_conversation() -> None:
             "id": "m5",
             "shellID": "sh_1",
             "command": "ls",
+            "status": "exited",
+            "exit": 0,
             "output": {"output": "a.txt\n"},
             "time": {"created": 6000, "completed": 7000},
         },
@@ -206,8 +210,8 @@ def test_history_replays_the_conversation() -> None:
         (EventKind.TOOL_CALL, "bash({})"),
         (EventKind.AGENT_OUTPUT, "done"),
         (EventKind.AGENT_OUTPUT, "and more"),
-        (EventKind.TOOL_CALL, "bash({"),
-        (EventKind.TOOL_RESULT, "Result for bash:"),
+        (EventKind.TOOL_CALL, "$ ls"),
+        (EventKind.TOOL_RESULT, "a.txt"),
     ]
     assert events[0][0] == datetime.fromtimestamp(1, tz=UTC)
     assert events[3][0] == datetime.fromtimestamp(4, tz=UTC)
@@ -218,10 +222,81 @@ def test_history_replays_the_conversation() -> None:
         "m4:text:1",
     ]
     assert events[3][3]["diff_preview"]["phase"] == "applied"
-    assert all(item[3]["status"] == SessionStatus.RUNNING for item in events)
+    # The human's command moves no status; the agent's records do.
+    assert [item[3].get("status") for item in events] == [
+        *[SessionStatus.RUNNING] * 9,
+        None,
+        None,
+    ]
 
 
 def test_a_user_turn_without_text_is_skipped() -> None:
     messages = [{"type": "user", "id": "m1", "text": "", "files": [{"name": "x"}]}]
 
     assert normalize.historical_events_from_messages(messages) == []
+
+
+def _shell_message(**fields: Any) -> dict[str, Any]:
+    return {
+        "type": "shell",
+        "id": "m1",
+        "shellID": "sh_1",
+        "command": "make test",
+        "status": "exited",
+        "exit": 0,
+        "output": {"output": "ok\n"},
+        "time": {"created": 1000, "completed": 3500},
+        **fields,
+    }
+
+
+def test_a_shell_message_is_the_humans_pair_with_the_id_the_live_event_uses() -> None:
+    events = normalize.historical_events_from_messages([_shell_message()])
+
+    (_, call_kind, call_text, call), (_, result_kind, result_text, result) = events
+    assert (call_kind, call_text) == (EventKind.TOOL_CALL, "$ make test")
+    assert (result_kind, result_text) == (EventKind.TOOL_RESULT, "ok\n")
+    assert call["item_id"] == result["item_id"] == "sh_1"
+    assert call["tool_name"] == result["tool_name"] == "UserShell"
+    assert (result["exit_code"], result["duration_ms"]) == (0, 2500)
+    assert result["is_error"] is False
+
+    live = normalize.shell_started(
+        {"shell": {"id": "sh_1", "command": "make test", "status": "running"}}
+    )
+    assert live is not None
+    assert (live[0], live[1]) == (EventKind.TOOL_CALL, "$ make test")
+    assert live[2]["item_id"] == "sh_1"
+
+
+@pytest.mark.parametrize(
+    ("fields", "failed"),
+    [({"exit": 1}, True), ({"status": "killed", "exit": None}, True), ({}, False)],
+)
+def test_a_failed_shell_message_marks_its_result(
+    fields: dict[str, Any], failed: bool
+) -> None:
+    events = normalize.historical_events_from_messages([_shell_message(**fields)])
+    assert events[1][3]["is_error"] is failed
+
+
+def test_a_shell_message_still_running_has_a_call_and_no_result() -> None:
+    events = normalize.historical_events_from_messages(
+        [_shell_message(status="running", output=None)]
+    )
+    assert [item[1] for item in events] == [EventKind.TOOL_CALL]
+
+
+def test_the_synthetic_message_that_tells_the_model_of_a_command_is_not_imported() -> (
+    None
+):
+    messages = [
+        _shell_message(),
+        {
+            "type": "synthetic",
+            "id": "m2",
+            "text": "The following shell command was executed by the user:",
+        },
+    ]
+    events = normalize.historical_events_from_messages(messages)
+    assert [item[1] for item in events] == [EventKind.TOOL_CALL, EventKind.TOOL_RESULT]

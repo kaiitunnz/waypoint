@@ -48,6 +48,7 @@ from waypoint.backends.claude_code.normalize import (
     parse_peer_message,
     parse_task_notification,
     progress_event_metadata,
+    shell_record_event,
     starts_with_peer_element,
     stringify_tool_result,
     task_notification_dedup_key,
@@ -312,6 +313,8 @@ def _convert_user(
 ) -> list[EventRecord]:
     message: dict[str, Any] = record.get("message") or {}
     content = message.get("content")
+    if shell := shell_record_event(record):
+        return [_event(session_id, ts, *shell, None)]
     injected = classify_injected_user_turn(record, content)
     if injected == "task_notification" and isinstance(content, str):
         return _task_notification_event(

@@ -16,6 +16,7 @@ from opencode_stubs import (
     model_entry,
 )
 from waypoint.attachments import ResolvedAttachment
+from waypoint.backends.base import ShellOutputUnavailable
 from waypoint.backends.opencode import adapter as adapter_module
 from waypoint.backends.opencode.adapter import (
     MigrationGate,
@@ -1485,3 +1486,159 @@ async def test_discarding_a_server_that_ignores_sigterm_kills_it(
 
     assert signals == [signal.SIGTERM, signal.SIGKILL]
     assert adapter._server_process is None
+
+
+def _shell_info(command: str = "echo hi", **fields: Any) -> dict[str, Any]:
+    return {
+        "id": "sh_1",
+        "status": "running",
+        "command": command,
+        "cwd": WORKDIR,
+        **fields,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_shell_command_returns_once_started_and_its_output_comes_with_the_end() -> (
+    None
+):
+    fake = _fake()
+    fake.shell_running = asyncio.Event()
+    async with driving(fake) as (adapter, emitted):
+        state = _register(adapter)
+        running = asyncio.create_task(adapter.run_shell("local", "echo hi"))
+        await asyncio.sleep(0.05)
+        # The request is open, as the server's is while the command runs.
+        assert not running.done()
+        await _deliver(
+            adapter,
+            event("session.shell.started", shell=_shell_info()),
+        )
+        await asyncio.wait_for(running, 1)
+        assert state.shell_waiters == []
+        assert fake.calls("POST", "/api/session/ses_root/shell") == [
+            {"command": "echo hi"}
+        ]
+        emitted.clear()
+
+        await _deliver(
+            adapter,
+            event(
+                "session.shell.ended",
+                shell=_shell_info(
+                    status="exited", exit=0, time={"started": 1000, "completed": 1250}
+                ),
+                output={"output": "hi\n", "truncated": False},
+            ),
+        )
+        fake.shell_running.set()
+
+    ((kind, text, metadata, _),) = emitted.events
+    assert (kind, text) == (EventKind.TOOL_RESULT, "hi\n")
+    assert metadata["tool_name"] == "UserShell"
+    assert metadata["item_id"] == "sh_1"
+    assert metadata["is_error"] is False
+    assert (metadata["exit_code"], metadata["duration_ms"]) == (0, 250)
+
+
+@pytest.mark.asyncio
+async def test_a_started_command_shows_as_the_humans_call() -> None:
+    fake = _fake()
+    async with driving(fake) as (adapter, emitted):
+        _register(adapter)
+        await _deliver(
+            adapter, event("session.shell.started", shell=_shell_info("ls | wc -l"))
+        )
+
+    ((kind, text, metadata, _),) = emitted.events
+    assert (kind, text) == (EventKind.TOOL_CALL, "$ ls | wc -l")
+    assert metadata["tool_name"] == "UserShell"
+    assert metadata["item_id"] == "sh_1"
+    assert metadata["tool_input"] == {"command": "ls | wc -l", "cwd": WORKDIR}
+    # The command moves no status of its own: the session's state decides it.
+    assert emitted.statuses == [SessionStatus.IDLE]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("shell", "failed", "exit_code"),
+    [
+        ({"status": "exited", "exit": 2}, True, 2),
+        ({"status": "exited", "exit": 0}, False, 0),
+        ({"status": "killed", "signal": "SIGTERM"}, True, None),
+        ({"status": "timeout"}, True, None),
+    ],
+)
+async def test_how_a_command_ended_marks_its_result(
+    shell: dict[str, Any], failed: bool, exit_code: int | None
+) -> None:
+    fake = _fake()
+    async with driving(fake) as (adapter, emitted):
+        _register(adapter)
+        await _deliver(
+            adapter,
+            event(
+                "session.shell.ended",
+                shell=_shell_info(**shell),
+                output={"output": ""},
+            ),
+        )
+
+    ((_, _, metadata, _),) = emitted.events
+    assert metadata["is_error"] is failed
+    assert metadata.get("exit_code") == exit_code
+
+
+@pytest.mark.asyncio
+async def test_a_command_the_server_refuses_fails_the_call() -> None:
+    fake = _fake()
+    fake.failures[("POST", "/api/session/ses_root/shell")] = 400
+    async with driving(fake) as (adapter, emitted):
+        state = _register(adapter)
+        with pytest.raises(OpenCodeError, match="failed to run the command"):
+            await adapter.run_shell("local", "echo hi")
+        assert state.shell_waiters == []
+    assert emitted.events == []
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_is_never_reported_was_sent_but_is_unseen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _fake()
+    fake.shell_running = asyncio.Event()
+    monkeypatch.setattr(adapter_module, "_SHELL_START_TIMEOUT_SECONDS", 0.05)
+    async with driving(fake) as (adapter, _emitted):
+        state = _register(adapter)
+        with pytest.raises(ShellOutputUnavailable, match="did not report"):
+            await adapter.run_shell("local", "echo hi")
+        assert state.shell_waiters == []
+        fake.shell_running.set()
+
+
+@pytest.mark.asyncio
+async def test_a_request_that_fails_after_the_start_is_noted_in_the_session() -> None:
+    fake = _fake()
+    fake.failures[("POST", "/api/session/ses_root/shell")] = 500
+    async with driving(fake) as (adapter, emitted):
+        state = _register(adapter)
+        # What a call that timed out leaves: its wait is cancelled, the request runs on.
+        started: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        started.cancel()
+        await adapter._post_shell(state, "echo hi", started)
+
+    ((text, metadata),) = emitted.of(EventKind.SYSTEM_NOTE)
+    assert text.startswith("Error: OpenCode failed to run the command")
+    assert metadata["method"] == "session.shell.failed"
+
+
+@pytest.mark.asyncio
+async def test_a_shell_event_of_a_session_the_adapter_does_not_own_is_dropped() -> None:
+    fake = _fake()
+    async with driving(fake) as (adapter, emitted):
+        _register(adapter)
+        await _deliver(
+            adapter,
+            event("session.shell.started", "ses_other", shell=_shell_info()),
+        )
+    assert emitted.events == []

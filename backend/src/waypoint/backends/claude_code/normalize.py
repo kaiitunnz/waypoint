@@ -21,14 +21,18 @@ from datetime import datetime
 from typing import Any
 
 from waypoint.backends.claude_code.thinking_signature import is_narration_signature
-from waypoint.backends.events import description_input
+from waypoint.backends.events import (
+    description_input,
+    user_shell_call,
+    user_shell_result,
+)
 from waypoint.backends.task_notifications import (
     CAPTURE_DISABLED,
     NOT_CAPTURED_ON_IMPORT,
     TaskNotification,
     task_notification_event,
 )
-from waypoint.schemas import SessionStatus
+from waypoint.schemas import EventKind, SessionStatus
 
 
 def format_status_event(event: dict[str, Any]) -> tuple[str, SessionStatus | None]:
@@ -756,3 +760,51 @@ def format_task_snapshot(todos: list[dict[str, Any]]) -> str:
         )
         lines.append(f"{glyphs.get(status, '[ ]')} {text}")
     return "\n".join(lines)
+
+
+# How the TUI records a ``!`` command: the command in one ``user`` record, and,
+# once it exits, its output in another whose ``parentUuid`` is the first's uuid.
+# The records carry no exit status, so a command's result is never marked failed.
+_SHELL_INPUT_RE = re.compile(r"<bash-input>(.*)</bash-input>", re.DOTALL)
+_SHELL_OUTPUT_RE = re.compile(
+    r"<bash-stdout>(.*)</bash-stdout>\s*<bash-stderr>(.*)</bash-stderr>", re.DOTALL
+)
+
+
+def shell_input_command(content: Any) -> str | None:
+    """The command of a ``<bash-input>`` record's content, else None."""
+    if not isinstance(content, str):
+        return None
+    match = _SHELL_INPUT_RE.fullmatch(content)
+    return match[1] if match else None
+
+
+def shell_record_event(
+    record: dict[str, Any],
+) -> tuple[EventKind, str, dict[str, Any]] | None:
+    """The call or result event of a ``!`` record, None for another record. The
+    call's id is its record's uuid, and the output record names it as its parent,
+    so the pair needs no state."""
+    content = (record.get("message") or {}).get("content")
+    if (command := shell_input_command(content)) is not None:
+        text, metadata = user_shell_call(
+            str(record.get("uuid") or ""), command, "user.bash_input"
+        )
+        return EventKind.TOOL_CALL, text, metadata
+    if not isinstance(content, str) or not (
+        output := _SHELL_OUTPUT_RE.fullmatch(content)
+    ):
+        return None
+    text, metadata = user_shell_result(
+        str(record.get("parentUuid") or ""),
+        _shell_output_text(output[1], output[2]),
+        "user.bash_output",
+        ended=True,
+    )
+    return EventKind.TOOL_RESULT, text, metadata
+
+
+def _shell_output_text(stdout: str, stderr: str) -> str:
+    if stdout and stderr and not stdout.endswith("\n"):
+        return f"{stdout}\n{stderr}"
+    return stdout + stderr

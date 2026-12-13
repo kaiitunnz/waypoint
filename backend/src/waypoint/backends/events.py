@@ -159,3 +159,72 @@ def description_input(
         return None
     description = tool_input.get("description")
     return description if isinstance(description, str) else None
+
+
+# The tool name of a shell command the human ran in the session. It is the one
+# marker of a human's command: a ``tool_call`` and ``tool_result`` pair keyed by
+# ``item_id``, built by ``user_shell_call`` and ``user_shell_result`` for every
+# agent, so no consumer treats it as the agent's own tool call.
+USER_SHELL_TOOL = "UserShell"
+_USER_SHELL_ITEM_TYPE = "user_shell"
+# On the ``!command`` message recorded when the human runs a command from
+# Waypoint: it stands in for the command until the agent's call shows it.
+USER_SHELL_SENT_KEY = "user_shell"
+# On the message of a command another session sent: that session and its title.
+USER_SHELL_SENDER_KEY = "sender_session_id"
+USER_SHELL_SENDER_TITLE_KEY = "sender_title"
+# On the note of a command that did not run: the sequence of its message.
+USER_SHELL_REFUSED_KEY = "user_shell_refused"
+# On the note of a command that was sent but whose output the agent's stream does
+# not show: the sequence of its message.
+USER_SHELL_UNSEEN_KEY = "user_shell_unseen"
+
+
+def user_shell_call(
+    item_id: str, command: str, method: str, *, cwd: str | None = None
+) -> tuple[str, dict[str, Any]]:
+    """The text and metadata of the call event of a human's shell command."""
+    tool_input: dict[str, Any] = {"command": command}
+    if cwd:
+        tool_input["cwd"] = cwd
+    return f"$ {command}", {
+        "method": method,
+        "item_id": item_id,
+        "tool_use_id": item_id,
+        "item_type": _USER_SHELL_ITEM_TYPE,
+        "tool_name": USER_SHELL_TOOL,
+        "tool_input": tool_input,
+    }
+
+
+def user_shell_result(
+    item_id: str,
+    output: str,
+    method: str,
+    *,
+    ended: bool,
+    is_error: bool | None = None,
+    exit_code: int | None = None,
+    duration_ms: int | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """The text (the output alone) and metadata of the result event of a human's
+    shell command. ``ended`` is false for a piece of the output of a command that
+    is still running, as Codex streams it; a result with ``ended`` closes the
+    command. ``is_error`` and ``exit_code`` are absent where the agent reports no
+    outcome (Claude's terminal gives none)."""
+    metadata: dict[str, Any] = {
+        "method": method,
+        "item_id": item_id,
+        "tool_use_id": item_id,
+        "item_type": _USER_SHELL_ITEM_TYPE,
+        "tool_name": USER_SHELL_TOOL,
+    }
+    if ended:
+        metadata["ended"] = True
+    if is_error is not None:
+        metadata["is_error"] = is_error
+    if exit_code is not None:
+        metadata["exit_code"] = exit_code
+    if duration_ms is not None:
+        metadata["duration_ms"] = duration_ms
+    return output, metadata

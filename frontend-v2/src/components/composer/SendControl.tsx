@@ -78,21 +78,32 @@ export function SendControl({ canSend, sending, dormant, onSend, keepFocus }: Se
   );
 }
 
-function SendGlyph({ sending }: { sending: boolean }) {
-  return sending ? <span className={styles.spinner} aria-hidden="true" /> : <Icon name="arrow-up" size={20} strokeWidth={2.2} />;
+function SendGlyph({ sending, icon = "arrow-up" }: { sending: boolean; icon?: "arrow-up" | "play" }) {
+  return sending ? <span className={styles.spinner} aria-hidden="true" /> : <Icon name={icon} size={20} strokeWidth={2.2} />;
 }
 
 // Where a message can only go now: no send menu.
-export function SendButton({ canSend, sending, onSend }: { canSend: boolean; sending: boolean; onSend: () => void }) {
+export function SendButton({
+  canSend,
+  sending,
+  onSend,
+  run = false,
+}: {
+  canSend: boolean;
+  sending: boolean;
+  onSend: () => void;
+  run?: boolean;
+}) {
+  const label = run ? (sending ? "Running…" : "Run") : sending ? "Sending…" : "Send";
   return (
     <button
       type="button"
       className={cx(styles.send, canSend && styles.ready)}
       disabled={!canSend}
-      aria-label={sending ? "Sending…" : "Send"}
+      aria-label={label}
       onClick={onSend}
     >
-      <SendGlyph sending={sending} />
+      <SendGlyph sending={sending} icon={run ? "play" : "arrow-up"} />
     </button>
   );
 }

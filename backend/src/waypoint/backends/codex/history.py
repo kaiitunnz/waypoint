@@ -193,7 +193,7 @@ def _item_to_events(
         ("item/started", render_item_started(item_dict), started_at),
         ("item/completed", render_item_completed(item_dict), completed_at),
     ):
-        if rendered is None or not rendered.text:
+        if rendered is None or not rendered.emits:
             continue
         metadata = _envelope(
             method, item_dict, item_id, item_type, tool_name, rendered.status

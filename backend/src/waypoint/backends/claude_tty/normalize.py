@@ -64,6 +64,8 @@ from waypoint.backends.claude_code.normalize import (
     parse_task_notification,
     progress_event_metadata,
     sent_user_file_paths,
+    shell_input_command,
+    shell_record_event,
     starts_with_peer_element,
     stringify_tool_result,
     task_notification_dedup_key,
@@ -508,6 +510,11 @@ class TranscriptNormalizer:
         message: dict[str, Any] = record.get("message") or {}
         content = message.get("content")
 
+        # The human's ``!`` command and its output: the TUI's records are the
+        # pair's only source.
+        if shell := shell_record_event(record):
+            return [NormalizedEvent(*shell, None)]
+
         injected = classify_injected_user_turn(record, content)
         if injected == "task_notification" and isinstance(content, str):
             return self._task_notification_events(
@@ -651,8 +658,6 @@ def _is_human_prompt(record: dict[str, Any]) -> bool:
     return isinstance(origin, dict) and origin.get("kind") == "human"
 
 
-# How a transcript records a ``!`` command.
-_BASH_INPUT_RE = re.compile(r"<bash-input>(.*)</bash-input>", re.DOTALL)
 # The tag naming a slash command in its record.
 _COMMAND_NAME_RE = re.compile(r"<command-name>(/[^<]+)</command-name>")
 # The tag holding a slash command's arguments.
@@ -704,8 +709,8 @@ def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
 
 def _typed_command(content: str) -> str | None:
     """The ``!`` or slash command line a command record stands for."""
-    if (shell := _BASH_INPUT_RE.fullmatch(content)) is not None:
-        return f"!{shell[1]}"
+    if (command := shell_input_command(content)) is not None:
+        return f"!{command}"
     if not content.startswith(("<command-name>", "<command-message>")):
         return None
     if (name := _COMMAND_NAME_RE.search(content)) is None:

@@ -1,0 +1,118 @@
+/* A command the human ran: one sunken block on their side. */
+.card {
+  container-type: inline-size;
+  align-self: flex-end;
+  width: 85%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-bubble);
+  border-top-right-radius: 4px;
+  background: var(--sunken);
+  color: var(--text-strong);
+  font-size: var(--f-meta);
+}
+
+.refused {
+  opacity: 0.8;
+}
+
+/* The session that sent the command, over its line and in step with it. It and .reason
+   compose glyphs themselves: tokens set on .card would follow the conversation's width,
+   not the card's, and misalign with the command. */
+.from {
+  composes: glyphs from "./CallRow.module.css";
+  margin: 0;
+  padding: 8px 11px 0 calc(11px + var(--glyph-column) + var(--glyph-gap));
+  color: var(--faint);
+  font-size: var(--f-stamp);
+  line-height: 14px;
+  overflow-wrap: anywhere;
+}
+
+.head {
+  composes: head from "./CallRow.module.css";
+  padding: 8px 11px;
+}
+
+.from + .head {
+  padding-top: 3px;
+}
+
+/* In the glyph column, on the command's first line. */
+.prompt {
+  text-align: center;
+}
+
+.command {
+  min-width: 0;
+  font-variant-ligatures: none;
+}
+
+.status {
+  composes: status from "./CallRow.module.css";
+}
+
+.ok {
+  composes: ok from "./CallRow.module.css";
+}
+
+.bad {
+  composes: bad from "./CallRow.module.css";
+}
+
+.quiet {
+  composes: pending from "./CallRow.module.css";
+}
+
+.reason {
+  composes: glyphs from "./CallRow.module.css";
+  margin: -2px 0 0;
+  padding: 0 11px 8px calc(11px + var(--glyph-column) + var(--glyph-gap));
+  color: var(--muted);
+}
+
+.body {
+  padding: 8px 11px 9px;
+  border-top: 1px solid var(--line);
+}
+
+.out {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--f-diff);
+  font-variant-ligatures: none;
+  line-height: var(--lh-diff);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The time, after the state. */
+.stamp {
+  color: var(--faint);
+  font-size: var(--f-stamp);
+}
+
+.dot {
+  margin: 0 5px;
+}
+
+@container (min-width: 600px) {
+  .card {
+    width: 78%;
+  }
+}
+
+/* On a narrow card the state and time leave the command line for one of their own under
+   the command, so the command takes the whole width. */
+@container (max-width: 480px) {
+  .card .head {
+    grid-template-columns: var(--glyph-column) minmax(0, 1fr);
+    row-gap: 3px;
+  }
+
+  .card .status {
+    grid-column: 2;
+    justify-self: end;
+  }
+}

@@ -81,6 +81,7 @@ const FALLBACK_HAS_TERMINAL_PANE = new Set(["tmux", "claude_tty"]);
 const FALLBACK_TERMINAL_INTERACTIVE = new Set(["tmux"]);
 const FALLBACK_TERMINAL_KEY_INJECTION = new Set(["tmux", "claude_tty"]);
 const FALLBACK_TERMINAL_RESIZABLE = new Set(["tmux"]);
+const FALLBACK_SHELL_COMMANDS = new Set(["codex_app_server", "claude_tty", "opencode_http"]);
 const FALLBACK_APPROVAL_NOTE = new Set(["claude_code", "opencode"]);
 const FALLBACK_PLAN_APPROVAL = new Set(["codex"]);
 // Every agent can fork except the generic tmux fallback.
@@ -271,6 +272,16 @@ export function terminalKeyInjection(
   return caps
     ? caps.terminal_key_injection
     : FALLBACK_TERMINAL_KEY_INJECTION.has(transport);
+}
+
+// Whether the transport runs a shell command for the human, the `!` of the
+// agent's own UI.
+export function supportsShellCommands(
+  transport: SessionTransport,
+  catalog?: BackendCatalog,
+): boolean {
+  const caps = catalog?.transportCaps(transport);
+  return caps ? caps.supports_shell_commands === true : FALLBACK_SHELL_COMMANDS.has(transport);
 }
 
 // Whether the terminal pane accepts resize frames from the frontend.

@@ -18,11 +18,14 @@ from waypoint.backends.diff_preview import (
 )
 from waypoint.backends.events import (
     INTERACTION_METADATA_KEY,
+    USER_SHELL_TOOL,
     InteractionChoice,
     InteractionEnvelope,
     description_input,
     question_interaction,
     set_summary,
+    user_shell_call,
+    user_shell_result,
 )
 from waypoint.backends.opencode.forms import Form
 from waypoint.backends.opencode.sessions import Permission
@@ -238,6 +241,61 @@ def turn_changes(diffs: Any) -> Emission | None:
     )
 
 
+def shell_started(data: dict[str, Any]) -> Emission | None:
+    """``session.shell.started``: a command the human runs, from Waypoint or
+    OpenCode's own composer."""
+    shell = data.get("shell")
+    if not isinstance(shell, dict) or not isinstance(shell.get("id"), str):
+        return None
+    cwd = shell.get("cwd")
+    text, metadata = user_shell_call(
+        shell["id"],
+        str(shell.get("command") or ""),
+        "session.shell.started",
+        cwd=cwd if isinstance(cwd, str) else None,
+    )
+    return EventKind.TOOL_CALL, text, metadata
+
+
+def shell_ended(data: dict[str, Any]) -> Emission | None:
+    """``session.shell.ended``: the command's output and how it ended."""
+    shell = data.get("shell")
+    if not isinstance(shell, dict) or not isinstance(shell.get("id"), str):
+        return None
+    output = data.get("output")
+    return _shell_result(shell["id"], shell, output, "session.shell.ended")
+
+
+def _shell_result(
+    shell_id: str, shell: dict[str, Any], output: Any, method: str
+) -> Emission:
+    exit_code = shell.get("exit")
+    exit_code = exit_code if isinstance(exit_code, int) else None
+    # A killed or timed-out command may report no exit code.
+    failed = shell.get("status") in ("killed", "timeout") or bool(exit_code)
+    output_text = output.get("output") if isinstance(output, dict) else None
+    text, metadata = user_shell_result(
+        shell_id,
+        output_text if isinstance(output_text, str) else "",
+        method,
+        ended=True,
+        is_error=failed,
+        exit_code=exit_code,
+        duration_ms=_duration_ms(shell.get("time")),
+    )
+    return EventKind.TOOL_RESULT, text, metadata
+
+
+def _duration_ms(times: Any) -> int | None:
+    if not isinstance(times, dict):
+        return None
+    started = times.get("started", times.get("created"))
+    completed = times.get("completed")
+    if isinstance(started, int | float) and isinstance(completed, int | float):
+        return max(0, int(completed - started))
+    return None
+
+
 def historical_events_from_messages(
     messages: Sequence[Any],
 ) -> list[tuple[datetime, EventKind, str, dict[str, Any]]]:
@@ -258,7 +316,16 @@ def historical_events_from_messages(
             case "shell":
                 events.extend(_historical_shell(message, created))
     return [
-        (ts, kind, text, {**metadata, "status": SessionStatus.RUNNING})
+        (
+            ts,
+            kind,
+            text,
+            (
+                metadata
+                if metadata.get("tool_name") == USER_SHELL_TOOL
+                else {**metadata, "status": SessionStatus.RUNNING}
+            ),
+        )
         for ts, kind, text, metadata in events
     ]
 
@@ -266,17 +333,26 @@ def historical_events_from_messages(
 def _historical_shell(
     message: dict[str, Any], created: datetime
 ) -> list[tuple[datetime, EventKind, str, dict[str, Any]]]:
-    """A command the human ran from OpenCode's own composer."""
-    call_id = str(message.get("shellID") or message.get("id"))
-    raw_input = {"command": message.get("command")}
-    output = message.get("output")
-    text = output.get("output") if isinstance(output, dict) else ""
-    content = [{"type": "text", "text": text}]
-    finished = _timestamp(message, "completed") or created
-    return [
-        (created, *tool_call(call_id, "shell", raw_input)),
-        (finished, *tool_result(call_id, "shell", raw_input, content=content)),
+    """A command the human ran, from Waypoint or OpenCode's own composer."""
+    shell_id = str(message.get("shellID") or message.get("id"))
+    cwd = message.get("cwd")
+    call_text, call = user_shell_call(
+        shell_id,
+        str(message.get("command") or ""),
+        "session.shell.started",
+        cwd=cwd if isinstance(cwd, str) else None,
+    )
+    events: list[tuple[datetime, EventKind, str, dict[str, Any]]] = [
+        (created, EventKind.TOOL_CALL, call_text, call)
     ]
+    # A command that has not ended has no result yet, as live.
+    if message.get("status") != "running":
+        finished = _timestamp(message, "completed") or created
+        _, result_text, result = _shell_result(
+            shell_id, message, message.get("output"), "session.shell.ended"
+        )
+        events.append((finished, EventKind.TOOL_RESULT, result_text, result))
+    return events
 
 
 def _historical_assistant(

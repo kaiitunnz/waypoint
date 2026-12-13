@@ -72,9 +72,11 @@ export function TerminalCompose({
     commands: open,
     paths: open,
     mentions: open && attachmentsEnabled,
+    // No transport with a terminal pane to type into runs shell commands.
+    shells: false,
   });
   const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError } = composerField;
-  useComposerSizing(root, field, draft, pointer);
+  useComposerSizing(root, field, composerField.text, pointer);
 
   const canSend =
     open && !exited && !sending && !attachments.uploading && (draft.trim() !== "" || attachments.readyIds.length > 0);

@@ -250,6 +250,30 @@ class ContextCompaction(Protocol):
     self_compact_allow_rule: str | None
 
 
+class ShellOutputUnavailable(Exception):
+    """``run_shell_command`` sent the command, but the agent's stream will not, or
+    may not, show it, so no output may follow. The message says why; the command
+    may have run."""
+
+
+@runtime_checkable
+class ShellCommands(Protocol):
+    """A transport that runs a shell command for the human, as the agent's own
+    UI does for ``!``. Its capability flag ``supports_shell_commands`` is true
+    exactly for the transports that implement it."""
+
+    async def run_shell_command(self, session: SessionRecord, command: str) -> None:
+        """Run ``command`` in the session's folder and return once the agent has
+        accepted it, not when it ends. The agent's own stream then carries the
+        command and its output as ``UserShell`` events (``user_shell_call`` and
+        ``user_shell_result`` in ``backends/events.py``), which the transport
+        never records itself. A command sent during a turn is handled as the
+        agent does; the transport adds no queue. A refusal is an ``HTTPException``,
+        and a command sent whose output cannot be seen raises
+        ``ShellOutputUnavailable``."""
+        ...
+
+
 @dataclass(frozen=True)
 class StreamMark:
     """What one event says about the streaming of its items."""

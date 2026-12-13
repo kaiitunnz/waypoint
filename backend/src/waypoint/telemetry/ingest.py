@@ -24,6 +24,7 @@ from typing import Any
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.approvals import is_approve_decision
+from waypoint.backends.events import USER_SHELL_SENT_KEY, USER_SHELL_TOOL
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -290,7 +291,13 @@ class TelemetryIngester:
                 tags,
             )
 
-        if event.kind == EventKind.USER_INPUT:
+        if (
+            event.metadata.get(USER_SHELL_SENT_KEY)
+            or event.metadata.get("tool_name") == USER_SHELL_TOOL
+        ):
+            # A human's command is neither a user turn nor an agent tool call.
+            pass
+        elif event.kind == EventKind.USER_INPUT:
             self._enqueue(
                 TurnFact(
                     fact_id=f"{session.id}:{event.sequence}",

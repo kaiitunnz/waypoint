@@ -44,6 +44,7 @@ from waypoint.schemas import (
     SessionInputRequest,
     SessionRecord,
     SessionStatus,
+    ShellInputRequest,
 )
 from waypoint.settings import Settings
 from waypoint.storage import Storage
@@ -420,6 +421,43 @@ async def test_send_mid_restore_is_held_and_delivered_after(
 
         release.set()
         await until(lambda: sent == ["first"])
+
+
+async def test_a_command_mid_restore_is_held_as_a_message_is_and_delivered_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    add_session(runtime, "s1")
+    release = asyncio.Event()
+    stub_restores(monkeypatch, {"s1": gated_restore(release, restore_idle)})
+    dispatched: list[Any] = []
+
+    async def fake_dispatch(prepared: PreparedInput) -> Any:
+        dispatched.append(prepared.request)
+        return prepared.session
+
+    monkeypatch.setattr(runtime, "dispatch_input", fake_dispatch)
+
+    async with started(runtime):
+        await until(lambda: runtime.restores.is_restoring("s1"))
+        await runtime.held.deliver(
+            "s1",
+            ShellInputRequest(text="make", sender_session_id="peer"),
+            HeldMessageOrigin.AGENT,
+        )
+        [held] = runtime.storage.list_held_messages("s1")
+        assert (held.hold_reason, held.shell, held.text) == (
+            HeldReason.RESTORE,
+            True,
+            "make",
+        )
+        assert dispatched == []
+
+        release.set()
+        await until(lambda: len(dispatched) == 1)
+    # It goes out as the command it is, with its sender.
+    assert isinstance(dispatched[0], ShellInputRequest)
+    assert (dispatched[0].text, dispatched[0].sender_session_id) == ("make", "peer")
 
 
 async def test_held_sends_survive_a_failed_restore_and_keep_their_order(

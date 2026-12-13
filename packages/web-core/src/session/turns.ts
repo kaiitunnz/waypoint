@@ -20,6 +20,7 @@ function sideOf(kind: CardKind): Side {
   switch (kind) {
     case "user_message":
     case "ask_answer":
+    case "user_shell":
       return "user";
     case "none":
       return "none";
@@ -111,12 +112,13 @@ export function keepTurnKeys(turns: readonly TranscriptTurn[], before: TurnKeys)
   return { turns: kept, keys: { turns: turnKeys.given, runs: runKeys.given } };
 }
 
-// The calls a transcript item draws as a run line; a question or a sent file is a card.
+// The calls a transcript item draws as a run line; a question, a sent file or a
+// command the human ran is a card.
 export function runCallsOf(item: TranscriptItem): LeafItem[] {
   if (item.kind === "tool_run") return item.items;
   if (item.kind !== "pair") return [];
   const kind = pairCardKindOf(item.pair);
-  return kind === "ask_question" || kind === "send_file" ? [] : [item];
+  return kind === "ask_question" || kind === "send_file" || kind === "user_shell" ? [] : [item];
 }
 
 // The turn's last tool run: the one a working session shows as live.

@@ -28,6 +28,15 @@ describe("heldMessageOriginLabel", () => {
   });
 });
 
+describe("a held shell command", () => {
+  it("is marked as a command, with its sender, and shows as one", () => {
+    const command = held({ shell: true, text: "make test", sender_title: "Lead", sender_session_id: "s9" });
+    expect(heldMessageOriginLabel(command)).toBe("Command from Lead");
+    expect(heldMessageOriginLabel(held({ shell: true }))).toBe("Command from a session");
+    expect(heldMessageText(command)).toBe("make test");
+  });
+});
+
 describe("heldMessageText", () => {
   it("shows the text, or a placeholder for an empty message", () => {
     expect(heldMessageText(held())).toBe("hello");

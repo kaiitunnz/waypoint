@@ -38,18 +38,19 @@ sends any notification for a turn whose ``turn/completed`` was already routed
 to the global queue instead, where Waypoint's notification pump reads it.
 Delete it once the SDK delivers late turn notifications.
 
-``start_compaction_turn`` -- ``thread/compact/start`` returns ``{}``, yet the
-compaction runs as an ordinary turn whose notifications carry a fresh turn id.
-The helper reuses the router's own turn-start buffering (``pending_turn`` /
-``prepare_turn``, as ``CodexClient._start_turn`` does around ``turn/start``) to
-learn that id and subscribe to the turn. Delete it once ``thread/compact/start``
-returns the turn id.
+``start_thread_turn`` -- ``thread/compact/start`` and ``thread/shellCommand``
+return ``{}``, yet each runs as an ordinary turn whose notifications carry a
+fresh turn id. The helper reuses the router's own turn-start buffering
+(``pending_turn`` / ``prepare_turn``, as ``CodexClient._start_turn`` does around
+``turn/start``) to learn that id and subscribe to the turn. Delete it once both
+requests return the turn id.
 """
 
 import threading
 import time
 import typing
 from collections import OrderedDict
+from collections.abc import Callable
 
 import openai_codex.generated.v2_all as _v2
 from openai_codex._message_router import MessageRouter
@@ -297,20 +298,40 @@ def start_compaction_turn(
     timeout: float,
     cancelled: threading.Event | None = None,
 ) -> str | None:
-    """Start a manual compaction and register its turn for streaming.
+    """Start a manual compaction and register its turn for streaming. See
+    ``start_thread_turn``."""
+    return start_thread_turn(
+        client, thread_id, lambda: client.thread_compact(thread_id), timeout, cancelled
+    )
 
-    Blocking; run it on a worker thread. Returns the compaction turn's id, after
-    which ``client.next_turn_notification(turn_id)`` replays the buffered
+
+def start_thread_turn(
+    client: CodexClient,
+    thread_id: str,
+    start: Callable[[], typing.Any],
+    timeout: float,
+    cancelled: threading.Event | None = None,
+    reported: Callable[[], bool] | None = None,
+) -> str | None:
+    """Run ``start``, a request that makes the app server open a turn the caller
+    never started (a compaction, a shell command), and register that turn for
+    streaming.
+
+    Blocking; run it on a worker thread. Returns the new turn's id, after which
+    ``client.next_turn_notification(turn_id)`` replays the buffered
     ``turn/started`` and everything after it, or ``None`` when no new turn for
-    the thread appears within ``timeout`` seconds or ``cancelled`` is set.
+    the thread appears within ``timeout`` seconds, ``cancelled`` is set or
+    ``reported`` says the request's effect showed up in a turn already streaming.
     """
     router = client._router
     with client._thread_start_lock(thread_id):
         # Holds off pruning of this thread's turn events until a consumer
-        # attaches, so nothing the compaction emits early is lost.
+        # attaches, so nothing the new turn emits early is lost.
         with router.pending_turn(thread_id) as cursors:
-            client.thread_compact(thread_id)
-            turn_id = _await_new_turn(router, thread_id, cursors, timeout, cancelled)
+            start()
+            turn_id = _await_new_turn(
+                router, thread_id, cursors, timeout, cancelled, reported
+            )
             if turn_id is not None:
                 router.prepare_turn(turn_id, thread_id, cursors, for_handle=False)
             return turn_id
@@ -322,6 +343,7 @@ def _await_new_turn(
     cursors: dict[str, int],
     timeout: float,
     cancelled: threading.Event | None,
+    reported: Callable[[], bool] | None,
 ) -> str | None:
     deadline = time.monotonic() + timeout
     while True:
@@ -333,8 +355,10 @@ def _await_new_turn(
                     and _opens_with_turn_started(state)
                 ):
                     return str(turn_id)
-        if (cancelled is not None and cancelled.is_set()) or (
-            time.monotonic() >= deadline
+        if (
+            (cancelled is not None and cancelled.is_set())
+            or (reported is not None and reported())
+            or time.monotonic() >= deadline
         ):
             return None
         time.sleep(_COMPACTION_POLL_SECONDS)

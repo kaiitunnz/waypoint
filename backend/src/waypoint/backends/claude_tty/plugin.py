@@ -256,6 +256,7 @@ class ClaudeTtyPlugin:
         # its history.
         terminal_key_injection=True,
         terminal_resizable=False,
+        supports_shell_commands=True,
         cli_binary="claude",
         target_aliases=("claude_tty",),
     )

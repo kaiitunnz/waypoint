@@ -1,4 +1,5 @@
-"""Held delivery for agent sends, scheduled firings, and board/inbox wakes.
+"""Held delivery for agent sends (messages and shell commands), scheduled firings,
+and board/inbox wakes.
 
 Each held message records what releases it: the human (Focus, or a send that
 was not submitted), the session's open dialog clearing, the session going idle
@@ -26,6 +27,7 @@ from waypoint.schemas import (
     SessionInputRequest,
     SessionRecord,
     SessionStatus,
+    ShellInputRequest,
 )
 from waypoint.transports import (
     InputBlockedError,
@@ -190,7 +192,7 @@ class HeldQueue:
                     since is not None
                     and since <= submitted_at
                     and not record.attachments
-                    and matches(record.text)
+                    and matches(_typed(record.text, record.shell))
                 ):
                     if self._runtime.storage.take_held_message(record.id):
                         await self._publish(session_id)
@@ -242,6 +244,7 @@ class HeldQueue:
             origin=origin,
             sender_session_id=request.sender_session_id,
             sender_title=self._title_of(request.sender_session_id),
+            shell=isinstance(request, ShellInputRequest),
             text=request.text,
             submit=request.submit,
             command=request.command,
@@ -454,12 +457,18 @@ class HeldQueue:
 
     async def _deliver_claimed(self, record: HeldMessageRecord) -> None:
         self._in_flight[record.id] = record.session_id
-        request = SessionInputRequest(
-            text=record.text,
-            submit=record.submit,
-            command=record.command,
-            items=record.items,
-            attachments=record.attachments or None,
+        request = (
+            ShellInputRequest(
+                text=record.text, sender_session_id=record.sender_session_id
+            )
+            if record.shell
+            else SessionInputRequest(
+                text=record.text,
+                submit=record.submit,
+                command=record.command,
+                items=record.items,
+                attachments=record.attachments or None,
+            )
         )
         try:
             try:
@@ -488,7 +497,7 @@ class HeldQueue:
                 elif isinstance(exc, InputNotSubmittedError):
                     stranded_at = self._stranded_at(
                         record.session_id,
-                        record.text,
+                        _typed(record.text, record.shell),
                         exc.leftover,
                         started,
                         record.stranded_at,
@@ -526,7 +535,8 @@ class HeldQueue:
                 # The copy in the input is this message's, unless another held one
                 # accounts for it.
                 accounted = any(
-                    other.stranded_at is not None and other.text == text
+                    other.stranded_at is not None
+                    and _typed(other.text, other.shell) == text
                     for other in self._runtime.storage.list_held_messages(session_id)
                 )
                 return previous or (None if accounted else started)
@@ -574,6 +584,12 @@ class HeldQueue:
         await self._runtime.broadcast.publish(
             self.envelope(session_id), session_id=session_id
         )
+
+
+def _typed(text: str, shell: bool) -> str:
+    """What a held message looks like once typed into a session's input: a
+    command is typed behind a ``!``."""
+    return f"!{text}" if shell else text
 
 
 def _not_found() -> HTTPException:

@@ -66,6 +66,13 @@
   overflow-wrap: anywhere;
 }
 
+/* A held command is machine text. */
+.command {
+  font-family: var(--mono);
+  font-size: var(--f-code);
+  font-variant-ligatures: none;
+}
+
 .actions {
   display: flex;
   justify-content: flex-end;

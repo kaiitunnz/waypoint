@@ -293,6 +293,59 @@ def test_tool_call_then_result_merges_into_one_fact_with_outcome_and_duration(
     assert rows[0]["revision"] == 1
 
 
+def test_a_command_the_human_ran_is_not_an_agent_tool_call(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "db.sqlite")
+    session = _make_session(storage, "s1")
+    ingester = TelemetryIngester(storage)
+    now = datetime.now(UTC)
+    for sequence, kind in enumerate((EventKind.TOOL_CALL, EventKind.TOOL_RESULT), 1):
+        ingester.derive_from_event(
+            session,
+            EventRecord(
+                session_id="s1",
+                ts=now,
+                kind=kind,
+                text="$ ls",
+                metadata={
+                    "tool_use_id": "sh-1",
+                    "item_id": "sh-1",
+                    "tool_name": "UserShell",
+                    "is_error": False,
+                },
+                sequence=sequence,
+            ),
+        )
+    ingester._drain_available()
+
+    assert [r for r in _facts(storage, "s1") if r["kind"] == "tool_call"] == []
+
+
+def test_the_message_for_a_command_the_human_ran_is_not_a_user_turn(
+    tmp_path: Path,
+) -> None:
+    storage = Storage(tmp_path / "db.sqlite")
+    session = _make_session(storage, "s1")
+    ingester = TelemetryIngester(storage)
+    now = datetime.now(UTC)
+    for sequence, metadata in ((1, {"user_shell": True}), (2, {})):
+        ingester.derive_from_event(
+            session,
+            EventRecord(
+                session_id="s1",
+                ts=now,
+                kind=EventKind.USER_INPUT,
+                text="!ls",
+                metadata=metadata,
+                sequence=sequence,
+            ),
+        )
+    ingester._drain_available()
+
+    assert [r["fact_id"] for r in _facts(storage, "s1") if r["kind"] == "turn"] == [
+        "s1:2"
+    ]
+
+
 def test_tool_result_is_error_maps_to_failed(tmp_path: Path) -> None:
     storage = Storage(tmp_path / "db.sqlite")
     session = _make_session(storage, "s1")

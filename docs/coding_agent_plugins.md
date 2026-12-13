@@ -182,6 +182,7 @@ Properties of the channel — how the agent is driven.
 | `terminal_key_injection` | `bool` | The pane accepts discrete injected input — the key-bar chips (Esc/Enter/arrows/^C) and scroll-wheel events — and the frontend can unlock it per view for typing and mouse input. Implied by `terminal_interactive`; also `True` for `claude_tty` as an escape hatch for driving the TUI through unexpected dialogs and scrolling its history. Gates the frontend key-bar and the WS `input` frame; `input_submit` needs `terminal_interactive`. `interactive: true` on the client's `hello` frame forwards the TUI's mouse-tracking modes for that connection. |
 | `terminal_resizable` | `bool` | The pane's dimensions can be driven by the client viewport. `True` for `tmux`; `False` for `claude_tty` (fixed server-side grid managed by the relaunch cycle). |
 | `is_fallback_for_managed_launch` | `bool` | Marks the transport the runtime falls back to when a structured agent's adapter isn't ready (or it isn't structured). Exactly one registered plugin sets this — today only `tmux`. |
+| `supports_shell_commands` | `bool` | The transport implements `ShellCommands`, so the composer offers shell mode and `POST /api/sessions/{id}/shell` runs a command. |
 
 > Migrating plugins to declare the two halves directly (and a per-axis
 > registry) is a later phase. Today plugins declare one flat
@@ -757,6 +758,90 @@ The defaults are 30 s quiet and 5 s settle. `claude_cli` and `claude_tty` queue;
 never compacts it. Shared code reads both through
 `context_watch/capabilities.py` and never names a backend.
 
+### Shell commands (optional)
+
+A transport that can run a shell command for the human, as the agent's own UI
+does for `!`, implements the `ShellCommands` protocol from
+[`base.py`](../backend/src/waypoint/backends/base.py) and sets
+`supports_shell_commands`:
+
+```python
+async def run_shell_command(self, session: SessionRecord, command: str) -> None: ...
+```
+
+It runs the command in the session's folder and returns once the agent has
+accepted it, not when the command ends. The runtime narrows with
+`isinstance(runtime.transport_for(session), ShellCommands)`, never by backend
+id. `POST /api/sessions/{id}/shell` (`{"command": "..."}`, the same as
+`waypoint sessions shell`) answers 409 for a session whose transport lacks the
+protocol, and raises the transport's own `HTTPException` where the agent cannot
+take a command now. A transport that sent the command but knows the agent's
+stream will not, or may not, show it raises `ShellOutputUnavailable`: the call
+succeeds, and the runtime notes it. An exited session is reattached as `/input`
+does.
+
+A request with `sender_session_id` (the CLI stamps `$WAYPOINT_SESSION_ID`) is
+delivered through the held queue as an agent's message is, with a held record
+that has `shell` set and the command as its `text`: Focus, a dialog or a restore
+hold it, and a release delivers it as a command. The message the runtime records
+then carries `sender_session_id` and `sender_title`. A held command whose session
+has stopped running commands is dropped with a `Command not run` note. A request
+with no sender is the human's and runs at once.
+
+The agent's own stream shows the command and its output. The transport never
+records them; its normalizer turns them into one `tool_call` and `tool_result`
+pair, built with `user_shell_call` and `user_shell_result` from
+[`events.py`](../backend/src/waypoint/backends/events.py):
+
+- `metadata.tool_name` is `UserShell`, the one marker of a command that is the
+  human's. `item_type` is `user_shell`.
+- The call's text is `$ command` and `tool_input` holds `{command}`, and `cwd`
+  where the agent reports one. The result's text is the output alone. Its
+  `metadata.ended` closes the command; a piece of streamed output carries none.
+  It carries `is_error`, `exit_code` and `duration_ms` where the agent reports
+  them. Without `is_error` (Claude's terminal reports no outcome) a client shows
+  the command finished, with no mark of success or failure.
+- The pair's `item_id` is the agent's own id for the command (Claude's
+  `<bash-input>` record uuid, Codex's item id, OpenCode's shell id), so a live
+  stream, a replay and a history import give the same pair.
+
+The runtime also records the command as a `user_input` `!command` message with
+`metadata.user_shell` before it calls the transport, so the clients show it at
+once, waiting for the agent. When the transport refuses or fails, a system note
+`Command not run: <detail>` follows with `metadata.user_shell_refused` set to
+the message's sequence. After `ShellOutputUnavailable` the note is
+`Command sent: <detail>` with `metadata.user_shell_unseen` set to it instead.
+
+Clients fold a `!command` message into the first later pair of the same command,
+so a command shows once: a marked message first, then a plain one, which a
+Claude terminal runs as a command and other agents take as text. A message a
+`user_shell_refused` or `user_shell_unseen` note names never claims a pair.
+
+How each agent takes a command:
+
+- `claude_tty` types `!command` into the TUI. Claude records `<bash-input>` when
+  the command starts and `<bash-stdout>` and `<bash-stderr>` when it ends, with
+  the input record as `parentUuid`; they carry no exit status. During a turn the
+  TUI queues the command until the turn ends, and the model replies after each
+  one.
+- `codex_app_server` sends `thread/shellCommand`. On an idle thread the server
+  opens its own turn, which the transport adopts as it does a compaction's. During
+  a turn the command runs at once inside it. While an approval or a compaction
+  holds the reader the transport answers 409, and a command that neither a new
+  turn nor the running turn shows within 10 s raises `ShellOutputUnavailable`.
+- `opencode_http` posts to the session's `shell` route, which answers when the
+  command exits. The transport waits for `session.shell.started`, leaves the
+  request running and returns; its output arrives with `session.shell.ended`.
+  A command sent during a turn runs at once. If `session.shell.started` does
+  not arrive within 15 s the request keeps running and the transport raises
+  `ShellOutputUnavailable`.
+
+`claude_cli` and `tmux` do not offer it: a `!` there is text. No transport
+supports stdin to the command. A command sent to an idle Codex session is the
+turn the server opened, so interrupting the session stops it; the other
+transports have no stop control. Usage telemetry leaves out `UserShell` pairs and
+the marked `!command` message.
+
 ### Submit confirmation
 
 A transport that can tell typed input was not submitted raises
@@ -1215,6 +1300,7 @@ The frontend consumes it via:
   login.
 - `humaniseBackend(id)`, `transportLabel(transport)`, `fidelityFor(transport)`,
   `supportsResume(transport)`, `supportsStructuredApproval(transport)`,
+  `supportsShellCommands(transport)`,
   `permissionModesFor(backend)`, `permissionModeLabel(backend, value)` — all
   accept an optional `BackendCatalog` and fall back to a hand-mirrored map of
   the built-ins so pre-bootstrap callers still render sensibly.

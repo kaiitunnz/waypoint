@@ -103,3 +103,19 @@ def _trims(stage: list[str]) -> bool:
         else:
             return False
     return not wants_number
+
+
+def unwrap_shell_command(command: str) -> str:
+    """The script of a ``bash -lc '<script>'`` command line, which Codex wraps a
+    command in; any other line as it is."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return command
+    if (
+        len(words) == 3
+        and os.path.basename(words[0]) in _SHELLS
+        and words[1] in _SCRIPT_FLAGS
+    ):
+        return words[2]
+    return command

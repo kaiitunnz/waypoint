@@ -58,6 +58,13 @@ describe("deriveActivity", () => {
     expect(deriveActivity(events, null, "idle").step).toBeNull();
   });
 
+  it("never names a command the human ran as the session's step", () => {
+    const humans = ev(3, "tool_call", "$ make", { tool_name: "UserShell", tool_input: { command: "make" } });
+    const events = [agent(1, "Looking at it."), claudeTool(2, "Bash", { command: "npm test" }), humans];
+    expect(deriveActivity(events, null, "running").step).toEqual({ verb: "Running", subject: "npm test" });
+    expect(deriveActivity([humans], null, "running").step).toBeNull();
+  });
+
   it("shows the current step while working", () => {
     const events = [agent(1, "Looking at it."), claudeTool(2, "Bash", { command: "npm test" })];
     expect(deriveActivity(events, null, "running").line).toBe("Running npm test");

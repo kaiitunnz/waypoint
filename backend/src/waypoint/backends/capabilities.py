@@ -133,6 +133,10 @@ class TransportCapabilities(_FrozenModel):
     # The terminal pane's dimensions can be driven by the client viewport.
     # False for claude_tty (pane is managed by the structured relaunch cycle).
     terminal_resizable: bool = False
+    # The transport runs a shell command for the human (``ShellCommands`` in
+    # ``backends/base.py``): the ``!`` of the agent's own UI. The frontend offers
+    # shell mode in the composer only where it is set.
+    supports_shell_commands: bool = False
     is_fallback_for_managed_launch: bool = False
 
 
@@ -203,6 +207,8 @@ class BackendCapabilities(_FrozenModel):
     terminal_key_injection: bool = False
     # The terminal pane's dimensions can be driven by the client viewport.
     terminal_resizable: bool = False
+    # Mirrors TransportCapabilities.
+    supports_shell_commands: bool = False
     supports_thread_discovery: bool = False
     supports_thread_import: bool = False
     # The agent consumes a durable model selection at thread import; drives the
@@ -322,6 +328,7 @@ class BackendCapabilities(_FrozenModel):
             terminal_interactive=self.terminal_interactive,
             terminal_key_injection=self.terminal_key_injection,
             terminal_resizable=self.terminal_resizable,
+            supports_shell_commands=self.supports_shell_commands,
             is_fallback_for_managed_launch=self.is_fallback_for_managed_launch,
         )
 

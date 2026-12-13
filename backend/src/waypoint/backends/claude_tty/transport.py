@@ -134,6 +134,12 @@ class ClaudeTtyTransport(TmuxTransport):
             status=None if session.status in _TURN_IN_FLIGHT else SessionStatus.IDLE,
         )
 
+    async def run_shell_command(self, session: SessionRecord, command: str) -> None:
+        """Type ``!`` and the command: the TUI's input takes it into shell mode
+        and runs it, or queues it until a running turn ends. The transcript then
+        carries the command and its output."""
+        await self.send_input(session, f"!{command}")
+
     async def _await_pane_ready(
         self,
         target: str,

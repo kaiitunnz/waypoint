@@ -9,10 +9,14 @@
   border-top: 1px solid var(--line);
 }
 
-.head {
+/* The glyph column of a head, so the indent of what hangs under it. */
+.glyphs {
   --glyph-column: 16px;
   --glyph-gap: 7px;
+}
 
+.head {
+  composes: glyphs;
   display: grid;
   grid-template-columns: var(--glyph-column) minmax(0, 1fr) auto;
   align-items: start;
@@ -142,9 +146,9 @@
   list-style: none;
 }
 
-/* A narrow conversation gives the indents back to the text. */
+/* A narrow container (the conversation, or a shell card) gives the indents back to the text. */
 @container (max-width: 440px) {
-  .head {
+  .glyphs {
     --glyph-column: 12px;
     --glyph-gap: 4px;
   }

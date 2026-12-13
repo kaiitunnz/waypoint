@@ -66,7 +66,7 @@ export function WorkspacePage({ id, path }: WorkspacePageProps) {
 
   // Markdown in a preview links to other files of the workspace.
   const context = useMemo(
-    () => ({ host, token, sessionId: id, cwd, agentName: agent, full: false, structured: true, openFiles: null, openPath, openDiff }),
+    () => ({ host, token, sessionId: id, cwd, agentName: agent, full: false, structured: true, exited: false, openFiles: null, openPath, openDiff }),
     [host, token, id, cwd, agent, openPath, openDiff],
   );
 

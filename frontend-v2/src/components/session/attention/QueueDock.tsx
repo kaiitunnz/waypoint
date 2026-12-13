@@ -31,6 +31,7 @@ export function QueueDock({ items, focus, ...handlers }: QueueDockProps) {
         ref={trigger}
         glyph={shown.kind === "held" ? "◎" : "◷"}
         label={view.text}
+        command={view.command}
         meta={view.when}
         count={count > 1 ? count : undefined}
         ariaLabel={`${title}: ${count} waiting`}

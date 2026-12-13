@@ -4,6 +4,7 @@ import { collapseRepeats } from "./repeats";
 import { taskEntries } from "./taskCalls";
 import { buildTranscriptItems, collapseSupersededPlanEvents, type LeafItem, type TranscriptItem } from "./transcript";
 import { groupTurns, type TranscriptTurn } from "./turns";
+import { isShellNote, shellNotes } from "./userShell";
 
 // Summary shows the important events and folds tool runs; Full shows every event
 // and opens the runs.
@@ -34,18 +35,19 @@ function withReports(items: TranscriptItem[], events: EventRecord[]): Transcript
 }
 
 // The plan waiting for approval is shown above the composer, so the transcript
-// leaves out the event at `dockedPlanSequence`.
+// leaves out the event at `dockedPlanSequence`. A note on a command is left out
+// too: the command's card says its reason.
 export function deriveTranscript(
   events: EventRecord[],
   density: TranscriptDensity,
   dockedPlanSequence: number | null = null,
 ): TranscriptView {
   const display = collapseSupersededPlanEvents(events).filter(
-    (event) => !isReasoningMarker(event) && event.sequence !== dockedPlanSequence,
+    (event) => !isReasoningMarker(event) && !isShellNote(event) && event.sequence !== dockedPlanSequence,
   );
   const visible = density === "full" ? display : display.filter(isImportantEvent);
   return {
-    turns: groupTurns(collapseRepeats(withReports(buildTranscriptItems(visible), events))),
+    turns: groupTurns(collapseRepeats(withReports(buildTranscriptItems(visible, shellNotes(events)), events))),
     hiddenCount: display.length - visible.length,
   };
 }

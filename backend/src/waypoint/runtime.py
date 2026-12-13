@@ -53,10 +53,19 @@ from waypoint.backends.base import (
     ContextUsageRebasing,
     DefaultConfigDirProviding,
     FreshThreadRestarting,
+    ShellCommands,
+    ShellOutputUnavailable,
     config_dir_for,
 )
 from waypoint.backends.capabilities import BackendCapabilities
 from waypoint.backends.completions import static_slash_completions
+from waypoint.backends.events import (
+    USER_SHELL_REFUSED_KEY,
+    USER_SHELL_SENDER_KEY,
+    USER_SHELL_SENDER_TITLE_KEY,
+    USER_SHELL_SENT_KEY,
+    USER_SHELL_UNSEEN_KEY,
+)
 from waypoint.backends.plugin_config import AccountProfileConfig
 from waypoint.backends.tmux.adapter import TmuxAdapter, TmuxError
 from waypoint.backends.tmux.normalize import (
@@ -145,6 +154,7 @@ from waypoint.schemas import (
     SessionRecord,
     SessionSource,
     SessionStatus,
+    ShellInputRequest,
     TokenUsageInit,
     TokenUsageRecord,
     TransportSettingsOption,
@@ -2943,6 +2953,67 @@ class SessionRuntime:
     ) -> SessionRecord:
         return await self.dispatch_input(await self.prepare_input(session_id, request))
 
+    def _shell_transport(self, session: SessionRecord) -> ShellCommands:
+        transport = self.transport_for(session)
+        if not isinstance(transport, ShellCommands):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="this session does not run shell commands",
+            )
+        return transport
+
+    def require_shell_commands(self, session_id: str) -> None:
+        self._shell_transport(self.get_session(session_id))
+
+    async def run_shell(self, session_id: str, command: str) -> SessionRecord:
+        """Run ``command`` for the human, as the agent's own ``!`` does."""
+        session = self.require_drivable(session_id)
+        transport = self._shell_transport(session)
+        if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
+            session = await self._reattach_session(session)
+        return await self._run_shell(session, transport, command, None)
+
+    async def _run_shell(
+        self,
+        session: SessionRecord,
+        transport: ShellCommands,
+        command: str,
+        sender_session_id: str | None,
+    ) -> SessionRecord:
+        """Record ``command`` as a ``!command`` message, naming the sender where
+        there is one, then hand it to the agent. The agent's stream shows the
+        command, and moves the status."""
+        extra: dict[str, Any] = {USER_SHELL_SENT_KEY: True}
+        if sender_session_id:
+            sender = self.storage.get_session(sender_session_id)
+            extra[USER_SHELL_SENDER_KEY] = sender_session_id
+            extra[USER_SHELL_SENDER_TITLE_KEY] = sender.title if sender else None
+        sent = await self._record_user_event(
+            session.id, f"!{command}", True, status=None, extra_metadata=extra
+        )
+        try:
+            await transport.run_shell_command(session, command)
+        except ShellOutputUnavailable as exc:
+            # The command went to the agent, so the call does not fail.
+            await self._record_system_event(
+                session.id,
+                f"Command sent: {exc}",
+                metadata={USER_SHELL_UNSEEN_KEY: sent.sequence},
+            )
+        except Exception as exc:
+            if isinstance(exc, HTTPException):
+                reason = exc.detail
+            else:
+                log.warning("shell command failed", exc_info=True)
+                reason = "the agent could not take the command"
+            await self._record_system_event(
+                session.id,
+                f"Command not run: {reason}",
+                metadata={USER_SHELL_REFUSED_KEY: sent.sequence},
+            )
+            raise
+        return self.get_session(session.id)
+
     async def prepare_input(
         self, session_id: str, request: SessionInputRequest
     ) -> PreparedInput:
@@ -2959,6 +3030,21 @@ class SessionRuntime:
         request = prepared.request
         attachments = prepared.attachments
         transport = self.transport_for(session)
+        if isinstance(request, ShellInputRequest):
+            try:
+                shell_transport = self._shell_transport(session)
+            except HTTPException as exc:
+                # It was held while the session could run it.
+                await self._record_system_event(
+                    session.id,
+                    f"Command not run: {exc.detail} (`{request.text}`)",
+                )
+                raise
+            if await transport.input_blocked(session):
+                raise InputBlockedError()
+            return await self._run_shell(
+                session, shell_transport, request.text, request.sender_session_id
+            )
         plugin = self.registry.plugin_for(session)
         if transport.is_structured:
             request = self._trust_server_completion_invocation(session, request)
@@ -5312,11 +5398,13 @@ class SessionRuntime:
         session_id: str,
         text: str,
         submit: bool,
-        status: SessionStatus = SessionStatus.RUNNING,
+        status: SessionStatus | None = SessionStatus.RUNNING,
         extra_metadata: dict[str, Any] | None = None,
         attachments: list[AttachmentSpec] | None = None,
-    ) -> None:
-        metadata: dict[str, Any] = {"submit": submit, "status": status}
+    ) -> EventRecord:
+        metadata: dict[str, Any] = {"submit": submit}
+        if status is not None:
+            metadata["status"] = status
         if attachments:
             metadata["attachments"] = [
                 spec.model_dump(mode="json") for spec in attachments
@@ -5334,6 +5422,7 @@ class SessionRuntime:
         persisted = self.storage.append_event(event)
         self._append_structured_log(session_id, persisted)
         await self._publish_event(persisted)
+        return persisted
 
     async def seed_thread_history(
         self,

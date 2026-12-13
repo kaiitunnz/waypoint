@@ -6,6 +6,7 @@ import { pendingCallOf } from "./toolRun";
 import { isStandaloneToolCard, isToolResultDelta, minRawSequence } from "./transcript";
 import { isActivity, lastTurnEnd, turnStartIndex } from "./turnBounds";
 import { lastRunIndex, runCallsOf, type TranscriptTurn } from "./turns";
+import { isUserShellEvent } from "./userShell";
 
 // A note about the session, which can be recorded as running between turns.
 const isNote = (event: EventRecord): boolean => event.kind === "system_note" || event.kind === "status_update";
@@ -108,5 +109,7 @@ export function workingStep(turns: readonly TranscriptTurn[], events: readonly E
   }
   const last = turn.findLast(isTurnContent);
   if (last?.kind === "agent_output" && last.metadata?.item_kind !== "reasoning") return null;
+  // The human's command is what runs, and its card shows it: nothing is thinking.
+  if (isUserShellEvent(last)) return null;
   return "Thinking";
 }

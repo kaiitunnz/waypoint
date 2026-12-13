@@ -20,6 +20,38 @@ input box. If the error says it was cleared from the input, send again. Otherwis
 text may be left in the box: have the human submit or clear it in the Terminal
 view, then send again unless the agent already got this message.
 
+## Shell commands
+
+```bash
+waypoint sessions shell <session-id> <command>
+```
+
+Runs `<command>` in the session's folder, as `!` does in the agent's own UI,
+outside the session's sandbox and approvals. The transcript shows the command and
+its output, and the agent's model sees the output. It works on `claude_tty`, Codex
+and OpenCode sessions; headless Claude and tmux sessions answer `409`.
+
+The call returns once the agent has accepted the command, not when it ends, and
+prints the session; read the output with `sessions events`. A command sent from
+another session (`--sender-session-id`, default `$WAYPOINT_SESSION_ID`) goes the
+way that session's messages go: the target holds it, reported as `"send": "held"`
+with a `held_message_id`, while it is in Focus, on a dialog or restoring, and runs
+it once the hold ends. Held commands are listed, released and cancelled with the
+held messages below. A command with no sender is the human's and runs at once.
+
+A session that cannot take a command now answers `409` with a reason: a Claude
+terminal holding an earlier unsent message (or, with no sender, showing a dialog),
+Codex waiting on an approval or compacting. The transcript keeps the command,
+marked as not run. A `Command sent: ...` note after a `200` means the agent took
+the command but its output may not appear: do not send it again.
+
+A command sent during a turn is handled as the agent does: the Claude terminal
+queues it until the turn ends, Codex and OpenCode run it at once beside the turn.
+A command that waits for input or runs long keeps running. A command sent to an
+idle Codex session stops when the session is interrupted; a Claude terminal's or
+OpenCode's command has no stop control. A Claude terminal's command result
+carries no exit status.
+
 ## Held messages
 
 ```bash

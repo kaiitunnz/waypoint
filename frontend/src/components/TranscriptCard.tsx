@@ -198,6 +198,7 @@ function CodexCard({
     case "ask_answer":
       return <AskAnswerSummaryCard event={event} />;
     case "user_message":
+    case "user_shell":
       return <UserMessageBubble event={event} />;
     case "reasoning":
       return <ReasoningDisclosure event={event} agentLabel={agentLabel} />;

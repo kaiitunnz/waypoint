@@ -4,7 +4,6 @@ import { ev } from "../test-helpers";
 import { cardKindOf, pairCardKindOf } from "./cardKind";
 import { buildTranscriptItems, type LeafItem, type ToolPair } from "./transcript";
 import { groupTurns } from "./turns";
-import { isImportantEvent } from "./importance";
 import {
   bangCommand,
   isShellNote,
@@ -192,9 +191,31 @@ describe("a command sent from Waypoint", () => {
     const unseen = ev(4, "system_note", "Command sent: its output is unavailable", { user_shell_unseen: 3 });
     expect([refused, unseen].map(isShellNote)).toEqual([true, true]);
     expect(isShellNote(ev(5, "system_note", "Turn started"))).toBe(false);
-    // Summary keeps a note whose reason has a keyword, so the card is not the only line.
-    expect(isImportantEvent(refused)).toBe(true);
-    expect(shellNotes([refused]).get(1)).toEqual({ kind: "refused", reason: "OpenCode failed to run the command: boom" });
+  });
+
+  it("leaves a note on a command out of the v2 transcript, where it would join a run or split a turn", () => {
+    const sequences = (view: ReturnType<typeof deriveTranscript>): number[] =>
+      view.turns.flatMap((turn) => {
+        const items = turn.kind === "rule" ? [turn.item] : turn.items;
+        return items.flatMap((item) => ("items" in item ? item.items.map((leaf) => leaf.event.sequence) : [item.event.sequence]));
+      });
+    const note = ev(4, "system_note", "Command sent: OpenCode failed to run the command", { user_shell_unseen: 1 });
+    const inARun = [
+      sent(1, "ls"),
+      ev(2, "tool_call", "Bash", { item_id: "a1", tool_name: "Bash" }),
+      ev(3, "tool_result", "x", { item_id: "a1", tool_name: "Bash" }),
+      note,
+      ev(5, "tool_call", "Bash", { item_id: "a2", tool_name: "Bash" }),
+    ];
+    const betweenReplies = [sent(1, "ls"), ev(2, "agent_output", "a"), ev(3, "system_note", note.text, { user_shell_unseen: 1 }), ev(4, "agent_output", "b")];
+    for (const density of ["summary", "full"] as const) {
+      expect(sequences(deriveTranscript(inARun, density))).not.toContain(4);
+      const view = deriveTranscript(betweenReplies, density);
+      expect(sequences(view)).not.toContain(3);
+      expect(view.turns.map((turn) => turn.kind)).toEqual(["user", "agent"]);
+    }
+    // The card reads its reason from the note all the same.
+    expect(shellNotes(inARun).get(1)).toEqual({ kind: "unseen", reason: "OpenCode failed to run the command" });
   });
 
   it("still reads a refusal in Summary, which leaves the note out", () => {

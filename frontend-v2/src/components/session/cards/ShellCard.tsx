@@ -74,7 +74,11 @@ export function ShellCard({ view, ts }: ShellCardProps) {
         <span className={styles.status}>
           {status}
           <span className={styles.stamp}>
-            {status ? <span className={styles.dot}>·</span> : null}
+            {status ? (
+              <span className={styles.dot} aria-hidden="true">
+                ·
+              </span>
+            ) : null}
             <EventTime ts={ts} />
           </span>
         </span>

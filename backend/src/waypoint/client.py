@@ -569,13 +569,19 @@ class WaypointClient:
         except WaypointError as exc:
             if not isinstance(exc.__cause__, httpx.TimeoutException):
                 raise
-        # Timeout: the server may have already accepted the input. Check session status.
+        return self._after_send_timeout(session_id, running_means_delivered=True)
+
+    def _after_send_timeout(
+        self, session_id: str, *, running_means_delivered: bool
+    ) -> dict[str, Any]:
+        """The server may have accepted a send that timed out: report the session
+        as it is now."""
         try:
             session = self.get_session(session_id)
         except WaypointError:
             return {"id": session_id, "send": "unknown"}
-        send_flag = "delivered" if session.get("status") == "running" else "unknown"
-        return {**session, "send": send_flag}
+        running = running_means_delivered and session.get("status") == "running"
+        return {**session, "send": "delivered" if running else "unknown"}
 
     def run_shell(
         self,
@@ -589,13 +595,19 @@ class WaypointClient:
         body: dict[str, Any] = {"command": command}
         if sender_session_id:
             body["sender_session_id"] = sender_session_id
-        payload = self._request(
-            "POST",
-            f"/api/sessions/{session_id}/shell",
-            json=body,
-            timeout=_SEND_TIMEOUT_SECONDS,
-        ).json()
-        return _delivered_or_held(payload)
+        try:
+            payload = self._request(
+                "POST",
+                f"/api/sessions/{session_id}/shell",
+                json=body,
+                timeout=_SEND_TIMEOUT_SECONDS,
+            ).json()
+            return _delivered_or_held(payload)
+        except WaypointError as exc:
+            if not isinstance(exc.__cause__, httpx.TimeoutException):
+                raise
+        # A running session does not say the command was taken, as a turn does.
+        return self._after_send_timeout(session_id, running_means_delivered=False)
 
     def answer_question(
         self,

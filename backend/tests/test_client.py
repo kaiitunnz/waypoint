@@ -1142,6 +1142,41 @@ def test_send_input_timeout_get_fails_reports_unknown(
     assert result["id"] == "s1"
 
 
+def test_run_shell_timeout_reports_unknown_even_while_the_session_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WAYPOINT_TOKEN", VALID_TOKEN)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/sessions/s1/shell":
+            raise httpx.ReadTimeout("timed out", request=request)
+        if request.url.path == "/api/sessions/s1" and request.method == "GET":
+            return httpx.Response(
+                200, json={"session": {"id": "s1", "status": "running"}}
+            )
+        return httpx.Response(404, json={"detail": "unexpected"})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://t")
+    with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as c:
+        result = c.run_shell("s1", "ls")
+    assert result["send"] == "unknown"
+    assert result["status"] == "running"
+
+
+def test_run_shell_refusal_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WAYPOINT_TOKEN", VALID_TOKEN)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"detail": "waiting on a dialog"})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://t")
+    with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as c:
+        with pytest.raises(WaypointError, match="waiting on a dialog"):
+            c.run_shell("s1", "ls")
+
+
 def test_send_input_non_timeout_error_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

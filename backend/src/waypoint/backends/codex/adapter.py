@@ -229,7 +229,8 @@ class CodexSessionState:
     notification_thread: threading.Thread | None = None
     # A manual compaction owns the thread from /compact until its turn ends.
     compacting: bool = False
-    # turn_start requests in flight.
+    # Turn starts in flight, including a command's adopted turn and a steer's
+    # fallback; a /compact reads a nonzero count as the thread being busy.
     starting_turns: int = 0
     # An interrupt that arrived before the compaction turn's id was known.
     interrupt_pending: bool = False

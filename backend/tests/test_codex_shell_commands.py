@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException
+from openai_codex.errors import InvalidRequestError
 from openai_codex.generated.v2_all import Turn
 
 from test_codex_app_server import FakeNotification, make_adapter
@@ -312,6 +313,47 @@ async def test_commands_back_to_back_each_show(
     # The second command's baseline holds the first's start.
     assert baselines == [0, 1]
     assert [e[2] for e in emitted if e[1] == EventKind.TOOL_CALL] == ["$ ls", "$ pwd"]
+
+
+@pytest.mark.asyncio
+async def test_input_after_a_command_whose_turn_just_ended_starts_a_turn() -> None:
+    adapter, fake = await _session([])
+    state = adapter._sessions["sess"]
+    # The command's turn has ended at the server; its stream has not caught up.
+    state.active_turn_id = "turn-s"
+
+    def refuse(thread_id: str, turn_id: str, text: Any) -> None:
+        fake.calls.append(("turn_steer", (thread_id, turn_id, text)))
+        raise InvalidRequestError(-32600, "no active turn to steer")
+
+    fake.turn_steer = refuse
+
+    await adapter.send_input("sess", "ok")
+
+    assert [call[0] for call in fake.calls if call[0].startswith("turn_")] == [
+        "turn_steer",
+        "turn_start",
+    ]
+    assert state.active_turn_id == "turn-1"
+    fake.close()
+    await _stream_ended(state)
+
+
+@pytest.mark.asyncio
+async def test_input_is_not_started_as_a_turn_when_the_steer_fails_otherwise() -> None:
+    adapter, fake = await _session([])
+    state = adapter._sessions["sess"]
+    state.active_turn_id = "turn-s"
+
+    def refuse(thread_id: str, turn_id: str, text: Any) -> None:
+        raise InvalidRequestError(-32600, "expected active turn id `turn-s`")
+
+    fake.turn_steer = refuse
+
+    with pytest.raises(InvalidRequestError):
+        await adapter.send_input("sess", "ok")
+
+    assert "turn_start" not in [call[0] for call in fake.calls]
 
 
 @pytest.mark.asyncio

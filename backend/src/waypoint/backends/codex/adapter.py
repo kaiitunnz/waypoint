@@ -14,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 from openai_codex.client import CodexClient, CodexConfig, _resolve_codex_bin
+from openai_codex.errors import InvalidRequestError
 from openai_codex.generated.v2_all import (
     ModelListResponse,
     SkillsListResponse,
@@ -80,6 +81,8 @@ log = logging.getLogger("waypoint.codex")
 # How long a manual compaction, or a shell command, may take to surface its turn
 # before the session settles without progress.
 COMPACTION_TURN_TIMEOUT_SECONDS = 10.0
+# What the app server answers a steer into a turn that has ended.
+_NO_ACTIVE_TURN = "no active turn to steer"
 
 
 class CodexCompactingError(RuntimeError):
@@ -550,9 +553,7 @@ class CodexAppServerAdapter:
             # after a restore.
             await self._start_turn(state, text, turn_params)
             return
-        await self._call_client(
-            state, state.client.turn_steer, state.thread_id, state.active_turn_id, text
-        )
+        await self._steer(state, text, turn_params)
 
     async def send_input_items(
         self,
@@ -566,9 +567,33 @@ class CodexAppServerAdapter:
         if state.active_turn_id is None:
             await self._start_turn(state, items, turn_params)
             return
-        await self._call_client(
-            state, state.client.turn_steer, state.thread_id, state.active_turn_id, items
-        )
+        await self._steer(state, items, turn_params)
+
+    async def _steer(
+        self,
+        state: CodexSessionState,
+        turn_input: str | list[dict[str, Any]],
+        turn_params: dict[str, Any] | None,
+    ) -> None:
+        """Add input to the running turn. A turn can end at the server before its
+        end reaches the stream, as a shell command's does within milliseconds; the
+        server then takes no steer, and the input starts a turn once that stream
+        has ended."""
+        try:
+            await self._call_client(
+                state,
+                state.client.turn_steer,
+                state.thread_id,
+                state.active_turn_id,
+                turn_input,
+            )
+        except InvalidRequestError as exc:
+            if exc.message != _NO_ACTIVE_TURN:
+                raise
+        else:
+            return
+        await self._await_stream_end(state)
+        await self._start_turn(state, turn_input, turn_params)
 
     async def _start_turn(
         self,
@@ -860,12 +885,16 @@ class CodexAppServerAdapter:
     async def _adopt_turn(self, state: CodexSessionState, turn_id: str) -> None:
         """Stream a turn the server opened. A stream still ending the turn it
         replaces finishes first, so its end does not clear this one."""
+        await self._await_stream_end(state)
+        state.active_turn_id = turn_id
+        state.stream_task = asyncio.create_task(self._stream_turn(state, turn_id))
+
+    @staticmethod
+    async def _await_stream_end(state: CodexSessionState) -> None:
         previous = state.stream_task
         if previous is not None and not previous.done():
             with suppress(Exception):
                 await asyncio.wait_for(asyncio.shield(previous), 5.0)
-        state.active_turn_id = turn_id
-        state.stream_task = asyncio.create_task(self._stream_turn(state, turn_id))
 
     async def set_model(self, session_id: str, model: str | None) -> None:
         """Update the session's sticky model.

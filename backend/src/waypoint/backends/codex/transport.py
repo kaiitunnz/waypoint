@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, status
 
 from waypoint.attachments import ResolvedAttachment, append_attachment_paths
+from waypoint.backends.base import ShellOutputUnavailable
 from waypoint.backends.codex.adapter import CodexBusyError, CodexCompactingError
 from waypoint.schemas import SessionRecord
 from waypoint.transports.base import CompactionTransport, TransportAdapter
@@ -61,6 +62,8 @@ class CodexTransport(TransportAdapter):
     async def run_shell_command(self, session: SessionRecord, command: str) -> None:
         try:
             await self.adapter.run_shell_command(session.id, command)
+        except ShellOutputUnavailable:
+            raise
         except Exception as exc:
             raise input_http_error(exc) from exc
 

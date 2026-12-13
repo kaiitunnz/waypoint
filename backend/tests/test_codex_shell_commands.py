@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from openai_codex.generated.v2_all import Turn
 
 from test_codex_app_server import FakeNotification, make_adapter
+from waypoint.backends.base import ShellOutputUnavailable
 from waypoint.backends.codex import adapter as adapter_module
 from waypoint.backends.codex.adapter import CodexBusyError, CodexCompactingError
 from waypoint.backends.codex.command_line import unwrap_shell_command
@@ -210,18 +211,32 @@ async def test_a_turn_that_ended_during_the_request_is_taken_over(
 
 
 @pytest.mark.asyncio
-async def test_a_command_that_opens_no_turn_is_refused_as_unreported(
+async def test_a_command_that_opens_no_turn_is_sent_but_unseen(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     emitted: list = []
     adapter, _ = await _session(emitted)
     _patch_turn(monkeypatch, None)
 
-    with pytest.raises(RuntimeError, match="output is unavailable"):
+    with pytest.raises(ShellOutputUnavailable, match="output is unavailable"):
         await adapter.run_shell_command("sess", "ls")
 
     assert emitted == []
     assert adapter._sessions["sess"].starting_turns == 0
+
+
+@pytest.mark.asyncio
+async def test_the_transport_passes_on_a_command_whose_output_is_unseen() -> None:
+    async def unseen(session_id: str, command: str) -> None:
+        raise ShellOutputUnavailable("no turn")
+
+    adapter = SimpleNamespace(run_shell_command=unseen)
+    transport = CodexTransport(None, SimpleNamespace(adapter=adapter))  # type: ignore[arg-type]
+    session: Any = SimpleNamespace(id="sess")
+
+    # Not mapped to an HTTP error: the command was sent.
+    with pytest.raises(ShellOutputUnavailable):
+        await transport.run_shell_command(session, "ls")
 
 
 @pytest.mark.asyncio

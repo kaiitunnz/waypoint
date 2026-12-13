@@ -250,6 +250,11 @@ class ContextCompaction(Protocol):
     self_compact_allow_rule: str | None
 
 
+class ShellOutputUnavailable(Exception):
+    """``run_shell_command`` sent the command, but the agent's stream will not
+    show it, so no output follows. The message says why; the command may have run."""
+
+
 @runtime_checkable
 class ShellCommands(Protocol):
     """A transport that runs a shell command for the human, as the agent's own
@@ -262,7 +267,9 @@ class ShellCommands(Protocol):
         command and its output as ``UserShell`` events (``user_shell_call`` and
         ``user_shell_result`` in ``backends/events.py``), which the transport
         never records itself. A command sent during a turn is handled as the
-        agent does; the transport adds no queue."""
+        agent does; the transport adds no queue. A refusal is an ``HTTPException``,
+        and a command sent whose output cannot be seen raises
+        ``ShellOutputUnavailable``."""
         ...
 
 

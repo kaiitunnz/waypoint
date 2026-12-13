@@ -54,11 +54,16 @@ from waypoint.backends.base import (
     DefaultConfigDirProviding,
     FreshThreadRestarting,
     ShellCommands,
+    ShellOutputUnavailable,
     config_dir_for,
 )
 from waypoint.backends.capabilities import BackendCapabilities
 from waypoint.backends.completions import static_slash_completions
-from waypoint.backends.events import USER_SHELL_REFUSED_KEY, USER_SHELL_SENT_KEY
+from waypoint.backends.events import (
+    USER_SHELL_REFUSED_KEY,
+    USER_SHELL_SENT_KEY,
+    USER_SHELL_UNSEEN_KEY,
+)
 from waypoint.backends.plugin_config import AccountProfileConfig
 from waypoint.backends.tmux.adapter import TmuxAdapter, TmuxError
 from waypoint.backends.tmux.normalize import (
@@ -2971,11 +2976,22 @@ class SessionRuntime:
         )
         try:
             await transport.run_shell_command(session, command)
-        except Exception as exc:
-            reason = exc.detail if isinstance(exc, HTTPException) else str(exc)
+        except ShellOutputUnavailable as exc:
+            # The command went to the agent, so the call does not fail.
             await self._record_system_event(
                 session.id,
-                f"Command not run: {reason or type(exc).__name__}",
+                f"Command sent: {exc}",
+                metadata={USER_SHELL_UNSEEN_KEY: sent.sequence},
+            )
+        except Exception as exc:
+            if isinstance(exc, HTTPException):
+                reason = exc.detail
+            else:
+                log.warning("shell command failed", exc_info=True)
+                reason = "the agent could not take the command"
+            await self._record_system_event(
+                session.id,
+                f"Command not run: {reason}",
                 metadata={USER_SHELL_REFUSED_KEY: sent.sequence},
             )
             raise

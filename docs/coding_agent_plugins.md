@@ -775,7 +775,9 @@ accepted it, not when the command ends. The runtime narrows with
 id. `POST /api/sessions/{id}/shell` (`{"command": "..."}`, the same as
 `waypoint sessions shell`) answers 409 for a session whose transport lacks the
 protocol, and raises the transport's own `HTTPException` where the agent cannot
-take a command now. An exited session is reattached as `/input` does.
+take a command now. A transport that sent the command but knows the agent's
+stream will not show it raises `ShellOutputUnavailable`: the call succeeds, and
+the runtime notes it. An exited session is reattached as `/input` does.
 
 The agent's own stream shows the command and its output. The transport never
 records them; its normalizer turns them into one `tool_call` and `tool_result`
@@ -798,10 +800,13 @@ The runtime also records the command as a `user_input` `!command` message with
 `metadata.user_shell` before it calls the transport, so the clients show it at
 once, waiting for the agent. When the transport refuses or fails, a system note
 `Command not run: <detail>` follows with `metadata.user_shell_refused` set to
-the message's sequence. Clients fold a `!command` message into the first later
-pair of the same command, so a command shows once: a marked message first, then
-a plain one, which a Claude terminal runs as a command and other agents take as
-text. A message a `user_shell_refused` note names never claims a pair.
+the message's sequence. After `ShellOutputUnavailable` the note is
+`Command sent: <detail>` with `metadata.user_shell_unseen` set to it instead.
+
+Clients fold a `!command` message into the first later pair of the same command,
+so a command shows once: a marked message first, then a plain one, which a
+Claude terminal runs as a command and other agents take as text. A message a
+`user_shell_refused` or `user_shell_unseen` note names never claims a pair.
 
 How each agent takes a command:
 
@@ -814,7 +819,7 @@ How each agent takes a command:
   opens its own turn, which the transport adopts as it does a compaction's. During
   a turn the command runs at once inside it. While an approval or a compaction
   holds the reader the transport answers 409, and an idle thread whose server
-  opens no turn for the command fails, since its output cannot be seen.
+  opens no turn for the command raises `ShellOutputUnavailable`.
 - `opencode_http` posts to the session's `shell` route, which answers when the
   command exits. The transport waits for `session.shell.started`, leaves the
   request running and returns; its output arrives with `session.shell.ended`.

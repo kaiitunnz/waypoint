@@ -172,6 +172,9 @@ USER_SHELL_ITEM_TYPE = "user_shell"
 USER_SHELL_SENT_KEY = "user_shell"
 # On the note of a command that did not run: the sequence of its message.
 USER_SHELL_REFUSED_KEY = "user_shell_refused"
+# On the note of a command that was sent but whose output the agent's stream does
+# not show: the sequence of its message.
+USER_SHELL_UNSEEN_KEY = "user_shell_unseen"
 
 
 def user_shell_call(

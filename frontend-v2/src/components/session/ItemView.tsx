@@ -79,7 +79,7 @@ function Single({
       return <AnswerCard event={event} first={first} />;
     case "user_shell":
       // The command as sent, until the agent's own record of it replaces it.
-      return shell ? <ShellCard view={sentShellView(event, shell.refusal, commandsRun)} ts={event.ts} /> : null;
+      return shell ? <ShellCard view={sentShellView(event, shell.note, commandsRun)} ts={event.ts} /> : null;
     case "agent_message":
       return <Bubble tone="agent" first={first} text={event.text} ts={event.ts} attachments={attachmentSpecsFor(event)} />;
     case "status":

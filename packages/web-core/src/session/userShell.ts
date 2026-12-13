@@ -9,14 +9,15 @@ export const USER_SHELL_TOOL = "UserShell";
 // A command that has not ended is `waiting` (sent, not yet run by the agent) or
 // `running`. It ends `done` or `failed` once its result says so, or `finished`
 // where the agent reports no outcome (Claude's terminal), `not_run` where the
-// server refused it, and `ended` where its session exited before it did.
-export type UserShellState = "waiting" | "running" | "done" | "failed" | "finished" | "not_run" | "ended";
+// server refused it, `sent` where the agent took it but its stream shows nothing
+// of it, and `ended` where its session exited before it did.
+export type UserShellState = "waiting" | "running" | "done" | "failed" | "finished" | "not_run" | "sent" | "ended";
 
 export interface UserShellView {
   command: string;
   output: string;
   state: UserShellState;
-  // Why the server refused it, for a command that did not run.
+  // What the server said of a command that did not run or whose output is unseen.
   reason: string | null;
   // Where the agent reports one.
   exitCode: number | null;
@@ -42,18 +43,29 @@ export function isSentShell(event: EventRecord): boolean {
   return event.kind === "user_input" && event.metadata?.user_shell === true;
 }
 
-// The messages the server refused to run as commands, by sequence, with its
-// reason: each is told by a note, which a transcript that leaves notes out still
-// needs to read.
-export function shellRefusals(events: EventRecord[]): Map<number, string> {
-  const refusals = new Map<number, string>();
+// What the server noted of a command sent from Waypoint that the agent's stream
+// does not show: it `refused` it, or took it but `unseen` stays its output.
+export interface ShellNote {
+  kind: "refused" | "unseen";
+  reason: string;
+}
+
+// The notes on commands sent from Waypoint, by the sequence of the message each
+// is about. A note is a system note, which a transcript that leaves notes out
+// still needs to read.
+export function shellNotes(events: EventRecord[]): Map<number, ShellNote> {
+  const notes = new Map<number, ShellNote>();
   for (const event of events) {
-    const sequence = event.metadata?.user_shell_refused;
-    if (typeof sequence !== "number") continue;
-    const reason = event.text.replace(/^Command not run:\s*/, "");
-    refusals.set(sequence, reason.charAt(0).toUpperCase() + reason.slice(1));
+    const metadata = event.metadata;
+    const refused = metadata?.user_shell_refused;
+    const unseen = metadata?.user_shell_unseen;
+    const kind = typeof refused === "number" ? "refused" : typeof unseen === "number" ? "unseen" : null;
+    const sequence = kind === "refused" ? refused : unseen;
+    if (kind === null || typeof sequence !== "number") continue;
+    const reason = event.text.replace(/^Command (?:not run|sent):\s*/, "");
+    notes.set(sequence, { kind, reason: reason.charAt(0).toUpperCase() + reason.slice(1) });
   }
-  return refusals;
+  return notes;
 }
 
 // The command a message `!command` stands for, else null. A message with
@@ -122,12 +134,15 @@ export function userShellView(pair: ToolPair, live: boolean): UserShellView {
 }
 
 // A command sent from Waypoint that the agent's stream has not shown yet.
-export function sentShellView(event: EventRecord, refusal: string | null, live: boolean): UserShellView {
+export function sentShellView(event: EventRecord, note: ShellNote | null, live: boolean): UserShellView {
+  let state: UserShellState;
+  if (note) state = note.kind === "refused" ? "not_run" : "sent";
+  else state = live ? "waiting" : "ended";
   return {
     command: commandKey(event.text.slice(1)),
     output: "",
-    state: refusal !== null ? "not_run" : live ? "waiting" : "ended",
-    reason: refusal || null,
+    state,
+    reason: note?.reason || null,
     exitCode: null,
     durationMs: null,
   };

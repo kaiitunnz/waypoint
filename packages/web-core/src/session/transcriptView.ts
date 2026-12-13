@@ -4,7 +4,7 @@ import { collapseRepeats } from "./repeats";
 import { taskEntries } from "./taskCalls";
 import { buildTranscriptItems, collapseSupersededPlanEvents, type LeafItem, type TranscriptItem } from "./transcript";
 import { groupTurns, type TranscriptTurn } from "./turns";
-import { shellRefusals } from "./userShell";
+import { shellNotes } from "./userShell";
 
 // Summary shows the important events and folds tool runs; Full shows every event
 // and opens the runs.
@@ -46,7 +46,7 @@ export function deriveTranscript(
   );
   const visible = density === "full" ? display : display.filter(isImportantEvent);
   return {
-    turns: groupTurns(collapseRepeats(withReports(buildTranscriptItems(visible, shellRefusals(events)), events))),
+    turns: groupTurns(collapseRepeats(withReports(buildTranscriptItems(visible, shellNotes(events)), events))),
     hiddenCount: display.length - visible.length,
   };
 }

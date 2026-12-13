@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from test_held import _build, _client, make_runtime, make_session
-from waypoint.backends.base import ShellCommands
+from waypoint.backends.base import ShellCommands, ShellOutputUnavailable
 from waypoint.backends.capabilities import BackendCapabilities
 from waypoint.backends.events import (
     USER_SHELL_TOOL,
@@ -149,9 +149,34 @@ async def test_any_failure_leaves_the_message_marked_not_run(
     events = runtime.storage.list_events("s1")
     assert [(e.kind, e.text) for e in events] == [
         (EventKind.USER_INPUT, "!ls"),
-        (EventKind.SYSTEM_NOTE, "Command not run: the server did not start"),
+        (
+            EventKind.SYSTEM_NOTE,
+            "Command not run: the agent could not take the command",
+        ),
     ]
     assert events[1].metadata["user_shell_refused"] == events[0].sequence
+
+
+async def test_a_command_whose_output_cannot_be_seen_was_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, runtime, auth = _build(tmp_path)
+    _session(runtime)
+    transport = ShellTransport(ShellOutputUnavailable("its output is unavailable"))
+    monkeypatch.setattr(runtime, "transport_for", lambda session: transport)
+    async with _client(app) as client:
+        response = await client.post(
+            "/api/sessions/s1/shell", json={"command": "ls"}, headers=auth
+        )
+    # It went to the agent, so the call is not an error and the note is not a refusal.
+    assert response.status_code == 200
+    events = runtime.storage.list_events("s1")
+    assert [(e.kind, e.text) for e in events] == [
+        (EventKind.USER_INPUT, "!ls"),
+        (EventKind.SYSTEM_NOTE, "Command sent: its output is unavailable"),
+    ]
+    assert events[1].metadata["user_shell_unseen"] == events[0].sequence
+    assert "user_shell_refused" not in events[1].metadata
 
 
 @pytest.mark.parametrize("status", [SessionStatus.EXITED, SessionStatus.ERROR])

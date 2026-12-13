@@ -20,6 +20,7 @@ from openai_codex.generated.v2_all import (
 )
 
 from waypoint.asyncio_tasks import cancel_and_wait
+from waypoint.backends.base import ShellOutputUnavailable
 from waypoint.backends.codex._sdk_compat import (
     start_compaction_turn,
     start_thread_turn,
@@ -828,7 +829,7 @@ class CodexAppServerAdapter:
         finally:
             state.starting_turns -= 1
         if turn_id is None and not mid_turn:
-            raise RuntimeError(
+            raise ShellOutputUnavailable(
                 "Codex did not report the command, so its output is unavailable"
             )
 

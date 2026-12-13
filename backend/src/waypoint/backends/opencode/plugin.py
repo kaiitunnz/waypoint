@@ -216,6 +216,7 @@ class OpenCodePlugin(DefaultLaunchContract):
         supports_slash_compact=True,
         supports_approval_note=True,
         supports_attachments=True,
+        supports_shell_commands=True,
         supports_custom_cli_args=True,
         # The TUI takes neither flag at launch (see launch_flags).
         supports_terminal_launch_model=False,

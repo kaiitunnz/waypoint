@@ -692,6 +692,11 @@ class _FakeAdapter:
     ) -> None:
         self.calls.append(("send_input", session_id, (text,)))
 
+    async def run_shell(self, session_id: str, command: str) -> None:
+        if command == "refused":
+            raise OpenCodeError("failed to run shell command: 400")
+        self.calls.append(("run_shell", session_id, (command,)))
+
     async def interrupt(self, session_id: str) -> None:
         self.calls.append(("interrupt", session_id, ()))
 
@@ -1166,3 +1171,21 @@ async def test_a_questions_change_reaches_the_tracker_and_the_asks_feed(
 
     runtime.questions.mark_dirty.assert_called_once_with("sess-1")
     runtime.asks.mark_dirty.assert_called_once_with("sess-1")
+
+
+@pytest.mark.asyncio
+async def test_transport_runs_a_shell_command_and_reports_a_refusal() -> None:
+    plugin = OpenCodePlugin()
+    adapter = _FakeAdapter()
+    runtime = _runtime()
+    session = _session(cwd="/tmp")
+    _live(plugin, runtime, session, adapter)
+    transport = OpenCodeTransport(runtime=runtime, plugin=plugin)
+
+    await transport.run_shell_command(session, "ls")
+    with pytest.raises(HTTPException) as refused:
+        await transport.run_shell_command(session, "refused")
+
+    assert adapter.calls == [("run_shell", session.id, ("ls",))]
+    assert refused.value.status_code == 400
+    assert "shell command" in refused.value.detail

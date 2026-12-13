@@ -4,6 +4,7 @@ A Waypoint session covers its OpenCode session and the subagent sessions under
 it: their executions and pending asks are its own.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Self
 
@@ -97,6 +98,9 @@ class SessionState:
     pre_plan_mode: str | None = None
     # Whether the running turn's steps changed files.
     changed_files: bool = False
+    # Shell commands sent and not yet seen to start, each resolved by the next
+    # ``session.shell.started``.
+    shell_waiters: list[asyncio.Future[None]] = field(default_factory=list)
     context_usage: SessionContextUsage | None = None
     closing: bool = False
     # Orders events against listings in flight: see ``mark``.
@@ -152,6 +156,14 @@ class SessionState:
             self.interrupted = True
         if self.running - {self.root_id}:
             self.stopped_subagents = True
+
+    def shell_started(self) -> None:
+        """A shell command started: the server accepted the oldest one sent."""
+        while self.shell_waiters:
+            waiter = self.shell_waiters.pop(0)
+            if not waiter.done():
+                waiter.set_result(None)
+                return
 
     def input_sent(self) -> None:
         """New input from the human ends what their interrupt held."""

@@ -134,6 +134,9 @@ class FakeOpenCode:
         # Migration states in order; the last one stays.
         self.migration: list[dict[str, Any]] = [{"status": "completed"}]
         self.page_size = 1000
+        # While set, a shell command's request stays open until it is set, as the
+        # server's does until the command exits.
+        self.shell_running: asyncio.Event | None = None
         self.events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self._created = 0
 
@@ -221,6 +224,12 @@ class FakeOpenCode:
                     permissions=body.get("permissions", []),
                 )
                 return _json({"data": info})
+            case "POST", ["session", session_id, "shell"] if (
+                session_id in self.sessions
+            ):
+                if self.shell_running is not None:
+                    await self.shell_running.wait()
+                return web.Response(status=204)
             case _, ["session", session_id, *rest]:
                 return self._session(method, session_id, rest, body, request)
         return web.json_response({}, status=404)

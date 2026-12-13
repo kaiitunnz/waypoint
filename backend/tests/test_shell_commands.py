@@ -172,7 +172,7 @@ def test_the_flag_is_set_exactly_for_the_transports_that_run_commands(
         ), plugin.id
         if plugin.capabilities.supports_shell_commands:
             offered.add(plugin.id)
-    assert offered == {"claude_tty"}
+    assert offered == {"claude_tty", "opencode"}
 
 
 def test_a_command_is_a_call_and_result_pair_of_one_item() -> None:

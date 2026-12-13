@@ -31,6 +31,15 @@ class OpenCodeTransport(TransportAdapter):
         adapter = await self._plugin.session_adapter(self._runtime, session)
         await adapter.send_input(session.id, text, attachments)
 
+    async def run_shell_command(self, session: SessionRecord, command: str) -> None:
+        adapter = await self._plugin.session_adapter(self._runtime, session)
+        try:
+            await adapter.run_shell(session.id, command)
+        except OpenCodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+            ) from exc
+
     async def interrupt(self, session: SessionRecord) -> None:
         adapter = await self._plugin.session_adapter(self._runtime, session)
         await adapter.interrupt(session.id)

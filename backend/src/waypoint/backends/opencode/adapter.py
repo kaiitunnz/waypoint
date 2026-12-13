@@ -67,6 +67,8 @@ QUESTION_SEED_RETRY_SECONDS = 30.0
 # How long a finished subagent has to wake its parent before the session is
 # reported idle.
 SUBAGENT_SETTLE_SECONDS = 5.0
+# How long a shell command has to start before the request is reported failed.
+_SHELL_START_TIMEOUT_SECONDS = 15.0
 _LIST_PAGE = 200
 _LIST_LIMIT = 500
 _MAX_SSE_FAILURES = 10
@@ -734,6 +736,13 @@ class OpenCodeAdapter:
                     self._adopt_child(origin, metadata.get("sessionID"))
             case "session.tool.success" | "session.tool.failed":
                 await self._on_tool_ended(state, data, kind, root=root)
+            case "session.shell.started" if root:
+                state.shell_started()
+                if emission := normalize.shell_started(data):
+                    await self._emit(state, emission)
+            case "session.shell.ended" if root:
+                if emission := normalize.shell_ended(data):
+                    await self._emit(state, emission)
             case "permission.asked":
                 await self._on_permission_asked(state, data)
             case "permission.replied":
@@ -1621,6 +1630,45 @@ class OpenCodeAdapter:
         except Exception as exc:
             raise OpenCodeError(f"failed to execute command: {exc}") from exc
         state.input_sent()
+
+    async def run_shell(self, session_id: str, command: str) -> None:
+        """Run a shell command for the human and return once OpenCode has started
+        it. OpenCode's route replies only when the command exits, so the request
+        runs on in the background; the command and its output arrive as
+        ``session.shell.*`` events, and a failure after the start is noted in the
+        session."""
+        state = self._require_session(session_id)
+        accepted: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        state.shell_waiters.append(accepted)
+        self._spawn(self._post_shell(state, command, accepted))
+        try:
+            await asyncio.wait_for(accepted, _SHELL_START_TIMEOUT_SECONDS)
+        except TimeoutError as exc:
+            raise OpenCodeError("OpenCode did not start the command") from exc
+        finally:
+            with suppress(ValueError):
+                state.shell_waiters.remove(accepted)
+
+    async def _post_shell(
+        self, state: SessionState, command: str, accepted: asyncio.Future[None]
+    ) -> None:
+        try:
+            await self._require_client().post(
+                f"/api/session/{state.root_id}/shell",
+                json_data={"command": command},
+                long_running=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            error = OpenCodeError(f"failed to run shell command: {exc}")
+            if not accepted.done():
+                accepted.set_exception(error)
+            else:
+                await self._emit(
+                    state, normalize.note(f"Error: {error}", "session.shell.failed")
+                )
+        else:
+            if not accepted.done():
+                accepted.set_result(None)
 
     async def compact_session(self, session_id: str) -> None:
         state = self._require_session(session_id)

@@ -68,18 +68,28 @@ export interface ShellNote {
   reason: string;
 }
 
+function noteOf(event: EventRecord): { kind: ShellNote["kind"]; sequence: number } | null {
+  const refused = event.metadata?.user_shell_refused;
+  if (typeof refused === "number") return { kind: "refused", sequence: refused };
+  const unseen = event.metadata?.user_shell_unseen;
+  return typeof unseen === "number" ? { kind: "unseen", sequence: unseen } : null;
+}
+
+// A note on a command, which its own card already says.
+export function isShellNote(event: EventRecord): boolean {
+  return noteOf(event) !== null;
+}
+
 // The notes on commands sent from Waypoint, by the sequence of the message each
 // is about. A note is a system note, which a transcript that leaves notes out
 // still needs to read.
 export function shellNotes(events: EventRecord[]): Map<number, ShellNote> {
   const notes = new Map<number, ShellNote>();
   for (const event of events) {
-    const refused = event.metadata?.user_shell_refused;
-    const unseen = event.metadata?.user_shell_unseen;
-    const [kind, sequence] = typeof refused === "number" ? (["refused", refused] as const) : (["unseen", unseen] as const);
-    if (typeof sequence !== "number") continue;
+    const note = noteOf(event);
+    if (!note) continue;
     const reason = event.text.replace(/^Command (?:not run|sent):\s*/, "");
-    notes.set(sequence, { kind, reason: reason.charAt(0).toUpperCase() + reason.slice(1) });
+    notes.set(note.sequence, { kind: note.kind, reason: reason.charAt(0).toUpperCase() + reason.slice(1) });
   }
   return notes;
 }

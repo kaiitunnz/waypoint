@@ -14,7 +14,7 @@ import {
   type TranscriptItem,
 } from "@waypoint/web-core/session/transcript";
 import { runCallsOf } from "@waypoint/web-core/session/turns";
-import { type SentShell, sentShellView, type ShellSender, userShellView } from "@waypoint/web-core/session/userShell";
+import { isShellNote, type SentShell, sentShellView, type ShellSender, userShellView } from "@waypoint/web-core/session/userShell";
 import type { EventRecord } from "@waypoint/web-core/types";
 
 import { AnswerCard } from "./cards/AnswerCard";
@@ -105,7 +105,8 @@ function Single({
     case "diff_note":
       return <ChangesNote event={event} defaultOpen={full} />;
     case "rule":
-      return <SystemRule text={event.text} ts={event.ts} repeat={repeat} />;
+      // A note on a command is said by the command's own card.
+      return isShellNote(event) ? null : <SystemRule text={event.text} ts={event.ts} repeat={repeat} />;
     case "heuristic":
       return <HeuristicCard event={event} />;
     case "none":

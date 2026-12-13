@@ -4,11 +4,14 @@ import { ev } from "../test-helpers";
 import { cardKindOf, pairCardKindOf } from "./cardKind";
 import { buildTranscriptItems, type LeafItem, type ToolPair } from "./transcript";
 import { groupTurns } from "./turns";
+import { isImportantEvent } from "./importance";
 import {
   bangCommand,
+  isShellNote,
   isUserShellEvent,
   sentShellView,
   type ShellSender,
+  shellNotes,
   userShellView,
 } from "./userShell";
 import { deriveTranscript } from "./transcriptView";
@@ -182,6 +185,16 @@ describe("a command sent from Waypoint", () => {
     expect(items[0]).toMatchObject({ shell: { note: { kind: "unseen", reason: "Its output is unavailable" } } });
     expect(sentShellView(events[0], { kind: "unseen", reason: "x" }, true).state).toBe("sent");
     expect(items.map((item) => item.kind)).toEqual(["single", "single", "pair"]);
+  });
+
+  it("knows a note on a command, whatever its reason says", () => {
+    const refused = ev(2, "system_note", "Command not run: OpenCode failed to run the command: boom", { user_shell_refused: 1 });
+    const unseen = ev(4, "system_note", "Command sent: its output is unavailable", { user_shell_unseen: 3 });
+    expect([refused, unseen].map(isShellNote)).toEqual([true, true]);
+    expect(isShellNote(ev(5, "system_note", "Turn started"))).toBe(false);
+    // Summary keeps a note whose reason has a keyword, so the card is not the only line.
+    expect(isImportantEvent(refused)).toBe(true);
+    expect(shellNotes([refused]).get(1)).toEqual({ kind: "refused", reason: "OpenCode failed to run the command: boom" });
   });
 
   it("still reads a refusal in Summary, which leaves the note out", () => {

@@ -1,6 +1,6 @@
 /* A command the human ran: one sunken block on their side. */
 .card {
-  composes: glyphs from "./CallRow.module.css";
+  container-type: inline-size;
   align-self: flex-end;
   width: 85%;
   min-width: 0;
@@ -18,6 +18,7 @@
 
 /* The session that sent the command, over its line and in step with it. */
 .from {
+  composes: glyphs from "./CallRow.module.css";
   margin: 0;
   padding: 8px 11px 0 calc(11px + var(--glyph-column) + var(--glyph-gap));
   color: var(--faint);
@@ -62,6 +63,7 @@
 }
 
 .reason {
+  composes: glyphs from "./CallRow.module.css";
   margin: -2px 0 0;
   padding: 0 11px 8px calc(11px + var(--glyph-column) + var(--glyph-gap));
   color: var(--muted);
@@ -96,5 +98,19 @@
 @container (min-width: 600px) {
   .card {
     width: 78%;
+  }
+}
+
+/* On a narrow card the state and time leave the command line for one of their own under
+   the command, so the command takes the whole width. */
+@container (max-width: 480px) {
+  .card .head {
+    grid-template-columns: var(--glyph-column) minmax(0, 1fr);
+    row-gap: 3px;
+  }
+
+  .card .status {
+    grid-column: 2;
+    justify-self: end;
   }
 }

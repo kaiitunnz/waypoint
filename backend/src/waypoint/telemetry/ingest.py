@@ -24,6 +24,7 @@ from typing import Any
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.approvals import is_approve_decision
+from waypoint.backends.events import USER_SHELL_TOOL
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -303,6 +304,9 @@ class TelemetryIngester:
                 ),
                 tags,
             )
+        elif event.metadata.get("tool_name") == USER_SHELL_TOOL:
+            # A command the human ran is not one of the agent's tool calls.
+            pass
         elif event.kind == EventKind.TOOL_CALL:
             tool_use_id = _tool_use_id(event.metadata)
             if tool_use_id is not None:

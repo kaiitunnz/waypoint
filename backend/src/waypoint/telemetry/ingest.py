@@ -291,10 +291,11 @@ class TelemetryIngester:
                 tags,
             )
 
-        if event.kind == EventKind.USER_INPUT and event.metadata.get(
-            USER_SHELL_SENT_KEY
+        if (
+            event.metadata.get(USER_SHELL_SENT_KEY)
+            or event.metadata.get("tool_name") == USER_SHELL_TOOL
         ):
-            # The message that stands for a command the human ran, not a prompt.
+            # A human's command is neither a user turn nor an agent tool call.
             pass
         elif event.kind == EventKind.USER_INPUT:
             self._enqueue(
@@ -309,9 +310,6 @@ class TelemetryIngester:
                 ),
                 tags,
             )
-        elif event.metadata.get("tool_name") == USER_SHELL_TOOL:
-            # A command the human ran is not one of the agent's tool calls.
-            pass
         elif event.kind == EventKind.TOOL_CALL:
             tool_use_id = _tool_use_id(event.metadata)
             if tool_use_id is not None:

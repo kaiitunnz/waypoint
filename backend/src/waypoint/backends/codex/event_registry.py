@@ -74,6 +74,10 @@ class Rendered:
     # Emit the event although its text is empty.
     keep_empty: bool = False
 
+    @property
+    def emits(self) -> bool:
+        return bool(self.text) or self.keep_empty
+
     def triple(self) -> tuple[EventKind, str, SessionStatus]:
         return self.kind, self.text, self.status
 
@@ -177,11 +181,11 @@ def _format_collab_agent_tool(item: dict[str, Any], *, completed: bool) -> str:
 
 
 # The ``source`` of a command item the human ran with ``thread/shellCommand``.
-USER_SHELL_SOURCE = "userShell"
+_USER_SHELL_SOURCE = "userShell"
 
 
 def is_user_shell(item: dict[str, Any]) -> bool:
-    return item.get("source") == USER_SHELL_SOURCE
+    return item.get("source") == _USER_SHELL_SOURCE
 
 
 def _command_started(item: dict[str, Any]) -> Rendered:

@@ -796,10 +796,8 @@ class CodexAppServerAdapter:
             )
         params: dict[str, Any] = {"threadId": state.thread_id, "command": command}
 
-        # A command sent during a turn runs inside it, and its stream shows the
-        # command; one sent as the turn ends makes the server open a turn of its
-        # own. So wait for either. The count is read as the request goes out, under
-        # the thread's start lock, so an earlier command's start is not this one's.
+        # Read under the thread's start lock, so an earlier command's start is not
+        # this one's.
         started = 0
 
         def start() -> None:
@@ -1140,7 +1138,7 @@ class CodexAppServerAdapter:
         if not await self._prepare_subagent_item(state, method, payload):
             return
         rendered = render_notification(method, payload)
-        if rendered is None or not (rendered.text or rendered.keep_empty):
+        if rendered is None or not rendered.emits:
             return
         if rendered.log_once and method not in state.logged_methods:
             state.logged_methods.add(method)

@@ -65,7 +65,7 @@ from waypoint.backends.claude_code.normalize import (
     progress_event_metadata,
     sent_user_file_paths,
     shell_input_command,
-    shell_record_events,
+    shell_record_event,
     starts_with_peer_element,
     stringify_tool_result,
     task_notification_dedup_key,
@@ -510,12 +510,10 @@ class TranscriptNormalizer:
         message: dict[str, Any] = record.get("message") or {}
         content = message.get("content")
 
-        # The human's ``!`` command and its output. The call is not recorded at
-        # the input boundary: the TUI's own record is its only record.
-        if shell := shell_record_events(record):
-            return [
-                NormalizedEvent(kind, text, meta, None) for kind, text, meta in shell
-            ]
+        # The human's ``!`` command and its output: the TUI's records are the
+        # pair's only source.
+        if shell := shell_record_event(record):
+            return [NormalizedEvent(*shell, None)]
 
         injected = classify_injected_user_turn(record, content)
         if injected == "task_notification" and isinstance(content, str):

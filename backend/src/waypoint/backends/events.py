@@ -166,7 +166,7 @@ def description_input(
 # ``item_id``, built by ``user_shell_call`` and ``user_shell_result`` for every
 # agent, so no consumer treats it as the agent's own tool call.
 USER_SHELL_TOOL = "UserShell"
-USER_SHELL_ITEM_TYPE = "user_shell"
+_USER_SHELL_ITEM_TYPE = "user_shell"
 # On the ``!command`` message recorded when the human runs a command from
 # Waypoint: it stands in for the command until the agent's call shows it.
 USER_SHELL_SENT_KEY = "user_shell"
@@ -191,7 +191,7 @@ def user_shell_call(
         "method": method,
         "item_id": item_id,
         "tool_use_id": item_id,
-        "item_type": USER_SHELL_ITEM_TYPE,
+        "item_type": _USER_SHELL_ITEM_TYPE,
         "tool_name": USER_SHELL_TOOL,
         "tool_input": tool_input,
     }
@@ -211,13 +211,12 @@ def user_shell_result(
     shell command. ``ended`` is false for a piece of the output of a command that
     is still running, as Codex streams it; a result with ``ended`` closes the
     command. ``is_error`` and ``exit_code`` are absent where the agent reports no
-    outcome (Claude's terminal gives none), and clients then show the command as
-    finished with no mark of success or failure."""
+    outcome (Claude's terminal gives none)."""
     metadata: dict[str, Any] = {
         "method": method,
         "item_id": item_id,
         "tool_use_id": item_id,
-        "item_type": USER_SHELL_ITEM_TYPE,
+        "item_type": _USER_SHELL_ITEM_TYPE,
         "tool_name": USER_SHELL_TOOL,
     }
     if ended:

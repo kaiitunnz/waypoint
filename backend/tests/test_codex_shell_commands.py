@@ -17,7 +17,7 @@ from waypoint.backends.codex import adapter as adapter_module
 from waypoint.backends.codex.adapter import CodexBusyError, CodexCompactingError
 from waypoint.backends.codex.command_line import unwrap_shell_command
 from waypoint.backends.codex.history import turns_to_events
-from waypoint.backends.codex.transport import CodexTransport, input_http_error
+from waypoint.backends.codex.transport import CodexTransport
 from waypoint.schemas import EventKind, SessionStatus
 
 THREAD = "thread-1"
@@ -122,6 +122,7 @@ async def test_a_command_on_an_idle_thread_streams_its_own_turn(
     )
     assert calls == [(THREAD, adapter_module.COMPACTION_TURN_TIMEOUT_SECONDS, False)]
     assert fake.turn_notification_ids[0] == "turn-s"
+    assert state.user_shell_started == 1
     by_kind = [(entry[1], entry[2], entry[3]) for entry in emitted]
     call = next(e for e in by_kind if e[0] == EventKind.TOOL_CALL)
     assert call[1] == "$ echo hi; sleep 1"
@@ -245,19 +246,6 @@ async def test_an_earlier_commands_start_is_not_this_ones(
 
 
 @pytest.mark.asyncio
-async def test_the_start_of_a_command_is_counted_for_the_wait(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    adapter, _ = await _session([])
-    state = adapter._sessions["sess"]
-
-    adapter._mark_user_shell(state, "item/started", _item(), "cmd-1", {})
-    adapter._mark_user_shell(state, "item/completed", _item("completed"), "cmd-1", {})
-
-    assert state.user_shell_started == 1
-
-
-@pytest.mark.asyncio
 async def test_a_turn_that_ended_during_the_request_is_taken_over(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -326,7 +314,6 @@ async def test_a_command_is_refused_while_the_thread_cannot_take_it(
         await adapter.run_shell_command("sess", "ls")
 
     assert calls == []
-    assert input_http_error(CodexBusyError("x")).status_code == 409
 
     # The transport answers a refusal as a 409, which the runtime notes.
     transport = CodexTransport(None, SimpleNamespace(adapter=adapter))  # type: ignore[arg-type]

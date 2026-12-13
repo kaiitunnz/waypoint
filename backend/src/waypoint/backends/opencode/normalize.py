@@ -263,17 +263,11 @@ def shell_ended(data: dict[str, Any]) -> Emission | None:
     if not isinstance(shell, dict) or not isinstance(shell.get("id"), str):
         return None
     output = data.get("output")
-    return _shell_result(
-        shell["id"], shell, output, "session.shell.ended", shell.get("time")
-    )
+    return _shell_result(shell["id"], shell, output, "session.shell.ended")
 
 
 def _shell_result(
-    shell_id: str,
-    shell: dict[str, Any],
-    output: Any,
-    method: str,
-    times: Any,
+    shell_id: str, shell: dict[str, Any], output: Any, method: str
 ) -> Emission:
     exit_code = shell.get("exit")
     exit_code = exit_code if isinstance(exit_code, int) else None
@@ -287,7 +281,7 @@ def _shell_result(
         ended=True,
         is_error=failed,
         exit_code=exit_code,
-        duration_ms=_duration_ms(times),
+        duration_ms=_duration_ms(shell.get("time")),
     )
     return EventKind.TOOL_RESULT, text, metadata
 
@@ -355,11 +349,7 @@ def _historical_shell(
     if message.get("status") != "running":
         finished = _timestamp(message, "completed") or created
         _, result_text, result = _shell_result(
-            shell_id,
-            message,
-            message.get("output"),
-            "session.shell.ended",
-            message.get("time"),
+            shell_id, message, message.get("output"), "session.shell.ended"
         )
         events.append((finished, EventKind.TOOL_RESULT, result_text, result))
     return events

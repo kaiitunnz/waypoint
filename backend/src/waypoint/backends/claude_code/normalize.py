@@ -15,7 +15,6 @@ import json
 import os
 import re
 import textwrap
-import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -780,29 +779,29 @@ def shell_input_command(content: Any) -> str | None:
     return match[1] if match else None
 
 
-def shell_record_events(
+def shell_record_event(
     record: dict[str, Any],
-) -> list[tuple[EventKind, str, dict[str, Any]]]:
-    """The call or result event of a ``!`` record, none for another record. The
+) -> tuple[EventKind, str, dict[str, Any]] | None:
+    """The call or result event of a ``!`` record, None for another record. The
     call's id is its record's uuid, and the output record names it as its parent,
     so the pair needs no state."""
     content = (record.get("message") or {}).get("content")
     if (command := shell_input_command(content)) is not None:
-        item_id = str(record.get("uuid") or uuid.uuid4().hex)
-        text, metadata = user_shell_call(item_id, command, "user.bash_input")
-        return [(EventKind.TOOL_CALL, text, metadata)]
+        text, metadata = user_shell_call(
+            str(record.get("uuid") or ""), command, "user.bash_input"
+        )
+        return EventKind.TOOL_CALL, text, metadata
     if not isinstance(content, str) or not (
         output := _SHELL_OUTPUT_RE.fullmatch(content)
     ):
-        return []
-    parent = record.get("parentUuid")
+        return None
     text, metadata = user_shell_result(
-        str(parent or record.get("uuid") or uuid.uuid4().hex),
+        str(record.get("parentUuid") or ""),
         _shell_output_text(output[1], output[2]),
         "user.bash_output",
         ended=True,
     )
-    return [(EventKind.TOOL_RESULT, text, metadata)]
+    return EventKind.TOOL_RESULT, text, metadata
 
 
 def _shell_output_text(stdout: str, stderr: str) -> str:

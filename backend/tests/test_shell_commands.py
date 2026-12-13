@@ -2,14 +2,12 @@
 gates it, its capability flag and the event shape every agent maps to."""
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 from fastapi import HTTPException
 
 from test_held import _build, _client, make_runtime, make_session
 from waypoint.backends.base import ShellCommands, ShellOutputUnavailable
-from waypoint.backends.capabilities import BackendCapabilities
 from waypoint.backends.events import (
     USER_SHELL_TOOL,
     user_shell_call,
@@ -20,18 +18,32 @@ from waypoint.schemas import EventKind, SessionRecord, SessionStatus
 
 
 class ShellTransport:
-    """A transport that runs shell commands."""
+    """A transport that runs shell commands, fails with ``error``, and reads as
+    blocked by a dialog while ``blocked`` is set."""
 
     is_structured = True
 
     def __init__(self, error: Exception | None = None) -> None:
         self.commands: list[tuple[str, str]] = []
         self.error = error
+        self.blocked = False
 
     async def run_shell_command(self, session: SessionRecord, command: str) -> None:
         if self.error is not None:
             raise self.error
         self.commands.append((session.id, command))
+
+    async def input_blocked(self, session: SessionRecord) -> bool:
+        return self.blocked
+
+    async def holds_unsubmitted_input(self, session: SessionRecord) -> bool:
+        return False
+
+    async def ready_for_input(self, session: SessionRecord) -> bool:
+        return True
+
+    def has_pending_approval(self, session: SessionRecord) -> bool:
+        return False
 
 
 class PlainTransport:
@@ -254,11 +266,3 @@ def test_a_command_is_a_call_and_result_pair_of_one_item() -> None:
     assert "ended" not in piece and "is_error" not in piece
     _, no_cwd = user_shell_call("i1", "ls", "x.call")
     assert no_cwd["tool_input"] == {"command": "ls"}
-
-
-def test_the_catalog_names_the_flag() -> None:
-    caps: Any = BackendCapabilities(
-        is_structured=True, supports_resume=False, supports_shell_commands=True
-    )
-    assert caps.transport_capabilities().supports_shell_commands is True
-    assert caps.agent_capabilities().model_dump().get("supports_shell_commands") is None

@@ -105,16 +105,6 @@ def test_an_output_with_no_command_to_pair_keeps_its_parent_id() -> None:
     assert result.metadata["item_id"] == "c1"
 
 
-def test_a_queued_command_surfaces_when_the_tui_runs_it() -> None:
-    enqueue = {"type": "queue-operation", "operation": "enqueue", "content": "ls"}
-    dequeue = {"type": "queue-operation", "operation": "dequeue"}
-    assert _live(enqueue, dequeue) == []
-
-    call, result = _live(_input("ls", "c1"), _output("a\n", "", parent="c1"))
-    assert call.text == "$ ls"
-    assert result.text == "a\n"
-
-
 def test_the_typed_line_still_names_the_command_for_the_held_queue() -> None:
     prompt = typed_prompt(_input("echo hi"))
     assert prompt is not None

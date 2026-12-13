@@ -38,12 +38,12 @@ sends any notification for a turn whose ``turn/completed`` was already routed
 to the global queue instead, where Waypoint's notification pump reads it.
 Delete it once the SDK delivers late turn notifications.
 
-``start_compaction_turn`` -- ``thread/compact/start`` returns ``{}``, yet the
-compaction runs as an ordinary turn whose notifications carry a fresh turn id.
-The helper reuses the router's own turn-start buffering (``pending_turn`` /
-``prepare_turn``, as ``CodexClient._start_turn`` does around ``turn/start``) to
-learn that id and subscribe to the turn. Delete it once ``thread/compact/start``
-returns the turn id.
+``start_thread_turn`` -- ``thread/compact/start`` and ``thread/shellCommand``
+return ``{}``, yet each runs as an ordinary turn whose notifications carry a
+fresh turn id. The helper reuses the router's own turn-start buffering
+(``pending_turn`` / ``prepare_turn``, as ``CodexClient._start_turn`` does around
+``turn/start``) to learn that id and subscribe to the turn. Delete it once both
+requests return the turn id.
 """
 
 import threading
@@ -308,7 +308,7 @@ def start_compaction_turn(
 def start_thread_turn(
     client: CodexClient,
     thread_id: str,
-    start: Callable[[], object],
+    start: Callable[[], typing.Any],
     timeout: float,
     cancelled: threading.Event | None = None,
     reported: Callable[[], bool] | None = None,

@@ -2953,35 +2953,25 @@ class SessionRuntime:
     ) -> SessionRecord:
         return await self.dispatch_input(await self.prepare_input(session_id, request))
 
-    def require_shell_commands(
-        self, session_id: str
-    ) -> tuple[SessionRecord, ShellCommands]:
-        """The session and its transport, if the transport runs shell commands."""
-        session = self.get_session(session_id)
+    def _shell_transport(self, session: SessionRecord) -> ShellCommands:
         transport = self.transport_for(session)
         if not isinstance(transport, ShellCommands):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="this session does not run shell commands",
             )
-        return session, transport
+        return transport
 
-    async def run_shell(
-        self, session_id: str, command: str, sender_session_id: str | None = None
-    ) -> SessionRecord:
-        """Run ``command`` for the human, as the agent's own ``!`` does, or for the
-        session that sent it.
+    def require_shell_commands(self, session_id: str) -> None:
+        self._shell_transport(self.get_session(session_id))
 
-        The command is recorded as a ``!command`` message, as a plain send of it
-        is, naming the sender where there is one, before the agent is called; the
-        clients fold that message into the command's card when the agent's stream
-        shows the command. The status is the agent's to move.
-        """
-        self.require_drivable(session_id)
-        session, transport = self.require_shell_commands(session_id)
+    async def run_shell(self, session_id: str, command: str) -> SessionRecord:
+        """Run ``command`` for the human, as the agent's own ``!`` does."""
+        session = self.require_drivable(session_id)
+        transport = self._shell_transport(session)
         if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
             session = await self._reattach_session(session)
-        return await self._run_shell(session, transport, command, sender_session_id)
+        return await self._run_shell(session, transport, command, None)
 
     async def _run_shell(
         self,
@@ -2990,6 +2980,9 @@ class SessionRuntime:
         command: str,
         sender_session_id: str | None,
     ) -> SessionRecord:
+        """Record ``command`` as a ``!command`` message, naming the sender where
+        there is one, then hand it to the agent. The agent's stream shows the
+        command, and moves the status."""
         extra: dict[str, Any] = {USER_SHELL_SENT_KEY: True}
         if sender_session_id:
             sender = self.storage.get_session(sender_session_id)
@@ -3038,9 +3031,8 @@ class SessionRuntime:
         attachments = prepared.attachments
         transport = self.transport_for(session)
         if isinstance(request, ShellInputRequest):
-            # A command held and delivered as a message is.
             try:
-                _, shell_transport = self.require_shell_commands(session.id)
+                shell_transport = self._shell_transport(session)
             except HTTPException as exc:
                 # It was held while the session could run it.
                 await self._record_system_event(

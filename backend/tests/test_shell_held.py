@@ -8,48 +8,23 @@ from pathlib import Path
 import pytest
 
 from test_held import _build, _client, make_session
+from test_shell_commands import ShellTransport
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     EventKind,
     HeldMessageOrigin,
     HeldMessageRecord,
     HeldReason,
-    SessionRecord,
 )
-
-
-class Transport:
-    """A transport that runs shell commands and can be blocked by a dialog."""
-
-    is_structured = True
-
-    def __init__(self) -> None:
-        self.commands: list[tuple[str, str]] = []
-        self.blocked = False
-
-    async def run_shell_command(self, session: SessionRecord, command: str) -> None:
-        self.commands.append((session.id, command))
-
-    async def input_blocked(self, session: SessionRecord) -> bool:
-        return self.blocked
-
-    async def holds_unsubmitted_input(self, session: SessionRecord) -> bool:
-        return False
-
-    async def ready_for_input(self, session: SessionRecord) -> bool:
-        return True
-
-    def has_pending_approval(self, session: SessionRecord) -> bool:
-        return False
 
 
 def _setup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, focus: bool = False
-) -> tuple[object, SessionRuntime, dict[str, str], Transport]:
+) -> tuple[object, SessionRuntime, dict[str, str], ShellTransport]:
     app, runtime, auth = _build(tmp_path)
     runtime.storage.create_session(make_session(runtime.settings, "s1", focus=focus))
     runtime.storage.create_session(make_session(runtime.settings, "peer"))
-    transport = Transport()
+    transport = ShellTransport()
     monkeypatch.setattr(runtime, "transport_for", lambda session: transport)
     return app, runtime, auth, transport
 

@@ -2203,14 +2203,12 @@ def sessions_shell(
     sender and as the sending session's otherwise. A command with a sender goes
     the way its messages do: a target in Focus, on a dialog or being restored
     holds it, and reports ``{"session": {..., "send": "held",
-    "held_message_id": ...}}``. The agent runs it its own way and its model sees
-    the output; read it from the transcript (`sessions events`). A command sent
-    during a turn is handled as the agent does: the Claude terminal queues it
-    until the turn ends, Codex and OpenCode run it at once. Refused with 409 for
-    a session that does not run shell commands (headless Claude, tmux) and for
-    one that cannot take it now (a dialog or an approval is waiting, or Codex is
-    compacting). A ``Command sent`` note in the transcript means the agent took
-    the command but its output may not appear: do not send it again.
+    "held_message_id": ...}}``. Read the output from the transcript (`sessions
+    events`). Refused with 409 for a session that does not run shell commands
+    (headless Claude, tmux) and for one that cannot take it now (unsent text in a
+    Claude terminal, a dialog when there is no sender, or Codex waiting on an
+    approval or compacting). A ``Command sent`` note in the transcript means the
+    agent took the command but its output may not appear: do not send it again.
     """
     result = _run_client(
         _settings_from_ctx(ctx),

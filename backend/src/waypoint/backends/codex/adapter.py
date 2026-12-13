@@ -581,7 +581,7 @@ class CodexAppServerAdapter:
         """Add input to the running turn. A turn can end at the server before its
         end reaches the stream, as a shell command's does within milliseconds; the
         server then takes no steer, and the input starts a turn once that stream
-        has ended."""
+        has ended or the wait for it has run out."""
         try:
             await self._call_client(
                 state,
@@ -894,8 +894,9 @@ class CodexAppServerAdapter:
             await asyncio.sleep(0.02)
 
     async def _adopt_turn(self, state: CodexSessionState, turn_id: str) -> None:
-        """Stream a turn the server opened. A stream still ending the turn it
-        replaces finishes first, so its end does not clear this one."""
+        """Stream a turn the server opened. The stream of the turn it follows gets
+        a bounded wait to end first, so its events stay ahead of this turn's; one
+        that ends later leaves this turn alone (see ``_end_turn``)."""
         await self._await_stream_end(state)
         state.active_turn_id = turn_id
         state.stream_task = asyncio.create_task(self._stream_turn(state, turn_id))

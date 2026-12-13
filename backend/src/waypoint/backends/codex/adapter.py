@@ -5,6 +5,7 @@ import concurrent.futures
 import json
 import logging
 import threading
+import time
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -235,6 +236,9 @@ class CodexSessionState:
     # How many of the human's commands have started, so a request can tell its own
     # showed up in a turn already streaming.
     user_shell_started: int = 0
+    # Held from a command's request until its start is counted, so the next
+    # command's baseline includes it.
+    shell_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     unknown_methods_logged: set[str] = field(default_factory=set)
     logged_methods: set[str] = field(default_factory=set)
     file_diff_previews: dict[str, DiffPreviewPayload] = field(default_factory=dict)
@@ -812,31 +816,46 @@ class CodexAppServerAdapter:
         def reported() -> bool:
             return state.user_shell_started > started
 
-        # Held until the new turn is adopted, so a /compact or another command in
-        # the window sees the thread as busy.
-        state.starting_turns += 1
-        cancelled = threading.Event()
-        try:
-            turn_id = await asyncio.to_thread(
-                start_thread_turn,
-                state.client,
-                state.thread_id,
-                start,
-                COMPACTION_TURN_TIMEOUT_SECONDS,
-                cancelled,
-                reported,
-            )
-            if turn_id is not None:
-                await self._adopt_turn(state, turn_id)
-        except asyncio.CancelledError:
-            cancelled.set()
-            raise
-        finally:
-            state.starting_turns -= 1
+        async with state.shell_lock:
+            # Held until the new turn is adopted, so a /compact in the window sees
+            # the thread as busy.
+            state.starting_turns += 1
+            cancelled = threading.Event()
+            try:
+                turn_id = await asyncio.to_thread(
+                    start_thread_turn,
+                    state.client,
+                    state.thread_id,
+                    start,
+                    COMPACTION_TURN_TIMEOUT_SECONDS,
+                    cancelled,
+                    reported,
+                )
+                if turn_id is not None:
+                    await self._adopt_turn(state, turn_id)
+                    await self._await_user_shell_start(state, reported)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            finally:
+                state.starting_turns -= 1
         if turn_id is None and not reported():
             raise ShellOutputUnavailable(
                 "Codex did not report the command, so its output is unavailable"
             )
+
+    @staticmethod
+    async def _await_user_shell_start(
+        state: CodexSessionState, reported: Callable[[], bool]
+    ) -> None:
+        """Wait until the adopted turn's stream has counted the command's start, or
+        has ended having counted it, which the next command's baseline needs."""
+        stream = state.stream_task
+        deadline = time.monotonic() + COMPACTION_TURN_TIMEOUT_SECONDS
+        while not reported() and stream is not None and not stream.done():
+            if time.monotonic() >= deadline:
+                return
+            await asyncio.sleep(0.02)
 
     async def _adopt_turn(self, state: CodexSessionState, turn_id: str) -> None:
         """Stream a turn the server opened. A stream still ending the turn it

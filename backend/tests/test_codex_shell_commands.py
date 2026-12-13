@@ -3,6 +3,7 @@ streams it, and as a thread read returns it."""
 
 import asyncio
 import threading
+import time
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
@@ -89,6 +90,12 @@ def _patch_turn(
     return calls
 
 
+async def _stream_ended(state: Any) -> None:
+    async with asyncio.timeout(2):
+        while state.stream_task is not None:
+            await asyncio.sleep(0.01)
+
+
 async def _session(emitted: list[Any]) -> tuple[Any, Any]:
     adapter, fake = make_adapter(emitted)
     await adapter.start_session("sess", "/tmp/work")
@@ -115,7 +122,7 @@ async def test_a_command_on_an_idle_thread_streams_its_own_turn(
 
     await adapter.run_shell_command("sess", "echo hi; sleep 1")
     state = adapter._sessions["sess"]
-    await asyncio.wait_for(state.stream_task, timeout=2)
+    await _stream_ended(state)
 
     assert ("request", ("thread/shellCommand", _request("echo hi; sleep 1"))) in (
         fake.calls
@@ -169,7 +176,7 @@ async def test_a_command_with_no_output_still_ends(
         fake.notifications.put_nowait(notification)
 
     await adapter.run_shell_command("sess", "mkdir x")
-    await asyncio.wait_for(adapter._sessions["sess"].stream_task, timeout=2)
+    await _stream_ended(adapter._sessions["sess"])
 
     ((_, _, text, metadata, _),) = [
         entry for entry in emitted if entry[1] == EventKind.TOOL_RESULT
@@ -246,6 +253,68 @@ async def test_an_earlier_commands_start_is_not_this_ones(
 
 
 @pytest.mark.asyncio
+async def test_commands_back_to_back_each_show(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    emitted: list = []
+    adapter, fake = await _session(emitted)
+    state = adapter._sessions["sess"]
+    start_lock = threading.Lock()
+    baselines: list[int] = []
+    calls = 0
+
+    def command_turn(turn_id: str, item_id: str, command: str) -> list[Any]:
+        item = _item(id=item_id, command=f"/bin/bash -lc '{command}'")
+        done = _item("completed", id=item_id, command=item["command"])
+        return _turn_notifications(
+            turn_id,
+            _item_notification("item/started", item),
+            _item_notification("item/completed", done),
+        )
+
+    def start_thread_turn(
+        client: Any,
+        thread_id: str,
+        start: Any,
+        timeout: float,
+        cancelled: threading.Event | None = None,
+        reported: Callable[[], bool] | None = None,
+    ) -> str | None:
+        nonlocal calls
+        calls += 1
+        number = calls
+        with start_lock:
+            start()
+            baselines.append(state.user_shell_started)
+            if number == 1:
+                # The first command's turn is over before the second request.
+                for note in command_turn("turn-1", "cmd-a", "ls"):
+                    fake.notifications.put_nowait(note)
+                return "turn-1"
+            # The server opens the second command's turn, whose start the router
+            # shows a little after the reply.
+            visible = time.monotonic() + 0.1
+            while time.monotonic() < visible:
+                if reported is not None and reported():
+                    return None
+                time.sleep(0.02)
+            for note in command_turn("turn-2", "cmd-b", "pwd"):
+                fake.notifications.put_nowait(note)
+            return "turn-2"
+
+    monkeypatch.setattr(adapter_module, "start_thread_turn", start_thread_turn)
+
+    await adapter.run_shell_command("sess", "ls")
+    await adapter.run_shell_command("sess", "pwd")
+
+    await _stream_ended(state)
+
+    # The second command's baseline holds the first's start.
+    assert baselines == [0, 1]
+    assert [e[2] for e in emitted if e[1] == EventKind.TOOL_CALL] == ["$ ls", "$ pwd"]
+
+
+@pytest.mark.asyncio
 async def test_a_turn_that_ended_during_the_request_is_taken_over(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -260,7 +329,7 @@ async def test_a_turn_that_ended_during_the_request_is_taken_over(
         fake.notifications.put_nowait(notification)
 
     await adapter.run_shell_command("sess", "ls")
-    await asyncio.wait_for(state.stream_task, timeout=2)
+    await _stream_ended(state)
 
     assert fake.turn_notification_ids[0] == "turn-s"
     assert [e for e in emitted if e[1] == EventKind.TOOL_CALL]

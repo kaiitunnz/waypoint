@@ -783,9 +783,10 @@ does.
 A request with `sender_session_id` (the CLI stamps `$WAYPOINT_SESSION_ID`) is
 delivered through the held queue as an agent's message is, with a held record
 that has `shell` set and the command as its `text`: Focus, a dialog or a restore
-hold it, and `release` runs it with the runtime's `run_shell`. The message that
-`run_shell` records then carries `sender_session_id` and `sender_title`. A
-request with no sender is the human's and runs at once.
+hold it, and a release delivers it as a command. The message the runtime records
+then carries `sender_session_id` and `sender_title`. A held command whose session
+has stopped running commands is dropped with a `Command not run` note. A request
+with no sender is the human's and runs at once.
 
 The agent's own stream shows the command and its output. The transport never
 records them; its normalizer turns them into one `tool_call` and `tool_result`

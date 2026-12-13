@@ -144,7 +144,7 @@ export function Composer({
             disabled: disabled || shell,
             run: () => composerField.fileInput.current?.click(),
           },
-          { id: "files", label: "Session files", icon: "files" as const, run: () => onFilesOpenChange(true) },
+          { id: "files", label: "Session files", icon: "files" as const, disabled: shell, run: () => onFilesOpenChange(true) },
         ]
       : []),
     ...(shells

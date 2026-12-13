@@ -41,6 +41,8 @@ function Status({ view }: { view: UserShellView }) {
           {duration}
         </span>
       );
+    case "finished":
+      return <span className={styles.quiet}>{duration.trim()}</span>;
     case "not_run":
       return <span className={styles.bad}>Not run</span>;
     case "ended":

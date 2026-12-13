@@ -287,7 +287,7 @@ export function ComposerDialogs({
 }: ComposerDialogsProps) {
   const { host, token } = useShellData();
   const dragging = useFileDragVisible();
-  const { attachments, attachmentsEnabled, sessionId, draft, fileInput } = field;
+  const { attachments, attachmentsEnabled, shell, sessionId, draft, fileInput } = field;
   const addFiles = (files: File[]) => {
     onReveal?.();
     attachments.addFiles(files);
@@ -343,7 +343,13 @@ export function ComposerDialogs({
         ? createPortal(
             <DropOverlay
               blocked={
-                !attachmentsEnabled ? "This session doesn't accept attachments" : disabled ? "This session has exited" : null
+                shell
+                  ? "A command takes no attachments"
+                  : !attachmentsEnabled
+                    ? "This session doesn't accept attachments"
+                    : disabled
+                      ? "This session has exited"
+                      : null
               }
               sessionTitle={session?.title ?? "this session"}
               onFiles={addFiles}

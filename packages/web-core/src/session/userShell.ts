@@ -1,5 +1,5 @@
 import { readToolName } from "../events";
-import type { EventRecord, SessionStatus } from "../types";
+import type { EventRecord } from "../types";
 import type { ToolPair } from "./transcript";
 
 // The tool name of a command the human ran in a session: the agent's own call
@@ -7,9 +7,10 @@ import type { ToolPair } from "./transcript";
 export const USER_SHELL_TOOL = "UserShell";
 
 // A command that has not ended is `waiting` (sent, not yet run by the agent) or
-// `running`. It ends `done` or `failed` once its result says so, `not_run` where
-// the server refused it, and `ended` where its session exited before it did.
-export type UserShellState = "waiting" | "running" | "done" | "failed" | "not_run" | "ended";
+// `running`. It ends `done` or `failed` once its result says so, or `finished`
+// where the agent reports no outcome (Claude's terminal), `not_run` where the
+// server refused it, and `ended` where its session exited before it did.
+export type UserShellState = "waiting" | "running" | "done" | "failed" | "finished" | "not_run" | "ended";
 
 export interface UserShellView {
   command: string;
@@ -84,10 +85,10 @@ export function userShellCommand(pair: ToolPair): string {
   return commandKey((pair.call?.text ?? "").replace(/^\$ /, ""));
 }
 
-// A result ends its command when it says whether the command failed. The pieces
-// of output that stream before it say nothing.
+// A result ends its command when it says so. The pieces of output that stream
+// before it say nothing.
 function ended(result: EventRecord | null): boolean {
-  return typeof result?.metadata?.is_error === "boolean";
+  return result?.metadata?.ended === true;
 }
 
 function exitCodeOf(result: EventRecord | null): number | null {
@@ -103,16 +104,13 @@ function durationOf(call: EventRecord | null, result: EventRecord | null): numbe
   return Number.isFinite(span) && span >= 0 ? span : null;
 }
 
-// A session whose agent is gone runs no command.
-export function sessionRunsCommands(status: SessionStatus | undefined): boolean {
-  return status !== "exited" && status !== "error";
-}
-
 export function userShellView(pair: ToolPair, live: boolean): UserShellView {
   const { call, result } = pair;
   let state: UserShellState;
-  if (ended(result)) state = result?.metadata?.is_error === true ? "failed" : "done";
-  else state = live ? "running" : "ended";
+  if (!ended(result)) state = live ? "running" : "ended";
+  else if (result?.metadata?.is_error === true) state = "failed";
+  else if (result?.metadata?.is_error === false) state = "done";
+  else state = "finished";
   return {
     command: userShellCommand(pair),
     output: result?.text ?? "",

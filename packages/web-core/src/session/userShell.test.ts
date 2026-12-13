@@ -8,7 +8,6 @@ import {
   bangCommand,
   isUserShellEvent,
   sentShellView,
-  sessionRunsCommands,
   userShellView,
 } from "./userShell";
 import { deriveTranscript } from "./transcriptView";
@@ -43,7 +42,7 @@ describe("the human's command pair", () => {
     expect(cardKindOf(call)).toBe("user_shell");
     expect(pairCardKindOf(pairOf(call, shellResult(2, "c1", "a")))).toBe("user_shell");
 
-    const turns = groupTurns(buildTranscriptItems([call, shellResult(2, "c1", "a\n", { is_error: false })]));
+    const turns = groupTurns(buildTranscriptItems([call, shellResult(2, "c1", "a\n", { ended: true, is_error: false })]));
     expect(turns.map((turn) => turn.kind)).toEqual(["user"]);
   });
 
@@ -52,7 +51,7 @@ describe("the human's command pair", () => {
       ev(1, "tool_call", "Bash", { item_id: "a1", tool_name: "Bash" }),
       ev(2, "tool_result", "x", { item_id: "a1", tool_name: "Bash" }),
       shellCall(3, "c1", "ls"),
-      shellResult(4, "c1", "a", { is_error: false }),
+      shellResult(4, "c1", "a", { ended: true, is_error: false }),
       ev(5, "tool_call", "Bash", { item_id: "a2", tool_name: "Bash" }),
     ];
     const items = buildTranscriptItems(events);
@@ -79,7 +78,7 @@ describe("how a command stands", () => {
   });
 
   it("ends with its result, failed or not", () => {
-    const ok = shellResult(2, "c1", "ok\n", { is_error: false, exit_code: 0, duration_ms: 1500 });
+    const ok = shellResult(2, "c1", "ok\n", { ended: true, is_error: false, exit_code: 0, duration_ms: 1500 });
     expect(userShellView(pairOf(call, ok), true)).toEqual({
       command: "make test",
       output: "ok\n",
@@ -88,27 +87,31 @@ describe("how a command stands", () => {
       exitCode: 0,
       durationMs: 1500,
     });
-    const bad = shellResult(2, "c1", "", { is_error: true, exit_code: 2 });
+    const bad = shellResult(2, "c1", "", { ended: true, is_error: true, exit_code: 2 });
     expect(userShellView(pairOf(call, bad), true)).toMatchObject({ state: "failed", exitCode: 2, output: "" });
   });
 
   it("reads a command with no output as ended, and no exit code as none", () => {
-    const silent = shellResult(2, "c1", "", { is_error: false });
+    const silent = shellResult(2, "c1", "", { ended: true, is_error: false });
     const view = userShellView(pairOf(call, silent), true);
     expect(view.state).toBe("done");
     expect(view.exitCode).toBeNull();
   });
 
+  it("finishes with no mark of success where the agent reports no outcome", () => {
+    const result = shellResult(9, "c1", "x", { ended: true });
+    const view = userShellView(pairOf(call, result), true);
+    expect(view.state).toBe("finished");
+    expect(view.durationMs).toBe(8000);
+  });
+
   it("takes its duration from the events where the agent gives none", () => {
-    const result = shellResult(9, "c1", "x", { is_error: false });
+    const result = shellResult(9, "c1", "x", { ended: true, is_error: false });
     expect(userShellView(pairOf(call, result), true).durationMs).toBe(8000);
   });
 
   it("is over once its session has exited", () => {
     expect(userShellView(pairOf(call, null), false).state).toBe("ended");
-    expect(sessionRunsCommands("exited")).toBe(false);
-    expect(sessionRunsCommands("error")).toBe(false);
-    expect(sessionRunsCommands("running")).toBe(true);
   });
 
   it("is waiting from the moment it is sent, until the agent shows it", () => {
@@ -129,7 +132,7 @@ describe("a command sent from Waypoint", () => {
   });
 
   it("gives way to the call the agent shows, so the command shows once", () => {
-    const items = buildTranscriptItems([sent(1, "ls"), shellCall(2, "c1", "ls"), shellResult(3, "c1", "a", { is_error: false })]);
+    const items = buildTranscriptItems([sent(1, "ls"), shellCall(2, "c1", "ls"), shellResult(3, "c1", "a", { ended: true, is_error: false })]);
     expect(items.map((item) => item.kind)).toEqual(["pair"]);
   });
 
@@ -182,12 +185,26 @@ describe("a command sent from Waypoint", () => {
       ev(2, "system_note", "Command not run: a dialog", { user_shell_refused: 1 }),
       sent(3, "ls"),
       shellCall(4, "c1", "ls"),
-      shellResult(5, "c1", "a", { is_error: false }),
+      shellResult(5, "c1", "a", { ended: true, is_error: false }),
     ];
     const items = buildTranscriptItems(events);
     // The refused message, its note, and the card the second message gave way to.
     expect(items.map((item) => item.kind)).toEqual(["single", "single", "pair"]);
     expect(items[0]).toMatchObject({ event: { sequence: 1 }, shell: { refusal: "A dialog" } });
+  });
+
+  it("gives a call to the message sent from Waypoint before a plain one of the same command", () => {
+    const events = [
+      ev(1, "user_input", "!ls"),
+      sent(2, "ls"),
+      shellCall(3, "c1", "ls"),
+      shellResult(4, "c1", "a", { ended: true, is_error: false }),
+    ];
+    const items = buildTranscriptItems(events);
+    // The plain message stays a message for the model; the sent one is the card.
+    expect(items.map((item) => item.kind)).toEqual(["single", "pair"]);
+    expect(items[0]).toMatchObject({ event: { sequence: 1 } });
+    expect((items[0] as LeafItem & { shell?: unknown }).shell).toBeUndefined();
   });
 
   it("folds a plain !command message into the card of the command it ran, whatever spelling", () => {

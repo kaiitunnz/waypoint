@@ -8,6 +8,7 @@ import type { useAttachments } from "@waypoint/web-core/hooks/useAttachments";
 import type { OptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
 import { composerAvailability, draftAfterFailedSend } from "@waypoint/web-core/session/send";
 import type { SendMode } from "@waypoint/web-core/session/sendModes";
+import { shellCommandOf, shellFieldFromDraft } from "@waypoint/web-core/session/shellMode";
 import { deliverInput, FollowUpError } from "@waypoint/web-core/sessionDelivery";
 import type { SessionCommandInvocation, SessionRecord } from "@waypoint/web-core/types";
 
@@ -100,11 +101,13 @@ export function useComposerSend({
 
   if (failure && (failure.draft !== draft || failure.ids !== ids)) setFailure(null);
 
+  // A shell field's draft is its `!` and the command.
+  const command = shell ? shellCommandOf(shellFieldFromDraft(draft, true)) : null;
   const canSend =
     !composerAvailability(session, catalog).disabled &&
     !sending &&
     (shell
-      ? draft.slice(1).trim() !== ""
+      ? command !== null
       : !attachments.uploading && (draft.trim() !== "" || attachments.readyIds.length > 0));
 
   async function run(payload: Payload, origin: { draft: string; rest: string }) {
@@ -218,9 +221,9 @@ export function useComposerSend({
     failure,
     send: (mode: SendMode) => {
       if (!canSend) return;
-      if (shell) {
+      if (shell && command !== null) {
         // A command goes now, whatever mode the send was asked in, and carries no files.
-        void run({ mode: "now", text: draft.slice(1).trim(), shell: true, attachmentIds: [] }, { draft, rest: "" });
+        void run({ mode: "now", text: command, shell: true, attachmentIds: [] }, { draft, rest: "" });
         return;
       }
       const text = draft.trim();

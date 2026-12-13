@@ -430,22 +430,27 @@ export function buildTranscriptItems(
 // A command the human sends from Waypoint is recorded as a `!command` message
 // before the agent runs it, and a plain `!command` message may run as one on a
 // Claude terminal. Each such message gives way to the first later call of its
-// command that no earlier message claimed, so the command shows once, as that
-// call's card. A message sent from Waypoint that is not claimed stands for its
-// command, waiting for the agent.
+// command that no earlier message claimed, a message sent from Waypoint before a
+// plain one (a plain one may be only text for the model), so the command shows
+// once, as that call's card. A message sent from Waypoint that is not claimed
+// stands for its command, waiting for the agent.
 function foldShellMessages(items: LeafItem[], refusals: Map<number, string>): LeafItem[] {
-  const unclaimed = new Map<string, number[]>();
+  const unclaimed = new Map<string, { sent: number[]; plain: number[] }>();
   const claimed = new Set<number>();
   items.forEach((item, index) => {
     if (item.kind === "single") {
       if (refusals.has(item.event.sequence)) return;
       const command = bangCommand(item.event);
       if (command === null) return;
-      const indexes = unclaimed.get(command);
-      if (indexes) indexes.push(index);
-      else unclaimed.set(command, [index]);
+      let waiting = unclaimed.get(command);
+      if (!waiting) {
+        waiting = { sent: [], plain: [] };
+        unclaimed.set(command, waiting);
+      }
+      (isSentShell(item.event) ? waiting.sent : waiting.plain).push(index);
     } else if (isUserShellPair(item.pair)) {
-      const earlier = unclaimed.get(userShellCommand(item.pair))?.shift();
+      const waiting = unclaimed.get(userShellCommand(item.pair));
+      const earlier = waiting?.sent.shift() ?? waiting?.plain.shift();
       if (earlier !== undefined) claimed.add(earlier);
     }
   });

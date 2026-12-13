@@ -109,6 +109,7 @@ import {
   removeConfirmedOptimisticMessages,
   sanitizeEvent,
 } from "@waypoint/web-core/session/transcript";
+import { shellRefusals } from "@waypoint/web-core/session/userShell";
 import { useSessionScheduledMessages } from "@waypoint/web-core/hooks/useSessionScheduledMessages";
 import { useSessionPresence } from "@waypoint/web-core/hooks/useSessionPresence";
 import { formatRelativeTime } from "@waypoint/web-core/usage";
@@ -1054,8 +1055,8 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
     [pendingPlanApprovalEvent, visibleEvents],
   );
   const transcriptItems = useMemo(
-    () => buildTranscriptItems(transcriptEventsForDisplay),
-    [transcriptEventsForDisplay],
+    () => buildTranscriptItems(transcriptEventsForDisplay, shellRefusals(displayEvents)),
+    [transcriptEventsForDisplay, displayEvents],
   );
   const hasToolRuns = useMemo(
     () =>

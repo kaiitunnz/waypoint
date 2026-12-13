@@ -42,6 +42,8 @@ describe("leaving shell mode", () => {
   it("leaves on Escape and keeps what was typed", () => {
     expect(shellFieldAfterKey({ shell: true, text: "ls" }, "Escape")).toEqual({ shell: false, text: "ls" });
     expect(shellFieldAfterKey({ shell: true, text: "" }, "Escape")).toEqual(EMPTY_SHELL_FIELD);
+    // Text that starts with a `!` would read back as the mode, so Escape leaves it.
+    expect(shellFieldAfterKey({ shell: true, text: "!x" }, "Escape")).toBeNull();
   });
 
   it("is not involved for a field in no mode, or another key", () => {
@@ -66,7 +68,7 @@ describe("the unsent draft", () => {
 
 describe("the command to run", () => {
   it("is the field's text in shell mode, unless it is blank", () => {
-    expect(shellCommandOf({ shell: true, text: "ls -l" })).toBe("ls -l");
+    expect(shellCommandOf({ shell: true, text: " ls -l " })).toBe("ls -l");
     expect(shellCommandOf({ shell: true, text: "  " })).toBeNull();
     expect(shellCommandOf({ shell: false, text: "ls" })).toBeNull();
   });

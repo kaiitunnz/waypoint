@@ -26,7 +26,6 @@ import { isAgentBusy } from "@waypoint/web-core/session/connection";
 import { draftStore } from "@waypoint/web-core/session/draftStore";
 import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
-import { sessionRunsCommands } from "@waypoint/web-core/session/userShell";
 import { deriveTranscript, TRANSCRIPT_DENSITIES, type TranscriptDensity } from "@waypoint/web-core/session/transcriptView";
 import { workingStep } from "@waypoint/web-core/session/workingRow";
 import { agentLabel, agentModelLabel, sessionStanding } from "@waypoint/web-core/sessionPresentation";
@@ -200,7 +199,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const hasPane = session ? hasTerminalPane(session.transport, catalog) : false;
   const activeView: SessionView = terminalOnly ? "terminal" : hasPane ? view : "chat";
   const structured = session ? fidelityFor(session.transport, catalog) === "structured" : true;
-  const commandsRun = sessionRunsCommands(session?.status);
+  const commandsRun = !isExitedSession(session);
   const full = density === "full";
   const terminal = useTerminalPane({
     host,

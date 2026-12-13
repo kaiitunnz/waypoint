@@ -22,12 +22,12 @@ export function shellFieldAfterEdit(field: ShellField, next: string, offered: bo
 }
 
 // Backspace on an empty field leaves shell mode; so does Escape, which keeps
-// what was typed as text. Null for any other key, and for a field not in shell
-// mode.
+// what was typed as text, except text that starts with a `!`, which would read
+// back as the mode. Null for any other key, and for a field not in shell mode.
 export function shellFieldAfterKey(field: ShellField, key: string): ShellField | null {
   if (!field.shell) return null;
   if (key === "Backspace" && field.text === "") return EMPTY_SHELL_FIELD;
-  if (key === "Escape") return { shell: false, text: field.text };
+  if (key === "Escape" && !field.text.startsWith(SHELL_MARK)) return { shell: false, text: field.text };
   return null;
 }
 
@@ -42,8 +42,9 @@ export function shellFieldFromDraft(draft: string, offered: boolean): ShellField
   return shellFieldAfterEdit(EMPTY_SHELL_FIELD, draft, offered);
 }
 
-// The command the field would run, else null.
+// The command the field would run, trimmed, else null.
 export function shellCommandOf(field: ShellField): string | null {
   if (!field.shell) return null;
-  return field.text.trim() === "" ? null : field.text;
+  const command = field.text.trim();
+  return command === "" ? null : command;
 }

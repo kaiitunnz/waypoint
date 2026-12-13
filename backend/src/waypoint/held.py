@@ -137,13 +137,7 @@ class HeldQueue:
                             origin,
                             HeldReason.UNSENT,
                             stranded_at=self._stranded_at(
-                                session_id,
-                                _typed(
-                                    request.text, isinstance(request, ShellInputRequest)
-                                ),
-                                exc.leftover,
-                                started,
-                                None,
+                                session_id, request.text, exc.leftover, started, None
                             ),
                         )
                         raise UnsentMessageKeptError(exc.detail, exc.leftover) from exc

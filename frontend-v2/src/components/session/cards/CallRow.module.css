@@ -146,7 +146,7 @@
   list-style: none;
 }
 
-/* A narrow conversation gives the indents back to the text. */
+/* A narrow container (the conversation, or a shell card) gives the indents back to the text. */
 @container (max-width: 440px) {
   .glyphs {
     --glyph-column: 12px;

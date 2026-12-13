@@ -16,7 +16,9 @@
   opacity: 0.8;
 }
 
-/* The session that sent the command, over its line and in step with it. */
+/* The session that sent the command, over its line and in step with it. It and .reason
+   compose glyphs themselves: tokens set on .card would follow the conversation's width,
+   not the card's, and misalign with the command. */
 .from {
   composes: glyphs from "./CallRow.module.css";
   margin: 0;

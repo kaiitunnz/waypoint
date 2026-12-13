@@ -30,7 +30,7 @@
   user-select: none;
 }
 
-/* A narrow conversation gives the indent back to the text. */
+/* A narrow container (the conversation, or a shell card) gives the indent back to the text. */
 @container (max-width: 440px) {
   .ln {
     padding-left: 1ch;

@@ -182,7 +182,7 @@ Properties of the channel — how the agent is driven.
 | `terminal_key_injection` | `bool` | The pane accepts discrete injected input — the key-bar chips (Esc/Enter/arrows/^C) and scroll-wheel events — and the frontend can unlock it per view for typing and mouse input. Implied by `terminal_interactive`; also `True` for `claude_tty` as an escape hatch for driving the TUI through unexpected dialogs and scrolling its history. Gates the frontend key-bar and the WS `input` frame; `input_submit` needs `terminal_interactive`. `interactive: true` on the client's `hello` frame forwards the TUI's mouse-tracking modes for that connection. |
 | `terminal_resizable` | `bool` | The pane's dimensions can be driven by the client viewport. `True` for `tmux`; `False` for `claude_tty` (fixed server-side grid managed by the relaunch cycle). |
 | `is_fallback_for_managed_launch` | `bool` | Marks the transport the runtime falls back to when a structured agent's adapter isn't ready (or it isn't structured). Exactly one registered plugin sets this — today only `tmux`. |
-| `supports_shell_commands` | `bool` | The transport implements `ShellCommands`, so the composer offers shell mode and `POST /api/sessions/{id}/shell` runs a command. A test ties the flag to the protocol. |
+| `supports_shell_commands` | `bool` | The transport implements `ShellCommands`, so the composer offers shell mode and `POST /api/sessions/{id}/shell` runs a command. |
 
 > Migrating plugins to declare the two halves directly (and a per-axis
 > registry) is a later phase. Today plugins declare one flat
@@ -822,13 +822,13 @@ How each agent takes a command:
 - `claude_tty` types `!command` into the TUI. Claude records `<bash-input>` when
   the command starts and `<bash-stdout>` and `<bash-stderr>` when it ends, with
   the input record as `parentUuid`; they carry no exit status. During a turn the
-  TUI queues the command until the turn ends, and the model answers each command
-  by itself.
+  TUI queues the command until the turn ends, and the model replies after each
+  one.
 - `codex_app_server` sends `thread/shellCommand`. On an idle thread the server
   opens its own turn, which the transport adopts as it does a compaction's. During
   a turn the command runs at once inside it. While an approval or a compaction
-  holds the reader the transport answers 409, and an idle thread whose server
-  opens no turn for the command raises `ShellOutputUnavailable`.
+  holds the reader the transport answers 409, and a command that neither a new
+  turn nor the running turn shows within 10 s raises `ShellOutputUnavailable`.
 - `opencode_http` posts to the session's `shell` route, which answers when the
   command exits. The transport waits for `session.shell.started`, leaves the
   request running and returns; its output arrives with `session.shell.ended`.
@@ -837,8 +837,8 @@ How each agent takes a command:
   `ShellOutputUnavailable`.
 
 `claude_cli` and `tmux` do not offer it: a `!` there is text. No transport
-supports stdin to the command or stopping it; the agent's own limits apply.
-Usage telemetry leaves `UserShell` pairs out.
+supports stdin to the command or stopping it. Usage telemetry leaves out
+`UserShell` pairs and the marked `!command` message.
 
 ### Submit confirmation
 

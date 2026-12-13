@@ -319,24 +319,35 @@ async def test_commands_back_to_back_each_show(
 async def test_input_after_a_command_whose_turn_just_ended_starts_a_turn() -> None:
     adapter, fake = await _session([])
     state = adapter._sessions["sess"]
-    # The command's turn has ended at the server; its stream has not caught up.
+    # The command's turn has ended at the server; its stream has yet to read the end.
     state.active_turn_id = "turn-s"
+    state.stream_task = asyncio.create_task(adapter._stream_turn(state, "turn-s"))
 
     def refuse(thread_id: str, turn_id: str, text: Any) -> None:
         fake.calls.append(("turn_steer", (thread_id, turn_id, text)))
+        # The stream reads the end a little after the refusal.
+        threading.Timer(
+            0.1, fake.notifications.put_nowait, [_turn_notifications("turn-s")[-1]]
+        ).start()
         raise InvalidRequestError(-32600, "no active turn to steer")
 
     fake.turn_steer = refuse
 
-    await adapter.send_input("sess", "ok")
+    try:
+        await adapter.send_input("sess", "ok")
+        await asyncio.sleep(0.3)
 
-    assert [call[0] for call in fake.calls if call[0].startswith("turn_")] == [
-        "turn_steer",
-        "turn_start",
-    ]
-    assert state.active_turn_id == "turn-1"
-    fake.close()
-    await _stream_ended(state)
+        assert [call[0] for call in fake.calls if call[0].startswith("turn_")] == [
+            "turn_steer",
+            "turn_start",
+        ]
+        # The old stream ended first, so its end did not clear the new turn.
+        assert state.active_turn_id == "turn-1"
+        assert state.stream_task is not None
+        assert state.starting_turns == 0
+    finally:
+        fake.close()
+        await _stream_ended(state)
 
 
 @pytest.mark.asyncio

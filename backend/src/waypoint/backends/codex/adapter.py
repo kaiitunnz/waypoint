@@ -592,8 +592,14 @@ class CodexAppServerAdapter:
                 raise
         else:
             return
-        await self._await_stream_end(state)
-        await self._start_turn(state, turn_input, turn_params)
+        # Held until the turn starts, so a /compact in the window sees the thread as
+        # busy.
+        state.starting_turns += 1
+        try:
+            await self._await_stream_end(state)
+            await self._start_turn(state, turn_input, turn_params)
+        finally:
+            state.starting_turns -= 1
 
     async def _start_turn(
         self,
@@ -817,12 +823,6 @@ class CodexAppServerAdapter:
         compaction's, so the command's items and the status they set arrive.
         """
         state = self._require_session(session_id)
-        if state.compacting:
-            raise CodexCompactingError()
-        if state.pending_approval is not None:
-            raise CodexBusyError(
-                "Codex is waiting on an approval; answer it before running a command"
-            )
         params: dict[str, Any] = {"threadId": state.thread_id, "command": command}
 
         # Read under the thread's start lock, so an earlier command's start is not
@@ -842,6 +842,14 @@ class CodexAppServerAdapter:
             return state.user_shell_started > started
 
         async with state.shell_lock:
+            # Checked under the lock: a command ahead of this one may have let a
+            # compaction or an approval in.
+            if state.compacting:
+                raise CodexCompactingError()
+            if state.pending_approval is not None:
+                raise CodexBusyError(
+                    "Codex is waiting on an approval; answer it before running a command"
+                )
             # Held until the new turn is adopted, so a /compact in the window sees
             # the thread as busy.
             state.starting_turns += 1
@@ -873,8 +881,8 @@ class CodexAppServerAdapter:
     async def _await_user_shell_start(
         state: CodexSessionState, reported: Callable[[], bool]
     ) -> None:
-        """Wait until the adopted turn's stream has counted the command's start, or
-        has ended having counted it, which the next command's baseline needs."""
+        """Wait until the adopted turn's stream counts the command's start, which
+        the next command's baseline needs, or ends, or the timeout passes."""
         stream = state.stream_task
         deadline = time.monotonic() + COMPACTION_TURN_TIMEOUT_SECONDS
         while not reported() and stream is not None and not stream.done():

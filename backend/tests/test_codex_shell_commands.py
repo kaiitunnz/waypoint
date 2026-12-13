@@ -238,7 +238,7 @@ async def test_a_command_is_refused_while_the_thread_cannot_take_it(
     state.compacting = False
 
     state.pending_approval = object()
-    with pytest.raises(CodexBusyError):
+    with pytest.raises(CodexBusyError, match="^Codex is waiting on an approval"):
         await adapter.run_shell_command("sess", "ls")
 
     assert calls == []

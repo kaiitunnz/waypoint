@@ -791,7 +791,7 @@ class CodexAppServerAdapter:
             raise CodexCompactingError()
         if state.pending_approval is not None:
             raise CodexBusyError(
-                "codex is waiting on an approval; answer it before running a command"
+                "Codex is waiting on an approval; answer it before running a command"
             )
         params: dict[str, Any] = {"threadId": state.thread_id, "command": command}
 

@@ -48,7 +48,9 @@ export function shellRefusals(events: EventRecord[]): Map<number, string> {
   const refusals = new Map<number, string>();
   for (const event of events) {
     const sequence = event.metadata?.user_shell_refused;
-    if (typeof sequence === "number") refusals.set(sequence, event.text.replace(/^Command not run:\s*/, ""));
+    if (typeof sequence !== "number") continue;
+    const reason = event.text.replace(/^Command not run:\s*/, "");
+    refusals.set(sequence, reason.charAt(0).toUpperCase() + reason.slice(1));
   }
   return refusals;
 }

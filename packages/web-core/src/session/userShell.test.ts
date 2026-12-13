@@ -165,7 +165,7 @@ describe("a command sent from Waypoint", () => {
   it("marks one the server refused", () => {
     const events = [sent(1, "ls"), ev(2, "system_note", "Command not run: a dialog", { user_shell_refused: 1 })];
     const [item] = buildTranscriptItems(events) as LeafItem[];
-    expect(item).toMatchObject({ shell: { refusal: "a dialog" } });
+    expect(item).toMatchObject({ shell: { refusal: "A dialog" } });
   });
 
   it("still reads a refusal in Summary, which leaves the note out", () => {
@@ -173,7 +173,7 @@ describe("a command sent from Waypoint", () => {
     const view = deriveTranscript(events, "summary");
     const items = view.turns.flatMap((turn) => (turn.kind === "rule" ? [] : turn.items));
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ shell: { refusal: "a dialog" } });
+    expect(items[0]).toMatchObject({ shell: { refusal: "A dialog" } });
   });
 
   it("leaves a refused command to its own card when the same command is sent again and runs", () => {
@@ -187,7 +187,7 @@ describe("a command sent from Waypoint", () => {
     const items = buildTranscriptItems(events);
     // The refused message, its note, and the card the second message gave way to.
     expect(items.map((item) => item.kind)).toEqual(["single", "single", "pair"]);
-    expect(items[0]).toMatchObject({ event: { sequence: 1 }, shell: { refusal: "a dialog" } });
+    expect(items[0]).toMatchObject({ event: { sequence: 1 }, shell: { refusal: "A dialog" } });
   });
 
   it("folds a plain !command message into the card of the command it ran, whatever spelling", () => {

@@ -1659,7 +1659,7 @@ class OpenCodeAdapter:
                 long_running=True,
             )
         except Exception as exc:  # noqa: BLE001
-            error = OpenCodeError(f"failed to run shell command: {exc}")
+            error = OpenCodeError(f"OpenCode failed to run the command: {exc}")
             if not accepted.done():
                 accepted.set_exception(error)
             else:

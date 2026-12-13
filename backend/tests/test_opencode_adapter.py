@@ -1594,7 +1594,7 @@ async def test_a_command_the_server_refuses_fails_the_call() -> None:
     fake.failures[("POST", "/api/session/ses_root/shell")] = 400
     async with driving(fake) as (adapter, emitted):
         state = _register(adapter)
-        with pytest.raises(OpenCodeError, match="failed to run shell command"):
+        with pytest.raises(OpenCodeError, match="failed to run the command"):
             await adapter.run_shell("local", "echo hi")
         assert state.shell_waiters == []
     assert emitted.events == []
@@ -1625,7 +1625,7 @@ async def test_a_request_that_fails_after_the_start_is_noted_in_the_session() ->
         await adapter._post_shell(state, "echo hi", started)
 
     ((text, metadata),) = emitted.of(EventKind.SYSTEM_NOTE)
-    assert text.startswith("Error: failed to run shell command")
+    assert text.startswith("Error: OpenCode failed to run the command")
     assert metadata["method"] == "session.shell.failed"
 
 

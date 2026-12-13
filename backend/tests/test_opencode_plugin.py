@@ -694,7 +694,7 @@ class _FakeAdapter:
 
     async def run_shell(self, session_id: str, command: str) -> None:
         if command == "refused":
-            raise OpenCodeError("failed to run shell command: 400")
+            raise OpenCodeError("OpenCode failed to run the command: 400")
         self.calls.append(("run_shell", session_id, (command,)))
 
     async def interrupt(self, session_id: str) -> None:
@@ -1188,4 +1188,4 @@ async def test_transport_runs_a_shell_command_and_reports_a_refusal() -> None:
 
     assert adapter.calls == [("run_shell", session.id, ("ls",))]
     assert refused.value.status_code == 400
-    assert "shell command" in refused.value.detail
+    assert "failed to run the command" in refused.value.detail

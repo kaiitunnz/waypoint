@@ -837,8 +837,10 @@ How each agent takes a command:
   `ShellOutputUnavailable`.
 
 `claude_cli` and `tmux` do not offer it: a `!` there is text. No transport
-supports stdin to the command or stopping it. Usage telemetry leaves out
-`UserShell` pairs and the marked `!command` message.
+supports stdin to the command. Interrupting an idle Codex session stops its
+command, since the command is the turn the server opened; the other transports
+have no stop control. Usage telemetry leaves out `UserShell` pairs and the marked
+`!command` message.
 
 ### Submit confirmation
 

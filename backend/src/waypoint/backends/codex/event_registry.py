@@ -18,6 +18,7 @@ from typing import Any
 
 from waypoint.backends.base import StreamMark
 from waypoint.backends.codex import subagents
+from waypoint.backends.codex.command_line import unwrap_shell_command
 from waypoint.backends.codex.normalize import (
     command_summary,
     error_text,
@@ -29,7 +30,13 @@ from waypoint.backends.codex.normalize import (
 )
 from waypoint.backends.codex.questions import async_questions, is_async_message
 from waypoint.backends.diff_preview import build_preview, files_from_unified_diff
-from waypoint.backends.events import mark_detail, mark_important, set_summary
+from waypoint.backends.events import (
+    mark_detail,
+    mark_important,
+    set_summary,
+    user_shell_call,
+    user_shell_result,
+)
 from waypoint.schemas import EventKind, SessionStatus
 
 REASONING_ITEM_KIND = "reasoning"
@@ -41,9 +48,11 @@ REASONING_DELTA_METHODS = frozenset(
         "item/reasoning/textDelta",
     }
 )
+# The notification that carries a command's output as it is written.
+COMMAND_OUTPUT_DELTA = "item/commandExecution/outputDelta"
 # Methods whose deltas stream a tool result's text.
 TOOL_RESULT_DELTA_METHODS = frozenset(
-    {"item/commandExecution/outputDelta", "item/fileChange/outputDelta"}
+    {COMMAND_OUTPUT_DELTA, "item/fileChange/outputDelta"}
 )
 # Methods whose events hold a piece of their item's text.
 PIECE_METHODS = frozenset(
@@ -62,6 +71,8 @@ class Rendered:
     # Also log the text once per session: it is addressed to Waypoint's
     # developers more than to the human.
     log_once: bool = False
+    # Emit the event although its text is empty.
+    keep_empty: bool = False
 
     def triple(self) -> tuple[EventKind, str, SessionStatus]:
         return self.kind, self.text, self.status
@@ -165,7 +176,23 @@ def _format_collab_agent_tool(item: dict[str, Any], *, completed: bool) -> str:
     return f"{tool}\n\n" + "\n\n".join(bodies)
 
 
+# The ``source`` of a command item the human ran with ``thread/shellCommand``.
+USER_SHELL_SOURCE = "userShell"
+
+
+def is_user_shell(item: dict[str, Any]) -> bool:
+    return item.get("source") == USER_SHELL_SOURCE
+
+
 def _command_started(item: dict[str, Any]) -> Rendered:
+    if is_user_shell(item):
+        text, metadata = user_shell_call(
+            str(item.get("id") or ""),
+            unwrap_shell_command(str(item.get("command") or "")),
+            "item/started",
+            cwd=item.get("cwd") if isinstance(item.get("cwd"), str) else None,
+        )
+        return _tool_call(text, metadata)
     summary = command_summary(item.get("command"), item.get("commandActions"))
     metadata = set_summary({}, summary)
     return _tool_call(f"$ {item.get('command', '')}", metadata)
@@ -173,6 +200,20 @@ def _command_started(item: dict[str, Any]) -> Rendered:
 
 def _command_completed(item: dict[str, Any]) -> Rendered:
     output = item.get("aggregatedOutput") or ""
+    if is_user_shell(item):
+        exit_code = item.get("exitCode")
+        exit_code = exit_code if isinstance(exit_code, int) else None
+        duration = item.get("durationMs")
+        text, metadata = user_shell_result(
+            str(item.get("id") or ""),
+            output,
+            "item/completed",
+            is_error=item.get("status") in ("failed", "declined") or bool(exit_code),
+            exit_code=exit_code,
+            duration_ms=duration if isinstance(duration, int) else None,
+        )
+        # A command with no output still ends.
+        return Rendered(EventKind.TOOL_RESULT, text, metadata=metadata, keep_empty=True)
     suffix = f"\n{output}" if output else ""
     return _tool_result(f"$ {item.get('command', '')}{suffix}")
 
@@ -646,7 +687,7 @@ NOTIFICATIONS: dict[str, NotificationSpec] = {
     "item/updated": lambda payload: render_item_updated(extract_item(payload)),
     "item/completed": lambda payload: render_item_completed(extract_item(payload)),
     "item/agentMessage/delta": _delta(EventKind.AGENT_OUTPUT),
-    "item/commandExecution/outputDelta": _delta(EventKind.TOOL_RESULT),
+    COMMAND_OUTPUT_DELTA: _delta(EventKind.TOOL_RESULT),
     "item/fileChange/outputDelta": _delta(EventKind.TOOL_RESULT),
     "item/fileChange/patchUpdated": _patch_updated,
     "item/mcpToolCall/progress": lambda payload: (

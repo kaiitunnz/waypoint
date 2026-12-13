@@ -13,16 +13,25 @@ from typing import Any
 from uuid import uuid4
 
 from openai_codex.client import CodexClient, CodexConfig, _resolve_codex_bin
-from openai_codex.generated.v2_all import ModelListResponse, SkillsListResponse
+from openai_codex.generated.v2_all import (
+    ModelListResponse,
+    SkillsListResponse,
+    ThreadShellCommandResponse,
+)
 
 from waypoint.asyncio_tasks import cancel_and_wait
-from waypoint.backends.codex._sdk_compat import start_compaction_turn
+from waypoint.backends.codex._sdk_compat import (
+    start_compaction_turn,
+    start_thread_turn,
+)
 from waypoint.backends.codex.event_registry import (
+    COMMAND_OUTPUT_DELTA,
     REASONING_DELTA_METHODS,
     REASONING_ITEM_KIND,
     TOOL_RESULT_DELTA_METHODS,
     extract_tool_name,
     is_known_method,
+    is_user_shell,
     persisted_item,
     render_notification,
 )
@@ -53,6 +62,7 @@ from waypoint.backends.diff_preview import DiffPreviewPayload, preview_to_metada
 from waypoint.backends.events import (
     INTERACTION_METADATA_KEY,
     InteractionEnvelope,
+    user_shell_result,
 )
 from waypoint.backends.task_notifications import CAPTURE_DISABLED
 from waypoint.schemas import (
@@ -68,6 +78,9 @@ log = logging.getLogger("waypoint.codex")
 # How long a manual compaction may take to surface its turn before the session
 # settles without progress.
 COMPACTION_TURN_TIMEOUT_SECONDS = 10.0
+# How long a shell command sent while a turn runs waits to see whether the server
+# opened a turn of its own for it (the turn having ended just before).
+SHELL_TURN_CHECK_SECONDS = 0.3
 
 
 class CodexCompactingError(RuntimeError):
@@ -77,6 +90,10 @@ class CodexCompactingError(RuntimeError):
         super().__init__(
             "Codex is compacting the conversation; send again when it finishes"
         )
+
+
+class CodexBusyError(RuntimeError):
+    """A shell command arrived while an approval holds the app server's reader."""
 
 
 # Refusals for each server request when the turn is interrupted. `cancel` on
@@ -214,6 +231,9 @@ class CodexSessionState:
     starting_turns: int = 0
     # An interrupt that arrived before the compaction turn's id was known.
     interrupt_pending: bool = False
+    # Ids of the command items the human ran, which carry their ``source`` on
+    # their start but not on their output deltas.
+    user_shell_item_ids: set[str] = field(default_factory=set)
     unknown_methods_logged: set[str] = field(default_factory=set)
     logged_methods: set[str] = field(default_factory=set)
     file_diff_previews: dict[str, DiffPreviewPayload] = field(default_factory=dict)
@@ -758,6 +778,74 @@ class CodexAppServerAdapter:
                 )
         await self._stream_turn(state, turn_id)
 
+    async def run_shell_command(self, session_id: str, command: str) -> None:
+        """Run ``command`` for the human with ``thread/shellCommand``.
+
+        The server runs it at once, beside a turn in progress, whose stream then
+        carries its items. With no turn running it opens a turn of its own, which
+        no one subscribed to: it is taken over here and streamed like a
+        compaction's, so the command's items and the status they set arrive.
+        """
+        state = self._require_session(session_id)
+        if state.compacting:
+            raise CodexCompactingError()
+        if state.pending_approval is not None:
+            raise CodexBusyError(
+                "codex is waiting on an approval; answer it before running a command"
+            )
+        params: dict[str, Any] = {"threadId": state.thread_id, "command": command}
+
+        def start() -> None:
+            state.client.request(
+                "thread/shellCommand",
+                params,
+                response_model=ThreadShellCommandResponse,
+            )
+
+        mid_turn = state.active_turn_id is not None or state.starting_turns > 0
+        # Held until the new turn is adopted, so a /compact or another command in
+        # the window sees the thread as busy.
+        state.starting_turns += 1
+        cancelled = threading.Event()
+        try:
+            turn_id = await asyncio.to_thread(
+                start_thread_turn,
+                state.client,
+                state.thread_id,
+                start,
+                (
+                    SHELL_TURN_CHECK_SECONDS
+                    if mid_turn
+                    else COMPACTION_TURN_TIMEOUT_SECONDS
+                ),
+                cancelled,
+            )
+            if turn_id is not None:
+                await self._adopt_turn(state, turn_id)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        finally:
+            state.starting_turns -= 1
+        if turn_id is None and not mid_turn:
+            await self._emit_event(
+                state.session_id,
+                EventKind.SYSTEM_NOTE,
+                "Command started; its output is unavailable",
+                {},
+                None,
+            )
+
+    async def _adopt_turn(self, state: CodexSessionState, turn_id: str) -> None:
+        """Stream a turn the server opened. A stream still ending the turn it
+        replaces finishes first, so its end does not clear this one."""
+        previous = state.stream_task
+        if previous is not None and not previous.done():
+            with suppress(Exception):
+                await asyncio.wait_for(asyncio.shield(previous), 5.0)
+        state.active_turn_id = turn_id
+        state.stream_task = asyncio.create_task(self._stream_turn(state, turn_id))
+
     async def set_model(self, session_id: str, model: str | None) -> None:
         """Update the session's sticky model.
 
@@ -1048,7 +1136,7 @@ class CodexAppServerAdapter:
         if not await self._prepare_subagent_item(state, method, payload):
             return
         rendered = render_notification(method, payload)
-        if rendered is None or not rendered.text:
+        if rendered is None or not (rendered.text or rendered.keep_empty):
             return
         if rendered.log_once and method not in state.logged_methods:
             state.logged_methods.add(method)
@@ -1090,6 +1178,7 @@ class CodexAppServerAdapter:
             apply_async_question(metadata, item)
         metadata.update(rendered.metadata)
         item_id = metadata.get("item_id")
+        self._mark_user_shell(state, method, item, item_id, metadata)
         if kind == EventKind.TOOL_RESULT and method in TOOL_RESULT_DELTA_METHODS:
             if isinstance(item_id, str):
                 state.streamed_tool_result_ids.add(item_id)
@@ -1116,6 +1205,28 @@ class CodexAppServerAdapter:
         await self._emit_event(
             state.session_id, kind, rendered.text, metadata, status if settle else None
         )
+
+    @staticmethod
+    def _mark_user_shell(
+        state: CodexSessionState,
+        method: str,
+        item: Any,
+        item_id: Any,
+        metadata: dict[str, Any],
+    ) -> None:
+        """Follow a command the human ran from its start to its end, so its output
+        deltas, which name no source, carry the same markers as its call and
+        result."""
+        if not isinstance(item_id, str):
+            return
+        if isinstance(item, dict) and is_user_shell(item):
+            if method == "item/started":
+                state.user_shell_item_ids.add(item_id)
+            elif method == "item/completed":
+                state.user_shell_item_ids.discard(item_id)
+        elif method == COMMAND_OUTPUT_DELTA and item_id in state.user_shell_item_ids:
+            _, markers = user_shell_result(item_id, "", method, is_error=None)
+            metadata.update(markers)
 
     def _log_unknown_method(
         self, state: CodexSessionState, method: str, payload: dict[str, Any]

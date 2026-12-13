@@ -624,7 +624,7 @@
       "terminal_interactive": false,
       "terminal_key_injection": false,
       "terminal_resizable": false,
-      "supports_shell_commands": false,
+      "supports_shell_commands": true,
       "supports_thread_discovery": true,
       "supports_thread_import": true,
       "supports_thread_import_model": false,
@@ -789,7 +789,7 @@
       "terminal_interactive": false,
       "terminal_key_injection": false,
       "terminal_resizable": false,
-      "supports_shell_commands": false,
+      "supports_shell_commands": true,
       "is_fallback_for_managed_launch": false
     }
   },

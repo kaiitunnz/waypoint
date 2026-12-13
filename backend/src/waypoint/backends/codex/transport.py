@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, status
 
 from waypoint.attachments import ResolvedAttachment, append_attachment_paths
-from waypoint.backends.codex.adapter import CodexCompactingError
+from waypoint.backends.codex.adapter import CodexBusyError, CodexCompactingError
 from waypoint.schemas import SessionRecord
 from waypoint.transports.base import CompactionTransport, TransportAdapter
 
@@ -58,6 +58,12 @@ class CodexTransport(TransportAdapter):
         except Exception as exc:
             raise input_http_error(exc) from exc
 
+    async def run_shell_command(self, session: SessionRecord, command: str) -> None:
+        try:
+            await self.adapter.run_shell_command(session.id, command)
+        except Exception as exc:
+            raise input_http_error(exc) from exc
+
     async def interrupt(self, session: SessionRecord) -> None:
         await self.adapter.interrupt(session.id)
 
@@ -85,7 +91,7 @@ class CodexTransport(TransportAdapter):
 
 def input_http_error(exc: Exception) -> HTTPException:
     """The HTTP error for input Codex refused."""
-    if isinstance(exc, CodexCompactingError):
+    if isinstance(exc, CodexCompactingError | CodexBusyError):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 

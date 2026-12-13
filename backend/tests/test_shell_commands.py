@@ -65,6 +65,7 @@ async def test_the_endpoint_hands_the_command_to_the_transport(
         (EventKind.USER_INPUT, "!ls -l | wc -l")
     ]
     assert "status" not in events[0].metadata
+    assert events[0].metadata["user_shell"] is True
     assert runtime.get_session("s1").status == SessionStatus.IDLE
 
 
@@ -129,6 +130,8 @@ async def test_the_transport_error_reaches_the_caller(
         (EventKind.USER_INPUT, "!ls"),
         (EventKind.SYSTEM_NOTE, "Command not run: a dialog"),
     ]
+    # The note names the message it is about.
+    assert events[1].metadata["user_shell_refused"] == events[0].sequence
 
 
 @pytest.mark.parametrize("status", [SessionStatus.EXITED, SessionStatus.ERROR])
@@ -172,7 +175,7 @@ def test_the_flag_is_set_exactly_for_the_transports_that_run_commands(
         ), plugin.id
         if plugin.capabilities.supports_shell_commands:
             offered.add(plugin.id)
-    assert offered == {"claude_tty", "opencode"}
+    assert offered == {"claude_tty", "codex", "opencode"}
 
 
 def test_a_command_is_a_call_and_result_pair_of_one_item() -> None:

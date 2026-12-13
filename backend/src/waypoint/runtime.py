@@ -58,6 +58,7 @@ from waypoint.backends.base import (
 )
 from waypoint.backends.capabilities import BackendCapabilities
 from waypoint.backends.completions import static_slash_completions
+from waypoint.backends.events import USER_SHELL_REFUSED_KEY, USER_SHELL_SENT_KEY
 from waypoint.backends.plugin_config import AccountProfileConfig
 from waypoint.backends.tmux.adapter import TmuxAdapter, TmuxError
 from waypoint.backends.tmux.normalize import (
@@ -2961,12 +2962,20 @@ class SessionRuntime:
             )
         if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
             session = await self._reattach_session(session)
-        await self._record_user_event(session.id, f"!{command}", True, status=None)
+        sent = await self._record_user_event(
+            session.id,
+            f"!{command}",
+            True,
+            status=None,
+            extra_metadata={USER_SHELL_SENT_KEY: True},
+        )
         try:
             await transport.run_shell_command(session, command)
         except HTTPException as exc:
             await self._record_system_event(
-                session.id, f"Command not run: {exc.detail}"
+                session.id,
+                f"Command not run: {exc.detail}",
+                metadata={USER_SHELL_REFUSED_KEY: sent.sequence},
             )
             raise
         return self.get_session(session.id)
@@ -5343,7 +5352,7 @@ class SessionRuntime:
         status: SessionStatus | None = SessionStatus.RUNNING,
         extra_metadata: dict[str, Any] | None = None,
         attachments: list[AttachmentSpec] | None = None,
-    ) -> None:
+    ) -> EventRecord:
         metadata: dict[str, Any] = {"submit": submit}
         if status is not None:
             metadata["status"] = status
@@ -5364,6 +5373,7 @@ class SessionRuntime:
         persisted = self.storage.append_event(event)
         self._append_structured_log(session_id, persisted)
         await self._publish_event(persisted)
+        return persisted
 
     async def seed_thread_history(
         self,

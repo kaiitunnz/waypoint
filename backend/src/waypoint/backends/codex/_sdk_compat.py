@@ -50,6 +50,7 @@ import threading
 import time
 import typing
 from collections import OrderedDict
+from collections.abc import Callable
 
 import openai_codex.generated.v2_all as _v2
 from openai_codex._message_router import MessageRouter
@@ -297,19 +298,35 @@ def start_compaction_turn(
     timeout: float,
     cancelled: threading.Event | None = None,
 ) -> str | None:
-    """Start a manual compaction and register its turn for streaming.
+    """Start a manual compaction and register its turn for streaming. See
+    ``start_thread_turn``."""
+    return start_thread_turn(
+        client, thread_id, lambda: client.thread_compact(thread_id), timeout, cancelled
+    )
 
-    Blocking; run it on a worker thread. Returns the compaction turn's id, after
-    which ``client.next_turn_notification(turn_id)`` replays the buffered
+
+def start_thread_turn(
+    client: CodexClient,
+    thread_id: str,
+    start: Callable[[], object],
+    timeout: float,
+    cancelled: threading.Event | None = None,
+) -> str | None:
+    """Run ``start``, a request that makes the app server open a turn the caller
+    never started (a compaction, a shell command), and register that turn for
+    streaming.
+
+    Blocking; run it on a worker thread. Returns the new turn's id, after which
+    ``client.next_turn_notification(turn_id)`` replays the buffered
     ``turn/started`` and everything after it, or ``None`` when no new turn for
     the thread appears within ``timeout`` seconds or ``cancelled`` is set.
     """
     router = client._router
     with client._thread_start_lock(thread_id):
         # Holds off pruning of this thread's turn events until a consumer
-        # attaches, so nothing the compaction emits early is lost.
+        # attaches, so nothing the new turn emits early is lost.
         with router.pending_turn(thread_id) as cursors:
-            client.thread_compact(thread_id)
+            start()
             turn_id = _await_new_turn(router, thread_id, cursors, timeout, cancelled)
             if turn_id is not None:
                 router.prepare_turn(turn_id, thread_id, cursors, for_handle=False)

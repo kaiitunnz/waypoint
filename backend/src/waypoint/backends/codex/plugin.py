@@ -203,6 +203,7 @@ class CodexPlugin(DefaultLaunchContract):
         supports_slash_compact=True,
         supports_approval_note=False,
         supports_attachments=True,
+        supports_shell_commands=True,
         supports_custom_cli_args=True,
         supports_config_overrides=True,
         # The interactive CLI has no effort flag (see launch_flags).

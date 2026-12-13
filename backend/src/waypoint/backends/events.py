@@ -167,6 +167,11 @@ def description_input(
 # agent, so no consumer treats it as the agent's own tool call.
 USER_SHELL_TOOL = "UserShell"
 USER_SHELL_ITEM_TYPE = "user_shell"
+# On the ``!command`` message recorded when the human runs a command from
+# Waypoint: it stands in for the command until the agent's call shows it.
+USER_SHELL_SENT_KEY = "user_shell"
+# On the note of a command that did not run: the sequence of its message.
+USER_SHELL_REFUSED_KEY = "user_shell_refused"
 
 
 def user_shell_call(
@@ -191,20 +196,24 @@ def user_shell_result(
     output: str,
     method: str,
     *,
-    is_error: bool,
+    is_error: bool | None,
     exit_code: int | None = None,
     duration_ms: int | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The text (the output alone) and metadata of the result event of a human's
-    shell command. ``exit_code`` is absent where the agent reports none."""
+    shell command. ``is_error`` is None for a piece of the output of a command
+    that has not ended, as Codex streams it; the final result sets it. Clients
+    read the command as ended once a result carries it. ``exit_code`` is absent
+    where the agent reports none."""
     metadata: dict[str, Any] = {
         "method": method,
         "item_id": item_id,
         "tool_use_id": item_id,
         "item_type": USER_SHELL_ITEM_TYPE,
         "tool_name": USER_SHELL_TOOL,
-        "is_error": is_error,
     }
+    if is_error is not None:
+        metadata["is_error"] = is_error
     if exit_code is not None:
         metadata["exit_code"] = exit_code
     if duration_ms is not None:

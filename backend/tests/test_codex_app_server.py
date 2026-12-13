@@ -203,6 +203,8 @@ class FakeCodexClient:
                     ]
                 }
             )
+        if method == "thread/shellCommand":
+            return response_model.model_validate({})
         if method in {"thread/turns/list", "thread/items/list"}:
             turns = self._child_thread(params["threadId"]).turns
             if method == "thread/turns/list":

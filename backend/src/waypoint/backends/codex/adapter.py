@@ -796,17 +796,20 @@ class CodexAppServerAdapter:
             )
         params: dict[str, Any] = {"threadId": state.thread_id, "command": command}
 
+        # A command sent during a turn runs inside it, and its stream shows the
+        # command; one sent as the turn ends makes the server open a turn of its
+        # own. So wait for either. The count is read as the request goes out, under
+        # the thread's start lock, so an earlier command's start is not this one's.
+        started = 0
+
         def start() -> None:
+            nonlocal started
+            started = state.user_shell_started
             state.client.request(
                 "thread/shellCommand",
                 params,
                 response_model=ThreadShellCommandResponse,
             )
-
-        # A command sent during a turn runs inside it, and its stream shows the
-        # command; one sent as the turn ends makes the server open a turn of its
-        # own. So wait for either.
-        started = state.user_shell_started
 
         def reported() -> bool:
             return state.user_shell_started > started

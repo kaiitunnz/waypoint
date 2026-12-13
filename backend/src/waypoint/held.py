@@ -137,7 +137,13 @@ class HeldQueue:
                             origin,
                             HeldReason.UNSENT,
                             stranded_at=self._stranded_at(
-                                session_id, request.text, exc.leftover, started, None
+                                session_id,
+                                _typed(
+                                    request.text, isinstance(request, ShellInputRequest)
+                                ),
+                                exc.leftover,
+                                started,
+                                None,
                             ),
                         )
                         raise UnsentMessageKeptError(exc.detail, exc.leftover) from exc
@@ -192,7 +198,7 @@ class HeldQueue:
                     since is not None
                     and since <= submitted_at
                     and not record.attachments
-                    and matches(record.text)
+                    and matches(_typed(record.text, record.shell))
                 ):
                     if self._runtime.storage.take_held_message(record.id):
                         await self._publish(session_id)
@@ -497,7 +503,7 @@ class HeldQueue:
                 elif isinstance(exc, InputNotSubmittedError):
                     stranded_at = self._stranded_at(
                         record.session_id,
-                        record.text,
+                        _typed(record.text, record.shell),
                         exc.leftover,
                         started,
                         record.stranded_at,
@@ -535,7 +541,8 @@ class HeldQueue:
                 # The copy in the input is this message's, unless another held one
                 # accounts for it.
                 accounted = any(
-                    other.stranded_at is not None and other.text == text
+                    other.stranded_at is not None
+                    and _typed(other.text, other.shell) == text
                     for other in self._runtime.storage.list_held_messages(session_id)
                 )
                 return previous or (None if accounted else started)
@@ -583,6 +590,12 @@ class HeldQueue:
         await self._runtime.broadcast.publish(
             self.envelope(session_id), session_id=session_id
         )
+
+
+def _typed(text: str, shell: bool) -> str:
+    """What a held message looks like once typed into a session's input: a
+    command is typed behind a ``!``."""
+    return f"!{text}" if shell else text
 
 
 def _not_found() -> HTTPException:

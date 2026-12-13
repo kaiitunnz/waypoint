@@ -2972,15 +2972,24 @@ class SessionRuntime:
         """Run ``command`` for the human, as the agent's own ``!`` does, or for the
         session that sent it.
 
-        The command is recorded as the human's ``!command`` message, as a plain
-        send of it is, before the agent is called; the clients fold that message
-        into the command's card when the agent's stream shows the command. The
-        status is the agent's to move.
+        The command is recorded as a ``!command`` message, as a plain send of it
+        is, naming the sender where there is one, before the agent is called; the
+        clients fold that message into the command's card when the agent's stream
+        shows the command. The status is the agent's to move.
         """
         self.require_drivable(session_id)
         session, transport = self.require_shell_commands(session_id)
         if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
             session = await self._reattach_session(session)
+        return await self._run_shell(session, transport, command, sender_session_id)
+
+    async def _run_shell(
+        self,
+        session: SessionRecord,
+        transport: ShellCommands,
+        command: str,
+        sender_session_id: str | None,
+    ) -> SessionRecord:
         extra: dict[str, Any] = {USER_SHELL_SENT_KEY: True}
         if sender_session_id:
             sender = self.storage.get_session(sender_session_id)
@@ -3030,10 +3039,18 @@ class SessionRuntime:
         transport = self.transport_for(session)
         if isinstance(request, ShellInputRequest):
             # A command held and delivered as a message is.
+            try:
+                _, shell_transport = self.require_shell_commands(session.id)
+            except HTTPException as exc:
+                # It was held while the session could run it.
+                await self._record_system_event(
+                    session.id, f"Command not run: {exc.detail}"
+                )
+                raise
             if await transport.input_blocked(session):
                 raise InputBlockedError()
-            return await self.run_shell(
-                session.id, request.text, request.sender_session_id
+            return await self._run_shell(
+                session, shell_transport, request.text, request.sender_session_id
             )
         plugin = self.registry.plugin_for(session)
         if transport.is_structured:

@@ -117,6 +117,18 @@ def base_url(settings: Settings) -> str:
     return f"http://{host}:{settings.port}"
 
 
+def _delivered_or_held(payload: dict[str, Any]) -> dict[str, Any]:
+    """The session a send answered with, flagged as held where the target queued it."""
+    session: dict[str, Any] = payload["session"]
+    if "held_message" in payload:
+        return {
+            **session,
+            "send": "held",
+            "held_message_id": payload["held_message"]["id"],
+        }
+    return session
+
+
 class WaypointClient:
     def __init__(
         self,
@@ -553,13 +565,7 @@ class WaypointClient:
                 json=body,
                 timeout=_SEND_TIMEOUT_SECONDS,
             ).json()
-            if "held_message" in payload:
-                return {
-                    **payload["session"],
-                    "send": "held",
-                    "held_message_id": payload["held_message"]["id"],
-                }
-            return payload["session"]
+            return _delivered_or_held(payload)
         except WaypointError as exc:
             if not isinstance(exc.__cause__, httpx.TimeoutException):
                 raise
@@ -589,14 +595,7 @@ class WaypointClient:
             json=body,
             timeout=_SEND_TIMEOUT_SECONDS,
         ).json()
-        session: dict[str, Any] = payload["session"]
-        if "held_message" in payload:
-            return {
-                **session,
-                "send": "held",
-                "held_message_id": payload["held_message"]["id"],
-            }
-        return session
+        return _delivered_or_held(payload)
 
     def answer_question(
         self,

@@ -2,13 +2,20 @@
 go: a focused target, or one on a dialog, holds it until it can run."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from test_held import _build, _client, make_session
 from waypoint.runtime import SessionRuntime
-from waypoint.schemas import EventKind, HeldReason, SessionRecord
+from waypoint.schemas import (
+    EventKind,
+    HeldMessageOrigin,
+    HeldMessageRecord,
+    HeldReason,
+    SessionRecord,
+)
 
 
 class Transport:
@@ -160,3 +167,54 @@ async def test_a_session_that_runs_no_commands_refuses_a_held_one(
     # Refused now, not when a hold ends.
     assert response.status_code == 409
     assert runtime.storage.list_held_messages("s1") == []
+
+
+async def _stranded_command(runtime: SessionRuntime) -> None:
+    now = datetime.now(UTC)
+    runtime.storage.create_held_message(
+        HeldMessageRecord(
+            id="h1",
+            session_id="s1",
+            origin=HeldMessageOrigin.AGENT,
+            sender_session_id="peer",
+            shell=True,
+            text="make",
+            created_at=now,
+            hold_reason=HeldReason.UNSENT,
+            stranded_at=now - timedelta(seconds=5),
+        )
+    )
+
+
+async def test_a_command_left_in_the_input_is_dropped_once_the_human_submits_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, runtime, _, _ = _setup(tmp_path, monkeypatch)
+    await _stranded_command(runtime)
+
+    # The input holds `!make`, so a plain message `make` is not this command.
+    runtime.held.drop_submitted("s1", datetime.now(UTC), lambda text: text == "make")
+    await asyncio.sleep(0.05)
+    assert [r.id for r in runtime.storage.list_held_messages("s1")] == ["h1"]
+
+    runtime.held.drop_submitted("s1", datetime.now(UTC), lambda text: text == "!make")
+    await asyncio.sleep(0.05)
+    assert runtime.storage.list_held_messages("s1") == []
+
+
+async def test_a_held_command_for_a_session_that_stopped_running_commands_is_noted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, runtime, auth, _ = _setup(tmp_path, monkeypatch, focus=True)
+    async with _client(app) as client:
+        held = (await _shell(client, auth)).json()["held_message"]
+        # Its interface changed while it was held.
+        monkeypatch.setattr(runtime, "transport_for", lambda session: object())
+        released = await client.post(
+            f"/api/held-messages/{held['id']}/release", headers=auth
+        )
+    assert released.status_code == 409
+    assert runtime.storage.list_held_messages("s1") == []
+    (note,) = runtime.storage.list_events("s1")
+    assert note.kind == EventKind.SYSTEM_NOTE
+    assert note.text.startswith("Command not run: this session does not run")

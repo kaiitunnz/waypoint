@@ -65,6 +65,7 @@ def _patch_turn(
     monkeypatch: pytest.MonkeyPatch,
     turn_id: str | None,
     on_start: Callable[[], None] | None = None,
+    before_start: Callable[[], None] | None = None,
 ) -> list[tuple[Any, ...]]:
     calls: list[tuple[Any, ...]] = []
 
@@ -76,6 +77,8 @@ def _patch_turn(
         cancelled: threading.Event | None = None,
         reported: Callable[[], bool] | None = None,
     ) -> str | None:
+        if before_start is not None:
+            before_start()
         start()
         if on_start is not None:
             on_start()
@@ -217,6 +220,28 @@ async def test_a_command_during_a_turn_that_is_never_seen_is_unseen(
     # The wait was the full one, since the turn may have ended just before.
     assert calls == [(THREAD, adapter_module.COMPACTION_TURN_TIMEOUT_SECONDS, False)]
     assert state.starting_turns == 0
+
+
+@pytest.mark.asyncio
+async def test_an_earlier_commands_start_is_not_this_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter, _ = await _session([])
+    state = adapter._sessions["sess"]
+    # While this request waits for the thread's start lock, another command, which
+    # held it, starts: only a start after the request goes out is this command's.
+    calls = _patch_turn(
+        monkeypatch,
+        None,
+        before_start=lambda: setattr(
+            state, "user_shell_started", state.user_shell_started + 1
+        ),
+    )
+
+    with pytest.raises(ShellOutputUnavailable):
+        await adapter.run_shell_command("sess", "ls")
+
+    assert calls[0][2] is False
 
 
 @pytest.mark.asyncio

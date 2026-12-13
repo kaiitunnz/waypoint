@@ -15,6 +15,8 @@ export interface UserShellView {
   command: string;
   output: string;
   state: UserShellState;
+  // Why the server refused it, for a command that did not run.
+  reason: string | null;
   // Where the agent reports one.
   exitCode: number | null;
   durationMs: number | null;
@@ -39,10 +41,16 @@ export function isSentShell(event: EventRecord): boolean {
   return event.kind === "user_input" && event.metadata?.user_shell === true;
 }
 
-// The sequence of the message a note says its command did not run for.
-export function refusedShellSequence(event: EventRecord): number | null {
-  const sequence = event.metadata?.user_shell_refused;
-  return typeof sequence === "number" ? sequence : null;
+// The messages the server refused to run as commands, by sequence, with its
+// reason: each is told by a note, which a transcript that leaves notes out still
+// needs to read.
+export function shellRefusals(events: EventRecord[]): Map<number, string> {
+  const refusals = new Map<number, string>();
+  for (const event of events) {
+    const sequence = event.metadata?.user_shell_refused;
+    if (typeof sequence === "number") refusals.set(sequence, event.text.replace(/^Command not run:\s*/, ""));
+  }
+  return refusals;
 }
 
 // The command a message `!command` stands for, else null. A message with
@@ -107,17 +115,19 @@ export function userShellView(pair: ToolPair, live: boolean): UserShellView {
     command: userShellCommand(pair),
     output: result?.text ?? "",
     state,
+    reason: null,
     exitCode: exitCodeOf(result),
     durationMs: durationOf(call, result),
   };
 }
 
 // A command sent from Waypoint that the agent's stream has not shown yet.
-export function sentShellView(event: EventRecord, refused: boolean, live: boolean): UserShellView {
+export function sentShellView(event: EventRecord, refusal: string | null, live: boolean): UserShellView {
   return {
     command: commandKey(event.text.slice(1)),
     output: "",
-    state: refused ? "not_run" : live ? "waiting" : "ended",
+    state: refusal !== null ? "not_run" : live ? "waiting" : "ended",
+    reason: refusal || null,
     exitCode: null,
     durationMs: null,
   };

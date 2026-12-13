@@ -53,6 +53,11 @@
   color: var(--faint);
 }
 
+.reason {
+  margin: 4px 0 0 23px;
+  color: var(--muted);
+}
+
 .inset {
   margin: 6px 0 0 23px;
 }
@@ -84,6 +89,7 @@
     --glyph-gap: 4px;
   }
 
+  .reason,
   .inset {
     margin-left: 16px;
   }

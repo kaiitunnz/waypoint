@@ -66,6 +66,7 @@ export function ShellCard({ view, ts }: ShellCardProps) {
           <Status view={view} />
         </span>
       </div>
+      {view.reason ? <p className={styles.reason}>{view.reason}</p> : null}
       {view.output ? (
         <div className={styles.inset}>
           <FoldedText text={view.output} className={styles.out} />

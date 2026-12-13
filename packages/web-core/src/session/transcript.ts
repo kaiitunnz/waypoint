@@ -14,7 +14,7 @@ import {
   bangCommand,
   isSentShell,
   isUserShellPair,
-  refusedShellSequence,
+  shellRefusals,
   userShellCommand,
   USER_SHELL_TOOL,
 } from "./userShell";
@@ -35,10 +35,10 @@ export interface Repeat {
   until: string;
 }
 
-// A command sent from Waypoint that the agent's stream has not shown: whether the
-// server refused it.
+// A command sent from Waypoint that the agent's stream has not shown: the
+// server's reason where it refused the command.
 export interface SentShell {
-  refused: boolean;
+  refusal: string | null;
 }
 
 export type LeafItem =
@@ -306,7 +306,10 @@ function planDecisionItemId(event: EventRecord): string | null {
   return typeof decision === "string" ? planItemId : null;
 }
 
-export function buildTranscriptItems(events: EventRecord[]): TranscriptItem[] {
+export function buildTranscriptItems(
+  events: EventRecord[],
+  refusals: Map<number, string> = shellRefusals(events),
+): TranscriptItem[] {
   const result: LeafItem[] = [];
   const pairIndex = new Map<string, number>();
   for (const event of events) {
@@ -347,7 +350,7 @@ export function buildTranscriptItems(events: EventRecord[]): TranscriptItem[] {
     item.pair.sequence = Math.max(item.pair.sequence, event.sequence);
   }
 
-  const items = foldShellMessages(result);
+  const items = foldShellMessages(result, refusals);
 
   // "content"      → user messages, agent text, approvals, ask-questions:
   //                  always breaks (and terminates) the current tool run.
@@ -430,18 +433,12 @@ export function buildTranscriptItems(events: EventRecord[]): TranscriptItem[] {
 // command that no earlier message claimed, so the command shows once, as that
 // call's card. A message sent from Waypoint that is not claimed stands for its
 // command, waiting for the agent.
-function foldShellMessages(items: LeafItem[]): LeafItem[] {
+function foldShellMessages(items: LeafItem[], refusals: Map<number, string>): LeafItem[] {
   const unclaimed = new Map<string, number[]>();
   const claimed = new Set<number>();
-  const refused = new Set<number>();
-  for (const item of items) {
-    if (item.kind !== "single") continue;
-    const sequence = refusedShellSequence(item.event);
-    if (sequence !== null) refused.add(sequence);
-  }
   items.forEach((item, index) => {
     if (item.kind === "single") {
-      if (refused.has(item.event.sequence)) return;
+      if (refusals.has(item.event.sequence)) return;
       const command = bangCommand(item.event);
       if (command === null) return;
       const indexes = unclaimed.get(command);
@@ -456,7 +453,7 @@ function foldShellMessages(items: LeafItem[]): LeafItem[] {
   items.forEach((item, index) => {
     if (claimed.has(index)) return;
     if (item.kind === "single" && isSentShell(item.event)) {
-      folded.push({ ...item, shell: { refused: refused.has(item.event.sequence) } });
+      folded.push({ ...item, shell: { refusal: refusals.get(item.event.sequence) ?? null } });
       return;
     }
     folded.push(item);

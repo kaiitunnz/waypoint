@@ -800,7 +800,7 @@ def shell_record_events(
         str(parent or record.get("uuid") or uuid.uuid4().hex),
         _shell_output_text(output[1], output[2]),
         "user.bash_output",
-        is_error=False,
+        ended=True,
     )
     return [(EventKind.TOOL_RESULT, text, metadata)]
 

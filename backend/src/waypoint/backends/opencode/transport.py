@@ -32,8 +32,8 @@ class OpenCodeTransport(TransportAdapter):
         await adapter.send_input(session.id, text, attachments)
 
     async def run_shell_command(self, session: SessionRecord, command: str) -> None:
-        adapter = await self._plugin.session_adapter(self._runtime, session)
         try:
+            adapter = await self._plugin.session_adapter(self._runtime, session)
             await adapter.run_shell(session.id, command)
         except OpenCodeError as exc:
             raise HTTPException(

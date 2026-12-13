@@ -50,22 +50,33 @@ def test_a_command_and_its_output_are_one_pair_of_the_humans() -> None:
     assert call.metadata["tool_input"] == {"command": "echo hi"}
     assert (result.kind, result.text) == (EventKind.TOOL_RESULT, "hi\n")
     assert result.metadata["item_id"] == "u1"
-    assert result.metadata["is_error"] is False
+    # The record ends the command and says nothing of its outcome.
+    assert result.metadata["ended"] is True
+    assert "is_error" not in result.metadata
     # A command moves no status: the model's reply to it does.
     assert call.status is None and result.status is None
     assert "status" not in call.metadata and "status" not in result.metadata
+
+
+def test_a_command_of_several_lines_is_one_command() -> None:
+    command = "echo one\necho two"
+    call, result = _live(_input(command), _output("one\ntwo\n", ""))
+    assert call.kind == EventKind.TOOL_CALL
+    assert call.metadata["tool_input"] == {"command": command}
+    assert call.text == f"$ {command}"
+    assert (result.kind, result.text) == (EventKind.TOOL_RESULT, "one\ntwo\n")
 
 
 def test_stderr_is_shown_with_the_output_and_marks_no_failure() -> None:
     # The records carry no exit status, so nothing is inferred from stderr.
     _, result = _live(_input("make"), _output("built\n", "warning\n"))
     assert result.text == "built\nwarning\n"
-    assert result.metadata["is_error"] is False
+    assert "is_error" not in result.metadata
     assert "exit_code" not in result.metadata
 
     _, only_stderr = _live(_input("false"), _output("", "out1\nerr1\n"))
     assert only_stderr.text == "out1\nerr1\n"
-    assert only_stderr.metadata["is_error"] is False
+    assert "is_error" not in only_stderr.metadata
 
     _, silent = _live(_input("true"), _output("", ""))
     assert silent.text == ""

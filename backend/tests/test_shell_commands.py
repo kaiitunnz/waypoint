@@ -5,9 +5,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 
 from test_held import _build, _client, make_runtime, make_session
 from waypoint.backends.base import ShellCommands
+from waypoint.backends.capabilities import BackendCapabilities
 from waypoint.backends.events import (
     USER_SHELL_TOOL,
     user_shell_call,
@@ -112,8 +114,6 @@ async def test_an_unknown_session_is_not_found(tmp_path: Path) -> None:
 async def test_the_transport_error_reaches_the_caller(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from fastapi import HTTPException
-
     app, runtime, auth = _build(tmp_path)
     _session(runtime)
     transport = ShellTransport(HTTPException(status_code=409, detail="a dialog"))
@@ -131,6 +131,26 @@ async def test_the_transport_error_reaches_the_caller(
         (EventKind.SYSTEM_NOTE, "Command not run: a dialog"),
     ]
     # The note names the message it is about.
+    assert events[1].metadata["user_shell_refused"] == events[0].sequence
+
+
+async def test_any_failure_leaves_the_message_marked_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, runtime, auth = _build(tmp_path)
+    _session(runtime)
+    transport = ShellTransport(RuntimeError("the server did not start"))
+    monkeypatch.setattr(runtime, "transport_for", lambda session: transport)
+    async with _client(app) as client:
+        with pytest.raises(RuntimeError):
+            await client.post(
+                "/api/sessions/s1/shell", json={"command": "ls"}, headers=auth
+            )
+    events = runtime.storage.list_events("s1")
+    assert [(e.kind, e.text) for e in events] == [
+        (EventKind.USER_INPUT, "!ls"),
+        (EventKind.SYSTEM_NOTE, "Command not run: the server did not start"),
+    ]
     assert events[1].metadata["user_shell_refused"] == events[0].sequence
 
 
@@ -187,25 +207,31 @@ def test_a_command_is_a_call_and_result_pair_of_one_item() -> None:
     assert "status" not in call
 
     output, result = user_shell_result(
-        "i1", "boom\n", "x.result", is_error=True, exit_code=2, duration_ms=40
+        "i1",
+        "boom\n",
+        "x.result",
+        ended=True,
+        is_error=True,
+        exit_code=2,
+        duration_ms=40,
     )
     assert output == "boom\n"
     assert result["tool_name"] == USER_SHELL_TOOL
     assert result["item_id"] == "i1"
-    assert result["is_error"] is True
+    assert result["ended"] is True and result["is_error"] is True
     assert (result["exit_code"], result["duration_ms"]) == (2, 40)
     assert "status" not in result
 
-    _, bare = user_shell_result("i1", "", "x.result", is_error=False)
-    assert "exit_code" not in bare
+    _, bare = user_shell_result("i1", "", "x.result", ended=True)
+    assert "exit_code" not in bare and "is_error" not in bare
     assert "duration_ms" not in bare
+    _, piece = user_shell_result("i1", "x", "x.delta", ended=False)
+    assert "ended" not in piece and "is_error" not in piece
     _, no_cwd = user_shell_call("i1", "ls", "x.call")
     assert no_cwd["tool_input"] == {"command": "ls"}
 
 
 def test_the_catalog_names_the_flag() -> None:
-    from waypoint.backends.capabilities import BackendCapabilities
-
     caps: Any = BackendCapabilities(
         is_structured=True, supports_resume=False, supports_shell_commands=True
     )

@@ -648,7 +648,7 @@ async def test_a_shell_command_is_typed_behind_a_bang_and_submitted() -> None:
     assert pane.text == ""
 
 
-async def test_a_shell_command_waits_behind_a_dialog() -> None:
+async def test_a_shell_command_is_refused_while_a_dialog_is_open() -> None:
     transport, tmux, session = _screen_transport(APPROVAL)
     with pytest.raises(InputBlockedError):
         await transport.run_shell_command(session, "ls")

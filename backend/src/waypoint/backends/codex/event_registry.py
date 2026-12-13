@@ -208,6 +208,7 @@ def _command_completed(item: dict[str, Any]) -> Rendered:
             str(item.get("id") or ""),
             output,
             "item/completed",
+            ended=True,
             is_error=item.get("status") in ("failed", "declined") or bool(exit_code),
             exit_code=exit_code,
             duration_ms=duration if isinstance(duration, int) else None,

@@ -196,15 +196,17 @@ def user_shell_result(
     output: str,
     method: str,
     *,
-    is_error: bool | None,
+    ended: bool,
+    is_error: bool | None = None,
     exit_code: int | None = None,
     duration_ms: int | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The text (the output alone) and metadata of the result event of a human's
-    shell command. ``is_error`` is None for a piece of the output of a command
-    that has not ended, as Codex streams it; the final result sets it. Clients
-    read the command as ended once a result carries it. ``exit_code`` is absent
-    where the agent reports none."""
+    shell command. ``ended`` is false for a piece of the output of a command that
+    is still running, as Codex streams it; a result with ``ended`` closes the
+    command. ``is_error`` and ``exit_code`` are absent where the agent reports no
+    outcome (Claude's terminal gives none), and clients then show the command as
+    finished with no mark of success or failure."""
     metadata: dict[str, Any] = {
         "method": method,
         "item_id": item_id,
@@ -212,6 +214,8 @@ def user_shell_result(
         "item_type": USER_SHELL_ITEM_TYPE,
         "tool_name": USER_SHELL_TOOL,
     }
+    if ended:
+        metadata["ended"] = True
     if is_error is not None:
         metadata["is_error"] = is_error
     if exit_code is not None:

@@ -828,12 +828,8 @@ class CodexAppServerAdapter:
         finally:
             state.starting_turns -= 1
         if turn_id is None and not mid_turn:
-            await self._emit_event(
-                state.session_id,
-                EventKind.SYSTEM_NOTE,
-                "Command started; its output is unavailable",
-                {},
-                None,
+            raise RuntimeError(
+                "Codex did not report the command, so its output is unavailable"
             )
 
     async def _adopt_turn(self, state: CodexSessionState, turn_id: str) -> None:
@@ -1225,7 +1221,7 @@ class CodexAppServerAdapter:
             elif method == "item/completed":
                 state.user_shell_item_ids.discard(item_id)
         elif method == COMMAND_OUTPUT_DELTA and item_id in state.user_shell_item_ids:
-            _, markers = user_shell_result(item_id, "", method, is_error=None)
+            _, markers = user_shell_result(item_id, "", method, ended=False)
             metadata.update(markers)
 
     def _log_unknown_method(

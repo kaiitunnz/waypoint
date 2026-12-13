@@ -2971,10 +2971,11 @@ class SessionRuntime:
         )
         try:
             await transport.run_shell_command(session, command)
-        except HTTPException as exc:
+        except Exception as exc:
+            reason = exc.detail if isinstance(exc, HTTPException) else str(exc)
             await self._record_system_event(
                 session.id,
-                f"Command not run: {exc.detail}",
+                f"Command not run: {reason or type(exc).__name__}",
                 metadata={USER_SHELL_REFUSED_KEY: sent.sequence},
             )
             raise

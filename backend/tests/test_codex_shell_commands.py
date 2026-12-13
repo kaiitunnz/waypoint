@@ -3,9 +3,11 @@ streams it, and as a thread read returns it."""
 
 import asyncio
 import threading
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 from openai_codex.generated.v2_all import Turn
 
 from test_codex_app_server import FakeNotification, make_adapter
@@ -13,7 +15,7 @@ from waypoint.backends.codex import adapter as adapter_module
 from waypoint.backends.codex.adapter import CodexBusyError, CodexCompactingError
 from waypoint.backends.codex.command_line import unwrap_shell_command
 from waypoint.backends.codex.history import turns_to_events
-from waypoint.backends.codex.transport import input_http_error
+from waypoint.backends.codex.transport import CodexTransport, input_http_error
 from waypoint.schemas import EventKind, SessionStatus
 
 THREAD = "thread-1"
@@ -123,8 +125,9 @@ async def test_a_command_on_an_idle_thread_streams_its_own_turn(
     assert piece[2]["tool_name"] == "UserShell"
     assert piece[2]["method"] == "item/commandExecution/outputDelta"
     # A piece of the output does not end the command.
-    assert "is_error" not in piece[2]
+    assert "is_error" not in piece[2] and "ended" not in piece[2]
     assert final[2]["method"] == "item/completed"
+    assert final[2]["ended"] is True
     assert final[2]["is_error"] is True
     assert (final[2]["exit_code"], final[2]["duration_ms"]) == (3, 1200)
     # Its turn moved the session as any turn does, and ended it.
@@ -207,19 +210,17 @@ async def test_a_turn_that_ended_during_the_request_is_taken_over(
 
 
 @pytest.mark.asyncio
-async def test_a_command_that_opens_no_turn_is_noted(
+async def test_a_command_that_opens_no_turn_is_refused_as_unreported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     emitted: list = []
     adapter, _ = await _session(emitted)
     _patch_turn(monkeypatch, None)
 
-    await adapter.run_shell_command("sess", "ls")
+    with pytest.raises(RuntimeError, match="output is unavailable"):
+        await adapter.run_shell_command("sess", "ls")
 
-    ((_, kind, text, _, status),) = emitted
-    assert kind == EventKind.SYSTEM_NOTE
-    assert "output is unavailable" in text
-    assert status is None
+    assert emitted == []
     assert adapter._sessions["sess"].starting_turns == 0
 
 
@@ -243,6 +244,13 @@ async def test_a_command_is_refused_while_the_thread_cannot_take_it(
 
     assert calls == []
     assert input_http_error(CodexBusyError("x")).status_code == 409
+
+    # The transport answers a refusal as a 409, which the runtime notes.
+    transport = CodexTransport(None, SimpleNamespace(adapter=adapter))  # type: ignore[arg-type]
+    session: Any = SimpleNamespace(id="sess")
+    with pytest.raises(HTTPException) as refused:
+        await transport.run_shell_command(session, "ls")
+    assert refused.value.status_code == 409
 
 
 @pytest.mark.asyncio

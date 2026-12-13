@@ -284,6 +284,7 @@ def _shell_result(
         shell_id,
         output_text if isinstance(output_text, str) else "",
         method,
+        ended=True,
         is_error=failed,
         exit_code=exit_code,
         duration_ms=_duration_ms(times),

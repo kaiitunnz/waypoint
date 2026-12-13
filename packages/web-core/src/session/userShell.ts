@@ -45,7 +45,7 @@ export interface ShellSender {
   title: string | null;
 }
 
-export function shellSender(event: EventRecord): ShellSender | null {
+function shellSender(event: EventRecord): ShellSender | null {
   const id = event.metadata?.sender_session_id;
   if (typeof id !== "string" || !id) return null;
   const title = event.metadata?.sender_title;

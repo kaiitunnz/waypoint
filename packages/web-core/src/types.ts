@@ -1090,6 +1090,8 @@ export interface HeldMessage {
   origin: HeldMessageOrigin;
   sender_session_id?: string | null;
   sender_title?: string | null;
+  // `text` is a shell command to run.
+  shell?: boolean;
   text: string;
   attachments: string[];
   created_at: string;

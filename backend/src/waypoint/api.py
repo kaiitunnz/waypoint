@@ -82,6 +82,7 @@ from waypoint.schemas import (
     BoardPostRequest,
     DirectorySuggestionsResponse,
     HeldMessageOrigin,
+    HeldMessageRecord,
     InboxBatchDeleteRequest,
     InboxBatchDeleteResponse,
     InboxBlockSubmitRequest,
@@ -131,6 +132,7 @@ from waypoint.schemas import (
     SessionStatus,
     SessionTagsUpdateRequest,
     SessionTitleRequest,
+    ShellInputRequest,
     TaskDockDismissRequest,
     TicketCreateRequest,
     TicketTransitionRequest,
@@ -748,6 +750,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             refreshing=refreshing,
         )
 
+    def _delivery(
+        session_id: str, result: SessionRecord | HeldMessageRecord
+    ) -> dict[str, Any]:
+        """The response to a send that may have been held."""
+        if isinstance(result, SessionRecord):
+            return {"session": result.model_dump(mode="json")}
+        session = context.runtime.get_session(session_id)
+        return {
+            "session": session.model_dump(mode="json"),
+            "held_message": result.model_dump(mode="json"),
+        }
+
     @app.post("/api/sessions/{session_id}/input")
     async def session_input(
         session_id: str,
@@ -757,16 +771,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.sender_session_id is None:
             session = await context.runtime.handle_input(session_id, request)
             return {"session": session.model_dump(mode="json")}
-        result = await context.runtime.held.deliver(
-            session_id, request, HeldMessageOrigin.AGENT
+        return _delivery(
+            session_id,
+            await context.runtime.held.deliver(
+                session_id, request, HeldMessageOrigin.AGENT
+            ),
         )
-        if isinstance(result, SessionRecord):
-            return {"session": result.model_dump(mode="json")}
-        session = context.runtime.get_session(session_id)
-        return {
-            "session": session.model_dump(mode="json"),
-            "held_message": result.model_dump(mode="json"),
-        }
 
     @app.post("/api/sessions/{session_id}/shell")
     async def session_shell(
@@ -774,8 +784,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request: SessionShellRequest,
         _: Annotated[str, Depends(token_dependency())],
     ) -> Any:
-        session = await context.runtime.run_shell(session_id, request.command)
-        return {"session": session.model_dump(mode="json")}
+        if request.sender_session_id is None:
+            session = await context.runtime.run_shell(session_id, request.command)
+            return {"session": session.model_dump(mode="json")}
+        # Refused now, not when a hold ends.
+        context.runtime.require_shell_commands(session_id)
+        command = ShellInputRequest(
+            text=request.command, sender_session_id=request.sender_session_id
+        )
+        return _delivery(
+            session_id,
+            await context.runtime.held.deliver(
+                session_id, command, HeldMessageOrigin.AGENT
+            ),
+        )
 
     @app.post(
         "/api/sessions/{session_id}/presence",

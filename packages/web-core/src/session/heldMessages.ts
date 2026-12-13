@@ -3,7 +3,8 @@ import type { HeldMessage } from "../types";
 export function heldMessageOriginLabel(message: HeldMessage): string {
   if (message.origin === "schedule") return "Scheduled";
   if (message.origin === "wake") return "Wake-up";
-  return `From ${message.sender_title || message.sender_session_id || "a session"}`;
+  const sender = message.sender_title || message.sender_session_id || "a session";
+  return message.shell ? `Command from ${sender}` : `From ${sender}`;
 }
 
 export function messageText(text: string, attached: number): string {
@@ -12,7 +13,7 @@ export function messageText(text: string, attached: number): string {
 }
 
 export function heldMessageText(message: HeldMessage): string {
-  return messageText(message.text, message.attachments.length);
+  return messageText(message.shell ? `$ ${message.text}` : message.text, message.attachments.length);
 }
 
 // `manual`: only the human releases the hold.

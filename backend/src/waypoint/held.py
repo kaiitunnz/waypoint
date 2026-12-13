@@ -1,4 +1,5 @@
-"""Held delivery for agent sends, scheduled firings, and board/inbox wakes.
+"""Held delivery for agent sends (messages and shell commands), scheduled firings,
+and board/inbox wakes.
 
 Each held message records what releases it: the human (Focus, or a send that
 was not submitted), the session's open dialog clearing, the session going idle
@@ -26,6 +27,7 @@ from waypoint.schemas import (
     SessionInputRequest,
     SessionRecord,
     SessionStatus,
+    ShellInputRequest,
 )
 from waypoint.transports import (
     InputBlockedError,
@@ -242,6 +244,7 @@ class HeldQueue:
             origin=origin,
             sender_session_id=request.sender_session_id,
             sender_title=self._title_of(request.sender_session_id),
+            shell=isinstance(request, ShellInputRequest),
             text=request.text,
             submit=request.submit,
             command=request.command,
@@ -454,12 +457,18 @@ class HeldQueue:
 
     async def _deliver_claimed(self, record: HeldMessageRecord) -> None:
         self._in_flight[record.id] = record.session_id
-        request = SessionInputRequest(
-            text=record.text,
-            submit=record.submit,
-            command=record.command,
-            items=record.items,
-            attachments=record.attachments or None,
+        request = (
+            ShellInputRequest(
+                text=record.text, sender_session_id=record.sender_session_id
+            )
+            if record.shell
+            else SessionInputRequest(
+                text=record.text,
+                submit=record.submit,
+                command=record.command,
+                items=record.items,
+                attachments=record.attachments or None,
+            )
         )
         try:
             try:

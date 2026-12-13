@@ -26,10 +26,17 @@ view, then send again unless the agent already got this message.
 waypoint sessions shell <session-id> <command>
 ```
 
-Runs `<command>` in the session's folder as the human's, the way `!` does in the
-agent's own UI. The command runs outside the session's sandbox and approvals. The
-transcript shows the command and its output as the human's, and the agent's model
-sees the output. The call returns once the agent has accepted the command, not
+Runs `<command>` in the session's folder, the way `!` does in the agent's own UI.
+The command runs outside the session's sandbox and approvals. The transcript
+shows the command and its output, and the agent's model sees the output.
+
+A command sent from another session (`--sender-session-id`, which defaults to
+`$WAYPOINT_SESSION_ID`) goes the way that session's messages go: the target holds
+it, reported as `"send": "held"` with a `held_message_id`, while it is in Focus,
+on a dialog or restoring, and runs it once the hold ends. Held commands are
+listed, released and cancelled with the held messages below, and its card names
+the sending session. The human's own command, from the composer or with no
+sender, runs at once. The call returns once the agent has accepted the command, not
 when it ends, and prints the session; read the output with `sessions events`. It
 works on `claude_tty`, Codex and OpenCode sessions; headless Claude and tmux
 sessions answer `409`. A session that cannot take a command now refuses it with

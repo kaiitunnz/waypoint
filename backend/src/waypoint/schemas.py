@@ -1545,9 +1545,18 @@ class SessionInputRequest(BaseModel):
 
 
 class SessionShellRequest(BaseModel):
-    """A shell command the human runs in the session."""
+    """A shell command run in the session: the human's, or another session's."""
 
     command: str = Field(min_length=1, pattern=r"\S")
+    # The sending session, stamped by the CLI from ``WAYPOINT_SESSION_ID``. A
+    # command from a session is delivered as its messages are: a focused target
+    # holds it.
+    sender_session_id: str | None = None
+
+
+class ShellInputRequest(SessionInputRequest):
+    """A shell command delivered as a message is, through the held queue: its
+    ``text`` is the command."""
 
 
 class SessionApprovalRequest(BaseModel):
@@ -1939,6 +1948,8 @@ class HeldMessageRecord(BaseModel):
     origin: HeldMessageOrigin
     sender_session_id: str | None = None
     sender_title: str | None = None
+    # ``text`` is a shell command to run, not a message to send.
+    shell: bool = False
     text: str = ""
     submit: bool = True
     command: SessionCommandInvocation | None = None

@@ -2188,22 +2188,37 @@ def sessions_shell(
     ctx: typer.Context,
     session_id: Annotated[str, typer.Argument()],
     command: Annotated[str, typer.Argument()],
+    sender_session_id: Annotated[
+        str | None,
+        typer.Option(
+            envvar="WAYPOINT_SESSION_ID",
+            help="Sending session id; defaults to $WAYPOINT_SESSION_ID. A target "
+            "in Focus holds a command that carries one, as it holds a message.",
+        ),
+    ] = None,
 ) -> None:
     """Run a shell command in a session, as the agent's own ``!`` does.
 
-    The command runs in the session's folder as the human's, not the agent's. The
-    agent runs it its own way and its model sees the output; read it from the
-    transcript (`sessions events`). A command sent during a turn is handled as the
-    agent does: the Claude terminal queues it until the turn ends, Codex and
-    OpenCode run it at once. Refused with 409 for a session that does not run
-    shell commands (headless Claude, tmux) and for one that cannot take it now
-    (a dialog or an approval is waiting, or Codex is compacting). A
-    ``Command sent`` note in the transcript means the agent took the command but
-    its output may not appear: do not send it again.
+    The command runs in the session's folder, as the human's when sent with no
+    sender and as the sending session's otherwise. A command with a sender goes
+    the way its messages do: a target in Focus, on a dialog or being restored
+    holds it, and reports ``{"session": {..., "send": "held",
+    "held_message_id": ...}}``. The agent runs it its own way and its model sees
+    the output; read it from the transcript (`sessions events`). A command sent
+    during a turn is handled as the agent does: the Claude terminal queues it
+    until the turn ends, Codex and OpenCode run it at once. Refused with 409 for
+    a session that does not run shell commands (headless Claude, tmux) and for
+    one that cannot take it now (a dialog or an approval is waiting, or Codex is
+    compacting). A ``Command sent`` note in the transcript means the agent took
+    the command but its output may not appear: do not send it again.
     """
     result = _run_client(
         _settings_from_ctx(ctx),
-        lambda c: {"session": c.run_shell(session_id, command)},
+        lambda c: {
+            "session": c.run_shell(
+                session_id, command, sender_session_id=sender_session_id
+            )
+        },
     )
     typer.echo(json.dumps(result, indent=2))
 

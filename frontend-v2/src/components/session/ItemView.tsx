@@ -15,7 +15,7 @@ import {
   type TranscriptItem,
 } from "@waypoint/web-core/session/transcript";
 import { runCallsOf } from "@waypoint/web-core/session/turns";
-import { sentShellView, userShellView } from "@waypoint/web-core/session/userShell";
+import { sentShellView, type ShellSender, userShellView } from "@waypoint/web-core/session/userShell";
 import type { EventRecord } from "@waypoint/web-core/types";
 
 import { AnswerCard } from "./cards/AnswerCard";
@@ -114,9 +114,9 @@ function Single({
   }
 }
 
-function UserShell({ pair }: { pair: ToolPair }) {
+function UserShell({ pair, sentBy }: { pair: ToolPair; sentBy: ShellSender | null }) {
   const { commandsRun } = useSessionContext();
-  return <ShellCard view={userShellView(pair, commandsRun)} ts={pair.call?.ts ?? pair.ts} />;
+  return <ShellCard view={userShellView(pair, commandsRun, sentBy)} ts={pair.call?.ts ?? pair.ts} />;
 }
 
 export function ItemView({ item, first, live }: ItemViewProps) {
@@ -130,7 +130,7 @@ export function ItemView({ item, first, live }: ItemViewProps) {
       if (calls.length > 0) return <ToolRun items={calls} working={live} />;
       const kind = pairCardKindOf(item.pair);
       if (kind === "send_file") return <SentFiles event={primaryEvent(item)} />;
-      if (kind === "user_shell") return <UserShell pair={item.pair} />;
+      if (kind === "user_shell") return <UserShell pair={item.pair} sentBy={item.sentBy ?? null} />;
       return item.pair.call ? <AskCard event={item.pair.call} /> : null;
     }
     case "single":

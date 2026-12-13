@@ -18,6 +18,14 @@
   opacity: 0.75;
 }
 
+/* The session that sent the command, over it. */
+.from {
+  margin: 0 0 2px;
+  color: var(--muted);
+  font-size: var(--f-stamp);
+  line-height: 14px;
+}
+
 .head {
   display: grid;
   grid-template-columns: var(--glyph-column) minmax(0, 1fr) auto;

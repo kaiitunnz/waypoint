@@ -2491,8 +2491,8 @@ def test_sessions_shell_posts_the_command_and_prints_the_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("WAYPOINT_TOKEN", "t")
-    # An agent's own session id is not sent: only the human runs commands.
-    monkeypatch.setenv("WAYPOINT_SESSION_ID", "peer")
+    # With no session id the command is the human's, and carries no sender.
+    monkeypatch.delenv("WAYPOINT_SESSION_ID", raising=False)
     seen: list[tuple[str, dict[str, Any]]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -2518,6 +2518,36 @@ def test_sessions_shell_posts_the_command_and_prints_the_session(
     assert result.exit_code == 0, result.output
     assert seen == [("/api/sessions/s1/shell", {"command": "ls -l | wc -l"})]
     assert json.loads(result.output) == {"session": {"id": "s1", "status": "idle"}}
+
+
+def test_sessions_shell_stamps_the_sender_and_reports_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WAYPOINT_TOKEN", "t")
+    monkeypatch.setenv("WAYPOINT_SESSION_ID", "peer")
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(
+            200, json={"session": {"id": "s1"}, "held_message": {"id": "h1"}}
+        )
+
+    def fake_client(settings: Settings, **_: object) -> WaypointClient:
+        http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://t")
+        return WaypointClient(settings, token="t", client=http)
+
+    monkeypatch.setattr("waypoint.cli.WaypointClient", fake_client)
+    base = ["--config", str(_config(tmp_path)), "sessions", "shell", "s1", "ls"]
+    result = runner.invoke(app, base)
+    assert result.exit_code == 0, result.output
+    assert seen == [{"command": "ls", "sender_session_id": "peer"}]
+    assert json.loads(result.output) == {
+        "session": {"id": "s1", "send": "held", "held_message_id": "h1"}
+    }
+    # An explicit sender wins over the environment's.
+    runner.invoke(app, [*base, "--sender-session-id", "other"])
+    assert seen[-1]["sender_session_id"] == "other"
 
 
 def test_sessions_shell_reports_a_session_that_does_not_run_commands(

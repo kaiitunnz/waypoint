@@ -8,6 +8,7 @@ import {
   bangCommand,
   isUserShellEvent,
   sentShellView,
+  type ShellSender,
   userShellView,
 } from "./userShell";
 import { deriveTranscript } from "./transcriptView";
@@ -87,6 +88,7 @@ describe("how a command stands", () => {
       output: "ok\n",
       state: "done",
       reason: null,
+      sender: null,
       exitCode: 0,
       durationMs: 1500,
     });
@@ -221,6 +223,27 @@ describe("a command sent from Waypoint", () => {
     expect(items.map((item) => item.kind)).toEqual(["single", "pair"]);
     expect(items[0]).toMatchObject({ event: { sequence: 1 } });
     expect((items[0] as LeafItem & { shell?: unknown }).shell).toBeUndefined();
+  });
+
+  it("names the session that sent a command, on its waiting card and on the pair that replaces it", () => {
+    const from = { user_shell: true, sender_session_id: "s9", sender_title: "Lead" };
+    const message = sent(1, "make", from);
+    expect(sentShellView(message, null, true).sender).toBe("Lead");
+    expect(sentShellView(sent(1, "make", { ...from, sender_title: null }), null, true).sender).toBe("s9");
+    expect(sentShellView(sent(1, "make"), null, true).sender).toBeNull();
+
+    const items = buildTranscriptItems([
+      message,
+      shellCall(2, "c1", "make"),
+      shellResult(3, "c1", "ok", { ended: true, is_error: false }),
+    ]);
+    expect(items).toHaveLength(1);
+    const [pair] = items as LeafItem[];
+    expect(pair).toMatchObject({ kind: "pair", sentBy: { id: "s9", title: "Lead" } });
+    expect(userShellView((pair as { pair: ToolPair }).pair, true, (pair as { sentBy: ShellSender }).sentBy).sender).toBe("Lead");
+    // The human's own command names no one.
+    const own = buildTranscriptItems([sent(1, "make"), shellCall(2, "c1", "make")]);
+    expect((own[0] as { sentBy?: unknown }).sentBy).toBeUndefined();
   });
 
   it("folds a plain !command message into the card of the command it ran, whatever spelling", () => {

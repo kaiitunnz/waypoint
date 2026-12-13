@@ -61,6 +61,7 @@ interface ShellCardProps {
 export function ShellCard({ view, ts }: ShellCardProps) {
   return (
     <div className={cx(styles.card, view.state === "not_run" && styles.refused)} role="group" aria-label="Command">
+      {view.sender ? <p className={styles.from}>From {view.sender}</p> : null}
       <div className={styles.head}>
         <ShellPrompt className={styles.prompt} />
         <div className={styles.command}>

@@ -15,7 +15,9 @@ import {
   isSentShell,
   isUserShellPair,
   shellNotes,
+  shellSender,
   type ShellNote,
+  type ShellSender,
   userShellCommand,
   USER_SHELL_TOOL,
 } from "./userShell";
@@ -44,7 +46,8 @@ export interface SentShell {
 
 export type LeafItem =
   | { kind: "single"; event: EventRecord; repeat?: Repeat; shell?: SentShell }
-  | { kind: "pair"; event: EventRecord; pair: ToolPair };
+  // `sentBy`: the session that sent the human's command this pair is.
+  | { kind: "pair"; event: EventRecord; pair: ToolPair; sentBy?: ShellSender };
 
 export type TranscriptItem =
   | LeafItem
@@ -438,6 +441,8 @@ export function buildTranscriptItems(
 function foldShellMessages(items: LeafItem[], notes: Map<number, ShellNote>): LeafItem[] {
   const unclaimed = new Map<string, { sent: number[]; plain: number[] }>();
   const claimed = new Set<number>();
+  // The sender of the message each pair took over, by the pair's index.
+  const senders = new Map<number, ShellSender>();
   items.forEach((item, index) => {
     if (item.kind === "single") {
       if (notes.has(item.event.sequence)) return;
@@ -452,7 +457,12 @@ function foldShellMessages(items: LeafItem[], notes: Map<number, ShellNote>): Le
     } else if (isUserShellPair(item.pair)) {
       const waiting = unclaimed.get(userShellCommand(item.pair));
       const earlier = waiting?.sent.shift() ?? waiting?.plain.shift();
-      if (earlier !== undefined) claimed.add(earlier);
+      if (earlier !== undefined) {
+        claimed.add(earlier);
+        const message = items[earlier];
+        const sender = message.kind === "single" ? shellSender(message.event) : null;
+        if (sender) senders.set(index, sender);
+      }
     }
   });
   const folded: LeafItem[] = [];
@@ -462,7 +472,8 @@ function foldShellMessages(items: LeafItem[], notes: Map<number, ShellNote>): Le
       folded.push({ ...item, shell: { note: notes.get(item.event.sequence) ?? null } });
       return;
     }
-    folded.push(item);
+    const sentBy = senders.get(index);
+    folded.push(item.kind === "pair" && sentBy ? { ...item, sentBy } : item);
   });
   return folded;
 }

@@ -15,6 +15,8 @@ export type UserShellState = "waiting" | "running" | "done" | "failed" | "finish
 
 export interface UserShellView {
   command: string;
+  // The session that sent the command, where it was not the human.
+  sender: string | null;
   output: string;
   state: UserShellState;
   // What the server said of a command that did not run or whose output is unseen.
@@ -35,6 +37,23 @@ export function isUserShellEvent(event: EventRecord | null | undefined): boolean
 
 export function isUserShellPair(pair: ToolPair): boolean {
   return isUserShellEvent(pair.call) || isUserShellEvent(pair.result);
+}
+
+// The session that sent a command another session ran, as its message names it.
+export interface ShellSender {
+  id: string;
+  title: string | null;
+}
+
+export function shellSender(event: EventRecord): ShellSender | null {
+  const id = event.metadata?.sender_session_id;
+  if (typeof id !== "string" || !id) return null;
+  const title = event.metadata?.sender_title;
+  return { id, title: typeof title === "string" && title ? title : null };
+}
+
+function senderLabel(sender: ShellSender | null): string | null {
+  return sender ? (sender.title ?? sender.id) : null;
 }
 
 // The `!command` message the shell action records when the human runs a command
@@ -116,7 +135,7 @@ function durationOf(call: EventRecord | null, result: EventRecord | null): numbe
   return Number.isFinite(span) && span >= 0 ? span : null;
 }
 
-export function userShellView(pair: ToolPair, live: boolean): UserShellView {
+export function userShellView(pair: ToolPair, live: boolean, sender: ShellSender | null = null): UserShellView {
   const { call, result } = pair;
   let state: UserShellState;
   if (!ended(result)) state = live ? "running" : "ended";
@@ -125,6 +144,7 @@ export function userShellView(pair: ToolPair, live: boolean): UserShellView {
   else state = "finished";
   return {
     command: userShellCommand(pair),
+    sender: senderLabel(sender),
     output: result?.text ?? "",
     state,
     reason: null,
@@ -140,6 +160,7 @@ export function sentShellView(event: EventRecord, note: ShellNote | null, live: 
   else state = live ? "waiting" : "ended";
   return {
     command: commandKey(event.text.slice(1)),
+    sender: senderLabel(shellSender(event)),
     output: "",
     state,
     reason: note?.reason || null,

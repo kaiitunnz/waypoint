@@ -61,6 +61,8 @@ from waypoint.backends.capabilities import BackendCapabilities
 from waypoint.backends.completions import static_slash_completions
 from waypoint.backends.events import (
     USER_SHELL_REFUSED_KEY,
+    USER_SHELL_SENDER_KEY,
+    USER_SHELL_SENDER_TITLE_KEY,
     USER_SHELL_SENT_KEY,
     USER_SHELL_UNSEEN_KEY,
 )
@@ -152,6 +154,7 @@ from waypoint.schemas import (
     SessionRecord,
     SessionSource,
     SessionStatus,
+    ShellInputRequest,
     TokenUsageInit,
     TokenUsageRecord,
     TransportSettingsOption,
@@ -2950,29 +2953,41 @@ class SessionRuntime:
     ) -> SessionRecord:
         return await self.dispatch_input(await self.prepare_input(session_id, request))
 
-    async def run_shell(self, session_id: str, command: str) -> SessionRecord:
-        """Run ``command`` for the human, as the agent's own ``!`` does.
-
-        The command is recorded as the human's ``!command`` message, as a plain
-        send of it is, before the agent is called; the clients fold that message
-        into the command's card when the agent's stream shows the command. The
-        status is the agent's to move.
-        """
-        session = self.require_drivable(session_id)
+    def require_shell_commands(
+        self, session_id: str
+    ) -> tuple[SessionRecord, ShellCommands]:
+        """The session and its transport, if the transport runs shell commands."""
+        session = self.get_session(session_id)
         transport = self.transport_for(session)
         if not isinstance(transport, ShellCommands):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="this session does not run shell commands",
             )
+        return session, transport
+
+    async def run_shell(
+        self, session_id: str, command: str, sender_session_id: str | None = None
+    ) -> SessionRecord:
+        """Run ``command`` for the human, as the agent's own ``!`` does, or for the
+        session that sent it.
+
+        The command is recorded as the human's ``!command`` message, as a plain
+        send of it is, before the agent is called; the clients fold that message
+        into the command's card when the agent's stream shows the command. The
+        status is the agent's to move.
+        """
+        self.require_drivable(session_id)
+        session, transport = self.require_shell_commands(session_id)
         if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
             session = await self._reattach_session(session)
+        extra: dict[str, Any] = {USER_SHELL_SENT_KEY: True}
+        if sender_session_id:
+            sender = self.storage.get_session(sender_session_id)
+            extra[USER_SHELL_SENDER_KEY] = sender_session_id
+            extra[USER_SHELL_SENDER_TITLE_KEY] = sender.title if sender else None
         sent = await self._record_user_event(
-            session.id,
-            f"!{command}",
-            True,
-            status=None,
-            extra_metadata={USER_SHELL_SENT_KEY: True},
+            session.id, f"!{command}", True, status=None, extra_metadata=extra
         )
         try:
             await transport.run_shell_command(session, command)
@@ -3013,6 +3028,13 @@ class SessionRuntime:
         request = prepared.request
         attachments = prepared.attachments
         transport = self.transport_for(session)
+        if isinstance(request, ShellInputRequest):
+            # A command held and delivered as a message is.
+            if await transport.input_blocked(session):
+                raise InputBlockedError()
+            return await self.run_shell(
+                session.id, request.text, request.sender_session_id
+            )
         plugin = self.registry.plugin_for(session)
         if transport.is_structured:
             request = self._trust_server_completion_invocation(session, request)

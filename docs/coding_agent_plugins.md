@@ -776,8 +776,16 @@ id. `POST /api/sessions/{id}/shell` (`{"command": "..."}`, the same as
 `waypoint sessions shell`) answers 409 for a session whose transport lacks the
 protocol, and raises the transport's own `HTTPException` where the agent cannot
 take a command now. A transport that sent the command but knows the agent's
-stream will not, or may not, show it raises `ShellOutputUnavailable`: the call succeeds, and
-the runtime notes it. An exited session is reattached as `/input` does.
+stream will not, or may not, show it raises `ShellOutputUnavailable`: the call
+succeeds, and the runtime notes it. An exited session is reattached as `/input`
+does.
+
+A request with `sender_session_id` (the CLI stamps `$WAYPOINT_SESSION_ID`) is
+delivered through the held queue as an agent's message is, with a held record
+that has `shell` set and the command as its `text`: Focus, a dialog or a restore
+hold it, and `release` runs it with the runtime's `run_shell`. The message that
+`run_shell` records then carries `sender_session_id` and `sender_title`. A
+request with no sender is the human's and runs at once.
 
 The agent's own stream shows the command and its output. The transport never
 records them; its normalizer turns them into one `tool_call` and `tool_result`

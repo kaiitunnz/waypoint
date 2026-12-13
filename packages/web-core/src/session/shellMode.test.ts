@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  EMPTY_SHELL_FIELD,
   shellCommandOf,
   shellDraftOf,
   shellFieldAfterEdit,
   shellFieldAfterKey,
   shellFieldFromDraft,
 } from "./shellMode";
+
+const EMPTY_SHELL_FIELD = { shell: false, text: "" };
 
 describe("entering shell mode", () => {
   it("takes a ! typed at the start of the field, where the session offers commands", () => {

@@ -1,5 +1,6 @@
 // Shell mode of the composer: the field takes a command to run, not a message.
-// The mode is the field's own state; the command text never holds its `!`.
+// The draft holds the mode as its leading `!`; a `ShellField` is the draft read
+// as a mode and the command after its `!`.
 
 export interface ShellField {
   shell: boolean;
@@ -8,7 +9,7 @@ export interface ShellField {
 
 const SHELL_MARK = "!";
 
-export const EMPTY_SHELL_FIELD: ShellField = { shell: false, text: "" };
+const EMPTY_SHELL_FIELD: ShellField = { shell: false, text: "" };
 
 // The field after its text was edited to `next`. A `!` at the start of the field,
 // typed or pasted, turns shell mode on where the session offers commands and

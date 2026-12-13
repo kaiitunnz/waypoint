@@ -39,7 +39,6 @@ from waypoint.backends.claude_code.models import (
     claude_context_window_for_model,
 )
 from waypoint.backends.claude_code.normalize import (
-    ShellCalls,
     build_peer_message_metadata,
     build_task_notification_metadata,
     call_summary,
@@ -49,6 +48,7 @@ from waypoint.backends.claude_code.normalize import (
     parse_peer_message,
     parse_task_notification,
     progress_event_metadata,
+    shell_record_events,
     starts_with_peer_element,
     stringify_tool_result,
     task_notification_dedup_key,
@@ -129,7 +129,6 @@ class _ImportState:
     queued_peer_messages: Counter[str] = field(default_factory=Counter)
     abort: TurnAbortTracker = field(default_factory=TurnAbortTracker)
     question_ids: set[str] = field(default_factory=set)
-    shell_calls: ShellCalls = field(default_factory=ShellCalls)
 
 
 def token_usage_records_from_history(
@@ -314,7 +313,7 @@ def _convert_user(
 ) -> list[EventRecord]:
     message: dict[str, Any] = record.get("message") or {}
     content = message.get("content")
-    if shell := state.shell_calls.record_events(record):
+    if shell := shell_record_events(record):
         return [
             _event(session_id, ts, kind, text, meta, None) for kind, text, meta in shell
         ]

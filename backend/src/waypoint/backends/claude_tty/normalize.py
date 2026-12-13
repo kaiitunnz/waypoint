@@ -51,7 +51,6 @@ from typing import Any
 from waypoint.backends.claude_code.normalize import (
     SEND_USER_FILE_TOOL,
     TASK_TOOL_NAMES,
-    ShellCalls,
     TaskListTracker,
     build_peer_message_metadata,
     build_task_notification_metadata,
@@ -66,6 +65,7 @@ from waypoint.backends.claude_code.normalize import (
     progress_event_metadata,
     sent_user_file_paths,
     shell_input_command,
+    shell_record_events,
     starts_with_peer_element,
     stringify_tool_result,
     task_notification_dedup_key,
@@ -163,8 +163,6 @@ class TranscriptNormalizer:
         self._file_edit_tool_use_ids: set[str] = set()
         self._abort = TurnAbortTracker()
         self.expected_interrupt = ExpectedInterrupt()
-        # ``!`` commands whose output record has not arrived.
-        self._shell_calls = ShellCalls()
 
     def process_record(self, record: dict[str, Any]) -> list[NormalizedEvent]:
         rec_type = record.get("type")
@@ -514,7 +512,7 @@ class TranscriptNormalizer:
 
         # The human's ``!`` command and its output. The call is not recorded at
         # the input boundary: the TUI's own record is its only record.
-        if shell := self._shell_calls.record_events(record):
+        if shell := shell_record_events(record):
             return [
                 NormalizedEvent(kind, text, meta, None) for kind, text, meta in shell
             ]

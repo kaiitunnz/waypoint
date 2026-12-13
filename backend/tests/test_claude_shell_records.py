@@ -87,11 +87,6 @@ def test_the_output_pairs_with_the_command_it_follows_by_parent() -> None:
     assert out_first.metadata["item_id"] == "c1"
 
 
-def test_an_output_whose_parent_is_unknown_pairs_with_the_one_open_command() -> None:
-    _, result = _live(_input("echo hi", "c1"), _output("hi\n", "", parent="other"))
-    assert result.metadata["item_id"] == "c1"
-
-
 def test_an_output_with_no_command_to_pair_keeps_its_parent_id() -> None:
     # A tailer that restarted between the two records.
     (result,) = _live(_output("hi\n", "", parent="c1"))

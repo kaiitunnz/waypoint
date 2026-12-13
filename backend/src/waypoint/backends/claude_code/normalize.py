@@ -780,44 +780,29 @@ def shell_input_command(content: Any) -> str | None:
     return match[1] if match else None
 
 
-@dataclass
-class ShellCalls:
-    """The ``!`` commands of a transcript that have no output record yet, so the
-    output record can be paired with its command. Live tailing, the tailer's
-    replay and history import each hold one."""
-
-    open: dict[str, None] = field(default_factory=dict)
-
-    def record_events(
-        self, record: dict[str, Any]
-    ) -> list[tuple[EventKind, str, dict[str, Any]]]:
-        """The call or result event of a ``!`` record, none for another record."""
-        content = (record.get("message") or {}).get("content")
-        if (command := shell_input_command(content)) is not None:
-            item_id = str(record.get("uuid") or uuid.uuid4().hex)
-            self.open[item_id] = None
-            text, metadata = user_shell_call(item_id, command, "user.bash_input")
-            return [(EventKind.TOOL_CALL, text, metadata)]
-        if not isinstance(content, str) or not (
-            output := _SHELL_OUTPUT_RE.fullmatch(content)
-        ):
-            return []
-        stdout, stderr = output[1], output[2]
-        parent = record.get("parentUuid")
-        if isinstance(parent, str) and parent in self.open:
-            item_id = parent
-        elif len(self.open) == 1:
-            item_id = next(iter(self.open))
-        else:
-            item_id = parent if isinstance(parent, str) else uuid.uuid4().hex
-        self.open.pop(item_id, None)
-        text, metadata = user_shell_result(
-            item_id,
-            _shell_output_text(stdout, stderr),
-            "user.bash_output",
-            is_error=False,
-        )
-        return [(EventKind.TOOL_RESULT, text, metadata)]
+def shell_record_events(
+    record: dict[str, Any],
+) -> list[tuple[EventKind, str, dict[str, Any]]]:
+    """The call or result event of a ``!`` record, none for another record. The
+    call's id is its record's uuid, and the output record names it as its parent,
+    so the pair needs no state."""
+    content = (record.get("message") or {}).get("content")
+    if (command := shell_input_command(content)) is not None:
+        item_id = str(record.get("uuid") or uuid.uuid4().hex)
+        text, metadata = user_shell_call(item_id, command, "user.bash_input")
+        return [(EventKind.TOOL_CALL, text, metadata)]
+    if not isinstance(content, str) or not (
+        output := _SHELL_OUTPUT_RE.fullmatch(content)
+    ):
+        return []
+    parent = record.get("parentUuid")
+    text, metadata = user_shell_result(
+        str(parent or record.get("uuid") or uuid.uuid4().hex),
+        _shell_output_text(output[1], output[2]),
+        "user.bash_output",
+        is_error=False,
+    )
+    return [(EventKind.TOOL_RESULT, text, metadata)]
 
 
 def _shell_output_text(stdout: str, stderr: str) -> str:

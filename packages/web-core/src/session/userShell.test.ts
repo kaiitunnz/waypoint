@@ -110,11 +110,6 @@ describe("how a command stands", () => {
     expect(view.durationMs).toBe(8000);
   });
 
-  it("takes its duration from the events where the agent gives none", () => {
-    const result = shellResult(9, "c1", "x", { ended: true, is_error: false });
-    expect(userShellView(pairOf(call, result), true).durationMs).toBe(8000);
-  });
-
   it("is over once its session has exited", () => {
     expect(userShellView(pairOf(call, null), false).state).toBe("ended");
   });

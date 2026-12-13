@@ -10,12 +10,11 @@ import {
   primaryEvent,
   type LeafItem,
   type Repeat,
-  type SentShell,
   type ToolPair,
   type TranscriptItem,
 } from "@waypoint/web-core/session/transcript";
 import { runCallsOf } from "@waypoint/web-core/session/turns";
-import { sentShellView, type ShellSender, userShellView } from "@waypoint/web-core/session/userShell";
+import { type SentShell, sentShellView, type ShellSender, userShellView } from "@waypoint/web-core/session/userShell";
 import type { EventRecord } from "@waypoint/web-core/types";
 
 import { AnswerCard } from "./cards/AnswerCard";
@@ -70,7 +69,7 @@ function Single({
   repeat?: Repeat;
   shell?: SentShell;
 }) {
-  const { full, structured, commandsRun } = useSessionContext();
+  const { full, structured, exited } = useSessionContext();
   if (!structured) return <HeuristicCard event={event} />;
   switch (cardKindOf(event)) {
     case "user_message":
@@ -79,7 +78,7 @@ function Single({
       return <AnswerCard event={event} first={first} />;
     case "user_shell":
       // The command as sent, until the agent's own record of it replaces it.
-      return shell ? <ShellCard view={sentShellView(event, shell.note, commandsRun)} ts={event.ts} /> : null;
+      return shell ? <ShellCard view={sentShellView(event, shell.note, !exited)} ts={event.ts} /> : null;
     case "agent_message":
       return <Bubble tone="agent" first={first} text={event.text} ts={event.ts} attachments={attachmentSpecsFor(event)} />;
     case "status":
@@ -115,8 +114,8 @@ function Single({
 }
 
 function UserShell({ pair, sentBy }: { pair: ToolPair; sentBy: ShellSender | null }) {
-  const { commandsRun } = useSessionContext();
-  return <ShellCard view={userShellView(pair, commandsRun, sentBy)} ts={pair.call?.ts ?? pair.ts} />;
+  const { exited } = useSessionContext();
+  return <ShellCard view={userShellView(pair, !exited, sentBy)} ts={pair.call?.ts ?? pair.ts} />;
 }
 
 export function ItemView({ item, first, live }: ItemViewProps) {

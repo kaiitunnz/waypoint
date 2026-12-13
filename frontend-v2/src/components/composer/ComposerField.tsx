@@ -9,7 +9,13 @@ import { useFileMentions } from "@waypoint/web-core/hooks/use-file-mentions";
 import { useAttachments } from "@waypoint/web-core/hooks/useAttachments";
 import { useFileDragVisible } from "@waypoint/web-core/hooks/useFileDragVisible";
 import { useSessionDraft } from "@waypoint/web-core/hooks/useSessionDraft";
-import { shellDraftOf, shellFieldAfterEdit, shellFieldAfterKey, shellFieldFromDraft } from "@waypoint/web-core/session/shellMode";
+import {
+  shellCommandOf,
+  shellDraftOf,
+  shellFieldAfterEdit,
+  shellFieldAfterKey,
+  shellFieldFromDraft,
+} from "@waypoint/web-core/session/shellMode";
 import type { SessionAttachment, SessionRecord } from "@waypoint/web-core/types";
 
 import { useToast } from "@/components/ui/Toast";
@@ -94,10 +100,10 @@ export function useComposerField({
     draft,
     setDraft,
     shell: shellField.shell,
-    // What the field shows: the command, or the message.
+    shellCommand: shellCommandOf(shellField),
     text: shellField.text,
     onEdit: (value: string) => setDraft(shellDraftOf(shellFieldAfterEdit(shellField, value, shells))),
-    // Backspace on an empty field and Escape leave shell mode. True when the key did.
+    // True when the key changed the mode.
     handleShellKey: (event: KeyboardEvent<HTMLTextAreaElement>) => {
       const next = shellFieldAfterKey(shellField, event.key);
       if (next === null) return false;
@@ -105,7 +111,6 @@ export function useComposerField({
       setDraft(shellDraftOf(next));
       return true;
     },
-    // Turns shell mode on: the field's text becomes the command.
     enterShell: () => {
       if (!shellField.shell) setDraft(shellDraftOf({ shell: true, text: shellField.text }));
       field.current?.focus();

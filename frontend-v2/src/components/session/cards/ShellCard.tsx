@@ -57,7 +57,7 @@ interface ShellCardProps {
   ts: string;
 }
 
-// A command the human ran: it sits on their side as `$ command`, its output in the inset below.
+// A command the human ran.
 export function ShellCard({ view, ts }: ShellCardProps) {
   return (
     <div className={cx(styles.card, view.state === "not_run" && styles.refused)} role="group" aria-label="Command">

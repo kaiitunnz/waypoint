@@ -6,7 +6,7 @@ export interface ShellField {
   text: string;
 }
 
-export const SHELL_MARK = "!";
+const SHELL_MARK = "!";
 
 export const EMPTY_SHELL_FIELD: ShellField = { shell: false, text: "" };
 

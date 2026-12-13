@@ -1,6 +1,6 @@
-import { readToolName } from "../events";
+import { asRecord, readToolName } from "../events";
 import type { EventRecord } from "../types";
-import type { ToolPair } from "./transcript";
+import type { LeafItem, ToolPair } from "./transcript";
 
 // The tool name of a command the human ran in a session: the agent's own call
 // and result of it, which every agent records alike.
@@ -56,8 +56,7 @@ function senderLabel(sender: ShellSender | null): string | null {
   return sender ? (sender.title ?? sender.id) : null;
 }
 
-// The `!command` message the shell action records when the human runs a command
-// from Waypoint.
+// The `!command` message the server records when a command is sent from Waypoint.
 export function isSentShell(event: EventRecord): boolean {
   return event.kind === "user_input" && event.metadata?.user_shell === true;
 }
@@ -75,12 +74,10 @@ export interface ShellNote {
 export function shellNotes(events: EventRecord[]): Map<number, ShellNote> {
   const notes = new Map<number, ShellNote>();
   for (const event of events) {
-    const metadata = event.metadata;
-    const refused = metadata?.user_shell_refused;
-    const unseen = metadata?.user_shell_unseen;
-    const kind = typeof refused === "number" ? "refused" : typeof unseen === "number" ? "unseen" : null;
-    const sequence = kind === "refused" ? refused : unseen;
-    if (kind === null || typeof sequence !== "number") continue;
+    const refused = event.metadata?.user_shell_refused;
+    const unseen = event.metadata?.user_shell_unseen;
+    const [kind, sequence] = typeof refused === "number" ? (["refused", refused] as const) : (["unseen", unseen] as const);
+    if (typeof sequence !== "number") continue;
     const reason = event.text.replace(/^Command (?:not run|sent):\s*/, "");
     notes.set(sequence, { kind, reason: reason.charAt(0).toUpperCase() + reason.slice(1) });
   }
@@ -98,22 +95,14 @@ export function bangCommand(event: EventRecord): string | null {
 
 // What two spellings of one command share: the typed text, trimmed and with its
 // line breaks as the agent records them.
-export function commandKey(command: string): string {
+function commandKey(command: string): string {
   return command.replace(/\r\n/g, "\n").trim();
 }
 
-function toolInputCommand(event: EventRecord | null): string | null {
-  const input = event?.metadata?.tool_input;
-  const command =
-    input && typeof input === "object" ? (input as Record<string, unknown>).command : undefined;
-  return typeof command === "string" ? command : null;
-}
-
 // The command a call records.
-export function userShellCommand(pair: ToolPair): string {
-  const recorded = toolInputCommand(pair.call);
-  if (recorded !== null) return commandKey(recorded);
-  return commandKey((pair.call?.text ?? "").replace(/^\$ /, ""));
+function userShellCommand(pair: ToolPair): string {
+  const command = asRecord(pair.call?.metadata?.tool_input)?.command;
+  return typeof command === "string" ? commandKey(command) : "";
 }
 
 // A result ends its command when it says so. The pieces of output that stream
@@ -159,7 +148,7 @@ export function sentShellView(event: EventRecord, note: ShellNote | null, live: 
   if (note) state = note.kind === "refused" ? "not_run" : "sent";
   else state = live ? "waiting" : "ended";
   return {
-    command: commandKey(event.text.slice(1)),
+    command: bangCommand(event) ?? "",
     sender: senderLabel(shellSender(event)),
     output: "",
     state,
@@ -167,4 +156,57 @@ export function sentShellView(event: EventRecord, note: ShellNote | null, live: 
     exitCode: null,
     durationMs: null,
   };
+}
+
+// A command sent from Waypoint that the agent's stream has not shown: what the
+// server noted of it, where it did.
+export interface SentShell {
+  note: ShellNote | null;
+}
+
+// A command the human sends from Waypoint is recorded as a `!command` message
+// before the agent runs it, and a plain `!command` message may run as one on a
+// Claude terminal. Each such message gives way to the first later call of its
+// command that no earlier message claimed, a message sent from Waypoint before a
+// plain one (a plain one may be only text for the model), so the command shows
+// once, as that call's card. A message sent from Waypoint that is not claimed
+// stands for its command, waiting for the agent.
+export function foldShellMessages(items: LeafItem[], notes: Map<number, ShellNote>): LeafItem[] {
+  const unclaimed = new Map<string, { sent: number[]; plain: number[] }>();
+  const claimed = new Set<number>();
+  // The sender of the message each pair took over, by the pair's index.
+  const senders = new Map<number, ShellSender>();
+  items.forEach((item, index) => {
+    if (item.kind === "single") {
+      if (notes.has(item.event.sequence)) return;
+      const command = bangCommand(item.event);
+      if (command === null) return;
+      let waiting = unclaimed.get(command);
+      if (!waiting) {
+        waiting = { sent: [], plain: [] };
+        unclaimed.set(command, waiting);
+      }
+      (isSentShell(item.event) ? waiting.sent : waiting.plain).push(index);
+    } else if (isUserShellPair(item.pair)) {
+      const waiting = unclaimed.get(userShellCommand(item.pair));
+      const earlier = waiting?.sent.shift() ?? waiting?.plain.shift();
+      if (earlier !== undefined) {
+        claimed.add(earlier);
+        const message = items[earlier];
+        const sender = message.kind === "single" ? shellSender(message.event) : null;
+        if (sender) senders.set(index, sender);
+      }
+    }
+  });
+  const folded: LeafItem[] = [];
+  items.forEach((item, index) => {
+    if (claimed.has(index)) return;
+    if (item.kind === "single" && isSentShell(item.event)) {
+      folded.push({ ...item, shell: { note: notes.get(item.event.sequence) ?? null } });
+      return;
+    }
+    const sentBy = senders.get(index);
+    folded.push(item.kind === "pair" && sentBy ? { ...item, sentBy } : item);
+  });
+  return folded;
 }

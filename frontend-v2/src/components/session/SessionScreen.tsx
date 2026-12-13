@@ -199,7 +199,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const hasPane = session ? hasTerminalPane(session.transport, catalog) : false;
   const activeView: SessionView = terminalOnly ? "terminal" : hasPane ? view : "chat";
   const structured = session ? fidelityFor(session.transport, catalog) === "structured" : true;
-  const commandsRun = !isExitedSession(session);
   const full = density === "full";
   const terminal = useTerminalPane({
     host,
@@ -254,8 +253,8 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const canOpenFiles = composing && session !== null && supportsAttachments(session.backend, catalog);
   const openFiles = useMemo(() => (canOpenFiles ? () => setFilesOpen(true) : null), [canOpenFiles]);
   const context = useMemo(
-    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, commandsRun, openFiles, openPath, openDiff }),
-    [host, token, id, cwd, agentName, full, structured, commandsRun, openFiles, openPath, openDiff],
+    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff }),
+    [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff],
   );
 
   const dormant = composerAvailability(session, catalog).dormant;

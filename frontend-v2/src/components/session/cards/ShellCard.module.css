@@ -1,8 +1,5 @@
 /* A command the human ran, on their side like their messages. */
 .card {
-  --glyph-column: 16px;
-  --glyph-gap: 7px;
-
   align-self: flex-end;
   width: 85%;
   min-width: 0;
@@ -27,11 +24,7 @@
 }
 
 .head {
-  display: grid;
-  grid-template-columns: var(--glyph-column) minmax(0, 1fr) auto;
-  align-items: start;
-  column-gap: var(--glyph-gap);
-  line-height: var(--lh-diff);
+  composes: head from "./CallRow.module.css";
 }
 
 /* In the glyph column, on the command's first line. */
@@ -41,25 +34,23 @@
 
 .command {
   min-width: 0;
-  color: var(--text-strong);
   font-variant-ligatures: none;
 }
 
 .status {
-  font-size: var(--f-code);
-  white-space: nowrap;
+  composes: status from "./CallRow.module.css";
 }
 
 .ok {
-  color: var(--done);
+  composes: ok from "./CallRow.module.css";
 }
 
 .bad {
-  color: var(--error);
+  composes: bad from "./CallRow.module.css";
 }
 
 .quiet {
-  color: var(--faint);
+  composes: pending from "./CallRow.module.css";
 }
 
 .reason {
@@ -68,12 +59,11 @@
 }
 
 .inset {
-  margin: 6px 0 0 23px;
+  composes: inset from "./CallRow.module.css";
 }
 
 .out {
-  composes: block from "./FoldedText.module.css";
-  color: var(--muted);
+  composes: out from "./CallRow.module.css";
   font-variant-ligatures: none;
 }
 
@@ -92,15 +82,8 @@
   }
 }
 
-/* A narrow conversation gives the indents back to the text. */
 @container (max-width: 440px) {
-  .card {
-    --glyph-column: 12px;
-    --glyph-gap: 4px;
-  }
-
-  .reason,
-  .inset {
+  .reason {
     margin-left: 16px;
   }
 }

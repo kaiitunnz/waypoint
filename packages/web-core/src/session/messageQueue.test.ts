@@ -59,15 +59,12 @@ describe("queueItemView", () => {
     expect(view.command).toBe(false);
   });
 
-  it("marks a held command as one, with its sender", () => {
+  it("marks a held command as one", () => {
     const [item] = buildMessageQueue(
       [held("a", { shell: true, text: "make test", sender_title: "Lead", origin: "agent" })],
       [],
     );
-    const view = queueItemView(item, { focus: false });
-    expect(view.origin).toBe("Command from Lead");
-    expect(view.text).toBe("make test");
-    expect(view.command).toBe(true);
+    expect(queueItemView(item, { focus: false }).command).toBe(true);
   });
 
   it("describes a recurring schedule with its cadence and actions", () => {

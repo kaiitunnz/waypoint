@@ -10,17 +10,7 @@ import {
 import { isTodoListEvent } from "../todos";
 import type { EventRecord } from "../types";
 import { stripAnsi } from "./terminalText";
-import {
-  bangCommand,
-  isSentShell,
-  isUserShellPair,
-  shellNotes,
-  shellSender,
-  type ShellNote,
-  type ShellSender,
-  userShellCommand,
-  USER_SHELL_TOOL,
-} from "./userShell";
+import { foldShellMessages, type SentShell, type ShellNote, shellNotes, type ShellSender, USER_SHELL_TOOL } from "./userShell";
 
 export interface ToolPair {
   call: EventRecord | null;
@@ -38,15 +28,9 @@ export interface Repeat {
   until: string;
 }
 
-// A command sent from Waypoint that the agent's stream has not shown: what the
-// server noted of it, where it did.
-export interface SentShell {
-  note: ShellNote | null;
-}
-
 export type LeafItem =
   | { kind: "single"; event: EventRecord; repeat?: Repeat; shell?: SentShell }
-  // `sentBy`: the session that sent the human's command this pair is.
+  // `sentBy`: the session that sent this pair's command.
   | { kind: "pair"; event: EventRecord; pair: ToolPair; sentBy?: ShellSender };
 
 export type TranscriptItem =
@@ -429,53 +413,6 @@ export function buildTranscriptItems(
   flush();
 
   return grouped;
-}
-
-// A command the human sends from Waypoint is recorded as a `!command` message
-// before the agent runs it, and a plain `!command` message may run as one on a
-// Claude terminal. Each such message gives way to the first later call of its
-// command that no earlier message claimed, a message sent from Waypoint before a
-// plain one (a plain one may be only text for the model), so the command shows
-// once, as that call's card. A message sent from Waypoint that is not claimed
-// stands for its command, waiting for the agent.
-function foldShellMessages(items: LeafItem[], notes: Map<number, ShellNote>): LeafItem[] {
-  const unclaimed = new Map<string, { sent: number[]; plain: number[] }>();
-  const claimed = new Set<number>();
-  // The sender of the message each pair took over, by the pair's index.
-  const senders = new Map<number, ShellSender>();
-  items.forEach((item, index) => {
-    if (item.kind === "single") {
-      if (notes.has(item.event.sequence)) return;
-      const command = bangCommand(item.event);
-      if (command === null) return;
-      let waiting = unclaimed.get(command);
-      if (!waiting) {
-        waiting = { sent: [], plain: [] };
-        unclaimed.set(command, waiting);
-      }
-      (isSentShell(item.event) ? waiting.sent : waiting.plain).push(index);
-    } else if (isUserShellPair(item.pair)) {
-      const waiting = unclaimed.get(userShellCommand(item.pair));
-      const earlier = waiting?.sent.shift() ?? waiting?.plain.shift();
-      if (earlier !== undefined) {
-        claimed.add(earlier);
-        const message = items[earlier];
-        const sender = message.kind === "single" ? shellSender(message.event) : null;
-        if (sender) senders.set(index, sender);
-      }
-    }
-  });
-  const folded: LeafItem[] = [];
-  items.forEach((item, index) => {
-    if (claimed.has(index)) return;
-    if (item.kind === "single" && isSentShell(item.event)) {
-      folded.push({ ...item, shell: { note: notes.get(item.event.sequence) ?? null } });
-      return;
-    }
-    const sentBy = senders.get(index);
-    folded.push(item.kind === "pair" && sentBy ? { ...item, sentBy } : item);
-  });
-  return folded;
 }
 
 function mergeToolResultEvent(existing: EventRecord, incoming: EventRecord): EventRecord {

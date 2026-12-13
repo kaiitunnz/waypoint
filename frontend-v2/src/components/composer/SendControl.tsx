@@ -78,11 +78,11 @@ export function SendControl({ canSend, sending, dormant, onSend, keepFocus }: Se
   );
 }
 
-function SendGlyph({ sending }: { sending: boolean }) {
-  return sending ? <span className={styles.spinner} aria-hidden="true" /> : <Icon name="arrow-up" size={20} strokeWidth={2.2} />;
+function SendGlyph({ sending, icon = "arrow-up" }: { sending: boolean; icon?: "arrow-up" | "play" }) {
+  return sending ? <span className={styles.spinner} aria-hidden="true" /> : <Icon name={icon} size={20} strokeWidth={2.2} />;
 }
 
-// Where a message can only go now: no send menu. A command runs, not sends.
+// Where a message can only go now: no send menu.
 export function SendButton({
   canSend,
   sending,
@@ -103,7 +103,7 @@ export function SendButton({
       aria-label={label}
       onClick={onSend}
     >
-      {sending ? <span className={styles.spinner} aria-hidden="true" /> : <Icon name={run ? "play" : "arrow-up"} size={20} strokeWidth={2.2} />}
+      <SendGlyph sending={sending} icon={run ? "play" : "arrow-up"} />
     </button>
   );
 }

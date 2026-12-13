@@ -97,7 +97,7 @@
   font-variant-ligatures: none;
 }
 
-/* The `!` that stands for shell mode: a command's colour, at the field's start. */
+/* Shell mode's `!`. */
 .shellMark {
   flex: none;
   padding: 11px 8px 0 0;

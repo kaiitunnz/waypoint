@@ -8,7 +8,7 @@ import type { useAttachments } from "@waypoint/web-core/hooks/useAttachments";
 import type { OptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
 import { composerAvailability, draftAfterFailedSend } from "@waypoint/web-core/session/send";
 import type { SendMode } from "@waypoint/web-core/session/sendModes";
-import { shellCommandOf, shellFieldFromDraft } from "@waypoint/web-core/session/shellMode";
+import { shellDraftOf } from "@waypoint/web-core/session/shellMode";
 import { deliverInput, FollowUpError } from "@waypoint/web-core/sessionDelivery";
 import type { SessionCommandInvocation, SessionRecord } from "@waypoint/web-core/types";
 
@@ -19,9 +19,7 @@ import { useMountedRef } from "@/lib/useMountedRef";
 
 interface Payload {
   mode: SendMode;
-  // The message, or the command of a shell send.
   text: string;
-  // Runs the text as a shell command.
   shell?: boolean;
   command?: SessionCommandInvocation;
   attachmentIds: string[];
@@ -47,8 +45,9 @@ interface Options {
   session: SessionRecord | null;
   catalog: BackendCatalog;
   draft: string;
-  // The field is in shell mode: its draft is `!` and the command.
   shell: boolean;
+  // The command a shell field would run, null where it is blank.
+  shellCommand: string | null;
   setDraft: (update: string | ((current: string) => string)) => void;
   // Keep the stored copy of the text out of a send in flight, and store it again at once when it did not go.
   holdDraft: () => void;
@@ -74,6 +73,7 @@ export function useComposerSend({
   catalog,
   draft,
   shell,
+  shellCommand,
   setDraft,
   holdDraft,
   releaseDraft,
@@ -101,13 +101,11 @@ export function useComposerSend({
 
   if (failure && (failure.draft !== draft || failure.ids !== ids)) setFailure(null);
 
-  // A shell field's draft is its `!` and the command.
-  const command = shell ? shellCommandOf(shellFieldFromDraft(draft, true)) : null;
   const canSend =
     !composerAvailability(session, catalog).disabled &&
     !sending &&
     (shell
-      ? command !== null
+      ? shellCommand !== null
       : !attachments.uploading && (draft.trim() !== "" || attachments.readyIds.length > 0));
 
   async function run(payload: Payload, origin: { draft: string; rest: string }) {
@@ -192,7 +190,7 @@ export function useComposerSend({
       const current = latest.current.draft;
       const after = draftAfterFailedSend({
         immediate,
-        sent: payload.shell ? `!${payload.text}` : payload.text,
+        sent: payload.shell ? shellDraftOf({ shell: true, text: payload.text }) : payload.text,
         current,
         before: origin.draft,
         kept: origin.rest,
@@ -221,9 +219,8 @@ export function useComposerSend({
     failure,
     send: (mode: SendMode) => {
       if (!canSend) return;
-      if (shell && command !== null) {
-        // A command goes now, whatever mode the send was asked in, and carries no files.
-        void run({ mode: "now", text: command, shell: true, attachmentIds: [] }, { draft, rest: "" });
+      if (shell && shellCommand !== null) {
+        void run({ mode: "now", text: shellCommand, shell: true, attachmentIds: [] }, { draft, rest: "" });
         return;
       }
       const text = draft.trim();

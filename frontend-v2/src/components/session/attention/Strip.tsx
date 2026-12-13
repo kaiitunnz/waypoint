@@ -3,12 +3,16 @@
 import type { ReactNode, Ref } from "react";
 
 import { Icon } from "@/components/ui/Icon";
+import { cx } from "@/lib/cx";
 
+import { ShellPrompt } from "../cards/CommandText";
 import styles from "./Strip.module.css";
 
 interface StripProps {
   glyph: ReactNode;
   label: ReactNode;
+  // The label is a shell command: machine text, after its prompt.
+  command?: boolean;
   meta?: ReactNode;
   count?: ReactNode;
   ariaLabel: string;
@@ -17,7 +21,7 @@ interface StripProps {
   ref?: Ref<HTMLButtonElement>;
 }
 
-export function Strip({ glyph, label, meta, count, ariaLabel, open, onToggle, ref }: StripProps) {
+export function Strip({ glyph, label, command, meta, count, ariaLabel, open, onToggle, ref }: StripProps) {
   return (
     <button
       ref={ref}
@@ -31,7 +35,14 @@ export function Strip({ glyph, label, meta, count, ariaLabel, open, onToggle, re
       <span className={styles.glyph} aria-hidden>
         {glyph}
       </span>
-      <span className={styles.label}>{label}</span>
+      <span className={cx(styles.label, command && styles.command)}>
+        {command ? (
+          <>
+            <ShellPrompt />{" "}
+          </>
+        ) : null}
+        {label}
+      </span>
       {meta ? <span className={styles.meta}>{meta}</span> : null}
       {count !== undefined ? <span className={styles.count}>{count}</span> : null}
       <span className={styles.chevron} aria-hidden>

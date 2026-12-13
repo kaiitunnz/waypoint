@@ -34,6 +34,12 @@
   white-space: nowrap;
 }
 
+.command {
+  font-family: var(--mono);
+  font-size: var(--f-code);
+  font-variant-ligatures: none;
+}
+
 .meta,
 .count {
   flex: none;

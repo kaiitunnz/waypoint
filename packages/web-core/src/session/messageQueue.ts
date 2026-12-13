@@ -42,6 +42,8 @@ export interface QueueItemView {
   // Only the human releases it.
   manual: boolean;
   text: string;
+  // The text is a command, which is machine text.
+  command: boolean;
   actions: QueueAction[];
 }
 
@@ -64,6 +66,7 @@ export function queueItemView(item: QueueItem, { focus }: QueueViewOptions): Que
       reason: reason.text,
       manual: reason.manual,
       text: heldMessageText(message),
+      command: message.shell === true,
       actions: ["release", "cancel"],
     };
   }
@@ -75,6 +78,7 @@ export function queueItemView(item: QueueItem, { focus }: QueueViewOptions): Que
     reason: null,
     manual: false,
     text: messageText(schedule.text, schedule.attachments?.length ?? 0),
+    command: false,
     actions: ["sendNow", "cancel"],
   };
 }

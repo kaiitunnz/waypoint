@@ -104,7 +104,7 @@ export function QueueList({ items, focus, onAction, onReleaseAll, onCancelAll }:
                 {view.cadence ? <span>{view.cadence}</span> : null}
               </div>
               {view.reason ? <p className={cx(styles.reason, view.manual && styles.manual)}>{view.reason}</p> : null}
-              <Clamped lines={3} className={styles.text}>
+              <Clamped lines={3} className={cx(styles.text, view.command && styles.command)}>
                 {view.text}
               </Clamped>
               <div className={styles.actions}>

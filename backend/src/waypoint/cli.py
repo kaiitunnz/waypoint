@@ -2196,7 +2196,8 @@ def sessions_shell(
     transcript (`sessions events`). A command sent during a turn is handled as the
     agent does: the Claude terminal queues it until the turn ends, Codex and
     OpenCode run it at once. Refused with 409 for a session that does not run
-    shell commands (headless Claude, tmux).
+    shell commands (headless Claude, tmux) and for one that cannot take it now
+    (a dialog or an approval is waiting, or Codex is compacting).
     """
     result = _run_client(
         _settings_from_ctx(ctx),

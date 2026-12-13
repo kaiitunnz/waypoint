@@ -784,21 +784,24 @@ pair, built with `user_shell_call` and `user_shell_result` from
 
 - `metadata.tool_name` is `UserShell`, the one marker of a command that is the
   human's. `item_type` is `user_shell`.
-- The call's text is `$ command` and `tool_input` holds `{command, cwd}`. The
-  result's text is the output alone. It carries `is_error`, `exit_code` and
-  `duration_ms` where the agent reports them, and a boolean `is_error` marks the
-  end of the command: a piece of streamed output carries none.
+- The call's text is `$ command` and `tool_input` holds `{command}`, and `cwd`
+  where the agent reports one. The result's text is the output alone. Its
+  `metadata.ended` closes the command; a piece of streamed output carries none.
+  It carries `is_error`, `exit_code` and `duration_ms` where the agent reports
+  them. Without `is_error` (Claude's terminal reports no outcome) a client shows
+  the command finished, with no mark of success or failure.
 - The pair's `item_id` is the agent's own id for the command (Claude's
   `<bash-input>` record uuid, Codex's item id, OpenCode's shell id), so a live
   stream, a replay and a history import give the same pair.
 
 The runtime also records the command as a `user_input` `!command` message with
 `metadata.user_shell` before it calls the transport, so the clients show it at
-once, waiting for the agent. When the transport refuses, a system note
+once, waiting for the agent. When the transport refuses or fails, a system note
 `Command not run: <detail>` follows with `metadata.user_shell_refused` set to
-the message's sequence. Clients fold a `!command` message, marked or a
-plain message a Claude terminal runs as a command, into the first later pair of
-the same command, so a command shows once.
+the message's sequence. Clients fold a `!command` message into the first later
+pair of the same command, so a command shows once: a marked message first, then
+a plain one, which a Claude terminal runs as a command and other agents take as
+text. A message a `user_shell_refused` note names never claims a pair.
 
 How each agent takes a command:
 
@@ -810,7 +813,8 @@ How each agent takes a command:
 - `codex_app_server` sends `thread/shellCommand`. On an idle thread the server
   opens its own turn, which the transport adopts as it does a compaction's. During
   a turn the command runs at once inside it. While an approval or a compaction
-  holds the reader the transport answers 409.
+  holds the reader the transport answers 409, and an idle thread whose server
+  opens no turn for the command fails, since its output cannot be seen.
 - `opencode_http` posts to the session's `shell` route, which answers when the
   command exits. The transport waits for `session.shell.started`, leaves the
   request running and returns; its output arrives with `session.shell.ended`.

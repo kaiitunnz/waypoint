@@ -28,8 +28,9 @@ trusting any flag list reproduced in this skill.
 - Keep a long-running session from filling its context window (watch usage, park at a checkpoint, compact): the `waypoint-context` skill.
 - Discover the backend ids and the models/efforts each offers: `waypoint
   backends` and `waypoint models [backend]` (see `references/sessions-launch.md`).
-- Send messages, release or cancel held messages, interrupt running work, or
-  terminate sessions: see `references/sessions-steer.md`.
+- Send messages, run a shell command in a session (`sessions shell`), release
+  or cancel held messages, interrupt running work, or terminate sessions: see
+  `references/sessions-steer.md`.
 - Change a session's settings (title, permission mode, model/effort, account
   profile, launch args/config/env, usage source) with `waypoint sessions
   settings` — non-interactive, and refuses a restart-required plan without

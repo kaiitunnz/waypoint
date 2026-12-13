@@ -31,8 +31,11 @@ agent's own UI. The command runs outside the session's sandbox and approvals. Th
 transcript shows the command and its output as the human's, and the agent's model
 sees the output. The call returns once the agent has accepted the command, not
 when it ends, and prints the session; read the output with `sessions events`. It
-is never held, whatever the session's state, and works on `claude_tty`, Codex and
-OpenCode sessions; headless Claude and tmux sessions answer `409`.
+works on `claude_tty`, Codex and OpenCode sessions; headless Claude and tmux
+sessions answer `409`. A session that cannot take a command now refuses it with
+`409` and a reason: a Claude terminal showing a dialog or holding an earlier
+unsent message, Codex waiting on an approval or compacting. The transcript keeps
+the command, marked as not run.
 
 The agent handles a command sent during a turn its own way: the Claude terminal
 queues it until the turn ends, Codex and OpenCode run it at once beside the turn.

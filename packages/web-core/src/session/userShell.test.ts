@@ -58,10 +58,13 @@ describe("the human's command pair", () => {
     expect(items.map((item) => item.kind)).toEqual(["tool_run", "pair", "tool_run"]);
   });
 
-  it("is not the step the working row names", () => {
+  it("is not the step the working row names, and the model is not thinking while it runs", () => {
     const events = [ev(1, "user_input", "go"), shellCall(2, "c1", "sleep 5")];
     const turns = groupTurns(buildTranscriptItems(events));
-    expect(workingStep(turns, events)).toBe("Thinking");
+    expect(workingStep(turns, events)).toBeNull();
+    // Without the command the model is thinking after a message.
+    const message = [ev(1, "user_input", "go")];
+    expect(workingStep(groupTurns(buildTranscriptItems(message)), message)).toBe("Thinking");
   });
 });
 

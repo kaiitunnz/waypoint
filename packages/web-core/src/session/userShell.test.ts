@@ -1,0 +1,189 @@
+import { describe, expect, it } from "vitest";
+
+import { ev } from "../test-helpers";
+import { cardKindOf, pairCardKindOf } from "./cardKind";
+import { buildTranscriptItems, type LeafItem, type ToolPair } from "./transcript";
+import { groupTurns } from "./turns";
+import {
+  bangCommand,
+  isUserShellEvent,
+  sentShellView,
+  sessionRunsCommands,
+  userShellView,
+} from "./userShell";
+import { workingStep } from "./workingRow";
+import type { EventRecord } from "../types";
+
+const sent = (sequence: number, command: string, extra: Record<string, unknown> = { user_shell: true }) =>
+  ev(sequence, "user_input", `!${command}`, extra);
+
+const shellCall = (sequence: number, id: string, command: string) =>
+  ev(sequence, "tool_call", `$ ${command}`, {
+    item_id: id,
+    tool_name: "UserShell",
+    tool_input: { command },
+  });
+
+const shellResult = (sequence: number, id: string, text: string, extra: Record<string, unknown> = {}) =>
+  ev(sequence, "tool_result", text, { item_id: id, tool_name: "UserShell", ...extra });
+
+const pairOf = (call: EventRecord | null, result: EventRecord | null): ToolPair => ({
+  call,
+  result,
+  itemId: "c1",
+  ts: "t",
+  sequence: 1,
+});
+
+describe("the human's command pair", () => {
+  it("is a card of its own, on the human's side", () => {
+    const call = shellCall(1, "c1", "ls");
+    expect(isUserShellEvent(call)).toBe(true);
+    expect(cardKindOf(call)).toBe("user_shell");
+    expect(pairCardKindOf(pairOf(call, shellResult(2, "c1", "a")))).toBe("user_shell");
+
+    const turns = groupTurns(buildTranscriptItems([call, shellResult(2, "c1", "a\n", { is_error: false })]));
+    expect(turns.map((turn) => turn.kind)).toEqual(["user"]);
+  });
+
+  it("never joins an agent's run of tool calls", () => {
+    const events = [
+      ev(1, "tool_call", "Bash", { item_id: "a1", tool_name: "Bash" }),
+      ev(2, "tool_result", "x", { item_id: "a1", tool_name: "Bash" }),
+      shellCall(3, "c1", "ls"),
+      shellResult(4, "c1", "a", { is_error: false }),
+      ev(5, "tool_call", "Bash", { item_id: "a2", tool_name: "Bash" }),
+    ];
+    const items = buildTranscriptItems(events);
+    expect(items.map((item) => item.kind)).toEqual(["tool_run", "pair", "tool_run"]);
+  });
+
+  it("is not the step the working row names", () => {
+    const events = [ev(1, "user_input", "go"), shellCall(2, "c1", "sleep 5")];
+    const turns = groupTurns(buildTranscriptItems(events));
+    expect(workingStep(turns, events)).toBe("Thinking");
+  });
+});
+
+describe("how a command stands", () => {
+  const call = shellCall(1, "c1", "make test");
+
+  it("runs while its session lives and has no result that says it ended", () => {
+    expect(userShellView(pairOf(call, null), true).state).toBe("running");
+    // Pieces of output stream before the result that ends it.
+    const piece = shellResult(2, "c1", "building\n");
+    const view = userShellView(pairOf(call, piece), true);
+    expect(view.state).toBe("running");
+    expect(view.output).toBe("building\n");
+  });
+
+  it("ends with its result, failed or not", () => {
+    const ok = shellResult(2, "c1", "ok\n", { is_error: false, exit_code: 0, duration_ms: 1500 });
+    expect(userShellView(pairOf(call, ok), true)).toEqual({
+      command: "make test",
+      output: "ok\n",
+      state: "done",
+      exitCode: 0,
+      durationMs: 1500,
+    });
+    const bad = shellResult(2, "c1", "", { is_error: true, exit_code: 2 });
+    expect(userShellView(pairOf(call, bad), true)).toMatchObject({ state: "failed", exitCode: 2, output: "" });
+  });
+
+  it("reads a command with no output as ended, and no exit code as none", () => {
+    const silent = shellResult(2, "c1", "", { is_error: false });
+    const view = userShellView(pairOf(call, silent), true);
+    expect(view.state).toBe("done");
+    expect(view.exitCode).toBeNull();
+  });
+
+  it("takes its duration from the events where the agent gives none", () => {
+    const result = shellResult(9, "c1", "x", { is_error: false });
+    expect(userShellView(pairOf(call, result), true).durationMs).toBe(8000);
+  });
+
+  it("is over once its session has exited", () => {
+    expect(userShellView(pairOf(call, null), false).state).toBe("ended");
+    expect(sessionRunsCommands("exited")).toBe(false);
+    expect(sessionRunsCommands("error")).toBe(false);
+    expect(sessionRunsCommands("running")).toBe(true);
+  });
+
+  it("is waiting from the moment it is sent, until the agent shows it", () => {
+    const message = sent(1, "ls -l");
+    expect(sentShellView(message, false, true)).toMatchObject({ command: "ls -l", state: "waiting", output: "" });
+    expect(sentShellView(message, true, true).state).toBe("not_run");
+    expect(sentShellView(message, false, false).state).toBe("ended");
+  });
+});
+
+describe("a command sent from Waypoint", () => {
+  it("shows at once as a card of the human's, before the agent runs it", () => {
+    const items = buildTranscriptItems([sent(1, "ls")]);
+    expect(items).toHaveLength(1);
+    const [item] = items as LeafItem[];
+    expect(item).toMatchObject({ kind: "single", shell: { refused: false } });
+    expect(cardKindOf(item.event)).toBe("user_shell");
+  });
+
+  it("gives way to the call the agent shows, so the command shows once", () => {
+    const items = buildTranscriptItems([sent(1, "ls"), shellCall(2, "c1", "ls"), shellResult(3, "c1", "a", { is_error: false })]);
+    expect(items.map((item) => item.kind)).toEqual(["pair"]);
+  });
+
+  it("keeps its place until a queued command runs, after the agent's own work", () => {
+    const events = [
+      sent(1, "ls"),
+      ev(2, "agent_output", "writing", { item_id: "m1" }),
+      shellCall(8, "c1", "ls"),
+    ];
+    expect(buildTranscriptItems(events.slice(0, 2)).map((item) => item.kind)).toEqual(["single", "single"]);
+    const items = buildTranscriptItems(events);
+    expect(items.map((item) => item.kind)).toEqual(["single", "pair"]);
+    expect(items[0]).toMatchObject({ event: { text: "writing" } });
+  });
+
+  it("pairs two commands of one text, and two queued commands, in the order sent", () => {
+    const events = [
+      sent(1, "ls"),
+      sent(2, "pwd"),
+      sent(3, "ls"),
+      shellCall(4, "c1", "pwd"),
+      shellCall(5, "c2", "ls"),
+    ];
+    const items = buildTranscriptItems(events);
+    // The first `ls` message gave way to the first `ls` call; the second waits.
+    expect(items.map((item) => (item.kind === "single" ? item.event.sequence : `pair-${(item as LeafItem).event.sequence}`))).toEqual([
+      3,
+      "pair-4",
+      "pair-5",
+    ]);
+  });
+
+  it("marks one the server refused", () => {
+    const events = [sent(1, "ls"), ev(2, "system_note", "Command not run: a dialog", { user_shell_refused: 1 })];
+    const [item] = buildTranscriptItems(events) as LeafItem[];
+    expect(item).toMatchObject({ shell: { refused: true } });
+  });
+
+  it("folds a plain !command message into the card of the command it ran, whatever spelling", () => {
+    const events = [
+      ev(1, "user_input", "!echo  hi "),
+      shellCall(2, "c1", "echo  hi"),
+      ev(3, "user_input", "!never run"),
+    ];
+    const items = buildTranscriptItems(events);
+    expect(items.map((item) => item.kind)).toEqual(["pair", "single"]);
+    // A message that no call follows is a message, not a waiting command.
+    expect((items[1] as LeafItem & { shell?: unknown }).shell).toBeUndefined();
+    expect(cardKindOf(events[2])).toBe("user_message");
+  });
+
+  it("leaves a message with attachments, and a bare bang, as messages", () => {
+    expect(bangCommand(ev(1, "user_input", "!ls", { attachments: [{ id: "a" }] }))).toBeNull();
+    expect(bangCommand(ev(1, "user_input", "!"))).toBeNull();
+    expect(bangCommand(ev(1, "user_input", "!  "))).toBeNull();
+    expect(bangCommand(ev(1, "user_input", "hello !ls"))).toBeNull();
+    expect(bangCommand(ev(1, "user_input", "!ls -l"))).toBe("ls -l");
+  });
+});

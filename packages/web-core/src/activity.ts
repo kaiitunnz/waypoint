@@ -1,5 +1,6 @@
 import { asRecord, FILE_EDIT_TOOLS, normalizeToolName, readToolName, toolFilePath } from "./events";
 import { commandForEvent, toolDisplayName } from "./session/toolPresentation";
+import { isUserShellEvent } from "./session/userShell";
 import { isWorkingStatus } from "./sessionPresentation";
 import { readTodoEntries, summarizeTodos } from "./todos";
 import type { EventRecord, SessionStatus } from "./types";
@@ -93,7 +94,7 @@ function lastAgentMessage(events: EventRecord[]): string | null {
 
 function lastStep(events: EventRecord[]): Step | null {
   for (let index = events.length - 1; index >= 0; index -= 1) {
-    if (events[index].kind !== "tool_call") continue;
+    if (events[index].kind !== "tool_call" || isUserShellEvent(events[index])) continue;
     const step = describeStep(events[index]);
     if (step) return step;
   }

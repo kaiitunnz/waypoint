@@ -1,0 +1,48 @@
+// Shell mode of the composer: the field takes a command to run, not a message.
+// The mode is the field's own state; the command text never holds its `!`.
+
+export interface ShellField {
+  shell: boolean;
+  text: string;
+}
+
+export const SHELL_MARK = "!";
+
+export const EMPTY_SHELL_FIELD: ShellField = { shell: false, text: "" };
+
+// The field after its text was edited to `next`. A `!` at the start of an empty
+// field, typed or pasted, turns shell mode on where the session offers it and
+// takes the `!` out of the text; anywhere else it is text.
+export function shellFieldAfterEdit(field: ShellField, next: string, offered: boolean): ShellField {
+  if (!field.shell && offered && field.text === "" && next.startsWith(SHELL_MARK)) {
+    return { shell: true, text: next.slice(SHELL_MARK.length) };
+  }
+  return { shell: field.shell, text: next };
+}
+
+// Backspace on an empty field leaves shell mode; so does Escape, which keeps
+// what was typed as text. Null for any other key, and for a field not in shell
+// mode.
+export function shellFieldAfterKey(field: ShellField, key: string): ShellField | null {
+  if (!field.shell) return null;
+  if (key === "Backspace" && field.text === "") return EMPTY_SHELL_FIELD;
+  if (key === "Escape") return { shell: false, text: field.text };
+  return null;
+}
+
+// What the unsent-text draft holds: the mode is the `!` before the command, as
+// it is typed.
+export function shellDraftOf(field: ShellField): string {
+  return field.shell ? `${SHELL_MARK}${field.text}` : field.text;
+}
+
+// The field a stored draft restores.
+export function shellFieldFromDraft(draft: string, offered: boolean): ShellField {
+  return shellFieldAfterEdit(EMPTY_SHELL_FIELD, draft, offered);
+}
+
+// The command the field would run, else null.
+export function shellCommandOf(field: ShellField): string | null {
+  if (!field.shell) return null;
+  return field.text.trim() === "" ? null : field.text;
+}

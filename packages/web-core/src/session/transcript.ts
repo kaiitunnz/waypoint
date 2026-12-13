@@ -10,6 +10,14 @@ import {
 import { isTodoListEvent } from "../todos";
 import type { EventRecord } from "../types";
 import { stripAnsi } from "./terminalText";
+import {
+  bangCommand,
+  isSentShell,
+  isUserShellPair,
+  refusedShellSequence,
+  userShellCommand,
+  USER_SHELL_TOOL,
+} from "./userShell";
 
 export interface ToolPair {
   call: EventRecord | null;
@@ -27,8 +35,14 @@ export interface Repeat {
   until: string;
 }
 
+// A command sent from Waypoint that the agent's stream has not shown: whether the
+// server refused it.
+export interface SentShell {
+  refused: boolean;
+}
+
 export type LeafItem =
-  | { kind: "single"; event: EventRecord; repeat?: Repeat }
+  | { kind: "single"; event: EventRecord; repeat?: Repeat; shell?: SentShell }
   | { kind: "pair"; event: EventRecord; pair: ToolPair };
 
 export type TranscriptItem =
@@ -333,6 +347,8 @@ export function buildTranscriptItems(events: EventRecord[]): TranscriptItem[] {
     item.pair.sequence = Math.max(item.pair.sequence, event.sequence);
   }
 
+  const items = foldShellMessages(result);
+
   // "content"      → user messages, agent text, approvals, ask-questions:
   //                  always breaks (and terminates) the current tool run.
   // "tool"         → ordinary tool call/result pairs and singles, todos
@@ -390,7 +406,7 @@ export function buildTranscriptItems(events: EventRecord[]): TranscriptItem[] {
     run = null;
   };
 
-  for (const item of result) {
+  for (const item of items) {
     const cls = classifyItem(item);
     if (cls === "tool" || cls === "notification") {
       if (run && run.kind !== cls) flush();
@@ -406,6 +422,42 @@ export function buildTranscriptItems(events: EventRecord[]): TranscriptItem[] {
   flush();
 
   return grouped;
+}
+
+// A command the human sends from Waypoint is recorded as a `!command` message
+// before the agent runs it, and a plain `!command` message may run as one on a
+// Claude terminal. Each such message gives way to the first later call of its
+// command that no earlier message claimed, so the command shows once, as that
+// call's card. A message sent from Waypoint that is not claimed stands for its
+// command, waiting for the agent.
+function foldShellMessages(items: LeafItem[]): LeafItem[] {
+  const unclaimed = new Map<string, number[]>();
+  const claimed = new Set<number>();
+  const refused = new Set<number>();
+  items.forEach((item, index) => {
+    if (item.kind === "single") {
+      const sequence = refusedShellSequence(item.event);
+      if (sequence !== null) refused.add(sequence);
+      const command = bangCommand(item.event);
+      if (command === null) return;
+      const indexes = unclaimed.get(command);
+      if (indexes) indexes.push(index);
+      else unclaimed.set(command, [index]);
+    } else if (isUserShellPair(item.pair)) {
+      const earlier = unclaimed.get(userShellCommand(item.pair))?.shift();
+      if (earlier !== undefined) claimed.add(earlier);
+    }
+  });
+  const folded: LeafItem[] = [];
+  items.forEach((item, index) => {
+    if (claimed.has(index)) return;
+    if (item.kind === "single" && isSentShell(item.event)) {
+      folded.push({ ...item, shell: { refused: refused.has(item.event.sequence) } });
+      return;
+    }
+    folded.push(item);
+  });
+  return folded;
 }
 
 function mergeToolResultEvent(existing: EventRecord, incoming: EventRecord): EventRecord {
@@ -452,7 +504,7 @@ export function isToolResultDelta(event: EventRecord): boolean {
 // Tool calls that render as their own card instead of folding into a collapsed
 // tool run.
 export function isStandaloneToolCard(toolName: string | null): boolean {
-  return toolName === "AskUserQuestion" || toolName === "SendUserFile";
+  return toolName === "AskUserQuestion" || toolName === "SendUserFile" || toolName === USER_SHELL_TOOL;
 }
 
 export function sanitizeEvent(event: EventRecord): EventRecord {

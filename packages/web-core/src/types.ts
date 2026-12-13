@@ -393,6 +393,7 @@ export interface TransportCapabilities {
   terminal_interactive: boolean;
   terminal_key_injection: boolean;
   terminal_resizable: boolean;
+  supports_shell_commands: boolean;
   is_fallback_for_managed_launch: boolean;
 }
 
@@ -438,6 +439,7 @@ export interface BackendCapabilities {
   terminal_interactive: boolean;
   terminal_key_injection: boolean;
   terminal_resizable: boolean;
+  supports_shell_commands: boolean;
   supports_thread_discovery: boolean;
   supports_thread_import: boolean;
   supports_thread_import_model: boolean;

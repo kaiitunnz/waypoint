@@ -78,7 +78,11 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
                     event.preventDefault();
                     onApply(index);
                   }}
-                  onMouseEnter={() => onHover(index)}
+                  // A touch tap must not change the menu before mousedown: iOS reads a tap
+                  // whose hover handlers change content as a hover and skips the click.
+                  onPointerEnter={(event) => {
+                    if (event.pointerType !== "touch") onHover(index);
+                  }}
                 >
                   {head}
                   {description ? (

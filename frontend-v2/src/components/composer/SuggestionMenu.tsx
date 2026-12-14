@@ -51,7 +51,11 @@ function rowProps(index: number, { id, activeIndex, itemRefs, onApply, onHover }
       event.preventDefault();
       onApply(index);
     },
-    onMouseEnter: () => onHover(index),
+    // A touch tap must not change the menu before mousedown: iOS reads a tap whose
+    // hover handlers change content as a hover and skips the click.
+    onPointerEnter: (event: { pointerType: string }) => {
+      if (event.pointerType !== "touch") onHover(index);
+    },
   };
 }
 

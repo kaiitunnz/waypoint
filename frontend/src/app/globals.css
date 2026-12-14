@@ -9595,11 +9595,29 @@ html[data-theme="light"] .slash-suggestion.active {
 }
 
 .slash-hint {
-  margin-left: 6px;
+  overflow: hidden;
   font-family: var(--font-mono);
   font-size: 0.78rem;
   color: var(--muted);
   font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slash-suggestion.collapsing {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 2px;
+}
+
+.slash-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.slash-head .slash-name {
+  flex: none;
+  max-width: 100%;
 }
 
 .slash-desc {

@@ -4,12 +4,13 @@ import { forwardRef, Fragment, MutableRefObject } from "react";
 
 import { HighlightedText } from "@/components/HighlightedText";
 import {
-  rowDescription,
+  rowCollapses,
   rowDescriptionPositions,
   rowHint,
   rowKey,
   rowLabel,
   rowSection,
+  rowShownDescription,
   type SuggestionRow,
 } from "@waypoint/web-core/composer-completions";
 
@@ -30,10 +31,33 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
       <ul className="slash-suggestions" role="listbox" ref={ref}>
         {suggestions.map((entry, index) => {
           const hint = rowHint(entry);
-          const description = rowDescription(entry);
+          const active = index === activeIndex;
+          const description = rowShownDescription(entry, active);
           const isWorkspace = rowSection(entry) === "workspace";
           const startsWorkspace =
             isWorkspace && rowSection(suggestions[index - 1]) === "dir";
+          const collapses = rowCollapses(entry);
+          const label = (
+            <span className="slash-name">
+              <HighlightedText
+                text={rowLabel(entry)}
+                positions={entry.positions}
+                breakAfterSlash={isWorkspace}
+              />
+            </span>
+          );
+          const head = collapses ? (
+            <span className="slash-head">
+              {label}
+              {hint ? (
+                <span className="slash-hint" title={hint}>
+                  {hint}
+                </span>
+              ) : null}
+            </span>
+          ) : (
+            label
+          );
           return (
             <Fragment key={rowKey(entry)}>
               {startsWorkspace ? (
@@ -48,22 +72,19 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
                   }}
                   type="button"
                   role="option"
-                  aria-selected={index === activeIndex}
-                  className={`slash-suggestion${isWorkspace ? " path-row" : ""}${index === activeIndex ? " active" : ""}`}
+                  aria-selected={active}
+                  className={`slash-suggestion${isWorkspace ? " path-row" : ""}${collapses ? " collapsing" : ""}${active ? " active" : ""}`}
                   onMouseDown={(event) => {
                     event.preventDefault();
                     onApply(index);
                   }}
-                  onMouseEnter={() => onHover(index)}
+                  // A touch tap must not change the menu before mousedown: iOS reads a tap
+                  // whose hover handlers change content as a hover and skips the click.
+                  onPointerEnter={(event) => {
+                    if (event.pointerType !== "touch") onHover(index);
+                  }}
                 >
-                  <span className="slash-name">
-                    <HighlightedText
-                      text={rowLabel(entry)}
-                      positions={entry.positions}
-                      breakAfterSlash={isWorkspace}
-                    />
-                    {hint ? <span className="slash-hint">{hint}</span> : null}
-                  </span>
+                  {head}
                   {description ? (
                     <span className="slash-desc">
                       <HighlightedText

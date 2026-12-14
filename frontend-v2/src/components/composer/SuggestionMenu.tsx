@@ -5,12 +5,13 @@ import { Fragment, useEffect, type RefObject } from "react";
 import { attachmentUrl } from "@waypoint/web-core/api";
 import { formatFileSize, typeTag } from "@waypoint/web-core/attachments";
 import {
-  rowDescription,
+  rowCollapses,
   rowDescriptionPositions,
   rowHint,
   rowKey,
   rowLabel,
   rowSection,
+  rowShownDescription,
   type SuggestionRow,
 } from "@waypoint/web-core/composer-completions";
 import type { FileMentionRow } from "@waypoint/web-core/hooks/use-file-mentions";
@@ -18,6 +19,7 @@ import type { FileMentionRow } from "@waypoint/web-core/hooks/use-file-mentions"
 import { FileName } from "@/components/ui/FileName";
 import { FileThumb } from "@/components/ui/FileThumb";
 import { HighlightedText } from "@/components/ui/HighlightedText";
+import { Cut } from "@/components/ui/Reveal";
 import { cx } from "@/lib/cx";
 
 import styles from "./SuggestionMenu.module.css";
@@ -49,7 +51,11 @@ function rowProps(index: number, { id, activeIndex, itemRefs, onApply, onHover }
       event.preventDefault();
       onApply(index);
     },
-    onMouseEnter: () => onHover(index),
+    // A touch tap must not change the menu before mousedown: iOS reads a tap whose
+    // hover handlers change content as a hover and skips the click.
+    onPointerEnter: (event: { pointerType: string }) => {
+      if (event.pointerType !== "touch") onHover(index);
+    },
   };
 }
 
@@ -63,8 +69,23 @@ export function CommandMenu({ suggestions, listRef, ...menu }: CommandMenuProps)
     <ul id={menu.id} className={styles.menu} role="listbox" aria-label="Completions" ref={listRef}>
       {suggestions.map((entry, index) => {
         const hint = rowHint(entry);
-        const description = rowDescription(entry);
+        const active = index === menu.activeIndex;
+        const description = rowShownDescription(entry, active);
         const workspace = rowSection(entry) === "workspace";
+        const collapses = rowCollapses(entry);
+        const label = (
+          <span className={cx(styles.name, "mono")}>
+            <HighlightedText text={rowLabel(entry)} positions={entry.positions} path={entry.type === "workspace_path"} />
+          </span>
+        );
+        const head = collapses ? (
+          <span className={styles.head}>
+            {label}
+            {hint ? <Cut className={cx(styles.hint, "mono")} text={hint} mono /> : null}
+          </span>
+        ) : (
+          label
+        );
         return (
           <Fragment key={rowKey(entry)}>
             {workspace && rowSection(suggestions[index - 1]) === "dir" ? (
@@ -73,11 +94,8 @@ export function CommandMenu({ suggestions, listRef, ...menu }: CommandMenuProps)
               </li>
             ) : null}
             <li role="presentation">
-              <button {...rowProps(index, menu)} className={cx(styles.row, index === menu.activeIndex && styles.active)}>
-                <span className={cx(styles.name, "mono")}>
-                  <HighlightedText text={rowLabel(entry)} positions={entry.positions} path={entry.type === "workspace_path"} />
-                  {hint ? <span className={styles.hint}> {hint}</span> : null}
-                </span>
+              <button {...rowProps(index, menu)} className={cx(styles.row, collapses && styles.collapsing, active && styles.active)}>
+                {head}
                 {description ? (
                   <span className={styles.description}>
                     <HighlightedText text={description} positions={rowDescriptionPositions(entry)} />

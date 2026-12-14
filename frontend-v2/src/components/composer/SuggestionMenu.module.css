@@ -39,7 +39,28 @@
   overflow-wrap: anywhere;
 }
 
+.collapsing {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  justify-content: center;
+  row-gap: 2px;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  column-gap: 0.7em;
+}
+
+/* The hint gives up width before the name does. */
+.head .name {
+  flex: none;
+  max-width: 100%;
+}
+
 .hint {
+  min-width: 0;
   color: var(--faint);
 }
 
@@ -52,6 +73,11 @@
   color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* In a column, the description's `flex: 1 1 12ch` would be a height. */
+.collapsing .description {
+  flex: none;
 }
 
 .section {

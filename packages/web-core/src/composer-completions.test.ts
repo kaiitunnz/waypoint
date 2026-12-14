@@ -6,12 +6,14 @@ import {
   insertTrigger,
   matchControlCommand,
   parseWorkspacePathToken,
+  rowCollapses,
   rowDescription,
   rowDescriptionPositions,
   rowHint,
   rowKey,
   rowLabel,
   rowSection,
+  rowShownDescription,
   wordRangeAt,
   type SuggestionRow,
   type WorkspacePathSuggestion,
@@ -26,11 +28,14 @@ const command = (overrides: Partial<CommandCompletion> = {}): CommandCompletion 
   ...overrides,
 });
 
-const commandRow = (overrides: Partial<CommandCompletion> = {}): SuggestionRow => ({
+const commandRow = (
+  overrides: Partial<CommandCompletion> = {},
+  { positions = [1, 2], descriptionPositions = [0, 1] }: { positions?: number[]; descriptionPositions?: number[] } = {},
+): SuggestionRow => ({
   type: "command",
   command: command(overrides),
-  positions: [1, 2],
-  descriptionPositions: [0, 1],
+  positions,
+  descriptionPositions,
 });
 
 const pathRow = (overrides: Partial<WorkspacePathSuggestion> = {}): SuggestionRow => ({
@@ -73,6 +78,28 @@ describe("suggestion rows", () => {
     expect(rowHint(commandRow({ argument_hint: "[focus]" }))).toBe("[focus]");
     expect(rowHint(commandRow())).toBeNull();
     expect(rowHint(pathRow())).toBeNull();
+  });
+
+  it("collapses command rows to their name and hint, and keeps path rows whole", () => {
+    expect(rowCollapses(commandRow())).toBe(true);
+    expect(rowCollapses(commandRow({ argument_hint: "[focus]" }))).toBe(true);
+    expect(rowCollapses(pathRow())).toBe(false);
+    expect(rowCollapses(pathRow({ section: "workspace" }))).toBe(false);
+  });
+
+  it("shows a collapsed row's description when highlighted or when it carries the match", () => {
+    const nameHit = commandRow({}, { descriptionPositions: [] });
+    const descriptionHit = commandRow({}, { positions: [] });
+    expect(rowShownDescription(nameHit, false)).toBeNull();
+    expect(rowShownDescription(nameHit, true)).toBe("Compact the conversation");
+    expect(rowShownDescription(descriptionHit, false)).toBe("Compact the conversation");
+    expect(rowShownDescription(descriptionHit, true)).toBe("Compact the conversation");
+    expect(rowShownDescription(commandRow({ description: undefined }), true)).toBeNull();
+  });
+
+  it("shows a path row's description line in the directory listing only", () => {
+    expect(rowShownDescription(pathRow({ description: "Directory" }), false)).toBe("Directory");
+    expect(rowShownDescription(pathRow({ section: "workspace" }), false)).toBeNull();
   });
 
   it("reports the section of a path row and null otherwise", () => {

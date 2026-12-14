@@ -101,10 +101,15 @@ export function rowHint(row: SuggestionRow): string | null {
   return row.type === "command" ? row.command.argument_hint ?? null : null;
 }
 
-// A command row is one line, its name and argument hint; only the highlighted one adds its
-// description. A path row keeps its description beside the path.
+// A command row is one line, its name and argument hint. A path row keeps its description beside the path.
 export function rowCollapses(row: SuggestionRow): boolean {
   return row.type === "command";
+}
+
+// A collapsed row adds its description when highlighted, and when the query matched it: that line is
+// then the reason the row is listed.
+export function rowShowsDescription(row: SuggestionRow, highlighted: boolean): boolean {
+  return !rowCollapses(row) || highlighted || rowDescriptionPositions(row).length > 0;
 }
 
 export function rowSection(row: SuggestionRow | undefined): "dir" | "workspace" | null {

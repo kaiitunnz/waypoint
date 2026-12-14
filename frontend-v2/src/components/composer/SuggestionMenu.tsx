@@ -12,6 +12,7 @@ import {
   rowKey,
   rowLabel,
   rowSection,
+  rowShowsDescription,
   type SuggestionRow,
 } from "@waypoint/web-core/composer-completions";
 import type { FileMentionRow } from "@waypoint/web-core/hooks/use-file-mentions";
@@ -74,7 +75,7 @@ export function CommandMenu({ suggestions, listRef, ...menu }: CommandMenuProps)
             <HighlightedText text={rowLabel(entry)} positions={entry.positions} path={entry.type === "workspace_path"} />
           </span>
         );
-        const descriptionLine = description ? (
+        const descriptionLine = description && rowShowsDescription(entry, active) ? (
           <span className={styles.description}>
             <HighlightedText text={description} positions={rowDescriptionPositions(entry)} />
           </span>
@@ -94,7 +95,7 @@ export function CommandMenu({ suggestions, listRef, ...menu }: CommandMenuProps)
                       {label}
                       {hint ? <Cut className={cx(styles.hint, "mono")} text={hint} mono /> : null}
                     </span>
-                    {active ? descriptionLine : null}
+                    {descriptionLine}
                   </>
                 ) : (
                   <>

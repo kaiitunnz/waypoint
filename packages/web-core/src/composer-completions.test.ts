@@ -13,6 +13,7 @@ import {
   rowKey,
   rowLabel,
   rowSection,
+  rowShowsDescription,
   wordRangeAt,
   type SuggestionRow,
   type WorkspacePathSuggestion,
@@ -27,11 +28,11 @@ const command = (overrides: Partial<CommandCompletion> = {}): CommandCompletion 
   ...overrides,
 });
 
-const commandRow = (overrides: Partial<CommandCompletion> = {}): SuggestionRow => ({
+const commandRow = (overrides: Partial<CommandCompletion> = {}, descriptionPositions = [0, 1]): SuggestionRow => ({
   type: "command",
   command: command(overrides),
   positions: [1, 2],
-  descriptionPositions: [0, 1],
+  descriptionPositions,
 });
 
 const pathRow = (overrides: Partial<WorkspacePathSuggestion> = {}): SuggestionRow => ({
@@ -81,6 +82,19 @@ describe("suggestion rows", () => {
     expect(rowCollapses(commandRow({ argument_hint: "[focus]" }))).toBe(true);
     expect(rowCollapses(pathRow())).toBe(false);
     expect(rowCollapses(pathRow({ section: "workspace" }))).toBe(false);
+  });
+
+  it("shows a collapsed row's description when highlighted or when it carries the match", () => {
+    const unmatched = commandRow({}, []);
+    expect(rowShowsDescription(unmatched, false)).toBe(false);
+    expect(rowShowsDescription(unmatched, true)).toBe(true);
+    expect(rowShowsDescription(commandRow(), false)).toBe(true);
+    expect(rowShowsDescription(commandRow(), true)).toBe(true);
+  });
+
+  it("always shows the description line of a path row", () => {
+    expect(rowShowsDescription(pathRow(), false)).toBe(true);
+    expect(rowShowsDescription(pathRow({ section: "workspace" }), false)).toBe(true);
   });
 
   it("reports the section of a path row and null otherwise", () => {

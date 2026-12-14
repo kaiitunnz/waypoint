@@ -11,6 +11,7 @@ import {
   rowKey,
   rowLabel,
   rowSection,
+  rowShowsDescription,
   type SuggestionRow,
 } from "@waypoint/web-core/composer-completions";
 
@@ -46,7 +47,7 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
               />
             </span>
           );
-          const descriptionLine = description ? (
+          const descriptionLine = description && rowShowsDescription(entry, active) ? (
             <span className="slash-desc">
               <HighlightedText
                 text={description}
@@ -86,7 +87,7 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
                           </span>
                         ) : null}
                       </span>
-                      {active ? descriptionLine : null}
+                      {descriptionLine}
                     </>
                   ) : (
                     <>

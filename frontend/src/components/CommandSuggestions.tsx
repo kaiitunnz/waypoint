@@ -37,7 +37,7 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
             isWorkspace && rowSection(suggestions[index - 1]) === "dir";
           const collapses = rowCollapses(entry);
           const active = index === activeIndex;
-          const name = (
+          const label = (
             <span className="slash-name">
               <HighlightedText
                 text={rowLabel(entry)}
@@ -46,7 +46,7 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
               />
             </span>
           );
-          const text = description ? (
+          const descriptionLine = description ? (
             <span className="slash-desc">
               <HighlightedText
                 text={description}
@@ -79,19 +79,19 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
                   {collapses ? (
                     <>
                       <span className="slash-head">
-                        {name}
+                        {label}
                         {hint ? (
                           <span className="slash-hint" title={hint}>
                             {hint}
                           </span>
                         ) : null}
                       </span>
-                      {active ? text : null}
+                      {active ? descriptionLine : null}
                     </>
                   ) : (
                     <>
-                      {name}
-                      {text}
+                      {label}
+                      {descriptionLine}
                     </>
                   )}
                 </button>

@@ -39,7 +39,6 @@
   overflow-wrap: anywhere;
 }
 
-/* A command row is its name and argument hint on one line; the highlighted row adds the description below. */
 .collapsing {
   flex-direction: column;
   flex-wrap: nowrap;
@@ -54,6 +53,7 @@
   min-width: 0;
 }
 
+/* The hint gives up width before the name does. */
 .head .name {
   flex: none;
   max-width: 100%;
@@ -62,7 +62,6 @@
 .head .hint {
   flex: 0 1 auto;
   min-width: 0;
-  font-size: var(--f-meta);
   color: var(--faint);
 }
 
@@ -77,6 +76,7 @@
   white-space: nowrap;
 }
 
+/* In a column, the description's `flex: 1 1 12ch` would be a height. */
 .collapsing .description {
   flex: none;
 }

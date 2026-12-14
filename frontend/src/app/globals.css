@@ -9601,8 +9601,6 @@ html[data-theme="light"] .slash-suggestion.active {
   font-weight: 400;
 }
 
-/* A command row is its name and argument hint on one line; the highlighted row adds the
-   description below. */
 .slash-suggestion.collapsing {
   grid-template-columns: minmax(0, 1fr);
   row-gap: 2px;

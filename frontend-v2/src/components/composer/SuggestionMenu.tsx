@@ -69,12 +69,12 @@ export function CommandMenu({ suggestions, listRef, ...menu }: CommandMenuProps)
         const workspace = rowSection(entry) === "workspace";
         const collapses = rowCollapses(entry);
         const active = index === menu.activeIndex;
-        const name = (
+        const label = (
           <span className={cx(styles.name, "mono")}>
             <HighlightedText text={rowLabel(entry)} positions={entry.positions} path={entry.type === "workspace_path"} />
           </span>
         );
-        const text = description ? (
+        const descriptionLine = description ? (
           <span className={styles.description}>
             <HighlightedText text={description} positions={rowDescriptionPositions(entry)} />
           </span>
@@ -91,15 +91,15 @@ export function CommandMenu({ suggestions, listRef, ...menu }: CommandMenuProps)
                 {collapses ? (
                   <>
                     <span className={styles.head}>
-                      {name}
+                      {label}
                       {hint ? <Cut className={cx(styles.hint, "mono")} text={hint} mono /> : null}
                     </span>
-                    {active ? text : null}
+                    {active ? descriptionLine : null}
                   </>
                 ) : (
                   <>
-                    {name}
-                    {text}
+                    {label}
+                    {descriptionLine}
                   </>
                 )}
               </button>

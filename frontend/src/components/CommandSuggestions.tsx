@@ -4,6 +4,7 @@ import { forwardRef, Fragment, MutableRefObject } from "react";
 
 import { HighlightedText } from "@/components/HighlightedText";
 import {
+  rowCollapses,
   rowDescription,
   rowDescriptionPositions,
   rowHint,
@@ -34,6 +35,25 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
           const isWorkspace = rowSection(entry) === "workspace";
           const startsWorkspace =
             isWorkspace && rowSection(suggestions[index - 1]) === "dir";
+          const collapses = rowCollapses(entry);
+          const active = index === activeIndex;
+          const name = (
+            <span className="slash-name">
+              <HighlightedText
+                text={rowLabel(entry)}
+                positions={entry.positions}
+                breakAfterSlash={isWorkspace}
+              />
+            </span>
+          );
+          const text = description ? (
+            <span className="slash-desc">
+              <HighlightedText
+                text={description}
+                positions={rowDescriptionPositions(entry)}
+              />
+            </span>
+          ) : null;
           return (
             <Fragment key={rowKey(entry)}>
               {startsWorkspace ? (
@@ -49,29 +69,31 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
                   type="button"
                   role="option"
                   aria-selected={index === activeIndex}
-                  className={`slash-suggestion${isWorkspace ? " path-row" : ""}${index === activeIndex ? " active" : ""}`}
+                  className={`slash-suggestion${isWorkspace ? " path-row" : ""}${collapses ? " collapsing" : ""}${active ? " active" : ""}`}
                   onMouseDown={(event) => {
                     event.preventDefault();
                     onApply(index);
                   }}
                   onMouseEnter={() => onHover(index)}
                 >
-                  <span className="slash-name">
-                    <HighlightedText
-                      text={rowLabel(entry)}
-                      positions={entry.positions}
-                      breakAfterSlash={isWorkspace}
-                    />
-                    {hint ? <span className="slash-hint">{hint}</span> : null}
-                  </span>
-                  {description ? (
-                    <span className="slash-desc">
-                      <HighlightedText
-                        text={description}
-                        positions={rowDescriptionPositions(entry)}
-                      />
-                    </span>
-                  ) : null}
+                  {collapses ? (
+                    <>
+                      <span className="slash-head">
+                        {name}
+                        {hint ? (
+                          <span className="slash-hint" title={hint}>
+                            {hint}
+                          </span>
+                        ) : null}
+                      </span>
+                      {active ? text : null}
+                    </>
+                  ) : (
+                    <>
+                      {name}
+                      {text}
+                    </>
+                  )}
                 </button>
               </li>
             </Fragment>

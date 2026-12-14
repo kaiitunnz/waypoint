@@ -9595,11 +9595,37 @@ html[data-theme="light"] .slash-suggestion.active {
 }
 
 .slash-hint {
-  margin-left: 6px;
   font-family: var(--font-mono);
   font-size: 0.78rem;
   color: var(--muted);
   font-weight: 400;
+}
+
+/* A command row is its name and argument hint on one line; the highlighted row adds the
+   description below. */
+.slash-suggestion.collapsing {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 2px;
+}
+
+.slash-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.slash-head .slash-name {
+  flex: none;
+  max-width: 100%;
+}
+
+.slash-head .slash-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .slash-desc {

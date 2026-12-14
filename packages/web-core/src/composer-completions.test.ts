@@ -7,6 +7,7 @@ import {
   matchControlCommand,
   parseWorkspacePathToken,
   rowDescription,
+  rowCollapses,
   rowDescriptionPositions,
   rowHint,
   rowKey,
@@ -73,6 +74,13 @@ describe("suggestion rows", () => {
     expect(rowHint(commandRow({ argument_hint: "[focus]" }))).toBe("[focus]");
     expect(rowHint(commandRow())).toBeNull();
     expect(rowHint(pathRow())).toBeNull();
+  });
+
+  it("collapses command rows to their name and hint, and keeps path rows whole", () => {
+    expect(rowCollapses(commandRow())).toBe(true);
+    expect(rowCollapses(commandRow({ argument_hint: "[focus]" }))).toBe(true);
+    expect(rowCollapses(pathRow())).toBe(false);
+    expect(rowCollapses(pathRow({ section: "workspace" }))).toBe(false);
   });
 
   it("reports the section of a path row and null otherwise", () => {

@@ -39,7 +39,30 @@
   overflow-wrap: anywhere;
 }
 
-.hint {
+/* A command row is its name and argument hint on one line; the highlighted row adds the description below. */
+.collapsing {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  row-gap: 2px;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  column-gap: 0.7em;
+  min-width: 0;
+}
+
+.head .name {
+  flex: none;
+  max-width: 100%;
+}
+
+.head .hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--f-meta);
   color: var(--faint);
 }
 
@@ -52,6 +75,10 @@
   color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.collapsing .description {
+  flex: none;
 }
 
 .section {

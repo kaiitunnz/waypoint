@@ -5,6 +5,7 @@ import { Fragment, useEffect, type RefObject } from "react";
 import { attachmentUrl } from "@waypoint/web-core/api";
 import { formatFileSize, typeTag } from "@waypoint/web-core/attachments";
 import {
+  rowCollapses,
   rowDescription,
   rowDescriptionPositions,
   rowHint,
@@ -18,6 +19,7 @@ import type { FileMentionRow } from "@waypoint/web-core/hooks/use-file-mentions"
 import { FileName } from "@/components/ui/FileName";
 import { FileThumb } from "@/components/ui/FileThumb";
 import { HighlightedText } from "@/components/ui/HighlightedText";
+import { Cut } from "@/components/ui/Reveal";
 import { cx } from "@/lib/cx";
 
 import styles from "./SuggestionMenu.module.css";
@@ -65,6 +67,18 @@ export function CommandMenu({ suggestions, listRef, ...menu }: CommandMenuProps)
         const hint = rowHint(entry);
         const description = rowDescription(entry);
         const workspace = rowSection(entry) === "workspace";
+        const collapses = rowCollapses(entry);
+        const active = index === menu.activeIndex;
+        const name = (
+          <span className={cx(styles.name, "mono")}>
+            <HighlightedText text={rowLabel(entry)} positions={entry.positions} path={entry.type === "workspace_path"} />
+          </span>
+        );
+        const text = description ? (
+          <span className={styles.description}>
+            <HighlightedText text={description} positions={rowDescriptionPositions(entry)} />
+          </span>
+        ) : null;
         return (
           <Fragment key={rowKey(entry)}>
             {workspace && rowSection(suggestions[index - 1]) === "dir" ? (
@@ -73,16 +87,21 @@ export function CommandMenu({ suggestions, listRef, ...menu }: CommandMenuProps)
               </li>
             ) : null}
             <li role="presentation">
-              <button {...rowProps(index, menu)} className={cx(styles.row, index === menu.activeIndex && styles.active)}>
-                <span className={cx(styles.name, "mono")}>
-                  <HighlightedText text={rowLabel(entry)} positions={entry.positions} path={entry.type === "workspace_path"} />
-                  {hint ? <span className={styles.hint}> {hint}</span> : null}
-                </span>
-                {description ? (
-                  <span className={styles.description}>
-                    <HighlightedText text={description} positions={rowDescriptionPositions(entry)} />
-                  </span>
-                ) : null}
+              <button {...rowProps(index, menu)} className={cx(styles.row, collapses && styles.collapsing, active && styles.active)}>
+                {collapses ? (
+                  <>
+                    <span className={styles.head}>
+                      {name}
+                      {hint ? <Cut className={cx(styles.hint, "mono")} text={hint} mono /> : null}
+                    </span>
+                    {active ? text : null}
+                  </>
+                ) : (
+                  <>
+                    {name}
+                    {text}
+                  </>
+                )}
               </button>
             </li>
           </Fragment>

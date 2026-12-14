@@ -89,6 +89,13 @@ describe("rankItems", () => {
       expect(ranked[0].descriptionPositions).toEqual([9, 10, 11]);
     });
 
+    it("gives a name hit no description positions", () => {
+      const ranked = rank("alp");
+      expect(ranked.map((r) => r.item.name)).toEqual(["alpha"]);
+      expect(ranked[0].positions).toEqual([0, 1, 2]);
+      expect(ranked[0].descriptionPositions).toEqual([]);
+    });
+
     it("matches a description prefix or word start but not an inner substring", () => {
       expect(rank("dep").map((r) => r.item.name)).toEqual(["alpha"]);
       expect(rank("sta").map((r) => r.item.name)).toEqual(["alpha"]);

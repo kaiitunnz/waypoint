@@ -28,10 +28,13 @@ const command = (overrides: Partial<CommandCompletion> = {}): CommandCompletion 
   ...overrides,
 });
 
-const commandRow = (overrides: Partial<CommandCompletion> = {}, descriptionPositions = [0, 1]): SuggestionRow => ({
+const commandRow = (
+  overrides: Partial<CommandCompletion> = {},
+  { positions = [1, 2], descriptionPositions = [0, 1] }: { positions?: number[]; descriptionPositions?: number[] } = {},
+): SuggestionRow => ({
   type: "command",
   command: command(overrides),
-  positions: [1, 2],
+  positions,
   descriptionPositions,
 });
 
@@ -85,11 +88,12 @@ describe("suggestion rows", () => {
   });
 
   it("shows a collapsed row's description when highlighted or when it carries the match", () => {
-    const unmatched = commandRow({}, []);
-    expect(rowShowsDescription(unmatched, false)).toBe(false);
-    expect(rowShowsDescription(unmatched, true)).toBe(true);
-    expect(rowShowsDescription(commandRow(), false)).toBe(true);
-    expect(rowShowsDescription(commandRow(), true)).toBe(true);
+    const nameHit = commandRow({}, { descriptionPositions: [] });
+    const descriptionHit = commandRow({}, { positions: [] });
+    expect(rowShowsDescription(nameHit, false)).toBe(false);
+    expect(rowShowsDescription(nameHit, true)).toBe(true);
+    expect(rowShowsDescription(descriptionHit, false)).toBe(true);
+    expect(rowShowsDescription(descriptionHit, true)).toBe(true);
   });
 
   it("always shows the description line of a path row", () => {

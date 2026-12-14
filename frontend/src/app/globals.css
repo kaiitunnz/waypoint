@@ -9595,10 +9595,13 @@ html[data-theme="light"] .slash-suggestion.active {
 }
 
 .slash-hint {
+  overflow: hidden;
   font-family: var(--font-mono);
   font-size: 0.78rem;
   color: var(--muted);
   font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .slash-suggestion.collapsing {
@@ -9615,12 +9618,6 @@ html[data-theme="light"] .slash-suggestion.active {
 .slash-head .slash-name {
   flex: none;
   max-width: 100%;
-}
-
-.slash-head .slash-hint {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .slash-desc {

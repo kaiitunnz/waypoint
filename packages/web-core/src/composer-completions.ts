@@ -101,13 +101,13 @@ export function rowHint(row: SuggestionRow): string | null {
   return row.type === "command" ? row.command.argument_hint ?? null : null;
 }
 
-// A collapsed row is one line, its name and argument hint.
+// A command row collapses to its name and argument hint.
 export function rowCollapses(row: SuggestionRow): boolean {
   return row.type === "command";
 }
 
 // A row the query matched by description is listed for that line, so it shows
-// it unhighlighted.
+// that line whether or not the row is highlighted.
 export function rowShownDescription(
   row: SuggestionRow,
   highlighted: boolean,

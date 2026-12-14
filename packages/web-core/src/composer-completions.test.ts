@@ -13,7 +13,7 @@ import {
   rowKey,
   rowLabel,
   rowSection,
-  rowShowsDescription,
+  rowShownDescription,
   wordRangeAt,
   type SuggestionRow,
   type WorkspacePathSuggestion,
@@ -90,15 +90,16 @@ describe("suggestion rows", () => {
   it("shows a collapsed row's description when highlighted or when it carries the match", () => {
     const nameHit = commandRow({}, { descriptionPositions: [] });
     const descriptionHit = commandRow({}, { positions: [] });
-    expect(rowShowsDescription(nameHit, false)).toBe(false);
-    expect(rowShowsDescription(nameHit, true)).toBe(true);
-    expect(rowShowsDescription(descriptionHit, false)).toBe(true);
-    expect(rowShowsDescription(descriptionHit, true)).toBe(true);
+    expect(rowShownDescription(nameHit, false)).toBeNull();
+    expect(rowShownDescription(nameHit, true)).toBe("Compact the conversation");
+    expect(rowShownDescription(descriptionHit, false)).toBe("Compact the conversation");
+    expect(rowShownDescription(descriptionHit, true)).toBe("Compact the conversation");
+    expect(rowShownDescription(commandRow({ description: undefined }), true)).toBeNull();
   });
 
-  it("always shows the description line of a path row", () => {
-    expect(rowShowsDescription(pathRow(), false)).toBe(true);
-    expect(rowShowsDescription(pathRow({ section: "workspace" }), false)).toBe(true);
+  it("shows a path row's description line in the directory listing only", () => {
+    expect(rowShownDescription(pathRow({ description: "Directory" }), false)).toBe("Directory");
+    expect(rowShownDescription(pathRow({ section: "workspace" }), false)).toBeNull();
   });
 
   it("reports the section of a path row and null otherwise", () => {

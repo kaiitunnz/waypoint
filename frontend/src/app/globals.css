@@ -9610,7 +9610,6 @@ html[data-theme="light"] .slash-suggestion.active {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  min-width: 0;
 }
 
 .slash-head .slash-name {
@@ -9619,8 +9618,6 @@ html[data-theme="light"] .slash-suggestion.active {
 }
 
 .slash-head .slash-hint {
-  flex: 0 1 auto;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

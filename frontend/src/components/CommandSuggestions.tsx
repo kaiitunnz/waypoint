@@ -5,13 +5,12 @@ import { forwardRef, Fragment, MutableRefObject } from "react";
 import { HighlightedText } from "@/components/HighlightedText";
 import {
   rowCollapses,
-  rowDescription,
   rowDescriptionPositions,
   rowHint,
   rowKey,
   rowLabel,
   rowSection,
-  rowShowsDescription,
+  rowShownDescription,
   type SuggestionRow,
 } from "@waypoint/web-core/composer-completions";
 
@@ -32,12 +31,12 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
       <ul className="slash-suggestions" role="listbox" ref={ref}>
         {suggestions.map((entry, index) => {
           const hint = rowHint(entry);
-          const description = rowDescription(entry);
+          const active = index === activeIndex;
+          const description = rowShownDescription(entry, active);
           const isWorkspace = rowSection(entry) === "workspace";
           const startsWorkspace =
             isWorkspace && rowSection(suggestions[index - 1]) === "dir";
           const collapses = rowCollapses(entry);
-          const active = index === activeIndex;
           const label = (
             <span className="slash-name">
               <HighlightedText
@@ -47,14 +46,18 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
               />
             </span>
           );
-          const descriptionLine = description && rowShowsDescription(entry, active) ? (
-            <span className="slash-desc">
-              <HighlightedText
-                text={description}
-                positions={rowDescriptionPositions(entry)}
-              />
+          const head = collapses ? (
+            <span className="slash-head">
+              {label}
+              {hint ? (
+                <span className="slash-hint" title={hint}>
+                  {hint}
+                </span>
+              ) : null}
             </span>
-          ) : null;
+          ) : (
+            label
+          );
           return (
             <Fragment key={rowKey(entry)}>
               {startsWorkspace ? (
@@ -69,7 +72,7 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
                   }}
                   type="button"
                   role="option"
-                  aria-selected={index === activeIndex}
+                  aria-selected={active}
                   className={`slash-suggestion${isWorkspace ? " path-row" : ""}${collapses ? " collapsing" : ""}${active ? " active" : ""}`}
                   onMouseDown={(event) => {
                     event.preventDefault();
@@ -77,24 +80,15 @@ export const CommandSuggestions = forwardRef<HTMLUListElement, CommandSuggestion
                   }}
                   onMouseEnter={() => onHover(index)}
                 >
-                  {collapses ? (
-                    <>
-                      <span className="slash-head">
-                        {label}
-                        {hint ? (
-                          <span className="slash-hint" title={hint}>
-                            {hint}
-                          </span>
-                        ) : null}
-                      </span>
-                      {descriptionLine}
-                    </>
-                  ) : (
-                    <>
-                      {label}
-                      {descriptionLine}
-                    </>
-                  )}
+                  {head}
+                  {description ? (
+                    <span className="slash-desc">
+                      <HighlightedText
+                        text={description}
+                        positions={rowDescriptionPositions(entry)}
+                      />
+                    </span>
+                  ) : null}
                 </button>
               </li>
             </Fragment>

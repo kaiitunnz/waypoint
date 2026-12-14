@@ -6,13 +6,12 @@ import { attachmentUrl } from "@waypoint/web-core/api";
 import { formatFileSize, typeTag } from "@waypoint/web-core/attachments";
 import {
   rowCollapses,
-  rowDescription,
   rowDescriptionPositions,
   rowHint,
   rowKey,
   rowLabel,
   rowSection,
-  rowShowsDescription,
+  rowShownDescription,
   type SuggestionRow,
 } from "@waypoint/web-core/composer-completions";
 import type { FileMentionRow } from "@waypoint/web-core/hooks/use-file-mentions";
@@ -66,20 +65,23 @@ export function CommandMenu({ suggestions, listRef, ...menu }: CommandMenuProps)
     <ul id={menu.id} className={styles.menu} role="listbox" aria-label="Completions" ref={listRef}>
       {suggestions.map((entry, index) => {
         const hint = rowHint(entry);
-        const description = rowDescription(entry);
+        const active = index === menu.activeIndex;
+        const description = rowShownDescription(entry, active);
         const workspace = rowSection(entry) === "workspace";
         const collapses = rowCollapses(entry);
-        const active = index === menu.activeIndex;
         const label = (
           <span className={cx(styles.name, "mono")}>
             <HighlightedText text={rowLabel(entry)} positions={entry.positions} path={entry.type === "workspace_path"} />
           </span>
         );
-        const descriptionLine = description && rowShowsDescription(entry, active) ? (
-          <span className={styles.description}>
-            <HighlightedText text={description} positions={rowDescriptionPositions(entry)} />
+        const head = collapses ? (
+          <span className={styles.head}>
+            {label}
+            {hint ? <Cut className={cx(styles.hint, "mono")} text={hint} mono /> : null}
           </span>
-        ) : null;
+        ) : (
+          label
+        );
         return (
           <Fragment key={rowKey(entry)}>
             {workspace && rowSection(suggestions[index - 1]) === "dir" ? (
@@ -89,20 +91,12 @@ export function CommandMenu({ suggestions, listRef, ...menu }: CommandMenuProps)
             ) : null}
             <li role="presentation">
               <button {...rowProps(index, menu)} className={cx(styles.row, collapses && styles.collapsing, active && styles.active)}>
-                {collapses ? (
-                  <>
-                    <span className={styles.head}>
-                      {label}
-                      {hint ? <Cut className={cx(styles.hint, "mono")} text={hint} mono /> : null}
-                    </span>
-                    {descriptionLine}
-                  </>
-                ) : (
-                  <>
-                    {label}
-                    {descriptionLine}
-                  </>
-                )}
+                {head}
+                {description ? (
+                  <span className={styles.description}>
+                    <HighlightedText text={description} positions={rowDescriptionPositions(entry)} />
+                  </span>
+                ) : null}
               </button>
             </li>
           </Fragment>

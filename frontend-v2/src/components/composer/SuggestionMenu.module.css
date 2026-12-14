@@ -43,6 +43,7 @@
   flex-direction: column;
   flex-wrap: nowrap;
   align-items: stretch;
+  justify-content: center;
   row-gap: 2px;
 }
 

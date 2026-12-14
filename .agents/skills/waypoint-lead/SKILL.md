@@ -1,6 +1,7 @@
 ---
 name: waypoint-lead
 description: Use when the human asks for `/waypoint-lead`, anywhere in a message, to lead long-running development with them from one Waypoint session, shipping one pull request per worker session. Load it only when the human names it; where a task merely fits, suggest it.
+argument-hint: "[goal or effort]"
 ---
 
 # Waypoint Lead

@@ -1,6 +1,7 @@
 ---
 name: waypoint-context
 description: Use when a Waypoint session — your own, one you spawned, or one the human named — is long-running and should compact its context at a checkpoint, before the harness's auto-compaction fires. A context watch kept by the Waypoint backend alerts a lead at usage thresholds; the lead parks the session and compacts it.
+argument-hint: "[session id]"
 ---
 
 # Waypoint Context

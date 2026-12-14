@@ -1,6 +1,7 @@
 ---
 name: waypoint-workqueue
 description: Use when a coding agent needs to run a batch of independent software tasks across a crew of durable Waypoint sessions — possibly different models or backends, in separate worktrees or even separate repos — for a migration, codemod, audit, or test port too large for one context window. A lead splits the work, workers each do one task and report, and the lead checks and merges. Comes with a ready-made crew template to adapt. Not for tightly-coupled feature work or jobs that fit one in-process run.
+argument-hint: "[batch of tasks]"
 ---
 
 # Waypoint Work Queue

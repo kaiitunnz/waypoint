@@ -1,6 +1,7 @@
 ---
 name: waypointctl
 description: Use when managing the Waypoint stack with `waypointctl`, including start, stop, restart, status, logs, daemon mode, deploy/update flow, environment/state paths, frontend/backend service targets, and Docker-backed Tailscale profiles.
+argument-hint: "[command, e.g. restart]"
 ---
 
 # Waypoint Stack

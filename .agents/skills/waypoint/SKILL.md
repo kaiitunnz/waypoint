@@ -1,6 +1,7 @@
 ---
 name: waypoint
 description: Use when managing Waypoint coding sessions through the `waypoint` CLI, including listing sessions, reading transcripts, launching agents, discovering available models, sending messages, scheduling session launches or messages, approvals, answering questions, interrupts, termination, doctor output, auth, or runtime reset decisions.
+argument-hint: "[request]"
 ---
 
 # Waypoint Sessions

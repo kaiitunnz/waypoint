@@ -1,6 +1,7 @@
 ---
 name: waypoint-research
 description: Use when a coding agent needs to run open-ended research, algorithm discovery, benchmark optimization, or exploratory engineering over Waypoint infrastructure using a shepherd plus isolated search agents. A shepherd steers explorer and optimizer sessions across separate git branches/worktrees, tracks evaluated scores and lineages on the Waypoint board, and adaptively balances exploration and exploitation. Not for ordinary product lifecycle work (use waypoint-crew), independent fixed task batches (use waypoint-workqueue), or one coherent code change (use delegate-and-review via waypoint-subagents).
+argument-hint: "[goal to optimize]"
 ---
 
 # Waypoint Research

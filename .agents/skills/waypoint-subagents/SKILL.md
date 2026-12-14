@@ -1,6 +1,7 @@
 ---
 name: waypoint-subagents
 description: Use when a coding agent inside a Waypoint session needs to spawn and manage child Waypoint sessions as subagents — fanning work out to other backends/models, running user-visible parallel sessions, or delegating a durable task that outlives the current turn. Distinct from your own harness's in-process subagents.
+argument-hint: "[task]"
 ---
 
 # Waypoint Subagents

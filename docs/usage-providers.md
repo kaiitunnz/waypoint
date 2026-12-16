@@ -73,6 +73,8 @@ is hidden on its own.
    ```bash
    waypointctl restart backend
    ```
+   If `waypointd` is running, run `waypointctl daemon restart` first: it reads
+   `.env` once, when it starts.
 
 4. **Verify.** `waypoint usage --refresh` returns the Lumid account card and
    provider health; the home shows the account by its name, with the provider
@@ -148,6 +150,8 @@ they resolve to the same name.
    ```bash
    waypointctl restart backend
    ```
+   If `waypointd` is running, run `waypointctl daemon restart` first: it reads
+   `.env` once, when it starts.
 
 4. **Verify.** `waypoint usage --refresh` returns the OpenCode Go account card
    and provider health; the home shows the account by its name, with the provider

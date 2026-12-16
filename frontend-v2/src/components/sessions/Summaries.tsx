@@ -33,7 +33,7 @@ export function LimitsStrip({
   now: number;
   catalog: BackendCatalog | null;
 }) {
-  const top = usage.buckets ? mostConstrainedWindow(usage.buckets, now, catalog) : null;
+  const top = usage.buckets ? mostConstrainedWindow(usage.buckets, catalog, now) : null;
   if (!top) return null;
   const spoken = top.source === null ? top.accountLabel : `${top.source} ${top.accountLabel}`;
   return (
@@ -41,15 +41,15 @@ export function LimitsStrip({
       {top.source === null ? (
         <span className={styles.who}>{top.accountLabel}</span>
       ) : (
-        <span className={styles.whoStack}>
+        <>
           <span className={styles.whoName}>{top.accountLabel}</span>
           <span className={styles.whoSource}>{top.source}</span>
-        </span>
+        </>
       )}
       <span className={styles.stripWindow}>{top.label}</span>
       <Meter value={top.percent} tone={METER_TONE[top.tone]} label={`${spoken} ${top.label} used`} className={styles.stripMeter} />
-      <span className={pressure(top.tone)}>{top.percent}%</span>
-      {top.resetsIn ? <span className={styles.faint}>resets in {top.resetsIn}</span> : null}
+      <span className={`${styles.stripPercent} ${pressure(top.tone)}`}>{top.percent}%</span>
+      {top.resetsIn ? <span className={`${styles.faint} ${styles.stripReset}`}>resets in {top.resetsIn}</span> : null}
       <span className={styles.chevron}>
         <Icon name="chevron-right" size={16} strokeWidth={2} />
       </span>

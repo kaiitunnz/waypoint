@@ -1,7 +1,8 @@
 .strip {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto 56px auto auto 1fr;
+  column-gap: 10px;
   align-items: center;
-  gap: 10px;
   min-height: 44px;
   padding: 0 16px;
   font-size: var(--f-meta);
@@ -9,30 +10,58 @@
   white-space: nowrap;
 }
 
-.who {
+.who,
+.whoName,
+.whoSource {
+  grid-column: 1;
+}
+
+.who,
+.whoName {
+  grid-row: 1;
   min-width: 0;
-  flex: 0 1 auto;
   overflow: hidden;
   color: var(--text);
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.strip > * {
-  flex-shrink: 0;
+.who {
+  grid-row: 1 / span 2;
+}
+
+.whoSource {
+  grid-row: 2;
+  color: var(--muted);
 }
 
 .strip > .stripWindow {
+  grid-column: 2;
+  grid-row: 1 / span 2;
   color: var(--text);
 }
 
-.strip > .who,
-.strip > .whoStack {
-  flex-shrink: 1;
+.stripMeter {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  width: 100%;
+  height: 5px;
 }
 
-.stripMeter {
-  width: 56px;
-  height: 5px;
+.stripPercent {
+  grid-column: 4;
+  grid-row: 1 / span 2;
+}
+
+.stripReset {
+  grid-column: 5;
+  grid-row: 1 / span 2;
+}
+
+@media (max-width: 392px) {
+  .stripReset {
+    display: none;
+  }
 }
 
 .faint {
@@ -45,8 +74,10 @@
 }
 
 .chevron {
+  grid-column: 6;
+  grid-row: 1 / span 2;
   display: inline-flex;
-  margin-left: auto;
+  justify-self: end;
   color: var(--faint);
 }
 
@@ -100,31 +131,6 @@
   color: var(--muted);
   font-size: var(--f-meta);
   white-space: nowrap;
-}
-
-.whoStack {
-  min-width: 0;
-  flex: 0 1 auto;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  line-height: 1.15;
-}
-
-.whoName,
-.whoSource {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.whoName {
-  color: var(--text);
-}
-
-.whoSource {
-  color: var(--muted);
-  font-size: var(--f-meta);
 }
 
 .reset {

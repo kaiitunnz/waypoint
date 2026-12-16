@@ -84,24 +84,23 @@ credential still observes.
 
 ## OpenCode Go
 
-The OpenCode Go provider reads an OpenCode Go subscription's limits from
+The OpenCode Go provider reads a subscription's limits from
 `GET https://opencode.ai/inference/go/v1/usage` with `Authorization: Bearer
-<key>`. It maps the response to three account windows: `rolling` as a 5-hour
-window (`5h`), `weekly` as the weekly window (`Weekly`), and `monthly` as the
-monthly window (`Monthly`, with no fixed length). The API reports whole-number
-percentages from 0 to 100 and a status of `ok` or `rate-limited`; a
-`rate-limited` window shows as used up at 100%. Reset times are shown as the
-API gives them: the rolling window's reset moves with each read before its
-window starts, the weekly window resets Mondays 00:00 UTC, and the monthly
-window follows the billing cycle.
+<key>`. It maps `rolling` to a 5-hour window (`5h`), `weekly` to the weekly
+window (`Weekly`), and `monthly` to the monthly window (`Monthly`, with no fixed
+length). The API reports whole-number percentages from 0 to 100 and a status of
+`ok` or `rate-limited`. A `rate-limited` window shows as used up at 100%, and a
+percentage above 100 shows as 100%. Reset times are shown as the API gives them:
+the rolling window's reset moves with each read before its window starts, and
+the monthly window follows the billing cycle.
 
-The API names no account, plan, tokens, costs or request counts. Each meter is
-read leniently: a missing or unusable meter is left out, and an unreadable
-`resetsAt` hides only that window's reset. A response with no usable meter is
-`usage_unavailable`. A failed refresh keeps the last-good card. The card is
-named by the entry's `label` (default `OpenCode Go`). Its account key derives
-from the entry, not the key, so replacing a key under the same entry keeps
-session selections and telemetry history.
+The API names no account, plan, tokens, costs or request counts. A meter's
+percentage is used whatever its `status` says; a missing or unusable meter is
+left out, an unreadable `resetsAt` hides only that window's reset, and a
+response with no usable meter is `usage_unavailable`. A failed refresh keeps the
+last-good card. The card is named by the entry's `label` (default `OpenCode
+Go`). Its account key derives from the entry, not the key, so replacing a key
+under the same entry keeps session selections and telemetry history.
 
 ### Setup
 
@@ -134,7 +133,6 @@ session selections and telemetry history.
 4. **Verify.** `waypoint usage --refresh` returns the OpenCode Go account card
    and provider health; the home panel shows it.
 
-
 ## Refresh
 
 Enabled providers refresh once at startup and then every
@@ -151,8 +149,8 @@ and `GET /api/usage` even when no account resolves:
 | State | Meaning |
 |---|---|
 | `missing_token` | `token_env` is unset or empty. |
-| `identity_failed` | OpenCode Go answered 401 (no valid key); for Lumid, `/user` did not authenticate the PAT. |
-| `permission_denied` | OpenCode Go answered 403 (the key has no Go subscription); for Lumid, Lumid refused the PAT its Claude usage. The last-good card stays stale. |
+| `identity_failed` | The credential was refused: OpenCode Go 401, or Lumid `/user` did not authenticate the PAT. |
+| `permission_denied` | Access refused: OpenCode Go 403 (no Go subscription), or Lumid refused the PAT its Claude usage. The last-good card stays stale. |
 | `usage_unavailable` | The usage endpoint returned an unexpected or malformed response, or any other HTTP status. |
 | `network` | The request timed out or could not connect. |
 

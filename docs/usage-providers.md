@@ -94,14 +94,28 @@ its `percent` says, and a percentage above 100 shows as 100%. Reset times are
 shown as the API gives them: the rolling window's reset moves with each read
 before its window starts, and the monthly window follows the billing cycle.
 
-The API names no account, plan, tokens, costs or request counts. A meter's
-percentage is used for any status other than `rate-limited`; a missing or
-unusable meter is left out, an unreadable `resetsAt` hides only that window's
+The usage endpoint carries no account, plan, tokens, costs or request counts. A
+meter's percentage is used for any status other than `rate-limited`; a missing
+or unusable meter is left out, an unreadable `resetsAt` hides only that window's
 reset, and a response with no usable meter is `usage_unavailable`. A failed
-refresh keeps the last-good card. The card is named by the entry's `label`
-(default `OpenCode Go`). Its account key derives from the entry's `id`, not the
-key, so replacing a key under the same entry keeps session selections and
-telemetry history.
+refresh keeps the last-good card.
+
+The provider names the account from `GET https://opencode.ai/console/api/v2/me`
+with the same key: the key owner's email for a personal key, or the service
+account's name for a service key. It reads the name once per backend run after
+a successful usage read, and retries on later refreshes until it is answered.
+When the name cannot be read, the card falls back to the entry's `label`
+(default `OpenCode Go`); the name read records no provider error and leaves the
+provider's health to the usage endpoint. After a restart the name is read
+again, and the card shows the entry's `label` until it resolves. Only the name
+is kept; the rest of the response (workspace, key metadata, role, permissions,
+scopes and links) is ignored.
+
+The account key derives from the entry's `id`, not the key or the name, so
+replacing a key under the same entry keeps session selections and telemetry
+history, and a name change under the same entry updates the card, picker and
+session readouts in place. Separate entries remain separate accounts even when
+they resolve to the same name.
 
 ### Setup
 
@@ -126,8 +140,8 @@ telemetry history.
        label: OpenCode Go
        refresh_interval_seconds: 300   # 60–3600
    ```
-   The API cannot tell two keys apart, so several subscriptions are several
-   entries, each with its own `id`, `token_env` and `label`.
+   An entry holds one API key; several subscriptions are several entries, each
+   with its own `id`, `token_env` and `label`.
 
 3. **Restart the backend.** Configuration is read at startup:
    ```bash
@@ -135,7 +149,7 @@ telemetry history.
    ```
 
 4. **Verify.** `waypoint usage --refresh` returns the OpenCode Go account card
-   and provider health; the home panel shows it.
+   and provider health; the home panel shows it tagged `OpenCode Go`.
 
 ## Refresh
 

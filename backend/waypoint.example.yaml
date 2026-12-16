@@ -246,7 +246,7 @@ plugin_configs:
 #     type: opencode_go           # one key per entry; one entry per subscription
 #     enabled: true
 #     token_env: OPENCODE_API_KEY # env var holding one OpenCode Go API key
-#     label: OpenCode Go          # card label
+#     label: OpenCode Go          # provider label; the card shows the key owner's name when readable
 #     refresh_interval_seconds: 300  # 60–3600
 
 ssh_targets:

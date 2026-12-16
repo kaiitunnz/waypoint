@@ -85,13 +85,17 @@ export function orderBucketsWorstFirst(buckets: UsageDashboardBucket[]): UsageDa
   return [...buckets].sort((a, b) => bucketPeak(b) - bucketPeak(a));
 }
 
-// The agent name for a session bucket, the provider label for a provider bucket
-// (with a stale hint).
-export function bucketSourceLabel(bucket: UsageDashboardBucket, catalog: BackendCatalog | null): string {
-  if (bucket.origin === "provider") {
-    return bucket.health.stale ? `${bucket.provider_label} · stale` : bucket.provider_label;
-  }
-  return humaniseBackend(bucket.backend, catalog ?? undefined);
+function rawSource(bucket: UsageDashboardBucket, catalog: BackendCatalog | null): string {
+  return bucket.origin === "provider"
+    ? bucket.provider_label
+    : humaniseBackend(bucket.backend, catalog ?? undefined);
+}
+
+// The agent or provider shown beside an account's name, or null when it repeats
+// the name.
+export function accountSource(bucket: UsageDashboardBucket, catalog: BackendCatalog | null): string | null {
+  const source = rawSource(bucket, catalog);
+  return source === bucket.account_label ? null : source;
 }
 
 // "1h 12m", "42m", "3d 4h": how long until a window resets; null once it has, or
@@ -137,12 +141,15 @@ export function accountWindows(bucket: UsageDashboardBucket, now: number = serve
 
 export interface ConstrainedWindow extends WindowReading {
   accountLabel: string;
+  // The agent or provider, or null when it repeats the account's name.
+  source: string | null;
 }
 
 // The window closest to its limit across every account; the shorter window wins a tie.
 export function mostConstrainedWindow(
   buckets: UsageDashboardBucket[],
   now: number = serverNow(),
+  catalog: BackendCatalog | null = null,
 ): ConstrainedWindow | null {
   let best: ConstrainedWindow | null = null;
   for (const bucket of buckets) {
@@ -151,7 +158,9 @@ export function mostConstrainedWindow(
         best === null ||
         reading.percent > best.percent ||
         (reading.percent === best.percent && WINDOW_ORDER[reading.kind] < WINDOW_ORDER[best.kind]);
-      if (beats) best = { ...reading, accountLabel: bucket.account_label };
+      if (beats) {
+        best = { ...reading, accountLabel: bucket.account_label, source: accountSource(bucket, catalog) };
+      }
     }
   }
   return best;

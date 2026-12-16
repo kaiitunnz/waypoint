@@ -25,7 +25,8 @@
   color: var(--text);
 }
 
-.strip > .who {
+.strip > .who,
+.strip > .whoStack {
   flex-shrink: 1;
 }
 
@@ -77,12 +78,53 @@
   font-size: var(--f-body);
 }
 
+.accountHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+  font-size: var(--f-body);
+}
+
 .accountName {
   min-width: 0;
   overflow: hidden;
   color: var(--text);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.accountSource {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: var(--f-meta);
+  white-space: nowrap;
+}
+
+.whoStack {
+  min-width: 0;
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  line-height: 1.15;
+}
+
+.whoName,
+.whoSource {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whoName {
+  color: var(--text);
+}
+
+.whoSource {
+  color: var(--muted);
+  font-size: var(--f-meta);
 }
 
 .reset {

@@ -11,7 +11,7 @@ import {
 } from "@waypoint/web-core/usage";
 import {
   bucketPeak,
-  bucketSourceLabel,
+  accountSource,
   findUsageWindow,
   orderBucketsWorstFirst,
   overallUsageTone,
@@ -167,15 +167,9 @@ function TelemetryTile({
       {ordered.length > 0 ? (
         <ul className="inst-accounts">
           {ordered.map((bucket) => {
-            const source = bucketSourceLabel(bucket, catalog);
-            const tag =
-              bucket.origin === "provider" && bucket.provider_label === bucket.account_label
-                ? bucket.health.stale
-                  ? "stale"
-                  : null
-                : source === bucket.account_label
-                  ? null
-                  : source;
+            const source = accountSource(bucket, catalog);
+            const stale = bucket.origin === "provider" && bucket.health.stale;
+            const tag = source === null ? (stale ? "stale" : null) : stale ? `${source} · stale` : source;
             const shortWindow = findUsageWindow(bucket, "short");
             const monthlyWindow = findUsageWindow(bucket, "monthly");
             return (

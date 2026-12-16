@@ -201,7 +201,7 @@ export function SessionsHome() {
         onNew={() => openLaunch({ mode: "new", preset: { kind: "default" } })}
         onTitle={switcher.open}
       />
-      {phone ? <LimitsStrip usage={usage} now={now} /> : null}
+      {phone ? <LimitsStrip usage={usage} now={now} catalog={catalog} /> : null}
       {results}
       {sectionsView}
       {phone && !searching ? (
@@ -227,7 +227,7 @@ export function SessionsHome() {
                 onOpen={openLaunch}
               />
             ) : null}
-            <LimitsReadout usage={usage} now={now} />
+            <LimitsReadout usage={usage} now={now} catalog={catalog} />
             <ScheduledSummaryList summary={scheduled} now={now} onOpen={openScheduled} />
             <BoardSummaryCard summary={board} />
           </div>

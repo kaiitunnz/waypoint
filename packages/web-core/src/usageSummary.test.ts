@@ -11,9 +11,9 @@ import type {
   UsageWindow,
 } from "./types";
 import {
+  accountSource,
   accountWindows,
   bucketPeak,
-  bucketSourceLabel,
   findUsageWindow,
   formatResetsIn,
   formatShortWhen,
@@ -161,17 +161,37 @@ describe("usage windows", () => {
     expect(orderBucketsWorstFirst([low, high]).map((b) => b.account_label)).toEqual(["high", "low"]);
   });
 
-  it("labels the source of a bucket", () => {
-    expect(bucketSourceLabel(providerBucket("lumid", true), null)).toBe("Lumid · stale");
-    expect(bucketSourceLabel(providerBucket("lumid"), null)).toBe("Lumid");
-    expect(bucketSourceLabel(sessionBucket("Max", []), null)).toBe("Claude Code");
+  it("names the agent or provider unless it repeats the account's name", () => {
+    const provider = providerBucket("lumid");
+    expect(accountSource({ ...provider, account_label: "ada@example.com" }, null)).toBe("Lumid");
+    expect(accountSource(providerBucket("lumid", true), null)).toBeNull();
+    expect(accountSource(sessionBucket("Max", []), null)).toBe("Claude Code");
+    expect(accountSource(sessionBucket("Claude Code", []), null)).toBeNull();
   });
 
   it("breaks a tie across accounts for the 5h window, whatever the order", () => {
     const week = sessionBucket("Codex Pro", [window({ label: "week", used_percent: 77 })]);
     const fiveHour = sessionBucket("Claude Max", [window({ label: "5h", used_percent: 77 })]);
-    expect(mostConstrainedWindow([week, fiveHour], NOW)).toMatchObject({ label: "5H", accountLabel: "Claude Max" });
+    expect(mostConstrainedWindow([week, fiveHour], NOW)).toMatchObject({
+      label: "5H",
+      accountLabel: "Claude Max",
+      source: "Claude Code",
+    });
     expect(mostConstrainedWindow([fiveHour, week], NOW)).toMatchObject({ label: "5H", accountLabel: "Claude Max" });
+  });
+
+  it("returns the tightest account's source, or null when it repeats the name", () => {
+    const snapshot = { source_id: "ocgo", updated_at: "", windows: [window({ label: "Monthly", used_percent: 82 })] };
+    const provider = { ...providerBucket("ocgo"), provider_label: "OpenCode Go", account_label: "ada@example.com", snapshot };
+    expect(mostConstrainedWindow([provider], NOW)).toMatchObject({
+      accountLabel: "ada@example.com",
+      source: "OpenCode Go",
+    });
+    const fallback = { ...provider, account_label: "OpenCode Go" };
+    expect(mostConstrainedWindow([fallback], NOW)).toMatchObject({
+      accountLabel: "OpenCode Go",
+      source: null,
+    });
   });
 
   it("picks the most constrained window across accounts, the 5h window on a tie", () => {

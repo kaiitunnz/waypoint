@@ -260,18 +260,12 @@ def _normalize_public_base_url(value: str) -> str:
 _ENV_VAR_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-class LumidUsageProviderConfig(BaseModel):
-    """A configured Lumid usage provider. The PAT(s) are never a YAML literal —
-    the environment variable named by ``token_env`` holds a comma-separated list
-    read from the environment at refresh time."""
-
+class _UsageProviderConfigBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
-    type: Literal["lumid"] = "lumid"
     enabled: bool = True
     token_env: str
-    label: str = "Lumid"
     refresh_interval_seconds: int = Field(default=300, ge=60, le=3600)
 
     @field_validator("id")
@@ -293,11 +287,31 @@ class LumidUsageProviderConfig(BaseModel):
         return value
 
 
+class LumidUsageProviderConfig(_UsageProviderConfigBase):
+    """A configured Lumid usage provider. The PAT(s) are never a YAML literal —
+    the environment variable named by ``token_env`` holds a comma-separated list
+    read from the captured environment at refresh time."""
+
+    type: Literal["lumid"] = "lumid"
+    label: str = "Lumid"
+
+
+class OpenCodeGoUsageProviderConfig(_UsageProviderConfigBase):
+    """A configured OpenCode Go subscription. The API key is never a YAML literal
+    — the environment variable named by ``token_env`` holds one key."""
+
+    type: Literal["opencode_go"] = "opencode_go"
+    label: str = "OpenCode Go"
+
+
+UsageProviderConfig = LumidUsageProviderConfig | OpenCodeGoUsageProviderConfig
+
 # Usage-provider config dispatch registry. A future provider type registers its
 # config model here and widens the ``usage_providers`` annotation; the runtime,
 # dashboard, and telemetry paths do not change.
 _USAGE_PROVIDER_CONFIG_TYPES: dict[str, type[BaseModel]] = {
     "lumid": LumidUsageProviderConfig,
+    "opencode_go": OpenCodeGoUsageProviderConfig,
 }
 
 
@@ -407,10 +421,10 @@ class Settings(BaseModel):
     # Opt-in notification center (inbox + session-interaction push to Telegram
     # and future channels). Off by default; see docs/telegram-notifications.md.
     notifications: NotificationSettings = Field(default_factory=NotificationSettings)
-    # Session-independent usage providers (Lumid in v1). Empty by default: with
-    # no enabled provider nothing is fetched and no provider cards appear. See
-    # docs/usage-providers.md.
-    usage_providers: list[LumidUsageProviderConfig] = Field(default_factory=list)
+    # Session-independent usage providers (Lumid, OpenCode Go). Empty by default:
+    # with no enabled provider nothing is fetched and no provider cards appear.
+    # See docs/usage-providers.md.
+    usage_providers: list[UsageProviderConfig] = Field(default_factory=list)
 
     @field_validator("usage_providers", mode="before")
     @classmethod
@@ -513,8 +527,16 @@ class Settings(BaseModel):
             return cfg
         return get_registry().get(plugin_id).config_schema()
 
-    def enabled_usage_providers(self) -> list[LumidUsageProviderConfig]:
+    def enabled_usage_providers(self) -> list[UsageProviderConfig]:
         return [p for p in self.usage_providers if p.enabled]
+
+    def usage_provider_token_envs(self) -> list[str]:
+        """Every configured entry's ``token_env`` name, disabled entries included."""
+        names: list[str] = []
+        for entry in self.usage_providers:
+            if entry.token_env not in names:
+                names.append(entry.token_env)
+        return names
 
     def assistant_backend(self) -> str | None:
         """Effective backend id for the assistant, or ``None`` when disabled.

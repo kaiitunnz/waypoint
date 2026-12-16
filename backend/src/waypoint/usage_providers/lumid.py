@@ -9,17 +9,17 @@ carries the Opus quota and the last request, so a PAT that can read it adds thos
 from its owner's row. The row's plain window figures also count unlimited models
 such as DeepSeek, so they are never used.
 
-Secrets never leave process memory: PATs are read from the environment at
-refresh, held only for the request, and never logged, persisted, or returned.
+Secrets never leave process memory: PATs are read from the configured token
+source at refresh, held only for the request, and never logged, persisted, or
+returned.
 """
 
 import asyncio
 import logging
 import math
-import os
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import IntEnum
 from typing import Annotated, Any, NamedTuple
@@ -41,10 +41,9 @@ from waypoint.schemas import (
     ProviderRefreshResult,
     ProviderUsageMetadata,
     ProviderUsageSnapshot,
-    ProviderUsageStatus,
     UsageWindow,
 )
-from waypoint.usage_providers.store import UsageProviderStore
+from waypoint.usage_providers.base import UsageProviderBase
 
 log = logging.getLogger(__name__)
 
@@ -221,84 +220,12 @@ class _CredResult:
     listing: _ListingState = _ListingState.REFUSED
 
 
-@dataclass
-class _Status:
-    last_attempt_at: datetime | None = None
-    last_success_at: datetime | None = None
-    result_counts: dict[str, int] = field(default_factory=dict)
-    error_counts: dict[str, int] = field(default_factory=dict)
-
-
-class LumidUsageProvider:
+class LumidUsageProvider(UsageProviderBase):
     type = "lumid"
-
-    def __init__(
-        self,
-        *,
-        provider_id: str,
-        label: str,
-        token_env: str,
-        store: UsageProviderStore,
-        http_timeout: float,
-        refresh_interval_seconds: int,
-        transport: httpx.AsyncBaseTransport | None = None,
-    ) -> None:
-        self.id = provider_id
-        self.label = label
-        self._token_env = token_env
-        self._store = store
-        self._http_timeout = http_timeout
-        self.refresh_interval_seconds = refresh_interval_seconds
-        self._transport = transport
-        self._snapshots: dict[str, ProviderUsageSnapshot] = {}
-        self._status = _Status()
-        self._client: httpx.AsyncClient | None = None
-
-    def load_durable(self) -> None:
-        self._snapshots = {
-            snap.account_key: snap for snap in self._store.load_snapshots(self.id)
-        }
-
-    async def _get_client(self) -> httpx.AsyncClient:
-        if self._client is None:
-            self._client = httpx.AsyncClient(
-                base_url=_BASE_URL,
-                timeout=self._http_timeout,
-                follow_redirects=False,
-                transport=self._transport,
-            )
-        return self._client
-
-    async def aclose(self) -> None:
-        if self._client is not None:
-            await self._client.aclose()
-            self._client = None
-
-    def buckets(self) -> list[ProviderUsageSnapshot]:
-        return list(self._snapshots.values())
-
-    def status(self) -> ProviderUsageStatus:
-        return ProviderUsageStatus(
-            provider_id=self.id,
-            provider_type=self.type,
-            provider_label=self.label,
-            enabled=True,
-            last_attempt_at=self._status.last_attempt_at,
-            last_success_at=self._status.last_success_at,
-            stale=self._is_stale(),
-            result_counts=dict(self._status.result_counts),
-            error_counts=dict(self._status.error_counts),
-        )
-
-    def _is_stale(self) -> bool:
-        if self._status.last_success_at is None:
-            return bool(self._snapshots)
-        threshold = max(2 * self.refresh_interval_seconds, 600)
-        age = (datetime.now(UTC) - self._status.last_success_at).total_seconds()
-        return age > threshold
+    base_url = _BASE_URL
 
     def _parse_tokens(self) -> list[str]:
-        raw = os.environ.get(self._token_env, "")
+        raw = self._read_token_env()
         seen: set[str] = set()
         tokens: list[str] = []
         for part in raw.split(","):
@@ -312,16 +239,7 @@ class LumidUsageProvider:
         now = datetime.now(UTC)
         tokens = self._parse_tokens()
         if not tokens:
-            self._status.last_attempt_at = now
-            self._status.result_counts = {"missing_token": 1}
-            self._status.error_counts = {"missing_token": 1}
-            return ProviderRefreshResult(
-                provider_id=self.id,
-                error_count=1,
-                last_attempt_at=now,
-                last_success_at=self._status.last_success_at,
-                errors=["missing_token"],
-            )
+            return self._record_failure(now, "missing_token")
 
         semaphore = asyncio.Semaphore(_MAX_CONCURRENCY)
 

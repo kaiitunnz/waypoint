@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from pathlib import Path
@@ -94,6 +95,7 @@ def _provider(
         provider_id=provider_id,
         label="Lumid",
         token_env="LUMID_TEST_TOKENS",
+        token_source=lambda name: os.environ.get(name, ""),
         store=storage.usage_providers,
         http_timeout=5.0,
         refresh_interval_seconds=300,

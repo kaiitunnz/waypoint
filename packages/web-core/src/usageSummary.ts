@@ -85,16 +85,13 @@ export function orderBucketsWorstFirst(buckets: UsageDashboardBucket[]): UsageDa
   return [...buckets].sort((a, b) => bucketPeak(b) - bucketPeak(a));
 }
 
-function rawSource(bucket: UsageDashboardBucket, catalog: BackendCatalog | null): string {
-  return bucket.origin === "provider"
-    ? bucket.provider_label
-    : humaniseBackend(bucket.backend, catalog ?? undefined);
-}
-
 // The agent or provider shown beside an account's name, or null when it repeats
 // the name.
 export function accountSource(bucket: UsageDashboardBucket, catalog: BackendCatalog | null): string | null {
-  const source = rawSource(bucket, catalog);
+  const source =
+    bucket.origin === "provider"
+      ? bucket.provider_label
+      : humaniseBackend(bucket.backend, catalog ?? undefined);
   return source === bucket.account_label ? null : source;
 }
 
@@ -148,8 +145,8 @@ export interface ConstrainedWindow extends WindowReading {
 // The window closest to its limit across every account; the shorter window wins a tie.
 export function mostConstrainedWindow(
   buckets: UsageDashboardBucket[],
+  catalog: BackendCatalog | null,
   now: number = serverNow(),
-  catalog: BackendCatalog | null = null,
 ): ConstrainedWindow | null {
   let best: ConstrainedWindow | null = null;
   for (const bucket of buckets) {

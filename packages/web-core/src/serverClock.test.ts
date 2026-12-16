@@ -291,7 +291,7 @@ describe.each([
       snapshot: { windows: [{ id: "w", label: "5h", used_percent: 10, resets_at: inAnHour }] },
     } as UsageDashboardBucket;
     expect(accountWindows(bucket)[0].resetsIn).toBe("1h");
-    expect(mostConstrainedWindow([bucket])?.resetsIn).toBe("1h");
+    expect(mostConstrainedWindow([bucket], null)?.resetsIn).toBe("1h");
 
     const soon = new Date(SERVER + 600_000).toISOString();
     expect(formatShortWhen(soon)).toBe("in 10m");

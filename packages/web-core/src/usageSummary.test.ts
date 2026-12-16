@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { BackendCatalog } from "./backends";
 import type {
   BoardChannel,
   MessageSchedule,
@@ -169,26 +170,35 @@ describe("usage windows", () => {
     expect(accountSource(sessionBucket("Claude Code", []), null)).toBeNull();
   });
 
+  it("uses the catalog's label for a session source", () => {
+    const catalog = {
+      byId: (id: string) => (id === "custom_agent" ? { id, label: "Custom Agent" } : undefined),
+    } as unknown as BackendCatalog;
+    const bucket = { ...sessionBucket("ada@example.com", [window({ label: "5h", used_percent: 50 })]), backend: "custom_agent" };
+    expect(accountSource(bucket, catalog)).toBe("Custom Agent");
+    expect(mostConstrainedWindow([bucket], catalog, NOW)).toMatchObject({ source: "Custom Agent" });
+  });
+
   it("breaks a tie across accounts for the 5h window, whatever the order", () => {
     const week = sessionBucket("Codex Pro", [window({ label: "week", used_percent: 77 })]);
     const fiveHour = sessionBucket("Claude Max", [window({ label: "5h", used_percent: 77 })]);
-    expect(mostConstrainedWindow([week, fiveHour], NOW)).toMatchObject({
+    expect(mostConstrainedWindow([week, fiveHour], null, NOW)).toMatchObject({
       label: "5H",
       accountLabel: "Claude Max",
       source: "Claude Code",
     });
-    expect(mostConstrainedWindow([fiveHour, week], NOW)).toMatchObject({ label: "5H", accountLabel: "Claude Max" });
+    expect(mostConstrainedWindow([fiveHour, week], null, NOW)).toMatchObject({ label: "5H", accountLabel: "Claude Max" });
   });
 
   it("returns the tightest account's source, or null when it repeats the name", () => {
     const snapshot = { source_id: "ocgo", updated_at: "", windows: [window({ label: "Monthly", used_percent: 82 })] };
     const provider = { ...providerBucket("ocgo"), provider_label: "OpenCode Go", account_label: "ada@example.com", snapshot };
-    expect(mostConstrainedWindow([provider], NOW)).toMatchObject({
+    expect(mostConstrainedWindow([provider], null, NOW)).toMatchObject({
       accountLabel: "ada@example.com",
       source: "OpenCode Go",
     });
     const fallback = { ...provider, account_label: "OpenCode Go" };
-    expect(mostConstrainedWindow([fallback], NOW)).toMatchObject({
+    expect(mostConstrainedWindow([fallback], null, NOW)).toMatchObject({
       accountLabel: "OpenCode Go",
       source: null,
     });
@@ -203,7 +213,7 @@ describe("usage windows", () => {
       window({ label: "5h", used_percent: 24 }),
       window({ label: "week", used_percent: 77 }),
     ]);
-    const pick = mostConstrainedWindow([max, codex], NOW);
+    const pick = mostConstrainedWindow([max, codex], null, NOW);
     expect(pick).toMatchObject({
       accountLabel: "Claude Max",
       label: "5H",
@@ -211,8 +221,8 @@ describe("usage windows", () => {
       tone: "warn",
       resetsIn: "1h 12m",
     });
-    expect(mostConstrainedWindow([])).toBeNull();
-    expect(mostConstrainedWindow([sessionBucket("x", [])])).toBeNull();
+    expect(mostConstrainedWindow([], null)).toBeNull();
+    expect(mostConstrainedWindow([sessionBucket("x", [])], null)).toBeNull();
   });
 
   it("reads a monthly account window apart from short and weekly, and only when present", () => {
@@ -246,13 +256,13 @@ describe("usage windows", () => {
       window({ label: "Weekly", used_percent: 11 }),
       window({ label: "Monthly", used_percent: 95 }),
     ]);
-    expect(mostConstrainedWindow([go], NOW)).toMatchObject({ label: "MO", accountLabel: "OpenCode Go", percent: 95 });
+    expect(mostConstrainedWindow([go], null, NOW)).toMatchObject({ label: "MO", accountLabel: "OpenCode Go", percent: 95 });
     const monthlyTie = sessionBucket("Go", [window({ label: "Monthly", used_percent: 80 })]);
     const weeklyTie = sessionBucket("Max", [window({ label: "Weekly", used_percent: 80 })]);
-    expect(mostConstrainedWindow([monthlyTie, weeklyTie], NOW)).toMatchObject({ label: "WK" });
-    expect(mostConstrainedWindow([weeklyTie, monthlyTie], NOW)).toMatchObject({ label: "WK" });
+    expect(mostConstrainedWindow([monthlyTie, weeklyTie], null, NOW)).toMatchObject({ label: "WK" });
+    expect(mostConstrainedWindow([weeklyTie, monthlyTie], null, NOW)).toMatchObject({ label: "WK" });
     const shortTie = sessionBucket("Claude", [window({ label: "5h", used_percent: 80 })]);
-    expect(mostConstrainedWindow([monthlyTie, shortTie], NOW)).toMatchObject({ label: "5H" });
+    expect(mostConstrainedWindow([monthlyTie, shortTie], null, NOW)).toMatchObject({ label: "5H" });
   });
 
   it("reads each window an account reports", () => {

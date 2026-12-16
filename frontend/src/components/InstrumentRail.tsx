@@ -168,6 +168,8 @@ function TelemetryTile({
         <ul className="inst-accounts">
           {ordered.map((bucket) => {
             const source = bucketSourceLabel(bucket, catalog);
+            const shortWindow = findUsageWindow(bucket, "short");
+            const monthlyWindow = findUsageWindow(bucket, "monthly");
             return (
               <li className="inst-account" key={bucket.account_key}>
                 <span className="inst-account-head">
@@ -185,12 +187,12 @@ function TelemetryTile({
                   ) : null}
                 </span>
                 <UsageWindowMeter
-                  label={shortWindowLabel(findUsageWindow(bucket, "short"))}
-                  window={findUsageWindow(bucket, "short")}
+                  label={shortWindowLabel(shortWindow)}
+                  window={shortWindow}
                 />
                 <UsageWindowMeter label="wk" window={findUsageWindow(bucket, "weekly")} />
-                {findUsageWindow(bucket, "monthly") ? (
-                  <UsageWindowMeter label="mo" window={findUsageWindow(bucket, "monthly")} />
+                {monthlyWindow ? (
+                  <UsageWindowMeter label="mo" window={monthlyWindow} />
                 ) : null}
               </li>
             );

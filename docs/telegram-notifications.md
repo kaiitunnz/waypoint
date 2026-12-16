@@ -56,6 +56,9 @@ written, no HTTP calls are made, and nothing leaves the host.
    ```bash
    waypointctl restart backend
    ```
+   If `waypointd` is running, run `waypointctl daemon restart` first: it reads
+   `.env` once, when it starts.
+
    Create an inbox item (or let a session ask for approval) and confirm the
    message arrives with a working **Open** button. Check health with:
    ```bash

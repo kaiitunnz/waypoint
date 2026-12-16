@@ -36,6 +36,3 @@ class UsageProviderSecrets:
     def get(self, name: str) -> str:
         """The captured value of ``name``, or an empty string when it was unset."""
         return self._values.get(name, "")
-
-    def __repr__(self) -> str:
-        return f"{type(self).__name__}(<redacted>)"

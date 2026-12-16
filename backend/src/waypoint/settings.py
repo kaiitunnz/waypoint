@@ -306,9 +306,8 @@ class OpenCodeGoUsageProviderConfig(_UsageProviderConfigBase):
 
 UsageProviderConfig = LumidUsageProviderConfig | OpenCodeGoUsageProviderConfig
 
-# Usage-provider config dispatch registry. A future provider type registers its
-# config model here and widens the ``usage_providers`` annotation; the runtime,
-# dashboard, and telemetry paths do not change.
+# Usage-provider config dispatch registry. A provider type registers its config
+# model here; the runtime, dashboard, and telemetry paths do not change.
 _USAGE_PROVIDER_CONFIG_TYPES: dict[str, type[BaseModel]] = {
     "lumid": LumidUsageProviderConfig,
     "opencode_go": OpenCodeGoUsageProviderConfig,

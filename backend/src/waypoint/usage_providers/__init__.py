@@ -1,4 +1,4 @@
-"""Session-independent usage-provider subsystem (Lumid in v1).
+"""Session-independent usage-provider subsystem.
 
 Fetches account rate-limit usage from configured providers without a live coding
 session, persists the latest snapshot durably, composes it into the usage

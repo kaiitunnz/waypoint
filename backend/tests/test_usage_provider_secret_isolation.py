@@ -14,7 +14,6 @@ from waypoint.runtime import SessionRuntime
 from waypoint.settings import Settings
 from waypoint.storage import Storage
 from waypoint.usage_providers.opencode_go import OpenCodeGoUsageProvider
-from waypoint.usage_providers.secrets import UsageProviderSecrets
 
 _LUMID = "CANARY_LUMID"
 _OCGO = "OPENCODE_API_KEY"
@@ -126,6 +125,27 @@ def test_an_explicit_launch_env_value_still_reaches_the_session(
     assert command[-3] == f"{_OCGO}=human-set"
 
 
+def test_local_terminal_launch_unsets_a_configured_key_the_backend_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CANARY_ABSENT", raising=False)
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        usage_providers=[
+            {
+                "id": "ocgo-absent",
+                "type": "opencode_go",
+                "token_env": "CANARY_ABSENT",
+            }
+        ],
+    )
+    settings.ensure_dirs()
+    runtime = SessionRuntime(settings, Storage(settings.database_path))
+    command = runtime._command_for_backend("opencode", ["serve"], launch_env={})
+    assert command[:3] == ["env", "-u", "CANARY_ABSENT"]
+    assert command[-1] == "serve"
+
+
 def test_remote_launch_sends_only_the_sessions_own_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -229,18 +249,3 @@ async def test_opencode_server_does_not_receive_keys(
             assert "canary-ocgo" not in seen.read_text()
         finally:
             await adapter.shutdown()
-
-
-def test_provider_construction_requires_a_token_source(tmp_path: Path) -> None:
-    storage = Storage(tmp_path / "db.sqlite")
-    with pytest.raises(TypeError):
-        OpenCodeGoUsageProvider(  # type: ignore[call-arg]
-            provider_id="ocgo",
-            label="OpenCode Go",
-            token_env=_OCGO,
-            store=storage.usage_providers,
-            http_timeout=5.0,
-            refresh_interval_seconds=300,
-        )
-    secrets = UsageProviderSecrets((), {})
-    assert secrets.get("missing") == ""

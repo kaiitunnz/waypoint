@@ -3,14 +3,15 @@
 Shares the one :class:`~waypoint.storage.Storage` sqlite connection and lock,
 mirroring :class:`~waypoint.telemetry.store.TelemetryStore`. It persists only
 normalized snapshots, provider health, and non-reversible HMAC digests — never a
-raw PAT, authorization header, reversible token, or raw upstream body (NFR1).
+raw credential, authorization header, reversible secret, or raw upstream body
+(NFR1).
 
 Identity key: a random 256-bit key minted once into a mode-0600 file under the
 data directory. ``account_key_digest`` is ``hmac:v<n>:<hex>`` over
-``provider_id + "\\0" + normalized_email``; ``credential_digest`` is an HMAC over
-the raw PAT, held only to reconcile which configured credentials still observe an
-account. Removing the key file starts a new version; old rows are replaced after
-a successful sweep.
+``provider_id + "\\0" + account_identity``; ``credential_digest`` is an HMAC over
+the configured credential, held only to reconcile which configured credentials
+still observe an account. Removing the key file starts a new version; old rows
+are replaced after a successful sweep.
 """
 
 import hashlib
@@ -53,7 +54,7 @@ class UsageProviderStore:
                 );
 
                 -- Which configured credentials currently observe an account.
-                -- Holds only HMAC digests; never a PAT. Used to reconcile /
+                -- Holds only HMAC digests; never a credential. Used to reconcile /
                 -- expire accounts when a credential leaves the config.
                 CREATE TABLE IF NOT EXISTS usage_provider_credentials (
                   provider_id         TEXT NOT NULL,
@@ -83,15 +84,15 @@ class UsageProviderStore:
             self._identity_key = key
         return self._identity_key
 
-    def account_key_digest(self, provider_id: str, normalized_email: str) -> str:
+    def account_key_digest(self, provider_id: str, account_identity: str) -> str:
         key = self._load_identity_key()
-        message = f"{provider_id}\0{normalized_email}".encode()
+        message = f"{provider_id}\0{account_identity}".encode()
         digest = hmac.new(key, message, hashlib.sha256).hexdigest()
         return f"hmac:v{_KEY_VERSION}:{digest}"
 
-    def credential_digest(self, token: str) -> str:
+    def credential_digest(self, credential: str) -> str:
         key = self._load_identity_key()
-        return hmac.new(key, token.encode(), hashlib.sha256).hexdigest()
+        return hmac.new(key, credential.encode(), hashlib.sha256).hexdigest()
 
     # ── snapshot persistence ──
 

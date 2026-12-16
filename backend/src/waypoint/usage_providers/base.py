@@ -1,9 +1,11 @@
 """Shared lifecycle, status bookkeeping and snapshot loading for usage providers."""
 
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 
@@ -17,6 +19,17 @@ from waypoint.usage_providers.store import UsageProviderStore
 
 # Resolves an environment variable name to its captured value (or "" when unset).
 TokenSource = Callable[[str], str]
+
+
+def finite_number(value: Any) -> float | None:
+    """A finite JSON number as a float; booleans are not numbers."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 @dataclass
@@ -101,6 +114,10 @@ class UsageProviderBase(ABC):
     @abstractmethod
     async def refresh(self, *, force: bool) -> ProviderRefreshResult:
         """Fetch fresh usage and record the attempt."""
+
+    @staticmethod
+    def _is_usable_token(token: str) -> bool:
+        return bool(token) and token.isascii() and token.isprintable()
 
     def _read_token_env(self) -> str:
         return self._token_source(self._token_env)

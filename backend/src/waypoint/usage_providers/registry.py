@@ -9,6 +9,7 @@ from waypoint.settings import (
     LumidUsageProviderConfig,
     OpenCodeGoUsageProviderConfig,
     Settings,
+    UsageProviderConfig,
 )
 from waypoint.usage_providers.base import UsageProviderBase
 from waypoint.usage_providers.contracts import UsageProvider
@@ -17,10 +18,7 @@ from waypoint.usage_providers.opencode_go import OpenCodeGoUsageProvider
 from waypoint.usage_providers.secrets import UsageProviderSecrets
 from waypoint.usage_providers.store import UsageProviderStore
 
-_PROVIDER_CLASSES: dict[
-    type[LumidUsageProviderConfig] | type[OpenCodeGoUsageProviderConfig],
-    type[UsageProviderBase],
-] = {
+_PROVIDER_CLASSES: dict[type[UsageProviderConfig], type[UsageProviderBase]] = {
     LumidUsageProviderConfig: LumidUsageProvider,
     OpenCodeGoUsageProviderConfig: OpenCodeGoUsageProvider,
 }

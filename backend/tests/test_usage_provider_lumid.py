@@ -413,6 +413,35 @@ async def test_missing_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     await provider.aclose()
 
 
+@pytest.mark.parametrize(
+    "bad_token",
+    ["smart\u2019quote", "zero\u200bwidth", "line\nbreak"],
+    ids=["smart quote", "zero-width space", "newline"],
+)
+async def test_a_non_printable_token_fails_alone(
+    bad_token: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", f"tok_a,{bad_token},tok_b")
+    seen: set[str] = set()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = request.headers["Authorization"].removeprefix("Bearer ")
+        seen.add(token)
+        if request.url.path == "/api/v1/user":
+            return httpx.Response(200, json=_user_ok())
+        return httpx.Response(200, json=_usage_ok(_usage()))
+
+    provider = _provider(_storage(tmp_path), handler)
+    try:
+        result = await provider.refresh(force=True)
+        assert result.ok_count == 2
+        assert result.errors == ["identity_failed"]
+        assert provider.status().error_counts == {"identity_failed": 1}
+        assert seen == {"tok_a", "tok_b"}
+    finally:
+        await provider.aclose()
+
+
 async def test_identity_401(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
     storage = _storage(tmp_path)
@@ -575,12 +604,16 @@ async def test_no_secret_leak_in_store_or_result(
     storage = _storage(tmp_path)
     provider = _provider(storage, _routes(_user_ok(), _usage_ok(_usage())))
     result = await provider.refresh(force=True)
+    account_key = provider.buckets()[0].account_key
     # Not in the refresh result / status.
     assert sentinel not in result.model_dump_json()
     assert sentinel not in json.dumps(provider.status().model_dump(mode="json"))
     await provider.aclose()
-    # Not anywhere in the sqlite database bytes.
-    db_bytes = (tmp_path / "db.sqlite").read_bytes()
+    # Not anywhere in the sqlite database bytes, WAL included.
+    db_files = sorted(tmp_path.glob("db.sqlite*"))
+    assert db_files
+    db_bytes = b"".join(path.read_bytes() for path in db_files)
+    assert account_key.encode() in db_bytes
     assert sentinel.encode() not in db_bytes
     # Not in the identity key file (it's a random key, but assert regardless).
     key_file = tmp_path / "usage_provider_identity.key"

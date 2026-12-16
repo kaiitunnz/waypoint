@@ -653,7 +653,7 @@ class SessionRuntime:
             and settings.notifications.enabled_channels()
             else None
         )
-        # Session-independent usage providers (Lumid in v1). Constructed after
+        # Session-independent usage providers. Constructed after
         # ``telemetry_ingester`` so a provider snapshot can be ingested as an
         # account-scoped fact only when telemetry collection is enabled.
         self.usage_providers: UsageProviderService | None = None

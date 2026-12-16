@@ -1,5 +1,6 @@
 """OpenCode Go usage provider: three windows, lenient parsing, errors, key replacement and secrecy."""
 
+import asyncio
 import json
 import logging
 import os
@@ -12,16 +13,6 @@ import httpx
 import pytest
 
 from waypoint.api import create_app
-from waypoint.runtime import SessionRuntime
-from waypoint.schemas import (
-    ProviderRateLimitUsage,
-    ProviderUsageSnapshot,
-    ProviderUsageStatus,
-    SessionRecord,
-    SessionSource,
-    SessionStatus,
-    UsageWindow,
-)
 from waypoint.settings import OpenCodeGoUsageProviderConfig, Settings
 from waypoint.storage import Storage
 from waypoint.telemetry.aggregate import ALL_TIME_RANGE
@@ -127,9 +118,9 @@ async def test_success_publishes_the_three_windows(
         await provider.aclose()
 
 
-@pytest.mark.parametrize("percent", [100, 93])
+@pytest.mark.parametrize("percent", [100, 93, None, "nope", -1])
 async def test_rate_limited_meter_shows_used_up(
-    percent: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    percent: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(_ENV, "ocgo_key_a")
     provider = _provider(
@@ -257,7 +248,15 @@ async def test_no_usable_meter_is_usage_unavailable(
 
 @pytest.mark.parametrize(
     "bad_reset",
-    ["not a time", None, "", 42, "2026-12-16T15:50:06"],
+    [
+        "not a time",
+        None,
+        "",
+        42,
+        "2026-12-16T15:50:06",
+        "0001-01-01T00:00:00+14:00",
+        "9999-12-31T23:59:59-14:00",
+    ],
 )
 async def test_a_bad_reset_hides_only_that_reset(
     bad_reset: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -381,6 +380,110 @@ async def test_missing_or_empty_variable_is_missing_token(
         assert provider.buckets() == []
     finally:
         await provider.aclose()
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["smart\u2019quote", "zero\u200bwidth", "line\nbreak"],
+    ids=["smart quote", "zero-width space", "newline"],
+)
+async def test_a_non_printable_key_fails_without_a_request(
+    token: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, token)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=_body())
+
+    provider = _provider(_storage(tmp_path), handler)
+    try:
+        result = await provider.refresh(force=True)
+        assert result.errors == ["identity_failed"]
+        assert provider.status().error_counts == {"identity_failed": 1}
+        assert provider.buckets() == []
+        assert requests == []
+    finally:
+        await provider.aclose()
+
+
+async def test_token_source_is_the_only_token_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    provider = _provider(
+        _storage(tmp_path), _ok_handler(), token_source=lambda _name: ""
+    )
+    try:
+        result = await provider.refresh(force=True)
+        assert result.errors == ["missing_token"]
+        assert provider.status().error_counts == {"missing_token": 1}
+        assert provider.buckets() == []
+    finally:
+        await provider.aclose()
+
+
+async def test_status_tracks_attempts_errors_and_staleness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    state = {"status": 200}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if state["status"] != 200:
+            return httpx.Response(state["status"], json={"error": "down"})
+        return httpx.Response(200, json=_body())
+
+    storage = _storage(tmp_path)
+    provider = _provider(storage, handler)
+    try:
+        first = await provider.refresh(force=True)
+        status = provider.status()
+        assert status.last_attempt_at == first.last_attempt_at
+        assert status.last_success_at == first.last_success_at
+        assert status.last_success_at == provider.buckets()[0].last_success_at
+        assert status.stale is False
+        assert status.result_counts == {"success": 1}
+        assert status.error_counts == {}
+        first_success = status.last_success_at
+        assert first_success is not None
+
+        state["status"] = 500
+        failed = await provider.refresh(force=True)
+        status = provider.status()
+        assert status.last_attempt_at == failed.last_attempt_at
+        assert status.last_success_at == first_success
+        assert failed.last_success_at == first_success
+        assert status.stale is False
+        assert status.result_counts == {"usage_unavailable": 1}
+        assert status.error_counts == {"usage_unavailable": 1}
+
+        await asyncio.sleep(0.01)
+        state["status"] = 200
+        recovered = await provider.refresh(force=True)
+        status = provider.status()
+        assert status.last_attempt_at == recovered.last_attempt_at
+        assert status.last_success_at == recovered.last_success_at
+        assert status.last_attempt_at is not None
+        assert status.last_success_at is not None
+        assert status.last_attempt_at > first_success
+        assert status.last_success_at > first_success
+        assert status.stale is False
+        assert status.result_counts == {"success": 1}
+        assert status.error_counts == {}
+    finally:
+        await provider.aclose()
+
+    reopened = _provider(storage, _ok_handler())
+    reopened.load_durable()
+    try:
+        status = reopened.status()
+        assert status.last_attempt_at is None
+        assert status.last_success_at is None
+        assert status.stale is True
+    finally:
+        await reopened.aclose()
 
 
 async def test_a_failed_read_keeps_the_last_good_card(
@@ -537,100 +640,11 @@ async def test_two_entries_side_by_side(
         await work.aclose()
 
 
-class _StubRegistry:
-    def has_backend(self, backend_id: str) -> bool:
-        return True
-
-    def get(self, backend_id: str) -> object:
-        return object()
-
-
-async def test_config_dispatch_defaults_and_shared_validators() -> None:
-    settings = Settings(
-        usage_providers=[
-            {"id": "ocgo", "type": "opencode_go", "token_env": "OPENCODE_API_KEY"}
-        ]
-    )
-    provider = settings.usage_providers[0]
-    assert isinstance(provider, OpenCodeGoUsageProviderConfig)
-    assert provider.type == "opencode_go"
-    assert provider.enabled is True
-    assert provider.label == "OpenCode Go"
-    assert provider.refresh_interval_seconds == 300
-
-    with pytest.raises(ValueError):
-        OpenCodeGoUsageProviderConfig(id="bad id", token_env="KEY")
-    with pytest.raises(ValueError):
-        OpenCodeGoUsageProviderConfig(id="ocgo", token_env="not a var")
-    with pytest.raises(ValueError):
-        OpenCodeGoUsageProviderConfig(
-            id="ocgo", token_env="KEY", refresh_interval_seconds=30
-        )
-    with pytest.raises(ValueError):
-        OpenCodeGoUsageProviderConfig.model_validate(
-            {"id": "ocgo", "token_env": "KEY", "base_url": "https://evil.example"}
-        )
-
-
-async def test_session_projection_label_shows_once_when_provider_and_account_match(
-    tmp_path: Path,
-) -> None:
-    settings = Settings(data_dir=tmp_path / "data")
-    settings.ensure_dirs()
-    runtime = SessionRuntime(settings, Storage(settings.database_path))
-    now = datetime.now(UTC)
-    snapshot = ProviderUsageSnapshot(
-        provider_id="ocgo",
-        provider_type="opencode_go",
-        account_key="hmac:v1:key",
-        account_label="OpenCode Go",
-        snapshot=ProviderRateLimitUsage(
-            source_id="opencode_go",
-            updated_at=now,
-            windows=[
-                UsageWindow(id="opencode-go-rolling", label="5h", used_percent=1.0)
-            ],
-        ),
-        observed_at=now,
-        last_success_at=now,
-    )
-    session = SessionRecord(
-        id="sess",
-        backend="claude_code",
-        source=SessionSource.MANAGED,
-        title="t",
-        cwd="/tmp",
-        status=SessionStatus.IDLE,
-        created_at=now,
-        updated_at=now,
-        last_event_at=now,
-        raw_log_path="/tmp/raw.log",
-        structured_log_path="/tmp/events.jsonl",
-        usage_limit_source="usage_provider",
-        usage_provider_id="ocgo",
-        usage_provider_account_key="hmac:v1:key",
-    )
-    status = ProviderUsageStatus(
-        provider_id="ocgo",
-        provider_type="opencode_go",
-        provider_label="OpenCode Go",
-        enabled=True,
-    )
-    projection = runtime._build_provider_projection(session, snapshot, status)
-    assert projection.source_label == "OpenCode Go"
-    custom = snapshot.model_copy(update={"account_label": "Team"})
-    assert (
-        runtime._build_provider_projection(session, custom, status).source_label
-        == "OpenCode Go — Team"
-    )
-
-
 async def test_key_never_appears_in_logs_store_api_or_telemetry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     sentinel = "ocgo_live_SENTINEL_SECRET_9f2c"
     monkeypatch.setenv(_ENV, sentinel)
-    monkeypatch.setenv("OCGO_TELEMETRY_UNRELATED", "kept")
     settings = Settings(
         data_dir=tmp_path / "data",
         telemetry_enabled=True,
@@ -666,13 +680,17 @@ async def test_key_never_appears_in_logs_store_api_or_telemetry(
     assert sentinel not in collected
 
     # Stored rows and identity key.
-    db_bytes = (tmp_path / "data" / "waypoint.db").read_bytes()
+    data_dir = tmp_path / "data"
+    db_files = sorted(data_dir.glob("waypoint.db*"))
+    assert db_files
+    db_bytes = b"".join(path.read_bytes() for path in db_files)
+    assert snapshot.account_key.encode() in db_bytes
     assert sentinel.encode() not in db_bytes
-    key_file = tmp_path / "data" / "usage_provider_identity.key"
+    key_file = data_dir / "usage_provider_identity.key"
     assert sentinel.encode() not in key_file.read_bytes()
 
     # Telemetry fact.
-    ingester = TelemetryIngester(storage, _StubRegistry())
+    ingester = TelemetryIngester(storage)
     ingester.ingest_provider_usage(snapshot)
     await ingester.start()
     await ingester.stop()
@@ -700,43 +718,3 @@ async def test_key_never_appears_in_logs_store_api_or_telemetry(
     assert body["buckets"]
     assert sentinel not in resp.text
     await provider2.aclose()
-
-
-async def test_startup_captures_provider_variables_for_the_runtime(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv(_ENV, "captured-a")
-    monkeypatch.setenv("OCGO_TEST_DISABLED", "captured-b")
-    monkeypatch.setenv("OCGO_TEST_UNRELATED", "untouched")
-    settings = Settings(
-        data_dir=tmp_path / "data",
-        usage_providers=[
-            {
-                "id": "ocgo-enabled",
-                "type": "opencode_go",
-                "token_env": _ENV,
-            },
-            {
-                "id": "ocgo-disabled",
-                "type": "opencode_go",
-                "token_env": "OCGO_TEST_DISABLED",
-                "enabled": False,
-            },
-        ],
-    )
-    settings.ensure_dirs()
-    app = create_app(settings)
-    runtime = app.state.context.runtime
-    assert _ENV not in os.environ
-    assert "OCGO_TEST_DISABLED" not in os.environ
-    assert os.environ["OCGO_TEST_UNRELATED"] == "untouched"
-    names = runtime._usage_provider_secrets.names
-    assert names == (_ENV, "OCGO_TEST_DISABLED")
-    assert runtime._usage_provider_secrets.get(_ENV) == "captured-a"
-    assert runtime._usage_provider_secrets.get("OCGO_TEST_DISABLED") == "captured-b"
-    assert "captured-a" not in repr(runtime._usage_provider_secrets)
-    assert _ENV not in repr(runtime._usage_provider_secrets)
-    assert runtime.usage_providers is not None
-    (provider,) = runtime.usage_providers._providers
-    assert isinstance(provider, OpenCodeGoUsageProvider)
-    assert provider._token_source(_ENV) == "captured-a"

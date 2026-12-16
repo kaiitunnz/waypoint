@@ -8,7 +8,6 @@ The key comes from the captured token source at refresh, is held only for the
 request, and is never logged, persisted, or returned.
 """
 
-import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -20,7 +19,7 @@ from waypoint.schemas import (
     ProviderUsageSnapshot,
     UsageWindow,
 )
-from waypoint.usage_providers.base import UsageProviderBase
+from waypoint.usage_providers.base import UsageProviderBase, finite_number
 
 _BASE_URL = "https://opencode.ai"
 _USAGE_PATH = "/inference/go/v1/usage"
@@ -35,14 +34,8 @@ _WINDOWS: tuple[tuple[str, str, str, int | None], ...] = (
 
 
 def _percent(value: Any) -> float | None:
-    # A bool is an int to Python, but a JSON true is no percentage.
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:
-        return None
-    if not math.isfinite(number) or number < 0:
+    number = finite_number(value)
+    if number is None or number < 0:
         return None
     return min(number, 100.0)
 
@@ -56,7 +49,10 @@ def _reset_time(value: Any) -> datetime | None:
         return None
     if parsed.tzinfo is None:
         return None
-    return parsed.astimezone(UTC)
+    try:
+        return parsed.astimezone(UTC)
+    except OverflowError:
+        return None
 
 
 def _window(
@@ -64,14 +60,17 @@ def _window(
 ) -> UsageWindow | None:
     if not isinstance(meter, dict):
         return None
-    percent = _percent(meter.get("percent"))
-    if percent is None:
+    used_percent = (
+        100.0
+        if meter.get("status") == "rate-limited"
+        else _percent(meter.get("percent"))
+    )
+    if used_percent is None:
         return None
     return UsageWindow(
         id=window_id,
         label=label,
-        # ``rate-limited`` means the limit is used up, whatever percent says.
-        used_percent=100.0 if meter.get("status") == "rate-limited" else percent,
+        used_percent=used_percent,
         window_minutes=minutes,
         resets_at=_reset_time(meter.get("resetsAt")),
     )
@@ -87,8 +86,7 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
         return self._store.account_key_digest(self.id, _ACCOUNT_IDENTITY)
 
     def _credential_digest(self) -> str:
-        # One key per entry, and the entry is the credential identity, so a key
-        # replacement keeps its last-good snapshot through reconciliation.
+        # The entry is the credential identity, independent of the key value.
         return self._store.credential_digest(f"{self.type}:{self.id}")
 
     async def refresh(self, *, force: bool) -> ProviderRefreshResult:
@@ -96,6 +94,8 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
         token = self._read_token_env().strip()
         if not token:
             return self._record_failure(now, "missing_token")
+        if not self._is_usable_token(token):
+            return self._record_failure(now, "identity_failed")
 
         client = await self._get_client()
         try:
@@ -128,7 +128,7 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
             observed_at=now,
             last_success_at=now,
         )
-        return self._record_success(snapshot, [self._credential_digest()], now)
+        return self._record_success(snapshot, self._credential_digest(), now)
 
     def _parse_windows(self, resp: httpx.Response) -> list[UsageWindow]:
         try:
@@ -145,13 +145,9 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
         return [window for window in windows if window is not None]
 
     def _record_success(
-        self,
-        snapshot: ProviderUsageSnapshot,
-        credentials: list[str],
-        now: datetime,
+        self, snapshot: ProviderUsageSnapshot, credential: str, now: datetime
     ) -> ProviderRefreshResult:
-        self._store.upsert_snapshot(snapshot, credentials)
-        self._store.reconcile(self.id, set(credentials))
+        self._store.upsert_snapshot(snapshot, [credential])
         self.load_durable()
         self._status.last_attempt_at = now
         self._status.result_counts = {"success": 1}

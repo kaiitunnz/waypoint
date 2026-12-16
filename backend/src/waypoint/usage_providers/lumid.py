@@ -16,7 +16,6 @@ returned.
 
 import asyncio
 import logging
-import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass
@@ -43,7 +42,7 @@ from waypoint.schemas import (
     ProviderUsageSnapshot,
     UsageWindow,
 )
-from waypoint.usage_providers.base import UsageProviderBase
+from waypoint.usage_providers.base import UsageProviderBase, finite_number
 
 log = logging.getLogger(__name__)
 
@@ -79,19 +78,8 @@ class _UserEnvelope(BaseModel):
     data: _UserData | None = None
 
 
-def _finite_number(value: Any) -> float | None:
-    # A bool is an int to Python, but a JSON true is no number.
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:
-        return None
-    return number if math.isfinite(number) else None
-
-
 def _whole_number(value: Any) -> int | None:
-    number = _finite_number(value)
+    number = finite_number(value)
     return int(number) if number is not None and number == int(number) else None
 
 
@@ -108,7 +96,7 @@ def _drop_zero_time(value: datetime | None) -> datetime | None:
     return None if value == _ZERO_TIME else value
 
 
-_Number = Annotated[float | None, BeforeValidator(_finite_number)]
+_Number = Annotated[float | None, BeforeValidator(finite_number)]
 _Count = Annotated[int | None, BeforeValidator(_whole_number)]
 _Flag = Annotated[bool | None, BeforeValidator(_flag)]
 _Time = Annotated[
@@ -252,6 +240,8 @@ class LumidUsageProvider(UsageProviderBase):
 
     async def _fetch_one(self, token: str, observed_at: datetime) -> _CredResult:
         credential_digest = self._store.credential_digest(token)
+        if not self._is_usable_token(token):
+            return _CredResult(credential_digest, error="identity_failed")
         client = await self._get_client()
         headers = {"Authorization": f"Bearer {token}"}
 

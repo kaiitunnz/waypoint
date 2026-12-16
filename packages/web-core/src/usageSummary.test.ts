@@ -195,6 +195,46 @@ describe("usage windows", () => {
     expect(mostConstrainedWindow([sessionBucket("x", [])])).toBeNull();
   });
 
+  it("reads a monthly account window apart from short and weekly, and only when present", () => {
+    const bucket = sessionBucket("Go", [
+      window({ id: "rolling", label: "5h", window_minutes: 300, used_percent: 1 }),
+      window({ id: "weekly", label: "Weekly", window_minutes: 10080, used_percent: 11 }),
+      window({ id: "monthly", label: "Monthly", window_minutes: null, used_percent: 5 }),
+    ]);
+    expect(findUsageWindow(bucket, "monthly")?.id).toBe("monthly");
+    expect(
+      findUsageWindow(sessionBucket("x", [window({ label: "30d", window_minutes: null })]), "monthly"),
+    ).not.toBeNull();
+    expect(
+      findUsageWindow(sessionBucket("x", [window({ label: "Monthly", window_minutes: null, scope: "Opus" })]), "monthly"),
+    ).toBeNull();
+    expect(accountWindows(bucket, NOW).map((r) => [r.kind, r.label, r.percent])).toEqual([
+      ["short", "5H", 1],
+      ["weekly", "WK", 11],
+      ["monthly", "MO", 5],
+    ]);
+    const noMonthly = sessionBucket("Max", [
+      window({ label: "5h", used_percent: 40 }),
+      window({ label: "week", used_percent: 95 }),
+    ]);
+    expect(accountWindows(noMonthly, NOW).map((r) => r.label)).toEqual(["5H", "WK"]);
+  });
+
+  it("counts a monthly window in the tightest limit, a tie going to the shorter", () => {
+    const go = sessionBucket("OpenCode Go", [
+      window({ label: "5h", used_percent: 1 }),
+      window({ label: "Weekly", used_percent: 11 }),
+      window({ label: "Monthly", used_percent: 95 }),
+    ]);
+    expect(mostConstrainedWindow([go], NOW)).toMatchObject({ label: "MO", accountLabel: "OpenCode Go", percent: 95 });
+    const monthlyTie = sessionBucket("Go", [window({ label: "Monthly", used_percent: 80 })]);
+    const weeklyTie = sessionBucket("Max", [window({ label: "Weekly", used_percent: 80 })]);
+    expect(mostConstrainedWindow([monthlyTie, weeklyTie], NOW)).toMatchObject({ label: "WK" });
+    expect(mostConstrainedWindow([weeklyTie, monthlyTie], NOW)).toMatchObject({ label: "WK" });
+    const shortTie = sessionBucket("Claude", [window({ label: "5h", used_percent: 80 })]);
+    expect(mostConstrainedWindow([monthlyTie, shortTie], NOW)).toMatchObject({ label: "5H" });
+  });
+
   it("reads each window an account reports", () => {
     const bucket = sessionBucket("Max", [
       window({ label: "5h", used_percent: 40, resets_at: new Date(NOW + 5 * 60_000).toISOString() }),

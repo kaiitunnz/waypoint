@@ -68,7 +68,9 @@ export function usageSourceChoices(options: UsageProviderOption[], value: UsageL
         option.accounts.length === 0
           ? `${option.label} (unavailable)`
           : option.accounts.length === 1
-            ? `${option.label} — ${option.accounts[0].account_label}`
+            ? option.accounts[0].account_label === option.label
+              ? option.label
+              : `${option.label} — ${option.accounts[0].account_label}`
             : option.label,
       disabled: option.accounts.length === 0,
     })),

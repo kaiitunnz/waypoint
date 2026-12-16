@@ -18,11 +18,13 @@ import {
 
 // ─── Account windows ───
 
-// The account's own windows: the short one, shorter than a day, and the weekly one.
-export type UsageWindowKind = "short" | "weekly";
+// The account's own windows: the short one, shorter than a day, the weekly one and the monthly one.
+export type UsageWindowKind = "short" | "weekly" | "monthly";
 
 const DAY_MINUTES = 24 * 60;
 const WEEK_MINUTES = 7 * DAY_MINUTES;
+const MONTH_MINUTES = 30 * DAY_MINUTES;
+const WINDOW_ORDER: Record<UsageWindowKind, number> = { short: 0, weekly: 1, monthly: 2 };
 
 type WindowSource = { snapshot: { windows: UsageWindow[] } };
 
@@ -51,7 +53,10 @@ export function findUsageWindow(bucket: WindowSource, kind: UsageWindowKind): Us
       if (window.scope) return false;
       if (kind === "short") return isShort(windowMinutes(window));
       const label = (window.label || "").toLowerCase();
-      return label.includes("week") || label.includes("7d") || window.window_minutes === WEEK_MINUTES;
+      if (kind === "weekly") {
+        return label.includes("week") || label.includes("7d") || window.window_minutes === WEEK_MINUTES;
+      }
+      return label.includes("month") || label.includes("30d") || window.window_minutes === MONTH_MINUTES;
     }) ?? null
   );
 }
@@ -117,7 +122,7 @@ function readWindow(kind: UsageWindowKind, window: UsageWindow | null, now: numb
   if (!window || percent === null) return null;
   return {
     kind,
-    label: kind === "weekly" ? "WK" : shortWindowLabel(window).toUpperCase(),
+    label: kind === "weekly" ? "WK" : kind === "monthly" ? "MO" : shortWindowLabel(window).toUpperCase(),
     percent,
     tone: usageTone(percent),
     resetsIn: formatResetsIn(window.resets_at, now) ?? window.reset_description ?? null,
@@ -125,7 +130,7 @@ function readWindow(kind: UsageWindowKind, window: UsageWindow | null, now: numb
 }
 
 export function accountWindows(bucket: UsageDashboardBucket, now: number = serverNow()): WindowReading[] {
-  return (["short", "weekly"] as const)
+  return (["short", "weekly", "monthly"] as const)
     .map((kind) => readWindow(kind, findUsageWindow(bucket, kind), now))
     .filter((reading): reading is WindowReading => reading !== null);
 }
@@ -134,7 +139,7 @@ export interface ConstrainedWindow extends WindowReading {
   accountLabel: string;
 }
 
-// The window closest to its limit across every account; the short window wins a tie.
+// The window closest to its limit across every account; the shorter window wins a tie.
 export function mostConstrainedWindow(
   buckets: UsageDashboardBucket[],
   now: number = serverNow(),
@@ -145,7 +150,7 @@ export function mostConstrainedWindow(
       const beats =
         best === null ||
         reading.percent > best.percent ||
-        (reading.percent === best.percent && reading.kind === "short" && best.kind !== "short");
+        (reading.percent === best.percent && WINDOW_ORDER[reading.kind] < WINDOW_ORDER[best.kind]);
       if (beats) best = { ...reading, accountLabel: bucket.account_label };
     }
   }

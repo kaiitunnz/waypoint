@@ -185,6 +185,9 @@ function TelemetryTile({
                 window={findUsageWindow(bucket, "short")}
               />
               <UsageWindowMeter label="wk" window={findUsageWindow(bucket, "weekly")} />
+              {findUsageWindow(bucket, "monthly") ? (
+                <UsageWindowMeter label="mo" window={findUsageWindow(bucket, "monthly")} />
+              ) : null}
             </li>
           ))}
         </ul>

@@ -209,6 +209,58 @@ async def test_service_key_names_the_account_with_the_service_account_name(
         await provider.aclose()
 
 
+async def test_printable_names_keep_accents_and_emoji(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    provider = _provider(_storage(tmp_path), _ok_handler(me=_service("Zoë 🚀")))
+    try:
+        assert (await provider.refresh(force=True)).ok_count == 1
+        assert [b.account_label for b in provider.buckets()] == ["Zoë 🚀"]
+    finally:
+        await provider.aclose()
+
+
+async def test_a_half_emoji_service_name_falls_back_and_later_refreshes_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    calls = {"usage": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/console/api/v2/me":
+            body = json.dumps(
+                {
+                    "credential": {
+                        "kind": "service_key",
+                        "service_account": {"id": "svc_1", "name": "bot \ud83d"},
+                    }
+                }
+            )
+            return httpx.Response(
+                200,
+                content=body.encode("ascii"),
+                headers={"content-type": "application/json"},
+            )
+        calls["usage"] += 1
+        percent = 1 if calls["usage"] == 1 else 42
+        return httpx.Response(200, json=_body(rolling=_meter(percent)))
+
+    provider = _provider(_storage(tmp_path), handler)
+    try:
+        first = await provider.refresh(force=True)
+        assert first.ok_count == 1
+        assert provider.buckets()[0].account_label == "OpenCode Go"
+        assert provider.buckets()[0].snapshot.windows[0].used_percent == 1.0
+        second = await provider.refresh(force=True)
+        assert second.ok_count == 1
+        assert provider.buckets()[0].account_label == "OpenCode Go"
+        assert provider.buckets()[0].snapshot.windows[0].used_percent == 42.0
+        assert provider.status().error_counts == {}
+    finally:
+        await provider.aclose()
+
+
 @pytest.mark.parametrize(
     "me",
     [
@@ -381,7 +433,7 @@ async def test_restart_with_the_name_endpoint_down_shows_the_label(
     ] == ["OpenCode Go"]
 
 
-async def test_restart_reprojects_sessions_from_loaded_snapshots(
+async def test_restart_with_both_endpoints_down_shows_the_label_after_refresh(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(_ENV, "key_one")
@@ -429,24 +481,24 @@ async def test_restart_reprojects_sessions_from_loaded_snapshots(
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == _ME_URL:
-            return httpx.Response(503)
-        assert str(request.url) == _URL
-        return httpx.Response(200, json=_body())
+        return httpx.Response(503, json={"error": "down"})
 
     restarted = _provider(storage, handler)
+    restarted.load_durable()
     service = UsageProviderService(
         [restarted], observer=runtime._project_provider_sessions
     )
-    await service.start()
     try:
+        before = storage.get_session("sess")
+        assert before is not None and before.rate_limit_usage is not None
+        assert before.rate_limit_usage.source_label == "OpenCode Go — old@example.com"
+        result = await service.refresh_one("opencode-go", force=True)
+        assert result is not None and result.errors == ["usage_unavailable"]
         session = storage.get_session("sess")
-        assert session is not None
-        assert session.rate_limit_usage is not None
-        assert session.rate_limit_usage.origin == "usage_provider"
+        assert session is not None and session.rate_limit_usage is not None
         assert session.rate_limit_usage.source_label == "OpenCode Go"
     finally:
-        await service.stop()
+        await restarted.aclose()
 
 
 async def test_two_entries_with_the_same_email_keep_two_cards(
@@ -1002,12 +1054,40 @@ async def test_changing_an_entry_type_drops_the_old_provider_card(
 
     ocgo = _provider(storage, _ok_handler(), provider_id="shared")
     ocgo.load_durable()
-    assert [b.provider_type for b in ocgo.buckets()] == ["lumid"]
+    assert ocgo.buckets() == []
     try:
         result = await ocgo.refresh(force=True)
         assert result.ok_count == 1
         assert [b.provider_type for b in ocgo.buckets()] == ["opencode_go"]
         assert [b.account_label for b in ocgo.buckets()] == ["OpenCode Go"]
+    finally:
+        await ocgo.aclose()
+
+
+async def test_changing_an_entry_type_drops_the_old_card_when_the_new_key_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    storage = _storage(tmp_path)
+    lumid = _lumid_provider(
+        storage, _routes(_user_ok(), _usage_ok(_usage())), provider_id="shared"
+    )
+    try:
+        assert (await lumid.refresh(force=True)).ok_count == 1
+    finally:
+        await lumid.aclose()
+
+    def refused(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"type": "error"})
+
+    ocgo = _provider(storage, refused, provider_id="shared")
+    ocgo.load_durable()
+    assert ocgo.buckets() == []
+    try:
+        result = await ocgo.refresh(force=True)
+        assert result.errors == ["identity_failed"]
+        assert ocgo.buckets() == []
     finally:
         await ocgo.aclose()
 

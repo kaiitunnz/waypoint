@@ -70,7 +70,9 @@ class UsageProviderBase(ABC):
 
     def load_durable(self) -> None:
         self._snapshots = {
-            snap.account_key: snap for snap in self._store.load_snapshots(self.id)
+            snap.account_key: snap
+            for snap in self._store.load_snapshots(self.id)
+            if snap.provider_type == self.type
         }
 
     async def _get_client(self) -> httpx.AsyncClient:

@@ -60,16 +60,6 @@ class UsageProviderService:
     async def start(self) -> None:
         for provider in self._providers:
             provider.load_durable()
-        # Project durable snapshots before the first refresh so restarted views
-        # show the loaded state immediately.
-        if self._observer is not None:
-            for provider in self._providers:
-                if not provider.buckets():
-                    continue
-                with contextlib.suppress(Exception):
-                    await self._observer(
-                        provider.id, provider.buckets(), provider.status()
-                    )
         # Initial refresh + poll loops run off the boot path so a slow provider
         # never delays startup.
         for provider in self._providers:

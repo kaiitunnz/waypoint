@@ -73,9 +73,12 @@ def _account_name(body: Any) -> str | None:
         name = service.get("name") if isinstance(service, dict) else None
     else:
         return None
-    if not isinstance(name, str) or not name.strip():
+    if not isinstance(name, str):
         return None
-    return name.strip()
+    stripped = name.strip()
+    if not stripped or not stripped.isprintable():
+        return None
+    return stripped
 
 
 def _window(
@@ -102,12 +105,9 @@ def _window(
 class OpenCodeGoUsageProvider(UsageProviderBase):
     type = "opencode_go"
     base_url = _BASE_URL
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        # Read once per provider run after a successful usage read; a missing
-        # name retries on the next refresh.
-        self._account_name: str | None = None
+    # Read once per provider run after a successful usage read; a missing name
+    # retries on the next refresh.
+    _account_name: str | None = None
 
     def load_durable(self) -> None:
         super().load_durable()
@@ -168,10 +168,7 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
         credential = self._credential_digest()
         result = self._record_success(snapshot, credential, now)
         if self._account_name is None:
-            try:
-                name = await self._read_account_name(client, token)
-            except Exception:  # noqa: BLE001 - the usage read decides the outcome
-                name = None
+            name = await self._read_account_name(client, token)
             if name is not None:
                 self._account_name = name
                 if name != snapshot.account_label:

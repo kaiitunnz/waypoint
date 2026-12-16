@@ -89,18 +89,19 @@ The OpenCode Go provider reads a subscription's limits from
 <key>`. It maps `rolling` to a 5-hour window (`5h`), `weekly` to the weekly
 window (`Weekly`), and `monthly` to the monthly window (`Monthly`, with no fixed
 length). The API reports whole-number percentages from 0 to 100 and a status of
-`ok` or `rate-limited`. A `rate-limited` window shows as used up at 100%, and a
-percentage above 100 shows as 100%. Reset times are shown as the API gives them:
-the rolling window's reset moves with each read before its window starts, and
-the monthly window follows the billing cycle.
+`ok` or `rate-limited`. A `rate-limited` window shows as used up at 100% whatever
+its `percent` says, and a percentage above 100 shows as 100%. Reset times are
+shown as the API gives them: the rolling window's reset moves with each read
+before its window starts, and the monthly window follows the billing cycle.
 
 The API names no account, plan, tokens, costs or request counts. A meter's
-percentage is used whatever its `status` says; a missing or unusable meter is
-left out, an unreadable `resetsAt` hides only that window's reset, and a
-response with no usable meter is `usage_unavailable`. A failed refresh keeps the
-last-good card. The card is named by the entry's `label` (default `OpenCode
-Go`). Its account key derives from the entry, not the key, so replacing a key
-under the same entry keeps session selections and telemetry history.
+percentage is used for any status other than `rate-limited`; a missing or
+unusable meter is left out, an unreadable `resetsAt` hides only that window's
+reset, and a response with no usable meter is `usage_unavailable`. A failed
+refresh keeps the last-good card. The card is named by the entry's `label`
+(default `OpenCode Go`). Its account key derives from the entry's `id`, not the
+key, so replacing a key under the same entry keeps session selections and
+telemetry history.
 
 ### Setup
 
@@ -111,6 +112,9 @@ under the same entry keeps session selections and telemetry history.
    ```bash
    OPENCODE_API_KEY=ocgo_live_key
    ```
+   The OpenCode CLI reads `OPENCODE_API_KEY` itself, so when an entry names that
+   variable, OpenCode sessions receive it only when it is set in the session's
+   launch environment.
 
 2. **Enable one entry per subscription in `backend/waypoint.yaml`:**
    ```yaml
@@ -150,11 +154,12 @@ and `GET /api/usage` even when no account resolves:
 |---|---|
 | `missing_token` | `token_env` is unset or empty. |
 | `identity_failed` | The credential was refused: OpenCode Go 401, or Lumid `/user` did not authenticate the PAT. |
-| `permission_denied` | Access refused: OpenCode Go 403 (no Go subscription), or Lumid refused the PAT its Claude usage. The last-good card stays stale. |
+| `permission_denied` | Access refused: OpenCode Go 403 (no Go subscription), or Lumid refused the PAT its Claude usage. |
 | `usage_unavailable` | The usage endpoint returned an unexpected or malformed response, or any other HTTP status. |
 | `network` | The request timed out or could not connect. |
 
-States are counted per credential. An account whose bucket has a
+A failed refresh leaves the last-good card in place, marked stale. States are
+counted per credential. An account whose bucket has a
 `health.last_success_at` at or after the provider's `last_attempt_at` worked on
 the latest read, and the Usage page shows the provider's problem only on the
 other accounts.
@@ -199,9 +204,10 @@ and telemetry facts, so it is never counted twice.
 ## Security
 
 Keys for every configured entry are taken out of the backend's environment at
-startup. Agent sessions do not receive them; a session's own launch
-environment can still set one. An agent runs as the same user, so it can still
-read `.env` or the backend's initial environment.
+startup, so sessions do not receive them; a session's own launch environment can
+still set one. Terminal sessions already running at the restart keep the
+environment they started with until they are relaunched. An agent runs as the
+same user, so it can still read `.env` or the backend's initial environment.
 
 Credentials are never stored, logged, returned by the API, or written to
 telemetry, and are not included in exception messages; request headers are

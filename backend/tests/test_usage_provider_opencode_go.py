@@ -12,6 +12,13 @@ from typing import Any
 import httpx
 import pytest
 
+from test_usage_provider_lumid import _provider as _lumid_provider
+from test_usage_provider_lumid import (
+    _routes,
+    _usage,
+    _usage_ok,
+    _user_ok,
+)
 from waypoint.api import create_app
 from waypoint.settings import OpenCodeGoUsageProviderConfig, Settings
 from waypoint.storage import Storage
@@ -555,6 +562,33 @@ async def test_replacing_the_key_keeps_the_account_and_its_history(
         assert [b.account_key for b in failing_provider.buckets()] == [account_key]
     finally:
         await failing_provider.aclose()
+
+
+async def test_changing_an_entry_type_drops_the_old_provider_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LUMID_TEST_TOKENS", "tok_a")
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    storage = _storage(tmp_path)
+    lumid = _lumid_provider(
+        storage, _routes(_user_ok(), _usage_ok(_usage())), provider_id="shared"
+    )
+    try:
+        assert (await lumid.refresh(force=True)).ok_count == 1
+        assert [b.provider_type for b in lumid.buckets()] == ["lumid"]
+    finally:
+        await lumid.aclose()
+
+    ocgo = _provider(storage, _ok_handler(), provider_id="shared")
+    ocgo.load_durable()
+    assert [b.provider_type for b in ocgo.buckets()] == ["lumid"]
+    try:
+        result = await ocgo.refresh(force=True)
+        assert result.ok_count == 1
+        assert [b.provider_type for b in ocgo.buckets()] == ["opencode_go"]
+        assert [b.account_label for b in ocgo.buckets()] == ["OpenCode Go"]
+    finally:
+        await ocgo.aclose()
 
 
 async def test_two_entries_side_by_side(

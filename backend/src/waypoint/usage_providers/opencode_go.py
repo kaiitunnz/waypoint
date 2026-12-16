@@ -148,6 +148,7 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
         self, snapshot: ProviderUsageSnapshot, credential: str, now: datetime
     ) -> ProviderRefreshResult:
         self._store.upsert_snapshot(snapshot, [credential])
+        self._store.reconcile(self.id, {credential})
         self.load_durable()
         self._status.last_attempt_at = now
         self._status.result_counts = {"success": 1}

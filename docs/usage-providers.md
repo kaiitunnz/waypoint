@@ -75,7 +75,7 @@ is hidden on its own.
    ```
 
 4. **Verify.** `waypoint usage --refresh` returns the Lumid account card and
-   provider health; the home panel shows it tagged `Lumid`.
+   provider health; the home panel shows it.
 
 Several PATs may resolve to the same Lumid account; the provider publishes one
 card per account, taken from a PAT that could read the admin listing when there
@@ -149,7 +149,7 @@ they resolve to the same name.
    ```
 
 4. **Verify.** `waypoint usage --refresh` returns the OpenCode Go account card
-   and provider health; the home panel shows it tagged `OpenCode Go`.
+   and provider health; the home panel shows it.
 
 ## Refresh
 

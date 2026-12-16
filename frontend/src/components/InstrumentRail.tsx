@@ -166,30 +166,35 @@ function TelemetryTile({
       <h4 className="inst-headline">{headline}</h4>
       {ordered.length > 0 ? (
         <ul className="inst-accounts">
-          {ordered.map((bucket) => (
-            <li className="inst-account" key={bucket.account_key}>
-              <span className="inst-account-head">
-                <span
-                  className={`inst-account-dot tone-${toneOf(bucketPeak(bucket))}`}
-                  aria-hidden="true"
+          {ordered.map((bucket) => {
+            const source = bucketSourceLabel(bucket, catalog);
+            return (
+              <li className="inst-account" key={bucket.account_key}>
+                <span className="inst-account-head">
+                  <span
+                    className={`inst-account-dot tone-${toneOf(bucketPeak(bucket))}`}
+                    aria-hidden="true"
+                  />
+                  <span className="inst-account-name" title={bucket.account_label}>
+                    {bucket.account_label}
+                  </span>
+                  {source !== bucket.account_label ? (
+                    <span className="inst-account-src" title={source}>
+                      {source}
+                    </span>
+                  ) : null}
+                </span>
+                <UsageWindowMeter
+                  label={shortWindowLabel(findUsageWindow(bucket, "short"))}
+                  window={findUsageWindow(bucket, "short")}
                 />
-                <span className="inst-account-name" title={bucket.account_label}>
-                  {bucket.account_label}
-                </span>
-                <span className="inst-account-src" title={bucketSourceLabel(bucket, catalog)}>
-                  {bucketSourceLabel(bucket, catalog)}
-                </span>
-              </span>
-              <UsageWindowMeter
-                label={shortWindowLabel(findUsageWindow(bucket, "short"))}
-                window={findUsageWindow(bucket, "short")}
-              />
-              <UsageWindowMeter label="wk" window={findUsageWindow(bucket, "weekly")} />
-              {findUsageWindow(bucket, "monthly") ? (
-                <UsageWindowMeter label="mo" window={findUsageWindow(bucket, "monthly")} />
-              ) : null}
-            </li>
-          ))}
+                <UsageWindowMeter label="wk" window={findUsageWindow(bucket, "weekly")} />
+                {findUsageWindow(bucket, "monthly") ? (
+                  <UsageWindowMeter label="mo" window={findUsageWindow(bucket, "monthly")} />
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
       {providerHealth.length > 0 ? (

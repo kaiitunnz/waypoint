@@ -2,7 +2,9 @@
 
 ``GET https://opencode.ai/inference/go/v1/usage`` with a bearer API key returns
 the subscription's rolling (5-hour), weekly and monthly limits. Each configured
-entry is one subscription: the API carries no account or plan identity.
+entry is one subscription. The usage endpoint carries no account or plan
+identity; the key owner's name comes from ``GET /console/api/v2/me`` after a
+successful usage read.
 
 The key comes from the captured token source at refresh, is held only for the
 request, and is never logged, persisted, or returned.
@@ -23,6 +25,7 @@ from waypoint.usage_providers.base import UsageProviderBase, finite_number
 
 _BASE_URL = "https://opencode.ai"
 _USAGE_PATH = "/inference/go/v1/usage"
+_ME_PATH = "/console/api/v2/me"
 _ACCOUNT_IDENTITY = "opencode-go"
 
 # (API meter, window id, label, length in minutes)
@@ -55,6 +58,26 @@ def _reset_time(value: Any) -> datetime | None:
         return None
 
 
+def _account_name(body: Any) -> str | None:
+    if not isinstance(body, dict):
+        return None
+    credential = body.get("credential")
+    if not isinstance(credential, dict):
+        return None
+    kind = credential.get("kind")
+    if kind == "personal_key":
+        user = credential.get("user")
+        name = user.get("email") if isinstance(user, dict) else None
+    elif kind == "service_key":
+        service = credential.get("service_account")
+        name = service.get("name") if isinstance(service, dict) else None
+    else:
+        return None
+    if not isinstance(name, str) or not name.strip():
+        return None
+    return name.strip()
+
+
 def _window(
     meter: Any, window_id: str, label: str, minutes: int | None
 ) -> UsageWindow | None:
@@ -79,6 +102,20 @@ def _window(
 class OpenCodeGoUsageProvider(UsageProviderBase):
     type = "opencode_go"
     base_url = _BASE_URL
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        # Read once per provider run after a successful usage read; a missing
+        # name retries on the next refresh.
+        self._account_name: str | None = None
+
+    def load_durable(self) -> None:
+        super().load_durable()
+        label = self._account_name or self.label
+        self._snapshots = {
+            key: snapshot.model_copy(update={"account_label": label})
+            for key, snapshot in self._snapshots.items()
+        }
 
     def _account_key(self) -> str:
         # A fixed value per entry, never the API key: replacing the key keeps
@@ -119,7 +156,7 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
             provider_id=self.id,
             provider_type=self.type,
             account_key=self._account_key(),
-            account_label=self.label,
+            account_label=self._account_name or self.label,
             snapshot=ProviderRateLimitUsage(
                 source_id=self.type,
                 updated_at=now,
@@ -128,7 +165,37 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
             observed_at=now,
             last_success_at=now,
         )
-        return self._record_success(snapshot, self._credential_digest(), now)
+        credential = self._credential_digest()
+        result = self._record_success(snapshot, credential, now)
+        if self._account_name is None:
+            try:
+                name = await self._read_account_name(client, token)
+            except Exception:  # noqa: BLE001 - the usage read decides the outcome
+                name = None
+            if name is not None:
+                self._account_name = name
+                if name != snapshot.account_label:
+                    updated = snapshot.model_copy(update={"account_label": name})
+                    self._store.upsert_snapshot(updated, [credential])
+                    self.load_durable()
+        return result
+
+    async def _read_account_name(
+        self, client: httpx.AsyncClient, token: str
+    ) -> str | None:
+        try:
+            resp = await client.get(
+                _ME_PATH, headers={"Authorization": f"Bearer {token}"}
+            )
+        except httpx.HTTPError:
+            return None
+        if not resp.is_success:
+            return None
+        try:
+            body = resp.json()
+        except ValueError:
+            return None
+        return _account_name(body)
 
     def _parse_windows(self, resp: httpx.Response) -> list[UsageWindow]:
         try:

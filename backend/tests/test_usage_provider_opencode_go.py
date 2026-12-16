@@ -20,6 +20,8 @@ from test_usage_provider_lumid import (
     _user_ok,
 )
 from waypoint.api import create_app
+from waypoint.runtime import SessionRuntime
+from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 from waypoint.settings import OpenCodeGoUsageProviderConfig, Settings
 from waypoint.storage import Storage
 from waypoint.telemetry.aggregate import ALL_TIME_RANGE
@@ -34,6 +36,7 @@ pytestmark = pytest.mark.asyncio
 
 _ENV = "OCGO_TEST_KEY"
 _URL = "https://opencode.ai/inference/go/v1/usage"
+_ME_URL = "https://opencode.ai/console/api/v2/me"
 _ROLLING_RESET = datetime(2026, 12, 16, 15, 50, 6, tzinfo=UTC)
 _WEEKLY_RESET = datetime(2026, 12, 21, 0, 0, 0, tzinfo=UTC)
 _MONTHLY_RESET = datetime(2027, 1, 15, 14, 25, 10, tzinfo=UTC)
@@ -83,8 +86,52 @@ def _storage(tmp_path: Path) -> Storage:
     return Storage(tmp_path / "db.sqlite")
 
 
-def _ok_handler(body: Any = None) -> Callable[[httpx.Request], httpx.Response]:
+def _personal(email: Any = "ada@example.com") -> dict[str, Any]:
+    return {
+        "workspace": {"id": "wrk_1", "name": "Ada workspace"},
+        "credential": {
+            "kind": "personal_key",
+            "user": {"id": "usr_1", "email": email},
+            "key_id": "key_1",
+            "key_prefix": "ocgo_abc",
+            "expires_at": None,
+        },
+        "effective_role": "owner",
+        "permissions": ["usage:read"],
+        "scopes": ["usage:read"],
+        "links": {"self": "https://opencode.ai/console/api/v2/me"},
+    }
+
+
+def _service(name: Any = "Ada Service") -> dict[str, Any]:
+    return {
+        "workspace": {"id": "wrk_1", "name": "Ada workspace"},
+        "credential": {
+            "kind": "service_key",
+            "service_account": {"id": "svc_1", "name": name},
+            "key_id": "key_1",
+            "key_prefix": "ocgo_abc",
+            "expires_at": None,
+        },
+        "effective_role": "owner",
+        "permissions": ["usage:read"],
+        "scopes": ["usage:read"],
+        "links": {"self": "https://opencode.ai/console/api/v2/me"},
+    }
+
+
+def _ok_handler(
+    body: Any = None, *, me: Any = None
+) -> Callable[[httpx.Request], httpx.Response]:
     def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == _ME_URL:
+            if isinstance(me, Exception):
+                raise me
+            if isinstance(me, httpx.Response):
+                return me
+            if me is None:
+                return httpx.Response(404)
+            return httpx.Response(200, json=me)
         assert str(request.url) == _URL
         return httpx.Response(200, json=body if body is not None else _body())
 
@@ -123,6 +170,307 @@ async def test_success_publishes_the_three_windows(
         assert bucket.metadata.total_cost_7d is None
     finally:
         await provider.aclose()
+
+
+async def test_personal_key_names_the_account_with_the_owner_email(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    provider = _provider(
+        _storage(tmp_path), _ok_handler(me=_personal("ada.lovelace@example.com"))
+    )
+    try:
+        result = await provider.refresh(force=True)
+        assert (result.ok_count, result.error_count, result.errors) == (1, 0, [])
+        (bucket,) = provider.buckets()
+        assert bucket.account_label == "ada.lovelace@example.com"
+        assert provider.status().provider_label == "OpenCode Go"
+        assert [w.used_percent for w in bucket.snapshot.windows] == [1.0, 11.0, 5.0]
+    finally:
+        await provider.aclose()
+
+
+async def test_service_key_names_the_account_with_the_service_account_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    provider = _provider(_storage(tmp_path), _ok_handler(me=_service("Ada Service")))
+    try:
+        result = await provider.refresh(force=True)
+        assert result.ok_count == 1
+        assert [b.account_label for b in provider.buckets()] == ["Ada Service"]
+        assert provider.status().provider_label == "OpenCode Go"
+    finally:
+        await provider.aclose()
+
+
+@pytest.mark.parametrize(
+    "me",
+    [
+        pytest.param(httpx.Response(503, json={"error": "down"}), id="503"),
+        pytest.param(httpx.Response(401, json={"type": "error"}), id="401"),
+        pytest.param(
+            httpx.Response(429, json={"error": "slow down"}), id="rate limited"
+        ),
+        pytest.param(httpx.Response(200, text="not json"), id="not json"),
+        pytest.param([], id="list body"),
+        pytest.param(_personal(None), id="null email"),
+        pytest.param(_personal(""), id="empty email"),
+        pytest.param(_personal("   "), id="blank email"),
+        pytest.param(_service(None), id="null service name"),
+        pytest.param(_service(" "), id="blank service name"),
+        pytest.param(
+            {"credential": {"kind": "other", "user": {"email": "x@example.com"}}},
+            id="unknown kind",
+        ),
+        pytest.param({"credential": None}, id="no credential"),
+        pytest.param(httpx.ConnectError("refused"), id="connect error"),
+        pytest.param(httpx.ReadTimeout("slow"), id="timeout"),
+    ],
+)
+async def test_an_unusable_name_falls_back_to_the_label_and_keeps_health(
+    me: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    provider = _provider(_storage(tmp_path), _ok_handler(me=me))
+    try:
+        result = await provider.refresh(force=True)
+        assert (result.ok_count, result.error_count, result.errors) == (1, 0, [])
+        (bucket,) = provider.buckets()
+        assert bucket.account_label == "OpenCode Go"
+        assert [w.used_percent for w in bucket.snapshot.windows] == [1.0, 11.0, 5.0]
+        status = provider.status()
+        assert status.result_counts == {"success": 1}
+        assert status.error_counts == {}
+        assert status.last_success_at is not None
+        assert status.stale is False
+    finally:
+        await provider.aclose()
+
+
+async def test_a_failed_usage_read_does_not_look_up_the_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/inference/go/v1/usage":
+            return httpx.Response(500, json={"error": "down"})
+        return httpx.Response(200, json=_personal("ada@example.com"))
+
+    provider = _provider(_storage(tmp_path), handler)
+    try:
+        result = await provider.refresh(force=True)
+        assert result.errors == ["usage_unavailable"]
+        assert paths == ["/inference/go/v1/usage"]
+    finally:
+        await provider.aclose()
+
+
+async def test_a_name_retry_updates_the_card_after_limits_are_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    storage = _storage(tmp_path)
+    state: dict[str, Any] = {"me_calls": 0, "stored_at_me": []}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/console/api/v2/me":
+            state["me_calls"] += 1
+            state["stored_at_me"].append(
+                [
+                    (snapshot.account_label, len(snapshot.snapshot.windows))
+                    for snapshot in storage.usage_providers.load_snapshots(
+                        "opencode-go"
+                    )
+                ]
+            )
+            if state["me_calls"] == 1:
+                return httpx.Response(503)
+            return httpx.Response(200, json=_personal("ada.lovelace@example.com"))
+        assert str(request.url) == _URL
+        return httpx.Response(200, json=_body(rolling=_meter(42)))
+
+    provider = _provider(storage, handler)
+    try:
+        first = await provider.refresh(force=True)
+        assert first.ok_count == 1
+        account_key = provider.buckets()[0].account_key
+        assert provider.buckets()[0].account_label == "OpenCode Go"
+        assert provider.status().error_counts == {}
+
+        second = await provider.refresh(force=True)
+        assert second.ok_count == 1
+        (bucket,) = provider.buckets()
+        assert bucket.account_key == account_key
+        assert bucket.account_label == "ada.lovelace@example.com"
+        assert bucket.snapshot.windows[0].used_percent == 42.0
+        status = provider.status()
+        assert status.result_counts == {"success": 1}
+        assert status.error_counts == {}
+        assert state["me_calls"] == 2
+        assert state["stored_at_me"] == [
+            [("OpenCode Go", 3)],
+            [("OpenCode Go", 3)],
+        ]
+    finally:
+        await provider.aclose()
+
+
+async def test_the_name_is_read_once_per_run_once_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/console/api/v2/me":
+            return httpx.Response(200, json=_personal("ada@example.com"))
+        return httpx.Response(200, json=_body())
+
+    provider = _provider(_storage(tmp_path), handler)
+    try:
+        for _ in range(3):
+            assert (await provider.refresh(force=True)).ok_count == 1
+        assert paths.count("/console/api/v2/me") == 1
+        assert paths.count("/inference/go/v1/usage") == 3
+        assert provider.buckets()[0].account_label == "ada@example.com"
+    finally:
+        await provider.aclose()
+
+
+async def test_restart_with_the_name_endpoint_down_shows_the_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "key_one")
+    storage = _storage(tmp_path)
+    first = _provider(storage, _ok_handler(me=_personal("old@example.com")))
+    try:
+        assert (await first.refresh(force=True)).ok_count == 1
+        account_key = first.buckets()[0].account_key
+        assert first.buckets()[0].account_label == "old@example.com"
+    finally:
+        await first.aclose()
+
+    monkeypatch.setenv(_ENV, "key_two")
+    restarted = _provider(storage, _ok_handler(me=httpx.Response(503)))
+    restarted.load_durable()
+    assert [b.account_key for b in restarted.buckets()] == [account_key]
+    assert [b.account_label for b in restarted.buckets()] == ["OpenCode Go"]
+    try:
+        result = await restarted.refresh(force=True)
+        assert result.ok_count == 1
+        (bucket,) = restarted.buckets()
+        assert bucket.account_key == account_key
+        assert bucket.account_label == "OpenCode Go"
+        assert restarted.status().result_counts == {"success": 1}
+        assert restarted.status().error_counts == {}
+    finally:
+        await restarted.aclose()
+    assert [
+        snapshot.account_label
+        for snapshot in storage.usage_providers.load_snapshots("opencode-go")
+    ] == ["OpenCode Go"]
+
+
+async def test_two_entries_with_the_same_email_keep_two_cards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    storage = _storage(tmp_path)
+    handler = _ok_handler(me=_personal("ada.lovelace@example.com"))
+    first = _provider(storage, handler, provider_id="ocgo-a", label="OpenCode Go")
+    second = _provider(storage, handler, provider_id="ocgo-b", label="OpenCode Go")
+    try:
+        assert (await first.refresh(force=True)).ok_count == 1
+        assert (await second.refresh(force=True)).ok_count == 1
+        cards = UsageProviderService([first, second]).dashboard_buckets()
+        assert [card.account_label for card in cards] == [
+            "ada.lovelace@example.com",
+            "ada.lovelace@example.com",
+        ]
+        assert len({card.account_key for card in cards}) == 2
+        assert [card.provider_id for card in cards] == ["ocgo-a", "ocgo-b"]
+    finally:
+        await first.aclose()
+        await second.aclose()
+
+
+async def test_a_changed_name_under_the_same_account_key_reaches_every_surface(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "key_one")
+    storage = _storage(tmp_path)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/console/api/v2/me":
+            auth = request.headers.get("Authorization")
+            if auth == "Bearer key_one":
+                return httpx.Response(200, json=_personal("old@example.com"))
+            if auth == "Bearer key_two":
+                return httpx.Response(200, json=_personal("new@example.com"))
+            return httpx.Response(401)
+        return httpx.Response(200, json=_body())
+
+    first = _provider(storage, handler)
+    try:
+        await first.refresh(force=True)
+        account_key = first.buckets()[0].account_key
+        assert first.buckets()[0].account_label == "old@example.com"
+    finally:
+        await first.aclose()
+
+    monkeypatch.setenv(_ENV, "key_two")
+    changed = _provider(storage, handler)
+    changed.load_durable()
+    try:
+        result = await changed.refresh(force=True)
+        assert result.ok_count == 1
+        (bucket,) = changed.buckets()
+        assert bucket.account_key == account_key
+        assert bucket.account_label == "new@example.com"
+
+        settings = Settings(data_dir=tmp_path / "data")
+        settings.ensure_dirs()
+        runtime = SessionRuntime(settings, storage)
+        now = datetime.now(UTC)
+        storage.create_session(
+            SessionRecord(
+                id="sess",
+                backend="codex",
+                source=SessionSource.MANAGED,
+                title="Session",
+                cwd="/tmp",
+                status=SessionStatus.IDLE,
+                created_at=now,
+                updated_at=now,
+                last_event_at=now,
+                raw_log_path="/tmp/sess.raw",
+                structured_log_path="/tmp/sess.json",
+                usage_limit_source="usage_provider",
+                usage_provider_id="opencode-go",
+                usage_provider_account_key=account_key,
+            )
+        )
+        service = UsageProviderService(
+            [changed], observer=runtime._project_provider_sessions
+        )
+        cards = service.dashboard_buckets()
+        assert [(c.provider_id, c.account_label) for c in cards] == [
+            ("opencode-go", "new@example.com")
+        ]
+        options = service.options()
+        assert options[0].accounts[0].account_label == "new@example.com"
+        await service.refresh_one("opencode-go", force=True)
+        session = storage.get_session("sess")
+        assert session is not None
+        assert session.rate_limit_usage is not None
+        assert session.rate_limit_usage.source_label == "OpenCode Go — new@example.com"
+    finally:
+        await changed.aclose()
 
 
 @pytest.mark.parametrize("percent", [100, 93, None, "nope", -1])
@@ -678,6 +1026,23 @@ async def test_key_never_appears_in_logs_store_api_or_telemetry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     sentinel = "ocgo_live_SENTINEL_SECRET_9f2c"
+    dropped = {
+        "workspace": "WORKSPACE_SENTINEL_7c1a",
+        "key_id": "KEY_ID_SENTINEL_4d2b",
+        "key_prefix": "KEY_PREFIX_SENTINEL_8e3f",
+        "scopes": "SCOPE_SENTINEL_2b9d",
+        "permissions": "PERMISSION_SENTINEL_6f0c",
+        "effective_role": "ROLE_SENTINEL_5a1e",
+        "links": "LINK_SENTINEL_9c3d",
+    }
+    meta = _personal("ada@example.com")
+    meta["workspace"] = {"id": dropped["workspace"], "name": dropped["workspace"]}
+    meta["credential"]["key_id"] = dropped["key_id"]
+    meta["credential"]["key_prefix"] = dropped["key_prefix"]
+    meta["effective_role"] = dropped["effective_role"]
+    meta["permissions"] = [dropped["permissions"]]
+    meta["scopes"] = [dropped["scopes"]]
+    meta["links"] = {"self": dropped["links"]}
     monkeypatch.setenv(_ENV, sentinel)
     settings = Settings(
         data_dir=tmp_path / "data",
@@ -692,7 +1057,7 @@ async def test_key_never_appears_in_logs_store_api_or_telemetry(
     )
     settings.ensure_dirs()
     storage = Storage(settings.database_path)
-    provider = _provider(storage, _ok_handler())
+    provider = _provider(storage, _ok_handler(me=meta))
     caplog.set_level(logging.DEBUG)
     try:
         result = await provider.refresh(force=True)
@@ -700,9 +1065,11 @@ async def test_key_never_appears_in_logs_store_api_or_telemetry(
         status_json = json.dumps(provider.status().model_dump(mode="json"))
         result_json = result.model_dump_json()
         snapshot = provider.buckets()[0]
+        assert snapshot.account_label == "ada@example.com"
         snapshot_json = snapshot.model_dump_json()
     finally:
         await provider.aclose()
+    absent = [sentinel, *dropped.values()]
     collected = "\n".join(
         [
             *(record.getMessage() for record in caplog.records),
@@ -711,7 +1078,7 @@ async def test_key_never_appears_in_logs_store_api_or_telemetry(
             snapshot_json,
         ]
     )
-    assert sentinel not in collected
+    assert all(value not in collected for value in absent)
 
     # Stored rows and identity key.
     data_dir = tmp_path / "data"
@@ -719,9 +1086,9 @@ async def test_key_never_appears_in_logs_store_api_or_telemetry(
     assert db_files
     db_bytes = b"".join(path.read_bytes() for path in db_files)
     assert snapshot.account_key.encode() in db_bytes
-    assert sentinel.encode() not in db_bytes
+    assert all(value.encode() not in db_bytes for value in absent)
     key_file = data_dir / "usage_provider_identity.key"
-    assert sentinel.encode() not in key_file.read_bytes()
+    assert all(value.encode() not in key_file.read_bytes() for value in absent)
 
     # Telemetry fact.
     ingester = TelemetryIngester(storage)
@@ -732,13 +1099,14 @@ async def test_key_never_appears_in_logs_store_api_or_telemetry(
         TelemetryFactKind.LIMIT_SNAPSHOT, ALL_TIME_RANGE, TelemetryFilter()
     )
     assert rows
-    assert sentinel not in json.dumps(rows, default=str)
+    telemetry_json = json.dumps(rows, default=str)
+    assert all(value not in telemetry_json for value in absent)
 
     # API response.
     app = create_app(settings)
     token = app.state.context.tokens.issue().token
     runtime = app.state.context.runtime
-    provider2 = _provider(storage, _ok_handler())
+    provider2 = _provider(storage, _ok_handler(me=meta))
     provider2.load_durable()
     runtime.usage_providers = UsageProviderService([provider2])
     async with httpx.AsyncClient(
@@ -750,5 +1118,5 @@ async def test_key_never_appears_in_logs_store_api_or_telemetry(
     assert resp.status_code == 200
     body = resp.json()
     assert body["buckets"]
-    assert sentinel not in resp.text
+    assert all(value not in resp.text for value in absent)
     await provider2.aclose()

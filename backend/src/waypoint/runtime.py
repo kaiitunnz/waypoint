@@ -193,6 +193,7 @@ from waypoint.transports import (
 )
 from waypoint.usage_providers import UsageProviderService
 from waypoint.usage_providers.registry import build_providers
+from waypoint.usage_providers.secrets import UsageProviderSecrets
 from waypoint.workspace_preview import read_text_prefix
 
 TMUX_TRANSPORT_ID = "tmux"
@@ -510,6 +511,9 @@ class SessionRuntime:
     ) -> None:
         self.settings = settings
         self.storage = storage
+        # Remove configured usage-provider credentials from the environment
+        # before any agent or probe can inherit it.
+        self._usage_provider_secrets = UsageProviderSecrets.capture(settings)
         self.attachments = AttachmentStore(settings.attachments_dir)
         self.tmux = TmuxAdapter()
         self.normalizer = TerminalNormalizer()
@@ -649,7 +653,7 @@ class SessionRuntime:
             and settings.notifications.enabled_channels()
             else None
         )
-        # Session-independent usage providers (Lumid in v1). Constructed after
+        # Session-independent usage providers. Constructed after
         # ``telemetry_ingester`` so a provider snapshot can be ingested as an
         # account-scoped fact only when telemetry collection is enabled.
         self.usage_providers: UsageProviderService | None = None
@@ -667,7 +671,10 @@ class SessionRuntime:
             )
             self.usage_providers = UsageProviderService(
                 build_providers(
-                    settings, storage.usage_providers, _USAGE_PROVIDER_HTTP_TIMEOUT
+                    settings,
+                    storage.usage_providers,
+                    _USAGE_PROVIDER_HTTP_TIMEOUT,
+                    self._usage_provider_secrets,
                 ),
                 telemetry_hook=hook,
                 observer=self._project_provider_sessions,
@@ -3551,11 +3558,15 @@ class SessionRuntime:
         provider_status: ProviderUsageStatus,
     ) -> SessionRateLimitUsage:
         if snapshot is not None:
+            source_label = (
+                provider_status.provider_label
+                if provider_status.provider_label == snapshot.account_label
+                else f"{provider_status.provider_label} — {snapshot.account_label}"
+            )
             return SessionRateLimitUsage(
                 origin="usage_provider",
                 source=snapshot.provider_type,
-                source_label=f"{provider_status.provider_label} — "
-                f"{snapshot.account_label}",
+                source_label=source_label,
                 stale=provider_status.stale,
                 unavailable=False,
                 updated_at=snapshot.snapshot.updated_at,
@@ -6254,12 +6265,20 @@ class SessionRuntime:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"backend {backend} has no CLI binary configured",
                 )
-            if extra_env:
-                # ``env KEY=VAL ... cmd`` is portable across macOS/Linux
-                # and lets tmux's pane shell exec the CLI with the env
-                # var set, matching what we do over SSH.
+            # A tmux server started before capture keeps its own environment
+            # for new panes; unset provider token names unless the session sets
+            # one explicitly.
+            unset_names = [
+                name
+                for name in self._usage_provider_secrets.names
+                if name not in extra_env
+            ]
+            if unset_names or extra_env:
+                # ``env -u NAME KEY=VAL ... cmd`` is portable across macOS/Linux
+                # and lets tmux's pane shell exec the CLI with the env vars set.
                 env_prefix = [
                     "env",
+                    *(flag for name in unset_names for flag in ("-u", name)),
                     *(f"{k}={v}" for k, v in sorted(extra_env.items())),
                 ]
                 return [*env_prefix, executable, *args]

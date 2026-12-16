@@ -1,7 +1,18 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
-from waypoint.settings import LumidUsageProviderConfig, Settings
+from waypoint.settings import (
+    LumidUsageProviderConfig,
+    OpenCodeGoUsageProviderConfig,
+    Settings,
+)
+from waypoint.storage import Storage
+from waypoint.usage_providers.lumid import LumidUsageProvider
+from waypoint.usage_providers.opencode_go import OpenCodeGoUsageProvider
+from waypoint.usage_providers.registry import build_providers
+from waypoint.usage_providers.secrets import UsageProviderSecrets
 
 
 def test_disabled_by_default() -> None:
@@ -95,3 +106,49 @@ def test_secret_never_a_yaml_literal() -> None:
 def test_bad_provider_id_rejected() -> None:
     with pytest.raises(ValidationError):
         LumidUsageProviderConfig(id="has space", token_env="TOK")
+
+
+def test_build_providers_dispatches_both_config_types(tmp_path: Path) -> None:
+    settings = Settings(
+        usage_providers=[
+            {"id": "lumid", "token_env": "LUMID_TOKENS"},
+            {"id": "ocgo", "type": "opencode_go", "token_env": "OPENCODE_API_KEY"},
+        ]
+    )
+    providers = build_providers(
+        settings,
+        Storage(tmp_path / "db.sqlite").usage_providers,
+        5.0,
+        UsageProviderSecrets(("LUMID_TOKENS", "OPENCODE_API_KEY"), {}),
+    )
+    assert [type(provider) for provider in providers] == [
+        LumidUsageProvider,
+        OpenCodeGoUsageProvider,
+    ]
+
+
+def test_opencode_go_config_dispatch_defaults_and_shared_validators() -> None:
+    settings = Settings(
+        usage_providers=[
+            {"id": "ocgo", "type": "opencode_go", "token_env": "OPENCODE_API_KEY"}
+        ]
+    )
+    provider = settings.usage_providers[0]
+    assert isinstance(provider, OpenCodeGoUsageProviderConfig)
+    assert provider.type == "opencode_go"
+    assert provider.enabled is True
+    assert provider.label == "OpenCode Go"
+    assert provider.refresh_interval_seconds == 300
+
+    with pytest.raises(ValueError):
+        OpenCodeGoUsageProviderConfig(id="bad id", token_env="KEY")
+    with pytest.raises(ValueError):
+        OpenCodeGoUsageProviderConfig(id="ocgo", token_env="not a var")
+    with pytest.raises(ValueError):
+        OpenCodeGoUsageProviderConfig(
+            id="ocgo", token_env="KEY", refresh_interval_seconds=30
+        )
+    with pytest.raises(ValueError):
+        OpenCodeGoUsageProviderConfig.model_validate(
+            {"id": "ocgo", "token_env": "KEY", "base_url": "https://evil.example"}
+        )

@@ -1,4 +1,4 @@
-import { humaniseBackend, type BackendCatalog } from "./backends";
+import type { BackendCatalog } from "./backends";
 import { serverNow } from "./serverClock";
 import { byRecency } from "./sessionHistory";
 import { formatCompactNumber } from "./telemetry";
@@ -14,7 +14,7 @@ import type {
 } from "./types";
 import { rateLimitWindowPercent, usageTone, type UsageTone } from "./usage";
 import { sameSelection, selectionFromRecord, type UsageLimitSourceValue } from "./usageLimitSource";
-import { formatResetsIn, shortLengthTitle } from "./usageSummary";
+import { accountSource, formatResetsIn, shortLengthTitle } from "./usageSummary";
 
 export const SESSION_FOLD = 4;
 
@@ -269,7 +269,7 @@ function bucketAccount(
     return {
       key: `provider:${bucket.provider_id}:${bucket.account_key}`,
       name: bucket.account_label,
-      source: bucket.provider_label === bucket.account_label ? null : bucket.provider_label,
+      source: accountSource(bucket, catalog),
       updated: updatedLine(bucket.snapshot.updated_at, stale ? "Stale" : null, stale || wholly, now),
       windows,
       sessionRef: {
@@ -283,13 +283,12 @@ function bucketAccount(
       details: providerDetails(bucket.metadata, now),
     };
   }
-  const source = humaniseBackend(bucket.backend, catalog ?? undefined);
   const snapshot = bucket.snapshot;
   const flag = snapshot.unavailable ? "Unavailable" : snapshot.stale ? "Stale" : null;
   return {
     key: `session:${bucket.backend}:${bucket.account_key}`,
     name: bucket.account_label,
-    source: source === bucket.account_label ? null : source,
+    source: accountSource(bucket, catalog),
     updated: updatedLine(snapshot.updated_at, flag, flag !== null || wholly, now),
     windows,
     sessionRef: { kind: "ids", ids: bucket.session_ids },

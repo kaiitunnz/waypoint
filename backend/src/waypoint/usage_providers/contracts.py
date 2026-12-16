@@ -4,8 +4,8 @@ A usage provider fetches account rate-limit usage independently of any coding
 session. The runtime, dashboard, and telemetry paths see only this Protocol and
 the provider-neutral models in :mod:`waypoint.schemas`; nothing here or in a
 generic consumer references a specific provider (e.g. Lumid). A new provider
-type implements this Protocol in its own module and registers a config +
-factory — no generic-path change.
+type implements this Protocol in its own module and registers a config model
+and provider class in the registry — no generic-path change.
 """
 
 from typing import Protocol, runtime_checkable

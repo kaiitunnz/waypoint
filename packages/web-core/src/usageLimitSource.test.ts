@@ -7,6 +7,7 @@ import {
   selectionFromRecord,
   selectUsageSource,
   usageSourceChoices,
+  usageSourceLabel,
 } from "./usageLimitSource";
 
 const record = (fields: Record<string, unknown>) => fields as unknown as SessionRecord;
@@ -57,10 +58,18 @@ describe("sameSelection", () => {
   });
 });
 
+describe("usageSourceLabel", () => {
+  it("shows a matching provider and account label once", () => {
+    expect(usageSourceLabel("OpenCode Go", "OpenCode Go")).toBe("OpenCode Go");
+    expect(usageSourceLabel("Lumid", "me@example.com")).toBe("Lumid — me@example.com");
+  });
+});
+
 describe("usage source choices", () => {
   const options = [
     { id: "lumid", label: "Lumid", accounts: [{ account_key: "a", account_label: "Team" }, { account_key: "b", account_label: "Me" }] },
     { id: "solo", label: "Solo", accounts: [{ account_key: "s", account_label: "Only" }] },
+    { id: "same", label: "OpenCode Go", accounts: [{ account_key: "o", account_label: "OpenCode Go" }] },
     { id: "empty", label: "Empty", accounts: [] },
   ] as never[];
 
@@ -71,6 +80,7 @@ describe("usage source choices", () => {
       ["Agent plugin", false],
       ["Lumid", false],
       ["Solo — Only", false],
+      ["OpenCode Go", false],
       ["Empty (unavailable)", true],
     ]);
     const lumid = usageSourceChoices(options, { source: "usage_provider", providerId: "lumid", accountKey: "b" });

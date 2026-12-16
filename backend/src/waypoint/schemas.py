@@ -370,7 +370,7 @@ class SessionRateLimitUsage(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
-# ── Session-independent usage providers (Lumid in v1) ──
+# ── Session-independent usage providers ──
 #
 # Provider-neutral models shared by the usage_providers package, the dashboard
 # composer, the API response, and telemetry ingestion. They live here (not in

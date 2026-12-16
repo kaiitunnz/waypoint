@@ -154,6 +154,49 @@ async def test_set_source_to_provider_projects_cached_snapshot(tmp_path) -> None
     assert provider.refresh_calls == 0
 
 
+async def test_projection_label_shows_once_when_provider_and_account_match(
+    tmp_path,
+) -> None:
+    settings = Settings(data_dir=tmp_path / "data")
+    settings.ensure_dirs()
+    runtime = SessionRuntime(settings, Storage(settings.database_path))
+    now = datetime.now(UTC)
+    snapshot = ProviderUsageSnapshot(
+        provider_id="ocgo",
+        provider_type="opencode_go",
+        account_key="hmac:v1:key",
+        account_label="OpenCode Go",
+        snapshot=ProviderRateLimitUsage(
+            source_id="opencode_go",
+            updated_at=now,
+            windows=[
+                UsageWindow(id="opencode-go-rolling", label="5h", used_percent=1.0)
+            ],
+        ),
+        observed_at=now,
+        last_success_at=now,
+    )
+    session = _record(
+        "sess",
+        usage_limit_source="usage_provider",
+        usage_provider_id="ocgo",
+        usage_provider_account_key="hmac:v1:key",
+    )
+    status = ProviderUsageStatus(
+        provider_id="ocgo",
+        provider_type="opencode_go",
+        provider_label="OpenCode Go",
+        enabled=True,
+    )
+    projection = runtime._build_provider_projection(session, snapshot, status)
+    assert projection.source_label == "OpenCode Go"
+    custom = snapshot.model_copy(update={"account_label": "Team"})
+    assert (
+        runtime._build_provider_projection(session, custom, status).source_label
+        == "OpenCode Go — Team"
+    )
+
+
 async def test_set_source_rejects_malformed_selection(tmp_path) -> None:
     provider = _FakeProvider()
     runtime, storage = _make_runtime(tmp_path, provider)

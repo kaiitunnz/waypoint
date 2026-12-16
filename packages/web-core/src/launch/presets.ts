@@ -1,5 +1,6 @@
 import { humaniseBackend, permissionModeLabel, type BackendCatalog } from "../backends";
 import { effortLabel, modelLabelFor } from "../modelDisplay";
+import { usageSourceLabel } from "../usageLimitSource";
 import type {
   AccountProfile,
   Backend,
@@ -81,7 +82,7 @@ export function specSummaryChips(
     const account = provider?.accounts.find((entry) => entry.account_key === spec.usage_provider_account_key);
     chips.push(
       provider && account
-        ? { text: `${provider.label} — ${account.account_label}` }
+        ? { text: usageSourceLabel(provider.label, account.account_label) }
         : {
             text: spec.usage_provider_id ?? "usage provider",
             unavailable: true,

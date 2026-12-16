@@ -11,7 +11,7 @@ import {
 } from "@waypoint/web-core/usage";
 import {
   bucketPeak,
-  bucketSourceLabel,
+  accountSource,
   findUsageWindow,
   orderBucketsWorstFirst,
   overallUsageTone,
@@ -166,27 +166,39 @@ function TelemetryTile({
       <h4 className="inst-headline">{headline}</h4>
       {ordered.length > 0 ? (
         <ul className="inst-accounts">
-          {ordered.map((bucket) => (
-            <li className="inst-account" key={bucket.account_key}>
-              <span className="inst-account-head">
-                <span
-                  className={`inst-account-dot tone-${toneOf(bucketPeak(bucket))}`}
-                  aria-hidden="true"
+          {ordered.map((bucket) => {
+            const source = accountSource(bucket, catalog);
+            const stale = bucket.origin === "provider" && bucket.health.stale;
+            const tag = source === null ? (stale ? "stale" : null) : stale ? `${source} · stale` : source;
+            const shortWindow = findUsageWindow(bucket, "short");
+            const monthlyWindow = findUsageWindow(bucket, "monthly");
+            return (
+              <li className="inst-account" key={bucket.account_key}>
+                <span className="inst-account-head">
+                  <span
+                    className={`inst-account-dot tone-${toneOf(bucketPeak(bucket))}`}
+                    aria-hidden="true"
+                  />
+                  <span className="inst-account-name" title={bucket.account_label}>
+                    {bucket.account_label}
+                  </span>
+                  {tag ? (
+                    <span className="inst-account-src" title={tag}>
+                      {tag}
+                    </span>
+                  ) : null}
+                </span>
+                <UsageWindowMeter
+                  label={shortWindowLabel(shortWindow)}
+                  window={shortWindow}
                 />
-                <span className="inst-account-name" title={bucket.account_label}>
-                  {bucket.account_label}
-                </span>
-                <span className="inst-account-src" title={bucketSourceLabel(bucket, catalog)}>
-                  {bucketSourceLabel(bucket, catalog)}
-                </span>
-              </span>
-              <UsageWindowMeter
-                label={shortWindowLabel(findUsageWindow(bucket, "short"))}
-                window={findUsageWindow(bucket, "short")}
-              />
-              <UsageWindowMeter label="wk" window={findUsageWindow(bucket, "weekly")} />
-            </li>
-          ))}
+                <UsageWindowMeter label="wk" window={findUsageWindow(bucket, "weekly")} />
+                {monthlyWindow ? (
+                  <UsageWindowMeter label="mo" window={monthlyWindow} />
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
       {providerHealth.length > 0 ? (

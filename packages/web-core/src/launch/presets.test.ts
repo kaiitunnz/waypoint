@@ -58,6 +58,18 @@ describe("presets", () => {
     expect(chips[1]).toMatchObject({ profile: true, unavailable: true });
   });
 
+  it("shows a matching provider and account label once on the usage chip", () => {
+    const spec = {
+      usage_limit_source: "usage_provider" as const,
+      usage_provider_id: "ocgo",
+      usage_provider_account_key: "go",
+    };
+    const chips = specSummaryChips(summarizeSpec(spec), [], [
+      { id: "ocgo", label: "OpenCode Go", accounts: [{ account_key: "go", account_label: "OpenCode Go" }] } as never,
+    ]);
+    expect(chips.map((chip) => chip.text)).toEqual(["OpenCode Go"]);
+  });
+
   it("needs the full spec only for presets with variables", () => {
     expect(presetNeedsFullSpec(preset("a", { launch_env_keys: ["K"] }))).toBe(true);
     expect(presetNeedsFullSpec(preset("b", {}))).toBe(false);

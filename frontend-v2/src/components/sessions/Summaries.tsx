@@ -1,10 +1,12 @@
 import Link from "next/link";
 
+import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { countdown } from "@waypoint/web-core/scheduleTime";
 import type { BoardSummary } from "@waypoint/web-core/hooks/useBoardSummary";
 import type { UsageSummaryState } from "@waypoint/web-core/hooks/useUsageSummary";
 import { formatRelativeTime, type UsageTone } from "@waypoint/web-core/usage";
 import {
+  accountSource,
   accountWindows,
   mostConstrainedWindow,
   orderBucketsWorstFirst,
@@ -22,16 +24,32 @@ const METER_TONE: Record<UsageTone, MeterTone> = { good: "calm", warn: "warn", d
 
 const pressure = (tone: UsageTone) => (tone === "good" ? "" : styles.hot);
 
-export function LimitsStrip({ usage, now }: { usage: UsageSummaryState; now: number }) {
-  const top = usage.buckets ? mostConstrainedWindow(usage.buckets, now) : null;
+export function LimitsStrip({
+  usage,
+  now,
+  catalog,
+}: {
+  usage: UsageSummaryState;
+  now: number;
+  catalog: BackendCatalog | null;
+}) {
+  const top = usage.buckets ? mostConstrainedWindow(usage.buckets, catalog, now) : null;
   if (!top) return null;
+  const spoken = top.source === null ? top.accountLabel : `${top.source} ${top.accountLabel}`;
   return (
     <Link href="/telemetry" className={styles.strip}>
-      <span className={styles.who}>{top.accountLabel}</span>
+      {top.source === null ? (
+        <span className={styles.who}>{top.accountLabel}</span>
+      ) : (
+        <>
+          <span className={styles.whoName}>{top.accountLabel}</span>
+          <span className={styles.whoSource}>{top.source}</span>
+        </>
+      )}
       <span className={styles.stripWindow}>{top.label}</span>
-      <Meter value={top.percent} tone={METER_TONE[top.tone]} label={`${top.accountLabel} ${top.label} used`} className={styles.stripMeter} />
-      <span className={pressure(top.tone)}>{top.percent}%</span>
-      {top.resetsIn ? <span className={styles.faint}>resets in {top.resetsIn}</span> : null}
+      <Meter value={top.percent} tone={METER_TONE[top.tone]} label={`${spoken} ${top.label} used`} className={styles.stripMeter} />
+      <span className={`${styles.stripPercent} ${pressure(top.tone)}`}>{top.percent}%</span>
+      {top.resetsIn ? <span className={`${styles.faint} ${styles.stripReset}`}>resets in {top.resetsIn}</span> : null}
       <span className={styles.chevron}>
         <Icon name="chevron-right" size={16} strokeWidth={2} />
       </span>
@@ -39,7 +57,15 @@ export function LimitsStrip({ usage, now }: { usage: UsageSummaryState; now: num
   );
 }
 
-export function LimitsReadout({ usage, now }: { usage: UsageSummaryState; now: number }) {
+export function LimitsReadout({
+  usage,
+  now,
+  catalog,
+}: {
+  usage: UsageSummaryState;
+  now: number;
+  catalog: BackendCatalog | null;
+}) {
   const buckets = usage.buckets ? orderBucketsWorstFirst(usage.buckets) : [];
   return (
     <section>
@@ -65,22 +91,25 @@ export function LimitsReadout({ usage, now }: { usage: UsageSummaryState; now: n
         <div className={styles.accounts}>
           {buckets.map((bucket) => {
             const windows = accountWindows(bucket, now);
+            if (windows.length === 0) return null;
+            const source = accountSource(bucket, catalog);
+            const spoken = source === null ? bucket.account_label : `${source} ${bucket.account_label}`;
             return (
               <div key={bucket.account_key}>
-                {windows.map((reading, index) => (
+                <div className={styles.accountHeader}>
+                  <span className={styles.accountName}>{bucket.account_label}</span>
+                  {source === null ? null : <span className={styles.accountSource}>{source}</span>}
+                </div>
+                {windows.map((reading) => (
                   <div key={reading.kind} className={styles.window}>
-                    <span className={index === 0 ? styles.accountName : styles.reset}>
-                      {index === 0
-                        ? bucket.account_label
-                        : reading.resetsIn
-                          ? `resets in ${reading.resetsIn}`
-                          : ""}
+                    <span className={styles.reset}>
+                      {reading.resetsIn ? `resets in ${reading.resetsIn}` : ""}
                     </span>
                     <span className={styles.windowLabel}>{reading.label}</span>
                     <Meter
                       value={reading.percent}
                       tone={METER_TONE[reading.tone]}
-                      label={`${bucket.account_label} ${reading.label} used`}
+                      label={`${spoken} ${reading.label} used`}
                       className={styles.windowMeter}
                     />
                     <span className={`${styles.percent} ${pressure(reading.tone)}`}>{reading.percent}%</span>

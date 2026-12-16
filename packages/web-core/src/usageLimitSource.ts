@@ -50,6 +50,11 @@ export interface UsageSourceChoices {
   accounts: UsageProviderAccountOption[];
 }
 
+// "Provider — account", or just the provider when the labels match.
+export function usageSourceLabel(providerLabel: string, accountLabel: string): string {
+  return providerLabel === accountLabel ? providerLabel : `${providerLabel} — ${accountLabel}`;
+}
+
 // The "usage limits from" choices: the agent plugin, then each provider. A
 // provider with one account names it; one with none cannot be picked. A saved
 // provider or account no longer published stays shown, disabled, until replaced.
@@ -68,9 +73,7 @@ export function usageSourceChoices(options: UsageProviderOption[], value: UsageL
         option.accounts.length === 0
           ? `${option.label} (unavailable)`
           : option.accounts.length === 1
-            ? option.accounts[0].account_label === option.label
-              ? option.label
-              : `${option.label} — ${option.accounts[0].account_label}`
+            ? usageSourceLabel(option.label, option.accounts[0].account_label)
             : option.label,
       disabled: option.accounts.length === 0,
     })),

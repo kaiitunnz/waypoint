@@ -168,6 +168,14 @@ function TelemetryTile({
         <ul className="inst-accounts">
           {ordered.map((bucket) => {
             const source = bucketSourceLabel(bucket, catalog);
+            const tag =
+              bucket.origin === "provider" && bucket.provider_label === bucket.account_label
+                ? bucket.health.stale
+                  ? "stale"
+                  : null
+                : source === bucket.account_label
+                  ? null
+                  : source;
             const shortWindow = findUsageWindow(bucket, "short");
             const monthlyWindow = findUsageWindow(bucket, "monthly");
             return (
@@ -180,9 +188,9 @@ function TelemetryTile({
                   <span className="inst-account-name" title={bucket.account_label}>
                     {bucket.account_label}
                   </span>
-                  {source !== bucket.account_label ? (
-                    <span className="inst-account-src" title={source}>
-                      {source}
+                  {tag ? (
+                    <span className="inst-account-src" title={tag}>
+                      {tag}
                     </span>
                   ) : null}
                 </span>

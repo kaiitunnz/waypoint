@@ -7,6 +7,7 @@ import {
   selectionFromRecord,
   selectUsageSource,
   usageSourceChoices,
+  usageSourceLabel,
 } from "./usageLimitSource";
 
 const record = (fields: Record<string, unknown>) => fields as unknown as SessionRecord;
@@ -54,6 +55,13 @@ describe("sameSelection", () => {
     expect(sameSelection(sel("usage_provider", "p", "a"), sel("usage_provider", "p", "b"))).toBe(false);
     expect(sameSelection(sel("usage_provider", "p", "a"), sel("usage_provider", "q", "a"))).toBe(false);
     expect(sameSelection(PLUGIN_SELECTION, sel("usage_provider", null, null))).toBe(false);
+  });
+});
+
+describe("usageSourceLabel", () => {
+  it("shows a matching provider and account label once", () => {
+    expect(usageSourceLabel("OpenCode Go", "OpenCode Go")).toBe("OpenCode Go");
+    expect(usageSourceLabel("Lumid", "me@example.com")).toBe("Lumid — me@example.com");
   });
 });
 

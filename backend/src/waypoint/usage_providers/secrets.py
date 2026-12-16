@@ -22,10 +22,7 @@ class UsageProviderSecrets:
 
     @classmethod
     def capture(cls, settings: Settings) -> "UsageProviderSecrets":
-        names: list[str] = []
-        for entry in settings.usage_providers:
-            if entry.token_env not in names:
-                names.append(entry.token_env)
+        names = settings.usage_provider_token_envs()
         values: dict[str, str] = {}
         for name in names:
             value = os.environ.pop(name, None)

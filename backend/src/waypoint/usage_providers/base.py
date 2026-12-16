@@ -115,23 +115,3 @@ class UsageProviderBase:
             last_success_at=self._status.last_success_at,
             errors=[error],
         )
-
-    def _record_success(
-        self,
-        snapshot: ProviderUsageSnapshot,
-        credentials: list[str],
-        now: datetime,
-    ) -> ProviderRefreshResult:
-        self._store.upsert_snapshot(snapshot, credentials)
-        self._store.reconcile(self.id, set(credentials))
-        self.load_durable()
-        self._status.last_attempt_at = now
-        self._status.result_counts = {"success": 1}
-        self._status.error_counts = {}
-        self._status.last_success_at = now
-        return ProviderRefreshResult(
-            provider_id=self.id,
-            ok_count=1,
-            last_attempt_at=now,
-            last_success_at=now,
-        )

@@ -155,26 +155,20 @@ async def test_rate_limited_meter_shows_used_up(
         "oops",
         [],
         {},
-        _meter(1, status="unknown"),
-        _meter(1, status=None),
         _meter(None),
         _meter("11"),
         _meter(True),
         _meter(-1),
-        _meter(101),
     ],
     ids=[
         "null",
         "string",
         "list",
         "empty",
-        "unknown status",
-        "no status",
         "no percent",
         "string percent",
         "bool percent",
         "negative",
-        "over 100",
     ],
 )
 @pytest.mark.parametrize("position", ["rolling", "weekly", "monthly"])
@@ -200,6 +194,40 @@ async def test_a_missing_or_malformed_meter_is_left_out(
             )
             if meter != position
         ]
+    finally:
+        await provider.aclose()
+
+
+@pytest.mark.parametrize(
+    ("meter", "used_percent"),
+    [
+        pytest.param(_meter(7, status="unknown"), 7.0, id="unknown status"),
+        pytest.param(_meter(7, status=None), 7.0, id="no status"),
+        pytest.param(
+            {"percent": 7, "resetsAt": "2026-12-16T15:50:06.000Z"},
+            7.0,
+            id="absent status",
+        ),
+        pytest.param(_meter(101), 100.0, id="over 100"),
+        pytest.param(
+            _meter(150, status="rate-limited"), 100.0, id="over 100 rate-limited"
+        ),
+    ],
+)
+async def test_a_meter_keeps_its_percent_whatever_its_status_and_caps_above_100(
+    meter: dict[str, Any],
+    used_percent: float,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(_ENV, "ocgo_key_a")
+    provider = _provider(_storage(tmp_path), _ok_handler(_body(rolling=meter)))
+    try:
+        result = await provider.refresh(force=True)
+        assert result.ok_count == 1
+        windows = provider.buckets()[0].snapshot.windows
+        assert windows[0].used_percent == used_percent
+        assert windows[0].resets_at == _ROLLING_RESET
     finally:
         await provider.aclose()
 

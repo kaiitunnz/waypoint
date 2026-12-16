@@ -45,9 +45,9 @@ def _percent(value: Any) -> float | None:
         number = float(value)
     except OverflowError:
         return None
-    if not math.isfinite(number) or not 0 <= number <= 100:
+    if not math.isfinite(number) or number < 0:
         return None
-    return number
+    return min(number, 100.0)
 
 
 def _reset_time(value: Any) -> datetime | None:
@@ -67,9 +67,6 @@ def _window(
 ) -> UsageWindow | None:
     if not isinstance(meter, dict):
         return None
-    status = meter.get("status")
-    if status not in ("ok", "rate-limited"):
-        return None
     percent = _percent(meter.get("percent"))
     if percent is None:
         return None
@@ -77,7 +74,7 @@ def _window(
         id=window_id,
         label=label,
         # ``rate-limited`` means the limit is used up, whatever percent says.
-        used_percent=100.0 if status == "rate-limited" else percent,
+        used_percent=100.0 if meter.get("status") == "rate-limited" else percent,
         window_minutes=minutes,
         resets_at=_reset_time(meter.get("resetsAt")),
     )
@@ -146,6 +143,26 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
             return None
         usage = body.get("usage")
         return usage if isinstance(usage, dict) else None
+
+    def _record_success(
+        self,
+        snapshot: ProviderUsageSnapshot,
+        credentials: list[str],
+        now: datetime,
+    ) -> ProviderRefreshResult:
+        self._store.upsert_snapshot(snapshot, credentials)
+        self._store.reconcile(self.id, set(credentials))
+        self.load_durable()
+        self._status.last_attempt_at = now
+        self._status.result_counts = {"success": 1}
+        self._status.error_counts = {}
+        self._status.last_success_at = now
+        return ProviderRefreshResult(
+            provider_id=self.id,
+            ok_count=1,
+            last_attempt_at=now,
+            last_success_at=now,
+        )
 
     def _windows(self, usage: dict[str, Any]) -> list[UsageWindow]:
         windows = [

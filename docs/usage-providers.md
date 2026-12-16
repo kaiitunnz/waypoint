@@ -142,8 +142,10 @@ telemetry history.
 Enabled providers refresh once at startup and then every
 `refresh_interval_seconds`. `POST /api/usage/refresh` (the panel's refresh
 button and `waypoint usage --refresh`) refreshes providers and session sources
-together. The latest successful snapshot is durable across restart; a failed
-refresh leaves the last-good snapshot in place, marked stale.
+together. The latest successful snapshot is durable across restart. A failed
+refresh leaves the last-good snapshot in place, and it is marked stale once its
+last success is older than two refresh intervals or 10 minutes, whichever is
+longer.
 
 ## Health states
 
@@ -158,8 +160,7 @@ and `GET /api/usage` even when no account resolves:
 | `usage_unavailable` | The usage endpoint returned an unexpected or malformed response, or any other HTTP status. |
 | `network` | The request timed out or could not connect. |
 
-A failed refresh leaves the last-good card in place, marked stale. States are
-counted per credential. An account whose bucket has a
+States are counted per credential. An account whose bucket has a
 `health.last_success_at` at or after the provider's `last_attempt_at` worked on
 the latest read, and the Usage page shows the provider's problem only on the
 other accounts.

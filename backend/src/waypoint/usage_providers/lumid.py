@@ -239,9 +239,11 @@ class LumidUsageProvider(UsageProviderBase):
         return self._reconcile_and_summarize(results, now)
 
     async def _fetch_one(self, token: str, observed_at: datetime) -> _CredResult:
-        credential_digest = self._store.credential_digest(token)
         if not self._is_usable_token(token):
-            return _CredResult(credential_digest, error="identity_failed")
+            return _CredResult(
+                self._store.credential_digest(token), error="identity_failed"
+            )
+        credential_digest = self._store.credential_digest(token)
         client = await self._get_client()
         headers = {"Authorization": f"Bearer {token}"}
 

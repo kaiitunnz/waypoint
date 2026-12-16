@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -66,9 +66,15 @@ def _body(**meters: Any) -> dict[str, Any]:
     return {"usage": usage}
 
 
+Handler = (
+    Callable[[httpx.Request], httpx.Response]
+    | Callable[[httpx.Request], Coroutine[Any, Any, httpx.Response]]
+)
+
+
 def _provider(
     storage: Storage,
-    handler: Callable[[httpx.Request], httpx.Response],
+    handler: Handler,
     *,
     provider_id: str = "opencode-go",
     label: str = "OpenCode Go",
@@ -480,25 +486,40 @@ async def test_restart_with_both_endpoints_down_shows_the_label_after_refresh(
         )
     )
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        started.set()
+        await release.wait()
         return httpx.Response(503, json={"error": "down"})
 
     restarted = _provider(storage, handler)
-    restarted.load_durable()
     service = UsageProviderService(
         [restarted], observer=runtime._project_provider_sessions
     )
+    await service.start()
     try:
+        await asyncio.wait_for(started.wait(), timeout=2)
         before = storage.get_session("sess")
         assert before is not None and before.rate_limit_usage is not None
         assert before.rate_limit_usage.source_label == "OpenCode Go — old@example.com"
-        result = await service.refresh_one("opencode-go", force=True)
-        assert result is not None and result.errors == ["usage_unavailable"]
-        session = storage.get_session("sess")
+        release.set()
+        session = None
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            session = storage.get_session("sess")
+            if (
+                session is not None
+                and session.rate_limit_usage is not None
+                and session.rate_limit_usage.source_label == "OpenCode Go"
+            ):
+                break
         assert session is not None and session.rate_limit_usage is not None
         assert session.rate_limit_usage.source_label == "OpenCode Go"
     finally:
-        await restarted.aclose()
+        release.set()
+        await service.stop()
 
 
 async def test_two_entries_with_the_same_email_keep_two_cards(

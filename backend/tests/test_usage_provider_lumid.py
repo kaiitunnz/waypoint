@@ -415,8 +415,8 @@ async def test_missing_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 @pytest.mark.parametrize(
     "bad_token",
-    ["smart\u2019quote", "zero\u200bwidth", "line\nbreak"],
-    ids=["smart quote", "zero-width space", "newline"],
+    ["smart\u2019quote", "zero\u200bwidth", "line\nbreak", "lone\udcff"],
+    ids=["smart quote", "zero-width space", "newline", "lone surrogate"],
 )
 async def test_a_non_printable_token_fails_alone(
     bad_token: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

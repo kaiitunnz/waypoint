@@ -92,7 +92,9 @@ class UsageProviderStore:
 
     def credential_digest(self, credential: str) -> str:
         key = self._load_identity_key()
-        return hmac.new(key, credential.encode(), hashlib.sha256).hexdigest()
+        # Tokens read from the environment can carry surrogate-escaped bytes.
+        encoded = credential.encode("utf-8", errors="surrogatepass")
+        return hmac.new(key, encoded, hashlib.sha256).hexdigest()
 
     # ── snapshot persistence ──
 

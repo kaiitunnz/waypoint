@@ -10,7 +10,8 @@ The subsystem is **opt-in and off by default**. With no enabled
 `usage_providers` block, nothing is fetched, no background requests are made, and
 no provider cards appear.
 
-Two provider types are supported: **Lumid** and **OpenCode Go**.
+Two provider types are supported: **Lumid** and **OpenCode Go**; an entry
+without a `type` is a Lumid entry.
 
 ## Lumid
 
@@ -133,10 +134,6 @@ session selections and telemetry history.
 4. **Verify.** `waypoint usage --refresh` returns the OpenCode Go account card
    and provider health; the home panel shows it.
 
-An entry without a `type` is a Lumid entry. A 401 from the usage endpoint is
-`identity_failed`; a 403 (no Go subscription) is `permission_denied`; a timeout
-or connection error is `network`; any other status or unusable body is
-`usage_unavailable`. Redirects are not followed.
 
 ## Refresh
 
@@ -203,18 +200,10 @@ and telemetry facts, so it is never counted twice.
 
 ## Security
 
-Provider credentials (Lumid PATs and OpenCode Go API keys) live only in process
-memory. At startup the runtime takes the value of every configured entry's
-`token_env` out of `os.environ`, including disabled entries, and holds it in
-memory for the providers. Local terminal launches also unset those variable
-names in their command prefix, since a tmux server started earlier keeps its
-own environment for new panes; the tmux server's environment itself is left
-unchanged. A value set explicitly in a session's own launch environment still
-reaches that session. Other agent processes and probes inherit the cleaned
-backend environment, and remote targets receive only the session's launch
-environment. An agent runs as the same user, so it can still read `.env` or
-the backend process's initial environment through `/proc`; keys are not passed
-to sessions through the environment.
+Keys for every configured entry are taken out of the backend's environment at
+startup. Agent sessions do not receive them; a session's own launch
+environment can still set one. An agent runs as the same user, so it can still
+read `.env` or the backend's initial environment.
 
 Credentials are never stored, logged, returned by the API, or written to
 telemetry, and are not included in exception messages; request headers are

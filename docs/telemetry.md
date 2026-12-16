@@ -101,14 +101,11 @@ OAuth email or org. The provider-derived account label is shown only when
 account-wide, so the limit card is hidden whenever a session-scoping filter is
 active.
 
-Configured usage providers (Lumid and OpenCode Go; see
-[`usage-providers.md`](usage-providers.md)) contribute account-scoped limit
-snapshots the same way when telemetry is enabled. Their facts are marked
-non-session-attributable: they appear in the unscoped limit view but are
-excluded by every session-scoping filter, and in drill-down they render as
-external-provider rows with no session link. An OpenCode Go account's rolling,
-weekly and monthly windows are ingested as separate limit snapshots like any
-other provider window, keyed by the entry's pseudonymous account key.
+Configured usage providers (see [`usage-providers.md`](usage-providers.md))
+contribute account-scoped limit snapshots the same way when telemetry is
+enabled. Their facts are marked non-session-attributable: they appear in the
+unscoped limit view but are excluded by every session-scoping filter, and in
+drill-down they render as external-provider rows with no session link.
 
 ## Insights
 

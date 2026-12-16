@@ -1,14 +1,11 @@
 """The OpenCode Go subscription usage provider.
 
 ``GET https://opencode.ai/inference/go/v1/usage`` with a bearer API key returns
-the subscription's rolling (5-hour), weekly and monthly limits as whole-number
-percentages with reset times. Each configured entry is one subscription: the
-API carries no account or plan identity, and a key cannot be told apart from
-another.
+the subscription's rolling (5-hour), weekly and monthly limits. Each configured
+entry is one subscription: the API carries no account or plan identity.
 
-Secrets never leave process memory: the key comes from the captured token
-source at refresh, is held only for the request, and is never logged,
-persisted, or returned.
+The key comes from the captured token source at refresh, is held only for the
+request, and is never logged, persisted, or returned.
 """
 
 import math
@@ -114,8 +111,7 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
         if not resp.is_success:
             return self._record_failure(now, "usage_unavailable")
 
-        usage = self._parse_usage(resp)
-        windows = [] if usage is None else self._windows(usage)
+        windows = self._parse_windows(resp)
         if not windows:
             return self._record_failure(now, "usage_unavailable")
 
@@ -134,15 +130,19 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
         )
         return self._record_success(snapshot, [self._credential_digest()], now)
 
-    def _parse_usage(self, resp: httpx.Response) -> dict[str, Any] | None:
+    def _parse_windows(self, resp: httpx.Response) -> list[UsageWindow]:
         try:
             body = resp.json()
         except ValueError:
-            return None
-        if not isinstance(body, dict):
-            return None
-        usage = body.get("usage")
-        return usage if isinstance(usage, dict) else None
+            return []
+        usage = body.get("usage") if isinstance(body, dict) else None
+        if not isinstance(usage, dict):
+            return []
+        windows = [
+            _window(usage.get(meter), window_id, label, minutes)
+            for meter, window_id, label, minutes in _WINDOWS
+        ]
+        return [window for window in windows if window is not None]
 
     def _record_success(
         self,
@@ -163,10 +163,3 @@ class OpenCodeGoUsageProvider(UsageProviderBase):
             last_attempt_at=now,
             last_success_at=now,
         )
-
-    def _windows(self, usage: dict[str, Any]) -> list[UsageWindow]:
-        windows = [
-            _window(usage.get(meter), window_id, label, minutes)
-            for meter, window_id, label, minutes in _WINDOWS
-        ]
-        return [window for window in windows if window is not None]

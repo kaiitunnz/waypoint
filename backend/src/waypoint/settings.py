@@ -532,11 +532,7 @@ class Settings(BaseModel):
 
     def usage_provider_token_envs(self) -> list[str]:
         """Every configured entry's ``token_env`` name, disabled entries included."""
-        names: list[str] = []
-        for entry in self.usage_providers:
-            if entry.token_env not in names:
-                names.append(entry.token_env)
-        return names
+        return list(dict.fromkeys(entry.token_env for entry in self.usage_providers))
 
     def assistant_backend(self) -> str | None:
         """Effective backend id for the assistant, or ``None`` when disabled.

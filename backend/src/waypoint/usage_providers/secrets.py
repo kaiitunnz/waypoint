@@ -1,10 +1,9 @@
-"""In-memory capture of configured usage-provider credential variables.
+"""In-memory store for configured usage-provider credential variables.
 
-At startup the runtime takes the value of every configured entry's ``token_env``
-out of ``os.environ`` and holds it here for the providers. Agent sessions
-inherit neither the value nor its presence through the backend process. A
-long-lived tmux server may still carry an environment from before capture, so
-local terminal launches unset the captured names in their command prefix.
+At startup the runtime removes each configured ``token_env`` from ``os.environ``
+and holds its value here for the providers. Local terminal launches also unset
+the captured names, since a long-lived tmux server keeps an environment from
+before capture.
 """
 
 import os

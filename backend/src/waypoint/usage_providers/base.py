@@ -1,5 +1,6 @@
 """Shared lifecycle, status bookkeeping and snapshot loading for usage providers."""
 
+from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -26,7 +27,7 @@ class ProviderStatusState:
     error_counts: dict[str, int] = field(default_factory=dict)
 
 
-class UsageProviderBase:
+class UsageProviderBase(ABC):
     type: str
     base_url: str
 
@@ -96,6 +97,10 @@ class UsageProviderBase:
         threshold = max(2 * self.refresh_interval_seconds, 600)
         age = (datetime.now(UTC) - self._status.last_success_at).total_seconds()
         return age > threshold
+
+    @abstractmethod
+    async def refresh(self, *, force: bool) -> ProviderRefreshResult:
+        """Fetch fresh usage and record the attempt."""
 
     def _read_token_env(self) -> str:
         return self._token_source(self._token_env)

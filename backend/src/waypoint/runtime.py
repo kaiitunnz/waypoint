@@ -511,8 +511,8 @@ class SessionRuntime:
     ) -> None:
         self.settings = settings
         self.storage = storage
-        # Take configured usage-provider credentials out of the process
-        # environment before any agent or probe can inherit it.
+        # Remove configured usage-provider credentials from the environment
+        # before any agent or probe can inherit it.
         self._usage_provider_secrets = UsageProviderSecrets.capture(settings)
         self.attachments = AttachmentStore(settings.attachments_dir)
         self.tmux = TmuxAdapter()
@@ -6265,10 +6265,9 @@ class SessionRuntime:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"backend {backend} has no CLI binary configured",
                 )
-            # A tmux server started before capture keeps its own environment in
-            # every new pane, so unset the provider token names explicitly. A
-            # name the session sets on purpose still applies through the
-            # assignments that follow.
+            # A tmux server started before capture keeps its own environment
+            # for new panes; unset provider token names unless the session sets
+            # one explicitly.
             unset_names = [
                 name
                 for name in self._usage_provider_secrets.names
@@ -6276,8 +6275,7 @@ class SessionRuntime:
             ]
             if unset_names or extra_env:
                 # ``env -u NAME KEY=VAL ... cmd`` is portable across macOS/Linux
-                # and lets tmux's pane shell exec the CLI with the env vars
-                # set, matching what we do over SSH.
+                # and lets tmux's pane shell exec the CLI with the env vars set.
                 env_prefix = [
                     "env",
                     *(flag for name in unset_names for flag in ("-u", name)),

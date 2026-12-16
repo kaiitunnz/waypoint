@@ -21,7 +21,12 @@ from test_usage_provider_lumid import (
 )
 from waypoint.api import create_app
 from waypoint.runtime import SessionRuntime
-from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
+from waypoint.schemas import (
+    SessionRateLimitUsage,
+    SessionRecord,
+    SessionSource,
+    SessionStatus,
+)
 from waypoint.settings import OpenCodeGoUsageProviderConfig, Settings
 from waypoint.storage import Storage
 from waypoint.telemetry.aggregate import ALL_TIME_RANGE
@@ -374,6 +379,74 @@ async def test_restart_with_the_name_endpoint_down_shows_the_label(
         snapshot.account_label
         for snapshot in storage.usage_providers.load_snapshots("opencode-go")
     ] == ["OpenCode Go"]
+
+
+async def test_restart_reprojects_sessions_from_loaded_snapshots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(_ENV, "key_one")
+    storage = _storage(tmp_path)
+    first = _provider(storage, _ok_handler(me=_personal("old@example.com")))
+    try:
+        assert (await first.refresh(force=True)).ok_count == 1
+        account_key = first.buckets()[0].account_key
+    finally:
+        await first.aclose()
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        usage_providers=[
+            {"id": "opencode-go", "type": "opencode_go", "token_env": "OCGO_CFG_KEY"}
+        ],
+    )
+    settings.ensure_dirs()
+    runtime = SessionRuntime(settings, storage)
+    now = datetime.now(UTC)
+    storage.create_session(
+        SessionRecord(
+            id="sess",
+            backend="codex",
+            source=SessionSource.MANAGED,
+            title="Session",
+            cwd="/tmp",
+            status=SessionStatus.IDLE,
+            created_at=now,
+            updated_at=now,
+            last_event_at=now,
+            raw_log_path="/tmp/sess.raw",
+            structured_log_path="/tmp/sess.json",
+            usage_limit_source="usage_provider",
+            usage_provider_id="opencode-go",
+            usage_provider_account_key=account_key,
+            rate_limit_usage=SessionRateLimitUsage(
+                origin="usage_provider",
+                source="opencode_go",
+                source_label="OpenCode Go — old@example.com",
+                updated_at=now,
+                windows=[],
+            ),
+        )
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == _ME_URL:
+            return httpx.Response(503)
+        assert str(request.url) == _URL
+        return httpx.Response(200, json=_body())
+
+    restarted = _provider(storage, handler)
+    service = UsageProviderService(
+        [restarted], observer=runtime._project_provider_sessions
+    )
+    await service.start()
+    try:
+        session = storage.get_session("sess")
+        assert session is not None
+        assert session.rate_limit_usage is not None
+        assert session.rate_limit_usage.origin == "usage_provider"
+        assert session.rate_limit_usage.source_label == "OpenCode Go"
+    finally:
+        await service.stop()
 
 
 async def test_two_entries_with_the_same_email_keep_two_cards(

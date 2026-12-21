@@ -1509,14 +1509,36 @@ def test_a_bare_prompt_quoted_in_an_overflowed_message_is_not_empty() -> None:
 
 @pytest.mark.parametrize(
     "fixture",
-    # The second draws the cursor itself, over the ghost text's first letter.
-    ["composer_queued_placeholder.txt", "composer_queued_placeholder_cursor.txt"],
+    # The second draws the cursor itself, over the ghost text's first letter. The
+    # third is Claude Code 2.1.353, which draws the hint in plain grey, not dim.
+    [
+        "composer_queued_placeholder.txt",
+        "composer_queued_placeholder_cursor.txt",
+        "composer_queued_placeholder_grey.txt",
+    ],
 )
 def test_ghost_text_leaves_the_composer_empty(fixture: str) -> None:
     screen = _load(fixture)
 
     assert "Press up to edit queued messages" in strip_ansi(screen)
     assert composer_is_empty(screen)
+    assert not composer_holds_input(screen)
+    assert _typed(fixture).clear
+
+
+def test_the_queued_hint_is_no_input_in_a_capture_without_escapes() -> None:
+    screen = strip_ansi(_load("composer_queued_placeholder_grey.txt"))
+
+    assert composer_is_empty(screen)
+    assert _typed("composer_queued_placeholder_grey.txt").clear
+
+
+def test_a_message_that_merely_starts_like_the_queued_hint_is_input() -> None:
+    screen = _load("composer_queued_placeholder_grey.txt").replace(
+        "Press up to edit queued messages", "Press up to edit queued messages now"
+    )
+
+    assert not composer_is_empty(screen)
 
 
 def _typed(fixture: str) -> ComposerInput:

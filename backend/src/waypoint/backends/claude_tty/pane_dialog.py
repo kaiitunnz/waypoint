@@ -376,6 +376,19 @@ _COMPOSER_PREFIXES = (_COMPOSER_PROMPT, "!")
 # purposes. A pending message never collides with this — an attachment turn
 # leads with the ``[Image #N]`` chip / ``Attached files:`` block.
 _COMPOSER_PLACEHOLDER_PREFIX = 'Try "'
+# What the composer shows while a message is queued behind the running turn.
+# Claude Code 2.1.353 draws it in plain grey rather than dim, so only its text
+# tells it from input; no one types exactly this.
+_QUEUED_PLACEHOLDER = "Press up to edit queued messages"
+
+
+def _is_placeholder(text: str) -> bool:
+    """Whether the composer's text after its prompt is a placeholder: idle ghost
+    text or the hint shown while a message is queued."""
+    text = text.strip()
+    return text.startswith(_COMPOSER_PLACEHOLDER_PREFIX) or text == _QUEUED_PLACEHOLDER
+
+
 # A top border counting the input rows hidden above. The count sits at the left;
 # a session label sits at the right.
 _HIDDEN_ABOVE_RE = re.compile(r"^─{1,4} [^─]*(↑ \d+ more) ")
@@ -541,9 +554,10 @@ def composer_input(screen: str) -> ComposerInput | None:
         typed[0] = typed[0][1:]
     rows = tuple(row.strip() for row in typed)
     # A capture without escapes does not mark the placeholder as ghost text.
-    if "\x1b" not in screen and "\n".join(rows).startswith(
-        _COMPOSER_PLACEHOLDER_PREFIX
-    ):
+    joined = "\n".join(rows)
+    if (
+        "\x1b" not in screen and joined.startswith(_COMPOSER_PLACEHOLDER_PREFIX)
+    ) or joined.strip() == _QUEUED_PLACEHOLDER:
         rows = ()
     return ComposerInput(
         shell=first.startswith("!"), rows=rows, hidden=_hidden_labels(lines, frame)
@@ -607,7 +621,7 @@ def composer_is_empty(screen: str) -> bool:
     if not prompt_lines:
         return False
     after_prompt = prompt_lines[-1].split(_COMPOSER_PROMPT, 1)[1].strip()
-    return after_prompt == "" or after_prompt.startswith(_COMPOSER_PLACEHOLDER_PREFIX)
+    return after_prompt == "" or _is_placeholder(after_prompt)
 
 
 def classify(screen: str) -> PaneScreen:
@@ -845,7 +859,7 @@ def composer_holds_input(screen: str) -> bool:
         return True
     # The first line leads with the prompt character.
     text = "\n".join([lines[top + 1][1:], *lines[top + 2 : bottom]]).strip()
-    return bool(text) and not text.startswith(_COMPOSER_PLACEHOLDER_PREFIX)
+    return bool(text) and not _is_placeholder(text)
 
 
 def shows_blocking_dialog(screen: str) -> bool:

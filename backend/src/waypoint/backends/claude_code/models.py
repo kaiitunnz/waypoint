@@ -25,12 +25,14 @@ CLAUDE_EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max"
 # claude-sonnet-4-5), and those ids must keep resolving for display and usage
 # tracking for as long as such sessions can be resumed.
 CLAUDE_MODEL_ALIASES: dict[str, str] = {
+    "claude-opus-5-6": "opus",
     "claude-opus-5-5": "opus",
     "claude-opus-5": "opus",
     "claude-opus-4-8": "opus",
     "claude-opus-4-7": "opus",
     "claude-opus-4-6": "opus",
     "claude-opus-4-5": "opus",
+    "claude-sonnet-5-6": "sonnet",
     "claude-sonnet-5-5": "sonnet",
     "claude-sonnet-5": "sonnet",
     "claude-sonnet-4-6": "sonnet",
@@ -57,6 +59,16 @@ CLAUDE_CONTEXT_WINDOWS: dict[str, int] = {
 # is offered. `supported_efforts` stays unset, leaving the CLI the authority. Probed
 # against 2.1.220; the remap/retirement table is server-fetched and can drift.
 _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
+    BackendModelOption(
+        id="claude-opus-5-5",
+        label="Opus 5.5",
+        description="Previous Opus version",
+    ),
+    BackendModelOption(
+        id="claude-opus-5-5[1m]",
+        label="Opus 5.5 (1M context)",
+        description="Previous Opus version, long sessions",
+    ),
     BackendModelOption(
         id="claude-opus-5",
         label="Opus 5",
@@ -102,6 +114,16 @@ _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
         id="claude-opus-4-5",
         label="Opus 4.5",
         description="Legacy Opus version",
+    ),
+    BackendModelOption(
+        id="claude-sonnet-5-5",
+        label="Sonnet 5.5",
+        description="Previous Sonnet version",
+    ),
+    BackendModelOption(
+        id="claude-sonnet-5-5[1m]",
+        label="Sonnet 5.5 (1M context)",
+        description="Previous Sonnet version, long sessions",
     ),
     BackendModelOption(
         id="claude-sonnet-5",
@@ -159,14 +181,14 @@ _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
 DEFAULT_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
     BackendModelOption(
         id="opus",
-        label="Opus 5.5",
+        label="Opus 5.6",
         description="Most capable for complex work",
         supported_efforts=list(CLAUDE_EFFORT_LEVELS),
         default_effort="medium",
     ),
     BackendModelOption(
         id="opus[1m]",
-        label="Opus 5.5 (1M context)",
+        label="Opus 5.6 (1M context)",
         description="Long sessions with large codebases",
         is_default=True,
         supported_efforts=list(CLAUDE_EFFORT_LEVELS),
@@ -174,14 +196,14 @@ DEFAULT_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
     ),
     BackendModelOption(
         id="sonnet",
-        label="Sonnet 5.5",
+        label="Sonnet 5.6",
         description="Best for everyday tasks",
         supported_efforts=list(CLAUDE_EFFORT_LEVELS),
         default_effort="medium",
     ),
     BackendModelOption(
         id="sonnet[1m]",
-        label="Sonnet 5.5 (1M context)",
+        label="Sonnet 5.6 (1M context)",
         description="Long sessions with large codebases",
         supported_efforts=list(CLAUDE_EFFORT_LEVELS),
         default_effort="medium",
@@ -389,7 +411,7 @@ def observe_claude_model(
     resolved_base = map_observed_model_id(concrete)
     if resolved_base is None:
         return None
-    selection_base = _strip_one_m(selection.strip()) if selection else None
+    selection_base = map_observed_model_id(selection)
     if prev_base is None:
         changed = selection_base is not None and resolved_base != selection_base
         reason = "initial_mismatch" if changed else None
@@ -510,12 +532,14 @@ def resolve_import_model_id(
 #   2.1.279  `opus` becomes Opus 5.5
 #   2.1.284  `sonnet` becomes Sonnet 5.5
 #   2.1.321  `fable` becomes Fable 5.2
+#   2.1.354  `opus` becomes Opus 5.6, `sonnet` becomes Sonnet 5.6
 SONNET5_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 197)
 OPUS5_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 219)
 FABLE51_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 257)
 OPUS55_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 279)
 SONNET55_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 284)
 FABLE52_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 321)
+OPUS56_SONNET56_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 354)
 
 
 class _ModelEpoch(NamedTuple):
@@ -537,6 +561,23 @@ class _ModelEpoch(NamedTuple):
 # Newest first, applied cumulatively, so a build below several boundaries gets every
 # rollback.
 _CLAUDE_MODEL_EPOCHS: tuple[_ModelEpoch, ...] = (
+    _ModelEpoch(
+        min_version=OPUS56_SONNET56_MIN_CLI_VERSION,
+        labels={
+            "opus": "Opus 5.5",
+            "opus[1m]": "Opus 5.5 (1M context)",
+            "sonnet": "Sonnet 5.5",
+            "sonnet[1m]": "Sonnet 5.5 (1M context)",
+        },
+        drop=frozenset(
+            {
+                "claude-opus-5-5",
+                "claude-opus-5-5[1m]",
+                "claude-sonnet-5-5",
+                "claude-sonnet-5-5[1m]",
+            }
+        ),
+    ),
     _ModelEpoch(
         min_version=FABLE52_MIN_CLI_VERSION,
         labels={"fable": "Fable 5.1", "fable[1m]": "Fable 5.1 (1M context)"},

@@ -30,7 +30,8 @@ def test_legacy_concrete_ids_resolve_to_family(model: str, family: str) -> None:
         ("sonnet[1m]", 1_000_000),
         ("opus", 200_000),
         ("opus[1m]", 1_000_000),
-        ("haiku", 200_000),
+        ("haiku", 1_000_000),
+        ("haiku[1m]", 1_000_000),
     ],
 )
 def test_bare_aliases(alias: str, window: int) -> None:
@@ -56,6 +57,26 @@ def test_point_release_concrete_id_resolves_to_family(
     # The 1M entitlement survives on the concrete id.
     assert normalize_claude_model_id(f"{concrete}[1m]") == f"{family}[1m]"
     assert claude_context_window_for_model(f"{concrete}[1m]") == 1_000_000
+
+
+def test_haiku55_concrete_id_resolves_to_haiku() -> None:
+    assert normalize_claude_model_id("claude-haiku-5-5") == "haiku"
+    assert claude_context_window_for_model("claude-haiku-5-5") == 1_000_000
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-haiku-4-5",
+        "claude-haiku-4-5[1m]",
+        "claude-haiku-4-5-20251001",
+        " claude-haiku-4-5-20251001[1m] ",
+    ],
+)
+def test_haiku_4_5_keeps_its_own_window(model: str) -> None:
+    # Its family is `haiku`, whose alias runs a larger window.
+    assert claude_model_family(model.strip()) == "haiku"
+    assert claude_context_window_for_model(model) == 200_000
 
 
 @pytest.mark.parametrize("version", ["5-1", "5-2"])

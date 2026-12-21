@@ -14,6 +14,7 @@ from waypoint.backends.claude_code.models import (
         # Current-epoch alias targets have no pinned entry -> map to the alias.
         ("claude-opus-5-6", "opus"),
         ("claude-sonnet-5-6", "sonnet"),
+        ("claude-haiku-5-5", "haiku"),
         ("claude-fable-5-2", "fable"),
         ("claude-fable-5-2[1m]", "fable"),
         ("claude-fable-5-1", "claude-fable-5-1"),
@@ -32,6 +33,12 @@ from waypoint.backends.claude_code.models import (
         ("claude-sonnet-5-5[1m]", "claude-sonnet-5-5"),
         ("claude-sonnet-5[1m]", "claude-sonnet-5"),
         ("claude-opus-4-8[1m]", "claude-opus-4-8"),
+        # A release-dated id is the catalogued model without its date.
+        ("claude-haiku-4-5", "claude-haiku-4-5"),
+        ("claude-haiku-4-5-20251001", "claude-haiku-4-5"),
+        ("claude-opus-4-5-20251101", "claude-opus-4-5"),
+        ("claude-sonnet-4-5-20250929[1m]", "claude-sonnet-4-5"),
+        ("claude-opus-9-9-20270101", "claude-opus-9-9-20270101"),
         # Unknown ids round-trip unchanged (picker shows a Custom entry).
         ("claude-opus-9", "claude-opus-9"),
         ("", None),
@@ -143,12 +150,44 @@ def test_uncatalogued_claude_model_still_observed() -> None:
     assert obs.reason == "initial_mismatch"
 
 
-def test_one_m_not_reattached_for_family_without_variant() -> None:
+@pytest.mark.parametrize(
+    ("concrete", "adopted"),
+    [("claude-haiku-5-5", "haiku"), ("claude-haiku-4-5", "claude-haiku-4-5")],
+)
+def test_one_m_not_reattached_for_family_without_variant(
+    concrete: str, adopted: str
+) -> None:
     # haiku has no [1m] catalogue entry; the suffix must resolve away.
-    obs = observe_claude_model("claude-haiku-4-5", "opus[1m]", prev_base="opus")
+    obs = observe_claude_model(concrete, "opus[1m]", prev_base="opus")
     assert obs is not None
-    assert obs.resolved_base == "haiku"
-    assert obs.adopt_selection == "haiku"
+    assert obs.resolved_base == adopted
+    assert obs.adopt_selection == adopted
+
+
+@pytest.mark.parametrize(
+    ("concrete", "selection", "window"),
+    [
+        ("claude-haiku-5-5", "haiku", 1_000_000),
+        ("claude-haiku-4-5-20251001", "claude-haiku-4-5", 200_000),
+    ],
+)
+def test_haiku_run_keeps_the_selection(
+    concrete: str, selection: str, window: int
+) -> None:
+    obs = observe_claude_model(concrete, selection, prev_base=None)
+    assert obs is not None
+    assert obs.adopt_selection is None
+    assert obs.reason is None
+    assert claude_context_window_for_model(selection) == window
+
+
+def test_haiku_4_5_run_under_the_alias_adopts_the_pin() -> None:
+    # A CLI older than 2.1.293 runs Haiku 4.5 for `haiku`.
+    obs = observe_claude_model("claude-haiku-4-5-20251001", "haiku", prev_base=None)
+    assert obs is not None
+    assert obs.adopt_selection == "claude-haiku-4-5"
+    assert obs.reason == "initial_mismatch"
+    assert claude_context_window_for_model(obs.adopt_selection) == 200_000
 
 
 @pytest.mark.parametrize("selection", ["fable", "fable[1m]"])

@@ -5,6 +5,7 @@ binary; bumped manually when a new alias ships. Codex has a runtime
 ``model/list`` RPC, Claude does not.
 """
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import NamedTuple
 
@@ -37,6 +38,7 @@ CLAUDE_MODEL_ALIASES: dict[str, str] = {
     "claude-sonnet-5": "sonnet",
     "claude-sonnet-4-6": "sonnet",
     "claude-sonnet-4-5": "sonnet",
+    "claude-haiku-5-5": "haiku",
     "claude-haiku-4-5": "haiku",
     "claude-fable-5-2": "fable",
     "claude-fable-5-1": "fable",
@@ -46,18 +48,24 @@ CLAUDE_MODEL_ALIASES: dict[str, str] = {
 CLAUDE_CONTEXT_WINDOWS: dict[str, int] = {
     "opus": 200_000,
     "sonnet": 200_000,
-    "haiku": 200_000,
+    "haiku": 1_000_000,
     "fable": 200_000,
     "opus[1m]": 1_000_000,
     "sonnet[1m]": 1_000_000,
     "fable[1m]": 1_000_000,
 }
 
+# Pinned models whose window differs from their family alias's.
+CLAUDE_PINNED_CONTEXT_WINDOWS: dict[str, int] = {
+    "claude-haiku-4-5": 200_000,
+}
+
 # Legacy models the CLI still runs, pinned by full model name; its own short picker
 # keys (`opus48`, `sonnet46`, ...) are internal and rejected by `--model`.
 # `claude-opus-4-1` is remapped to Opus 5 and `claude-3-5-haiku` is retired, so neither
-# is offered. `supported_efforts` stays unset, leaving the CLI the authority. Probed
-# against 2.1.220; the remap/retirement table is server-fetched and can drift.
+# is offered. `supported_efforts` stays unset, leaving the CLI the authority, except for
+# a model with no effort knob. Probed against 2.1.220; the remap/retirement table is
+# server-fetched and can drift.
 _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
     BackendModelOption(
         id="claude-opus-5-5",
@@ -175,6 +183,15 @@ _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
         label="Fable 5 (1M context)",
         description="Previous Fable version, long sessions",
     ),
+    BackendModelOption(
+        id="claude-haiku-4-5",
+        label="Haiku 4.5",
+        description="Previous Haiku version",
+        # Offer no effort control; explicit [] so the None default (unknown) rejects.
+        # A deployment with `default_effort` set therefore cannot launch it without
+        # overriding the effort -- see issue #361.
+        supported_efforts=[],
+    ),
 )
 
 # Grouped by family, newest first, each model immediately followed by its 1M variant.
@@ -224,12 +241,10 @@ DEFAULT_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
     ),
     BackendModelOption(
         id="haiku",
-        label="Haiku 4.5",
+        label="Haiku 5.5",
         description="Fast and lightweight",
-        # Offer no effort control; explicit [] so the None default (unknown) rejects.
-        # A deployment with `default_effort` set therefore cannot launch `haiku`
-        # without overriding the effort -- see issue #361.
-        supported_efforts=[],
+        supported_efforts=list(CLAUDE_EFFORT_LEVELS),
+        default_effort="medium",
     ),
     *_LEGACY_CLAUDE_MODELS,
 )
@@ -270,6 +285,18 @@ def overridden_builtin_ids(extra: list[BackendModelOption]) -> list[str]:
 
 
 _ONE_M_SUFFIX = "[1m]"
+_SNAPSHOT_DATE = re.compile(r"-\d{8}$")
+
+
+def _drop_snapshot_date(model: str) -> str:
+    """``model`` without its release date, when the rest names a catalogued model.
+
+    The CLI reports some models with one (``claude-haiku-4-5-20251001``).
+    """
+    undated = _SNAPSHOT_DATE.sub("", model)
+    if undated in _BUILTIN_MODEL_IDS or undated in CLAUDE_MODEL_ALIASES:
+        return undated
+    return model
 
 
 def _resolve_claude_model_base(candidate: str) -> str:
@@ -364,7 +391,7 @@ def map_observed_model_id(concrete: str | None) -> str | None:
     """
     if not isinstance(concrete, str):
         return None
-    candidate = _strip_one_m(concrete.strip())
+    candidate = _drop_snapshot_date(_strip_one_m(concrete.strip()))
     if not candidate:
         return None
     if candidate in _BUILTIN_MODEL_IDS:
@@ -436,6 +463,12 @@ def observe_claude_model(
 
 
 def claude_context_window_for_model(model: str | None) -> int | None:
+    if isinstance(model, str):
+        pinned = CLAUDE_PINNED_CONTEXT_WINDOWS.get(
+            _drop_snapshot_date(_strip_one_m(model.strip()))
+        )
+        if pinned is not None:
+            return pinned
     # An unresolved id normalizes to itself, so it has no window rather than a
     # fabricated default.
     normalized = normalize_claude_model_id(model)
@@ -531,6 +564,7 @@ def resolve_import_model_id(
 #   2.1.257  `fable` becomes Fable 5.1
 #   2.1.279  `opus` becomes Opus 5.5
 #   2.1.284  `sonnet` becomes Sonnet 5.5
+#   2.1.293  `haiku` becomes Haiku 5.5
 #   2.1.321  `fable` becomes Fable 5.2
 #   2.1.354  `opus` becomes Opus 5.6, `sonnet` becomes Sonnet 5.6
 SONNET5_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 197)
@@ -538,6 +572,7 @@ OPUS5_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 219)
 FABLE51_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 257)
 OPUS55_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 279)
 SONNET55_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 284)
+HAIKU55_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 293)
 FABLE52_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 321)
 OPUS56_SONNET56_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 354)
 
@@ -545,7 +580,8 @@ OPUS56_SONNET56_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 354)
 class _ModelEpoch(NamedTuple):
     """What an alias swap looks like to CLI builds older than ``min_version``.
 
-    ``labels`` relabels the affected alias ids, ``efforts`` narrows their ladder, and
+    ``labels`` relabels the affected alias ids, ``efforts`` narrows their ladder (an
+    empty one, for a model with no effort knob, also clears the default), and
     ``default_effort`` resets their default.
     ``drop`` removes the pinned ids the relabelled alias now duplicates; the pin goes
     rather than the alias so the default selection, an alias id, stays valid.
@@ -583,6 +619,12 @@ _CLAUDE_MODEL_EPOCHS: tuple[_ModelEpoch, ...] = (
         labels={"fable": "Fable 5.1", "fable[1m]": "Fable 5.1 (1M context)"},
         drop=frozenset({"claude-fable-5-1", "claude-fable-5-1[1m]"}),
         default_effort="high",
+    ),
+    _ModelEpoch(
+        min_version=HAIKU55_MIN_CLI_VERSION,
+        labels={"haiku": "Haiku 4.5"},
+        drop=frozenset({"claude-haiku-4-5"}),
+        efforts=(),
     ),
     _ModelEpoch(
         min_version=SONNET55_MIN_CLI_VERSION,
@@ -632,9 +674,11 @@ def _roll_back(
         if label is None:
             rolled.append(option)
             continue
-        update: dict[str, str | list[str]] = {"label": label}
+        update: dict[str, str | list[str] | None] = {"label": label}
         if epoch.efforts is not None:
             update["supported_efforts"] = list(epoch.efforts)
+            if not epoch.efforts:
+                update["default_effort"] = None
         if epoch.default_effort is not None:
             update["default_effort"] = epoch.default_effort
         rolled.append(option.model_copy(update=update))

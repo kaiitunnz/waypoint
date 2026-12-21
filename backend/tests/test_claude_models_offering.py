@@ -14,6 +14,7 @@ from waypoint.backends.claude_code.models import (
     CLAUDE_EFFORT_LEVELS,
     DEFAULT_CLAUDE_MODELS,
     FABLE52_MIN_CLI_VERSION,
+    HAIKU55_MIN_CLI_VERSION,
     OPUS56_SONNET56_MIN_CLI_VERSION,
     SONNET5_MIN_CLI_VERSION,
     SONNET55_MIN_CLI_VERSION,
@@ -54,6 +55,44 @@ def test_current_offering_for_none_or_recent_version(version) -> None:
     assert fable.default_effort == "medium"
     assert _by_id(models, "fable[1m]").label == "Fable 5.2 (1M context)"
     assert _by_id(models, "fable[1m]").default_effort == "medium"
+
+    haiku = _by_id(models, "haiku")
+    assert haiku.label == "Haiku 5.5"
+    assert haiku.supported_efforts == list(CLAUDE_EFFORT_LEVELS)
+    assert haiku.default_effort == "medium"
+
+
+@pytest.mark.parametrize("version", [(2, 1, 284), (2, 1, 292)])
+def test_legacy_offering_below_haiku55_min_version(version) -> None:
+    models = claude_models_for_version(version)
+
+    # `haiku` is Haiku 4.5 there, which has no effort knob and so no default.
+    assert _by_id(models, "haiku") == BackendModelOption(
+        id="haiku",
+        label="Haiku 4.5",
+        description="Fast and lightweight",
+        supported_efforts=[],
+    )
+    assert "claude-haiku-4-5" not in {opt.id for opt in models}
+
+
+@pytest.mark.parametrize("version", [HAIKU55_MIN_CLI_VERSION, (2, 1, 320)])
+def test_haiku55_is_offered_from_its_boundary(version) -> None:
+    models = claude_models_for_version(version)
+
+    assert _by_id(models, "haiku").label == "Haiku 5.5"
+    assert _by_id(models, "claude-haiku-4-5").label == "Haiku 4.5"
+
+
+def test_haiku_has_no_1m_variant() -> None:
+    # `haiku` runs a 1M window as it is, and Haiku 4.5 has no long context.
+    ids = {opt.id for opt in DEFAULT_CLAUDE_MODELS}
+    assert "haiku[1m]" not in ids
+    assert "claude-haiku-4-5[1m]" not in ids
+
+
+def test_haiku_4_5_pin_takes_no_effort() -> None:
+    assert _by_id(DEFAULT_CLAUDE_MODELS, "claude-haiku-4-5").supported_efforts == []
 
 
 @pytest.mark.parametrize("version", [SONNET55_MIN_CLI_VERSION, (2, 1, 320)])
@@ -261,6 +300,8 @@ def test_rollbacks_apply_cumulatively_at_each_boundary(
         FABLE52_MIN_CLI_VERSION,
         (2, 1, 353),
         OPUS56_SONNET56_MIN_CLI_VERSION,
+        (2, 1, 292),
+        HAIKU55_MIN_CLI_VERSION,
     ],
 )
 def test_every_offering_is_an_ordered_subset_with_one_default(version) -> None:
@@ -288,6 +329,8 @@ def test_every_offering_is_an_ordered_subset_with_one_default(version) -> None:
         FABLE52_MIN_CLI_VERSION,
         (2, 1, 353),
         OPUS56_SONNET56_MIN_CLI_VERSION,
+        (2, 1, 292),
+        HAIKU55_MIN_CLI_VERSION,
     ],
 )
 def test_no_offering_lists_a_label_twice(version) -> None:

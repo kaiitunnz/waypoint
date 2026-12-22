@@ -157,6 +157,7 @@ import {
   formatResolvedModelLabel,
   modelLabelFor,
 } from "@waypoint/web-core/modelDisplay";
+import { findModelOption } from "@waypoint/web-core/launch/models";
 import { useSwitcher } from "@/components/SwitcherProvider";
 import {
   AssistantSettingsSource,
@@ -3471,7 +3472,7 @@ function SessionHeader({
     modelOptions,
   );
   const selectionModelLabel =
-    modelOptions.find((opt) => opt.id === session.model)?.label ?? session.model;
+    findModelOption(modelOptions, session.model)?.label ?? session.model;
   const modelBadgeLabel = resolvedModelLabel ?? selectionModelLabel;
   // Badge shows the selection provisionally (dimmed) until a reply confirms the
   // running model.

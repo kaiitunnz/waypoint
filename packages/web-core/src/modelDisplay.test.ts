@@ -48,10 +48,30 @@ describe("formatResolvedModelLabel", () => {
     expect(formatResolvedModelLabel("o3-mini", null, [])).toBe("o3-mini");
   });
 
-  it("reattaches the 1M context variant from the selection", () => {
-    expect(formatResolvedModelLabel("claude-opus-4-8", "opus[1m]", [])).toBe("Opus 4.8 (1M context)");
-    expect(formatResolvedModelLabel("claude-opus-4-8", "opus", [])).toBe("Opus 4.8");
-    expect(formatResolvedModelLabel("gpt-5", "x[1m]", options)).toBe("GPT-5 (1M context)");
+  const rows = [
+    { id: "opus", label: "Opus 5.6", equivalent_ids: ["opus[1m]", "claude-opus-5-6", "claude-opus-5-6[1m]"] },
+    { id: "claude-opus-4-6", label: "Opus 4.6" },
+    { id: "claude-opus-4-6[1m]", label: "Opus 4.6 (1M context)" },
+    { id: "kimi-k3[1m]", label: "Kimi K3 (1M context)" },
+  ] as BackendModelOption[];
+
+  it.each([
+    // The suffix says nothing about a 1M model, so it has the one row.
+    ["opus", "opus[1m]", "Opus 5.6"],
+    ["claude-opus-5-6", "claude-opus-5-6[1m]", "Opus 5.6"],
+    ["claude-opus-5-6[1m]", "opus[1m]", "Opus 5.6"],
+    ["claude-opus-4-6", "claude-opus-4-6[1m]", "Opus 4.6 (1M context)"],
+    ["claude-opus-4-6", "opus[1m]", "Opus 4.6 (1M context)"],
+    ["claude-opus-4-6", "opus", "Opus 4.6"],
+    ["kimi-k3", "kimi-k3[1m]", "Kimi K3 (1M context)"],
+    ["kimi-k3[1m]", null, "Kimi K3 (1M context)"],
+  ])("labels %s picked as %s with the row the pick has", (resolved, selection, label) => {
+    expect(formatResolvedModelLabel(resolved, selection, rows)).toBe(label);
+  });
+
+  it("adds no context variant of its own", () => {
+    expect(formatResolvedModelLabel("claude-opus-4-8", "opus[1m]", [])).toBe("Opus 4.8");
+    expect(formatResolvedModelLabel("gpt-5", "x[1m]", options)).toBe("GPT-5");
   });
 });
 

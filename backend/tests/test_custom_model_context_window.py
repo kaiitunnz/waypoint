@@ -12,6 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from waypoint.backends.claude_code.models import (
+    DEFAULT_CLAUDE_MODELS,
     claude_context_window_for_model,
     configured_context_windows,
     make_context_window_resolver,
@@ -86,7 +87,43 @@ def test_configured_windows_extra_overlays_models_on_collision() -> None:
         [_model("opus", "128k")],
         [_model("opus", "256k")],
     )
-    assert mapping == {"opus": 256_000}
+    assert mapping["opus"] == 256_000
+
+
+def test_configured_alias_window_covers_its_equivalent_ids() -> None:
+    mapping = configured_context_windows(
+        DEFAULT_CLAUDE_MODELS, [_model("opus", "256k")]
+    )
+    assert mapping == {
+        model_id: 256_000
+        for model_id in ("opus", "opus[1m]", "claude-opus-5-6", "claude-opus-5-6[1m]")
+    }
+
+
+def test_configured_1m_row_keeps_its_own_window() -> None:
+    mapping = configured_context_windows(
+        DEFAULT_CLAUDE_MODELS, [_model("opus", "256k"), _model("opus[1m]", "512k")]
+    )
+    assert mapping["opus[1m]"] == 512_000
+    assert mapping["claude-opus-5-6[1m]"] == 512_000
+    assert mapping["claude-opus-5-6"] == 256_000
+
+
+def test_configured_suffixed_entry_leaves_the_built_in_row_alone() -> None:
+    extra = [_model("opus[1m]", "500k")]
+    mapping = configured_context_windows(DEFAULT_CLAUDE_MODELS, extra)
+    assert mapping == {"opus[1m]": 500_000, "claude-opus-5-6[1m]": 500_000}
+
+    resolve = make_context_window_resolver(DEFAULT_CLAUDE_MODELS, extra)
+    assert resolve("opus[1m]") == 500_000
+    assert resolve("opus") == 1_000_000
+    assert resolve("claude-opus-5-6") == 1_000_000
+
+
+def test_configured_window_covers_ids_equivalent_in_a_replaced_catalogue() -> None:
+    # The `models` list has no `opus` row of its own, so its `opus[1m]` row is it.
+    mapping = configured_context_windows([_model("opus[1m]", "500k")], [])
+    assert mapping["opus"] == 500_000
 
 
 def test_configured_windows_trims_ids() -> None:
@@ -110,9 +147,9 @@ def test_resolver_configured_overrides_builtin() -> None:
     assert resolve_claude_context_window("opus", configured) == 256_000
 
 
-def test_resolver_falls_back_to_static_table() -> None:
-    assert resolve_claude_context_window("opus[1m]", {}) == 1_000_000
-    assert resolve_claude_context_window("claude-opus-4-8", {}) == 200_000
+def test_resolver_falls_back_to_the_static_resolver() -> None:
+    assert resolve_claude_context_window("opus", {}) == 1_000_000
+    assert resolve_claude_context_window("claude-opus-4-6", {}) == 200_000
 
 
 def test_resolver_unknown_without_config_is_none() -> None:

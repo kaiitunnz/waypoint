@@ -365,19 +365,41 @@ def _resolved_model_updates(runtime: MagicMock) -> list[dict]:
 
 
 @pytest.mark.asyncio
-async def test_observe_records_model_without_notice_on_alias_resolution() -> None:
-    session = _make_session(model="opus")
+@pytest.mark.parametrize("family", ["opus", "sonnet"])
+@pytest.mark.parametrize("suffix", ["", "[1m]"])
+async def test_56_reply_keeps_the_selection_and_reads_1m(
+    family: str, suffix: str
+) -> None:
+    session = _make_session(model=f"{family}{suffix}")
     runtime = _make_runtime(session)
     tailer, source = _make_tailer(runtime)
 
-    source.feed(_jsonl(_assistant_record(model="claude-opus-5-5")))
+    source.feed(_jsonl(_assistant_record(model=f"claude-{family}-5-6")))
     await tailer._drain()
 
     updates = _resolved_model_updates(runtime)
-    assert len(updates) == 1
-    assert updates[0]["resolved_model"] == "opus"
-    assert "model" not in updates[0]  # same model → no adoption write
+    assert [update["resolved_model"] for update in updates] == [family]
+    assert "model" not in updates[0]
     assert _model_change_events(runtime) == []
+    usage = _context_usage_calls(runtime)[-1].kwargs["context_usage"]
+    assert usage.context_window_tokens == 1_000_000
+
+
+@pytest.mark.asyncio
+async def test_dated_haiku_reply_keeps_the_pin_and_its_window() -> None:
+    session = _make_session(model="claude-haiku-4-5")
+    runtime = _make_runtime(session)
+    tailer, source = _make_tailer(runtime)
+
+    source.feed(_jsonl(_assistant_record(model="claude-haiku-4-5-20251001")))
+    await tailer._drain()
+
+    updates = _resolved_model_updates(runtime)
+    assert [update["resolved_model"] for update in updates] == ["claude-haiku-4-5"]
+    assert "model" not in updates[0]
+    assert _model_change_events(runtime) == []
+    usage = _context_usage_calls(runtime)[-1].kwargs["context_usage"]
+    assert usage.context_window_tokens == 200_000
 
 
 @pytest.mark.asyncio
@@ -386,7 +408,7 @@ async def test_observe_initial_mismatch_adopts_and_notifies() -> None:
     runtime = _make_runtime(session)
     tailer, source = _make_tailer(runtime)
 
-    source.feed(_jsonl(_assistant_record(model="claude-sonnet-5-5")))
+    source.feed(_jsonl(_assistant_record(model="claude-sonnet-5-6")))
     await tailer._drain()
 
     updates = _resolved_model_updates(runtime)
@@ -405,10 +427,10 @@ async def test_observe_mid_session_switch_emits_divider() -> None:
     runtime = _make_runtime(session)
     tailer, source = _make_tailer(runtime)
 
-    source.feed(_jsonl(_assistant_record(message_id="msg_1", model="claude-opus-5-5")))
+    source.feed(_jsonl(_assistant_record(message_id="msg_1", model="claude-opus-5-6")))
     await tailer._drain()
     source.feed(
-        _jsonl(_assistant_record(message_id="msg_2", model="claude-sonnet-5-5"))
+        _jsonl(_assistant_record(message_id="msg_2", model="claude-sonnet-5-6"))
     )
     await tailer._drain()
 
@@ -438,7 +460,7 @@ async def test_observe_dedups_same_message_id() -> None:
     runtime = _make_runtime(session)
     tailer, source = _make_tailer(runtime)
 
-    record = _assistant_record(message_id="msg_1", model="claude-sonnet-5-5")
+    record = _assistant_record(message_id="msg_1", model="claude-sonnet-5-6")
     source.feed(_jsonl(record))
     await tailer._drain()
     source.feed(_jsonl(record))
@@ -455,7 +477,7 @@ async def test_observe_skips_plan_switching_selection() -> None:
     runtime = _make_runtime(session)
     tailer, source = _make_tailer(runtime)
 
-    source.feed(_jsonl(_assistant_record(model="claude-sonnet-5-5")))
+    source.feed(_jsonl(_assistant_record(model="claude-sonnet-5-6")))
     await tailer._drain()
 
     assert _model_change_events(runtime) == []
@@ -469,7 +491,7 @@ async def test_the_model_change_note_keeps_the_status() -> None:
     runtime = _make_runtime(session)
     tailer, source = _make_tailer(runtime)
 
-    source.feed(_jsonl(_assistant_record(model="claude-sonnet-5-5")))
+    source.feed(_jsonl(_assistant_record(model="claude-sonnet-5-6")))
     await tailer._drain()
 
     change_call = next(

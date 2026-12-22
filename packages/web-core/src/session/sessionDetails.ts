@@ -1,5 +1,5 @@
 import { displayAgentFor, humaniseBackend, transportLabel, type BackendCatalog } from "../backends";
-import { effortLabel, formatResolvedModelLabel } from "../modelDisplay";
+import { CLAUDE_MODEL_FAMILY_LABELS, effortLabel, formatResolvedModelLabel } from "../modelDisplay";
 import { serverNow } from "../serverClock";
 import { shortModelLabel } from "../sessionPresentation";
 import type { BackendModelOption, SessionRecord } from "../types";
@@ -64,7 +64,8 @@ function formatCreated(iso: string): string {
 function modelRow(session: SessionRecord, modelOptions: BackendModelOption[]): DetailRow | null {
   const { resolved_model: resolved, model } = session;
   if (resolved) {
-    const value = formatResolvedModelLabel(resolved, model, modelOptions);
+    const label = formatResolvedModelLabel(resolved, model, modelOptions);
+    const value = label && (CLAUDE_MODEL_FAMILY_LABELS[label] ?? label);
     return value ? { id: "model", label: "Model", value, kind: "text" } : null;
   }
   const value = shortModelLabel(session);

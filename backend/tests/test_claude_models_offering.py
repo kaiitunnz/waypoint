@@ -1,7 +1,7 @@
 """Unit tests for the version-gated claude_code model offering.
 
 Distinct from test_claude_models_resolution.py, which covers the
-Phase 1 resolution layer (normalize/family/context-window) that stays full
+Phase 1 resolution layer (family/context-window) that stays full
 and version-independent. This file covers claude_models_for_version, which
 decides which *offering* (subset/labels) a given CLI build should see.
 """
@@ -13,9 +13,8 @@ import pytest
 from waypoint.backends.claude_code.models import (
     CLAUDE_EFFORT_LEVELS,
     DEFAULT_CLAUDE_MODELS,
-    FABLE52_MIN_CLI_VERSION,
+    OPUS56_SONNET56_MIN_CLI_VERSION,
     SONNET5_MIN_CLI_VERSION,
-    SONNET55_MIN_CLI_VERSION,
     claude_models_for_version,
     merge_model_catalogue,
     overridden_builtin_ids,
@@ -26,236 +25,176 @@ from waypoint.backends.claude_code.plugin import (
 )
 from waypoint.schemas import BackendModelOption
 
+FULL = list(CLAUDE_EFFORT_LEVELS)
+NO_XHIGH = ["low", "medium", "high", "max"]
+
+# One row per model, plus a `[1m]` row where the suffix changes the window.
+CURRENT_IDS = [
+    "opus",
+    "sonnet",
+    "fable",
+    "haiku",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "claude-opus-4-6",
+    "claude-opus-4-6[1m]",
+    "claude-opus-4-5",
+    "claude-sonnet-5-5",
+    "claude-sonnet-5",
+    "claude-sonnet-4-6",
+    "claude-sonnet-4-6[1m]",
+    "claude-sonnet-4-5",
+    "claude-sonnet-4-5[1m]",
+    "claude-fable-5-1",
+    "claude-fable-5",
+    "claude-haiku-4-5",
+]
+
 
 def _by_id(models: tuple, model_id: str):
     return next(opt for opt in models if opt.id == model_id)
 
 
-@pytest.mark.parametrize("version", [None, FABLE52_MIN_CLI_VERSION, (2, 2, 0)])
+def _ids(models) -> list[str]:
+    return [opt.id for opt in models]
+
+
+@pytest.mark.parametrize("version", [None, OPUS56_SONNET56_MIN_CLI_VERSION, (2, 2, 0)])
 def test_current_offering_for_none_or_recent_version(version) -> None:
     models = claude_models_for_version(version)
+
     assert models == DEFAULT_CLAUDE_MODELS
-    sonnet = _by_id(models, "sonnet")
-    assert sonnet.label == "Sonnet 5.5"
-    assert "xhigh" in sonnet.supported_efforts and "max" in sonnet.supported_efforts
-    assert sonnet.default_effort == "medium"
-    assert _by_id(models, "sonnet[1m]").label == "Sonnet 5.5 (1M context)"
-
-    opus = _by_id(models, "opus")
-    assert opus.label == "Opus 5.5"
-    assert "xhigh" in opus.supported_efforts and "max" in opus.supported_efforts
-    assert opus.default_effort == "medium"
-    assert _by_id(models, "opus[1m]").label == "Opus 5.5 (1M context)"
-
-    fable = _by_id(models, "fable")
-    assert fable.label == "Fable 5.2"
-    assert "xhigh" in fable.supported_efforts and "max" in fable.supported_efforts
-    assert fable.default_effort == "medium"
-    assert _by_id(models, "fable[1m]").label == "Fable 5.2 (1M context)"
-    assert _by_id(models, "fable[1m]").default_effort == "medium"
+    assert _ids(models) == CURRENT_IDS
+    assert [opt.id for opt in models if opt.is_default] == ["opus"]
+    assert {opt.id for opt in models if "(1M context)" in opt.label} == {
+        "claude-opus-4-6[1m]",
+        "claude-sonnet-4-6[1m]",
+        "claude-sonnet-4-5[1m]",
+    }
+    assert _by_id(models, "claude-haiku-4-5").supported_efforts == []
 
 
-@pytest.mark.parametrize("version", [SONNET55_MIN_CLI_VERSION, (2, 1, 320)])
-def test_legacy_offering_below_fable52_min_version(version) -> None:
-    models = claude_models_for_version(version)
-    for model_id, label in [
-        ("fable", "Fable 5.1"),
-        ("fable[1m]", "Fable 5.1 (1M context)"),
-    ]:
-        option = _by_id(models, model_id)
-        assert option.label == label
-        assert option.default_effort == "high"
-        assert option.supported_efforts == list(CLAUDE_EFFORT_LEVELS)
-    ids = {option.id for option in models}
-    assert "claude-fable-5-1" not in ids
-    assert "claude-fable-5-1[1m]" not in ids
-    assert "claude-fable-5" in ids
-    assert _by_id(models, "opus").default_effort == "medium"
-    assert _by_id(models, "sonnet").default_effort == "medium"
-
-
-def test_legacy_offering_below_opus5_min_version() -> None:
-    models = claude_models_for_version((2, 1, 218))
-
-    # Only the opus labels roll back across the 2.1.219 boundary.
-    opus = _by_id(models, "opus")
-    assert opus.label == "Opus 4.8"
-    assert opus.supported_efforts == list(CLAUDE_EFFORT_LEVELS)
-
-    opus_1m = _by_id(models, "opus[1m]")
-    assert opus_1m.label == "Opus 4.8 (1M context)"
-    assert opus_1m.is_default is True
-
-    # Sonnet 5 already shipped by 2.1.218.
-    sonnet = _by_id(models, "sonnet")
-    assert sonnet.label == "Sonnet 5"
-    assert "xhigh" in sonnet.supported_efforts
-
-
-def test_legacy_offering_below_sonnet55_min_version() -> None:
-    models = claude_models_for_version((2, 1, 283))
-
-    # Only the sonnet entries roll back across the 2.1.284 boundary.
-    sonnet = _by_id(models, "sonnet")
-    assert sonnet.label == "Sonnet 5"
-    assert sonnet.supported_efforts == list(CLAUDE_EFFORT_LEVELS)
-    assert sonnet.default_effort == "high"
-
-    sonnet_1m = _by_id(models, "sonnet[1m]")
-    assert sonnet_1m.label == "Sonnet 5 (1M context)"
-    assert sonnet_1m.default_effort == "high"
-
-    # The pin the rolled-back alias now duplicates is dropped.
-    ids = {opt.id for opt in models}
-    assert "claude-sonnet-5" not in ids
-    assert "claude-sonnet-5[1m]" not in ids
-
-    # Opus 5.5 already shipped by 2.1.283.
-    opus = _by_id(models, "opus")
-    assert opus.label == "Opus 5.5"
-    assert opus.default_effort == "medium"
-
-
-def test_legacy_offering_below_opus55_min_version() -> None:
-    models = claude_models_for_version((2, 1, 278))
-
-    # Only the opus entries roll back across the 2.1.279 boundary.
-    opus = _by_id(models, "opus")
-    assert opus.label == "Opus 5"
-    assert opus.supported_efforts == list(CLAUDE_EFFORT_LEVELS)
-    assert opus.default_effort == "high"
-
-    opus_1m = _by_id(models, "opus[1m]")
-    assert opus_1m.label == "Opus 5 (1M context)"
-    assert opus_1m.default_effort == "high"
-    assert opus_1m.is_default is True
-
-    # The pin the rolled-back alias now duplicates is dropped.
-    ids = {opt.id for opt in models}
-    assert "claude-opus-5" not in ids
-    assert "claude-opus-5[1m]" not in ids
-
-    # Fable 5.1 and Sonnet 5 already shipped by 2.1.278.
-    assert _by_id(models, "fable").label == "Fable 5.1"
-    assert _by_id(models, "sonnet").label == "Sonnet 5"
-    assert _by_id(models, "sonnet").default_effort == "high"
-
-
-def test_legacy_offering_below_fable51_min_version() -> None:
-    models = claude_models_for_version((2, 1, 256))
-
-    # Only the fable labels roll back across the 2.1.257 boundary.
-    fable = _by_id(models, "fable")
-    assert fable.label == "Fable 5"
-    assert fable.supported_efforts == list(CLAUDE_EFFORT_LEVELS)
-
-    fable_1m = _by_id(models, "fable[1m]")
-    assert fable_1m.label == "Fable 5 (1M context)"
-    assert fable_1m.supported_efforts == list(CLAUDE_EFFORT_LEVELS)
-
-    # The pin the rolled-back alias now duplicates is dropped.
-    ids = {opt.id for opt in models}
-    assert "claude-fable-5" not in ids
-    assert "claude-fable-5[1m]" not in ids
-
-    # Opus 5 and Sonnet 5 already shipped by 2.1.256.
-    assert _by_id(models, "opus").label == "Opus 5"
-    assert _by_id(models, "sonnet").label == "Sonnet 5"
-
-
-def test_legacy_offering_below_sonnet5_min_version() -> None:
-    models = claude_models_for_version((2, 1, 190))
-
-    # Sonnet 4.6's offered ladder drops `xhigh`.
-    sonnet = _by_id(models, "sonnet")
-    assert sonnet.label == "Sonnet 4.6"
-    assert sonnet.supported_efforts == ["low", "medium", "high", "max"]
-    assert sonnet.default_effort == "high"
-
-    sonnet_1m = _by_id(models, "sonnet[1m]")
-    assert sonnet_1m.label == "Sonnet 4.6 (1M context)"
-    assert sonnet_1m.supported_efforts == ["low", "medium", "high", "max"]
-
-    # This build also predates Opus 5, so that rollback applies too.
-    opus = _by_id(models, "opus")
-    assert opus.label == "Opus 4.8"
-    assert "xhigh" in opus.supported_efforts and "max" in opus.supported_efforts
-
-    # This build also predates Fable 5.1, so `fable` rolls back to Fable 5.
-    fable = _by_id(models, "fable")
-    assert fable.label == "Fable 5"
-    assert "xhigh" in fable.supported_efforts and "max" in fable.supported_efforts
-
-    haiku = _by_id(models, "haiku")
-    assert haiku.supported_efforts == []
-
-    opus_1m = _by_id(models, "opus[1m]")
-    assert opus_1m.label == "Opus 4.8 (1M context)"
-    assert opus_1m.is_default is True
-    assert "xhigh" in opus_1m.supported_efforts and "max" in opus_1m.supported_efforts
+_OPUS_56 = ("Opus 5.6", FULL, "medium")
+_OPUS_55 = ("Opus 5.5", FULL, "medium")
+_OPUS_5 = ("Opus 5", FULL, "high")
+_OPUS_48 = ("Opus 4.8", FULL, "high")
+_SONNET_56 = ("Sonnet 5.6", FULL, "medium")
+_SONNET_55 = ("Sonnet 5.5", FULL, "medium")
+_SONNET_5 = ("Sonnet 5", FULL, "high")
+_SONNET_46 = ("Sonnet 4.6", NO_XHIGH, "high")
+_FABLE_52 = ("Fable 5.2", FULL, "medium")
+_FABLE_51 = ("Fable 5.1", FULL, "high")
+_FABLE_5 = ("Fable 5", FULL, "high")
+_HAIKU_55 = ("Haiku 5.5", FULL, "medium")
+_HAIKU_45: tuple[str, list[str], None] = ("Haiku 4.5", [], None)
 
 
 @pytest.mark.parametrize(
-    ("version", "opus_label", "sonnet_label"),
+    ("version", "opus", "sonnet", "fable", "haiku"),
     [
-        ((2, 1, 284), "Opus 5.5", "Sonnet 5.5"),
-        ((2, 1, 283), "Opus 5.5", "Sonnet 5"),
-        ((2, 1, 279), "Opus 5.5", "Sonnet 5"),
-        ((2, 1, 278), "Opus 5", "Sonnet 5"),
-        ((2, 1, 219), "Opus 5", "Sonnet 5"),
-        ((2, 1, 218), "Opus 4.8", "Sonnet 5"),
-        ((2, 1, 197), "Opus 4.8", "Sonnet 5"),
-        ((2, 1, 196), "Opus 4.8", "Sonnet 4.6"),
+        ((2, 1, 354), _OPUS_56, _SONNET_56, _FABLE_52, _HAIKU_55),
+        ((2, 1, 353), _OPUS_55, _SONNET_55, _FABLE_52, _HAIKU_55),
+        ((2, 1, 321), _OPUS_55, _SONNET_55, _FABLE_52, _HAIKU_55),
+        ((2, 1, 320), _OPUS_55, _SONNET_55, _FABLE_51, _HAIKU_55),
+        ((2, 1, 293), _OPUS_55, _SONNET_55, _FABLE_51, _HAIKU_55),
+        ((2, 1, 292), _OPUS_55, _SONNET_55, _FABLE_51, _HAIKU_45),
+        ((2, 1, 284), _OPUS_55, _SONNET_55, _FABLE_51, _HAIKU_45),
+        ((2, 1, 283), _OPUS_55, _SONNET_5, _FABLE_51, _HAIKU_45),
+        ((2, 1, 279), _OPUS_55, _SONNET_5, _FABLE_51, _HAIKU_45),
+        ((2, 1, 278), _OPUS_5, _SONNET_5, _FABLE_51, _HAIKU_45),
+        ((2, 1, 257), _OPUS_5, _SONNET_5, _FABLE_51, _HAIKU_45),
+        ((2, 1, 256), _OPUS_5, _SONNET_5, _FABLE_5, _HAIKU_45),
+        ((2, 1, 219), _OPUS_5, _SONNET_5, _FABLE_5, _HAIKU_45),
+        ((2, 1, 218), _OPUS_48, _SONNET_5, _FABLE_5, _HAIKU_45),
+        ((2, 1, 197), _OPUS_48, _SONNET_5, _FABLE_5, _HAIKU_45),
+        ((2, 1, 196), _OPUS_48, _SONNET_46, _FABLE_5, _HAIKU_45),
     ],
 )
 def test_rollbacks_apply_cumulatively_at_each_boundary(
-    version, opus_label: str, sonnet_label: str
+    version, opus, sonnet, fable, haiku
 ) -> None:
     # Each boundary is inclusive of its own epoch; a build below several gets every
     # rollback.
     models = claude_models_for_version(version)
-    assert _by_id(models, "opus").label == opus_label
-    assert _by_id(models, "sonnet").label == sonnet_label
+    for model_id, expected in [
+        ("opus", opus),
+        ("sonnet", sonnet),
+        ("fable", fable),
+        ("haiku", haiku),
+    ]:
+        option = _by_id(models, model_id)
+        shown = (option.label, option.supported_efforts, option.default_effort)
+        assert shown == expected, model_id
 
 
 @pytest.mark.parametrize(
-    "version",
+    ("version", "absent", "present"),
     [
-        (2, 0, 0),
-        (2, 1, 190),
-        (2, 1, 218),
-        (2, 1, 220),
-        (2, 1, 260),
-        (2, 1, 283),
-        (2, 1, 320),
-        FABLE52_MIN_CLI_VERSION,
+        ((2, 1, 353), ["claude-opus-5-5", "claude-sonnet-5-5"], ["claude-opus-5"]),
+        ((2, 1, 320), ["claude-fable-5-1"], ["claude-fable-5"]),
+        ((2, 1, 292), ["claude-haiku-4-5"], ["claude-fable-5"]),
+        ((2, 1, 283), ["claude-sonnet-5"], ["claude-sonnet-4-6"]),
+        ((2, 1, 278), ["claude-opus-5"], ["claude-opus-4-8"]),
+        ((2, 1, 256), ["claude-fable-5"], []),
+        ((2, 1, 218), ["claude-opus-4-8"], ["claude-opus-4-7"]),
+        ((2, 1, 196), ["claude-sonnet-4-6"], ["claude-sonnet-4-5"]),
     ],
 )
-def test_every_offering_is_an_ordered_subset_with_one_default(version) -> None:
-    # A rollback may drop a redundant pin, so an older offering is a subset -- never a
-    # superset, never reordered, always exactly one default.
-    offering = claude_models_for_version(version)
-    default_ids = [opt.id for opt in DEFAULT_CLAUDE_MODELS]
-    ids = [opt.id for opt in offering]
+def test_rollbacks_drop_the_pin_the_alias_makes_redundant(
+    version, absent: list[str], present: list[str]
+) -> None:
+    ids = set(_ids(claude_models_for_version(version)))
 
-    assert set(ids) <= set(default_ids)
-    assert ids == [model_id for model_id in default_ids if model_id in set(ids)]
+    for model_id in absent:
+        assert model_id not in ids
+        assert f"{model_id}[1m]" not in ids
+        assert model_id in CURRENT_IDS
+    assert set(present) <= ids
+
+
+def test_sonnet_keeps_its_1m_row_where_the_alias_runs_sonnet_4_6() -> None:
+    older = claude_models_for_version((2, 1, 196))
+    assert _ids(older)[:3] == ["opus", "sonnet", "sonnet[1m]"]
+    assert _by_id(older, "sonnet[1m]").label == "Sonnet 4.6 (1M context)"
+    assert _by_id(older, "sonnet[1m]").supported_efforts == NO_XHIGH
+
+    assert "sonnet[1m]" not in _ids(claude_models_for_version((2, 1, 197)))
+
+
+_BOUNDARY_VERSIONS = [
+    (2, 0, 0),
+    (2, 1, 196),
+    (2, 1, 218),
+    (2, 1, 256),
+    (2, 1, 278),
+    (2, 1, 283),
+    (2, 1, 292),
+    (2, 1, 320),
+    (2, 1, 353),
+    OPUS56_SONNET56_MIN_CLI_VERSION,
+]
+
+
+@pytest.mark.parametrize("version", _BOUNDARY_VERSIONS)
+def test_every_offering_keeps_the_current_order_with_one_default(version) -> None:
+    # A rollback may drop a redundant pin or add a `[1m]` row, so the bare ids are
+    # an ordered subset of the current ones. A `[1m]` row follows its base, and there
+    # is one default.
+    offering = claude_models_for_version(version)
+    bare = [opt.id for opt in offering if not opt.id.endswith("[1m]")]
+    current = [model_id for model_id in CURRENT_IDS if not model_id.endswith("[1m]")]
+
+    assert bare == [model_id for model_id in current if model_id in bare]
+    ids = _ids(offering)
+    for index, model_id in enumerate(ids):
+        if model_id.endswith("[1m]"):
+            assert ids[index - 1] == model_id.removesuffix("[1m]")
     assert sum(opt.is_default for opt in offering) == 1
 
 
-@pytest.mark.parametrize(
-    "version",
-    [
-        (2, 0, 0),
-        (2, 1, 196),
-        (2, 1, 218),
-        (2, 1, 220),
-        (2, 1, 260),
-        (2, 1, 283),
-        (2, 1, 320),
-        FABLE52_MIN_CLI_VERSION,
-    ],
-)
+@pytest.mark.parametrize("version", _BOUNDARY_VERSIONS)
 def test_no_offering_lists_a_label_twice(version) -> None:
     # Below 2.1.219 the `opus` alias is itself labelled "Opus 4.8"; likewise `sonnet`
     # below 2.1.197.
@@ -265,42 +204,12 @@ def test_no_offering_lists_a_label_twice(version) -> None:
     )
 
 
-def test_rollbacks_drop_the_pin_the_alias_makes_redundant() -> None:
-    below_opus5 = {opt.id for opt in claude_models_for_version((2, 1, 218))}
-    assert "claude-opus-4-8" not in below_opus5
-    assert "claude-opus-4-8[1m]" not in below_opus5
-    # Older opus pins are distinct models.
-    assert "claude-opus-4-7" in below_opus5
-    assert "claude-sonnet-4-6" in below_opus5
-
-    below_sonnet5 = {opt.id for opt in claude_models_for_version((2, 1, 196))}
-    assert "claude-sonnet-4-6" not in below_sonnet5
-    assert "claude-sonnet-4-6[1m]" not in below_sonnet5
-    assert "claude-sonnet-4-5" in below_sonnet5
-
-    below_fable51 = {opt.id for opt in claude_models_for_version((2, 1, 256))}
-    assert "claude-fable-5" not in below_fable51
-    assert "claude-fable-5[1m]" not in below_fable51
-    # At the current epoch the Fable 5 pin is a distinct model from the alias.
-    assert "claude-fable-5" in {opt.id for opt in DEFAULT_CLAUDE_MODELS}
-
-    below_opus55 = {opt.id for opt in claude_models_for_version((2, 1, 278))}
-    assert "claude-opus-5" not in below_opus55
-    assert "claude-opus-5[1m]" not in below_opus55
-    assert "claude-opus-4-8" in below_opus55
-    assert "claude-opus-5" in {opt.id for opt in DEFAULT_CLAUDE_MODELS}
-
-    below_sonnet55 = {opt.id for opt in claude_models_for_version((2, 1, 283))}
-    assert "claude-sonnet-5" not in below_sonnet55
-    assert "claude-sonnet-5[1m]" not in below_sonnet55
-    assert "claude-sonnet-4-6" in below_sonnet55
-    assert "claude-sonnet-5" in {opt.id for opt in DEFAULT_CLAUDE_MODELS}
-
-
 # --- pinned legacy models -------------------------------------------------
 
 
 _LEGACY_IDS = (
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
     "claude-opus-5",
     "claude-opus-4-8",
     "claude-opus-4-7",
@@ -311,6 +220,7 @@ _LEGACY_IDS = (
     "claude-sonnet-4-5",
     "claude-fable-5-1",
     "claude-fable-5",
+    "claude-haiku-4-5",
 )
 
 
@@ -330,45 +240,12 @@ def test_unreachable_models_and_internal_picker_keys_are_not_offered(
     assert all(opt.id != model_id for opt in DEFAULT_CLAUDE_MODELS)
 
 
-@pytest.mark.parametrize("model_id", _LEGACY_IDS)
+@pytest.mark.parametrize(
+    "model_id", [i for i in _LEGACY_IDS if i != "claude-haiku-4-5"]
+)
 def test_legacy_models_forward_effort_unvalidated(model_id: str) -> None:
     # The CLI accepts any --effort, so a narrower list would only narrow Waypoint.
     assert _by_id(DEFAULT_CLAUDE_MODELS, model_id).supported_efforts is None
-
-
-@pytest.mark.parametrize(
-    "model_id",
-    [
-        "claude-opus-5",
-        "claude-opus-4-8",
-        "claude-opus-4-7",
-        "claude-opus-4-6",
-        "claude-sonnet-5",
-        "claude-sonnet-4-6",
-        "claude-sonnet-4-5",
-        "claude-fable-5-1",
-        "claude-fable-5",
-    ],
-)
-def test_legacy_models_with_a_1m_variant_are_paired(model_id: str) -> None:
-    variant = _by_id(DEFAULT_CLAUDE_MODELS, f"{model_id}[1m]")
-    assert variant.label.endswith("(1M context)")
-
-
-def test_opus_4_5_has_no_1m_variant() -> None:
-    # On the CLI's 1M blocklist.
-    assert all(opt.id != "claude-opus-4-5[1m]" for opt in DEFAULT_CLAUDE_MODELS)
-
-
-def test_catalogue_groups_families_with_each_1m_variant_after_its_base() -> None:
-    ids = [opt.id for opt in DEFAULT_CLAUDE_MODELS]
-    for index, model_id in enumerate(ids):
-        base = model_id.removesuffix("[1m]")
-        if base == model_id:
-            continue
-        # Guard the index explicitly: ids[-1] would wrap and pass vacuously.
-        assert index > 0, f"{model_id} is first, so it cannot follow its base"
-        assert ids[index - 1] == base
 
 
 def test_extra_appends_when_the_epoch_already_dropped_that_pin() -> None:

@@ -5,7 +5,8 @@ binary; bumped manually when a new alias ships. Codex has a runtime
 ``model/list`` RPC, Claude does not.
 """
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import re
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import NamedTuple
 
 from waypoint.schemas import BackendModelOption
@@ -15,57 +16,89 @@ from waypoint.schemas import BackendModelOption
 # server may still clamp a request via the account's `max_effort_level` entitlement.
 CLAUDE_EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 
-# Claude's CLI only exposes a small fixed catalog of aliases. The adapter may
-# see either the human-facing alias (``opus[1m]``) or a resolved API model id
-# (``claude-opus-4-8``); normalize both to the same family so the context window
-# lookup stays stable.
+# The family alias each full model id belongs to.
 #
 # Append-only: entries must never be removed, even after a concrete model id
 # is superseded. Resumed sessions persist historical concrete ids (e.g.
 # claude-sonnet-4-5), and those ids must keep resolving for display and usage
 # tracking for as long as such sessions can be resumed.
 CLAUDE_MODEL_ALIASES: dict[str, str] = {
+    "claude-opus-5-6": "opus",
     "claude-opus-5-5": "opus",
     "claude-opus-5": "opus",
     "claude-opus-4-8": "opus",
     "claude-opus-4-7": "opus",
     "claude-opus-4-6": "opus",
     "claude-opus-4-5": "opus",
+    "claude-sonnet-5-6": "sonnet",
     "claude-sonnet-5-5": "sonnet",
     "claude-sonnet-5": "sonnet",
     "claude-sonnet-4-6": "sonnet",
     "claude-sonnet-4-5": "sonnet",
+    "claude-haiku-5-5": "haiku",
     "claude-haiku-4-5": "haiku",
     "claude-fable-5-2": "fable",
     "claude-fable-5-1": "fable",
     "claude-fable-5": "fable",
 }
 
-CLAUDE_CONTEXT_WINDOWS: dict[str, int] = {
-    "opus": 200_000,
-    "sonnet": 200_000,
-    "haiku": 200_000,
-    "fable": 200_000,
-    "opus[1m]": 1_000_000,
-    "sonnet[1m]": 1_000_000,
-    "fable[1m]": 1_000_000,
+_ONE_M_SUFFIX = "[1m]"
+_ONE_M_WINDOW = 1_000_000
+_STANDARD_WINDOW = 200_000
+
+
+class _LongContext(NamedTuple):
+    """The first versions of a family with a 1M context window."""
+
+    native: tuple[int, int]
+    """The first version that runs 1M with or without ``[1m]``."""
+    suffixed: tuple[int, int] | None
+    """The first version that runs 1M only when asked with ``[1m]``, if any."""
+
+
+_LONG_CONTEXT: dict[str, _LongContext] = {
+    "opus": _LongContext(native=(4, 7), suffixed=(4, 6)),
+    "sonnet": _LongContext(native=(5, 0), suffixed=(4, 5)),
+    "haiku": _LongContext(native=(5, 5), suffixed=None),
+    "fable": _LongContext(native=(5, 0), suffixed=None),
+}
+
+_FAMILIES = "|".join(_LONG_CONTEXT)
+
+# A model version: the major, and the minor where given. An eight-digit date is not
+# a version part.
+_VERSION = r"(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)"
+# A Claude model id in any provider's spelling (``us.anthropic.claude-opus-4-8-v1:0``,
+# ``claude-haiku-4-5@20251001``, ``claude-3-5-haiku``): the family and its version,
+# if it has one.
+_CLAUDE_ID = re.compile(
+    rf"claude-(?:{_VERSION}-({_FAMILIES})|({_FAMILIES})(?:-{_VERSION})?)"
+)
+
+# The full id each family alias runs on a current CLI; the epochs below roll it back.
+_ALIAS_TARGETS: dict[str, str] = {
+    "opus": "claude-opus-5-6",
+    "sonnet": "claude-sonnet-5-6",
+    "haiku": "claude-haiku-5-5",
+    "fable": "claude-fable-5-2",
 }
 
 # Legacy models the CLI still runs, pinned by full model name; its own short picker
 # keys (`opus48`, `sonnet46`, ...) are internal and rejected by `--model`.
 # `claude-opus-4-1` is remapped to Opus 5 and `claude-3-5-haiku` is retired, so neither
-# is offered. `supported_efforts` stays unset, leaving the CLI the authority. Probed
-# against 2.1.220; the remap/retirement table is server-fetched and can drift.
+# is offered. `supported_efforts` stays unset, leaving the CLI the authority, except for
+# a model with no effort knob. Probed against 2.1.220; the remap/retirement table is
+# server-fetched and can drift.
 _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
+    BackendModelOption(
+        id="claude-opus-5-5",
+        label="Opus 5.5",
+        description="Previous Opus version",
+    ),
     BackendModelOption(
         id="claude-opus-5",
         label="Opus 5",
         description="Previous Opus version",
-    ),
-    BackendModelOption(
-        id="claude-opus-5[1m]",
-        label="Opus 5 (1M context)",
-        description="Previous Opus version, long sessions",
     ),
     BackendModelOption(
         id="claude-opus-4-8",
@@ -73,19 +106,9 @@ _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
         description="Previous Opus version",
     ),
     BackendModelOption(
-        id="claude-opus-4-8[1m]",
-        label="Opus 4.8 (1M context)",
-        description="Previous Opus version, long sessions",
-    ),
-    BackendModelOption(
         id="claude-opus-4-7",
         label="Opus 4.7",
         description="Legacy Opus version",
-    ),
-    BackendModelOption(
-        id="claude-opus-4-7[1m]",
-        label="Opus 4.7 (1M context)",
-        description="Legacy Opus version, long sessions",
     ),
     BackendModelOption(
         id="claude-opus-4-6",
@@ -93,15 +116,14 @@ _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
         description="Legacy Opus version",
     ),
     BackendModelOption(
-        id="claude-opus-4-6[1m]",
-        label="Opus 4.6 (1M context)",
-        description="Legacy Opus version, long sessions",
-    ),
-    # No [1m] pairing: claude-opus-4-5 is on the CLI's 1M blocklist.
-    BackendModelOption(
         id="claude-opus-4-5",
         label="Opus 4.5",
         description="Legacy Opus version",
+    ),
+    BackendModelOption(
+        id="claude-sonnet-5-5",
+        label="Sonnet 5.5",
+        description="Previous Sonnet version",
     ),
     BackendModelOption(
         id="claude-sonnet-5",
@@ -109,19 +131,9 @@ _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
         description="Previous Sonnet version",
     ),
     BackendModelOption(
-        id="claude-sonnet-5[1m]",
-        label="Sonnet 5 (1M context)",
-        description="Previous Sonnet version, long sessions",
-    ),
-    BackendModelOption(
         id="claude-sonnet-4-6",
         label="Sonnet 4.6",
         description="Previous Sonnet version",
-    ),
-    BackendModelOption(
-        id="claude-sonnet-4-6[1m]",
-        label="Sonnet 4.6 (1M context)",
-        description="Previous Sonnet version, long sessions",
     ),
     BackendModelOption(
         id="claude-sonnet-4-5",
@@ -129,19 +141,9 @@ _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
         description="Legacy Sonnet version",
     ),
     BackendModelOption(
-        id="claude-sonnet-4-5[1m]",
-        label="Sonnet 4.5 (1M context)",
-        description="Legacy Sonnet version, long sessions",
-    ),
-    BackendModelOption(
         id="claude-fable-5-1",
         label="Fable 5.1",
         description="Previous Fable version",
-    ),
-    BackendModelOption(
-        id="claude-fable-5-1[1m]",
-        label="Fable 5.1 (1M context)",
-        description="Previous Fable version, long sessions",
     ),
     BackendModelOption(
         id="claude-fable-5",
@@ -149,40 +151,31 @@ _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
         description="Previous Fable version",
     ),
     BackendModelOption(
-        id="claude-fable-5[1m]",
-        label="Fable 5 (1M context)",
-        description="Previous Fable version, long sessions",
+        id="claude-haiku-4-5",
+        label="Haiku 4.5",
+        description="Previous Haiku version",
+        # Offer no effort control; explicit [] so the None default (unknown) rejects.
+        # A deployment with `default_effort` set therefore cannot launch it without
+        # overriding the effort -- see issue #361.
+        supported_efforts=[],
     ),
 )
 
-# Grouped by family, newest first, each model immediately followed by its 1M variant.
-DEFAULT_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
+# Grouped by family, newest first. A model that needs `[1m]` for 1M also gets a row
+# for it, derived by `_with_one_m_rows`.
+_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
     BackendModelOption(
         id="opus",
-        label="Opus 5.5",
+        label="Opus 5.6",
         description="Most capable for complex work",
-        supported_efforts=list(CLAUDE_EFFORT_LEVELS),
-        default_effort="medium",
-    ),
-    BackendModelOption(
-        id="opus[1m]",
-        label="Opus 5.5 (1M context)",
-        description="Long sessions with large codebases",
         is_default=True,
         supported_efforts=list(CLAUDE_EFFORT_LEVELS),
         default_effort="medium",
     ),
     BackendModelOption(
         id="sonnet",
-        label="Sonnet 5.5",
+        label="Sonnet 5.6",
         description="Best for everyday tasks",
-        supported_efforts=list(CLAUDE_EFFORT_LEVELS),
-        default_effort="medium",
-    ),
-    BackendModelOption(
-        id="sonnet[1m]",
-        label="Sonnet 5.5 (1M context)",
-        description="Long sessions with large codebases",
         supported_efforts=list(CLAUDE_EFFORT_LEVELS),
         default_effort="medium",
     ),
@@ -194,48 +187,73 @@ DEFAULT_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
         default_effort="medium",
     ),
     BackendModelOption(
-        id="fable[1m]",
-        label="Fable 5.2 (1M context)",
-        description="Longest sessions with very large codebases",
+        id="haiku",
+        label="Haiku 5.5",
+        description="Fast and lightweight",
         supported_efforts=list(CLAUDE_EFFORT_LEVELS),
         default_effort="medium",
-    ),
-    BackendModelOption(
-        id="haiku",
-        label="Haiku 4.5",
-        description="Fast and lightweight",
-        # Offer no effort control; explicit [] so the None default (unknown) rejects.
-        # A deployment with `default_effort` set therefore cannot launch `haiku`
-        # without overriding the effort -- see issue #361.
-        supported_efforts=[],
     ),
     *_LEGACY_CLAUDE_MODELS,
 )
 
-
-_BUILTIN_MODEL_IDS: frozenset[str] = frozenset(opt.id for opt in DEFAULT_CLAUDE_MODELS)
+_MODEL_LABELS: dict[str, str] = {option.id: option.label for option in _CLAUDE_MODELS}
 
 
 def merge_model_catalogue(
     base: Sequence[BackendModelOption],
     extra: list[BackendModelOption],
 ) -> list[BackendModelOption]:
-    """Append ``extra`` to ``base``.
+    """Add ``extra`` to ``base``.
 
     An extra whose id matches a base entry replaces that entry in place
     (preserving position), which lets an operator relabel or re-effort a
-    built-in. Net-new extras append in declared order.
+    built-in. A net-new ``X[1m]`` goes right after ``X``; others append in
+    declared order.
     """
     merged = list(base)
-    index_by_id = {opt.id: i for i, opt in enumerate(merged)}
     for opt in extra:
-        existing = index_by_id.get(opt.id)
-        if existing is None:
-            index_by_id[opt.id] = len(merged)
-            merged.append(opt)
+        ids = [row.id for row in merged]
+        if opt.id in ids:
+            merged[ids.index(opt.id)] = opt
+        elif (bare := _strip_one_m(opt.id)) != opt.id and bare in ids:
+            merged.insert(ids.index(bare) + 1, opt)
         else:
-            merged[existing] = opt
+            merged.append(opt)
     return merged
+
+
+def link_equivalent_ids(
+    options: Sequence[BackendModelOption], alias_targets: Mapping[str, str]
+) -> list[BackendModelOption]:
+    """Give each option the other ids that pick its model (``equivalent_ids``).
+
+    Those are the model with and without a ``[1m]`` that changes nothing, and for a
+    family alias the full id it runs (``alias_targets``). An id with a row of its own,
+    or whose model has one, stays with that row.
+    """
+    own = {option.id for option in options}
+    own_models = {_strip_one_m(model) for model in own}
+    linked: list[BackendModelOption] = []
+    for option in options:
+        bare = _strip_one_m(option.id)
+        target = alias_targets.get(bare, bare)
+        sibling = f"{bare}{_ONE_M_SUFFIX}" if option.id == bare else bare
+        suffixes: tuple[str, ...] = (option.id[len(bare) :],)
+        if sibling not in own and _runs_one_m(target):
+            suffixes = ("", _ONE_M_SUFFIX)
+        spellings = [
+            f"{model}{suffix}"
+            for model in (bare, target)
+            for suffix in suffixes
+            if model == bare or model not in own_models
+        ]
+        equivalent = [
+            spelling
+            for spelling in dict.fromkeys([*option.equivalent_ids, *spellings])
+            if spelling not in own
+        ]
+        linked.append(option.model_copy(update={"equivalent_ids": equivalent}))
+    return linked
 
 
 def overridden_builtin_ids(extra: list[BackendModelOption]) -> list[str]:
@@ -247,56 +265,14 @@ def overridden_builtin_ids(extra: list[BackendModelOption]) -> list[str]:
     return [opt.id for opt in extra if opt.id in _BUILTIN_MODEL_IDS]
 
 
-_ONE_M_SUFFIX = "[1m]"
-
-
-def _resolve_claude_model_base(candidate: str) -> str:
-    normalized = CLAUDE_MODEL_ALIASES.get(candidate)
-    if normalized is not None:
-        return normalized
-    if candidate.startswith("claude-opus-"):
-        return "opus"
-    if candidate.startswith("claude-sonnet-"):
-        return "sonnet"
-    if candidate.startswith("claude-haiku-"):
-        return "haiku"
-    if candidate.startswith("claude-fable-"):
-        return "fable"
-    # Backward-compat safety net: any historical or unknown model id that
-    # merely mentions a family name still resolves to that family, so
-    # resumed sessions with concrete ids we've never seen keep working.
-    lowered = candidate.lower()
-    for family in ("opus", "sonnet", "haiku", "fable"):
-        if family in lowered:
-            return family
-    return candidate
-
-
-def normalize_claude_model_id(model: str | None) -> str | None:
-    if model is None or not isinstance(model, str):
-        return None
-    candidate = model.strip()
-    if not candidate:
-        return None
-    if candidate in CLAUDE_CONTEXT_WINDOWS:
-        return candidate
-    # A concrete id may carry the 1M entitlement as a suffix (`claude-opus-5[1m]`);
-    # re-attach it to the resolved base so the entitlement survives. A family with no
-    # 1M offering (haiku) has no `[1m]` entry, so the suffix resolves away.
-    if candidate.endswith(_ONE_M_SUFFIX):
-        base = _resolve_claude_model_base(candidate[: -len(_ONE_M_SUFFIX)])
-        if base not in CLAUDE_CONTEXT_WINDOWS:
-            return candidate
-        with_suffix = f"{base}{_ONE_M_SUFFIX}"
-        return with_suffix if with_suffix in CLAUDE_CONTEXT_WINDOWS else base
-    return _resolve_claude_model_base(candidate)
-
-
 def claude_model_family(model: str | None) -> str | None:
-    normalized = normalize_claude_model_id(model)
-    if normalized is None:
+    if model is None or not (candidate := model.strip()):
         return None
-    return normalized.split("[", 1)[0]
+    base = _strip_one_m(candidate)
+    # An id that mentions a family resolves to it, so a resumed session on an
+    # unlisted concrete id keeps working.
+    lowered = base.lower()
+    return next((f for f in _LONG_CONTEXT if f in lowered), base.split("[", 1)[0])
 
 
 # Free-form --model selections that switch the running model across a turn (e.g.
@@ -333,16 +309,27 @@ def is_claude_model_id(model: str | None) -> bool:
     )
 
 
-def map_observed_model_id(concrete: str | None) -> str | None:
-    """Map a transcript's concrete ``message.model`` to a base catalogue id.
+_SNAPSHOT_DATE = re.compile(r"-\d{8}$")
 
-    Returns a selectable catalogue id without the ``[1m]`` suffix; ``None`` for a
-    blank input, and an unrecognized id round-trips unchanged. The pinned-id
-    check precedes the alias lookup so a legacy id keeps its distinct identity.
+
+def _drop_snapshot_date(model: str) -> str:
+    """``model`` without its release date, when the rest names a catalogued model.
+
+    The CLI reports some models with one (``claude-haiku-4-5-20251001``).
     """
-    if not isinstance(concrete, str):
+    undated = _SNAPSHOT_DATE.sub("", model)
+    return undated if undated in CLAUDE_MODEL_ALIASES else model
+
+
+def catalogue_model_id(model: str | None) -> str | None:
+    """The catalogue id, without ``[1m]``, for a reported or selected model id.
+
+    ``None`` for a blank input; an unrecognized id round-trips unchanged. The
+    pinned-id check precedes the alias lookup so a legacy id keeps its identity.
+    """
+    if not isinstance(model, str):
         return None
-    candidate = _strip_one_m(concrete.strip())
+    candidate = _drop_snapshot_date(_strip_one_m(model.strip()))
     if not candidate:
         return None
     if candidate in _BUILTIN_MODEL_IDS:
@@ -351,11 +338,6 @@ def map_observed_model_id(concrete: str | None) -> str | None:
     if alias is not None:
         return alias
     return candidate
-
-
-def _has_one_m_variant(base: str) -> bool:
-    with_suffix = f"{base}{_ONE_M_SUFFIX}"
-    return with_suffix in _BUILTIN_MODEL_IDS or with_suffix in CLAUDE_CONTEXT_WINDOWS
 
 
 class ClaudeModelObservation(NamedTuple):
@@ -386,21 +368,23 @@ def observe_claude_model(
         return None
     if selection is not None and not is_claude_model_id(selection):
         return None
-    resolved_base = map_observed_model_id(concrete)
+    resolved_base = catalogue_model_id(concrete)
     if resolved_base is None:
         return None
-    selection_base = _strip_one_m(selection.strip()) if selection else None
+    selection_base = catalogue_model_id(selection)
     if prev_base is None:
         changed = selection_base is not None and resolved_base != selection_base
         reason = "initial_mismatch" if changed else None
     else:
         reason = "switch" if resolved_base != prev_base else None
-    if selection is None or resolved_base != selection_base:
+    if resolved_base != selection_base:
+        # A 1M model keeps the pick's `[1m]` too, since the next model observed may
+        # need it.
         suffix = (
             _ONE_M_SUFFIX
             if selection
             and selection.strip().endswith(_ONE_M_SUFFIX)
-            and _has_one_m_variant(resolved_base)
+            and _runs_one_m(f"{resolved_base}{_ONE_M_SUFFIX}")
             else ""
         )
         adopt_selection: str | None = f"{resolved_base}{suffix}"
@@ -414,12 +398,36 @@ def observe_claude_model(
 
 
 def claude_context_window_for_model(model: str | None) -> int | None:
-    # An unresolved id normalizes to itself, so it has no window rather than a
-    # fabricated default.
-    normalized = normalize_claude_model_id(model)
-    if normalized is None:
+    """The window a ``--model`` selection or a reported model id runs with.
+
+    A family alias, and a Claude id with no readable version, count as current
+    models. An id that names no Claude family has no window.
+    """
+    if not isinstance(model, str) or not (candidate := model.strip()):
         return None
-    return CLAUDE_CONTEXT_WINDOWS.get(normalized)
+    base = _strip_one_m(candidate)
+    suffixed = base != candidate
+    if base in _LONG_CONTEXT or base in CLAUDE_PLAN_SWITCHING_MODELS:
+        return _ONE_M_WINDOW
+    if match := _CLAUDE_ID.search(base):
+        old_major, old_minor, old_family, family, major, minor = match.groups()
+        if (major := major or old_major) is None:
+            return _ONE_M_WINDOW
+        version = (int(major), int(minor or old_minor or 0))
+        windows = _LONG_CONTEXT[family or old_family]
+        if version >= windows.native or (
+            suffixed and windows.suffixed is not None and version >= windows.suffixed
+        ):
+            return _ONE_M_WINDOW
+        return _STANDARD_WINDOW
+    # A custom id that names a family gets 1M only when asked for it.
+    if claude_model_family(base) in _LONG_CONTEXT:
+        return _ONE_M_WINDOW if suffixed else _STANDARD_WINDOW
+    return None
+
+
+def _runs_one_m(model: str) -> bool:
+    return claude_context_window_for_model(model) == _ONE_M_WINDOW
 
 
 # A pure "selected model id -> context window tokens" lookup. The static
@@ -434,27 +442,26 @@ def configured_context_windows(
 ) -> dict[str, int]:
     """Map configured model ids to their operator-declared context window.
 
-    Only entries carrying a non-null ``context_window`` contribute; the static
-    built-in catalogue (windows unset) never does. ``extra_models`` is overlaid
-    last so it wins a collision with the replacement-style ``models`` list, the
-    same precedence ``merge_model_catalogue`` uses.
+    An entry's window also covers its equivalent ids in ``models`` merged with
+    ``extra_models``. Built-in entries declare no window.
     """
-    mapping: dict[str, int] = {}
-    for option in (*models, *extra_models):
-        if option.context_window is not None:
-            mapping[option.id.strip()] = option.context_window
-    return mapping
+    rows = link_equivalent_ids(
+        merge_model_catalogue(list(models), list(extra_models)), _ALIAS_TARGETS
+    )
+    return {
+        model_id.strip(): row.context_window
+        for row in rows
+        if row.context_window is not None
+        for model_id in (row.id, *row.equivalent_ids)
+    }
 
 
 def resolve_claude_context_window(
     model: str | None, configured: Mapping[str, int]
 ) -> int | None:
-    """Resolve ``model``'s window: exact configured id first, then static table.
+    """``model``'s window: the one configured for that exact id, else the built-in one.
 
-    An exact configured id wins over built-in inference (letting an operator
-    override a built-in through replacement semantics); otherwise the static
-    resolver applies, and an id neither source knows resolves to ``None`` rather
-    than a fabricated default.
+    ``None`` when neither knows the id.
     """
     if isinstance(model, str):
         window = configured.get(model.strip())
@@ -499,105 +506,146 @@ def resolve_import_model_id(
 
 # Catalogue boundaries from the official changelog (anthropics/claude-code) and the CLI
 # binaries; when the first build shipping a model follows a skipped version, the skipped
-# version is the boundary. Only the affected family differs across each. The
-# introduction boundaries carry no rollback: a CLI below them is still offered the
-# model, so `fable` reaches builds older than 2.1.170.
-#   2.1.154  Opus 4.8 introduced      (unhandled)
-#   2.1.170  Fable 5 introduced       (unhandled)
-#   2.1.197  `sonnet` becomes Sonnet 5
-#   2.1.219  `opus` becomes Opus 5
-#   2.1.257  `fable` becomes Fable 5.1
-#   2.1.279  `opus` becomes Opus 5.5
-#   2.1.284  `sonnet` becomes Sonnet 5.5
-#   2.1.321  `fable` becomes Fable 5.2
+# version is the boundary. The introductions of Opus 4.8 (2.1.154) and Fable 5
+# (2.1.170) have no boundary, so a CLI below them is still offered the model.
+
+# `sonnet` becomes Sonnet 5.
 SONNET5_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 197)
+# `opus` becomes Opus 5.
 OPUS5_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 219)
+# `fable` becomes Fable 5.1.
 FABLE51_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 257)
+# `opus` becomes Opus 5.5.
 OPUS55_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 279)
+# `sonnet` becomes Sonnet 5.5.
 SONNET55_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 284)
+# `haiku` becomes Haiku 5.5.
+HAIKU55_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 293)
+# `fable` becomes Fable 5.2.
 FABLE52_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 321)
+# `opus` becomes Opus 5.6 and `sonnet` becomes Sonnet 5.6.
+OPUS56_SONNET56_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 354)
 
 
 class _ModelEpoch(NamedTuple):
-    """What an alias swap looks like to CLI builds older than ``min_version``.
-
-    ``labels`` relabels the affected alias ids, ``efforts`` narrows their ladder, and
-    ``default_effort`` resets their default.
-    ``drop`` removes the pinned ids the relabelled alias now duplicates; the pin goes
-    rather than the alias so the default selection, an alias id, stays valid.
-    """
+    """What an alias swap looks like to CLI builds older than ``min_version``."""
 
     min_version: tuple[int, ...]
-    labels: Mapping[str, str]
-    drop: frozenset[str]
+    """The first build without the rollback."""
+    targets: Mapping[str, str]
+    """What each affected alias runs on older builds. The alias takes that pinned
+    model's label and the pin's row goes, so the default selection, an alias id,
+    stays valid."""
     efforts: tuple[str, ...] | None = None
+    """The affected alias's effort ladder there, if narrower. An empty one, for a
+    model with no effort knob, also clears the default."""
     default_effort: str | None = None
+    """The affected alias's default effort there, if different."""
 
 
 # Newest first, applied cumulatively, so a build below several boundaries gets every
 # rollback.
 _CLAUDE_MODEL_EPOCHS: tuple[_ModelEpoch, ...] = (
     _ModelEpoch(
+        min_version=OPUS56_SONNET56_MIN_CLI_VERSION,
+        targets={"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"},
+    ),
+    _ModelEpoch(
         min_version=FABLE52_MIN_CLI_VERSION,
-        labels={"fable": "Fable 5.1", "fable[1m]": "Fable 5.1 (1M context)"},
-        drop=frozenset({"claude-fable-5-1", "claude-fable-5-1[1m]"}),
+        targets={"fable": "claude-fable-5-1"},
         default_effort="high",
     ),
     _ModelEpoch(
+        min_version=HAIKU55_MIN_CLI_VERSION,
+        targets={"haiku": "claude-haiku-4-5"},
+        efforts=(),
+    ),
+    _ModelEpoch(
         min_version=SONNET55_MIN_CLI_VERSION,
-        labels={"sonnet": "Sonnet 5", "sonnet[1m]": "Sonnet 5 (1M context)"},
-        drop=frozenset({"claude-sonnet-5", "claude-sonnet-5[1m]"}),
+        targets={"sonnet": "claude-sonnet-5"},
         # Sonnet 5 accepts the full ladder, as Sonnet 5.5 does, but defaults to high.
         default_effort="high",
     ),
     _ModelEpoch(
         min_version=OPUS55_MIN_CLI_VERSION,
-        labels={"opus": "Opus 5", "opus[1m]": "Opus 5 (1M context)"},
-        drop=frozenset({"claude-opus-5", "claude-opus-5[1m]"}),
+        targets={"opus": "claude-opus-5"},
         # Opus 5 accepts the full ladder, as Opus 5.5 does, but defaults to high.
         default_effort="high",
     ),
     _ModelEpoch(
         min_version=FABLE51_MIN_CLI_VERSION,
-        labels={"fable": "Fable 5", "fable[1m]": "Fable 5 (1M context)"},
-        drop=frozenset({"claude-fable-5", "claude-fable-5[1m]"}),
+        targets={"fable": "claude-fable-5"},
         # No `efforts`: Fable 5 accepts the full ladder, as Fable 5.1 does.
     ),
     _ModelEpoch(
         min_version=OPUS5_MIN_CLI_VERSION,
-        labels={"opus": "Opus 4.8", "opus[1m]": "Opus 4.8 (1M context)"},
-        drop=frozenset({"claude-opus-4-8", "claude-opus-4-8[1m]"}),
+        targets={"opus": "claude-opus-4-8"},
         # No `efforts`: Opus 4.8 is in none of the capability lists, as Opus 5 is not.
     ),
     _ModelEpoch(
         min_version=SONNET5_MIN_CLI_VERSION,
-        labels={"sonnet": "Sonnet 4.6", "sonnet[1m]": "Sonnet 4.6 (1M context)"},
-        drop=frozenset({"claude-sonnet-4-6", "claude-sonnet-4-6[1m]"}),
+        targets={"sonnet": "claude-sonnet-4-6"},
         # Sonnet 4.6 is in `xhigh_effort` but not `max_effort` (2.1.196 binary).
         efforts=tuple(level for level in CLAUDE_EFFORT_LEVELS if level != "xhigh"),
     ),
 )
 
 
+def _epochs_predating(version: tuple[int, ...] | None) -> Iterator[_ModelEpoch]:
+    """The boundaries a build at ``version`` is older than, newest first."""
+    if version is None:
+        return iter(())
+    return (epoch for epoch in _CLAUDE_MODEL_EPOCHS if version < epoch.min_version)
+
+
+def claude_alias_targets(version: tuple[int, ...] | None) -> dict[str, str]:
+    """The full id each family alias runs on a CLI at ``version``."""
+    targets = _ALIAS_TARGETS.copy()
+    for epoch in _epochs_predating(version):
+        targets.update(epoch.targets)
+    return targets
+
+
 def _roll_back(
-    offering: tuple[BackendModelOption, ...], epoch: _ModelEpoch
+    rows: tuple[BackendModelOption, ...], epoch: _ModelEpoch
 ) -> tuple[BackendModelOption, ...]:
-    """``offering`` as builds older than ``epoch.min_version`` see it."""
+    """``rows`` as builds older than ``epoch.min_version`` see them."""
+    pins = frozenset(epoch.targets.values())
     rolled: list[BackendModelOption] = []
-    for option in offering:
-        if option.id in epoch.drop:
+    for option in rows:
+        if option.id in pins:
             continue
-        label = epoch.labels.get(option.id)
-        if label is None:
+        target = epoch.targets.get(option.id)
+        if target is None:
             rolled.append(option)
             continue
-        update: dict[str, str | list[str]] = {"label": label}
+        update: dict[str, str | list[str] | None] = {"label": _MODEL_LABELS[target]}
         if epoch.efforts is not None:
             update["supported_efforts"] = list(epoch.efforts)
+            if not epoch.efforts:
+                update["default_effort"] = None
         if epoch.default_effort is not None:
             update["default_effort"] = epoch.default_effort
         rolled.append(option.model_copy(update=update))
     return tuple(rolled)
+
+
+def _with_one_m_rows(
+    rows: tuple[BackendModelOption, ...], alias_targets: Mapping[str, str]
+) -> Iterator[BackendModelOption]:
+    """Follow each row whose model needs ``[1m]`` for 1M with its 1M-context row."""
+    for option in rows:
+        yield option
+        model = alias_targets.get(option.id, option.id)
+        if not _runs_one_m(model) and _runs_one_m(f"{model}{_ONE_M_SUFFIX}"):
+            yield option.model_copy(
+                update={
+                    "id": f"{option.id}{_ONE_M_SUFFIX}",
+                    "label": f"{option.label} (1M context)",
+                    "description": f"{option.description}, long sessions",
+                    "is_default": False,
+                }
+            )
 
 
 def claude_models_for_version(
@@ -609,11 +657,11 @@ def claude_models_for_version(
     binary, unparsable output, ...) -- callers should treat that as "assume
     latest" and get the current catalogue.
     """
-    if version is None:
-        return DEFAULT_CLAUDE_MODELS
-    offering = DEFAULT_CLAUDE_MODELS
-    for epoch in _CLAUDE_MODEL_EPOCHS:
-        if version >= epoch.min_version:
-            break
-        offering = _roll_back(offering, epoch)
-    return offering
+    rows = _CLAUDE_MODELS
+    for epoch in _epochs_predating(version):
+        rows = _roll_back(rows, epoch)
+    return tuple(_with_one_m_rows(rows, claude_alias_targets(version)))
+
+
+DEFAULT_CLAUDE_MODELS: tuple[BackendModelOption, ...] = claude_models_for_version(None)
+_BUILTIN_MODEL_IDS: frozenset[str] = frozenset(opt.id for opt in DEFAULT_CLAUDE_MODELS)

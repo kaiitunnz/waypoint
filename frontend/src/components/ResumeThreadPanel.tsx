@@ -15,6 +15,7 @@ import {
   type EnvEntry,
   recordToEntries,
 } from "@waypoint/web-core/launch/env";
+import { modelChoices } from "@waypoint/web-core/launch/models";
 import {
   type AgentThread,
   canDeleteThread,
@@ -260,13 +261,14 @@ export function ResumeThreadPanel({
             value={selectedModel ?? ""}
             onChange={(event) => setSelectedModel(event.target.value)}
           >
-            {modelOptions
-              .filter((option) => !option.hidden)
-              .map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
+            {modelChoices(
+              modelOptions.filter((option) => !option.hidden),
+              selectedModel,
+            ).map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
           </select>
         </label>
       ) : null}

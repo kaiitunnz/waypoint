@@ -132,6 +132,20 @@ describe("effortOptions", () => {
     expect(gates({ model: null }).effortOptions).toEqual(["low", "high"]);
     expect(gates({ model: null, models: [model("a", ["low"]), model("b", ["low", "max"])] }).effortOptions).toEqual(["low", "max"]);
   });
+
+  it("is that of the row a saved pick is equivalent to", () => {
+    const saved = (id: string, efforts: string[]) => [{ ...model(id, efforts), equivalent_ids: [`${id}[1m]`] }, model("other", ["max"])];
+    expect(gates({ models: saved("opus", ["low", "high"]), model: "opus[1m]" })).toMatchObject({
+      showModel: true,
+      showEffort: true,
+      effortOptions: ["low", "high"],
+    });
+    expect(gates({ models: saved("haiku", []), model: "haiku[1m]", effort: null })).toMatchObject({
+      showModel: true,
+      showEffort: false,
+      effortOptions: [],
+    });
+  });
 });
 
 describe("account profile", () => {

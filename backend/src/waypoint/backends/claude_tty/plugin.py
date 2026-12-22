@@ -129,6 +129,7 @@ from waypoint.schemas import (
     SessionRecord,
     SessionSource,
     SessionStatus,
+    find_model_option,
 )
 from waypoint.transports.base import TransportAdapter
 
@@ -488,17 +489,12 @@ class ClaudeTtyPlugin:
                     break
         else:
             default_model_id = default_model
-        default_model_label: str | None = None
-        if default_model_id:
-            for opt in models:
-                if opt.id == default_model_id:
-                    default_model_label = opt.label
-                    break
+        default_option = find_model_option(models, default_model_id)
         return {
             "backend": self.id,
             "models": options,
             "default_model_id": default_model_id,
-            "default_model_label": default_model_label,
+            "default_model_label": default_option.label if default_option else None,
             "default_effort": config.default_effort,
             "supports_free_text": True,
             "effort_levels": list(CLAUDE_EFFORT_LEVELS),

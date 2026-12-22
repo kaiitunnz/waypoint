@@ -1757,7 +1757,12 @@ def _warn_unknown_model(
         catalog = client.list_models(backend, launch_target_id=launch_target_id)
     except WaypointError:
         return
-    ids = {m.get("id") for m in catalog.get("models", []) if m.get("id")}
+    ids = {
+        model_id
+        for m in catalog.get("models", [])
+        for model_id in (m.get("id"), *m.get("equivalent_ids", []))
+        if model_id
+    }
     if not ids or model in ids:
         return
     if catalog.get("supports_free_text"):

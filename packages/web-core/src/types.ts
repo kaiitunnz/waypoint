@@ -890,6 +890,8 @@ export interface BackendModelOption {
   // [] = no effort knob, list = the accepted set.
   supported_efforts?: string[] | null;
   default_effort?: string | null;
+  // Other ids that pick this same model, such as a saved `opus[1m]` for `opus`.
+  equivalent_ids?: string[];
 }
 
 export interface BackendModelListResponse {

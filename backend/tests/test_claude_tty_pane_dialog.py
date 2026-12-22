@@ -944,7 +944,7 @@ def test_freetext_answer_field_below_footer_classifies() -> None:
 
 def test_queued_messages_with_no_dialog_do_not_classify() -> None:
     # The no-dialog counterpart: queued messages sit in the transcript flow above
-    # the *true* composer (the dim "Press up to edit queued messages" ghost),
+    # the *true* composer (the "Press up to edit queued messages" ghost),
     # whose status footer is present below it. No dialog footer rests under the
     # trailing run, so the region bounds at the true composer and stays OTHER.
     screen = "\n".join(
@@ -1041,7 +1041,7 @@ def test_composer_is_empty_when_no_prompt_found() -> None:
 
 
 def test_composer_is_empty_for_idle_placeholder() -> None:
-    # An idle composer renders dim ghost placeholder text after the prompt
+    # An idle composer renders ghost placeholder text after the prompt
     # (e.g. ``❯ Try "fix typecheck errors"``); it is empty for submit-confirm
     # purposes, so the confirm loop must not keep firing Enter at it.
     assert composer_is_empty(_load("ready.txt")) is True
@@ -1575,6 +1575,16 @@ def test_the_queued_hint_is_known_by_its_words(
     assert composer_is_empty(screen)
     assert not composer_holds_input(screen)
     assert (typed := composer_input(screen)) is not None and typed.clear
+
+
+def test_a_prompt_without_a_frame_is_read_by_its_words() -> None:
+    lines = _load("composer_light_queued.txt").splitlines()
+    # A sent message's echo, grey like the hint below it.
+    echo = lines[0]
+    prompt = next(line for line in lines if _QUEUED_HINT in line)
+
+    assert not composer_is_empty(echo)
+    assert composer_is_empty(f"{echo}\n{prompt}")
 
 
 def test_the_idle_hint_is_known_by_its_words_without_escapes() -> None:

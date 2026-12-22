@@ -37,9 +37,11 @@ _EXTENDED_COLOURS = frozenset({38, 48, 58})
 
 
 class _Cell(NamedTuple):
+    # The printed character or line break.
     char: str
     # Drawn dim or grey.
     ghost: bool
+    # Drawn in inverse video, as a TUI draws its own cursor.
     inverse: bool
 
 
@@ -89,9 +91,10 @@ def blank_ghost(text: str) -> str:
                 elif code == _DEFAULT_FOREGROUND or code in _HUES:
                     grey = False
                 index += 1
+    cells.append(_Cell("", ghost=False, inverse=False))
     return "".join(
         " " if cell.ghost or (cell.inverse and after.ghost) else cell.char
-        for cell, after in pairwise([*cells, _Cell("", ghost=False, inverse=False)])
+        for cell, after in pairwise(cells)
     )
 
 

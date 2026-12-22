@@ -27,6 +27,11 @@ from waypoint.backends.pane_text import blank_ghost
             "abcde",
         ),
         ("\x1b[48;5;240mon\x1b[48;2;95;95;95m grey\x1b[100m", "on grey"),
+        (
+            "\x1b[38;5;8ma\x1b[38;5;59mb\x1b[38;5;102mc\x1b[38;5;145md"
+            "\x1b[38;5;188me\x1b[38;5;232mf\x1b[38;5;255mg\x1b[38;5;16mh",
+            "       h",
+        ),
     ],
     ids=[
         "ghost-text",
@@ -42,6 +47,7 @@ from waypoint.backends.pane_text import blank_ghost
         "grey-ended-by-a-hue-or-reset",
         "black-and-white-are-not-grey",
         "grey-background",
+        "grey-palette",
     ],
 )
 def test_blank_ghost(screen: str, expected: str) -> None:

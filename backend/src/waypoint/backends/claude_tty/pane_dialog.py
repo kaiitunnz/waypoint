@@ -384,12 +384,12 @@ _QUEUED_PLACEHOLDERS = frozenset(
 )
 
 
-def _is_placeholder(text: str, *, idle: bool) -> bool:
+def _is_placeholder(text: str, *, idle_hint: bool) -> bool:
     """Whether the composer's text after its prompt is a placeholder, known by its
-    words. ``idle`` counts the idle composer's too."""
+    words. ``idle_hint`` counts the idle composer's too."""
     text = " ".join(text.split())
     return text in _QUEUED_PLACEHOLDERS or (
-        idle and text.startswith(_COMPOSER_PLACEHOLDER_PREFIX)
+        idle_hint and text.startswith(_COMPOSER_PLACEHOLDER_PREFIX)
     )
 
 
@@ -499,8 +499,13 @@ class ComposerInput:
         return any(self.hidden)
 
     @property
+    def holds_input(self) -> bool:
+        """Hidden rows are input, whatever the visible ones hold."""
+        return self.overflows or any(self.rows)
+
+    @property
     def clear(self) -> bool:
-        return not (self.shell or self.overflows or any(self.rows))
+        return not (self.shell or self.holds_input)
 
     def holds_stranded(self, text: str) -> bool:
         """Whether ``text``, left by an unconfirmed send, may still be here. Hidden
@@ -567,7 +572,7 @@ def _read_composer(
         typed[0] = typed[0][1:]
     rows = tuple(row.strip() for row in typed)
     # A capture without escapes does not show what is ghost text.
-    if _is_placeholder(" ".join(rows), idle="\x1b" not in screen):
+    if _is_placeholder(" ".join(rows), idle_hint="\x1b" not in screen):
         rows = ()
     return ComposerInput(
         shell=first.startswith("!"), rows=rows, hidden=_hidden_labels(lines, frame)
@@ -633,7 +638,7 @@ def composer_is_empty(screen: str) -> bool:
     after_prompt = prompt_lines[-1].split(_COMPOSER_PROMPT, 1)[1].strip()
     # Only the words tell a placeholder here: with no frame this line may echo a
     # sent message, which most themes draw grey.
-    return after_prompt == "" or _is_placeholder(after_prompt, idle=True)
+    return after_prompt == "" or _is_placeholder(after_prompt, idle_hint=True)
 
 
 def classify(screen: str) -> PaneScreen:
@@ -865,9 +870,7 @@ def composer_holds_input(screen: str) -> bool:
     frame = _live_composer_frame(lines)
     if frame is None or shows_blocking_dialog(screen):
         return False
-    held = _read_composer(screen, lines, frame)
-    # Hidden rows are input, whatever the visible ones hold.
-    return held.overflows or any(held.rows)
+    return _read_composer(screen, lines, frame).holds_input
 
 
 def shows_blocking_dialog(screen: str) -> bool:

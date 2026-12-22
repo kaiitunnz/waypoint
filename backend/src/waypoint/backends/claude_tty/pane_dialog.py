@@ -556,14 +556,6 @@ def composer_input(screen: str) -> ComposerInput | None:
     lines = _plain_lines(screen)
     if (frame := _drawn_frame(lines)) is None:
         return None
-    return _read_composer(screen, lines, frame)
-
-
-def _read_composer(
-    screen: str, lines: list[str], frame: tuple[int, int]
-) -> ComposerInput:
-    """What the composer framed by ``frame`` in ``lines``, the plain rows of
-    ``screen``, holds."""
     top, bottom = frame
     first = lines[top + 1]
     typed = _plain_lines(blank_ghost(screen))[top + 1 : bottom]
@@ -571,7 +563,6 @@ def _read_composer(
     if first.startswith(_COMPOSER_PREFIXES):
         typed[0] = typed[0][1:]
     rows = tuple(row.strip() for row in typed)
-    # A capture without escapes does not show what is ghost text.
     if _is_placeholder(" ".join(rows), idle_hint="\x1b" not in screen):
         rows = ()
     return ComposerInput(
@@ -866,11 +857,8 @@ def composer_holds_input(screen: str) -> bool:
     Read from the framed composer only: a panel replaces it, and earlier prompts
     echo above with the same ``❯`` glyph.
     """
-    lines = _plain_lines(screen)
-    frame = _live_composer_frame(lines)
-    if frame is None or shows_blocking_dialog(screen):
-        return False
-    return _read_composer(screen, lines, frame).holds_input
+    typed = composer_input(screen)
+    return typed is not None and typed.holds_input and not shows_blocking_dialog(screen)
 
 
 def shows_blocking_dialog(screen: str) -> bool:

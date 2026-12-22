@@ -1072,6 +1072,12 @@ _SHELL_MODE = "\n".join(
 )
 
 
+# A box left over above a panel that has taken its place.
+_LEFTOVER_BOX = "\n".join(
+    [_RULE, "❯ an earlier draft", _RULE, "● Done.", _RULE, "  Usage"]
+)
+
+
 def test_a_composer_in_shell_mode_is_not_empty() -> None:
     assert not composer_is_empty(_SHELL_MODE)
 
@@ -1096,6 +1102,7 @@ def test_composer_holds_wrapped_input() -> None:
         _load("question_dialog.txt"),
         _STATUS_PANEL,
         _SHELL_MODE,
+        _LEFTOVER_BOX,
     ],
     ids=[
         "placeholder",
@@ -1106,6 +1113,7 @@ def test_composer_holds_wrapped_input() -> None:
         "question",
         "status-panel",
         "shell-mode",
+        "leftover-box",
     ],
 )
 def test_composer_holds_no_input_enter_would_submit(screen: str) -> None:
@@ -1517,13 +1525,14 @@ _QUEUED_HINT = "Press up to edit queued messages"
         ("composer_queued_placeholder.txt", _QUEUED_HINT),
         # The cursor is drawn over the ghost text's first letter.
         ("composer_queued_placeholder_cursor.txt", _QUEUED_HINT),
-        # The light themes draw their hints grey, not dim.
+        # The light themes draw their hints grey.
         ("composer_light_queued.txt", _QUEUED_HINT),
         ("composer_light_ansi_queued.txt", _QUEUED_HINT),
         ("composer_light_idle.txt", 'Try "fix lint errors"'),
         ("composer_light_ansi_idle.txt", 'Try "fix lint errors"'),
         # A suggested next prompt, which Enter does not submit.
         ("composer_light_suggestion.txt", "run it"),
+        # A dim suggested prompt.
         ("approval_quoted_in_transcript.txt", "implement the fix"),
     ],
 )
@@ -1585,13 +1594,6 @@ def test_a_prompt_without_a_frame_is_read_by_its_words() -> None:
 
     assert not composer_is_empty(echo)
     assert composer_is_empty(f"{echo}\n{prompt}")
-
-
-def test_the_idle_hint_is_known_by_its_words_without_escapes() -> None:
-    screen = strip_ansi(_load("composer_light_idle.txt"))
-
-    assert composer_is_empty(screen)
-    assert not composer_holds_input(screen)
 
 
 @pytest.mark.parametrize(

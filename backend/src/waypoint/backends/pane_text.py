@@ -7,8 +7,6 @@ rely on. Strip them before any matching.
 """
 
 import re
-from itertools import pairwise
-from typing import NamedTuple
 
 _TAB_AS_SPACES = "    "
 # Control characters would be read as keys (ESC starts a sequence); LF stays.
@@ -25,24 +23,14 @@ _INVERSE = 7
 _NORMAL_INTENSITY = 22
 _INVERSE_OFF = 27
 _FOREGROUND = 38
-_DEFAULT_FOREGROUND = 39
 # The 16-colour foreground that reads as grey.
 _BRIGHT_BLACK = 90
-# The 16-colour foregrounds that do not.
-_HUES = frozenset({*range(30, 38), *range(91, 98)})
+# The other foregrounds one code sets: the rest of the 16 colours and the default.
+_NOT_GREY = frozenset({*range(30, 38), 39, *range(91, 98)})
 # The 256-colour greys: bright black, the colour cube's four and the grey ramp.
 _GREY_PALETTE = frozenset({8, 59, 102, 145, 188, *range(232, 256)})
 # SGR 38/48/58 take a colour as arguments: ``5;n`` or ``2;r;g;b``.
 _EXTENDED_COLOURS = frozenset({38, 48, 58})
-
-
-class _Cell(NamedTuple):
-    # The printed character or line break.
-    char: str
-    # Drawn dim or grey.
-    ghost: bool
-    # Drawn in inverse video, as a TUI draws its own cursor.
-    inverse: bool
 
 
 def strip_ansi(text: str) -> str:
@@ -53,18 +41,24 @@ def blank_ghost(text: str) -> str:
     """``text`` without its escape sequences, its ghost characters as spaces.
 
     TUIs draw ghost text (placeholders, argument hints, suggestions) dim or in a
-    neutral grey, as their theme decides, with a drawn cursor as one inverse
-    character over its first letter, so an inverse character before ghost text is
-    ghost too. Every other character keeps its index in ``strip_ansi(text)``.
+    neutral grey, with a drawn cursor as one inverse character over its first
+    letter, which is blanked with it. Each other character keeps its index in
+    ``strip_ansi(text)``.
     """
-    cells: list[_Cell] = []
+    chars: list[str] = []
     dim = grey = inverse = False
+    # Whether the last character is inverse, as a drawn cursor is.
+    cursor = False
     for token in _TOKEN_RE.finditer(text):
         if (char := token["char"]) is not None:
             # A line break (any that ``splitlines`` honours) carries no
             # attribute, so none is ever blanked.
             printed = char.splitlines() == [char]
-            cells.append(_Cell(char, printed and (dim or grey), printed and inverse))
+            ghost = printed and (dim or grey)
+            if ghost and cursor:
+                chars[-1] = " "
+            chars.append(" " if ghost else char)
+            cursor = printed and inverse
         elif (sgr := token["sgr"]) is not None:
             codes = [int(code or 0) for code in sgr.split(";")]
             index = 0
@@ -88,14 +82,10 @@ def blank_ghost(text: str) -> str:
                     inverse = False
                 elif code == _BRIGHT_BLACK:
                     grey = True
-                elif code == _DEFAULT_FOREGROUND or code in _HUES:
+                elif code in _NOT_GREY:
                     grey = False
                 index += 1
-    cells.append(_Cell("", ghost=False, inverse=False))
-    return "".join(
-        " " if cell.ghost or (cell.inverse and after.ghost) else cell.char
-        for cell, after in pairwise(cells)
-    )
+    return "".join(chars)
 
 
 def _is_grey(colour: list[int]) -> bool:

@@ -2,9 +2,7 @@
 
 import pytest
 
-from waypoint.backends.claude_code.models import (
-    OPUS56_SONNET56_MIN_CLI_VERSION,
-)
+from waypoint.backends.claude_code.models import OPUS56_SONNET56_MIN_CLI_VERSION
 from waypoint.backends.claude_code.plugin import (
     ClaudeCodePluginConfig,
     offered_claude_models,

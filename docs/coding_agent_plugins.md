@@ -485,8 +485,8 @@ with. An entry's `context_window` applies to its equivalent ids too.
 
 Waypoint reads 1M for a session that runs 200K in these cases:
 
-- Claude Code before `2.1.287` on Bedrock, Vertex, Foundry or a gateway, on a model
-  picked without `[1m]`. An `extra_models` entry with id `opus[1m]` offers the
+- Claude Code before `2.1.287` on Bedrock, Vertex, Foundry or a gateway, on a 1M
+  model picked without `[1m]`. An `extra_models` entry with id `opus[1m]` offers the
   suffixed pick.
 - `CLAUDE_CODE_DISABLE_1M_CONTEXT` is set.
 - A `claude_code` (structured) session whose family alias runs an older 200K model

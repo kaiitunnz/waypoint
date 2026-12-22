@@ -72,7 +72,7 @@ _VERSION = r"(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)"
 # ``claude-haiku-4-5@20251001``, ``claude-3-5-haiku``): the family and its version,
 # if it has one.
 _CLAUDE_ID = re.compile(
-    rf"claude-(?:{_VERSION}-({_FAMILIES})" rf"|({_FAMILIES})(?:-{_VERSION})?)"
+    rf"claude-(?:{_VERSION}-({_FAMILIES})|({_FAMILIES})(?:-{_VERSION})?)"
 )
 
 # The full id each family alias runs on a current CLI; the epochs below roll it back.

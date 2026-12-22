@@ -435,8 +435,9 @@ Two `waypoint.yaml` keys shape it (both honored identically by `claude_code` and
 
 - **`extra_models`** — *appends* custom `BackendModelOption` entries to the
   built-in catalogue while keeping the CLI-version gate. An entry whose `id`
-  matches a built-in replaces it in place (relabel / re-effort); net-new ids
-  append in declared order, and a collision logs one line at config load. Use
+  matches a built-in replaces it in place (relabel / re-effort); a new `X[1m]`
+  goes right after `X`, other new ids append in declared order, and a collision
+  logs one line at config load. Use
   it to surface a gateway-served `--model` id (e.g. `kimi-k3[1m]`) as a picker
   option. `default_model_id` may point at an extra id.
 - **`models`** — *replaces* the whole catalogue and opts out of the version
@@ -453,20 +454,40 @@ unchanged; the CLI `waypoint launch --model <id>` free-text passthrough still
 warns without blocking, and the merged catalogue is what the frontend pickers and
 `waypoint models` show.
 
-The catalogue is ordered by family, newest first, with each model's `[1m]` entry
-directly after its base. Alongside the current aliases it pins the previous and
-legacy models the CLI still runs: `claude-opus-5-5` down to `claude-opus-4-5`,
-`claude-sonnet-5-5` down to `claude-sonnet-4-5`, `claude-fable-5-1` / `claude-fable-5`,
-and `claude-haiku-4-5`. The Opus, Sonnet and Fable entries each have a `[1m]` entry
-except `claude-opus-4-5`, which the CLI excludes from long context. `haiku` runs a 1M
-window as it is and has no `[1m]` entry; `claude-haiku-4-5` runs 200K and takes no
-effort level.
+The catalogue is ordered by family, newest first. Alongside the current aliases it
+pins the previous and legacy models the CLI still runs: `claude-opus-5-5` down to
+`claude-opus-4-5`, `claude-sonnet-5-5` down to `claude-sonnet-4-5`,
+`claude-fable-5-1` / `claude-fable-5`, and `claude-haiku-4-5`, which takes no effort
+level.
 Pins use full model names; the CLI's short picker keys (`opus48`, …) are internal
 and rejected by `--model`. Models the CLI remaps to the latest (`claude-opus-4-1`)
 or has retired (`claude-3-5-haiku`) are absent, so a picker entry never runs as a
 different model than it names. Reachability is a runtime property: the
 remap/retirement table is fetched from the server, so a pinned model can start
 remapping without a CLI upgrade.
+
+**1M context.** Opus 4.7 and later, Sonnet 5 and later, Fable and Haiku 5.5 run a
+1M window with or without `[1m]`, and each is listed once, without the suffix.
+Opus 4.6, Sonnet 4.6 and Sonnet 4.5 run 200K, or 1M with `[1m]`, so each has a
+`[1m]` entry after it. Opus 4.5 and Haiku 4.5 run 200K. A `claude-<family>-*` id
+with no readable version, or one newer than the catalogue, counts as 1M. Provider
+spellings (Bedrock, Vertex, release dates) read the same way, and ids outside the
+Claude families are left as they are.
+
+Each option's `equivalent_ids` lists the other ids that pick its model: with and
+without a `[1m]` that changes nothing, and for a family alias the full id it runs.
+An id with its own entry stays with that entry. Validation, the default model
+label, the CLI's `--model` warning and the pickers look an id up by `id`, then by
+`equivalent_ids`, so a preset, session or `default_model_id` saved as `opus[1m]`
+selects `opus`, and keeps the id it was saved with.
+
+Two settings Waypoint does not see leave a listed 1M model at 200K: Claude Code
+before `2.1.287` on Bedrock, Vertex, Foundry or a gateway runs it at 200K without
+`[1m]`, and `CLAUDE_CODE_DISABLE_1M_CONTEXT` holds a session to 200K. An
+`extra_models` entry with id `opus[1m]` lists the suffixed choice again. A
+`claude_code` (structured) session reads a family alias's window from the alias, so
+where the CLI runs an older model for it (an old CLI, or a provider such as Foundry)
+it reads 1M.
 
 Claude Code `2.1.354` and later resolve `opus` to Opus 5.6 and `sonnet` to Sonnet 5.6,
 and `2.1.293` and later resolve `haiku` to Haiku 5.5, each with medium default effort.
@@ -479,8 +500,9 @@ Each release that moves an alias to a new model is an epoch boundary. A CLI olde
 than the boundary sees the alias under the model it resolves to there (below
 `2.1.284`, `sonnet` is Sonnet 5), so the epoch relabels the alias, restores that
 model's effort ladder and default, and drops the pin the alias now duplicates rather
-than listing the model twice. Epochs apply cumulatively, and an older offering is an
-ordered subset of the current one. An `extra_models` entry reusing a pinned id
+than listing the model twice. Epochs apply cumulatively, and an older offering keeps
+the current order; below `2.1.197`, where `sonnet` is Sonnet 4.6, it also has
+`sonnet[1m]`. An `extra_models` entry reusing a pinned id
 replaces it in place on the current epoch, and appends on an epoch that already
 dropped it — reintroducing the duplicate label if it reuses the alias's label. The
 override line logs either way, since collision detection reads the ungated built-in
@@ -951,9 +973,9 @@ already refreshed in-place is not double-broadcast).
 
 The runtime invokes it after an explicit inline model change and after a transport
 switch restores, under the session lifecycle lock and before the state broadcast.
-This is a Claude concern: Claude's catalogue distinguishes `opus[1m]` (1M) from
-`opus`/`claude-opus-5-6` (200K), and the transcript records only the resolved base
-id, so the durable selection is the sole source of the `[1m]` entitlement. Codex
+This is a Claude concern: `claude-sonnet-4-6[1m]` (1M) and `claude-sonnet-4-6`
+(200K) differ only in the selection, since the transcript records the resolved base
+id. Codex
 and OpenCode take their window from the provider directly (Codex's `token_count`
 `model_context_window`, OpenCode's per-model lookup), so they neither implement
 the protocol nor need it.

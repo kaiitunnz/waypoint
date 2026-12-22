@@ -1,4 +1,5 @@
 import type { SessionSettingsController } from "../hooks/useSessionSettings";
+import { findModelOption } from "../launch/models";
 import type { AccountProfile, BackendPermissionMode, SessionRecord } from "../types";
 
 type GateController = Pick<
@@ -63,7 +64,7 @@ export function settingsFieldGates(state: SettingsFieldGateState, options: Setti
   } = state;
   const { openedTransport, permissionModes, isAssistant } = options;
 
-  const selectedModel = models.find((option) => option.id === (model ?? ""));
+  const selectedModel = findModelOption(models, model);
   const effortOptions = selectedModel
     ? // null/undefined efforts mean unknown: offer the agent's full vocabulary.
       selectedModel.supported_efforts == null

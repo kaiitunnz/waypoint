@@ -3,6 +3,7 @@
  * can't drift between call sites.
  */
 
+import { findModelOption } from "./launch/models";
 import type { BackendModelOption } from "./types";
 
 const EFFORT_LABELS: Record<string, string> = {
@@ -50,10 +51,10 @@ function parseClaudeConcreteModelId(id: string): string | null {
  *
  * `resolvedModel` is the concrete id the backend actually ran (e.g.
  * "claude-opus-4-8"); `selectionId` is the user's selection (e.g.
- * "opus[1m]"), used only to reattach the context-window variant the
- * resolved id itself doesn't carry. Returns null when there's no resolved
- * model to show — callers should fall back to their existing
- * selection-label logic.
+ * "sonnet[1m]"). The resolved id carries no `[1m]`, so a selection with one
+ * takes the label of the model's `[1m]` row, which only a model whose window
+ * the suffix changes has. Returns null when there's no resolved model to show —
+ * callers should fall back to their existing selection-label logic.
  */
 export function formatResolvedModelLabel(
   resolvedModel: string | null | undefined,
@@ -63,9 +64,10 @@ export function formatResolvedModelLabel(
   if (!resolvedModel) {
     return null;
   }
-  const catalogLabel = modelOptions.find((opt) => opt.id === resolvedModel)?.label;
-  const base = catalogLabel ?? parseClaudeConcreteModelId(resolvedModel) ?? resolvedModel;
-  return selectionId?.endsWith("[1m]") ? `${base} (1M context)` : base;
+  const bare = resolvedModel.replace(/\[1m\]$/, "");
+  const suffixed = bare !== resolvedModel || selectionId?.endsWith("[1m]") ? findModelOption(modelOptions, `${bare}[1m]`) : undefined;
+  const row = suffixed ?? findModelOption(modelOptions, bare);
+  return row?.label ?? parseClaudeConcreteModelId(resolvedModel) ?? resolvedModel;
 }
 
 // Display label for a stored model id (alias, pinned, or concrete), falling back

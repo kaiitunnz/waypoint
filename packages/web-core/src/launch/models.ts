@@ -1,11 +1,32 @@
 import type { BackendModelOption } from "../types";
 
-// The choices for a model picker: a value not in the list, such as one carried
-// over from older settings, stays choosable.
-export function modelChoices(options: readonly BackendModelOption[], value: string | null): BackendModelOption[] {
-  return value && !options.some((option) => option.id === value)
-    ? [{ id: value, label: `Custom · ${value}`, description: null }, ...options]
-    : [...options];
+// The option `value` picks: its own, else one it is equivalent to.
+export function findModelOption(options: readonly BackendModelOption[], value: string | null | undefined): BackendModelOption | undefined {
+  if (!value) return undefined;
+  return options.find((option) => option.id === value) ?? options.find((option) => option.equivalent_ids?.includes(value));
+}
+
+// The choices for a model picker. The row that `value`, or else the `saved` pick, finds by an
+// equivalent id takes that id here, so it shows as selected and choosing it keeps the pick as it
+// is stored. A value no row knows, such as one carried over from older settings, stays choosable.
+export function modelChoices(
+  options: readonly BackendModelOption[],
+  value: string | null,
+  saved: string | null = value,
+): BackendModelOption[] {
+  const rows = [...options];
+  const taken = new Set<number>();
+  for (const pick of [value, saved]) {
+    const match = findModelOption(options, pick);
+    if (!pick || !match) continue;
+    const index = options.indexOf(match);
+    if (taken.has(index)) continue;
+    taken.add(index);
+    rows[index] = { ...match, id: pick };
+  }
+  return value && !findModelOption(options, value)
+    ? [{ id: value, label: `Custom · ${value}`, description: null }, ...rows]
+    : rows;
 }
 
 // The effort choices, led by the current level when the options lack it.
@@ -28,7 +49,7 @@ export function effortLevelsFor(
   defaultModelId: string | null,
 ): string[] {
   const resolved = model || defaultModelId;
-  const entry = resolved ? models.find((option) => option.id === resolved) : undefined;
+  const entry = findModelOption(models, resolved);
   if (entry) return [...(entry.supported_efforts ?? effortLevels)];
   return [...new Set(models.flatMap((option) => option.supported_efforts ?? []))];
 }

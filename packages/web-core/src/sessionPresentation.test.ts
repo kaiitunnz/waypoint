@@ -124,6 +124,7 @@ describe("agentModelLabel", () => {
   it("reads the resolved model, a Claude alias or a bare id", () => {
     expect(shortModelLabel(session({ resolved_model: "claude-opus-4-8", model: "opus[1m]" }))).toBe("Opus 4.8");
     expect(shortModelLabel(session({ model: "opus[1m]" }))).toBe("Opus");
+    expect(shortModelLabel(session({ resolved_model: "opus", model: "opus[1m]" }))).toBe("Opus");
     expect(shortModelLabel(session({ model: "google/gemini-3.1-pro-preview" }))).toBe("gemini-3.1-pro-preview");
     expect(shortModelLabel(session({ model: "gpt-6.2-sol" }))).toBe("gpt-6.2-sol");
     expect(shortModelLabel(session())).toBeNull();

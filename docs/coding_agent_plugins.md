@@ -481,7 +481,7 @@ label, the CLI's `--model` warning and the pickers look an id up by `id`, then b
 `equivalent_ids`, so a preset, session or `default_model_id` saved as `opus[1m]`
 selects `opus`, and keeps the id it was saved with.
 
-Two settings Waypoint does not see leave a listed 1M model at 200K: Claude Code
+Two cases Waypoint does not see leave a listed 1M model at 200K: Claude Code
 before `2.1.287` on Bedrock, Vertex, Foundry or a gateway runs it at 200K without
 `[1m]`, and `CLAUDE_CODE_DISABLE_1M_CONTEXT` holds a session to 200K. An
 `extra_models` entry with id `opus[1m]` lists the suffixed choice again. A

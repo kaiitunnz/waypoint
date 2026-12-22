@@ -51,9 +51,9 @@ class _LongContext(NamedTuple):
     """The first versions of a family with a 1M context window."""
 
     native: tuple[int, int]
-    """Runs 1M with or without ``[1m]``."""
+    """The first version that runs 1M with or without ``[1m]``."""
     suffixed: tuple[int, int] | None
-    """Runs 1M when asked for it with ``[1m]``, below ``native``."""
+    """The first version that runs 1M only when asked with ``[1m]``, if any."""
 
 
 _LONG_CONTEXT: dict[str, _LongContext] = {
@@ -63,6 +63,8 @@ _LONG_CONTEXT: dict[str, _LongContext] = {
     "fable": _LongContext(native=(5, 0), suffixed=None),
 }
 
+_FAMILIES = "|".join(_LONG_CONTEXT)
+
 # A model version: the major, and the minor where given. An eight-digit date is not
 # a version part.
 _VERSION = r"(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)"
@@ -70,8 +72,7 @@ _VERSION = r"(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)"
 # ``claude-haiku-4-5@20251001``, ``claude-3-5-haiku``): the family and its version,
 # if it has one.
 _CLAUDE_ID = re.compile(
-    rf"claude-(?:{_VERSION}-(opus|sonnet|haiku|fable)"
-    rf"|(opus|sonnet|haiku|fable)(?:-{_VERSION})?)"
+    rf"claude-(?:{_VERSION}-({_FAMILIES})" rf"|({_FAMILIES})(?:-{_VERSION})?)"
 )
 
 # The full id each family alias runs on a current CLI; the epochs below roll it back.
@@ -160,8 +161,8 @@ _LEGACY_CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
     ),
 )
 
-# Grouped by family, newest first. A model that takes `[1m]` also gets a row for it,
-# derived by `_with_one_m_rows`.
+# Grouped by family, newest first. A model that needs `[1m]` for 1M also gets a row
+# for it, derived by `_with_one_m_rows`.
 _CLAUDE_MODELS: tuple[BackendModelOption, ...] = (
     BackendModelOption(
         id="opus",
@@ -238,7 +239,7 @@ def link_equivalent_ids(
         target = alias_targets.get(bare, bare)
         sibling = f"{bare}{_ONE_M_SUFFIX}" if option.id == bare else bare
         suffixes: tuple[str, ...] = (option.id[len(bare) :],)
-        if sibling not in own and _has_native_one_m(target):
+        if sibling not in own and _runs_one_m(target):
             suffixes = ("", _ONE_M_SUFFIX)
         spellings = [
             f"{model}{suffix}"
@@ -264,44 +265,14 @@ def overridden_builtin_ids(extra: list[BackendModelOption]) -> list[str]:
     return [opt.id for opt in extra if opt.id in _BUILTIN_MODEL_IDS]
 
 
-_SNAPSHOT_DATE = re.compile(r"-\d{8}$")
-
-
-def _drop_snapshot_date(model: str) -> str:
-    """``model`` without its release date, when the rest names a catalogued model.
-
-    The CLI reports some models with one (``claude-haiku-4-5-20251001``).
-    """
-    undated = _SNAPSHOT_DATE.sub("", model)
-    return undated if undated in CLAUDE_MODEL_ALIASES else model
-
-
-def _resolve_claude_model_base(candidate: str) -> str:
-    normalized = CLAUDE_MODEL_ALIASES.get(candidate)
-    if normalized is not None:
-        return normalized
-    if candidate.startswith("claude-opus-"):
-        return "opus"
-    if candidate.startswith("claude-sonnet-"):
-        return "sonnet"
-    if candidate.startswith("claude-haiku-"):
-        return "haiku"
-    if candidate.startswith("claude-fable-"):
-        return "fable"
-    # Backward-compat safety net: any historical or unknown model id that
-    # merely mentions a family name still resolves to that family, so
-    # resumed sessions with concrete ids we've never seen keep working.
-    lowered = candidate.lower()
-    for family in ("opus", "sonnet", "haiku", "fable"):
-        if family in lowered:
-            return family
-    return candidate
-
-
 def claude_model_family(model: str | None) -> str | None:
     if model is None or not (candidate := model.strip()):
         return None
-    return _resolve_claude_model_base(_strip_one_m(candidate)).split("[", 1)[0]
+    base = _strip_one_m(candidate)
+    # An id that mentions a family resolves to it, so a resumed session on an
+    # unlisted concrete id keeps working.
+    lowered = base.lower()
+    return next((f for f in _LONG_CONTEXT if f in lowered), base.split("[", 1)[0])
 
 
 # Free-form --model selections that switch the running model across a turn (e.g.
@@ -338,17 +309,27 @@ def is_claude_model_id(model: str | None) -> bool:
     )
 
 
-def map_observed_model_id(concrete: str | None) -> str | None:
-    """Map a model id, as a transcript reports it or a session selects it, to a
-    base catalogue id.
+_SNAPSHOT_DATE = re.compile(r"-\d{8}$")
 
-    Returns a selectable catalogue id without the ``[1m]`` suffix; ``None`` for a
-    blank input, and an unrecognized id round-trips unchanged. The pinned-id
-    check precedes the alias lookup so a legacy id keeps its distinct identity.
+
+def _drop_snapshot_date(model: str) -> str:
+    """``model`` without its release date, when the rest names a catalogued model.
+
+    The CLI reports some models with one (``claude-haiku-4-5-20251001``).
     """
-    if not isinstance(concrete, str):
+    undated = _SNAPSHOT_DATE.sub("", model)
+    return undated if undated in CLAUDE_MODEL_ALIASES else model
+
+
+def catalogue_model_id(model: str | None) -> str | None:
+    """The catalogue id, without ``[1m]``, for a reported or selected model id.
+
+    ``None`` for a blank input; an unrecognized id round-trips unchanged. The
+    pinned-id check precedes the alias lookup so a legacy id keeps its identity.
+    """
+    if not isinstance(model, str):
         return None
-    candidate = _drop_snapshot_date(_strip_one_m(concrete.strip()))
+    candidate = _drop_snapshot_date(_strip_one_m(model.strip()))
     if not candidate:
         return None
     if candidate in _BUILTIN_MODEL_IDS:
@@ -387,24 +368,23 @@ def observe_claude_model(
         return None
     if selection is not None and not is_claude_model_id(selection):
         return None
-    resolved_base = map_observed_model_id(concrete)
+    resolved_base = catalogue_model_id(concrete)
     if resolved_base is None:
         return None
-    selection_base = map_observed_model_id(selection)
+    selection_base = catalogue_model_id(selection)
     if prev_base is None:
         changed = selection_base is not None and resolved_base != selection_base
         reason = "initial_mismatch" if changed else None
     else:
         reason = "switch" if resolved_base != prev_base else None
-    if selection is None or resolved_base != selection_base:
-        # A 1M model keeps the pick's `[1m]` too: the next model observed may
-        # need it, and the rows find the suffixed id.
+    if resolved_base != selection_base:
+        # A 1M model keeps the pick's `[1m]` too, since the next model observed may
+        # need it.
         suffix = (
             _ONE_M_SUFFIX
             if selection
             and selection.strip().endswith(_ONE_M_SUFFIX)
-            and claude_context_window_for_model(f"{resolved_base}{_ONE_M_SUFFIX}")
-            == _ONE_M_WINDOW
+            and _runs_one_m(f"{resolved_base}{_ONE_M_SUFFIX}")
             else ""
         )
         adopt_selection: str | None = f"{resolved_base}{suffix}"
@@ -421,8 +401,7 @@ def claude_context_window_for_model(model: str | None) -> int | None:
     """The window a ``--model`` selection or a reported model id runs with.
 
     A family alias, and a Claude id with no readable version, count as current
-    models. An id that names no Claude family has no window rather than a
-    fabricated default.
+    models. An id that names no Claude family has no window.
     """
     if not isinstance(model, str) or not (candidate := model.strip()):
         return None
@@ -447,17 +426,8 @@ def claude_context_window_for_model(model: str | None) -> int | None:
     return None
 
 
-def _has_native_one_m(model: str) -> bool:
-    """``model`` runs a 1M window with or without ``[1m]``."""
+def _runs_one_m(model: str) -> bool:
     return claude_context_window_for_model(model) == _ONE_M_WINDOW
-
-
-def _takes_one_m_suffix(model: str) -> bool:
-    """``model`` runs a 1M window only when asked for it with ``[1m]``."""
-    return (
-        not _has_native_one_m(model)
-        and claude_context_window_for_model(f"{model}{_ONE_M_SUFFIX}") == _ONE_M_WINDOW
-    )
 
 
 # A pure "selected model id -> context window tokens" lookup. The static
@@ -472,15 +442,12 @@ def configured_context_windows(
 ) -> dict[str, int]:
     """Map configured model ids to their operator-declared context window.
 
-    Only entries carrying a non-null ``context_window`` contribute; the static
-    built-in catalogue (windows unset) never does. An entry's window covers the
-    ids equivalent to it in the catalogue the pickers use: ``models``, else the
-    built-ins, with ``extra_models`` merged in.
+    An entry's window also covers its equivalent ids in ``models`` merged with
+    ``extra_models``. Built-in entries declare no window.
     """
-    catalogue = merge_model_catalogue(
-        list(models) or list(DEFAULT_CLAUDE_MODELS), list(extra_models)
+    rows = link_equivalent_ids(
+        merge_model_catalogue(list(models), list(extra_models)), _ALIAS_TARGETS
     )
-    rows = link_equivalent_ids(catalogue, _ALIAS_TARGETS)
     return {
         model_id.strip(): row.context_window
         for row in rows
@@ -492,13 +459,9 @@ def configured_context_windows(
 def resolve_claude_context_window(
     model: str | None, configured: Mapping[str, int]
 ) -> int | None:
-    """Resolve ``model``'s window: exact configured id first, else by its family and
-    version.
+    """``model``'s window: the one configured for that exact id, else the built-in one.
 
-    An exact configured id wins over built-in inference (letting an operator
-    override a built-in through replacement semantics); otherwise the static
-    resolver applies, and an id neither source knows resolves to ``None`` rather
-    than a fabricated default.
+    ``None`` when neither knows the id.
     """
     if isinstance(model, str):
         window = configured.get(model.strip())
@@ -543,26 +506,24 @@ def resolve_import_model_id(
 
 # Catalogue boundaries from the official changelog (anthropics/claude-code) and the CLI
 # binaries; when the first build shipping a model follows a skipped version, the skipped
-# version is the boundary. Each epoch changes only the aliases it names. The
-# introduction boundaries carry no rollback: a CLI below them is still offered the
-# model, so `fable` reaches builds older than 2.1.170.
-#   2.1.154  Opus 4.8 introduced      (unhandled)
-#   2.1.170  Fable 5 introduced       (unhandled)
-#   2.1.197  `sonnet` becomes Sonnet 5
-#   2.1.219  `opus` becomes Opus 5
-#   2.1.257  `fable` becomes Fable 5.1
-#   2.1.279  `opus` becomes Opus 5.5
-#   2.1.284  `sonnet` becomes Sonnet 5.5
-#   2.1.293  `haiku` becomes Haiku 5.5
-#   2.1.321  `fable` becomes Fable 5.2
-#   2.1.354  `opus` becomes Opus 5.6, `sonnet` becomes Sonnet 5.6
+# version is the boundary. The introductions of Opus 4.8 (2.1.154) and Fable 5
+# (2.1.170) have no boundary, so a CLI below them is still offered the model.
+
+# `sonnet` becomes Sonnet 5.
 SONNET5_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 197)
+# `opus` becomes Opus 5.
 OPUS5_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 219)
+# `fable` becomes Fable 5.1.
 FABLE51_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 257)
+# `opus` becomes Opus 5.5.
 OPUS55_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 279)
+# `sonnet` becomes Sonnet 5.5.
 SONNET55_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 284)
+# `haiku` becomes Haiku 5.5.
 HAIKU55_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 293)
+# `fable` becomes Fable 5.2.
 FABLE52_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 321)
+# `opus` becomes Opus 5.6 and `sonnet` becomes Sonnet 5.6.
 OPUS56_SONNET56_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 354)
 
 
@@ -632,11 +593,9 @@ _CLAUDE_MODEL_EPOCHS: tuple[_ModelEpoch, ...] = (
 
 def _epochs_predating(version: tuple[int, ...] | None) -> Iterator[_ModelEpoch]:
     """The boundaries a build at ``version`` is older than, newest first."""
-    return (
-        epoch
-        for epoch in _CLAUDE_MODEL_EPOCHS
-        if version is not None and version < epoch.min_version
-    )
+    if version is None:
+        return iter(())
+    return (epoch for epoch in _CLAUDE_MODEL_EPOCHS if version < epoch.min_version)
 
 
 def claude_alias_targets(version: tuple[int, ...] | None) -> dict[str, str]:
@@ -674,10 +633,11 @@ def _roll_back(
 def _with_one_m_rows(
     rows: tuple[BackendModelOption, ...], alias_targets: Mapping[str, str]
 ) -> Iterator[BackendModelOption]:
-    """Follow each row whose model takes ``[1m]`` with its 1M-context row."""
+    """Follow each row whose model needs ``[1m]`` for 1M with its 1M-context row."""
     for option in rows:
         yield option
-        if _takes_one_m_suffix(alias_targets.get(option.id, option.id)):
+        model = alias_targets.get(option.id, option.id)
+        if not _runs_one_m(model) and _runs_one_m(f"{model}{_ONE_M_SUFFIX}"):
             yield option.model_copy(
                 update={
                     "id": f"{option.id}{_ONE_M_SUFFIX}",

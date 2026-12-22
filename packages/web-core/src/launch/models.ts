@@ -6,23 +6,18 @@ export function findModelOption(options: readonly BackendModelOption[], value: s
   return options.find((option) => option.id === value) ?? options.find((option) => option.equivalent_ids?.includes(value));
 }
 
-// The choices for a model picker. The row that `value`, or else the `saved` pick, finds by an
-// equivalent id takes that id here, so it shows as selected and choosing it keeps the pick as it
-// is stored. A value no row knows, such as one carried over from older settings, stays choosable.
+// The choices for a model picker. A row that `value` or `saved` names by an equivalent id takes that
+// id (`value` wins a shared row), so it shows as selected and choosing it keeps the stored pick. A
+// value no row knows, such as one from older settings, stays choosable.
 export function modelChoices(
   options: readonly BackendModelOption[],
   value: string | null,
   saved: string | null = value,
 ): BackendModelOption[] {
   const rows = [...options];
-  const taken = new Set<number>();
-  for (const pick of [value, saved]) {
+  for (const pick of [saved, value]) {
     const match = findModelOption(options, pick);
-    if (!pick || !match) continue;
-    const index = options.indexOf(match);
-    if (taken.has(index)) continue;
-    taken.add(index);
-    rows[index] = { ...match, id: pick };
+    if (pick && match) rows[options.indexOf(match)] = { ...match, id: pick };
   }
   return value && !findModelOption(options, value)
     ? [{ id: value, label: `Custom · ${value}`, description: null }, ...rows]

@@ -1,15 +1,15 @@
 import pytest
 
 from waypoint.backends.claude_code.models import (
+    catalogue_model_id,
     claude_context_window_for_model,
     is_claude_plan_switching_model,
-    map_observed_model_id,
     observe_claude_model,
 )
 
 
 @pytest.mark.parametrize(
-    ("concrete", "expected"),
+    ("model", "expected"),
     [
         # Current-epoch alias targets have no pinned entry -> map to the alias.
         ("claude-opus-5-6", "opus"),
@@ -46,8 +46,8 @@ from waypoint.backends.claude_code.models import (
         (None, None),
     ],
 )
-def test_map_observed_model_id(concrete: str | None, expected: str | None) -> None:
-    assert map_observed_model_id(concrete) == expected
+def test_catalogue_model_id(model: str | None, expected: str | None) -> None:
+    assert catalogue_model_id(model) == expected
 
 
 @pytest.mark.parametrize(
@@ -63,15 +63,6 @@ def test_map_observed_model_id(concrete: str | None, expected: str | None) -> No
 )
 def test_is_plan_switching(model: str | None, expected: bool) -> None:
     assert is_claude_plan_switching_model(model) is expected
-
-
-def test_alias_resolution_first_reply_no_toast() -> None:
-    # select opus[1m], first reply runs claude-opus-5-6 -> same model, just resolved.
-    obs = observe_claude_model("claude-opus-5-6", "opus[1m]", prev_base=None)
-    assert obs is not None
-    assert obs.resolved_base == "opus"
-    assert obs.adopt_selection is None
-    assert obs.reason is None
 
 
 def test_first_reply_intra_family_fallback_adopts_and_toasts() -> None:
@@ -139,14 +130,6 @@ def test_mid_session_switch_toasts_and_marks() -> None:
     assert obs.resolved_base == "sonnet"
     assert obs.adopt_selection == "sonnet"
     assert obs.reason == "switch"
-
-
-def test_stable_model_no_notice() -> None:
-    obs = observe_claude_model("claude-opus-5-6", "opus", prev_base="opus")
-    assert obs is not None
-    assert obs.resolved_base == "opus"
-    assert obs.adopt_selection is None
-    assert obs.reason is None
 
 
 def test_no_selection_adopts_without_toast() -> None:

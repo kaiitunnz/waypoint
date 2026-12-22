@@ -85,10 +85,10 @@ async def test_rebase_promotes_window_for_claude_tty_session(tmp_path) -> None:
         storage,
         backend="claude_code",
         transport="claude_tty",
-        model="opus",
+        model="claude-sonnet-4-6",
         window=200_000,
     )
-    await runtime._rebase_context_usage(sid, model="opus[1m]")
+    await runtime._rebase_context_usage(sid, model="claude-sonnet-4-6[1m]")
     assert _window(storage, sid) == 1_000_000
 
 

@@ -53,9 +53,11 @@ from waypoint.backends.claude_code.models import (
     CLAUDE_EFFORT_LEVELS,
     DEFAULT_CLAUDE_MODELS,
     ClaudeContextWindowResolver,
+    claude_alias_targets,
     claude_context_window_for_model,
     claude_default_model_id,
     claude_models_for_version,
+    link_equivalent_ids,
     make_context_window_resolver,
     merge_model_catalogue,
     overridden_builtin_ids,
@@ -131,6 +133,7 @@ from waypoint.schemas import (
     SessionRecord,
     SessionSource,
     SessionStatus,
+    find_model_option,
 )
 from waypoint.transports.base import TransportAdapter
 
@@ -195,7 +198,8 @@ def offered_claude_models(
             config.local_bin or cli_binary or "claude", launch_target
         )
         base = list(claude_models_for_version(version))
-    return merge_model_catalogue(base, config.extra_models), version
+    merged = merge_model_catalogue(base, config.extra_models)
+    return link_equivalent_ids(merged, claude_alias_targets(version)), version
 
 
 def log_extra_model_overrides(extra: list[BackendModelOption]) -> None:
@@ -222,7 +226,7 @@ def raise_for_unsupported_selection(
     """
     if effort is None:
         return None
-    option = next((opt for opt in models if opt.id == model), None)
+    option = find_model_option(models, model)
     if (
         option is None
         or option.supported_efforts is None
@@ -889,17 +893,12 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                     break
         else:
             default_model_id = default_model
-        default_model_label: str | None = None
-        if default_model_id:
-            for opt in models:
-                if opt.id == default_model_id:
-                    default_model_label = opt.label
-                    break
+        default_option = find_model_option(models, default_model_id)
         return {
             "backend": self.id,
             "models": options,
             "default_model_id": default_model_id,
-            "default_model_label": default_model_label,
+            "default_model_label": default_option.label if default_option else None,
             "default_effort": default_effort,
             "supports_free_text": True,
             "effort_levels": list(CLAUDE_EFFORT_LEVELS),

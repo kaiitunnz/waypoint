@@ -890,9 +890,9 @@ async def test_import_thread_resumes_and_starts_tailer(
         "--resume",
         "imp-1",
         "--model",
-        "opus[1m]",
+        "opus",
     ]
-    assert result.model == "opus[1m]"
+    assert result.model == "opus"
     assert result.backend == "claude_tty"
     # Resume tails from the end of the already-populated transcript.
     assert captured["tailer_thread_id"] == "imp-1"

@@ -21,7 +21,6 @@ from waypoint.backends.claude_code.models import (
     ClaudeContextWindowResolver,
     claude_context_window_for_model,
     claude_model_family,
-    normalize_claude_model_id,
 )
 from waypoint.backends.claude_code.normalize import (
     SEND_USER_FILE_TOOL,
@@ -376,8 +375,7 @@ class ClaudeSessionState:
     # The raw concrete model id the CLI last reported resolving to (e.g.
     # ``claude-sonnet-5``), mirrored from the persisted
     # ``SessionRecord.resolved_model`` so repeated ``system.init`` events for
-    # the same model don't trigger redundant storage writes. Unlike ``model``
-    # (normalized to a family, e.g. ``sonnet``), this is never normalized.
+    # the same model don't trigger redundant storage writes.
     resolved_model: str | None = None
     context_usage_snapshot: SessionContextUsage | None = None
     context_usage_signature: (
@@ -449,7 +447,7 @@ class ClaudeCliAdapter:
         self._on_init = on_init
         self._on_session_update = on_session_update
         self._on_token_usage = on_token_usage
-        self._default_model_id = normalize_claude_model_id(default_model_id)
+        self._default_model_id = (default_model_id or "").strip() or None
         self._context_window_resolver = context_window_resolver
         self._sessions: dict[str, ClaudeSessionState] = {}
         # Folded todo state stashed by terminate_session and consumed by the
@@ -542,7 +540,8 @@ class ClaudeCliAdapter:
         Wire format documented in tmp/docs/BACKEND_CONTROL_PROTOCOLS.md. Pass
         ``model=None`` to revert to the session default. The CLI accepts both
         shortened aliases (``opus``, ``sonnet``, ``haiku``) and full first-party
-        IDs (``claude-opus-4-8``); append ``[1m]`` for 1M-context variants.
+        IDs (``claude-opus-4-8``). A ``[1m]`` suffix selects the 1M window on a model
+        that needs it, such as ``claude-sonnet-4-6``.
         """
         request_id = f"set-model-{uuid.uuid4()}"
         payload: dict[str, Any] = {"subtype": "set_model"}
@@ -2244,10 +2243,12 @@ class ClaudeCliAdapter:
             raise ClaudeCliError(f"claude session not active: {session_id}") from exc
 
     def _effective_model_id(self, model: str | None) -> str | None:
-        normalized = normalize_claude_model_id(model)
-        if normalized is not None:
-            return normalized
-        return self._default_model_id
+        """The id a session runs as: ``model``, else the default.
+
+        It stays as given: an effort change respawns the CLI on it, and a pinned
+        model can run a smaller window than its family's alias.
+        """
+        return (model or "").strip() or self._default_model_id
 
 
 def _context_usage_snapshot_from_message(

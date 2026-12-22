@@ -102,11 +102,12 @@ plugin_configs:
     #     label: Kimi K3 (1M context)
     #     description: Custom gateway model
     #     context_window: 1m               # token capacity for the context pill;
-    #                                      # int (1000000) or "256k"/"1m". Custom
-    #                                      # models aren't in the built-in table,
-    #                                      # so set this to give the pill a
-    #                                      # denominator. Reporting-only -- never
-    #                                      # passed to the CLI as a launch option.
+    #                                      # int (1000000) or "256k"/"1m". Needed
+    #                                      # for an id outside the Claude families,
+    #                                      # and overrides the window inferred for
+    #                                      # one inside them. Reporting-only --
+    #                                      # never passed to the CLI as a launch
+    #                                      # option.
     #     # supported_efforts omitted -> efforts unknown: the picker offers the
     #     # full ladder (low..max) and forwards the choice unvalidated. Set an
     #     # explicit list to enforce it; set [] for a model with no effort knob.

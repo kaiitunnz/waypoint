@@ -66,7 +66,9 @@ def test_accepts_max_effort_on_sonnet_under_old_cli(
     )
 
 
-def test_rejects_any_effort_on_haiku(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rejects_any_effort_on_haiku_under_old_cli(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     plugin = ClaudeCodePlugin()
     monkeypatch.setattr(
         "waypoint.backends.claude_code.plugin.detect_claude_cli_version",
@@ -79,6 +81,26 @@ def test_rejects_any_effort_on_haiku(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     assert "haiku" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("model", "accepted"), [("haiku", True), ("claude-haiku-4-5", False)]
+)
+def test_effort_on_haiku_under_a_recent_cli(
+    monkeypatch: pytest.MonkeyPatch, model: str, accepted: bool
+) -> None:
+    plugin = ClaudeCodePlugin()
+    monkeypatch.setattr(
+        "waypoint.backends.claude_code.plugin.detect_claude_cli_version",
+        lambda binary, launch_target: (2, 1, 293),
+    )
+    runtime = cast(Any, _fake_runtime())
+
+    if accepted:
+        plugin.validate_new_session_selection(runtime, model, "low", None)
+    else:
+        with pytest.raises(ValueError, match=model):
+            plugin.validate_new_session_selection(runtime, model, "low", None)
 
 
 @pytest.mark.parametrize("version", [(2, 1, 197), (2, 2, 0)])

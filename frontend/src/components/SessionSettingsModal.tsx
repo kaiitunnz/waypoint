@@ -16,6 +16,7 @@ import {
   useBackendCatalog,
 } from "@waypoint/web-core/backends";
 import { trapTabFocus } from "@waypoint/web-core/keyboard";
+import { modelChoices } from "@waypoint/web-core/launch/models";
 import type { AssistantThreadOption, Backend, SessionRecord } from "@waypoint/web-core/types";
 import { settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
 import {
@@ -226,12 +227,7 @@ export function SessionSettingsModal({
     permissionModes,
     isAssistant: Boolean(isAssistant),
   });
-  // Mirror the launch panel's ModelPicker: surface a pre-existing custom model
-  // (from an older session/schedule) that isn't in the discovered list.
-  const modelEntries =
-    model && !models.some((m) => m.id === model)
-      ? [{ id: model, label: `Custom · ${model}` }, ...models]
-      : models;
+  const modelEntries = modelChoices(models, model, (current ?? session).model ?? null);
 
   const assistantAgents = isAssistant
     ? launchableAgents(assistant?.backends.map((b) => b.id) ?? [], catalog)

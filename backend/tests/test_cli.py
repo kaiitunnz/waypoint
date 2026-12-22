@@ -3193,6 +3193,38 @@ def test_start_warns_on_unknown_model(
     assert "is not among" in result.output
 
 
+@pytest.mark.parametrize(
+    ("model", "warned"), [("opus", False), ("opus[1m]", False), ("opus-x", True)]
+)
+def test_start_accepts_a_models_equivalent_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: str, warned: bool
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/backends/claude_code/models":
+            return httpx.Response(
+                200,
+                json={
+                    "backend": "claude_code",
+                    "models": [{"id": "opus", "equivalent_ids": ["opus[1m]"]}],
+                    "supports_free_text": True,
+                },
+            )
+        if path == "/api/sessions" and request.method == "POST":
+            return httpx.Response(200, json={"session": {"id": "new"}})
+        return httpx.Response(404, json={"detail": f"unexpected {path}"})
+
+    monkeypatch.setattr("waypoint.cli.WaypointClient", _fake_client_factory(handler))
+    result = runner.invoke(
+        app,
+        ["--config", str(_config(tmp_path)), "sessions", "start"]
+        + ["--backend", "claude_code", "--cwd", "/tmp", "--model", model],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert ("is not among" in result.output) is warned
+
+
 # ── schedule message CLI tests ─────────────────────────────────────────────────
 
 

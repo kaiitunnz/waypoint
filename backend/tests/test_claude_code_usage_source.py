@@ -287,12 +287,12 @@ async def test_drain_tolerates_missing_file(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_session_model_overrides_transcript_for_1m_window(tmp_path: Path) -> None:
-    # Session configured with the [1m] alias must yield the 1M window even though
-    # the transcript's resolved API id (claude-opus-4-8) normalizes to base opus.
-    runtime = _make_runtime(session_model="opus[1m]")
+    # A session picked with [1m] must yield the 1M window even though the
+    # transcript's resolved API id alone reads 200K.
+    runtime = _make_runtime(session_model="claude-opus-4-6[1m]")
     source = _make_source(runtime, tmp_path)
     record = _assistant_record(
-        model="claude-opus-4-8",
+        model="claude-opus-4-6",
         usage={"input_tokens": 20, "cache_read_input_tokens": 5, "output_tokens": 3},
     )
     with patch.object(source, "_read_new_bytes", return_value=_jsonl(record)):
@@ -305,7 +305,7 @@ async def test_session_model_overrides_transcript_for_1m_window(tmp_path: Path) 
 async def test_configured_custom_model_publishes_declared_window(
     tmp_path: Path,
 ) -> None:
-    # A custom durable model absent from the static table: the injected resolver
+    # A custom durable model with no built-in window: the injected resolver
     # supplies the configured window as the pill denominator.
     runtime = _make_runtime(session_model="kimi-k3[1m]")
     resolver = make_context_window_resolver(
@@ -332,7 +332,7 @@ async def test_configured_custom_model_publishes_declared_window(
 async def test_dynamic_model_change_updates_window(tmp_path: Path) -> None:
     # A model switch mid-session must be reflected: the window follows the
     # session's current model, read fresh on each publish.
-    runtime = _make_runtime(session_model="sonnet[1m]")
+    runtime = _make_runtime(session_model="claude-sonnet-4-6[1m]")
     source = _make_source(runtime, tmp_path)
     rec1 = _assistant_record(
         model="claude-sonnet-4-6", usage={"input_tokens": 11, "output_tokens": 1}
@@ -345,9 +345,9 @@ async def test_dynamic_model_change_updates_window(tmp_path: Path) -> None:
         ].context_window_tokens
         == 1_000_000
     )
-    # Switch the configured model to the base alias; next publish uses 200k.
+    # Drop the suffix from the configured model; next publish uses 200k.
     runtime.storage.get_session.return_value = SimpleNamespace(
-        model="sonnet", resolved_model=None, effort=None
+        model="claude-sonnet-4-6", resolved_model=None, effort=None
     )
     rec2 = _assistant_record(
         model="claude-sonnet-4-6", usage={"input_tokens": 99, "output_tokens": 1}

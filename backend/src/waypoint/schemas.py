@@ -1,5 +1,5 @@
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Any, Literal, NamedTuple, Self
@@ -1729,7 +1729,7 @@ class BackendModelOption(BaseModel):
     hidden: bool = False
     # Reasoning-effort levels this model accepts (three-state):
     #   None -> efforts unknown; any level is accepted and forwarded unvalidated
-    #   []   -> no effort knob (e.g. Claude Haiku); any effort is rejected
+    #   []   -> no effort knob (e.g. Claude Haiku 4.5); any effort is rejected
     #   list -> the accepted set; membership is enforced
     supported_efforts: list[str] | None = None
     default_effort: str | None = None
@@ -1738,6 +1738,20 @@ class BackendModelOption(BaseModel):
     # "256k"/"1m" string, normalized to a positive token count; reporting-only,
     # never passed to the CLI.
     context_window: Annotated[int | None, BeforeValidator(_parse_context_window)] = None
+    # Other ids that pick this same model, such as a saved `opus[1m]` for `opus`.
+    # None of them is the id of another option in the same catalogue.
+    equivalent_ids: list[str] = Field(default_factory=list)
+
+
+def find_model_option(
+    options: Sequence[BackendModelOption], model_id: str | None
+) -> BackendModelOption | None:
+    """The option that ``model_id`` picks: its own, else one it is equivalent to."""
+    if model_id is None:
+        return None
+    return next((opt for opt in options if opt.id == model_id), None) or next(
+        (opt for opt in options if model_id in opt.equivalent_ids), None
+    )
 
 
 class BackendModelListResponse(BaseModel):

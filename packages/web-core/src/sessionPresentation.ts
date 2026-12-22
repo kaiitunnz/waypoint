@@ -68,7 +68,8 @@ export function sessionStanding(session: SessionRecord, hasAsk: boolean, connect
 // A short model name for a row: "Opus 4.8", "gpt-6.2-sol", "Sonnet".
 export function shortModelLabel(session: SessionRecord): string | null {
   const resolved = formatResolvedModelLabel(session.resolved_model, null, []);
-  if (resolved) return resolved;
+  // `resolved_model` can be a bare alias, such as `opus`, which reads as its family name.
+  if (resolved) return CLAUDE_MODEL_FAMILY_LABELS[resolved] ?? resolved;
   const selection = session.model;
   if (!selection) return null;
   const bare = selection.replace(/\[[^\]]*\]$/, "");

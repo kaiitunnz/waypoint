@@ -99,6 +99,11 @@ describe("sessionDetails", () => {
     expect(row(sessionDetails(session({ model: null, resolved_model: null })), "model")).toBeUndefined();
   });
 
+  it("names a run that reports the alias itself by its family", () => {
+    const rows = sessionDetails(session({ resolved_model: "opus", model: "opus[1m]" }));
+    expect(row(rows, "model")).toMatchObject({ value: "Opus" });
+  });
+
   it("names the host by its target, else the target id, else Local", () => {
     expect(row(sessionDetails(session({ launch_target_id: "remote-1" }), { launchTargetName: "Remote 1" }), "host")?.value).toBe("Remote 1");
     expect(row(sessionDetails(session({ launch_target_id: "remote-1" })), "host")?.value).toBe("remote-1");

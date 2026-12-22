@@ -50,7 +50,7 @@ async def test_list_models_current_catalogue_for_recent_cli(
     sonnet = next(m for m in result["models"] if m["id"] == "sonnet")
     assert sonnet["label"] == "Sonnet 5"
     assert "xhigh" in sonnet["supported_efforts"]
-    assert result["default_model_id"] == "opus[1m]"
+    assert result["default_model_id"] == "opus"
 
 
 def test_preflight_rejects_xhigh_on_sonnet_under_old_cli(

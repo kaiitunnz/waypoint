@@ -445,7 +445,7 @@ def test_token_usage_records_from_history_threads_model_no_effort() -> None:
 
 
 def test_token_usage_records_from_history_records_configured_custom_model() -> None:
-    # A custom transcript model id absent from the static table would drop as
+    # A custom transcript model id with no built-in window would drop as
     # unresolvable; the configured resolver records it instead of skipping it.
     records = [
         _assistant_with_usage(

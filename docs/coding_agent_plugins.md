@@ -408,7 +408,9 @@ Each model entry (`BackendModelOption`) carries a three-state
 `supported_efforts`: `null` (the default) means efforts are unknown, so the
 picker offers `effort_levels` and forwards the chosen level to the CLI
 unvalidated; `[]` means the model has no effort knob (any effort is rejected);
-an explicit list is the accepted set (membership enforced).
+an explicit list is the accepted set (membership enforced). `equivalent_ids` lists
+other ids that pick the same model, none of them another entry's `id`: a saved
+selection is looked up by `id`, then by `equivalent_ids`.
 
 The optional `account_profile_id` scopes this session-less discovery to a named
 account profile: the runtime resolves it to the profile's config-dir env via
@@ -468,8 +470,8 @@ remapping without a CLI upgrade.
 
 **1M context.** Opus 4.7 and later, Sonnet 5 and later, Fable and Haiku 5.5 run a
 1M window with or without `[1m]`, and each is listed once, without the suffix.
-Opus 4.6, Sonnet 4.6 and Sonnet 4.5 run 200K, or 1M with `[1m]`, so each has a
-`[1m]` entry after it. Opus 4.5 and Haiku 4.5 run 200K. A `claude-<family>-*` id
+Opus 4.6, Sonnet 4.6 and Sonnet 4.5 count as 200K, or 1M with `[1m]`, so each has
+a `[1m]` entry after it. Opus 4.5 and Haiku 4.5 run 200K. A `claude-<family>-*` id
 with no readable version, or one newer than the catalogue, counts as 1M. Provider
 spellings (Bedrock, Vertex, release dates) read the same way, and ids outside the
 Claude families are left as they are.
@@ -479,7 +481,8 @@ without a `[1m]` that changes nothing, and for a family alias the full id it run
 An id with its own entry stays with that entry. Validation, the default model
 label, the CLI's `--model` warning and the pickers look an id up by `id`, then by
 `equivalent_ids`, so a preset, session or `default_model_id` saved as `opus[1m]`
-selects `opus`, and keeps the id it was saved with.
+selects `opus`, and keeps the id it was saved with. An entry's `context_window`
+applies to its equivalent ids too.
 
 Two cases Waypoint does not see leave a listed 1M model at 200K: Claude Code
 before `2.1.287` on Bedrock, Vertex, Foundry or a gateway runs it at 200K without

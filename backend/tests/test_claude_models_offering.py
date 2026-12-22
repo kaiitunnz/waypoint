@@ -1,7 +1,7 @@
 """Unit tests for the version-gated claude_code model offering.
 
 Distinct from test_claude_models_resolution.py, which covers the
-Phase 1 resolution layer (normalize/family/context-window) that stays full
+Phase 1 resolution layer (family/context-window) that stays full
 and version-independent. This file covers claude_models_for_version, which
 decides which *offering* (subset/labels) a given CLI build should see.
 """

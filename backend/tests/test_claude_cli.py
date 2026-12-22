@@ -239,9 +239,9 @@ async def test_dispatch_assistant_threads_resolved_model_and_effort_into_ledger(
     token_usage_records: list[tuple[str, Any, bool]] = []
     adapter = _make_adapter(emitted, token_usage_records=token_usage_records)
     state, _ = _attach_state(adapter)
-    # ``state.model`` (family-normalized) drives the context-window lookup
-    # that gates publishing at all; ``state.resolved_model`` (the concrete id)
-    # is the value threaded into the ledger record.
+    # ``state.model`` drives the context-window lookup that gates publishing at
+    # all; ``state.resolved_model`` (the concrete id) is the value threaded into
+    # the ledger record.
     state.model = "sonnet"
     state.resolved_model = "claude-sonnet-4-5"
     state.effort = "high"

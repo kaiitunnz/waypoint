@@ -78,6 +78,19 @@ describe("tuningSummary", () => {
   });
 });
 
+describe("a saved pick equivalent to a row", () => {
+  it("keeps its own id, under the row's label and efforts", () => {
+    const value = input({
+      modelOptions: [{ id: "opus", label: "Opus 5.6", supported_efforts: ["low", "high"], equivalent_ids: ["opus[1m]"] }, MODELS[1]],
+      currentModel: "opus[1m]",
+    });
+    const options = tuningOptions(value);
+    expect(options.modelEntries.map((option) => option.id)).toEqual(["opus[1m]", "haiku"]);
+    expect(options.effortOptions).toEqual(["low", "high"]);
+    expect(tuningSummary(value, options)).toEqual(["Default", "Opus 5.6", "Default"]);
+  });
+});
+
 describe("nextModeId", () => {
   it("wraps and starts over from an unknown mode", () => {
     expect(nextModeId(MODES, "default")).toBe("plan");

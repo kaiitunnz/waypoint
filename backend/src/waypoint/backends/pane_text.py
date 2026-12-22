@@ -22,6 +22,13 @@ _DIM = 2
 _INVERSE = 7
 _NORMAL_INTENSITY = 22
 _INVERSE_OFF = 27
+_FOREGROUND = 38
+# The 16-colour foreground that reads as grey.
+_BRIGHT_BLACK = 90
+# The other foregrounds one code sets: the rest of the 16 colours and the default.
+_NOT_GREY = frozenset({*range(30, 38), 39, *range(91, 98)})
+# The 256-colour greys: bright black, the colour cube's four and the grey ramp.
+_GREY_PALETTE = frozenset({8, 59, 102, 145, 188, *range(232, 256)})
 # SGR 38/48/58 take a colour as arguments: ``5;n`` or ``2;r;g;b``.
 _EXTENDED_COLOURS = frozenset({38, 48, 58})
 
@@ -30,31 +37,41 @@ def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
-def strip_dim(text: str) -> str:
-    """``text`` without its escape sequences and its dim characters.
+def blank_ghost(text: str) -> str:
+    """``text`` without its escape sequences, its ghost characters as spaces.
 
-    TUIs draw ghost text (placeholders, suggestions) dim, with a drawn cursor as
-    one inverse character over its first letter, so an inverse character before
-    dim text goes too.
+    TUIs draw ghost text (placeholders, argument hints, suggestions) dim or in a
+    neutral grey, with a drawn cursor as one inverse character over its first
+    letter, which is blanked with it. Each other character keeps its index in
+    ``strip_ansi(text)``.
     """
-    cells: list[tuple[str, bool, bool]] = []
-    dim = inverse = False
+    chars: list[str] = []
+    dim = grey = inverse = False
+    # Whether the last character is inverse, as a drawn cursor is.
+    cursor = False
     for token in _TOKEN_RE.finditer(text):
         if (char := token["char"]) is not None:
-            # A line break (any that ``splitlines`` honours) carries neither
-            # attribute, so none is ever dropped.
+            # A line break (any that ``splitlines`` honours) carries no
+            # attribute, so none is ever blanked.
             printed = char.splitlines() == [char]
-            cells.append((char, dim and printed, inverse and printed))
+            ghost = printed and (dim or grey)
+            if ghost and cursor:
+                chars[-1] = " "
+            chars.append(" " if ghost else char)
+            cursor = printed and inverse
         elif (sgr := token["sgr"]) is not None:
             codes = [int(code or 0) for code in sgr.split(";")]
             index = 0
             while index < len(codes):
                 code = codes[index]
                 if code in _EXTENDED_COLOURS:
-                    index += 3 if codes[index + 1 : index + 2] == [5] else 5
+                    size = 3 if codes[index + 1 : index + 2] == [5] else 5
+                    if code == _FOREGROUND:
+                        grey = _is_grey(codes[index + 1 : index + size])
+                    index += size
                     continue
                 if code == 0:
-                    dim = inverse = False
+                    dim = grey = inverse = False
                 elif code == _DIM:
                     dim = True
                 elif code == _NORMAL_INTENSITY:
@@ -63,13 +80,24 @@ def strip_dim(text: str) -> str:
                     inverse = True
                 elif code == _INVERSE_OFF:
                     inverse = False
+                elif code == _BRIGHT_BLACK:
+                    grey = True
+                elif code in _NOT_GREY:
+                    grey = False
                 index += 1
-    return "".join(
-        char
-        for position, (char, is_dim, is_inverse) in enumerate(cells)
-        if not is_dim
-        and not (is_inverse and position + 1 < len(cells) and cells[position + 1][1])
-    )
+    return "".join(chars)
+
+
+def _is_grey(colour: list[int]) -> bool:
+    """Whether an extended colour's arguments name a neutral grey, black and white
+    aside."""
+    match colour:
+        case [5, number]:
+            return number in _GREY_PALETTE
+        case [2, red, green, blue]:
+            return red == green == blue and 0 < red < 255
+        case _:
+            return False
 
 
 def strip_whitespace(text: str) -> str:

@@ -207,6 +207,32 @@ async def test_a_message_is_typed_and_submitted(message: str) -> None:
     assert pane.tmux.type_input.await_count == 1
 
 
+class CapturedPane(Pane):
+    """A pane mid-turn in a light theme, drawn by real captures: the queued hint
+    while its box is empty, and the typed text while it holds one."""
+
+    def __init__(self, theme: str) -> None:
+        super().__init__()
+        self._empty = (FIXTURES / f"composer_{theme}_queued.txt").read_text()
+        self._typed = (FIXTURES / f"composer_{theme}_typed.txt").read_text()
+
+    def draw(self) -> str:
+        return self._typed if self._shown else self._empty
+
+
+@pytest.mark.parametrize("theme", ["light", "light_ansi"])
+async def test_a_mid_turn_send_in_a_light_theme_confirms_on_the_first_empty_box(
+    theme: str,
+) -> None:
+    pane = CapturedPane(theme)
+    transport, session = _transport(pane)
+
+    await transport.send_input(session, "then say done")
+
+    assert pane.submitted == ["then say done"]
+    assert pane.enters == 1
+
+
 async def test_a_blank_message_has_nothing_to_wait_for_before_enter() -> None:
     pane = Pane()
     transport, session = _transport(pane)

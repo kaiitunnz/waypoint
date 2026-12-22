@@ -105,7 +105,7 @@ harness's in-process subagent (Claude Code's Task tool, etc.), which is cheaper
 and needs no spawn — and for most checks that is the right call. Reach for a
 *durable* reviewer crew session specifically when you need something the
 in-process one cannot give: a **different model or backend** than your own (an
-independent second opinion, e.g. an `opus[1m]` reviewer over a `sonnet` crew), a
+independent second opinion, e.g. an `opus` reviewer over a `sonnet` crew), a
 review the **user can watch and steer** in the UI, or one that must **outlive the
 current turn**. High-blast-radius jobs usually want the independent-model durable
 reviewer; routine ones are fine with in-process review. This is the same

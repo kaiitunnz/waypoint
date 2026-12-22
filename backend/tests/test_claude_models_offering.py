@@ -28,8 +28,7 @@ from waypoint.schemas import BackendModelOption
 FULL = list(CLAUDE_EFFORT_LEVELS)
 NO_XHIGH = ["low", "medium", "high", "max"]
 
-# One row per model that runs 1M anyway; a second, `[1m]`, row where the suffix
-# changes the window.
+# One row per model, plus a `[1m]` row where the suffix changes the window.
 CURRENT_IDS = [
     "opus",
     "sonnet",
@@ -180,9 +179,9 @@ _BOUNDARY_VERSIONS = [
 
 @pytest.mark.parametrize("version", _BOUNDARY_VERSIONS)
 def test_every_offering_keeps_the_current_order_with_one_default(version) -> None:
-    # A rollback may drop a redundant pin, so an older offering is a subset of the
-    # current one, never reordered, with exactly one default. A `[1m]` row follows
-    # its base.
+    # A rollback may drop a redundant pin or add a `[1m]` row, so the bare ids are
+    # an ordered subset of the current ones. A `[1m]` row follows its base, and there
+    # is one default.
     offering = claude_models_for_version(version)
     bare = [opt.id for opt in offering if not opt.id.endswith("[1m]")]
     current = [model_id for model_id in CURRENT_IDS if not model_id.endswith("[1m]")]

@@ -540,8 +540,8 @@ class ClaudeCliAdapter:
         Wire format documented in tmp/docs/BACKEND_CONTROL_PROTOCOLS.md. Pass
         ``model=None`` to revert to the session default. The CLI accepts both
         shortened aliases (``opus``, ``sonnet``, ``haiku``) and full first-party
-        IDs (``claude-opus-4-8``). A ``[1m]`` suffix is for the models that take
-        it for a 1M window, such as ``claude-sonnet-4-6``.
+        IDs (``claude-opus-4-8``). A ``[1m]`` suffix selects the 1M window on a model
+        that needs it, such as ``claude-sonnet-4-6``.
         """
         request_id = f"set-model-{uuid.uuid4()}"
         payload: dict[str, Any] = {"subtype": "set_model"}
@@ -2243,10 +2243,10 @@ class ClaudeCliAdapter:
             raise ClaudeCliError(f"claude session not active: {session_id}") from exc
 
     def _effective_model_id(self, model: str | None) -> str | None:
-        """The id the context window is read from: ``model``, else the default.
+        """The id a session runs as: ``model``, else the default.
 
-        It stays as given, since a pinned model can run a smaller window than its
-        family's alias.
+        It stays as given: an effort change respawns the CLI on it, and a pinned
+        model can run a smaller window than its family's alias.
         """
         return (model or "").strip() or self._default_model_id
 

@@ -305,7 +305,7 @@ async def test_session_model_overrides_transcript_for_1m_window(tmp_path: Path) 
 async def test_configured_custom_model_publishes_declared_window(
     tmp_path: Path,
 ) -> None:
-    # A custom durable model absent from the static table: the injected resolver
+    # A custom durable model with no built-in window: the injected resolver
     # supplies the configured window as the pill denominator.
     runtime = _make_runtime(session_model="kimi-k3[1m]")
     resolver = make_context_window_resolver(

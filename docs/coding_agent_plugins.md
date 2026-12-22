@@ -472,44 +472,43 @@ remapping without a CLI upgrade.
 1M window with or without `[1m]`, and each is listed once, without the suffix.
 Opus 4.6, Sonnet 4.6 and Sonnet 4.5 count as 200K, or 1M with `[1m]`, so each has
 a `[1m]` entry after it. Opus 4.5 and Haiku 4.5 run 200K. A `claude-<family>-*` id
-with no readable version, or one newer than the catalogue, counts as 1M. Provider
-spellings (Bedrock, Vertex, release dates) read the same way, and ids outside the
-Claude families are left as they are.
+with no readable version, or one newer than the catalogue, counts as 1M. Bedrock,
+Vertex and release-dated spellings read the same way. A custom id that names a
+family counts as 200K, or 1M with `[1m]`; an id that names none has no window
+until its entry sets `context_window`.
 
 Each option's `equivalent_ids` lists the other ids that pick its model: with and
 without a `[1m]` that changes nothing, and for a family alias the full id it runs.
-An id with its own entry stays with that entry. Validation, the default model
-label, the CLI's `--model` warning and the pickers look an id up by `id`, then by
-`equivalent_ids`, so a preset, session or `default_model_id` saved as `opus[1m]`
-selects `opus`, and keeps the id it was saved with. An entry's `context_window`
-applies to its equivalent ids too.
+An id with its own entry stays with that entry. A preset, session or
+`default_model_id` saved as `opus[1m]` selects `opus` and keeps the id it was saved
+with. An entry's `context_window` applies to its equivalent ids too.
 
-Two cases Waypoint does not see leave a listed 1M model at 200K: Claude Code
-before `2.1.287` on Bedrock, Vertex, Foundry or a gateway runs it at 200K without
-`[1m]`, and `CLAUDE_CODE_DISABLE_1M_CONTEXT` holds a session to 200K. An
-`extra_models` entry with id `opus[1m]` lists the suffixed choice again. A
-`claude_code` (structured) session reads a family alias's window from the alias, so
-where the CLI runs an older model for it (an old CLI, or a provider such as Foundry)
-it reads 1M.
+Waypoint reads 1M for a session that runs 200K in these cases:
+
+- Claude Code before `2.1.287` on Bedrock, Vertex, Foundry or a gateway, on a model
+  picked without `[1m]`. An `extra_models` entry with id `opus[1m]` offers the
+  suffixed pick.
+- `CLAUDE_CODE_DISABLE_1M_CONTEXT` is set.
+- A `claude_code` (structured) session whose family alias runs an older 200K model
+  (an old CLI, or a provider such as Foundry).
 
 Claude Code `2.1.354` and later resolve `opus` to Opus 5.6 and `sonnet` to Sonnet 5.6,
 and `2.1.293` and later resolve `haiku` to Haiku 5.5, each with medium default effort.
-Through a Claude apps gateway, `opus` and `sonnet` run 5.5, which the pinned entries
-cover. Claude Code `2.1.321` and later resolve `fable` to Fable 5.2 with medium default
-effort; builds `2.1.257` through `2.1.320` use Fable 5.1 with high default
-effort. The catalogue keeps Fable 5.1 available through its full model id.
+Through a Claude apps gateway, `opus` and `sonnet` run 5.5. Claude Code `2.1.321`
+and later resolve `fable` to Fable 5.2 with medium default effort; builds `2.1.257`
+through `2.1.320` use Fable 5.1 with high default effort. The catalogue keeps
+Fable 5.1 available through its full model id.
 
 Each release that moves an alias to a new model is an epoch boundary. A CLI older
 than the boundary sees the alias under the model it resolves to there (below
 `2.1.284`, `sonnet` is Sonnet 5), so the epoch relabels the alias, restores that
-model's effort ladder and default, and drops the pin the alias now duplicates rather
-than listing the model twice. Epochs apply cumulatively, and an older offering keeps
-the current order; below `2.1.197`, where `sonnet` is Sonnet 4.6, it also has
-`sonnet[1m]`. An `extra_models` entry reusing a pinned id
-replaces it in place on the current epoch, and appends on an epoch that already
-dropped it — reintroducing the duplicate label if it reuses the alias's label. The
-override line logs either way, since collision detection reads the ungated built-in
-ids.
+model's effort ladder and default, and drops the pin the alias duplicates. Epochs
+apply cumulatively, and an older offering keeps the current order; below `2.1.197`,
+where `sonnet` is Sonnet 4.6, it also has `sonnet[1m]`. An `extra_models` entry
+reusing a pinned id replaces it in place on the current epoch, and appends on an
+epoch that already dropped it — reintroducing the duplicate label if it reuses the
+alias's label. The override line logs either way, since collision detection reads
+the ungated built-in ids.
 
 `import_thread` adopts an externally-created native thread into a brand-new
 session. When the import request's `import_history` flag is set (it defaults to
@@ -976,9 +975,8 @@ already refreshed in-place is not double-broadcast).
 
 The runtime invokes it after an explicit inline model change and after a transport
 switch restores, under the session lifecycle lock and before the state broadcast.
-This is a Claude concern: `claude-sonnet-4-6[1m]` (1M) and `claude-sonnet-4-6`
-(200K) differ only in the selection, since the transcript records the resolved base
-id. Codex
+This is a Claude concern: the transcript records the resolved base id, so only the
+selection tells `claude-sonnet-4-6[1m]` (1M) from `claude-sonnet-4-6` (200K). Codex
 and OpenCode take their window from the provider directly (Codex's `token_count`
 `model_context_window`, OpenCode's per-model lookup), so they neither implement
 the protocol nor need it.

@@ -274,7 +274,7 @@ async def test_tailer_uses_durable_1m_model_over_transcript_resolved_id() -> Non
 
 @pytest.mark.asyncio
 async def test_tailer_uses_configured_custom_window() -> None:
-    # A custom durable model absent from the static table: the injected resolver
+    # A custom durable model with no built-in window: the injected resolver
     # supplies the window on this transport too.
     session = _session("kimi-k3[1m]", None)
     runtime = MagicMock()

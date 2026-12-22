@@ -26,6 +26,7 @@ waypoint sessions start \
   `claude-sonnet-4-6` and a separate large-context `claude-sonnet-4-6[1m]`); for a
   child doing real implementation work, prefer the large-context variant — a
   small-window model thrashes and auto-compacts mid-task on anything non-trivial.
+  A model listed once, such as `sonnet`, needs no suffix.
 - Pick `--cwd` deliberately. For repo work, pass the repo root; for scratch or
   host inspection, pass an explicit safe directory. Do not assume the child
   should inherit your own working directory.

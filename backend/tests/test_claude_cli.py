@@ -800,7 +800,7 @@ async def test_set_model_refreshes_context_window_immediately() -> None:
 @pytest.mark.parametrize(
     ("picked", "reported", "window"),
     [
-        # Each pin runs a smaller window than its family's alias.
+        # Pins with a smaller window than their family's alias, then alias picks.
         ("claude-haiku-4-5", "claude-haiku-4-5-20251001", 200_000),
         ("claude-sonnet-4-6", "claude-sonnet-4-6", 200_000),
         ("claude-opus-4-6", "claude-opus-4-6", 200_000),

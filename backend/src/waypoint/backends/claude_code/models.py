@@ -497,13 +497,14 @@ def configured_context_windows(
     """Map configured model ids to their operator-declared context window.
 
     Only entries carrying a non-null ``context_window`` contribute; the static
-    built-in catalogue (windows unset) never does. ``extra_models`` is overlaid
-    on the replacement-style ``models`` list as ``merge_model_catalogue`` does,
-    and an entry's window covers its equivalent ids.
+    built-in catalogue (windows unset) never does. An entry's window covers the
+    ids equivalent to it in the catalogue the pickers use: ``models``, else the
+    built-ins, with ``extra_models`` merged in.
     """
-    rows = link_equivalent_ids(
-        merge_model_catalogue(list(models), list(extra_models)), _ALIAS_TARGETS
+    catalogue = merge_model_catalogue(
+        list(models) or list(DEFAULT_CLAUDE_MODELS), list(extra_models)
     )
+    rows = link_equivalent_ids(catalogue, _ALIAS_TARGETS)
     return {
         model_id.strip(): row.context_window
         for row in rows

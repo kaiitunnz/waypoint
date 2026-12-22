@@ -106,6 +106,16 @@ def test_configured_1m_row_keeps_its_own_window() -> None:
     assert mapping["claude-opus-5-6"] == 256_000
 
 
+def test_configured_suffixed_entry_leaves_the_built_in_row_alone() -> None:
+    mapping = configured_context_windows([], [_model("opus[1m]", "500k")])
+    assert mapping == {"opus[1m]": 500_000, "claude-opus-5-6[1m]": 500_000}
+
+    resolve = make_context_window_resolver([], [_model("opus[1m]", "500k")])
+    assert resolve("opus[1m]") == 500_000
+    assert resolve("opus") == 1_000_000
+    assert resolve("claude-opus-5-6") == 1_000_000
+
+
 def test_configured_windows_trims_ids() -> None:
     mapping = configured_context_windows([_model("  spaced  ", "1m")], [])
     assert mapping == {"spaced": 1_000_000}

@@ -287,12 +287,12 @@ async def test_drain_tolerates_missing_file(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_session_model_overrides_transcript_for_1m_window(tmp_path: Path) -> None:
-    # Session configured with the [1m] alias must yield the 1M window even though
-    # the transcript's resolved API id (claude-opus-4-8) normalizes to base opus.
-    runtime = _make_runtime(session_model="opus[1m]")
+    # A session picked with [1m] must yield the 1M window even though the
+    # transcript's resolved API id alone reads 200K.
+    runtime = _make_runtime(session_model="claude-opus-4-6[1m]")
     source = _make_source(runtime, tmp_path)
     record = _assistant_record(
-        model="claude-opus-4-8",
+        model="claude-opus-4-6",
         usage={"input_tokens": 20, "cache_read_input_tokens": 5, "output_tokens": 3},
     )
     with patch.object(source, "_read_new_bytes", return_value=_jsonl(record)):

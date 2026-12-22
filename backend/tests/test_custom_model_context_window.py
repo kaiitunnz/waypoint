@@ -116,6 +116,12 @@ def test_configured_suffixed_entry_leaves_the_built_in_row_alone() -> None:
     assert resolve("claude-opus-5-6") == 1_000_000
 
 
+def test_configured_window_covers_ids_equivalent_in_a_replaced_catalogue() -> None:
+    # The `models` list has no `opus` row of its own, so its `opus[1m]` row is it.
+    mapping = configured_context_windows([_model("opus[1m]", "500k")], [])
+    assert mapping["opus"] == 500_000
+
+
 def test_configured_windows_trims_ids() -> None:
     mapping = configured_context_windows([_model("  spaced  ", "1m")], [])
     assert mapping == {"spaced": 1_000_000}

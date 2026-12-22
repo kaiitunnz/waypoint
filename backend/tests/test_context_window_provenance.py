@@ -99,8 +99,8 @@ def test_rebase_promotes_base_window_to_1m() -> None:
 
 
 def test_rebase_explicit_model_arg_wins_over_durable() -> None:
-    session = _session("opus", _usage_snapshot(200_000))
-    rebased = rebase_claude_context_usage(session, model="opus[1m]")
+    session = _session("claude-sonnet-4-6", _usage_snapshot(200_000))
+    rebased = rebase_claude_context_usage(session, model="claude-sonnet-4-6[1m]")
     assert rebased is not None
     assert rebased.context_window_tokens == 1_000_000
 
@@ -232,9 +232,9 @@ class _FeedOnceSource(NoTranscriptTree):
 
 @pytest.mark.asyncio
 async def test_tailer_uses_durable_1m_model_over_transcript_resolved_id() -> None:
-    # The transcript's resolved id normalizes to a base family (claude-opus-5-6 →
-    # 200K), but the session's durable model is opus[1m]; the published window is 1M.
-    session = _session("opus[1m]", None)
+    # The transcript's resolved id alone reads 200K, but the session's durable model
+    # carries [1m]; the published window is 1M.
+    session = _session("claude-sonnet-4-6[1m]", None)
     runtime = MagicMock()
     runtime.storage.get_session.return_value = session
     runtime.update_session_fields = AsyncMock()
@@ -245,7 +245,7 @@ async def test_tailer_uses_durable_1m_model_over_transcript_resolved_id() -> Non
         "type": "assistant",
         "message": {
             "id": "msg_1",
-            "model": "claude-opus-5-6",
+            "model": "claude-sonnet-4-6",
             "content": [{"type": "text", "text": "hi"}],
             "usage": {"input_tokens": 42, "output_tokens": 1},
         },

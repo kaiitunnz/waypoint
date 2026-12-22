@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -120,6 +121,7 @@ def _make_adapter(
     emitted: list[tuple[str, EventKind, str, dict[str, Any], SessionStatus]],
     session_updates: list[tuple[str, dict[str, Any], bool]] | None = None,
     token_usage_records: list[tuple[str, Any, bool]] | None = None,
+    default_model_id: str | None = None,
 ) -> ClaudeCliAdapter:
     async def emit(session_id, kind, text, metadata, status):
         emitted.append((session_id, kind, text, metadata, status))
@@ -138,6 +140,7 @@ def _make_adapter(
         emit,
         on_session_update=update if session_updates is not None else None,
         on_token_usage=on_token_usage if token_usage_records is not None else None,
+        default_model_id=default_model_id,
     )
 
 
@@ -835,6 +838,46 @@ async def test_the_window_follows_the_picked_model(
 
     usage = [p["context_usage"] for _, p, _ in session_updates if "context_usage" in p]
     assert usage[-1]["context_window_tokens"] == window
+
+
+@pytest.mark.asyncio
+async def test_reverting_to_a_pinned_default_reads_the_pin_window() -> None:
+    session_updates: list[tuple[str, dict[str, Any], bool]] = []
+    adapter = _make_adapter(
+        [], session_updates=session_updates, default_model_id="claude-sonnet-4-6"
+    )
+    state, _ = _attach_state(adapter)
+    object.__setattr__(adapter, "_send_control_request", AsyncMock())
+
+    await adapter.set_model("sess", None)
+    await adapter._dispatch(
+        state,
+        {
+            "type": "assistant",
+            "message": {
+                "id": "msg_1",
+                "usage": {"input_tokens": 10, "output_tokens": 1},
+                "content": [{"type": "text", "text": "ok"}],
+            },
+        },
+    )
+
+    assert session_updates[-1][1]["context_usage"]["context_window_tokens"] == 200_000
+
+
+@pytest.mark.asyncio
+async def test_an_effort_change_respawns_on_the_picked_pin() -> None:
+    adapter = _make_adapter([])
+    _attach_state(adapter)
+    object.__setattr__(adapter, "_send_control_request", AsyncMock())
+    spawn = AsyncMock()
+    object.__setattr__(adapter, "_spawn", spawn)
+
+    await adapter.set_model("sess", "claude-sonnet-4-6")
+    await adapter.set_effort("sess", "low")
+
+    assert spawn.await_args is not None
+    assert spawn.await_args.kwargs["model"] == "claude-sonnet-4-6"
 
 
 @pytest.mark.asyncio

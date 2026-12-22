@@ -4627,19 +4627,21 @@ async def test_list_backend_models_returns_curated_claude_list(
     assert response["default_model_label"] == "Opus 5.6"
 
 
+@pytest.mark.parametrize("backend", ["claude_code", "claude_tty"])
 @pytest.mark.asyncio
 async def test_list_backend_models_honours_default_models_override(
-    tmp_path, _current_epoch_claude_cli
+    tmp_path, _current_epoch_claude_cli, backend: str
 ) -> None:
+    # A default saved with `[1m]` stays as saved and takes its model's row label.
     settings = Settings(
         data_dir=tmp_path / "data",
-        plugin_configs={"claude_code": {"default_model_id": "opus"}},
+        plugin_configs={backend: {"default_model_id": "opus[1m]"}},
     )
     settings.ensure_dirs()
     storage = Storage(settings.database_path)
     runtime = SessionRuntime(settings, storage)
-    response = await runtime.list_backend_models("claude_code")
-    assert response["default_model_id"] == "opus"
+    response = await runtime.list_backend_models(backend)
+    assert response["default_model_id"] == "opus[1m]"
     assert response["default_model_label"] == "Opus 5.6"
 
 

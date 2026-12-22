@@ -27,7 +27,7 @@ describe("models", () => {
 
   const rows = [
     { id: "opus", label: "Opus", supported_efforts: ["low"], equivalent_ids: ["opus[1m]", "claude-opus-5-6"] },
-    { id: "sonnet", label: "Sonnet", equivalent_ids: ["sonnet[1m]"] },
+    { id: "sonnet", label: "Sonnet", supported_efforts: ["max"], equivalent_ids: ["sonnet[1m]"] },
     { id: "claude-opus-4-6[1m]", label: "Opus 4.6 (1M context)" },
   ];
 

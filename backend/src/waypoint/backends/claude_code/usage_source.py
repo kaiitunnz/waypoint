@@ -89,10 +89,10 @@ class TranscriptContextUsageSource(ContextUsageSource):
     async def _maybe_publish_context_usage(self, record: dict[str, Any]) -> None:
         message: dict[str, Any] = record.get("message") or {}
         usage: dict[str, Any] = message.get("usage") or {}
-        # Prefer the session's configured model alias for the window: it carries
-        # the ``[1m]`` marker (→ 1M window), whereas the transcript's resolved API
-        # id normalizes to the base family and loses it. Read it fresh each publish
-        # so a dynamic model change is reflected on the next snapshot.
+        # Prefer the session's selection for the window: only it carries the
+        # ``[1m]`` that a model such as Sonnet 4.6 needs for 1M, which the
+        # transcript's resolved id lacks. Read it fresh each publish so a dynamic
+        # model change is reflected on the next snapshot.
         session = self._runtime.storage.get_session(self._session_id)
         model = (session.model if session is not None else None) or (
             str(message.get("model") or "") or None

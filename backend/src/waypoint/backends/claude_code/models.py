@@ -16,10 +16,7 @@ from waypoint.schemas import BackendModelOption
 # server may still clamp a request via the account's `max_effort_level` entitlement.
 CLAUDE_EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 
-# Claude's CLI only exposes a small fixed catalog of aliases. The adapter may
-# see either the human-facing alias (``opus[1m]``) or a resolved API model id
-# (``claude-opus-4-8``); normalize both to the same family so the context window
-# lookup stays stable.
+# The family alias each full model id belongs to.
 #
 # Append-only: entries must never be removed, even after a concrete model id
 # is superseded. Resumed sessions persist historical concrete ids (e.g.
@@ -66,18 +63,15 @@ _LONG_CONTEXT: dict[str, _LongContext] = {
     "fable": _LongContext(native=(5, 0), suffixed=None),
 }
 
+# A model version: the major, and the minor where given. An eight-digit date is not
+# a version part.
+_VERSION = r"(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)"
 # A Claude model id in any provider's spelling (``us.anthropic.claude-opus-4-8-v1:0``,
 # ``claude-haiku-4-5@20251001``, ``claude-3-5-haiku``): the family and its version,
-# if it has one. An eight-digit date is not a version part.
-_VERSION = r"(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)"
+# if it has one.
 _CLAUDE_ID = re.compile(
     rf"claude-(?:{_VERSION}-(opus|sonnet|haiku|fable)"
     rf"|(opus|sonnet|haiku|fable)(?:-{_VERSION})?)"
-)
-
-# The family aliases as `--model` selections, with and without `[1m]`.
-_FAMILY_SELECTIONS: frozenset[str] = frozenset(
-    {*_LONG_CONTEXT, "opus[1m]", "sonnet[1m]", "fable[1m]"}
 )
 
 # The full id each family alias runs on a current CLI; the epochs below roll it back.
@@ -304,31 +298,10 @@ def _resolve_claude_model_base(candidate: str) -> str:
     return candidate
 
 
-def normalize_claude_model_id(model: str | None) -> str | None:
-    if model is None or not isinstance(model, str):
-        return None
-    candidate = model.strip()
-    if not candidate:
-        return None
-    if candidate in _FAMILY_SELECTIONS:
-        return candidate
-    # A concrete id may carry the 1M entitlement as a suffix (`claude-opus-5[1m]`);
-    # re-attach it to the resolved base so the entitlement survives. There is no
-    # `haiku[1m]` among the family selections, so there it resolves away.
-    if candidate.endswith(_ONE_M_SUFFIX):
-        base = _resolve_claude_model_base(candidate[: -len(_ONE_M_SUFFIX)])
-        if base not in _FAMILY_SELECTIONS:
-            return candidate
-        with_suffix = f"{base}{_ONE_M_SUFFIX}"
-        return with_suffix if with_suffix in _FAMILY_SELECTIONS else base
-    return _resolve_claude_model_base(candidate)
-
-
 def claude_model_family(model: str | None) -> str | None:
-    normalized = normalize_claude_model_id(model)
-    if normalized is None:
+    if model is None or not (candidate := model.strip()):
         return None
-    return normalized.split("[", 1)[0]
+    return _resolve_claude_model_base(_strip_one_m(candidate)).split("[", 1)[0]
 
 
 # Free-form --model selections that switch the running model across a turn (e.g.
@@ -519,7 +492,8 @@ def configured_context_windows(
 def resolve_claude_context_window(
     model: str | None, configured: Mapping[str, int]
 ) -> int | None:
-    """Resolve ``model``'s window: exact configured id first, then static table.
+    """Resolve ``model``'s window: exact configured id first, else by its family and
+    version.
 
     An exact configured id wins over built-in inference (letting an operator
     override a built-in through replacement semantics); otherwise the static
@@ -593,18 +567,19 @@ OPUS56_SONNET56_MIN_CLI_VERSION: tuple[int, ...] = (2, 1, 354)
 
 
 class _ModelEpoch(NamedTuple):
-    """What an alias swap looks like to CLI builds older than ``min_version``.
-
-    ``targets`` is what each affected alias runs there: the alias takes that pinned
-    model's label and its row goes, so the default selection, an alias id, stays
-    valid. ``efforts`` narrows the alias's ladder (an empty one, for a model with no
-    effort knob, also clears the default) and ``default_effort`` resets its default.
-    """
+    """What an alias swap looks like to CLI builds older than ``min_version``."""
 
     min_version: tuple[int, ...]
+    """The first build without the rollback."""
     targets: Mapping[str, str]
+    """What each affected alias runs on older builds. The alias takes that pinned
+    model's label and the pin's row goes, so the default selection, an alias id,
+    stays valid."""
     efforts: tuple[str, ...] | None = None
+    """The affected alias's effort ladder there, if narrower. An empty one, for a
+    model with no effort knob, also clears the default."""
     default_effort: str | None = None
+    """The affected alias's default effort there, if different."""
 
 
 # Newest first, applied cumulatively, so a build below several boundaries gets every
@@ -666,7 +641,7 @@ def _epochs_predating(version: tuple[int, ...] | None) -> Iterator[_ModelEpoch]:
 
 def claude_alias_targets(version: tuple[int, ...] | None) -> dict[str, str]:
     """The full id each family alias runs on a CLI at ``version``."""
-    targets = dict(_ALIAS_TARGETS)
+    targets = _ALIAS_TARGETS.copy()
     for epoch in _epochs_predating(version):
         targets.update(epoch.targets)
     return targets

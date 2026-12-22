@@ -213,12 +213,7 @@ def test_fable52_alias_resolution_keeps_selection(selection: str) -> None:
 @pytest.mark.parametrize("family", ["opus", "sonnet"])
 @pytest.mark.parametrize(
     "picked",
-    [
-        "{family}",
-        "{family}[1m]",
-        "claude-{family}-5-6",
-        "claude-{family}-5-6[1m]",
-    ],
+    ["{family}", "{family}[1m]", "claude-{family}-5-6", "claude-{family}-5-6[1m]"],
 )
 def test_56_run_keeps_the_selection(family: str, picked: str) -> None:
     # An alias pick and a full-id pick that run the model they name are left alone.

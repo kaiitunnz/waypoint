@@ -375,8 +375,7 @@ class ClaudeSessionState:
     # The raw concrete model id the CLI last reported resolving to (e.g.
     # ``claude-sonnet-5``), mirrored from the persisted
     # ``SessionRecord.resolved_model`` so repeated ``system.init`` events for
-    # the same model don't trigger redundant storage writes. Unlike ``model``
-    # (normalized to a family, e.g. ``sonnet``), this is never normalized.
+    # the same model don't trigger redundant storage writes.
     resolved_model: str | None = None
     context_usage_snapshot: SessionContextUsage | None = None
     context_usage_signature: (

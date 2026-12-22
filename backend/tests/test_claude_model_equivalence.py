@@ -41,9 +41,7 @@ _OPERATOR_CONFIGS: list[dict] = [
 
 
 def _offered(
-    monkeypatch: pytest.MonkeyPatch,
-    version: tuple[int, ...] | None,
-    **config,
+    monkeypatch: pytest.MonkeyPatch, version: tuple[int, ...] | None, **config
 ) -> list[BackendModelOption]:
     monkeypatch.setattr(
         "waypoint.backends.claude_code.plugin.detect_claude_cli_version",
@@ -113,9 +111,7 @@ def test_a_saved_pick_finds_its_row(
     "version", [None, (2, 1, 196), (2, 1, 292), (2, 1, 353), (2, 1, 354)]
 )
 def test_no_row_claims_an_id_another_row_has(
-    monkeypatch: pytest.MonkeyPatch,
-    version: tuple[int, ...] | None,
-    config: dict,
+    monkeypatch: pytest.MonkeyPatch, version: tuple[int, ...] | None, config: dict
 ) -> None:
     models = _offered(monkeypatch, version, **config)
     ids = [option.id for option in models]

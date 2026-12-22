@@ -5,7 +5,6 @@ from waypoint.backends.claude_code.models import (
     DEFAULT_CLAUDE_MODELS,
     claude_context_window_for_model,
     claude_model_family,
-    normalize_claude_model_id,
 )
 
 # Each listed model's window without and with `[1m]`.
@@ -119,30 +118,26 @@ def test_ids_outside_the_claude_families(model: str | None, window: int | None) 
     ],
 )
 def test_concrete_ids_resolve_to_family(model: str, family: str) -> None:
-    assert normalize_claude_model_id(model) == family
     assert claude_model_family(model) == family
 
 
 @pytest.mark.parametrize(
-    ("model", "normalized"),
+    ("model", "family"),
     [
-        ("claude-opus-5[1m]", "opus[1m]"),
-        ("claude-opus-4-8[1m]", "opus[1m]"),
-        ("claude-sonnet-5[1m]", "sonnet[1m]"),
-        ("claude-fable-5[1m]", "fable[1m]"),
+        ("opus[1m]", "opus"),
+        ("claude-opus-5[1m]", "opus"),
+        ("claude-sonnet-5[1m]", "sonnet"),
+        ("claude-fable-5[1m]", "fable"),
         ("claude-haiku-4-5[1m]", "haiku"),
     ],
 )
-def test_normalize_keeps_the_suffix_where_the_alias_takes_one(
-    model: str, normalized: str
-) -> None:
-    assert normalize_claude_model_id(model) == normalized
-    assert claude_model_family(model) == normalized.removesuffix("[1m]")
+def test_suffixed_ids_resolve_to_family(model: str, family: str) -> None:
+    assert claude_model_family(model) == family
 
 
 @pytest.mark.parametrize("model", ["gpt-4o[1m]", "weird[1m]"])
-def test_1m_suffix_on_garbage_still_passes_through(model: str) -> None:
-    assert normalize_claude_model_id(model) == model
+def test_1m_suffix_on_garbage_gives_it_no_window(model: str) -> None:
+    assert claude_model_family(model) == model.removesuffix("[1m]")
     assert claude_context_window_for_model(model) is None
 
 
@@ -159,10 +154,10 @@ def test_forward_unknown_but_familyish_ids_infer_family(
 
 @pytest.mark.parametrize("model", ["gpt-4o", "random"])
 def test_genuine_garbage_passes_through_unresolved(model: str) -> None:
-    assert normalize_claude_model_id(model) == model
+    assert claude_model_family(model) == model
     assert claude_context_window_for_model(model) is None
 
 
-def test_every_alias_normalizes_to_its_mapped_family() -> None:
+def test_every_alias_resolves_to_its_mapped_family() -> None:
     for concrete_id, family in CLAUDE_MODEL_ALIASES.items():
-        assert normalize_claude_model_id(concrete_id) == family
+        assert claude_model_family(concrete_id) == family

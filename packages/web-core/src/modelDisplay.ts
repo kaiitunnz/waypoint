@@ -49,12 +49,12 @@ function parseClaudeConcreteModelId(id: string): string | null {
 /**
  * Label for a session's resolved (concrete) model, for display only.
  *
- * `resolvedModel` is the concrete id the backend actually ran (e.g.
- * "claude-opus-4-8"); `selectionId` is the user's selection (e.g.
- * "sonnet[1m]"). The resolved id carries no `[1m]`, so a selection with one
- * takes the label of the model's `[1m]` row, which only a model whose window
- * the suffix changes has. Returns null when there's no resolved model to show —
- * callers should fall back to their existing selection-label logic.
+ * `resolvedModel` is the id to label: the concrete one the backend ran (e.g.
+ * "claude-opus-4-8"), or a stored pick. `selectionId` is the user's selection
+ * (e.g. "sonnet[1m]"). A `[1m]` on either takes the label of the model's `[1m]`
+ * row, which only a model whose window the suffix changes has. Returns null when
+ * there's no resolved model to show — callers should fall back to their existing
+ * selection-label logic.
  */
 export function formatResolvedModelLabel(
   resolvedModel: string | null | undefined,

@@ -77,8 +77,6 @@ def test_current_offering_for_none_or_recent_version(version) -> None:
     assert _by_id(models, "claude-haiku-4-5").supported_efforts == []
 
 
-# What each family alias shows at both sides of every boundary: its label, effort
-# ladder and default.
 _OPUS_56 = ("Opus 5.6", FULL, "medium")
 _OPUS_55 = ("Opus 5.5", FULL, "medium")
 _OPUS_5 = ("Opus 5", FULL, "high")

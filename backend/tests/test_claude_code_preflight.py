@@ -66,7 +66,9 @@ def test_accepts_max_effort_on_sonnet_under_old_cli(
     )
 
 
-def test_rejects_any_effort_on_haiku(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rejects_any_effort_on_haiku_under_old_cli(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     plugin = ClaudeCodePlugin()
     monkeypatch.setattr(
         "waypoint.backends.claude_code.plugin.detect_claude_cli_version",

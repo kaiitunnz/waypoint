@@ -568,7 +568,7 @@ async def test_dispatch_system_init_records_runtime_slash_commands() -> None:
     )
 
     assert adapter.session_slash_commands("sess") == ("clear", "compact", "usage")
-    assert state.model == "sonnet"
+    assert state.model == "claude-sonnet-4-5"
 
 
 @pytest.mark.asyncio
@@ -718,7 +718,7 @@ async def test_dispatch_assistant_dedupes_context_usage_snapshot() -> None:
     session_updates: list[tuple[str, dict[str, Any], bool]] = []
     adapter = _make_adapter(emitted, session_updates=session_updates)
     state, _ = _attach_state(adapter)
-    state.model = "sonnet"
+    state.model = "claude-sonnet-4-6"
 
     event = {
         "type": "assistant",
@@ -758,7 +758,7 @@ async def test_set_model_refreshes_context_window_immediately() -> None:
     session_updates: list[tuple[str, dict[str, Any], bool]] = []
     adapter = _make_adapter(emitted, session_updates=session_updates)
     state, _ = _attach_state(adapter)
-    state.model = "opus"
+    state.model = "claude-opus-4-6"
 
     await adapter._dispatch(
         state,
@@ -785,12 +785,56 @@ async def test_set_model_refreshes_context_window_immediately() -> None:
         return {"subtype": "ack"}
 
     object.__setattr__(adapter, "_send_control_request", fake_send)
-    await adapter.set_model("sess", "opus[1m]")
+    await adapter.set_model("sess", "claude-opus-4-6[1m]")
 
-    assert captured[-1] == {"subtype": "set_model", "model": "opus[1m]"}
-    assert state.model == "opus[1m]"
+    assert captured[-1] == {"subtype": "set_model", "model": "claude-opus-4-6[1m]"}
+    assert state.model == "claude-opus-4-6[1m]"
     assert len(session_updates) == 2
     assert session_updates[-1][1]["context_usage"]["context_window_tokens"] == 1_000_000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("picked", "reported", "window"),
+    [
+        # Each pin runs a smaller window than its family's alias.
+        ("claude-haiku-4-5", "claude-haiku-4-5-20251001", 200_000),
+        ("claude-sonnet-4-6", "claude-sonnet-4-6", 200_000),
+        ("claude-opus-4-6", "claude-opus-4-6", 200_000),
+        ("opus[1m]", "claude-opus-5-6", 1_000_000),
+        ("sonnet", "claude-sonnet-5-6", 1_000_000),
+    ],
+)
+async def test_the_window_follows_the_picked_model(
+    picked: str, reported: str, window: int
+) -> None:
+    session_updates: list[tuple[str, dict[str, Any], bool]] = []
+    adapter = _make_adapter([], session_updates=session_updates)
+    state, _ = _attach_state(adapter)
+
+    async def fake_send(session_id: str, request_id: str, request: dict) -> dict:
+        return {"subtype": "ack"}
+
+    object.__setattr__(adapter, "_send_control_request", fake_send)
+    await adapter.set_model("sess", picked)
+    await adapter._dispatch(
+        state,
+        {"type": "system", "subtype": "init", "model": reported, "session_id": "u"},
+    )
+    await adapter._dispatch(
+        state,
+        {
+            "type": "assistant",
+            "message": {
+                "id": "msg_1",
+                "usage": {"input_tokens": 10, "output_tokens": 1},
+                "content": [{"type": "text", "text": "ok"}],
+            },
+        },
+    )
+
+    usage = [p["context_usage"] for _, p, _ in session_updates if "context_usage" in p]
+    assert usage[-1]["context_window_tokens"] == window
 
 
 @pytest.mark.asyncio

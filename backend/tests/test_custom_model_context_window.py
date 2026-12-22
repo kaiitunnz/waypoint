@@ -86,7 +86,24 @@ def test_configured_windows_extra_overlays_models_on_collision() -> None:
         [_model("opus", "128k")],
         [_model("opus", "256k")],
     )
-    assert mapping == {"opus": 256_000}
+    assert mapping["opus"] == 256_000
+
+
+def test_configured_alias_window_covers_its_equivalent_ids() -> None:
+    mapping = configured_context_windows([], [_model("opus", "256k")])
+    assert mapping == {
+        model_id: 256_000
+        for model_id in ("opus", "opus[1m]", "claude-opus-5-6", "claude-opus-5-6[1m]")
+    }
+
+
+def test_configured_1m_row_keeps_its_own_window() -> None:
+    mapping = configured_context_windows(
+        [], [_model("opus", "256k"), _model("opus[1m]", "512k")]
+    )
+    assert mapping["opus[1m]"] == 512_000
+    assert mapping["claude-opus-5-6[1m]"] == 512_000
+    assert mapping["claude-opus-5-6"] == 256_000
 
 
 def test_configured_windows_trims_ids() -> None:
@@ -111,8 +128,8 @@ def test_resolver_configured_overrides_builtin() -> None:
 
 
 def test_resolver_falls_back_to_static_table() -> None:
-    assert resolve_claude_context_window("opus[1m]", {}) == 1_000_000
-    assert resolve_claude_context_window("claude-opus-4-8", {}) == 200_000
+    assert resolve_claude_context_window("opus", {}) == 1_000_000
+    assert resolve_claude_context_window("claude-opus-4-6", {}) == 200_000
 
 
 def test_resolver_unknown_without_config_is_none() -> None:

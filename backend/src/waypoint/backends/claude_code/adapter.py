@@ -21,7 +21,6 @@ from waypoint.backends.claude_code.models import (
     ClaudeContextWindowResolver,
     claude_context_window_for_model,
     claude_model_family,
-    normalize_claude_model_id,
 )
 from waypoint.backends.claude_code.normalize import (
     SEND_USER_FILE_TOOL,
@@ -449,7 +448,7 @@ class ClaudeCliAdapter:
         self._on_init = on_init
         self._on_session_update = on_session_update
         self._on_token_usage = on_token_usage
-        self._default_model_id = normalize_claude_model_id(default_model_id)
+        self._default_model_id = (default_model_id or "").strip() or None
         self._context_window_resolver = context_window_resolver
         self._sessions: dict[str, ClaudeSessionState] = {}
         # Folded todo state stashed by terminate_session and consumed by the
@@ -2244,10 +2243,12 @@ class ClaudeCliAdapter:
             raise ClaudeCliError(f"claude session not active: {session_id}") from exc
 
     def _effective_model_id(self, model: str | None) -> str | None:
-        normalized = normalize_claude_model_id(model)
-        if normalized is not None:
-            return normalized
-        return self._default_model_id
+        """The id the context window is read from: ``model``, else the default.
+
+        It stays as given, since a pinned model can run a smaller window than its
+        family's alias.
+        """
+        return (model or "").strip() or self._default_model_id
 
 
 def _context_usage_snapshot_from_message(

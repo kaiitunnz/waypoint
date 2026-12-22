@@ -43,7 +43,7 @@ async def test_list_models_uses_current_catalogue_for_recent_cli(
     sonnet = next(m for m in result["models"] if m["id"] == "sonnet")
     assert sonnet["label"] == "Sonnet 5"
     assert "max" in sonnet["supported_efforts"]
-    assert result["default_model_id"] == "opus[1m]"
+    assert result["default_model_id"] == "opus"
 
 
 @pytest.mark.asyncio
@@ -63,10 +63,13 @@ async def test_list_models_uses_legacy_catalogue_for_older_cli(
     # Sonnet 4.6 accepts `max` but not `xhigh`.
     assert "xhigh" not in sonnet["supported_efforts"]
     assert "max" in sonnet["supported_efforts"]
-    # opus[1m] stays the default across both epochs.
-    assert result["default_model_id"] == "opus[1m]"
-    opus_1m = next(m for m in result["models"] if m["id"] == "opus[1m]")
-    assert opus_1m["is_default"] is True
+    # `opus` stays the default across epochs, and a saved `opus[1m]` finds it.
+    assert result["default_model_id"] == "opus"
+    opus = next(m for m in result["models"] if m["id"] == "opus")
+    assert opus["is_default"] is True
+    assert "opus[1m]" in opus["equivalent_ids"]
+    # There the `sonnet` alias runs Sonnet 4.6, so it keeps its 1M row.
+    assert any(m["id"] == "sonnet[1m]" for m in result["models"])
 
 
 @pytest.mark.asyncio

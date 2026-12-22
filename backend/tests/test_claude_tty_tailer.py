@@ -382,8 +382,11 @@ async def test_observe_records_model_without_notice_on_alias_resolution() -> Non
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("family", ["opus", "sonnet"])
-async def test_56_reply_keeps_a_1m_selection_and_window(family: str) -> None:
-    session = _make_session(model=f"{family}[1m]")
+@pytest.mark.parametrize("suffix", ["", "[1m]"])
+async def test_56_reply_keeps_the_selection_and_reads_1m(
+    family: str, suffix: str
+) -> None:
+    session = _make_session(model=f"{family}{suffix}")
     runtime = _make_runtime(session)
     tailer, source = _make_tailer(runtime)
 

@@ -8,10 +8,12 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import ANY, AsyncMock
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from openai_codex.generated.v2_all import Turn
 
+from waypoint.api import create_app
 from waypoint.assistant_assets import AssistantAssetError
 from waypoint.backends.claude_code.models import OPUS56_SONNET56_MIN_CLI_VERSION
 from waypoint.backends.claude_code.permission_modes import CLAUDE_AUTO_APPROVE_MODES
@@ -1958,7 +1960,7 @@ async def test_create_session_uses_structured_claude_for_ssh_target(
             session.transport_state["thread_id"],
             "remote-launch-factory",
             "default",
-            "opus[1m]",
+            "opus",
             None,
         )
     ]
@@ -3118,9 +3120,9 @@ async def test_import_claude_thread_creates_session_and_resumes(
     assert session.cwd == str(tmp_path)
     assert session.branch == "main"
     assert session.status == SessionStatus.IDLE
-    # No model selected → the configured default (opus[1m]) is persisted as the
+    # No model selected → the configured default (opus) is persisted as the
     # durable selection and handed to the resumed adapter.
-    assert session.model == "opus[1m]"
+    assert session.model == "opus"
     assert fake.restore_calls == [
         (
             session.id,
@@ -3128,7 +3130,7 @@ async def test_import_claude_thread_creates_session_and_resumes(
             info.id,
             None,
             "default",
-            "opus[1m]",
+            "opus",
             None,
         )
     ]
@@ -3247,7 +3249,7 @@ async def test_import_claude_thread_remote_target_uses_remote_factory(
             info.id,
             "remote-factory-devbox",
             "default",
-            "opus[1m]",
+            "opus",
             None,
         )
     ]
@@ -3455,7 +3457,7 @@ async def test_import_claude_thread_terminal_supersedes_launch_mode(
 
     assert resume_calls == ["claude_code"]
     # The configured default flows into the tmux resume wrapper.
-    assert resume_models == ["opus[1m]"]
+    assert resume_models == ["opus"]
     assert session.backend == "claude_code"
     assert session.transport == "tmux"
 
@@ -4570,7 +4572,7 @@ async def test_set_model_rebases_window_but_revert_to_default_keeps_it(
         ),
     )
 
-    await runtime.set_model("claude-sess", "opus")
+    await runtime.set_model("claude-sess", "claude-opus-4-6")
     rebased = storage.get_session("claude-sess")
     assert rebased is not None and rebased.context_usage is not None
     assert rebased.context_usage.context_window_tokens == 200_000
@@ -4621,8 +4623,8 @@ async def test_list_backend_models_returns_curated_claude_list(
     assert "opus" in ids and "sonnet" in ids and "haiku" in ids
     # Default falls back to the entry flagged is_default in the curated list
     # when no plugin_configs.claude_code.default_model_id override is present.
-    assert response["default_model_id"] == "opus[1m]"
-    assert response["default_model_label"] == "Opus 5.6 (1M context)"
+    assert response["default_model_id"] == "opus"
+    assert response["default_model_label"] == "Opus 5.6"
 
 
 @pytest.mark.asyncio
@@ -4639,6 +4641,51 @@ async def test_list_backend_models_honours_default_models_override(
     response = await runtime.list_backend_models("claude_code")
     assert response["default_model_id"] == "opus"
     assert response["default_model_label"] == "Opus 5.6"
+
+
+@pytest.mark.asyncio
+async def test_a_preset_saved_with_a_1m_pick_launches_and_lists_unchanged(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, _current_epoch_claude_cli
+) -> None:
+    # A launched session lists its commands, which asks the CLI for its plugins.
+    monkeypatch.setattr(
+        "waypoint.backends.claude_code.command_candidates._enabled_plugin_paths",
+        lambda *_args: [],
+    )
+    app = create_app(Settings(data_dir=tmp_path / "data"))
+    adapter = FakeClaudeAdapter()
+    _claude_plugin(app.state.context.runtime).adapter = cast(Any, adapter)
+    headers = {"Authorization": f"Bearer {app.state.context.tokens.issue().token}"}
+    spec = {"backend": "claude_code", "transport": "claude_cli", "model": "sonnet[1m]"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+
+        async def launch(effort: str) -> httpx.Response:
+            created = await client.post(
+                "/api/session-presets",
+                headers=headers,
+                json={"name": effort, "spec": {**spec, "effort": effort}},
+            )
+            assert created.status_code == 200, created.text
+            preset_id = created.json()["preset"]["id"]
+            body = {"preset_id": preset_id, "cwd": str(tmp_path)}
+            return await client.post("/api/sessions", headers=headers, json=body)
+
+        launched = await launch("xhigh")
+        refused = await launch("ultra")
+        models = await client.get("/api/backends/claude_code/models", headers=headers)
+        presets = await client.get("/api/session-presets", headers=headers)
+
+    assert launched.status_code == 200, launched.text
+    assert launched.json()["session"]["model"] == "sonnet[1m]"
+    assert adapter.start_calls[0][5] == "sonnet[1m]"
+    # The effort is judged against the `sonnet` row the pick finds.
+    assert refused.status_code == 400
+    assert "does not support effort 'ultra'" in refused.text
+    sonnet = next(m for m in models.json()["models"] if m["id"] == "sonnet")
+    assert "sonnet[1m]" in sonnet["equivalent_ids"]
+    assert {p["spec"]["model"] for p in presets.json()["presets"]} == {"sonnet[1m]"}
 
 
 def _seed_session_with_events(

@@ -313,8 +313,8 @@ def normalize_claude_model_id(model: str | None) -> str | None:
     if candidate in _FAMILY_SELECTIONS:
         return candidate
     # A concrete id may carry the 1M entitlement as a suffix (`claude-opus-5[1m]`);
-    # re-attach it to the resolved base so the entitlement survives. `haiku` takes
-    # no suffix, so there it resolves away.
+    # re-attach it to the resolved base so the entitlement survives. There is no
+    # `haiku[1m]` among the family selections, so there it resolves away.
     if candidate.endswith(_ONE_M_SUFFIX):
         base = _resolve_claude_model_base(candidate[: -len(_ONE_M_SUFFIX)])
         if base not in _FAMILY_SELECTIONS:
@@ -424,11 +424,14 @@ def observe_claude_model(
     else:
         reason = "switch" if resolved_base != prev_base else None
     if selection is None or resolved_base != selection_base:
+        # A 1M model keeps the pick's `[1m]` too: the next model observed may
+        # need it, and the rows find the suffixed id.
         suffix = (
             _ONE_M_SUFFIX
             if selection
             and selection.strip().endswith(_ONE_M_SUFFIX)
-            and _takes_one_m_suffix(resolved_base)
+            and claude_context_window_for_model(f"{resolved_base}{_ONE_M_SUFFIX}")
+            == _ONE_M_WINDOW
             else ""
         )
         adopt_selection: str | None = f"{resolved_base}{suffix}"

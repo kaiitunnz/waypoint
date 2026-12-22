@@ -84,40 +84,25 @@ def test_first_reply_intra_family_fallback_adopts_and_toasts() -> None:
 
 
 @pytest.mark.parametrize(
-    ("concrete", "selection"),
-    [
-        # A CLI older than the alias's current model, picked with or without `[1m]`.
-        ("claude-opus-5", "opus[1m]"),
-        ("claude-sonnet-5", "sonnet[1m]"),
-        ("claude-fable-5-1", "fable[1m]"),
-        ("claude-opus-5-5", "opus"),
-        ("claude-sonnet-5-5", "sonnet[1m]"),
-        # A full-id pick that another model answers.
-        ("claude-opus-5-5", "claude-opus-5-6[1m]"),
-    ],
-)
-def test_another_1m_model_is_adopted_without_the_suffix(
-    concrete: str, selection: str
-) -> None:
-    obs = observe_claude_model(concrete, selection, prev_base=None)
-    assert obs is not None
-    assert obs.resolved_base == concrete
-    assert obs.adopt_selection == concrete
-    assert obs.reason == "initial_mismatch"
-    assert claude_context_window_for_model(obs.adopt_selection) == 1_000_000
-
-
-@pytest.mark.parametrize(
     ("concrete", "selection", "adopted", "window"),
     [
         ("claude-opus-4-6", "opus[1m]", "claude-opus-4-6[1m]", 1_000_000),
         ("claude-sonnet-4-6", "sonnet[1m]", "claude-sonnet-4-6[1m]", 1_000_000),
         ("claude-sonnet-4-5", "sonnet[1m]", "claude-sonnet-4-5[1m]", 1_000_000),
         ("claude-sonnet-4-6", "sonnet", "claude-sonnet-4-6", 200_000),
+        # A 1M model keeps it as well, from a CLI older than the alias's current
+        # model or under a full-id pick.
+        ("claude-opus-5", "opus[1m]", "claude-opus-5[1m]", 1_000_000),
+        ("claude-sonnet-5-5", "sonnet[1m]", "claude-sonnet-5-5[1m]", 1_000_000),
+        ("claude-opus-5-5", "claude-opus-5-6[1m]", "claude-opus-5-5[1m]", 1_000_000),
+        ("claude-opus-5-5", "opus", "claude-opus-5-5", 1_000_000),
+        ("claude-haiku-5-5", "opus[1m]", "haiku[1m]", 1_000_000),
+        # A model that runs no 1M window loses it.
         ("claude-opus-4-5", "opus[1m]", "claude-opus-4-5", 200_000),
+        ("claude-haiku-4-5-20251001", "opus[1m]", "claude-haiku-4-5", 200_000),
     ],
 )
-def test_the_suffix_is_kept_where_it_changes_the_window(
+def test_the_suffix_is_kept_where_the_model_runs_1m(
     concrete: str, selection: str, adopted: str, window: int
 ) -> None:
     obs = observe_claude_model(concrete, selection, prev_base=None)
@@ -126,11 +111,25 @@ def test_the_suffix_is_kept_where_it_changes_the_window(
     assert claude_context_window_for_model(obs.adopt_selection) == window
 
 
+def test_a_1m_pick_survives_a_1m_model_on_the_way_to_one_that_needs_it() -> None:
+    first = observe_claude_model("claude-opus-4-8", "opus[1m]", prev_base=None)
+    assert first is not None
+    assert first.adopt_selection == "claude-opus-4-8[1m]"
+
+    second = observe_claude_model(
+        "claude-opus-4-6", first.adopt_selection, prev_base=first.resolved_base
+    )
+    assert second is not None
+    assert second.reason == "switch"
+    assert second.adopt_selection == "claude-opus-4-6[1m]"
+    assert claude_context_window_for_model(second.adopt_selection) == 1_000_000
+
+
 def test_first_reply_family_mismatch() -> None:
     obs = observe_claude_model("claude-sonnet-5-6", "opus[1m]", prev_base=None)
     assert obs is not None
     assert obs.resolved_base == "sonnet"
-    assert obs.adopt_selection == "sonnet"
+    assert obs.adopt_selection == "sonnet[1m]"
     assert obs.reason == "initial_mismatch"
 
 
@@ -174,20 +173,6 @@ def test_uncatalogued_claude_model_still_observed() -> None:
     assert obs.resolved_base == "claude-opus-9"
     assert obs.adopt_selection == "claude-opus-9"
     assert obs.reason == "initial_mismatch"
-
-
-@pytest.mark.parametrize(
-    ("concrete", "adopted"),
-    [("claude-haiku-5-5", "haiku"), ("claude-haiku-4-5", "claude-haiku-4-5")],
-)
-def test_one_m_not_reattached_for_family_without_variant(
-    concrete: str, adopted: str
-) -> None:
-    # haiku has no [1m] catalogue entry; the suffix must resolve away.
-    obs = observe_claude_model(concrete, "opus[1m]", prev_base="opus")
-    assert obs is not None
-    assert obs.resolved_base == adopted
-    assert obs.adopt_selection == adopted
 
 
 @pytest.mark.parametrize(
@@ -250,7 +235,7 @@ def test_56_run_keeps_the_selection(family: str, picked: str) -> None:
 def test_a_model_newer_than_the_catalogue_keeps_1m() -> None:
     obs = observe_claude_model("claude-opus-9-9", "opus[1m]", prev_base=None)
     assert obs is not None
-    assert obs.adopt_selection == "claude-opus-9-9"
+    assert obs.adopt_selection == "claude-opus-9-9[1m]"
     assert claude_context_window_for_model(obs.adopt_selection) == 1_000_000
 
     second = observe_claude_model(

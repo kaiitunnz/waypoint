@@ -1,9 +1,10 @@
 """Offline validation of claude_tty pane-dialog detection against captured
-fixtures (Claude Code 2.1.177 to 2.1.345). Proves detection/parsing before any live
+fixtures (Claude Code 2.1.177 to 2.1.354). Proves detection/parsing before any live
 keystroke wiring.
 """
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -1507,38 +1508,92 @@ def test_a_bare_prompt_quoted_in_an_overflowed_message_is_not_empty() -> None:
     assert not composer_is_empty(screen)
 
 
+_QUEUED_HINT = "Press up to edit queued messages"
+
+
 @pytest.mark.parametrize(
-    "fixture",
-    # The second draws the cursor itself, over the ghost text's first letter. The
-    # third is Claude Code 2.1.353, which draws the hint in plain grey, not dim.
+    "fixture, hint",
     [
-        "composer_queued_placeholder.txt",
-        "composer_queued_placeholder_cursor.txt",
-        "composer_queued_placeholder_grey.txt",
+        ("composer_queued_placeholder.txt", _QUEUED_HINT),
+        # The cursor is drawn over the ghost text's first letter.
+        ("composer_queued_placeholder_cursor.txt", _QUEUED_HINT),
+        # The light themes draw their hints grey, not dim.
+        ("composer_light_queued.txt", _QUEUED_HINT),
+        ("composer_light_ansi_queued.txt", _QUEUED_HINT),
+        ("composer_light_idle.txt", 'Try "fix lint errors"'),
+        ("composer_light_ansi_idle.txt", 'Try "fix lint errors"'),
+        # A suggested next prompt, which Enter does not submit.
+        ("composer_light_suggestion.txt", "run it"),
+        ("approval_quoted_in_transcript.txt", "implement the fix"),
     ],
 )
-def test_ghost_text_leaves_the_composer_empty(fixture: str) -> None:
+def test_ghost_text_leaves_the_composer_empty(fixture: str, hint: str) -> None:
     screen = _load(fixture)
 
-    assert "Press up to edit queued messages" in strip_ansi(screen)
+    assert hint in strip_ansi(screen)
     assert composer_is_empty(screen)
     assert not composer_holds_input(screen)
     assert _typed(fixture).clear
 
 
-def test_the_queued_hint_is_no_input_in_a_capture_without_escapes() -> None:
-    screen = strip_ansi(_load("composer_queued_placeholder_grey.txt"))
+@pytest.mark.parametrize(
+    "fixture, rows",
+    [
+        ("composer_light_typed.txt", ("then say done",)),
+        ("composer_light_ansi_typed.txt", ("then say done",)),
+        # The prompt is dim here, so it is not told from the text by its style.
+        ("composer_dark_ansi_typed.txt", ("then say done",)),
+        # The hint of the command's arguments follows it in grey.
+        ("composer_light_argument_hint.txt", ("/compact",)),
+    ],
+)
+def test_typed_text_is_read_whole(fixture: str, rows: tuple[str, ...]) -> None:
+    screen = _load(fixture)
+
+    assert _typed(fixture).rows == rows
+    assert not composer_is_empty(screen)
+    assert composer_holds_input(screen)
+
+
+@pytest.mark.parametrize(
+    "hint", [_QUEUED_HINT, f"{_QUEUED_HINT}, Enter to send them now"]
+)
+@pytest.mark.parametrize(
+    "restyle",
+    [
+        strip_ansi,
+        # A theme that draws the hint in a hue.
+        lambda screen: screen.replace("\x1b[38;5;240m❯", "\x1b[38;5;63m❯"),
+    ],
+    ids=["no-escapes", "coloured"],
+)
+def test_the_queued_hint_is_known_by_its_words(
+    restyle: Callable[[str], str], hint: str
+) -> None:
+    screen = restyle(_load("composer_light_queued.txt")).replace(_QUEUED_HINT, hint)
 
     assert composer_is_empty(screen)
-    assert _typed("composer_queued_placeholder_grey.txt").clear
+    assert not composer_holds_input(screen)
+    assert (typed := composer_input(screen)) is not None and typed.clear
 
 
-def test_a_message_that_merely_starts_like_the_queued_hint_is_input() -> None:
-    screen = _load("composer_queued_placeholder_grey.txt").replace(
-        "Press up to edit queued messages", "Press up to edit queued messages now"
-    )
+def test_the_idle_hint_is_known_by_its_words_without_escapes() -> None:
+    screen = strip_ansi(_load("composer_light_idle.txt"))
+
+    assert composer_is_empty(screen)
+    assert not composer_holds_input(screen)
+
+
+@pytest.mark.parametrize(
+    "message", [f"{_QUEUED_HINT} now", 'Try "fix lint errors" and report']
+)
+def test_a_typed_message_that_starts_like_a_hint_is_input(message: str) -> None:
+    screen = _load("composer_light_typed.txt").replace("then say done", message)
 
     assert not composer_is_empty(screen)
+    assert composer_holds_input(screen)
+    assert (typed := composer_input(screen)) is not None
+    assert typed.rows == (message,)
 
 
 def _typed(fixture: str) -> ComposerInput:

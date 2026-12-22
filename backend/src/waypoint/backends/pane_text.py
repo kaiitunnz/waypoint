@@ -7,6 +7,8 @@ rely on. Strip them before any matching.
 """
 
 import re
+from itertools import pairwise
+from typing import NamedTuple
 
 _TAB_AS_SPACES = "    "
 # Control characters would be read as keys (ESC starts a sequence); LF stays.
@@ -22,39 +24,58 @@ _DIM = 2
 _INVERSE = 7
 _NORMAL_INTENSITY = 22
 _INVERSE_OFF = 27
+_FOREGROUND = 38
+_DEFAULT_FOREGROUND = 39
+# The 16-colour foreground that reads as grey.
+_BRIGHT_BLACK = 90
+# The 16-colour foregrounds that do not.
+_HUES = frozenset({*range(30, 38), *range(91, 98)})
+# The 256-colour greys: bright black, the colour cube's four and the grey ramp.
+_GREY_PALETTE = frozenset({8, 59, 102, 145, 188, *range(232, 256)})
 # SGR 38/48/58 take a colour as arguments: ``5;n`` or ``2;r;g;b``.
 _EXTENDED_COLOURS = frozenset({38, 48, 58})
+
+
+class _Cell(NamedTuple):
+    char: str
+    # Drawn dim or grey.
+    ghost: bool
+    inverse: bool
 
 
 def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
-def strip_dim(text: str) -> str:
-    """``text`` without its escape sequences and its dim characters.
+def blank_ghost(text: str) -> str:
+    """``text`` without its escape sequences, its ghost characters as spaces.
 
-    TUIs draw ghost text (placeholders, suggestions) dim, with a drawn cursor as
-    one inverse character over its first letter, so an inverse character before
-    dim text goes too.
+    TUIs draw ghost text (placeholders, argument hints, suggestions) dim or in a
+    neutral grey, as their theme decides, with a drawn cursor as one inverse
+    character over its first letter, so an inverse character before ghost text is
+    ghost too. Every other character keeps its index in ``strip_ansi(text)``.
     """
-    cells: list[tuple[str, bool, bool]] = []
-    dim = inverse = False
+    cells: list[_Cell] = []
+    dim = grey = inverse = False
     for token in _TOKEN_RE.finditer(text):
         if (char := token["char"]) is not None:
-            # A line break (any that ``splitlines`` honours) carries neither
-            # attribute, so none is ever dropped.
+            # A line break (any that ``splitlines`` honours) carries no
+            # attribute, so none is ever blanked.
             printed = char.splitlines() == [char]
-            cells.append((char, dim and printed, inverse and printed))
+            cells.append(_Cell(char, printed and (dim or grey), printed and inverse))
         elif (sgr := token["sgr"]) is not None:
             codes = [int(code or 0) for code in sgr.split(";")]
             index = 0
             while index < len(codes):
                 code = codes[index]
                 if code in _EXTENDED_COLOURS:
-                    index += 3 if codes[index + 1 : index + 2] == [5] else 5
+                    size = 3 if codes[index + 1 : index + 2] == [5] else 5
+                    if code == _FOREGROUND:
+                        grey = _is_grey(codes[index + 1 : index + size])
+                    index += size
                     continue
                 if code == 0:
-                    dim = inverse = False
+                    dim = grey = inverse = False
                 elif code == _DIM:
                     dim = True
                 elif code == _NORMAL_INTENSITY:
@@ -63,13 +84,27 @@ def strip_dim(text: str) -> str:
                     inverse = True
                 elif code == _INVERSE_OFF:
                     inverse = False
+                elif code == _BRIGHT_BLACK:
+                    grey = True
+                elif code == _DEFAULT_FOREGROUND or code in _HUES:
+                    grey = False
                 index += 1
     return "".join(
-        char
-        for position, (char, is_dim, is_inverse) in enumerate(cells)
-        if not is_dim
-        and not (is_inverse and position + 1 < len(cells) and cells[position + 1][1])
+        " " if cell.ghost or (cell.inverse and after.ghost) else cell.char
+        for cell, after in pairwise([*cells, _Cell("", ghost=False, inverse=False)])
     )
+
+
+def _is_grey(colour: list[int]) -> bool:
+    """Whether an extended colour's arguments name a neutral grey, black and white
+    aside."""
+    match colour:
+        case [5, number]:
+            return number in _GREY_PALETTE
+        case [2, red, green, blue]:
+            return red == green == blue and 0 < red < 255
+        case _:
+            return False
 
 
 def strip_whitespace(text: str) -> str:

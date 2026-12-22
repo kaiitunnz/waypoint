@@ -13,7 +13,7 @@ A permission dialog is a ruled block: a solid rule, a heading naming the tool
 rules, a "Do you want to …?" question, numbered options and, usually, a footer.
 The solid rule spans the pane, so it gives the width the text was wrapped to.
 
-Verified against fixtures captured from Claude Code 2.1.177 to 2.1.345 in
+Verified against fixtures captured from Claude Code 2.1.177 to 2.1.354 in
 ``tests/fixtures/claude_tty_pane/``.
 
 Key hints (``esc to cancel``, ``enter to select`` ...) are matched one by one,
@@ -30,9 +30,9 @@ from textwrap import dedent
 from typing import Any, Self
 
 from waypoint.backends.pane_text import (
+    blank_ghost,
     compact_as_typed,
     strip_ansi,
-    strip_dim,
     strip_whitespace,
 )
 
@@ -371,22 +371,26 @@ class PlanDialog:
 _COMPOSER_PROMPT = "❯"
 # The composer's prompt, and the one it shows in shell mode.
 _COMPOSER_PREFIXES = (_COMPOSER_PROMPT, "!")
-# An idle composer shows dim ghost placeholder text (``Try "…"``) after the
-# prompt rather than a bare prompt; it is empty for submit-confirmation
-# purposes. A pending message never collides with this — an attachment turn
-# leads with the ``[Image #N]`` chip / ``Attached files:`` block.
+# How the idle composer's ghost placeholder starts. A message may start the same
+# way, so the words tell it only where nothing shows how it is drawn.
 _COMPOSER_PLACEHOLDER_PREFIX = 'Try "'
-# What the composer shows while a message is queued behind the running turn.
-# Claude Code 2.1.353 draws it in plain grey rather than dim, so only its text
-# tells it from input; no one types exactly this.
-_QUEUED_PLACEHOLDER = "Press up to edit queued messages"
+# What the composer shows while a message is queued behind the running turn, in
+# its two forms. No one types exactly these.
+_QUEUED_PLACEHOLDERS = frozenset(
+    {
+        "Press up to edit queued messages",
+        "Press up to edit queued messages, Enter to send them now",
+    }
+)
 
 
-def _is_placeholder(text: str) -> bool:
-    """Whether the composer's text after its prompt is a placeholder: idle ghost
-    text or the hint shown while a message is queued."""
-    text = text.strip()
-    return text.startswith(_COMPOSER_PLACEHOLDER_PREFIX) or text == _QUEUED_PLACEHOLDER
+def _is_placeholder(text: str, *, idle: bool) -> bool:
+    """Whether the composer's text after its prompt is a placeholder, known by its
+    words. ``idle`` counts the idle composer's too."""
+    text = " ".join(text.split())
+    return text in _QUEUED_PLACEHOLDERS or (
+        idle and text.startswith(_COMPOSER_PLACEHOLDER_PREFIX)
+    )
 
 
 # A top border counting the input rows hidden above. The count sits at the left;
@@ -481,7 +485,7 @@ def _is_input_row(line: str) -> bool:
 
 @dataclass(frozen=True)
 class ComposerInput:
-    """What the live composer holds, without its dim ghost text."""
+    """What the live composer holds, without its ghost text."""
 
     # Whether it is in shell mode, where the input runs as a command.
     shell: bool
@@ -547,17 +551,23 @@ def composer_input(screen: str) -> ComposerInput | None:
     lines = _plain_lines(screen)
     if (frame := _drawn_frame(lines)) is None:
         return None
+    return _read_composer(screen, lines, frame)
+
+
+def _read_composer(
+    screen: str, lines: list[str], frame: tuple[int, int]
+) -> ComposerInput:
+    """What the composer framed by ``frame`` in ``lines``, the plain rows of
+    ``screen``, holds."""
     top, bottom = frame
     first = lines[top + 1]
-    typed = _plain_lines(strip_dim(screen))[top + 1 : bottom]
+    typed = _plain_lines(blank_ghost(screen))[top + 1 : bottom]
+    # Taken off by position, as the prompt may itself be drawn as ghost text.
     if first.startswith(_COMPOSER_PREFIXES):
         typed[0] = typed[0][1:]
     rows = tuple(row.strip() for row in typed)
-    # A capture without escapes does not mark the placeholder as ghost text.
-    joined = "\n".join(rows)
-    if (
-        "\x1b" not in screen and joined.startswith(_COMPOSER_PLACEHOLDER_PREFIX)
-    ) or joined.strip() == _QUEUED_PLACEHOLDER:
+    # A capture without escapes does not show what is ghost text.
+    if _is_placeholder(" ".join(rows), idle="\x1b" not in screen):
         rows = ()
     return ComposerInput(
         shell=first.startswith("!"), rows=rows, hidden=_hidden_labels(lines, frame)
@@ -621,7 +631,9 @@ def composer_is_empty(screen: str) -> bool:
     if not prompt_lines:
         return False
     after_prompt = prompt_lines[-1].split(_COMPOSER_PROMPT, 1)[1].strip()
-    return after_prompt == "" or _is_placeholder(after_prompt)
+    # Only the words tell a placeholder here: with no frame this line may echo a
+    # sent message, which most themes draw grey.
+    return after_prompt == "" or _is_placeholder(after_prompt, idle=True)
 
 
 def classify(screen: str) -> PaneScreen:
@@ -853,13 +865,9 @@ def composer_holds_input(screen: str) -> bool:
     frame = _live_composer_frame(lines)
     if frame is None or shows_blocking_dialog(screen):
         return False
-    top, bottom = frame
+    held = _read_composer(screen, lines, frame)
     # Hidden rows are input, whatever the visible ones hold.
-    if any(_hidden_labels(lines, frame)):
-        return True
-    # The first line leads with the prompt character.
-    text = "\n".join([lines[top + 1][1:], *lines[top + 2 : bottom]]).strip()
-    return bool(text) and not _is_placeholder(text)
+    return held.overflows or any(held.rows)
 
 
 def shows_blocking_dialog(screen: str) -> bool:

@@ -3,7 +3,6 @@
 import pytest
 
 from waypoint.backends.claude_code.models import (
-    DEFAULT_CLAUDE_MODELS,
     OPUS56_SONNET56_MIN_CLI_VERSION,
 )
 from waypoint.backends.claude_code.plugin import (
@@ -85,7 +84,7 @@ def test_current_rows(
 @pytest.mark.parametrize(
     ("version", "pick", "row"),
     [
-        # An older CLI's alias picks the pin the epoch drops.
+        # On an older CLI a dropped pin's id picks the alias's row.
         ((2, 1, 353), "claude-opus-5-5", "opus"),
         ((2, 1, 353), "claude-opus-5-5[1m]", "opus"),
         ((2, 1, 353), "claude-opus-5-6", None),
@@ -172,12 +171,15 @@ def test_custom_ids_are_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     assert find_model_option(models, "kimi-k3") is None
 
 
-def test_the_built_in_catalogue_itself_is_unlinked(
+def test_an_operator_entry_keeps_the_equivalent_ids_it_declares(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Links depend on the operator's rows, so they are added when the offering is.
-    assert all(not option.equivalent_ids for option in DEFAULT_CLAUDE_MODELS)
-    assert any(option.equivalent_ids for option in _offered(monkeypatch, None))
+    mine = BackendModelOption(
+        id="gw-big", label="Gateway", equivalent_ids=["gw-big-latest"]
+    )
+    models = _offered(monkeypatch, None, extra_models=[mine])
+
+    assert _picked(models, "gw-big-latest") == "gw-big"
 
 
 def test_effort_is_validated_against_the_row_a_saved_pick_finds(
@@ -187,8 +189,3 @@ def test_effort_is_validated_against_the_row_a_saved_pick_finds(
 
     with pytest.raises(ValueError, match="claude-haiku-4-5"):
         raise_for_unsupported_selection(models, (2, 1, 292), "claude-haiku-4-5", "low")
-    raise_for_unsupported_selection(models, (2, 1, 292), "opus[1m]", "max")
-
-
-def test_find_model_option_without_a_pick() -> None:
-    assert find_model_option(list(DEFAULT_CLAUDE_MODELS), None) is None

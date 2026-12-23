@@ -14,19 +14,19 @@ class ServiceGuard:
     """
 
     def __init__(self, root: Path) -> None:
-        self._bin = root / "bin"
-        self._bin.mkdir()
+        self.bin_dir = root / "bin"
+        self.bin_dir.mkdir()
         self._log = root / "service-commands.log"
         for name in _SERVICE_COMMANDS:
             self.stand_in(name, "exit 97")
 
     @property
     def path(self) -> str:
-        return f"{self._bin}{os.pathsep}{os.environ['PATH']}"
+        return f"{self.bin_dir}{os.pathsep}{os.environ['PATH']}"
 
     def stand_in(self, name: str, body: str) -> None:
         """Make ``name`` a shell script that records its call, then runs ``body``."""
-        script = self._bin / name
+        script = self.bin_dir / name
         script.write_text(f'#!/bin/sh\necho "{name} $*" >> "{self._log}"\n{body}\n')
         script.chmod(0o755)
 

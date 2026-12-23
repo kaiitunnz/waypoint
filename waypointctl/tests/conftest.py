@@ -37,6 +37,8 @@ def service_guard(
     (root / "checkout").mkdir()
     guard = ServiceGuard(root)
     backend_port, frontend_port = _free_ports()
+    # A test config with no PATH of its own resolves commands through this.
+    monkeypatch.setattr(os, "defpath", f"{guard.bin_dir}{os.pathsep}{os.defpath}")
     for name, value in {
         "PATH": guard.path,
         "HOME": str(root / "home"),

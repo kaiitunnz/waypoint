@@ -72,7 +72,20 @@ class ManagedService:
         raise NotImplementedError
 
     def stop(self, log: LogFn) -> ServiceResult:
-        return _stop_managed_service(self.name, self.pid_path, log)
+        if pid := running_pid(self.pid_path):
+            log("stdout", f"stopping {self.name} (pid {pid})")
+            terminate_group(pid)
+            # A start can replace the service while its old group is still exiting.
+            if read_pid_file(self.pid_path) not in (pid, None):
+                return ServiceResult(ok=True)
+            self.started_marker.unlink(missing_ok=True)
+        else:
+            log("stdout", f"{self.name} already stopped")
+        self._remove_state_files()
+        return ServiceResult(ok=True)
+
+    def _remove_state_files(self) -> None:
+        self.pid_path.unlink(missing_ok=True)
 
     def _write_marker(self) -> None:
         self.started_marker.parent.mkdir(parents=True, exist_ok=True)
@@ -183,12 +196,9 @@ class FrontendService(ManagedService):
             return status
         return dataclasses.replace(status, variant=_read_variant(self.variant_path))
 
-    def stop(self, log: LogFn) -> ServiceResult:
-        result = super().stop(log)
-        # A pid file still there names a service started while this one stopped.
-        if not self.pid_path.exists():
-            self.variant_path.unlink(missing_ok=True)
-        return result
+    def _remove_state_files(self) -> None:
+        super()._remove_state_files()
+        self.variant_path.unlink(missing_ok=True)
 
     # Both frontends share one root node_modules and each build rewrites its own
     # .next, so neither may happen under a live sibling.
@@ -364,22 +374,6 @@ def _read_variant(path: Path) -> FrontendVariant | None:
         return as_variant(path.read_text(encoding="utf-8"))
     except OSError:
         return None
-
-
-def _stop_managed_service(name: str, pid_path: Path, log: LogFn) -> ServiceResult:
-    pid = running_pid(pid_path)
-    if pid is None:
-        log("stdout", f"{name} already stopped")
-        pid_path.unlink(missing_ok=True)
-        return ServiceResult(ok=True)
-
-    log("stdout", f"stopping {name} (pid {pid})")
-    terminate_group(pid)
-    # Unless a start replaced the service while its group was exiting.
-    if read_pid_file(pid_path) in (pid, None):
-        pid_path.unlink(missing_ok=True)
-        started_marker_for(name).unlink(missing_ok=True)
-    return ServiceResult(ok=True)
 
 
 def _http_service_status(

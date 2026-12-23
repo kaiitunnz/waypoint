@@ -76,7 +76,7 @@ def test_ensure_daemon_waits_when_pid_already_live(
     monkeypatch.setattr(client_module, "start_daemon", fake_start_daemon)
     monkeypatch.setattr(client_module, "daemon_available", fake_daemon_available)
     # A peer is already starting waypointd; advertise its pid as alive.
-    monkeypatch.setattr(client_module, "_live_daemon_pid", lambda: 4242)
+    monkeypatch.setattr(client_module, "live_daemon_pid", lambda: 4242)
     monkeypatch.setattr(client_module, "DAEMON_POLL_INTERVAL_SECONDS", 0.0)
 
     client = client_module.ensure_daemon(tmp_path)

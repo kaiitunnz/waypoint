@@ -15,15 +15,12 @@ class _ProcStat(NamedTuple):
 
 
 def _read_stat(pid: int) -> _ProcStat | None:
-    """``None`` where /proc has nothing to say about ``pid``."""
     try:
         raw = (_PROC / str(pid) / "stat").read_bytes()
     except OSError:
         return None
     # The command name before the last ")" may hold spaces and parentheses.
     fields = raw.rpartition(b")")[2].split()
-    if len(fields) < 3:
-        return None
     return _ProcStat(state=fields[0], pgrp=int(fields[2]))
 
 
@@ -48,7 +45,7 @@ def is_pid_running(pid: int) -> bool:
 
 
 def group_has_running_member(pgid: int) -> bool:
-    """``False`` where /proc cannot be read."""
+    # False where /proc cannot be read.
     try:
         entries = os.listdir(_PROC)
     except OSError:
@@ -63,11 +60,8 @@ def group_has_running_member(pgid: int) -> bool:
 
 
 def is_service_running(pid: int) -> bool:
-    """Whether what a pid file names is still running.
-
-    A pid file names the leader of its own process group. A leader that has
-    exited but is not reaped counts while a member of that group runs.
-    """
+    # A service's pid file names its group's leader. An exited leader that is not
+    # reaped counts while a member of the group runs.
     return is_pid_running(pid) or (_is_zombie(pid) and group_has_running_member(pid))
 
 
@@ -86,17 +80,9 @@ def write_pid_file(path: Path, pid: int) -> None:
     path.write_text(f"{pid}\n", encoding="utf-8")
 
 
-def remove_if_stale(path: Path) -> None:
-    pid = read_pid_file(path)
-    if pid is None:
-        return
-    if not is_service_running(pid):
-        path.unlink(missing_ok=True)
-
-
 def running_pid(path: Path) -> int | None:
-    remove_if_stale(path)
     pid = read_pid_file(path)
-    if pid is None or not is_service_running(pid):
-        return None
-    return pid
+    if pid is None or is_service_running(pid):
+        return pid
+    path.unlink(missing_ok=True)
+    return None

@@ -15,8 +15,8 @@ from typer.testing import CliRunner
 
 from waypointctl.cli import app
 from waypointctl.client import DaemonClient, daemon_available, live_daemon_pid
-from waypointctl.paths import waypoint_pid_path, waypoint_socket_path
-from waypointctl.process import read_pid_file
+from waypointctl.paths import pid_file_for, waypoint_pid_path, waypoint_socket_path
+from waypointctl.process import read_pid_file, running_pid
 
 
 @pytest.fixture
@@ -140,15 +140,16 @@ def test_daemon_restart_returns_result_before_doing_work(
     state_dir: Path, service_guard: ServiceGuard, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = _make_home(state_dir)
-    # The backend's `uv` runs until released, so the restart cannot finish first.
-    # It also ends with the state folder, so a failed test leaves nothing behind.
+    # The backend's `uv` is held until released, so its start is still waiting when
+    # the reply is checked. It also ends with the state folder, so a failed test
+    # leaves nothing behind.
     release = state_dir / "release"
     service_guard.stand_in(
         "uv",
         f'while [ -d "{state_dir}" ] && [ ! -e "{release}" ]; do sleep 0.05; done',
     )
-    # A daemon that restarted before replying would answer only after this.
-    monkeypatch.setenv("WAYPOINT_STACK_START_TIMEOUT", "5")
+    # Longer than a loaded runner takes to get through the checks below.
+    monkeypatch.setenv("WAYPOINT_STACK_START_TIMEOUT", "30")
     proc = _spawn_daemon(home)
     try:
         assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
@@ -157,7 +158,10 @@ def test_daemon_restart_returns_result_before_doing_work(
         result = client.request("restart", ["backend"], log=lambda *_: None)
 
         assert result.ok is True
-        assert wait_until(service_guard.calls)
+        assert wait_until(service_guard.calls, timeout=_DAEMON_START_TIMEOUT)
+        # A daemon that restarted before replying has by now given up on the
+        # backend and stopped it.
+        assert wait_until(lambda: running_pid(pid_file_for("backend")))
     finally:
         release.touch()
         _terminate(proc)

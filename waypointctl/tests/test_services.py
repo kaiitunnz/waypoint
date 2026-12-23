@@ -11,6 +11,7 @@ import pytest
 
 from waypointctl import services
 from waypointctl.config import StackConfig
+from waypointctl.process import read_pid_file, write_pid_file
 from waypointctl.workspace import FrontendVariant
 
 
@@ -612,3 +613,19 @@ def test_start_is_refused_when_the_sibling_already_serves_that_app(
     assert result.ok is False
     assert "already serving v1" in result.message
     assert fake_runtime == []
+
+
+def test_stop_keeps_the_pid_file_of_a_service_started_meanwhile(
+    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = services.BackendService(_build_config(tmp_path, state_dir))
+    write_pid_file(backend.pid_path, os.getpid())
+    monkeypatch.setattr(
+        services,
+        "terminate_group",
+        lambda _pid: write_pid_file(backend.pid_path, 1),
+    )
+
+    assert backend.stop(lambda *_: None).ok
+
+    assert read_pid_file(backend.pid_path) == 1

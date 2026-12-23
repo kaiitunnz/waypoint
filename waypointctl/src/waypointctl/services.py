@@ -19,7 +19,7 @@ from waypointctl.paths import (
     state_run_dir,
     variant_file_for,
 )
-from waypointctl.process import running_pid, write_pid_file
+from waypointctl.process import read_pid_file, running_pid, write_pid_file
 from waypointctl.procgroup import spawn_detached, terminate_group
 from waypointctl.workspace import APP_DIRS, FrontendVariant, as_variant
 
@@ -373,8 +373,10 @@ def _stop_managed_service(name: str, pid_path: Path, log: LogFn) -> ServiceResul
 
     log("stdout", f"stopping {name} (pid {pid})")
     terminate_group(pid)
-    pid_path.unlink(missing_ok=True)
-    started_marker_for(name).unlink(missing_ok=True)
+    # Unless a start replaced the service while its group was exiting.
+    if read_pid_file(pid_path) in (pid, None):
+        pid_path.unlink(missing_ok=True)
+        started_marker_for(name).unlink(missing_ok=True)
     return ServiceResult(ok=True)
 
 

@@ -6,6 +6,7 @@ from typing import cast
 import click
 import pytest
 import typer
+from process_helpers import exit_without_reaping, held_group, linux_only
 from typer.testing import CliRunner
 
 from waypointctl import cli
@@ -152,3 +153,17 @@ def test_invalid_stack_configuration_is_reported_in_one_line(
     assert "invalid stack configuration" in result.output
     assert "WAYPOINT_STACK_FRONTEND" in result.output
     assert "Traceback" not in result.output
+
+
+@linux_only
+def test_an_exited_daemon_reads_as_gone_whatever_it_left_running(
+    cli_home: Path,
+) -> None:
+    with held_group("sleeper") as (daemon, _member):
+        _record_daemon_pid(daemon)
+        exit_without_reaping(daemon)
+
+        assert cli._daemon_gone(cli_home)
+        result = runner.invoke(app, ["--home", str(cli_home), "daemon", "status"])
+
+    assert "waypointd: stopped" in result.output

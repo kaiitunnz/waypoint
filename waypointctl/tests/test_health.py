@@ -1,7 +1,9 @@
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from process_helpers import exit_without_reaping, held_group, linux_only
 
 from waypointctl.health import http_ok, wait_for_http
 
@@ -93,3 +95,33 @@ def test_wait_for_http_returns_false_on_timeout() -> None:
         )
         is False
     )
+
+
+@linux_only
+def test_wait_for_http_gives_up_once_the_service_has_exited() -> None:
+    with held_group() as (leader,):
+        exit_without_reaping(leader)
+        started = time.monotonic()
+
+        assert not wait_for_http(
+            "http://127.0.0.1:1",
+            timeout_seconds=10.0,
+            pid=leader,
+            poll_interval_seconds=0.05,
+        )
+        assert time.monotonic() - started < 5.0
+
+
+@linux_only
+def test_wait_for_http_keeps_polling_while_an_exited_leaders_group_runs() -> None:
+    with held_group("sleeper") as (leader, _member):
+        exit_without_reaping(leader)
+        started = time.monotonic()
+
+        assert not wait_for_http(
+            "http://127.0.0.1:1",
+            timeout_seconds=1.0,
+            pid=leader,
+            poll_interval_seconds=0.05,
+        )
+        assert time.monotonic() - started >= 1.0

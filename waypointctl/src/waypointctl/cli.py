@@ -426,7 +426,10 @@ def _daemon_gone(home: Path) -> bool:
     # The exact condition a fresh `start` needs: the socket no longer answers
     # and the pid file points at nothing live. Both are cleared together at the
     # end of shutdown, so this flips true only once a restart can safely proceed.
-    return not daemon_available(home) and running_pid(waypoint_pid_path()) is None
+    if daemon_available(home):
+        return False
+    pid = read_pid_file(waypoint_pid_path())
+    return pid is None or not is_pid_running(pid)
 
 
 def _wait_for_daemon_stop(

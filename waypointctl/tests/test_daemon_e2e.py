@@ -140,9 +140,9 @@ def test_daemon_restart_returns_result_before_doing_work(
     state_dir: Path, service_guard: ServiceGuard, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = _make_home(state_dir)
-    # The backend's `uv` is held until released, so its start is still waiting when
-    # the reply is checked. It also ends with the state folder, so a failed test
-    # leaves nothing behind.
+    # The backend's `uv` is held until released, so its start cannot end before the
+    # checks below short of timing out. It also ends with the state folder, so a
+    # failed test leaves nothing behind.
     release = state_dir / "release"
     service_guard.stand_in(
         "uv",

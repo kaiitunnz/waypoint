@@ -62,7 +62,8 @@ print(subprocess.Popen(["sleep", "30"], preexec_fn=hook).wait())
 def _is_running(pid: int) -> bool:
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
+        # The second comes from reading a process that is just going away.
         return False
     # A zombie that nothing reaped has exited but keeps its /proc entry.
     return stat.rsplit(")", 1)[1].split()[0] != "Z"

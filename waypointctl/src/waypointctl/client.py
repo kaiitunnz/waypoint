@@ -14,7 +14,7 @@ from waypointctl.paths import (
     waypoint_pid_path,
     waypoint_socket_path,
 )
-from waypointctl.process import is_pid_running, read_pid_file, remove_if_stale
+from waypointctl.process import is_pid_running, read_pid_file
 from waypointctl.protocol import DaemonRequest, DaemonResult
 
 DAEMON_CONNECT_TIMEOUT_SECONDS = 5.0
@@ -119,8 +119,7 @@ def ensure_daemon(home: Path) -> DaemonClient:
         try:
             if daemon_available(home):
                 return DaemonClient(home)
-            if not _live_daemon_pid():
-                _clear_stale_state()
+            if not live_daemon_pid():
                 start_daemon(home)
             # If a live pid existed, a peer already started the daemon;
             # fall through to the readiness wait below.
@@ -135,21 +134,11 @@ def ensure_daemon(home: Path) -> DaemonClient:
     raise DaemonUnavailableError("waypointd did not become ready in time")
 
 
-def _live_daemon_pid() -> int | None:
+def live_daemon_pid() -> int | None:
     pid = read_pid_file(waypoint_pid_path())
     if pid is None or not is_pid_running(pid):
         return None
     return pid
-
-
-def _clear_stale_state() -> None:
-    socket_path = waypoint_socket_path()
-    pid_path = waypoint_pid_path()
-    remove_if_stale(pid_path)
-    pid = read_pid_file(pid_path)
-    if pid is not None and not is_pid_running(pid):
-        pid_path.unlink(missing_ok=True)
-        socket_path.unlink(missing_ok=True)
 
 
 def start_daemon(home: Path) -> None:

@@ -3,7 +3,7 @@ import time
 import urllib.error
 import urllib.request
 
-from waypointctl.process import is_pid_running
+from waypointctl.process import is_service_running
 
 
 def wait_for_http(
@@ -16,7 +16,7 @@ def wait_for_http(
 ) -> bool:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        if pid is not None and not is_pid_running(pid):
+        if pid is not None and not is_service_running(pid):
             return False
         if http_ok(url, timeout_seconds=request_timeout_seconds):
             return True

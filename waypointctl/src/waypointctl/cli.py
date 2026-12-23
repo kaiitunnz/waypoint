@@ -18,6 +18,7 @@ from waypointctl.client import (
     DaemonUnavailableError,
     daemon_available,
     ensure_daemon,
+    live_daemon_pid,
 )
 from waypointctl.config import StackConfig, apply_dotenv, load_stack_config
 from waypointctl.health import http_ok
@@ -28,7 +29,7 @@ from waypointctl.paths import (
     waypoint_pid_path,
     waypoint_socket_path,
 )
-from waypointctl.process import is_pid_running, read_pid_file, running_pid
+from waypointctl.process import running_pid
 from waypointctl.protocol import DaemonResult
 from waypointctl.skills import run_skills_helper
 from waypointctl.stack import WaypointStack
@@ -426,7 +427,7 @@ def _daemon_gone(home: Path) -> bool:
     # The exact condition a fresh `start` needs: the socket no longer answers
     # and the pid file points at nothing live. Both are cleared together at the
     # end of shutdown, so this flips true only once a restart can safely proceed.
-    return not daemon_available(home) and running_pid(waypoint_pid_path()) is None
+    return not daemon_available(home) and live_daemon_pid() is None
 
 
 def _wait_for_daemon_stop(
@@ -450,11 +451,9 @@ def daemon_stop(
     ),
 ) -> None:
     home = _ctx_home(ctx)
-    pid_path = waypoint_pid_path()
-    pid = read_pid_file(pid_path)
-    if pid is None or not is_pid_running(pid):
+    if (pid := live_daemon_pid()) is None:
         typer.echo("waypointd not running")
-        pid_path.unlink(missing_ok=True)
+        waypoint_pid_path().unlink(missing_ok=True)
         waypoint_socket_path().unlink(missing_ok=True)
         _warn_if_services_running()
         return
@@ -475,8 +474,7 @@ def daemon_restart(ctx: typer.Context) -> None:
     """Stop the daemon (waiting for full exit) and start a fresh one."""
     home = _ctx_home(ctx)
     _load_config(home)
-    pid = read_pid_file(waypoint_pid_path())
-    if pid is not None and is_pid_running(pid):
+    if (pid := live_daemon_pid()) is not None:
         os.kill(pid, signal.SIGTERM)
         if not _wait_for_daemon_stop(home):
             typer.echo(
@@ -507,8 +505,7 @@ def _warn_if_services_running() -> None:
 @daemon_app.command("status")
 def daemon_status(ctx: typer.Context) -> None:
     home = _ctx_home(ctx)
-    pid = read_pid_file(waypoint_pid_path())
-    if pid and is_pid_running(pid):
+    if pid := live_daemon_pid():
         responsive = daemon_available()
         for_this_home = daemon_available(home)
         typer.echo(

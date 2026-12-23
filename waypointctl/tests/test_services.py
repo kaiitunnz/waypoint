@@ -11,6 +11,7 @@ import pytest
 
 from waypointctl import services
 from waypointctl.config import StackConfig
+from waypointctl.process import read_pid_file, write_pid_file
 from waypointctl.workspace import FrontendVariant
 
 
@@ -612,3 +613,25 @@ def test_start_is_refused_when_the_sibling_already_serves_that_app(
     assert result.ok is False
     assert "already serving v1" in result.message
     assert fake_runtime == []
+
+
+def test_stop_keeps_the_files_of_a_frontend_started_meanwhile(
+    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frontend = services.FrontendService(
+        _build_config(tmp_path, state_dir), name="frontend", variant="v2", port=3000
+    )
+    write_pid_file(frontend.pid_path, os.getpid())
+    frontend.variant_path.write_text("v2\n")
+
+    def start_another(_pid: int) -> None:
+        write_pid_file(frontend.pid_path, 1)
+        frontend.started_marker.write_text("")
+
+    monkeypatch.setattr(services, "terminate_group", start_another)
+
+    assert frontend.stop(lambda *_: None).ok
+
+    assert read_pid_file(frontend.pid_path) == 1
+    assert frontend.variant_path.read_text() == "v2\n"
+    assert frontend.started_marker.exists()

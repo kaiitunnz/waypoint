@@ -167,7 +167,7 @@ def test_daemon_restart_returns_result_before_doing_work(
     env = {
         **os.environ,
         "WAYPOINTCTL_STATE_DIR": str(state_dir),
-        "WAYPOINT_STACK_START_TIMEOUT": "10",
+        "WAYPOINT_STACK_START_TIMEOUT": "5",
     }
     proc = subprocess.Popen(
         [sys.executable, "-m", "waypointctl.daemon", "--home", str(home)],

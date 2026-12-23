@@ -12,20 +12,12 @@ from process_helpers import (
     held_group,
     linux_only,
     state_of,
+    wait_until,
 )
 
 from waypointctl import procgroup
 from waypointctl.process import is_pid_running, running_pid, write_pid_file
 from waypointctl.procgroup import spawn_detached, terminate_group
-
-
-def _wait_until(predicate, *, timeout: float = 2.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.05)
-    return predicate()
 
 
 def test_spawn_detached_writes_log_and_uses_new_session(tmp_path: Path) -> None:
@@ -38,7 +30,7 @@ def test_spawn_detached_writes_log_and_uses_new_session(tmp_path: Path) -> None:
 
     pid = spawn_detached(argv, cwd=tmp_path, env=os.environ.copy(), log_path=log_path)
     try:
-        assert _wait_until(lambda: log_path.exists() and log_path.read_text().strip())
+        assert wait_until(lambda: log_path.exists() and log_path.read_text().strip())
         printed_pgid = int(log_path.read_text().strip().splitlines()[0])
         assert printed_pgid == pid
         assert os.getpgid(pid) == pid
@@ -63,13 +55,13 @@ def test_terminate_group_kills_descendants(tmp_path: Path) -> None:
         log_path=log_path,
     )
     try:
-        assert _wait_until(lambda: log_path.exists() and log_path.read_text().strip())
+        assert wait_until(lambda: log_path.exists() and log_path.read_text().strip())
         child_pid = int(log_path.read_text().strip().splitlines()[0])
         assert is_pid_running(child_pid)
 
         assert terminate_group(pid, timeout_seconds=2.0) is True
-        assert _wait_until(lambda: not is_pid_running(pid))
-        assert _wait_until(lambda: not is_pid_running(child_pid))
+        assert wait_until(lambda: not is_pid_running(pid))
+        assert wait_until(lambda: not is_pid_running(child_pid))
     finally:
         if is_pid_running(pid):
             terminate_group(pid, timeout_seconds=2.0)
@@ -98,9 +90,9 @@ def test_terminate_group_sigkill_on_stubborn_child(
         log_path=log_path,
     )
     try:
-        assert _wait_until(lambda: is_pid_running(pid))
+        assert wait_until(lambda: is_pid_running(pid))
         assert terminate_group(pid, timeout_seconds=0.5) is True
-        assert _wait_until(lambda: not is_pid_running(pid), timeout=3.0)
+        assert wait_until(lambda: not is_pid_running(pid), timeout=3.0)
     finally:
         if is_pid_running(pid):
             try:
@@ -154,10 +146,10 @@ def test_terminate_group_kills_a_stubborn_member_of_its_own_child(
     )
     member = 0
     try:
-        assert _wait_until(lambda: log_path.exists() and log_path.read_text().strip())
+        assert wait_until(lambda: log_path.exists() and log_path.read_text().strip())
         member = int(log_path.read_text())
         if then == "exit 0":
-            assert _wait_until(lambda: state_of(leader) == "Z")
+            assert wait_until(lambda: state_of(leader) == "Z")
 
         assert terminate_group(leader, timeout_seconds=0.5) is True
         assert has_exited(member)
@@ -167,13 +159,18 @@ def test_terminate_group_kills_a_stubborn_member_of_its_own_child(
 
 
 @linux_only
-def test_terminate_group_leaves_the_group_mates_of_a_non_leader() -> None:
-    with held_group("sleeper", "stubborn") as (_leader, target, mate):
-        started = time.monotonic()
-
-        assert terminate_group(target, timeout_seconds=5.0) is True
-        assert time.monotonic() - started < 2.0
+def test_terminate_group_kills_only_a_non_leader_itself() -> None:
+    with held_group("stubborn", "stubborn") as (_leader, target, mate):
+        assert terminate_group(target, timeout_seconds=0.5) is True
+        assert has_exited(target)
         assert not has_exited(mate)
+
+
+@linux_only
+def test_terminate_group_sends_sigterm_to_the_group_of_a_non_leader() -> None:
+    with held_group("sleeper", "sleeper") as (_leader, target, mate):
+        assert terminate_group(target, timeout_seconds=5.0) is True
+        assert wait_until(lambda: has_exited(mate))
 
 
 # Run in its own session: signalling the group here would take the caller down,
@@ -215,7 +212,7 @@ def test_a_service_keeps_its_pid_file_until_its_group_has_exited(
         log_path=log_path,
     )
     write_pid_file(pid_path, leader)
-    assert _wait_until(lambda: state_of(leader) == "Z")
+    assert wait_until(lambda: state_of(leader) == "Z")
     # Any later subprocess reaps the dropped children that have exited.
     subprocess.run(["true"], check=True)
     assert running_pid(pid_path) == leader
@@ -249,3 +246,40 @@ def test_terminate_group_signals_the_pid_alone_for_groups_0_and_1(
     finally:
         target.kill()
         target.wait()
+
+
+@linux_only
+def test_a_later_spawn_keeps_an_exited_leader_whose_group_runs(tmp_path: Path) -> None:
+    pid_path = tmp_path / "service.pid"
+    leader = spawn_detached(
+        ["sh", "-c", _LEADER.format(then="exit 0")],
+        cwd=tmp_path,
+        env=os.environ.copy(),
+        log_path=tmp_path / "out.log",
+    )
+    write_pid_file(pid_path, leader)
+    assert wait_until(lambda: state_of(leader) == "Z")
+    try:
+        spawn_detached(
+            ["true"],
+            cwd=tmp_path,
+            env=os.environ.copy(),
+            log_path=tmp_path / "next.log",
+        )
+
+        assert running_pid(pid_path) == leader
+    finally:
+        terminate_group(leader, timeout_seconds=0.5)
+
+
+@linux_only
+def test_a_later_spawn_reaps_an_exited_service(tmp_path: Path) -> None:
+    env = os.environ.copy()
+    exited = spawn_detached(
+        ["true"], cwd=tmp_path, env=env, log_path=tmp_path / "out.log"
+    )
+    assert wait_until(lambda: state_of(exited) == "Z")
+
+    spawn_detached(["true"], cwd=tmp_path, env=env, log_path=tmp_path / "next.log")
+
+    assert state_of(exited) is None

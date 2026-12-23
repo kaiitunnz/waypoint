@@ -66,3 +66,10 @@ def test_an_exited_leader_stays_while_its_group_runs(tmp_path: Path) -> None:
 
         assert process.running_pid(path) == leader
         assert path.exists()
+
+
+def test_a_pid_file_holding_0_names_no_process(tmp_path: Path) -> None:
+    path = _pid_file(tmp_path, 0)
+
+    assert process.read_pid_file(path) is None
+    assert process.running_pid(path) is None

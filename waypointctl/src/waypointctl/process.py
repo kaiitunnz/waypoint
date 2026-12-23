@@ -72,7 +72,8 @@ def read_pid_file(path: Path) -> int | None:
         return None
     if not raw.isdigit():
         return None
-    return int(raw)
+    # 0 names no process, and signalling it reaches the caller's own group.
+    return int(raw) or None
 
 
 def write_pid_file(path: Path, pid: int) -> None:

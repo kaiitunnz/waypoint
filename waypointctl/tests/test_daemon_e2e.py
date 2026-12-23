@@ -9,11 +9,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from service_guard import ServiceGuard
 from typer.testing import CliRunner
 
 from waypointctl.cli import app
 from waypointctl.client import DaemonClient, daemon_available
-from waypointctl.paths import waypoint_pid_path, waypoint_socket_path
+from waypointctl.paths import pid_file_for, waypoint_pid_path, waypoint_socket_path
 from waypointctl.process import read_pid_file, running_pid
 
 
@@ -151,9 +152,23 @@ def test_daemon_stop_waits_when_wait_flag_set(state_dir: Path) -> None:
         _terminate(proc)
 
 
-def test_daemon_restart_returns_result_before_doing_work(state_dir: Path) -> None:
+def test_daemon_restart_returns_result_before_doing_work(
+    state_dir: Path, service_guard: ServiceGuard
+) -> None:
     home = _make_home(state_dir)
-    env = {**os.environ, "WAYPOINTCTL_STATE_DIR": str(state_dir)}
+    # The backend's `uv` runs until released, so the restart cannot finish first.
+    # It also ends with the state folder, so a failed test leaves nothing behind.
+    release = state_dir / "release"
+    service_guard.stand_in(
+        "uv",
+        f'while [ -d "{state_dir}" ] && [ ! -e "{release}" ]; do sleep 0.05; done',
+    )
+    # A daemon that restarted before replying would answer only after this.
+    env = {
+        **os.environ,
+        "WAYPOINTCTL_STATE_DIR": str(state_dir),
+        "WAYPOINT_STACK_START_TIMEOUT": "10",
+    }
     proc = subprocess.Popen(
         [sys.executable, "-m", "waypointctl.daemon", "--home", str(home)],
         env=env,
@@ -162,18 +177,16 @@ def test_daemon_restart_returns_result_before_doing_work(state_dir: Path) -> Non
     try:
         assert _wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
         client = DaemonClient(home)
-        # restart is deferred: the daemon should answer immediately with ok=true
-        # even though there's no managed backend/frontend to actually restart.
-        start = time.monotonic()
+
         result = client.request("restart", ["backend"], log=lambda *_: None)
-        elapsed = time.monotonic() - start
+
         assert result.ok is True
-        # If the daemon were doing the work synchronously it would also try to
-        # spawn `uv run waypoint serve` and wait for health — many seconds.
-        # A loose bound catches that regression without flaking under CI load.
-        assert elapsed < 5.0
+        assert _wait_until(service_guard.calls)
+        assert _wait_until(lambda: running_pid(pid_file_for("backend")))
     finally:
+        release.touch()
         _terminate(proc)
+    assert service_guard.take() == ["uv run waypoint serve"]
 
 
 def test_daemon_rejects_request_for_different_home(state_dir: Path) -> None:

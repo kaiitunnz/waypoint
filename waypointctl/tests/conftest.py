@@ -29,7 +29,7 @@ def service_guard(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
 ) -> Iterator[ServiceGuard]:
     """No test reaches the developer's stack through its variables, home
-    directory, checkout or commands, and none binds off loopback."""
+    directory, checkout or commands, and every bind host points at loopback."""
     for name in _waypoint_variables():
         monkeypatch.delenv(name)
     root = tmp_path_factory.mktemp("isolation")

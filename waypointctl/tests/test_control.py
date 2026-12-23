@@ -71,6 +71,7 @@ def _build_stack(tmp_path: Path, preview: bool = False) -> WaypointStack:
         backend_port=8787,
         backend_config=home / "backend" / "waypoint.yaml",
         backend_data_dir=tmp_path / "state" / "backend-data",
+        frontend_host="127.0.0.1",
         frontend_port=3000,
         frontend_dev=False,
         start_timeout=1,

@@ -233,17 +233,17 @@ class FrontendService(ManagedService):
             PORT=str(self.port),
             NEXT_PUBLIC_BACKEND_PORT=str(self.config.backend_port),
         )
+        address = f"{self.config.frontend_host}:{self.port}"
         if self.config.frontend_dev:
-            log(
-                "stdout",
-                f"starting {self.name} in development mode on 0.0.0.0:{self.port}",
-            )
-            argv = ["npm", "run", "dev"]
+            log("stdout", f"starting {self.name} in development mode on {address}")
+            script = "dev"
         else:
             if failure := self._ensure_build(app_dir, env, log):
                 return failure
-            log("stdout", f"starting {self.name} on 0.0.0.0:{self.port}")
-            argv = ["npm", "run", "start"]
+            log("stdout", f"starting {self.name} on {address}")
+            script = "start"
+        # The app's script names 0.0.0.0; Next takes the last `--hostname` given.
+        argv = ["npm", "run", script, "--", "--hostname", self.config.frontend_host]
         pid = spawn_detached(argv, cwd=app_dir, env=env, log_path=self.log_path)
 
         write_pid_file(self.pid_path, pid)

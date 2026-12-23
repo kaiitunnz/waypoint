@@ -15,7 +15,7 @@ from process_helpers import (
     wait_until,
 )
 
-from waypointctl import procgroup
+from waypointctl import process
 from waypointctl.process import is_pid_running, running_pid, write_pid_file
 from waypointctl.procgroup import spawn_detached, terminate_group
 
@@ -132,11 +132,7 @@ def test_terminate_group_kills_what_an_exited_leader_left_running() -> None:
 _LEADER = "trap '' TERM; sleep 60 & member=$!; trap - TERM; echo $member; {then}"
 
 
-@linux_only
-@pytest.mark.parametrize("then", ["exec sleep 60", "exit 0"])
-def test_terminate_group_kills_a_stubborn_member_of_its_own_child(
-    tmp_path: Path, then: str
-) -> None:
+def _spawn_leader(tmp_path: Path, then: str) -> tuple[int, int]:
     log_path = tmp_path / "out.log"
     leader = spawn_detached(
         ["sh", "-c", _LEADER.format(then=then)],
@@ -144,33 +140,34 @@ def test_terminate_group_kills_a_stubborn_member_of_its_own_child(
         env=os.environ.copy(),
         log_path=log_path,
     )
-    member = 0
-    try:
-        assert wait_until(lambda: log_path.exists() and log_path.read_text().strip())
-        member = int(log_path.read_text())
-        if then == "exit 0":
-            assert wait_until(lambda: state_of(leader) == "Z")
+    assert wait_until(lambda: log_path.exists() and log_path.read_text().strip())
+    if then == "exit 0":
+        assert wait_until(lambda: state_of(leader) == "Z")
+    return leader, int(log_path.read_text())
 
+
+@linux_only
+@pytest.mark.parametrize("then", ["exec sleep 60", "exit 0"])
+def test_terminate_group_kills_a_stubborn_member_of_its_own_child(
+    tmp_path: Path, then: str
+) -> None:
+    leader, member = _spawn_leader(tmp_path, then)
+    try:
         assert terminate_group(leader, timeout_seconds=0.5) is True
         assert has_exited(member)
     finally:
-        if member and not has_exited(member):
+        if not has_exited(member):
             os.kill(member, signal.SIGKILL)
 
 
 @linux_only
-def test_terminate_group_kills_only_a_non_leader_itself() -> None:
-    with held_group("stubborn", "stubborn") as (_leader, target, mate):
+def test_terminate_group_of_a_non_leader_kills_only_it() -> None:
+    with held_group("stubborn", "sleeper", "stubborn") as (_, target, sleeper, mate):
         assert terminate_group(target, timeout_seconds=0.5) is True
         assert has_exited(target)
+        # The group gets SIGTERM, and nothing more.
+        assert wait_until(lambda: has_exited(sleeper))
         assert not has_exited(mate)
-
-
-@linux_only
-def test_terminate_group_sends_sigterm_to_the_group_of_a_non_leader() -> None:
-    with held_group("sleeper", "sleeper") as (_leader, target, mate):
-        assert terminate_group(target, timeout_seconds=5.0) is True
-        assert wait_until(lambda: has_exited(mate))
 
 
 # Run in its own session: signalling the group here would take the caller down,
@@ -185,10 +182,8 @@ print(terminate_group(target.pid, timeout_seconds=2.0), flush=True)
 
 
 def test_terminate_group_never_signals_its_callers_group() -> None:
-    source = str(Path(procgroup.__file__).resolve().parents[1])
     caller = subprocess.run(
         [sys.executable, "-c", _CALLER],
-        env={**os.environ, "PYTHONPATH": source},
         start_new_session=True,
         capture_output=True,
         text=True,
@@ -203,18 +198,13 @@ def test_terminate_group_never_signals_its_callers_group() -> None:
 def test_a_service_keeps_its_pid_file_until_its_group_has_exited(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    log_path = tmp_path / "out.log"
     pid_path = tmp_path / "service.pid"
-    leader = spawn_detached(
-        ["sh", "-c", _LEADER.format(then="exit 0")],
-        cwd=tmp_path,
-        env=os.environ.copy(),
-        log_path=log_path,
-    )
+    leader, member = _spawn_leader(tmp_path, "exit 0")
     write_pid_file(pid_path, leader)
-    assert wait_until(lambda: state_of(leader) == "Z")
-    # Any later subprocess reaps the dropped children that have exited.
-    subprocess.run(["true"], check=True)
+    # A later spawn reaps exited services, but not one whose group runs.
+    spawn_detached(
+        ["true"], cwd=tmp_path, env=os.environ.copy(), log_path=tmp_path / "next.log"
+    )
     assert running_pid(pid_path) == leader
 
     seen: list[int | None] = []
@@ -228,7 +218,7 @@ def test_a_service_keeps_its_pid_file_until_its_group_has_exited(
 
     assert terminate_group(leader, timeout_seconds=0.5) is True
     assert seen[0] == leader
-    assert has_exited(int(log_path.read_text()))
+    assert has_exited(member)
 
 
 @pytest.mark.parametrize("group", [0, 1])
@@ -249,30 +239,6 @@ def test_terminate_group_signals_the_pid_alone_for_groups_0_and_1(
 
 
 @linux_only
-def test_a_later_spawn_keeps_an_exited_leader_whose_group_runs(tmp_path: Path) -> None:
-    pid_path = tmp_path / "service.pid"
-    leader = spawn_detached(
-        ["sh", "-c", _LEADER.format(then="exit 0")],
-        cwd=tmp_path,
-        env=os.environ.copy(),
-        log_path=tmp_path / "out.log",
-    )
-    write_pid_file(pid_path, leader)
-    assert wait_until(lambda: state_of(leader) == "Z")
-    try:
-        spawn_detached(
-            ["true"],
-            cwd=tmp_path,
-            env=os.environ.copy(),
-            log_path=tmp_path / "next.log",
-        )
-
-        assert running_pid(pid_path) == leader
-    finally:
-        terminate_group(leader, timeout_seconds=0.5)
-
-
-@linux_only
 def test_a_later_spawn_reaps_an_exited_service(tmp_path: Path) -> None:
     env = os.environ.copy()
     exited = spawn_detached(
@@ -283,3 +249,19 @@ def test_a_later_spawn_reaps_an_exited_service(tmp_path: Path) -> None:
     spawn_detached(["true"], cwd=tmp_path, env=env, log_path=tmp_path / "next.log")
 
     assert state_of(exited) is None
+
+
+@linux_only
+def test_without_proc_a_later_subprocess_still_reaps_an_exited_service(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(process, "_read_stat", lambda _pid: None)
+    pid = spawn_detached(
+        ["true"], cwd=tmp_path, env=os.environ.copy(), log_path=tmp_path / "out.log"
+    )
+
+    def reaped() -> bool:
+        subprocess.run(["true"], check=True)
+        return state_of(pid) is None
+
+    assert wait_until(reaped)

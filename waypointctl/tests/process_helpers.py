@@ -16,7 +16,6 @@ linux_only = pytest.mark.skipif(
 )
 
 # Never reaps until released, so its zombies stay whatever the host's PID 1 does.
-# The first child leads a group of its own; the others join it.
 _HOLDER = """
 import signal, subprocess, sys
 
@@ -40,7 +39,7 @@ for child in children:
 
 
 def state_of(pid: int) -> str | None:
-    """The kernel's state letter, read independently of the code under test."""
+    # Read independently of the code under test.
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
     except OSError:
@@ -61,13 +60,10 @@ def wait_until(predicate: Callable[[], object], timeout: float = 5.0) -> bool:
     return bool(predicate())
 
 
+# Yields a process group as [leader, *members], under a parent that never reaps.
+# A member is "sleeper", "stubborn" (ignores SIGTERM) or "exited" (a zombie).
 @contextlib.contextmanager
 def held_group(*members: str) -> Iterator[list[int]]:
-    """A process group as ``[leader, *members]``, under a parent that never reaps.
-
-    Each member is ``"sleeper"``, ``"stubborn"`` (ignores SIGTERM) or
-    ``"exited"`` (already a zombie).
-    """
     holder = subprocess.Popen(
         [sys.executable, "-c", _HOLDER, *members],
         stdin=subprocess.PIPE,

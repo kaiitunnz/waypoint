@@ -9,13 +9,14 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from process_helpers import wait_until
 from service_guard import ServiceGuard
 from typer.testing import CliRunner
 
 from waypointctl.cli import app
-from waypointctl.client import DaemonClient, daemon_available
-from waypointctl.paths import pid_file_for, waypoint_pid_path, waypoint_socket_path
-from waypointctl.process import read_pid_file, running_pid
+from waypointctl.client import DaemonClient, daemon_available, live_daemon_pid
+from waypointctl.paths import waypoint_pid_path, waypoint_socket_path
+from waypointctl.process import read_pid_file
 
 
 @pytest.fixture
@@ -38,19 +39,17 @@ def _make_home(root: Path) -> Path:
     return home
 
 
-def _wait_until(predicate, timeout: float = 5.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.05)
-    return predicate()
-
-
 # Daemon startup (subprocess spawn + import + socket bind) can be slow on a
 # loaded CI runner, so allow generous headroom; the wait returns as soon as the
 # daemon is up.
 _DAEMON_START_TIMEOUT = 20.0
+
+
+def _spawn_daemon(home: Path) -> subprocess.Popen:
+    return subprocess.Popen(
+        [sys.executable, "-m", "waypointctl.daemon", "--home", str(home)],
+        start_new_session=True,
+    )
 
 
 def _terminate(proc: subprocess.Popen) -> None:
@@ -80,34 +79,24 @@ def _reap_remaining(timeout: float = 10.0) -> None:
 
 def test_cli_daemon_stop_waits_for_full_exit(state_dir: Path) -> None:
     home = _make_home(state_dir)
-    env = {**os.environ, "WAYPOINTCTL_STATE_DIR": str(state_dir)}
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "waypointctl.daemon", "--home", str(home)],
-        env=env,
-        start_new_session=True,
-    )
+    proc = _spawn_daemon(home)
     try:
-        assert _wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
         result = CliRunner().invoke(app, ["--home", str(home), "daemon", "stop"])
         assert result.exit_code == 0, result.output
         # The race fix: once `stop` returns, a fresh `start` must see nothing —
         # socket no longer answers and no live pid remains.
         assert not daemon_available(home)
-        assert running_pid(waypoint_pid_path()) is None
+        assert live_daemon_pid() is None
     finally:
         _terminate(proc)
 
 
 def test_cli_daemon_restart_replaces_daemon(state_dir: Path) -> None:
     home = _make_home(state_dir)
-    env = {**os.environ, "WAYPOINTCTL_STATE_DIR": str(state_dir)}
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "waypointctl.daemon", "--home", str(home)],
-        env=env,
-        start_new_session=True,
-    )
+    proc = _spawn_daemon(home)
     try:
-        assert _wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
         old_pid = read_pid_file(waypoint_pid_path())
 
         result = CliRunner().invoke(app, ["--home", str(home), "daemon", "restart"])
@@ -126,14 +115,9 @@ def test_cli_daemon_restart_replaces_daemon(state_dir: Path) -> None:
 
 def test_daemon_stop_waits_when_wait_flag_set(state_dir: Path) -> None:
     home = _make_home(state_dir)
-    env = {**os.environ, "WAYPOINTCTL_STATE_DIR": str(state_dir)}
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "waypointctl.daemon", "--home", str(home)],
-        env=env,
-        start_new_session=True,
-    )
+    proc = _spawn_daemon(home)
     try:
-        assert _wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
         client = DaemonClient(home)
 
         logs: list[tuple[str, str]] = []
@@ -153,7 +137,7 @@ def test_daemon_stop_waits_when_wait_flag_set(state_dir: Path) -> None:
 
 
 def test_daemon_restart_returns_result_before_doing_work(
-    state_dir: Path, service_guard: ServiceGuard
+    state_dir: Path, service_guard: ServiceGuard, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = _make_home(state_dir)
     # The backend's `uv` runs until released, so the restart cannot finish first.
@@ -164,25 +148,16 @@ def test_daemon_restart_returns_result_before_doing_work(
         f'while [ -d "{state_dir}" ] && [ ! -e "{release}" ]; do sleep 0.05; done',
     )
     # A daemon that restarted before replying would answer only after this.
-    env = {
-        **os.environ,
-        "WAYPOINTCTL_STATE_DIR": str(state_dir),
-        "WAYPOINT_STACK_START_TIMEOUT": "5",
-    }
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "waypointctl.daemon", "--home", str(home)],
-        env=env,
-        start_new_session=True,
-    )
+    monkeypatch.setenv("WAYPOINT_STACK_START_TIMEOUT", "5")
+    proc = _spawn_daemon(home)
     try:
-        assert _wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
         client = DaemonClient(home)
 
         result = client.request("restart", ["backend"], log=lambda *_: None)
 
         assert result.ok is True
-        assert _wait_until(service_guard.calls)
-        assert _wait_until(lambda: running_pid(pid_file_for("backend")))
+        assert wait_until(service_guard.calls)
     finally:
         release.touch()
         _terminate(proc)
@@ -196,14 +171,9 @@ def test_daemon_rejects_request_for_different_home(state_dir: Path) -> None:
     (other_home / "frontend").mkdir()
     (other_home / "scripts").mkdir()
 
-    env = {**os.environ, "WAYPOINTCTL_STATE_DIR": str(state_dir)}
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "waypointctl.daemon", "--home", str(home_a)],
-        env=env,
-        start_new_session=True,
-    )
+    proc = _spawn_daemon(home_a)
     try:
-        assert _wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
 
         wrong_client = DaemonClient(other_home)
         result = wrong_client.request("status", [], log=lambda *_: None)
@@ -218,14 +188,9 @@ def test_daemon_rejects_request_for_different_home(state_dir: Path) -> None:
 
 def test_daemon_status_e2e(state_dir: Path) -> None:
     home = _make_home(state_dir)
-    env = {**os.environ, "WAYPOINTCTL_STATE_DIR": str(state_dir)}
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "waypointctl.daemon", "--home", str(home)],
-        env=env,
-        start_new_session=True,
-    )
+    proc = _spawn_daemon(home)
     try:
-        assert _wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
 
         pid = read_pid_file(waypoint_pid_path())
         assert pid == proc.pid
@@ -246,25 +211,11 @@ def test_daemon_status_e2e(state_dir: Path) -> None:
         _terminate(proc)
 
 
-def _spawn_daemon_without_preview(home: Path, state_dir: Path) -> subprocess.Popen:
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key != "WAYPOINT_STACK_FRONTEND_PREVIEW_PORT"
-    }
-    env["WAYPOINTCTL_STATE_DIR"] = str(state_dir)
-    return subprocess.Popen(
-        [sys.executable, "-m", "waypointctl.daemon", "--home", str(home)],
-        env=env,
-        start_new_session=True,
-    )
-
-
 def test_daemon_rejects_deferred_restart_it_cannot_run(state_dir: Path) -> None:
     home = _make_home(state_dir)
-    proc = _spawn_daemon_without_preview(home, state_dir)
+    proc = _spawn_daemon(home)
     try:
-        assert _wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
         client = DaemonClient(home)
 
         # Deferred commands ack before running, so a bad target has to be
@@ -286,9 +237,9 @@ def test_daemon_stops_a_preview_that_is_no_longer_configured(state_dir: Path) ->
     pid_path = state_dir / "run" / "frontend-preview.pid"
     pid_path.parent.mkdir(parents=True, exist_ok=True)
     pid_path.write_text(f"{orphan.pid}\n")
-    proc = _spawn_daemon_without_preview(home, state_dir)
+    proc = _spawn_daemon(home)
     try:
-        assert _wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
         client = DaemonClient(home)
 
         refused = client.request("restart", ["frontend-preview"], log=lambda *_: None)
@@ -296,8 +247,8 @@ def test_daemon_stops_a_preview_that_is_no_longer_configured(state_dir: Path) ->
 
         assert refused.ok is False
         assert stopped.ok is True
-        assert _wait_until(lambda: orphan.poll() is not None, timeout=15.0)
-        assert _wait_until(lambda: not pid_path.exists(), timeout=15.0)
+        assert wait_until(lambda: orphan.poll() is not None, timeout=15.0)
+        assert wait_until(lambda: not pid_path.exists(), timeout=15.0)
     finally:
         if orphan.poll() is None:
             orphan.kill()

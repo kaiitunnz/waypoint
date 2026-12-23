@@ -61,12 +61,6 @@ def test_help_covers_every_leaf_command() -> None:
 def cli_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     state = tmp_path / "state"
     monkeypatch.setenv("WAYPOINTCTL_STATE_DIR", str(state))
-    for name in (
-        "WAYPOINTCTL_DAEMON",
-        "WAYPOINT_STACK_FRONTEND",
-        "WAYPOINT_STACK_FRONTEND_PREVIEW_PORT",
-    ):
-        monkeypatch.delenv(name, raising=False)
     home = tmp_path / "repo"
     for sub in ("backend", "frontend", "scripts"):
         (home / sub).mkdir(parents=True)

@@ -629,3 +629,22 @@ def test_stop_keeps_the_pid_file_of_a_service_started_meanwhile(
     assert backend.stop(lambda *_: None).ok
 
     assert read_pid_file(backend.pid_path) == 1
+
+
+def test_stop_keeps_the_variant_of_a_frontend_started_meanwhile(
+    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frontend = services.FrontendService(
+        _build_config(tmp_path, state_dir), name="frontend", variant="v2", port=3000
+    )
+    write_pid_file(frontend.pid_path, os.getpid())
+    frontend.variant_path.write_text("v2\n")
+    monkeypatch.setattr(
+        services,
+        "terminate_group",
+        lambda _pid: write_pid_file(frontend.pid_path, 1),
+    )
+
+    assert frontend.stop(lambda *_: None).ok
+
+    assert frontend.variant_path.read_text() == "v2\n"

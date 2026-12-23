@@ -185,7 +185,9 @@ class FrontendService(ManagedService):
 
     def stop(self, log: LogFn) -> ServiceResult:
         result = super().stop(log)
-        self.variant_path.unlink(missing_ok=True)
+        # A pid file still there names a service started while this one stopped.
+        if not self.pid_path.exists():
+            self.variant_path.unlink(missing_ok=True)
         return result
 
     # Both frontends share one root node_modules and each build rewrites its own

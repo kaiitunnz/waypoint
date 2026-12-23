@@ -45,6 +45,7 @@ def test_load_stack_config_defaults(
     assert config.backend_port == 8787
     assert config.backend_config == home / "backend" / "waypoint.yaml"
     assert config.backend_data_dir == (tmp_path / "state").resolve() / "backend-data"
+    assert config.frontend_host == "0.0.0.0"
     assert config.frontend_port == 3000
     assert config.frontend_dev is False
     assert config.start_timeout == 30
@@ -66,6 +67,7 @@ def test_load_stack_config_env_overrides(
     env = {
         "WAYPOINT_STACK_BACKEND_HOST": "127.0.0.1",
         "WAYPOINT_STACK_BACKEND_PORT": "9090",
+        "WAYPOINT_STACK_FRONTEND_HOST": "127.0.0.1",
         "WAYPOINT_STACK_FRONTEND_PORT": "4000",
         "WAYPOINT_STACK_FRONTEND_DEV": "1",
         "WAYPOINT_STACK_START_TIMEOUT": "60",
@@ -79,6 +81,7 @@ def test_load_stack_config_env_overrides(
 
     assert config.backend_host == "127.0.0.1"
     assert config.backend_port == 9090
+    assert config.frontend_host == "127.0.0.1"
     assert config.frontend_port == 4000
     assert config.frontend_dev is True
     assert config.start_timeout == 60
@@ -86,6 +89,16 @@ def test_load_stack_config_env_overrides(
     assert config.caffeinate is False
     assert config.control_host == "127.0.0.1"
     assert config.control_port == 9099
+
+
+def test_load_stack_config_empty_frontend_host_is_unset(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("WAYPOINTCTL_STATE_DIR", str(tmp_path / "state"))
+
+    config = load_stack_config(tmp_path, env={"WAYPOINT_STACK_FRONTEND_HOST": ""})
+
+    assert config.frontend_host == "0.0.0.0"
 
 
 def test_load_stack_config_relative_path_resolves_under_home(

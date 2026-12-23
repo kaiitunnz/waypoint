@@ -16,6 +16,7 @@ class StackConfig:
     backend_port: int
     backend_config: Path
     backend_data_dir: Path
+    frontend_host: str
     frontend_port: int
     frontend_dev: bool
     start_timeout: int
@@ -77,6 +78,7 @@ def load_stack_config(home: Path, env: dict[str, str] | None = None) -> StackCon
             home,
             default=state_dir / "backend-data",
         ),
+        frontend_host=env.get("WAYPOINT_STACK_FRONTEND_HOST") or "0.0.0.0",
         frontend_port=frontend_port,
         frontend_dev=_parse_bool(env.get("WAYPOINT_STACK_FRONTEND_DEV"), default=False),
         start_timeout=int(env.get("WAYPOINT_STACK_START_TIMEOUT", "30")),

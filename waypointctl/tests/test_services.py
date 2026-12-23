@@ -37,6 +37,7 @@ def _build_config(tmp_path: Path, state_dir: Path, **overrides: object) -> Stack
         backend_port=8787,
         backend_config=home / "backend" / "waypoint.yaml",
         backend_data_dir=state_dir / "backend-data",
+        frontend_host="127.0.0.1",
         frontend_port=3000,
         frontend_dev=False,
         start_timeout=2,
@@ -214,7 +215,7 @@ def test_frontend_serves_its_variant_from_the_app_dir(
 
     assert result.ok is True
     (call,) = fake_runtime
-    assert call["argv"] == ["npm", "run", "start"]
+    assert call["argv"] == ["npm", "run", "start", "--", "--hostname", "127.0.0.1"]
     assert call["cwd"] == config.home / app_dir
     env = call["env"]
     assert isinstance(env, dict)
@@ -233,8 +234,32 @@ def test_frontend_dev_mode_runs_dev_in_the_app_dir(
     assert frontend.start(lambda *_: None).ok is True
 
     (call,) = fake_runtime
-    assert call["argv"] == ["npm", "run", "dev"]
+    assert call["argv"] == ["npm", "run", "dev", "--", "--hostname", "127.0.0.1"]
     assert call["cwd"] == config.home / "frontend-v2"
+
+
+@pytest.mark.parametrize("name", ["frontend", "frontend-preview"])
+@pytest.mark.parametrize(("dev", "script"), [(False, "start"), (True, "dev")])
+def test_frontend_binds_the_configured_host(
+    state_dir: Path,
+    tmp_path: Path,
+    fake_runtime: list[dict[str, object]],
+    name: str,
+    dev: bool,
+    script: str,
+) -> None:
+    config = _build_config(
+        tmp_path, state_dir, frontend_host="127.0.0.2", frontend_dev=dev
+    )
+    port = _free_port()
+    frontend = _frontend(config, name=name, port=port)
+    logs: list[str] = []
+
+    assert frontend.start(lambda _stream, line: logs.append(line)).ok is True
+
+    (call,) = fake_runtime
+    assert call["argv"] == ["npm", "run", script, "--", "--hostname", "127.0.0.2"]
+    assert any(line.endswith(f"on 127.0.0.2:{port}") for line in logs)
 
 
 def test_frontend_builds_in_the_app_dir_and_records_it(

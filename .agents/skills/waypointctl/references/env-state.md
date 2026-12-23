@@ -5,6 +5,7 @@ Common environment variables:
 - `WAYPOINT_HOME`: repo root used by `waypointctl --home`.
 - `WAYPOINTCTL_DAEMON=1`: route commands through `waypointd`.
 - `WAYPOINT_STACK_BACKEND_PORT`: backend port override.
+- `WAYPOINT_STACK_FRONTEND_HOST`: bind host of both frontends; default `0.0.0.0`.
 - `WAYPOINT_STACK_FRONTEND_PORT`: frontend port override.
 - `WAYPOINT_STACK_FRONTEND`: `v1` (default) or `v2`, the app served on the frontend port.
 - `WAYPOINT_STACK_FRONTEND_PREVIEW_PORT`: optional; also serves the other app on this port as `frontend-preview`.

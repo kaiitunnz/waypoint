@@ -66,6 +66,7 @@ are not supported.
 | `WAYPOINT_STACK_BACKEND_PORT` | `8787` | Backend port. Also forwarded to the frontend build as `NEXT_PUBLIC_BACKEND_PORT` so the picker infers the right URL; the cached build is invalidated when this changes. |
 | `WAYPOINT_STACK_CONFIG` | `backend/waypoint.yaml` | Path to backend config (relative paths resolve under `--home`). |
 | `WAYPOINT_STACK_BACKEND_DATA_DIR` | `<state-dir>/backend-data` | Backend data directory. |
+| `WAYPOINT_STACK_FRONTEND_HOST` | `0.0.0.0` | Bind host for both frontends. Health checks probe `127.0.0.1`, so use `0.0.0.0` or `127.0.0.1`. On Linux, the `waypointctl tailscale` sidecar cannot reach a frontend bound to `127.0.0.1`. |
 | `WAYPOINT_STACK_FRONTEND_PORT` | `3000` | Frontend port. |
 | `WAYPOINT_STACK_FRONTEND` | `v1` | App served on the frontend port: `v1` (`frontend/`) or `v2` (`frontend-v2/`). |
 | `WAYPOINT_STACK_FRONTEND_PREVIEW_PORT` | unset | Also serve the other app on this port as the `frontend-preview` service. Must differ from the backend and frontend ports. `waypointctl tailscale up` exposes it beside them. |

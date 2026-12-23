@@ -26,6 +26,7 @@ def _build_config(tmp_path: Path, state_dir: Path, **overrides: object) -> Stack
         backend_port=8787,
         backend_config=home / "backend" / "waypoint.yaml",
         backend_data_dir=state_dir / "backend-data",
+        frontend_host="127.0.0.1",
         frontend_port=3000,
         frontend_dev=False,
         start_timeout=1,

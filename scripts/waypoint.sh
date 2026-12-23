@@ -13,6 +13,7 @@ BACKEND_HOST=""
 BACKEND_PORT=""
 BACKEND_CONFIG=""
 BACKEND_DATA_DIR=""
+FRONTEND_HOST=""
 FRONTEND_PORT=""
 FRONTEND_DEV=""
 START_TIMEOUT=""
@@ -38,6 +39,7 @@ Environment overrides:
   WAYPOINT_STACK_BACKEND_PORT      Default: 8787
   WAYPOINT_STACK_CONFIG            Default: backend/waypoint.yaml
   WAYPOINT_STACK_BACKEND_DATA_DIR  Default: tmp/waypoint/backend-data
+  WAYPOINT_STACK_FRONTEND_HOST     Default: 0.0.0.0
   WAYPOINT_STACK_FRONTEND_PORT     Default: 3000
   WAYPOINT_STACK_START_TIMEOUT     Default: 30
   WAYPOINT_STACK_UV_CACHE_DIR      Default: tmp/waypoint/uv-cache
@@ -66,6 +68,7 @@ init_config() {
   BACKEND_PORT="${WAYPOINT_STACK_BACKEND_PORT:-8787}"
   BACKEND_CONFIG="${WAYPOINT_STACK_CONFIG:-${BACKEND_DIR}/waypoint.yaml}"
   BACKEND_DATA_DIR="${WAYPOINT_STACK_BACKEND_DATA_DIR:-${STATE_DIR}/backend-data}"
+  FRONTEND_HOST="${WAYPOINT_STACK_FRONTEND_HOST:-0.0.0.0}"
   FRONTEND_PORT="${WAYPOINT_STACK_FRONTEND_PORT:-3000}"
   FRONTEND_DEV="${WAYPOINT_STACK_FRONTEND_DEV:-0}"
   START_TIMEOUT="${WAYPOINT_STACK_START_TIMEOUT:-30}"
@@ -327,10 +330,10 @@ start_frontend() {
   : >"${FRONTEND_LOG}"
 
   if [[ "${FRONTEND_DEV}" == "1" ]]; then
-    echo "starting frontend in development mode on 0.0.0.0:${FRONTEND_PORT}"
+    echo "starting frontend in development mode on ${FRONTEND_HOST}:${FRONTEND_PORT}"
     (
       cd "${FRONTEND_DIR}"
-      env PORT="${FRONTEND_PORT}" npm run dev >>"${FRONTEND_LOG}" 2>&1 &
+      env PORT="${FRONTEND_PORT}" npm run dev -- --hostname "${FRONTEND_HOST}" >>"${FRONTEND_LOG}" 2>&1 &
       echo $! >"$(pid_file_for frontend)"
     )
   else
@@ -345,10 +348,10 @@ start_frontend() {
       record_frontend_build_ref
     fi
 
-    echo "starting frontend on 0.0.0.0:${FRONTEND_PORT}"
+    echo "starting frontend on ${FRONTEND_HOST}:${FRONTEND_PORT}"
     (
       cd "${FRONTEND_DIR}"
-      nohup env PORT="${FRONTEND_PORT}" npm run start >>"${FRONTEND_LOG}" 2>&1 &
+      nohup env PORT="${FRONTEND_PORT}" npm run start -- --hostname "${FRONTEND_HOST}" >>"${FRONTEND_LOG}" 2>&1 &
       echo $! >"$(pid_file_for frontend)"
     )
   fi

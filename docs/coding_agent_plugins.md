@@ -580,8 +580,8 @@ page and websocket) and asks the plugin how live each one is:
 
 `decline_question` declines exactly one request with the provider and reports
 the outcome: `TURN_RESUMES` (the asking turn continues), `TURN_ENDS` (the
-asking turn ends, and its events set the status), `AGENT_IDLE` (nothing was
-sent; the agent no longer waits on it), `MISSING`, or `FAILED`. The tracker
+asking turn ends, and its events set the status), `AGENT_IDLE` (the agent no
+longer waits on it and runs no turn for it), `MISSING`, or `FAILED`. The tracker
 serializes the cancel, records the cancellation or closure, and settles the
 session status; on `FAILED` it records nothing. `answer_question` holds
 `runtime.questions.operation(session_id, tool_use_id)` from provider delivery
@@ -607,11 +607,12 @@ settling to the runtime. A plugin whose agent replaces its conversation
 `runtime.questions.close_open`.
 
 A plugin declares `question_parks_turn` true when the agent's turn blocks on an
-open question (claude_code, OpenCode). For a stand-in agent with no pending
-approval, a settled wait also sets the session's `awaiting_answer`: the turn
-ended and the session is safe to message. A status change or an approval request
-clears it; a plugin rolling a status back after a failed send uses
-`storage.restore_status`.
+open question (claude_code, OpenCode). A single card that blocks the turn of an
+agent that otherwise does not sets `parks_turn` in its event metadata. For a
+stand-in agent with no pending approval, a settled wait also sets the session's
+`awaiting_answer`: the turn ended and the session is safe to message. A status
+change or an approval request clears it; a plugin rolling a status back after a
+failed send uses `storage.restore_status`.
 
 ### Approval requests and plans
 
@@ -1074,18 +1075,29 @@ verification](pending_asks.md#call-verification)):
 A reply presses the option's digit only while the pane still shows the request,
 and messages are typed only while the composer is drawn.
 
-When Claude's safeguards flag a message, the TUI may show a model-switch popup.
-No key is sent to it; a note asks the user to answer it in the Terminal view. A
-`model_refusal_fallback` record in the transcript keeps the session's chosen
-model: replies from the fallback model change only `resolved_model`, and a third
-model counts as the user's own choice. With `safeguard_fallback: true` in the
-`claude_tty` plugin config (default off), every launch passes
-`--settings '{"switchModelsOnFlag":true}'`, so Claude switches without asking
-(launch args that already carry `--settings` are left alone). Once the session is
-idle with an empty composer, Waypoint opens `/model`, picks the chosen model and
-presses `s`, which lasts for that session only. It tries 30 minutes after a
-fallback, then after 1 and 2 hours, then stops; a compaction resets the count and
-allows a try at once.
+When Claude's safeguards flag a message, Claude Code either switches models by
+itself or opens a dialog: a "Model switch" popup the first time, and "Session
+paused" once switching is off.
+
+- A dialog is recognised by its title, its two choices and its footer. It is
+  raised as an `AskUserQuestion` card carrying the dialog's own text and choices,
+  marked `optionsOnly`; the popup's free-text row is not offered. The card is
+  `ACTIONABLE` only while the pane shows that dialog. An answer presses the
+  option's digit and a cancel presses Esc, only while the pane still shows it.
+  A dialog answered in the terminal closes its card, and a restarted backend
+  adopts the open card.
+- An answer that ends the turn (staying, editing the prompt, or cancelling)
+  leaves the session idle. Claude puts the message back in its input box.
+  Waypoint quotes it in a note, returns it as `returned_input` to the client that
+  answered, and clears it before the next send while the box holds exactly that
+  text.
+
+A switch, reported by a `model_refusal_fallback` record, leaves the session's
+`model` as the chosen one, records the running one in `fallback_model`, and adds
+one note. A reply from another model, a `/model` pick in the terminal, or a model
+change through Waypoint clears it. Relaunch, reconnect and fork pass the chosen
+model, or `--model default` where none is chosen. `claude_code`'s structured
+transport records a switch the same way.
 
 `/clear` starts a new conversation in a new transcript, whose `derived-from`
 header record names the old thread with `via: "clear"`. After a `/clear` sent

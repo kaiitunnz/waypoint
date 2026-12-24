@@ -44,11 +44,13 @@ A `question` item carries a `question` payload, an `approval` item an `approval`
 payload, and a `plan_approval` item a `plan` payload; the other two payload
 fields are omitted.
 
-**`question`** — `{tool_use_id, questions: [{question, header, multi_select, options: [{label, description, recommended}]}]}`.
+**`question`** — `{tool_use_id, questions: [{question, header, multi_select, options_only, options: [{label, description, recommended}]}]}`.
 `label` is the answer value, verbatim. `recommended` is true when the label ends
-with "(Recommended)", ignoring case and surrounding whitespace. Answer with
+with "(Recommended)", ignoring case and surrounding whitespace. Where
+`options_only` is true, only a listed label answers the question. Answer with
 `POST /api/sessions/{id}/answer-question` (`tool_use_id`, `answer`, `answers`) or
-decline with `.../cancel-question`.
+decline with `.../cancel-question`. The answer response's `returned_input` is
+text the answer made the agent hand back unsent, else null.
 
 **`approval`** — `{approval_id, tool_name, tool_input, tool_input_truncated, decisions, supports_note, call_verified, tool_use_id, subagent, summary}`.
 `decisions` is the agent's approval vocabulary and `supports_note` says whether

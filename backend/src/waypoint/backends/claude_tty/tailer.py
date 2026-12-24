@@ -513,7 +513,9 @@ class TranscriptTailer:
         state = FallbackState.from_session(session)
         if state is None:
             return
-        reset = FallbackState(state.original, state.fallback, 0, None, True)
+        reset = FallbackState(
+            state.original, state.fallback, 0, None, state.on_fallback
+        )
         await self._runtime.update_session_fields(
             self._session_id,
             transport_state={**session.transport_state, STATE_KEY: reset.to_dict()},

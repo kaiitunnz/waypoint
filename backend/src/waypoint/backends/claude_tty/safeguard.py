@@ -109,12 +109,7 @@ def on_fallback_record(
             f"{fallback} {attempts} times; not switching back. Use /model in the "
             "Terminal view to pick a model."
         )
-    return (
-        FallbackState(
-            original, fallback, attempts, next_try_at, attempts <= MAX_ATTEMPTS
-        ),
-        note,
-    )
+    return FallbackState(original, fallback, attempts, next_try_at), note
 
 
 def picker_position(options: list[pane_dialog.DialogOption], label: str) -> int | None:
@@ -202,7 +197,10 @@ class SafeguardSwitch:
         if session is None:
             return
         state = FallbackState.from_session(session)
-        if state is None or not state.on_fallback:
+        if state is None or not state.on_fallback or state.attempts > MAX_ATTEMPTS:
+            return
+        if session.model and base_model(session.model) != base_model(state.original):
+            await self._clear()  # someone picked another model since
             return
         if session.status is not SessionStatus.IDLE:
             return
@@ -237,26 +235,25 @@ class SafeguardSwitch:
                 or not _idle_and_clear(snapshot)
             ):
                 return
-            ok = await self._drive(target, label)
+            try:
+                ok = await self._drive(target, label)
+                if not ok:
+                    await self._recover(target)
+            except TmuxError:
+                ok = False
         if ok:
             await self._save(replace(state, next_try_at=None, on_fallback=False))
             return
-        await self._recover(target)
         await self._failed(state)
 
     async def _failed(self, state: FallbackState) -> None:
         attempts = state.attempts + 1
         if attempts > MAX_ATTEMPTS:
-            await self._save(
-                replace(
-                    state, attempts=MAX_ATTEMPTS, next_try_at=None, on_fallback=False
-                )
-            )
+            await self._save(replace(state, attempts=attempts, next_try_at=None))
             await self._runtime._record_system_event(
                 self._session_id,
-                f"Could not switch this session back to {state.original}; "
-                "Claude's safeguards switched it away three times. Use /model in "
-                "the Terminal view to pick a model.",
+                f"Could not switch this session back to {state.original}; not "
+                "trying again. Use /model in the Terminal view to pick a model.",
             )
             return
         await self._save(
@@ -273,42 +270,31 @@ class SafeguardSwitch:
         )
 
     async def _recover(self, target: str) -> None:
+        """Close the picker or confirmation this class opened, and nothing else:
+        Esc on any other dialog would reject it or interrupt a turn."""
         for _ in range(4):
-            try:
-                snapshot = await self._runtime.tmux.capture_snapshot(target)
-            except TmuxError:
-                return
-            if pane_dialog.classify(snapshot) is pane_dialog.PaneScreen.MODEL_FLAG:
-                return
+            snapshot = await self._runtime.tmux.capture_snapshot(target)
             if (
-                pane_dialog.composer_drawn(snapshot)
-                and pane_dialog.classify(snapshot) is pane_dialog.PaneScreen.OTHER
+                pane_dialog.classify(snapshot)
+                is not pane_dialog.PaneScreen.MODEL_SELECTOR
+                and pane_dialog.parse_switch_confirm(snapshot) is None
             ):
                 return
-            try:
-                await self._runtime.tmux.send_bytes(target, _ESC)
-            except TmuxError:
-                return
+            await self._runtime.tmux.send_bytes(target, _ESC)
             await asyncio.sleep(self._poll_seconds)
 
     async def _drive(self, target: str, label: str) -> bool:
         tmux = self._runtime.tmux
-        try:
-            # Literal command and Enter arrive separately: in one burst the Enter
-            # can land after the picker opens and accept its highlighted row,
-            # saving the user's default model.
-            await tmux.send_bytes(target, b"/model")
-            await asyncio.sleep(max(self._poll_seconds, 0.4))
-            await tmux.send_bytes(target, b"\r")
-        except TmuxError:
-            return False
+        # Literal command and Enter arrive separately: in one burst the Enter can
+        # land after the picker opens and accept its highlighted row, saving the
+        # user's default model.
+        await tmux.send_bytes(target, b"/model")
+        await asyncio.sleep(max(self._poll_seconds, 0.4))
+        await tmux.send_bytes(target, b"\r")
         picker_seen = chosen = False
         for _ in range(self._passes):
             await asyncio.sleep(self._poll_seconds)
-            try:
-                snapshot = await tmux.capture_snapshot(target)
-            except TmuxError:
-                return False
+            snapshot = await tmux.capture_snapshot(target)
             screen = pane_dialog.classify(snapshot)
             if screen is pane_dialog.PaneScreen.MODEL_FLAG:
                 return False
@@ -324,15 +310,15 @@ class SafeguardSwitch:
                 if where is None or selected is None:
                     return False
                 delta = where - selected
-                key = _DOWN * delta if delta > 0 else _UP * -delta
                 if delta:
-                    await tmux.send_bytes(target, key)
+                    await tmux.send_bytes(
+                        target, _DOWN * delta if delta > 0 else _UP * -delta
+                    )
                 else:
                     await tmux.send_bytes(target, b"s")
                     chosen = True
                 continue
-            confirm = pane_dialog.parse_switch_confirm(snapshot)
-            if confirm is not None:
+            if pane_dialog.parse_switch_confirm(snapshot) is not None:
                 await tmux.send_bytes(target, b"\r")
                 chosen = True
                 continue
@@ -340,10 +326,11 @@ class SafeguardSwitch:
                 pane_dialog.composer_drawn(snapshot)
                 and screen is pane_dialog.PaneScreen.OTHER
             ):
-                if picker_seen:
+                if chosen:
                     return True
-                if not chosen:
-                    return False
+                if picker_seen:
+                    return False  # closed without choosing
+                # Otherwise the picker has not drawn yet.
         return False
 
 

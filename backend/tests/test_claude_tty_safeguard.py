@@ -170,6 +170,83 @@ async def test_find_failure_recovers_and_does_not_press_s_on_wrong_screen() -> N
     switch = SafeguardSwitch("sess-1", runtime, _plugin(runtime), poll_seconds=0)
     await switch.tick()
     saved = runtime.update_session_fields.call_args.kwargs["transport_state"][STATE_KEY]
-    assert saved["on_fallback"] is False
+    assert saved["on_fallback"] is True and saved["attempts"] == 4
     note = runtime._record_system_event.call_args.args[1]
     assert "Use /model" in note
+
+
+@pytest.mark.asyncio
+async def test_slow_picker_is_waited_for() -> None:
+    session = _session()
+    ready = _load("ready.txt")
+    runtime, _ = _runtime(
+        session,
+        [ready, ready, ready, ready, _load("safeguard_model_picker.txt")]
+        + [_load("safeguard_switch_confirm.txt"), ready],
+    )
+    switch = SafeguardSwitch("sess-1", runtime, _plugin(runtime), poll_seconds=0)
+    session.model = "fable"
+    runtime.storage.get_session.return_value = session
+    session.transport_state[STATE_KEY] = FallbackState("fable", "sonnet").to_dict()
+
+    await switch.tick()
+
+    keys = [c.args[1] for c in runtime.tmux.send_bytes.call_args_list]
+    assert keys == [b"/model", b"\r", b"s", b"\r"]
+
+
+@pytest.mark.asyncio
+async def test_picker_closed_without_choosing_is_a_failure() -> None:
+    ready = _load("ready.txt")
+    runtime, _ = _runtime(
+        _session(), [ready, ready, _load("safeguard_model_picker.txt"), ready]
+    )
+    switch = SafeguardSwitch("sess-1", runtime, _plugin(runtime), poll_seconds=0)
+
+    await switch.tick()
+
+    saved = runtime.update_session_fields.call_args.kwargs["transport_state"][STATE_KEY]
+    assert saved["on_fallback"] is True and saved["attempts"] == 2
+
+
+@pytest.mark.asyncio
+async def test_no_esc_on_a_dialog_the_switch_did_not_open() -> None:
+    ready = _load("ready.txt")
+    runtime, _ = _runtime(_session(), [ready, ready, _load("safeguard_flag_popup.txt")])
+    switch = SafeguardSwitch("sess-1", runtime, _plugin(runtime), poll_seconds=0)
+
+    await switch.tick()
+
+    keys = [c.args[1] for c in runtime.tmux.send_bytes.call_args_list]
+    assert b"\x1b" not in keys
+
+
+@pytest.mark.asyncio
+async def test_giving_up_keeps_the_state_and_stops_trying() -> None:
+    ready = _load("ready.txt")
+    runtime, _ = _runtime(_session(attempts=3), [ready])
+    switch = SafeguardSwitch(
+        "sess-1", runtime, _plugin(runtime), poll_seconds=0, passes=2
+    )
+    await switch.tick()
+    saved = runtime.update_session_fields.call_args.kwargs["transport_state"][STATE_KEY]
+    assert saved["on_fallback"] is True and saved["attempts"] == 4
+
+    runtime, _ = _runtime(_session(attempts=4), [ready])
+    switch = SafeguardSwitch("sess-1", runtime, _plugin(runtime), poll_seconds=0)
+    await switch.tick()
+    runtime.tmux.send_bytes.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_newly_picked_model_is_left_alone() -> None:
+    session = _session()
+    session.model = "opus"
+    runtime, _ = _runtime(session, [_load("ready.txt")])
+    switch = SafeguardSwitch("sess-1", runtime, _plugin(runtime), poll_seconds=0)
+
+    await switch.tick()
+
+    runtime.tmux.send_bytes.assert_not_called()
+    state = runtime.update_session_fields.call_args.kwargs["transport_state"]
+    assert STATE_KEY not in state

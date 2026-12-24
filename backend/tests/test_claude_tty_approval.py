@@ -1742,3 +1742,26 @@ async def test_a_cut_short_plan_path_is_forgotten_when_its_reply_is_refused(
     meta = runtime._emit_adapter_event.call_args.args[3]
     assert meta["tool_input"] == {"plan": ""}
     assert meta["call_verified"] is False
+
+
+async def test_safeguards_popup_is_not_dismissed_and_notes_once() -> None:
+    # Esc on this popup cancels the turn and saves no choice, so the watcher
+    # sends no key and records one note per appearance for the human to answer
+    # in the Terminal view.
+    plugin = ClaudeTtyPlugin()
+    session = _make_session()
+    modal = _load("safeguard_flag_popup.txt")
+    ready = _load("ready.txt")
+    snapshots = [modal, modal, modal, ready, modal]
+    runtime = _make_runtime(session, modal)
+    runtime.tmux.capture_snapshot = AsyncMock(side_effect=snapshots)
+    tailer = _make_tailer(plugin, runtime)
+
+    for _ in range(len(snapshots)):
+        await tailer.dialogs.poll()
+
+    runtime.tmux.send_bytes.assert_not_called()
+    runtime.tmux.send_input.assert_not_called()
+    assert runtime._record_system_event.await_count == 2
+    assert "Terminal view" in runtime._record_system_event.call_args.args[1]
+    runtime._emit_adapter_event.assert_not_called()

@@ -45,6 +45,7 @@ class PaneScreen(StrEnum):
     MODEL_SELECTOR = "model_selector"
     EFFORT_POPUP = "effort_popup"
     AUTO_MODE_TEACHING = "auto_mode_teaching"
+    MODEL_FLAG = "model_flag"
     OTHER = "other"
 
 
@@ -75,6 +76,10 @@ _EFFORT_MARKERS = ("Effort", _HINT_ADJUST, _HINT_CANCEL)
 # The first-run auto-mode consent modal. Its footer follows the highlighted row
 # and "esc to cancel" is shared with other dialogs, so the title identifies it.
 _AUTO_MODE_TEACHING_MARKERS = ("Teach auto mode about your environment?", _HINT_CANCEL)
+# The popup Claude shows when its safeguards flag a message and it offers to
+# switch models. Its footer shares "enter to select" and "esc to cancel" with
+# AskUserQuestion, so the sentence identifies it.
+_MODEL_FLAG_MARKERS = ("safeguards flagged this message",)
 _TRUST_MARKER = "Is this a project you created or one you trust?"
 # Claude Code 2.1.331 lists "No, exit" first, preselected and unnumbered. Its
 # ``❯`` row reads as a composer prompt, so the active region starts below the
@@ -647,6 +652,8 @@ def classify(screen: str) -> PaneScreen:
         return PaneScreen.APPROVAL
     if _asks_plan(lines):
         return PaneScreen.PLAN
+    if region.has_all(*_MODEL_FLAG_MARKERS):
+        return PaneScreen.MODEL_FLAG
     if region.has_all(*_QUESTION_SELECT_MARKERS) or _is_multiple_choice_tab(lines):
         return PaneScreen.QUESTION
     if region.has_all(_TRUST_MARKER) or region.has_all(_TRUST_OPTION, _HINT_CONFIRM):

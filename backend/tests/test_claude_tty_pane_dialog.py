@@ -111,6 +111,7 @@ _POPUPS_2_1_345 = [
         ("model_selector.txt", PaneScreen.MODEL_SELECTOR),
         ("effort_popup.txt", PaneScreen.EFFORT_POPUP),
         ("auto_mode_teaching.txt", PaneScreen.AUTO_MODE_TEACHING),
+        ("safeguard_flag_popup.txt", PaneScreen.MODEL_FLAG),
         *_POPUPS_2_1_345,
         ("ready.txt", PaneScreen.OTHER),
         ("slash_menu.txt", PaneScreen.OTHER),
@@ -139,6 +140,7 @@ def test_classify(fixture: str, expected: PaneScreen) -> None:
         ("model_selector.txt", True),
         ("effort_popup.txt", True),
         ("auto_mode_teaching.txt", True),
+        ("safeguard_flag_popup.txt", True),
         *((name, True) for name, _ in _POPUPS_2_1_345),
         ("ready.txt", False),
         ("slash_menu.txt", False),
@@ -2010,3 +2012,13 @@ def test_a_draft_quoting_the_auto_mode_popup_is_no_popup() -> None:
     )
     assert classify(screen) is PaneScreen.OTHER
     assert shows_blocking_dialog(screen) is False
+
+
+def test_the_safeguards_popup_is_not_a_question() -> None:
+    # Its footer carries "enter to select" and "esc to cancel" like an
+    # AskUserQuestion popup, so without its own screen it read as QUESTION and
+    # the watcher sent Esc, cancelling the turn and saving no choice.
+    screen = _load("safeguard_flag_popup.txt")
+    assert classify(screen) is PaneScreen.MODEL_FLAG
+    assert shows_blocking_dialog(screen) is True
+    assert parse_approval(screen) is None

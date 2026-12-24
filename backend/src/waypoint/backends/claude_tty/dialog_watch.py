@@ -75,6 +75,12 @@ _ESC_DISMISS_LOG: dict[pane_dialog.PaneScreen, str] = {
     ),
 }
 _DIALOG_CLOSED_NOTE = "Approval dialog closed in the terminal"
+# The safeguards popup offers to switch models. Esc cancels the turn and saves
+# no choice, so the human answers it in the Terminal view.
+_MODEL_FLAG_NOTE = (
+    "Claude's safeguards flagged a message. Answer the model-switch prompt in "
+    "the Terminal view to keep going."
+)
 # The dialog is still up, and what its card said about it has changed.
 _UPDATED_NOTE = "Approval request updated"
 _EXPIRED_NOTE = "Pending approval expired"
@@ -257,6 +263,8 @@ class DialogWatcher:
         # The popup kind already sent Esc this appearance, so one popup replacing
         # another still gets its own.
         self._dismissed_screen: pane_dialog.PaneScreen | None = None
+        # Whether the safeguards popup's note was recorded for this appearance.
+        self._noted_model_flag = False
         # The plan path on screen, once the footer's cut-short one is resolved.
         self._plan_path: _PlanPath | None = None
         # (dialog signature, approval id) of cards an earlier tailer left open:
@@ -305,9 +313,24 @@ class DialogWatcher:
         if screen is not pane_dialog.PaneScreen.TRUST:
             self._trust_arrowed = None
             self._trust_selected_polls = 0
+        if screen is not pane_dialog.PaneScreen.MODEL_FLAG:
+            self._noted_model_flag = False
         match screen:
             case pane_dialog.PaneScreen.TRUST:
                 await self._accept_trust(pane, snapshot)
+            case pane_dialog.PaneScreen.MODEL_FLAG:
+                # Never answered with keys: its first option writes the user's
+                # settings and Esc just cancels the turn without saving a choice.
+                self._cleared_polls = 0
+                if not self._noted_model_flag:
+                    self._noted_model_flag = True
+                    log.info(
+                        "safeguards model-switch popup shown",
+                        extra={"session_id": self._session_id},
+                    )
+                    await self._runtime._record_system_event(
+                        self._session_id, _MODEL_FLAG_NOTE
+                    )
             case _ if screen in _ESC_DISMISS_LOG:
                 await self._dismiss(pane, screen)
             case pane_dialog.PaneScreen.PLAN:

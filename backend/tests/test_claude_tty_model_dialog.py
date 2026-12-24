@@ -305,6 +305,8 @@ class Claude:
         self.runtime.tmux = self.tmux
         plugin = self.runtime.registry.for_transport("claude_tty")
         assert isinstance(plugin, ClaudeTtyPlugin)
+        # The plugin outlives a test, with what an earlier one left pending.
+        plugin._pending_approvals.pop("s1", None)
         self.plugin = plugin
         self.tailer = self.new_tailer()
 
@@ -548,6 +550,28 @@ async def test_an_answer_in_the_terminal_that_stops_goes_idle(
     assert claude.open == []
     assert claude.session.status is SessionStatus.IDLE
     assert claude.notes[-1].endswith(f":\n{PROMPT}")
+
+
+@pytest.mark.parametrize(
+    "asked",
+    ["fallback_approval.txt", "plan_approval_2_1_345.txt"],
+    ids=["approval", "plan"],
+)
+async def test_an_approval_in_place_of_the_dialog_closes_the_card(
+    claude: Claude, asked: str
+) -> None:
+    await claude.raise_card()
+
+    await claude.poll(screen(asked), times=5)
+
+    assert claude.open == []
+    assert claude.notes == ["Question closed: answered in the terminal"]
+    [request] = [
+        event
+        for event in claude.runtime.storage.list_events("s1")
+        if event.kind is EventKind.APPROVAL_REQUEST
+    ]
+    assert claude.session.status is SessionStatus.WAITING_INPUT
 
 
 async def test_a_tailer_started_late_reads_the_turns_messages(

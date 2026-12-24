@@ -215,7 +215,7 @@ class ModelDialogWatcher:
         self._replied = None
         self._debounce.reset()
         if self._held is not None:
-            await self._on_gone(snapshot)
+            await self._on_gone(screen, snapshot)
 
     def _adopt(self) -> None:
         """Track the card an earlier tailer left open. A fork's copy of its
@@ -320,7 +320,7 @@ class ModelDialogWatcher:
             SessionStatus.WAITING_INPUT,
         )
 
-    async def _on_gone(self, snapshot: str) -> None:
+    async def _on_gone(self, screen: pane_dialog.PaneScreen, snapshot: str) -> None:
         """The dialog left the pane unanswered by Waypoint: the terminal answered
         it, and the turn goes on or has stopped."""
         assert self._held is not None
@@ -332,7 +332,10 @@ class ModelDialogWatcher:
         self._gone_polls += 1
         if self._gone_polls < CLEARED_POLLS:
             return
-        if pane_dialog.shows_running_turn(snapshot):
+        if screen in (pane_dialog.PaneScreen.APPROVAL, pane_dialog.PaneScreen.PLAN):
+            # The turn went on and asks something else.
+            await self.close(_ANSWERED_IN_TERMINAL)
+        elif pane_dialog.shows_running_turn(snapshot):
             await self.close(_ANSWERED_IN_TERMINAL)
             await self._runtime.update_session_fields(
                 self._session_id, status=SessionStatus.RUNNING

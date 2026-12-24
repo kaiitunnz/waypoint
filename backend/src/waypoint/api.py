@@ -182,6 +182,10 @@ from waypoint.workspace_preview import (
 log = logging.getLogger("waypoint.api")
 
 
+def _file_matches(paths: list[str]) -> list[dict[str, str]]:
+    return [{"path": path, "kind": "file"} for path in paths]
+
+
 def session_matches_tag_filters(tags: dict[str, str], filters: list[str]) -> bool:
     """Whether ``tags`` satisfies every filter (AND semantics).
 
@@ -1036,7 +1040,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             query, candidates, context.settings.workspace_denylist, limit
         )
         return {
-            "matches": [{"path": path, "kind": "file"} for path in matches],
+            "matches": _file_matches(matches),
             "truncated": walk_truncated or rank_truncated,
         }
 
@@ -1051,18 +1055,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         session, fs, base = _workspace(session_id)
         query = q.strip()
+        nothing = {"matches": [], "truncated": False, "capped": False}
         if not query:
-            return {"matches": [], "truncated": False, "capped": False}
+            return nothing
         async with _workspace_errors():
             listed = await ignored_listings.get(
                 (session.launch_target_id, base),
                 listing,
                 lambda: fs.list_ignored(base),
             )
-        # A handler outlives its client, and every ask dropped during a listing
-        # resumes when it lands: rank for none of those.
+        # Handlers outlive their clients: don't rank for asks dropped while the
+        # listing ran.
         if await request.is_disconnected():
-            return {"matches": [], "truncated": False, "capped": False}
+            return nothing
         matches, rank_truncated = await asyncio.to_thread(
             rank_files,
             query,
@@ -1071,7 +1076,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             limit,
         )
         return {
-            "matches": [{"path": path, "kind": "file"} for path in matches],
+            "matches": _file_matches(matches),
             "truncated": listed["truncated"] or rank_truncated,
             "capped": listed["truncated"],
         }

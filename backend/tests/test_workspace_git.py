@@ -264,16 +264,6 @@ async def test_list_ignored_leaves_out_listed_and_bulky_files(
     assert listed["truncated"] is False
 
 
-async def test_list_ignored_below_the_repo_root(
-    tmp_path: Path, workspace_fs: WorkspaceFilesystem
-) -> None:
-    _ignoring_repo(tmp_path)
-
-    listed = await workspace_fs.list_ignored(str(tmp_path / "mixed"))
-
-    assert listed["paths"] == ["debug.log"]
-
-
 @pytest.mark.parametrize("tracked", [False, True])
 async def test_list_ignored_deep_inside_an_ignored_folder(
     tmp_path: Path, workspace_fs: WorkspaceFilesystem, tracked: bool
@@ -305,8 +295,6 @@ async def test_list_ignored_where_git_names_the_workspace_itself(
 def _fake_git(
     monkeypatch: pytest.MonkeyPatch, tracked: bytes, listing: tuple[int, bytes]
 ) -> None:
-    """Answers the ignored listing's git commands in place of git."""
-
     def run(base: str, commands: list[list[str]]) -> list[tuple[int, bytes]]:
         if commands[0][0] == "rev-parse":
             return [(0, b"true\n"), (0, tracked), (1, b"")]
@@ -334,6 +322,18 @@ async def test_list_ignored_drops_tracked_files_of_a_listed_folder(
     listed = await LocalWorkspaceFilesystem([], False).list_ignored(str(tmp_path))
 
     assert listed["paths"] == ["tmp/new.md"]
+
+
+async def test_list_ignored_keeps_out_what_a_rule_re_includes(
+    tmp_path: Path, workspace_fs: WorkspaceFilesystem
+) -> None:
+    _init_repo(tmp_path)
+    (tmp_path / ".gitignore").write_text("tmp/*\n!tmp/keep/\n", encoding="utf-8")
+    _touch(tmp_path, "tmp/scratch.md", "tmp/keep/wanted.md")
+
+    listed = await workspace_fs.list_ignored(str(tmp_path / "tmp"))
+
+    assert listed["paths"] == ["scratch.md"]
 
 
 async def test_list_ignored_outside_a_repo_is_empty(

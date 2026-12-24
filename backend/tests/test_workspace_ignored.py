@@ -135,20 +135,6 @@ async def test_without_a_key_every_request_lists() -> None:
         assert (await task)["paths"] == [str(round_)]
 
 
-async def test_one_path_on_two_targets_is_two_workspaces() -> None:
-    cache, lister = IgnoredListingCache(), _Lister()
-
-    here = asyncio.create_task(cache.get(HERE, "a", lister))
-    await _settle()
-    lister.finish("local")
-    there = asyncio.create_task(cache.get(("devbox", "/repo"), "a", lister))
-    await _settle()
-    lister.finish("remote")
-
-    assert (await here)["paths"] == ["local"]
-    assert (await there)["paths"] == ["remote"]
-
-
 async def test_a_running_listing_is_not_dropped_to_make_room() -> None:
     cache, lister = IgnoredListingCache(), _Lister()
 

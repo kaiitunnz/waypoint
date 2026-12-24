@@ -14,7 +14,9 @@ import json
 import os
 import subprocess
 import sys
+from collections import defaultdict
 from collections.abc import Callable, Sequence, Set
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
@@ -281,18 +283,22 @@ def walk_files(
     out: list[str] = []
     seen_files: set[str] = set()
     seen_dirs: set[str] = set()
-    bulky_ancestors: dict[str, bool] = {}
     # What is left to visit, by depth: directories with the identities of those
     # above them, which stops a followed symlink from looping, and ``None`` for
     # a root that is a file.
-    levels: dict[int, list[tuple[str, frozenset[tuple[int, int]] | None]]] = {}
+    levels: defaultdict[int, list[tuple[str, frozenset[tuple[int, int]] | None]]]
+    levels = defaultdict(list)
 
     def enqueue(rel: str, above: frozenset[tuple[int, int]] | None) -> None:
         depth = rel.count("/") + 1 if rel else 0
-        levels.setdefault(depth, []).append((rel, above))
+        levels[depth].append((rel, above))
 
     def add_dir(rel: str, above: frozenset[tuple[int, int]]) -> None:
-        if rel in seen_dirs or (rel and is_denied(rel, denylist)):
+        if (
+            rel in seen_dirs
+            or os.path.basename(rel) in BULKY_DIR_NAMES
+            or is_denied(rel, denylist)
+        ):
             return
         seen_dirs.add(rel)
         if follow_symlinks:
@@ -317,14 +323,9 @@ def walk_files(
             out.append(rel)
         return True
 
-    def under_bulky_dir(parts: list[str]) -> bool:
-        for depth in range(1, len(parts)):
-            ancestor = "/".join(parts[:depth])
-            if ancestor not in bulky_ancestors:
-                bulky_ancestors[ancestor] = _is_bulky_dir(os.path.join(top, ancestor))
-            if bulky_ancestors[ancestor]:
-                return True
-        return False
+    @lru_cache(maxsize=1024)
+    def is_bulky(rel: str) -> bool:
+        return _is_bulky_dir(os.path.join(top, rel))
 
     for root in roots:
         if not root:
@@ -332,11 +333,12 @@ def walk_files(
             continue
         parts = root.split("/")
         path = os.path.join(top, root)
-        if under_bulky_dir(parts) or (not follow_symlinks and os.path.islink(path)):
+        if any(is_bulky("/".join(parts[:end])) for end in range(1, len(parts))):
+            continue
+        if not follow_symlinks and os.path.islink(path):
             continue
         if os.path.isdir(path):
-            if parts[-1] not in BULKY_DIR_NAMES:
-                add_dir(root, frozenset())
+            add_dir(root, frozenset())
         elif os.path.lexists(path):
             enqueue(root, None)
 
@@ -363,8 +365,7 @@ def walk_files(
                 except OSError:
                     is_dir = False
                 if is_dir:
-                    if entry.name not in BULKY_DIR_NAMES:
-                        add_dir(child, above)
+                    add_dir(child, above)
                 elif not add_file(child):
                     return out, True
         depth += 1
@@ -556,7 +557,7 @@ def op_walk_files(
     return {"paths": paths, "truncated": truncated}
 
 
-def _nul_paths(output: bytes) -> list[str]:
+def nul_paths(output: bytes) -> list[str]:
     return [p for p in output.decode("utf-8", errors="replace").split("\0") if p]
 
 
@@ -564,7 +565,7 @@ def op_list_ignored(
     base: str, denylist: list[str] | None, follow_symlinks: bool
 ) -> WalkResult:
     # The files git ignores under ``base``, bulky directories aside. Empty
-    # outside a repo, where the walk lists everything.
+    # outside a repo.
     (repo_code, repo), (_, tracked), (self_ignored, _) = run_git_commands(
         base,
         [
@@ -575,35 +576,34 @@ def op_list_ignored(
     )
     if repo_code != 0 or repo.strip() != b"true":
         return {"paths": [], "truncated": False}
-    # git aborts on the listing below from two levels inside an ignored
-    # directory, so a workspace that is itself ignored is walked whole.
-    roots = [""]
-    if self_ignored != 0:
-        [(code, listing)] = run_git_commands(
-            base,
-            [
-                [
-                    "ls-files",
-                    "-z",
-                    "--others",
-                    "--ignored",
-                    "--exclude-standard",
-                    "--directory",
-                ]
-            ],
-        )
+
+    def list_files(*options: str) -> list[str]:
+        [(code, output)] = run_git_commands(base, [["ls-files", "-z", *options]])
         if code != 0:
             raise OSError(f"git ls-files exited {code}")
+        return nul_paths(output)
+
+    exclude = set(nul_paths(tracked))
+    if self_ignored == 0:
+        # git aborts on the ignored listing from two levels inside an ignored
+        # directory, so the workspace is walked whole. A rule can re-include
+        # files below a directory it ignores.
+        roots = [""]
+        exclude.update(list_files("--others", "--exclude-standard"))
+    else:
         # "./" names the workspace itself.
         roots = [
-            "" if path == "./" else path.rstrip("/") for path in _nul_paths(listing)
+            "" if path == "./" else path.rstrip("/")
+            for path in list_files(
+                "--others", "--ignored", "--exclude-standard", "--directory"
+            )
         ]
     paths, truncated = walk_files(
         Path(base),
         denylist,
         follow_symlinks,
         roots=roots,
-        exclude=set(_nul_paths(tracked)),
+        exclude=exclude,
     )
     return {"paths": paths, "truncated": truncated}
 

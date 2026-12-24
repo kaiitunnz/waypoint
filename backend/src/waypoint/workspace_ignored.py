@@ -8,15 +8,17 @@ listings running at once.
 import asyncio
 import itertools
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from typing import Any
 
 from waypoint.workspace_preview import WalkResult
 
 # A workspace is its launch target and directory.
 type Workspace = tuple[str | None, str]
 
-# Listings kept, the least recently asked for dropped first.
+# Listings kept, the least recently asked for dropped first; a running one is
+# never dropped.
 MAX_WORKSPACES = 8
 # First sightings of keys kept; a forgotten key costs one more listing.
 MAX_KEYS = 256
@@ -43,7 +45,7 @@ class IgnoredListingCache:
         self,
         workspace: Workspace,
         key: str,
-        lister: Callable[[], Awaitable[WalkResult]],
+        lister: Callable[[], Coroutine[Any, Any, WalkResult]],
     ) -> WalkResult:
         """The listing of ``workspace`` started since ``key`` was first seen.
 
@@ -75,21 +77,20 @@ class IgnoredListingCache:
         return seen
 
     def _start(
-        self, workspace: Workspace, lister: Callable[[], Awaitable[WalkResult]]
+        self,
+        workspace: Workspace,
+        lister: Callable[[], Coroutine[Any, Any, WalkResult]],
     ) -> _Listing:
-        async def run() -> WalkResult:
-            return await lister()
-
-        task = asyncio.create_task(run())
-        # Every waiter may have gone before the failure.
+        task = asyncio.create_task(lister())
+        # Retrieve a failure that no waiter is left to see.
         task.add_done_callback(lambda done: done.cancelled() or done.exception())
         listing = self._listings[workspace] = _Listing(next(self._clock), task)
-        self._trim(keep=workspace)
+        self._trim()
         return listing
 
-    def _trim(self, keep: Workspace) -> None:
+    def _trim(self) -> None:
         for workspace, listing in list(self._listings.items()):
             if len(self._listings) <= MAX_WORKSPACES:
                 return
-            if workspace != keep and listing.task.done():
+            if listing.task.done():
                 del self._listings[workspace]

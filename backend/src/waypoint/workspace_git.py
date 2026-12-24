@@ -11,7 +11,7 @@ from waypoint.backends.diff_preview import (
     unavailable_file,
 )
 from waypoint.workspace_fs import WorkspaceFilesystem
-from waypoint.workspace_preview import WorkspacePathError
+from waypoint.workspace_preview import WorkspacePathError, nul_paths
 
 
 class GitFileStatus(BaseModel):
@@ -118,8 +118,8 @@ async def git_list_files(fs: WorkspaceFilesystem, base: str) -> list[str] | None
     for code, raw in listings:
         if code != 0:
             continue
-        for token in raw.decode("utf-8", errors="replace").split("\0"):
-            if token and token not in seen:
+        for token in nul_paths(raw):
+            if token not in seen:
                 seen.add(token)
                 paths.append(token)
     return paths

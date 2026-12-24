@@ -624,9 +624,8 @@ class SessionRecord(BaseModel):
         return self.read_at is not None and self.last_event_at > self.read_at
 
     def leaving_fallback(self) -> dict[str, Any]:
-        """The updates for a relaunch or a model pick, which leave a model the
-        agent fell back to, so that the next reply says what runs. Empty when it
-        runs none."""
+        """The updates that end a fallback on a relaunch or a model pick, so the
+        next reply says what runs. Empty without one."""
         if self.fallback_model is None:
             return {}
         return {"fallback_model": None, "resolved_model": None}

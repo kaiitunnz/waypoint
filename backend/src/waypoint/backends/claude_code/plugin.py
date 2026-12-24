@@ -50,9 +50,7 @@ from waypoint.backends.claude_code.history import (
     read_local_claude_history,
     read_local_claude_token_usage_history,
 )
-from waypoint.backends.claude_code.model_fallback import (
-    record_model_switch,
-)
+from waypoint.backends.claude_code.model_fallback import record_model_switch
 from waypoint.backends.claude_code.models import (
     CLAUDE_EFFORT_LEVELS,
     DEFAULT_CLAUDE_MODELS,

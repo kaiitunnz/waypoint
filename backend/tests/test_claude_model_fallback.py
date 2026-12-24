@@ -323,17 +323,20 @@ class Structured:
     async def read(self, **record: Any) -> None:
         await self.adapter._dispatch(self.state, {"type": "system", **record})
 
+    async def switch(self, fallback: str = "claude-opus-5") -> None:
+        await self.read(
+            subtype="model_refusal_fallback",
+            original_model="claude-opus-5-6",
+            fallback_model=fallback,
+        )
+
 
 async def test_stream_json_records_a_switch_beside_the_choice(
     tmp_path: Path,
 ) -> None:
     claude = Structured(tmp_path)
 
-    await claude.read(
-        subtype="model_refusal_fallback",
-        original_model="claude-opus-5-6",
-        fallback_model="claude-opus-5",
-    )
+    await claude.switch()
     await claude.read(subtype="init", model="claude-opus-5")
 
     assert claude.state.model == "opus"
@@ -344,11 +347,7 @@ async def test_stream_json_records_a_switch_beside_the_choice(
 
 async def test_an_init_on_another_model_ends_the_switch(tmp_path: Path) -> None:
     claude = Structured(tmp_path)
-    await claude.read(
-        subtype="model_refusal_fallback",
-        original_model="claude-opus-5-6",
-        fallback_model="claude-opus-5",
-    )
+    await claude.switch()
 
     await claude.read(subtype="init", model="claude-opus-5-6")
 
@@ -364,11 +363,7 @@ async def test_effort_changes_before_a_reply_relaunch_with_the_chosen_model(
 ) -> None:
     claude = Structured(tmp_path, model)
     # Another family, whose reports an unswitched session would take as its model.
-    await claude.read(
-        subtype="model_refusal_fallback",
-        original_model="claude-opus-5-6",
-        fallback_model="claude-sonnet-5-6",
-    )
+    await claude.switch("claude-sonnet-5-6")
     await claude.read(subtype="init", model="claude-sonnet-5-6")
     launched: list[str | None] = []
 
@@ -434,9 +429,9 @@ async def test_the_answer_reply_carries_the_returned_text(
 
     monkeypatch.setattr(runtime, "answer_question", answered)
     async with _client(app) as client:
-        first = await client.post(
+        reply = await client.post(
             "/api/sessions/s1/answer-question", json={"answer": "a"}, headers=auth
         )
 
-    assert first.json()["returned_input"] == "the message"
+    assert reply.json()["returned_input"] == "the message"
     assert runtime.questions.take_handed_back("s1") is None

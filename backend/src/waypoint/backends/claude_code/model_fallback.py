@@ -5,7 +5,7 @@ running instead, and a relaunch goes back to the chosen one. The structured and
 tty transports share this.
 """
 
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from waypoint.backends.claude_code.models import (
     DEFAULT_CLAUDE_MODELS,
@@ -19,6 +19,7 @@ from waypoint.backends.events import mark_important
 from waypoint.schemas import BackendModelOption, find_model_option
 
 if TYPE_CHECKING:
+    from waypoint.backends.claude_code.plugin import ClaudeCatalogueConfig
     from waypoint.runtime import SessionRuntime
 
 # The system record's subtype, in a transcript and in stream-json.
@@ -58,15 +59,9 @@ def read_model_switch(record: dict[str, Any]) -> ModelSwitch | None:
 
 
 def _catalogue(runtime: "SessionRuntime", backend: str) -> list[BackendModelOption]:
-    """The models the apps name for ``backend``: the configured list where a
-    deployment sets one, else the built-in one, with its extras."""
-    config = runtime.settings.plugin_config(backend)
-    base = (
-        getattr(config, "models", DEFAULT_CLAUDE_MODELS)
-        if "models" in config.model_fields_set
-        else DEFAULT_CLAUDE_MODELS
-    )
-    merged = merge_model_catalogue(base, getattr(config, "extra_models", []))
+    """The models the apps name for ``backend``."""
+    config = cast("ClaudeCatalogueConfig", runtime.settings.plugin_config(backend))
+    merged = merge_model_catalogue(config.models, config.extra_models)
     return link_equivalent_ids(merged, claude_alias_targets(None))
 
 

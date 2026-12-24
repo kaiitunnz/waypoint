@@ -440,10 +440,7 @@ async def _run_side_question_bg(
             _write_side_questions(runtime, session_id, qs)
 
         config_dir = _session_config_dir(session)
-        control_flags = plugin.launch_flags(
-            model=session.model,
-            effort=session.effort,
-        )
+        control_flags = plugin.launch_flags(model=session.model, effort=session.effort)
         env = runtime.account_lookup_env(
             session.backend, session.launch_env, launch_target=launch_target
         )

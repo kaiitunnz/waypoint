@@ -51,8 +51,7 @@ class QuestionDecline(StrEnum):
     # The provider took the decline and the asking turn ends; its events set
     # the session's status.
     TURN_ENDS = "turn_ends"
-    # The agent no longer waits on this question and runs no turn for it, whether
-    # nothing was sent or what was sent ended the request.
+    # The agent no longer waits on this question and runs no turn for it.
     AGENT_IDLE = "agent_idle"
     # The provider no longer has the request.
     MISSING = "missing"

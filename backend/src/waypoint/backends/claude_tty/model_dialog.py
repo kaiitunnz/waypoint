@@ -147,6 +147,8 @@ class ModelDialogWatcher:
         self._idle_polls = 0
         # Whether a card closed with its turn still unseen, behind an overlay.
         self._unsettled = False
+        # The note of a dismissal that may have left a card open.
+        self._dismissed: str | None = None
         # The turn's messages, newest last.
         self._prompts: list[TurnPrompt] = []
 
@@ -190,10 +192,12 @@ class ModelDialogWatcher:
         """Note that the card's dialog was sent a key."""
         self._await_redraw(card.metadata[MODEL_DIALOG_KEY]["identity"])
 
-    def dismiss(self) -> None:
-        """Note that the pane's dialog is being cleared away, so that a poll
-        before the redraw raises no card for it."""
+    def dismiss(self, note: str) -> None:
+        """Note that the pane's dialog is being cleared away, its card closing
+        with ``note``: a poll before the redraw raises no other, and a later one
+        closes a card that a reply in flight kept open."""
         self._await_redraw(self._debounce.identity)
+        self._dismissed = note
 
     async def close(self, note: str) -> None:
         await close_cards(self._runtime, self._session_id, note)
@@ -226,6 +230,10 @@ class ModelDialogWatcher:
             return
         self._replied = None
         self._debounce.reset()
+        if self._dismissed is not None:
+            await close_cards(self._runtime, self._session_id, self._dismissed)
+            if not _open_cards(self._runtime, self._session_id):
+                self._dismissed = None
         if self._held is not None or self._unsettled:
             await self._on_gone(screen, snapshot)
 
@@ -324,6 +332,7 @@ class ModelDialogWatcher:
         # Held first: the card is live from the moment it is stored.
         self._held = tool_use_id
         self._unsettled = False
+        self._dismissed = None
         log.info("safeguard dialog shown", extra={"session_id": self._session_id})
         await self._runtime._emit_adapter_event(
             self._session_id,

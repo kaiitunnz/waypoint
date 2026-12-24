@@ -525,6 +525,39 @@ async def test_cancel_works_from_the_text_row(claude: Claude) -> None:
     assert claude.session.status is SessionStatus.IDLE
 
 
+@pytest.mark.parametrize("cancels", [False, True], ids=["answer", "cancel"])
+async def test_an_interrupt_during_a_reply_sends_no_key_of_it(
+    claude: Claude, cancels: bool
+) -> None:
+    tool_use_id = await claude.raise_card()
+    interrupted = False
+
+    async def capture(*_: Any) -> str:
+        nonlocal interrupted
+        shown = claude.shown
+        if not interrupted:
+            interrupted = True
+            claude.after_key = IDLE
+            await claude.runtime.interrupt("s1")
+        return shown
+
+    claude.tmux.capture_snapshot.side_effect = capture
+
+    with pytest.raises(HTTPException) as refused:
+        if cancels:
+            await claude.runtime.cancel_question("s1", tool_use_id)
+        else:
+            await claude.answer(SWITCH, tool_use_id)
+
+    assert refused.value.status_code == 400
+    claude.tmux.send_input.assert_not_called()
+    # The interrupt's own Esc alone.
+    claude.tmux.send_bytes.assert_awaited_once_with("%0", b"\x1b")
+    await claude.poll()
+    assert claude.open == []
+    assert claude.notes == ["Sent interrupt", "Question closed: cleared by interrupt"]
+
+
 async def test_cancel_presses_escape_and_ends_the_turn(claude: Claude) -> None:
     tool_use_id = await claude.raise_card(PAUSED)
     claude.after_key = IDLE

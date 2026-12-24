@@ -37,6 +37,7 @@ from waypoint.backends.claude_tty.dialog_watch import PendingTtyApproval
 from waypoint.backends.claude_tty.pane_polls import DEEP_CAPTURE_LINE
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.transport import TmuxTransport
+from waypoint.questions import QuestionLiveness
 from waypoint.schemas import EventRecord, SessionRecord, SessionStatus
 from waypoint.transports import (
     CompactionTransport,
@@ -278,7 +279,13 @@ class ClaudeTtyTransport(TmuxTransport):
                     await self.adapter.capture_snapshot(target, DEEP_CAPTURE_LINE),
                     card,
                 )
-            if models is None or dialog is None:
+            if (
+                models is None
+                or dialog is None
+                # The captures awaited, and an interrupt may have cleared it since.
+                or models.liveness(card.metadata["tool_use_id"])
+                is not QuestionLiveness.ACTIONABLE
+            ):
                 raise _refused_reply("the terminal no longer shows this question")
             if number is not None and dialog.on_text_row:
                 raise _refused_reply(

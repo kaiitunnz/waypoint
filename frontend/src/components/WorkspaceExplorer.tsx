@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode } from "react";
+import { type ReactNode, useId } from "react";
 
 import {
   type WorkspaceFindMatch,
@@ -12,8 +12,10 @@ import { FileIcon } from "@/components/AttachmentTray";
 import { FilePreview } from "@/components/FilePreview";
 import { WorkspaceDiff } from "@/components/WorkspaceDiff";
 import { WorkspaceTree } from "@/components/WorkspaceTree";
+import { useScrollToMoved } from "@waypoint/web-core/hooks/useScrollToMoved";
 import { useWorkspaceExplorer } from "@waypoint/web-core/hooks/useWorkspaceExplorer";
-import { subsequenceRuns } from "@waypoint/web-core/workspace/find";
+import type { WorkspaceFind } from "@waypoint/web-core/hooks/useWorkspaceFind";
+import { ignoredNote, subsequenceRuns } from "@waypoint/web-core/workspace/find";
 import { gitBadge, splitDir } from "@waypoint/web-core/workspace/gitChanges";
 
 function GitChangeGroup({
@@ -83,61 +85,84 @@ function highlightMatch(text: string, query: string): ReactNode {
 }
 
 function WorkspaceFindResults({
-  matches,
-  truncated,
-  loading,
-  error,
+  find,
   query,
-  activeIndex,
   gitFileMap,
   onPick,
 }: {
-  matches: readonly WorkspaceFindMatch[];
-  truncated: boolean;
-  loading: boolean;
-  error: string | null;
+  find: WorkspaceFind;
   query: string;
-  activeIndex: number;
   gitFileMap: ReadonlyMap<string, WorkspaceGitFileStatus>;
   onPick: (path: string) => void;
 }) {
-  if (error) return <div className="wp-find-status error">{error}</div>;
-  if (loading && matches.length === 0)
+  const list = useScrollToMoved<HTMLDivElement>(find.moveSeq);
+  const headingId = useId();
+  if (find.status === "error")
+    return <div className="wp-find-status error">{find.error}</div>;
+  if (find.status === "searching")
     return <div className="wp-find-status">Searching…</div>;
-  if (matches.length === 0)
-    return <div className="wp-find-status">No files match “{query}”.</div>;
+  const { matches, ignored } = find;
+  const note = ignored
+    ? ignoredNote(ignored, "More matches — refine the search.")
+    : null;
+  const row = (match: WorkspaceFindMatch, index: number) => {
+    const { name, dir } = splitDir(match.path);
+    const status = gitFileMap.get(match.path);
+    const badge = status ? gitBadge(status) : null;
+    return (
+      <li key={match.path} role="option" aria-selected={index === find.active}>
+        <button
+          type="button"
+          className={`wp-find-item${index === find.active ? " active" : ""}`}
+          title={match.path}
+          onClick={() => onPick(match.path)}
+        >
+          <span className="wp-find-icon" aria-hidden="true">
+            <FileIcon />
+          </span>
+          <span className="wp-find-name">{highlightMatch(name, query)}</span>
+          {dir ? <span className="wp-find-dir">{dir}</span> : null}
+          {badge ? (
+            <span className={`wp-git-badge ${badge.kind}`} aria-hidden="true">
+              {badge.letter}
+            </span>
+          ) : null}
+        </button>
+      </li>
+    );
+  };
   return (
-    <ul className="wp-find-list" role="listbox" aria-label="File search results">
-      {matches.map((match, index) => {
-        const { name, dir } = splitDir(match.path);
-        const status = gitFileMap.get(match.path);
-        const badge = status ? gitBadge(status) : null;
-        return (
-          <li key={match.path} role="option" aria-selected={index === activeIndex}>
-            <button
-              type="button"
-              className={`wp-find-item${index === activeIndex ? " active" : ""}`}
-              title={match.path}
-              onClick={() => onPick(match.path)}
-            >
-              <span className="wp-find-icon" aria-hidden="true">
-                <FileIcon />
-              </span>
-              <span className="wp-find-name">{highlightMatch(name, query)}</span>
-              {dir ? <span className="wp-find-dir">{dir}</span> : null}
-              {badge ? (
-                <span className={`wp-git-badge ${badge.kind}`} aria-hidden="true">
-                  {badge.letter}
-                </span>
-              ) : null}
-            </button>
-          </li>
-        );
-      })}
-      {truncated ? (
-        <li className="wp-find-more">More matches — refine the search.</li>
+    <div ref={list}>
+      {find.status === "empty" ? (
+        <div className="wp-find-status">No files match “{query}”.</div>
       ) : null}
-    </ul>
+      <div role="listbox" aria-label="File search results">
+        {matches.length > 0 ? (
+          <ul className="wp-find-list" role="presentation">
+            {matches.map(row)}
+            {find.truncated ? (
+              <li className="wp-find-more">More matches — refine the search.</li>
+            ) : null}
+          </ul>
+        ) : null}
+        {ignored ? (
+          <div role="group" aria-labelledby={headingId}>
+            <div id={headingId} className="wp-find-group">
+              <span>Ignored</span>
+              {ignored.matches.length > 0 ? (
+                <span className="wp-changes-total">{ignored.matches.length}</span>
+              ) : null}
+            </div>
+            <ul className="wp-find-list" role="presentation">
+              {ignored.matches.map((match, index) =>
+                row(match, matches.length + index),
+              )}
+              {note ? <li className="wp-find-more">{note}</li> : null}
+            </ul>
+          </div>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -335,12 +360,8 @@ export function WorkspaceExplorer({
           {filtering ? (
             <div className="wp-tree-scroll">
               <WorkspaceFindResults
-                matches={find.matches}
-                truncated={find.truncated}
-                loading={find.loading}
-                error={find.error}
+                find={find}
                 query={filterQuery.trim()}
-                activeIndex={find.active}
                 gitFileMap={gitFileMap}
                 onPick={pickFindResult}
               />

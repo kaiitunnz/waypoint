@@ -17871,6 +17871,19 @@ body.wp-dock-resizing {
   color: var(--text);
 }
 
+/* The Changes header's type, over the ignored matches. */
+.wp-find-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 4px;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted-soft);
+}
+
 .wp-find-status {
   padding: 10px 12px;
   font-size: 0.75rem;

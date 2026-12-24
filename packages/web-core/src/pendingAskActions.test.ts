@@ -444,7 +444,7 @@ describe("answering and deciding", () => {
   it("hands a returned message to the session's composer", async () => {
     vi.mocked(api.answerAskQuestion).mockResolvedValueOnce("the message");
     const taken: string[] = [];
-    const close = openComposer("h", "s1", (text) => taken.push(text));
+    const close = openComposer("h", "s1", (update) => taken.push(update("")));
     const ask = {
       ...base,
       kind: "question",

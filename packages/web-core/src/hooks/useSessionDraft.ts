@@ -32,7 +32,7 @@ export function useSessionDraft(host: string, sessionId: string) {
     };
   }, [host, sessionId]);
 
-  useEffect(() => openComposer(host, sessionId, (text) => setDraft((current) => current || text)), [host, sessionId]);
+  useEffect(() => openComposer(host, sessionId, setDraft), [host, sessionId]);
 
   useEffect(() => {
     latest.current = draft;

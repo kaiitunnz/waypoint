@@ -14,12 +14,20 @@ function stored() {
 describe("returned input", () => {
   it("goes to the open composer and not to storage", () => {
     const store = stored();
-    const taken: string[] = [];
-    const close = openComposer(HOST, "s1", (text) => taken.push(text));
+    let field = "";
+    const close = openComposer(HOST, "s1", (update) => (field = update(field)));
     offerReturnedInput(HOST, "s1", "the message", store);
     close();
-    expect(taken).toEqual(["the message"]);
+    expect(field).toBe("the message");
     expect(store.read(HOST, "s1")).toBe("");
+  });
+
+  it("never replaces what an open composer holds", () => {
+    let field = "mine";
+    const close = openComposer(HOST, "s1", (update) => (field = update(field)));
+    offerReturnedInput(HOST, "s1", "the message", stored());
+    close();
+    expect(field).toBe("mine");
   });
 
   it("is stored for the composer that next opens, as returned text", () => {
@@ -50,7 +58,7 @@ describe("returned input", () => {
 
   it("keeps nothing for an answer that handed nothing back", async () => {
     const taken: string[] = [];
-    const close = openComposer(HOST, "s1", (text) => taken.push(text));
+    const close = openComposer(HOST, "s1", (update) => taken.push(update("")));
     await keepReturnedInput(HOST, "s1", Promise.resolve(null));
     await keepReturnedInput(HOST, "s1", Promise.resolve("back"));
     close();

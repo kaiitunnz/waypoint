@@ -11,7 +11,7 @@ import { openComposer } from "../session/returnedInput";
 export function useReturnedDraft(host: string, sessionId: string) {
   const [draft, setDraft] = useState(() => draftStore.readReturned(host, sessionId));
 
-  useEffect(() => openComposer(host, sessionId, (text) => setDraft((current) => current || text)), [host, sessionId]);
+  useEffect(() => openComposer(host, sessionId, setDraft), [host, sessionId]);
 
   useEffect(() => {
     if (draft === "") draftStore.clearReturned(host, sessionId);

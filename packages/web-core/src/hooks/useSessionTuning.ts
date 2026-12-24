@@ -20,7 +20,8 @@ export interface SessionTuningOptions {
   // Called with "" as a change starts, to clear the last failure.
   onError: (message: string) => void;
   onAuthFailure: () => void;
-  confirmInterrupt: (field: string) => boolean | Promise<boolean>;
+  // Without one, only a `confirmed` change may interrupt a turn.
+  confirmInterrupt?: (field: string) => boolean | Promise<boolean>;
 }
 
 export interface SessionTuningActions {
@@ -51,7 +52,7 @@ export function useSessionTuning({
       request: () => Promise<SessionRecord>,
       fallback: string,
     ) => {
-      if (!confirmed && changeInterruptsTurn(current, catalog) && !(await confirmInterrupt(FIELD_NAMES[field]))) {
+      if (!confirmed && changeInterruptsTurn(current, catalog) && !(await confirmInterrupt?.(FIELD_NAMES[field]))) {
         return;
       }
       setBusy((value) => ({ ...value, [field]: true }));

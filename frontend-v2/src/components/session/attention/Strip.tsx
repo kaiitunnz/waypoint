@@ -16,7 +16,7 @@ interface StripProps {
   meta?: ReactNode;
   count?: ReactNode;
   ariaLabel: string;
-  // The strip runs this itself, where any other opens its list and ends in a chevron.
+  // Shown in place of the chevron on a strip whose press acts at once. Any other strip opens its list.
   action?: string;
   open?: boolean;
   disabled?: boolean;

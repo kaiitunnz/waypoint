@@ -23,9 +23,6 @@ interface ModelDockProps {
   onSession: (session: SessionRecord) => void;
 }
 
-// The question a switch back asks is the strip's own, so the hook's is never put.
-const confirmed = () => true;
-
 // Says which model runs instead of the chosen one, and switches back.
 export function ModelDock({ session, catalog, agentName, onSession }: ModelDockProps) {
   const { host, token } = useShellData();
@@ -46,7 +43,6 @@ export function ModelDock({ session, catalog, agentName, onSession }: ModelDockP
     onSession,
     onError,
     onAuthFailure: handleAuthFailure,
-    confirmInterrupt: confirmed,
   });
   const fallback = modelFallback(session, modelOptions);
   if (!fallback) return null;

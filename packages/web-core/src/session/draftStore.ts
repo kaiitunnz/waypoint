@@ -1,7 +1,7 @@
 // Unsent composer text, kept on this device per session so leaving a session does not lose it.
 // One localStorage key per session holds `{ t, v }` (time written, text), with `r` set where the
-// text is one an agent handed back. Every storage call
-// is guarded: a full, blocked or corrupt store degrades to no persistence and never throws.
+// text is one an agent handed back. Every storage call is guarded: a full, blocked or corrupt store
+// degrades to no persistence and never throws.
 
 import { browserStorage } from "../storedFlag";
 

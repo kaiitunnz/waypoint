@@ -12,8 +12,9 @@ import { changeInterruptsTurn, interruptPrompt, restartFields } from "./tuning";
 export interface ModelFallback {
   // What a pick of the chosen model sends.
   chosen: string;
-  // Both models in the names the app shows.
+  // The chosen model in the name the app shows.
   chosenLabel: string;
+  // The running model in the name the app shows.
   runningLabel: string;
 }
 
@@ -26,7 +27,7 @@ export function modelFallback(
   return {
     chosen: session.model,
     chosenLabel: findModelOption(modelOptions, session.model)?.label ?? session.model,
-    runningLabel: formatResolvedModelLabel(session.fallback_model, session.model, [...modelOptions]) ?? session.fallback_model,
+    runningLabel: formatResolvedModelLabel(session.fallback_model, session.model, modelOptions) ?? session.fallback_model,
   };
 }
 
@@ -41,7 +42,7 @@ export interface SwitchBackQuestion {
   title: string;
   detail: string;
   confirmLabel: string;
-  // Asking for the restart a pick applies, as against cutting off a turn.
+  // Whether it asks for a restart; otherwise it asks to cut off the running turn.
   restarts: boolean;
 }
 

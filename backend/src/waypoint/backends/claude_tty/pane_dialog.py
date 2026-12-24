@@ -1150,8 +1150,3 @@ def parse_switch_confirm(screen: str) -> SwitchConfirm | None:
         if match:
             return SwitchConfirm(match.group(1).strip().removesuffix("✔").strip())
     return SwitchConfirm(None)
-
-
-def model_picker_label(screen: str, label: str) -> list[DialogOption] | None:
-    """The picker rows for ``label`` when the screen is the model picker."""
-    return parse_model_selector(screen)

@@ -11,7 +11,8 @@ resume-import path — all against fakes so no live TUI/tmux is needed.
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -22,7 +23,9 @@ from waypoint.backends.claude_code.threads import ClaudeThreadInfo
 from waypoint.backends.claude_tty import plugin as plugin_mod
 from waypoint.backends.claude_tty.byte_source import transcript_path
 from waypoint.backends.claude_tty.plugin import (
+    _SWITCH_ON_FLAG_SETTINGS,
     ClaudeTtyPlugin,
+    ClaudeTtyPluginConfig,
     _scrub_session_args,
     _validate_custom_args,
 )
@@ -1073,3 +1076,46 @@ async def test_import_thread_remote_not_supported() -> None:
         )
 
     assert exc.value.status_code == 400
+
+
+def test_safeguard_fallback_defaults_off_and_flag_added_only_when_on(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    plugin = ClaudeTtyPlugin()
+    config = ClaudeTtyPluginConfig()
+    assert config.safeguard_fallback is False
+    runtime = cast(
+        Any,
+        SimpleNamespace(settings=SimpleNamespace(plugin_config=lambda _id: config)),
+    )
+    base = ["--resume", "t", "--model", "sonnet"]
+    assert plugin._launch_command_args(runtime, base, session_id="s") == base
+    config.safeguard_fallback = True
+    built = plugin._launch_command_args(runtime, base, session_id="s")
+    assert built == [*base, "--settings", _SWITCH_ON_FLAG_SETTINGS]
+    # The user's own --settings is left untouched, warning once.
+    own = [*base, "--settings", '{"a":1}']
+    with caplog.at_level("WARNING"):
+        assert plugin._launch_command_args(runtime, own, session_id="s2") == own
+        assert plugin._launch_command_args(runtime, own, session_id="s2") == own
+    assert [r.message for r in caplog.records].count(
+        "safeguard_fallback is on but the launch args already carry "
+        "--settings; leaving them"
+    ) == 1
+
+
+async def test_restart_does_not_accumulate_settings_flag() -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    config = ClaudeTtyPluginConfig(safeguard_fallback=True)
+    session = _make_session(model="opus", effort="high")
+    runtime, _ = _restart_runtime(session)
+    runtime.settings = SimpleNamespace(plugin_config=lambda _id: config)
+
+    await plugin._restart_with_args(runtime, session, model="sonnet")
+    built = runtime._command_for_backend.call_args.args[1]
+    assert built.count("--settings") == 1
+    stored = runtime.storage.update_session.call_args.kwargs["transport_state"][
+        "launch_args"
+    ]
+    assert "--settings" not in stored

@@ -232,7 +232,11 @@ class SafeguardSwitch:
     async def _failed(self, state: FallbackState) -> None:
         attempts = state.attempts + 1
         if attempts > MAX_ATTEMPTS:
-            await self._clear()
+            await self._save(
+                replace(
+                    state, attempts=MAX_ATTEMPTS, next_try_at=None, on_fallback=False
+                )
+            )
             await self._runtime._record_system_event(
                 self._session_id,
                 f"Could not switch this session back to {state.original}; "
@@ -259,6 +263,8 @@ class SafeguardSwitch:
                 snapshot = await self._runtime.tmux.capture_snapshot(target)
             except TmuxError:
                 return
+            if pane_dialog.classify(snapshot) is pane_dialog.PaneScreen.MODEL_FLAG:
+                return
             if (
                 pane_dialog.composer_drawn(snapshot)
                 and pane_dialog.classify(snapshot) is pane_dialog.PaneScreen.OTHER
@@ -284,6 +290,8 @@ class SafeguardSwitch:
             except TmuxError:
                 return False
             screen = pane_dialog.classify(snapshot)
+            if screen is pane_dialog.PaneScreen.MODEL_FLAG:
+                return False
             if screen is pane_dialog.PaneScreen.MODEL_SELECTOR:
                 picker_seen = True
                 options = pane_dialog.parse_model_selector(snapshot) or []

@@ -44,7 +44,7 @@ export function ModelDock({ session, catalog, agentName, onSession }: ModelDockP
     onError,
     onAuthFailure: handleAuthFailure,
   });
-  const fallback = modelFallback(session, modelOptions);
+  const fallback = modelFallback(session, catalog, modelOptions);
   if (!fallback) return null;
   const question = switchBackQuestion(session, catalog, agentName, fallback.chosenLabel);
   const switchBack = () => void changeModel(fallback.chosen, true);

@@ -18,12 +18,15 @@ export interface ModelFallback {
   runningLabel: string;
 }
 
+// What the strip, the pickers and the settings forms show while another model runs; null where no
+// switch back can be offered.
 export function modelFallback(
-  session: Pick<SessionRecord, "model" | "fallback_model"> | null | undefined,
+  session: SessionRecord | null,
+  catalog: BackendCatalog,
   modelOptions: readonly BackendModelOption[],
 ): ModelFallback | null {
   // A switch leaves a session with a chosen model, so the two come together.
-  if (!session?.fallback_model || !session.model) return null;
+  if (!session?.fallback_model || !session.model || !offersSwitchBack(session, catalog)) return null;
   return {
     chosen: session.model,
     chosenLabel: findModelOption(modelOptions, session.model)?.label ?? session.model,
@@ -31,7 +34,7 @@ export function modelFallback(
   };
 }
 
-// Whether the session can be switched back from outside a model picker.
+// Whether the session can be switched back.
 export function offersSwitchBack(session: SessionRecord | null, catalog: BackendCatalog): boolean {
   if (!session?.fallback_model || isExitedSession(session)) return false;
   const pair = catalog.capsFor(session.backend, session.transport);

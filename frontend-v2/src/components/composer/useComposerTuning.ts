@@ -77,7 +77,7 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
 
   return {
     input,
-    fallback: modelFallback(session, models.modelOptions),
+    fallback: modelFallback(session, catalog, models.modelOptions),
     options: tuningOptions(input),
     draft,
     busy: actions.busy,

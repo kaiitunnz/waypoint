@@ -36,16 +36,21 @@ const inline = catalogOf({ supports_set_model_inline: true }, { settings_change_
 
 describe("modelFallback", () => {
   it("names the chosen and the running model", () => {
-    expect(modelFallback(session(), MODELS)).toEqual({ chosen: "opus", chosenLabel: "Opus 5.6", runningLabel: "Opus 5" });
+    expect(modelFallback(session(), restarting, MODELS)).toEqual({ chosen: "opus", chosenLabel: "Opus 5.6", runningLabel: "Opus 5" });
   });
 
   it("names a running model before the model list loads", () => {
-    expect(modelFallback(session(), [])).toMatchObject({ chosenLabel: "opus", runningLabel: "Opus 5" });
+    expect(modelFallback(session(), restarting, [])).toMatchObject({ chosenLabel: "opus", runningLabel: "Opus 5" });
   });
 
   it("is null while the chosen model runs", () => {
-    expect(modelFallback(session({ fallback_model: null }), MODELS)).toBeNull();
-    expect(modelFallback(null, MODELS)).toBeNull();
+    expect(modelFallback(session({ fallback_model: null }), restarting, MODELS)).toBeNull();
+    expect(modelFallback(null, restarting, MODELS)).toBeNull();
+  });
+
+  it("is null where no switch back can be offered", () => {
+    expect(modelFallback(session({ status: "exited" }), restarting, MODELS)).toBeNull();
+    expect(modelFallback(session(), catalogOf({}), MODELS)).toBeNull();
   });
 });
 

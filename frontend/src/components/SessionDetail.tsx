@@ -69,7 +69,7 @@ import { useWorkspaceOpenRequests } from "@waypoint/web-core/hooks/useWorkspaceO
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
 import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
-import { modelFallback, offersSwitchBack, switchBackQuestion } from "@waypoint/web-core/session/modelFallback";
+import { modelFallback, switchBackQuestion } from "@waypoint/web-core/session/modelFallback";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deliverInput, submitTerminalMessage, type TerminalSubmitResult } from "@waypoint/web-core/sessionDelivery";
 import { SEND_MODES, type SendMode } from "@waypoint/web-core/session/sendModes";
@@ -1384,7 +1384,7 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
   }, [workspacePreviewEnabled, workspaceOpen, dockWidth, dockSheet]);
 
   const showTerminalPane = Boolean(session) && activeView === "terminal";
-  const fallback = offersSwitchBack(session, catalog) ? modelFallback(session, modelOptions) : null;
+  const fallback = modelFallback(session, catalog, modelOptions);
   const switchBack = () => {
     if (!session || !fallback) return;
     const question = switchBackQuestion(session, catalog, humaniseBackend(session.backend, catalog), fallback.chosenLabel);
@@ -2508,7 +2508,7 @@ const ReplyComposer = memo(function ReplyComposer({
     currentEffort,
     permissionMode,
   };
-  const fallback = modelFallback(session, modelOptions);
+  const fallback = modelFallback(session, catalog, modelOptions);
   const options = tuningOptions(tuningInput);
   const { modelEntries, effortOptions, customEffort, hasModelPicker, hasEffortPicker } = options;
   const tuning = useTuningDraft(

@@ -1192,6 +1192,9 @@ class ModelDialog:
     text: str
     # The first switches models; the second ends the turn and keeps the model.
     options: tuple[InteractionChoice, InteractionChoice]
+    # Whether the highlight is on the popup's free-text row, where a digit is
+    # typed rather than picking a choice.
+    on_text_row: bool
 
     @property
     def identity(self) -> str:
@@ -1236,7 +1239,7 @@ def _read_model_dialog(lines: list[str]) -> ModelDialog | None:
     first = _first_index(block, _is_first_option)
     if first == len(block):
         return None
-    rows, footer = _read_dialog_rows(block[first:])
+    rows, highlighted, footer = _read_dialog_rows(block[first:])
     if sum(1 for line in footer if line.strip()) > _MODEL_FOOTER_LINES:
         return None
     hints = _Folded.of(footer)
@@ -1267,6 +1270,7 @@ def _read_model_dialog(lines: list[str]) -> ModelDialog | None:
         title=title,
         text=_paragraphs(block[:first], columns(lines[top].rstrip())),
         options=(options[0], options[1]),
+        on_text_row=highlighted is not None and highlighted > len(options),
     )
 
 
@@ -1292,21 +1296,26 @@ def _is_clipped_model_popup(lines: list[str]) -> bool:
     return False
 
 
-def _read_dialog_rows(lines: list[str]) -> tuple[list[list[str]], list[str]]:
-    """Each numbered row's label and the indented lines under it, and the lines
-    from the footer down."""
+def _read_dialog_rows(
+    lines: list[str],
+) -> tuple[list[list[str]], int | None, list[str]]:
+    """Each numbered row's label and the indented lines under it, the number of
+    the highlighted row, and the lines from the footer down."""
     rows: list[list[str]] = []
+    highlighted: int | None = None
     for index, line in enumerate(lines):
         line = _SCROLL_MARK_RE.sub(r"\1", line)
         if not line.strip() or _HIDDEN_LINES_RE.match(line):
             continue
         if (match := _OPTION_RE.match(line)) and int(match.group(2)) == len(rows) + 1:
             rows.append([match.group(3)])
+            if match.group(1):
+                highlighted = len(rows)
         elif rows and line.startswith(_OPTION_DETAIL_INDENT):
             rows[-1].append(line.strip())
         else:
-            return rows, lines[index:]
-    return rows, []
+            return rows, highlighted, lines[index:]
+    return rows, highlighted, []
 
 
 def _paragraphs(lines: list[str], width: int) -> str:

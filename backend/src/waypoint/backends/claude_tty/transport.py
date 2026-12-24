@@ -96,6 +96,11 @@ _CLEAR_UNFOLLOWED_NOTE = (
 _TURN_IN_FLIGHT = frozenset({SessionStatus.RUNNING, SessionStatus.WAITING_INPUT})
 
 
+def _refused_reply(detail: str) -> HTTPException:
+    """A reply to a safeguard dialog that cannot be sent as the pane stands."""
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+
 class _Clearing(Enum):
     """How an attempt to empty the composer ended."""
 
@@ -259,21 +264,26 @@ class ClaudeTtyTransport(TmuxTransport):
         records the reply before a turn the key stopped is settled, all under the
         input lock so no message is typed meanwhile.
 
-        A refused reply leaves the card, which the tailer closes, settling a turn
-        the terminal ended."""
+        A refused reply leaves the card: answerable again once the terminal is off
+        the popup's text row, or closed by the tailer once the dialog has gone."""
         target = self._target(session)
         async with self._input_lock(session):
             models = self._plugin.model_dialogs(session.id)
-            if models is None or not (
-                models.shows(await self.adapter.capture_snapshot(target), card)
-                # A dialog taller than the pane has its title above the screen.
-                or models.shows(
-                    await self.adapter.capture_snapshot(target, DEEP_CAPTURE_LINE), card
+            dialog = None
+            if models is not None:
+                dialog = models.dialog_for(
+                    await self.adapter.capture_snapshot(target), card
+                ) or models.dialog_for(
+                    # A dialog taller than the pane has its title above the screen.
+                    await self.adapter.capture_snapshot(target, DEEP_CAPTURE_LINE),
+                    card,
                 )
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="the terminal no longer shows this question",
+            if models is None or dialog is None:
+                raise _refused_reply("the terminal no longer shows this question")
+            if number is not None and dialog.on_text_row:
+                raise _refused_reply(
+                    'the terminal is on "Type something else"; '
+                    "choose another row there, or cancel the question"
                 )
             models.mark_replied(card)
             if number is None:

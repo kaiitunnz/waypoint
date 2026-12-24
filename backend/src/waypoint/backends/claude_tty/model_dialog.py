@@ -171,12 +171,15 @@ class ModelDialogWatcher:
             return QuestionLiveness.UNAVAILABLE
         return QuestionLiveness.CLOSED
 
-    def shows(self, snapshot: str, card: EventRecord) -> bool:
-        """Whether the pane shows the dialog ``card`` was raised for."""
+    def dialog_for(
+        self, snapshot: str, card: EventRecord
+    ) -> pane_dialog.ModelDialog | None:
+        """The dialog the pane shows, if ``card`` was raised for it."""
         dialog = pane_dialog.parse_model_dialog(snapshot)
-        return dialog is not None and (
-            self._identity_of(dialog) == card.metadata[MODEL_DIALOG_KEY]["identity"]
-        )
+        identity = card.metadata[MODEL_DIALOG_KEY]["identity"]
+        if dialog is None or self._identity_of(dialog) != identity:
+            return None
+        return dialog
 
     def mark_replied(self, card: EventRecord) -> None:
         """Note that the card's dialog was sent a key."""

@@ -1094,6 +1094,7 @@ paused" once switching is off.
   marked `optionsOnly`; the popup's free-text row is not offered. The card is
   `ACTIONABLE` only while the pane shows that dialog. An answer presses the
   option's digit and a cancel presses Esc, only while the pane still shows it.
+  An answer is refused while the popup's free-text row is highlighted.
   A dialog answered in the terminal closes its card, and a restarted backend
   adopts the open card.
 - An answer that ends the turn (staying, editing the prompt, or cancelling)

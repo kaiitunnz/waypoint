@@ -41,6 +41,9 @@ def screen(name: str) -> str:
 
 POPUP = screen("model_switch_popup.txt")
 PAUSED = screen("session_paused_ansi.txt")
+# The popup with the highlight moved to its free-text row, before and after typing.
+TEXT_ROW = POPUP.replace("❯ 1.", "  1.").replace("  3. Type", "❯ 3. Type")
+TYPED_ROW = screen("model_switch_popup_free_text.txt")
 RETURNED = screen("returned_prompt_composer_ansi.txt")
 IDLE = screen("fallback_idle_composer_ansi.txt")
 RUNNING = screen("composer_light_queued.txt")
@@ -183,6 +186,26 @@ def test_a_popup_with_its_title_scrolled_off_is_not_a_question() -> None:
 
     assert pane_dialog.classify(clipped) is pane_dialog.PaneScreen.MODEL_DIALOG
     assert pane_dialog.parse_model_dialog(clipped) is None
+
+
+@pytest.mark.parametrize(
+    "captured, on_text_row",
+    [
+        (POPUP, False),
+        (POPUP.replace("❯ 1.", "  1.").replace("  2. Stay", "❯ 2. Stay"), False),
+        (PAUSED, False),
+        (TEXT_ROW, True),
+        (TYPED_ROW, True),
+    ],
+    ids=["first", "second", "paused", "text-row", "typed-on"],
+)
+def test_the_highlight_tells_whether_the_text_row_takes_the_keys(
+    captured: str, on_text_row: bool
+) -> None:
+    dialog = pane_dialog.parse_model_dialog(captured)
+
+    assert dialog is not None
+    assert dialog.on_text_row is on_text_row
 
 
 # ── answers and returned text ─────────────────────────────────────────────────
@@ -456,6 +479,41 @@ async def test_the_next_send_removes_only_the_returned_message(
     if deleted:
         assert pane.submitted == ["next message"]
     assert model_dialog.RETURNED_INPUT_KEY not in claude.session.transport_state
+
+
+@pytest.mark.parametrize("shown", [TEXT_ROW, TYPED_ROW], ids=["empty", "typed"])
+async def test_an_answer_is_refused_while_the_terminal_is_on_the_text_row(
+    claude: Claude, shown: str
+) -> None:
+    tool_use_id = await claude.raise_card()
+    claude.shown = shown
+
+    with pytest.raises(HTTPException) as refused:
+        await claude.answer(STAY, tool_use_id)
+
+    assert refused.value.status_code == 400
+    assert refused.value.detail == (
+        'the terminal is on "Type something else"; '
+        "choose another row there, or cancel the question"
+    )
+    claude.tmux.send_input.assert_not_called()
+    await claude.poll()
+    assert claude.open == [tool_use_id]
+    # Off the row again, the same card takes the answer.
+    claude.shown, claude.after_key = POPUP, RUNNING
+    await claude.answer(SWITCH, tool_use_id)
+    claude.tmux.send_input.assert_awaited_once_with("%0", "1", submit=False)
+
+
+async def test_cancel_works_from_the_text_row(claude: Claude) -> None:
+    tool_use_id = await claude.raise_card()
+    claude.shown, claude.after_key = TYPED_ROW, IDLE
+
+    await claude.runtime.cancel_question("s1", tool_use_id)
+
+    claude.tmux.send_bytes.assert_awaited_once_with("%0", b"\x1b")
+    assert claude.open == []
+    assert claude.session.status is SessionStatus.IDLE
 
 
 async def test_cancel_presses_escape_and_ends_the_turn(claude: Claude) -> None:

@@ -1,7 +1,29 @@
+.found {
+  padding-bottom: 12px;
+}
+
 .results {
   margin: 0;
-  padding: 0 4px 12px;
+  padding: 0 4px;
   list-style: none;
+}
+
+/* The Changes group's heading, without its fold. */
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  margin-top: 8px;
+  padding: 0 14px;
+  font-size: var(--f-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.count {
+  font-weight: 400;
+  color: var(--muted);
 }
 
 .result {

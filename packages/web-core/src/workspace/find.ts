@@ -61,23 +61,22 @@ export interface FindAnswer {
 
 export interface IgnoredAnswer extends FindAnswer {
   capped: boolean;
-  // Why there are none: the search failed, or the server has none to ask.
+  // "error": the search failed. "unsupported": the server lacks it.
   failure: "error" | "unsupported" | null;
 }
 
-// "Go to file" asks for the normal matches and the ignored ones apart, and they answer in any
-// order. An ignored answer never shows before its normal one, so the second group never shows above
-// results still to come.
+// The normal and ignored asks answer in any order. An ignored answer never shows before its normal
+// one.
 export interface FindState {
   answer: FindAnswer | null;
-  // For the query of `answer`, or the last one while that is out.
+  // The group on screen: for `answer`'s query, or an earlier one while that query's is out.
   ignored: IgnoredAnswer | null;
   // An ignored answer that arrived before its normal one.
   held: IgnoredAnswer | null;
   error: string | null;
   // The highlighted row, counted over both groups.
   active: number;
-  // Counts the highlight's keyboard moves, which the list scrolls after.
+  // Counts keyboard moves of the highlight.
   moveSeq: number;
 }
 
@@ -108,14 +107,13 @@ function allRows(answer: FindAnswer | null, ignored: IgnoredAnswer | null): read
   return ignored ? [...answer.matches, ...ignoredRows(answer, ignored)] : answer.matches;
 }
 
-// Why an ask for ignored files has no answer: a 404 is a server without that search.
+// A 404 is a server without the ignored search.
 export function ignoredFailure(error: unknown): NonNullable<IgnoredAnswer["failure"]> {
   return error instanceof ApiError && error.status === 404 ? "unsupported" : "error";
 }
 
-// Runs the two asks of one query. While the files are being listed they run together. Once they are
-// `listed`, asking costs only a ranking, which would slow the normal answer beside it, so it goes
-// second: its group waits for that answer in any case.
+// Runs the two asks of one query: together while the files are being listed, and once they are
+// `listed` the ignored one after the normal one, so its ranking does not slow that answer.
 export function runFindAsks(askMatches: () => Promise<void>, askIgnored: () => void, listed: boolean): void {
   if (listed) void askMatches().then(askIgnored);
   else {
@@ -138,9 +136,8 @@ export function findReducer(state: FindState, event: FindEvent): FindState {
   switch (event.type) {
     case "answer": {
       const { query } = event.answer;
-      // The last group stays up until its successor arrives, as the previous matches do. Not above
-      // an empty list, where its first row would be highlighted and then change, nor once the files
-      // are being listed again, which takes seconds.
+      // Keep the last group until its successor arrives, except above an empty list, where its first
+      // row would be highlighted and then change, or across listings.
       const last = event.answer.matches.length > 0 && state.ignored?.listing === event.answer.listing ? state.ignored : null;
       const ignored = state.held?.query === query ? state.held : state.ignored?.query === query ? state.ignored : last;
       return { ...state, answer: event.answer, ignored, held: null, error: null, active: 0 };
@@ -152,7 +149,7 @@ export function findReducer(state: FindState, event: FindEvent): FindState {
       if (answer?.query !== event.answer.query) return { ...state, held: event.answer };
       // A failed refresh keeps what the last one found.
       if (event.answer.failure && ignored?.query === answer.query && !ignored.failure) return state;
-      // The highlight moves only off an ignored row the new answer lists elsewhere or not at all.
+      // A highlighted ignored row follows its file, or is clamped when the file is gone.
       if (active < answer.matches.length) return { ...state, ignored: event.answer };
       const rows = allRows(answer, event.answer);
       const path = allRows(answer, ignored)[active]?.path;
@@ -162,7 +159,7 @@ export function findReducer(state: FindState, event: FindEvent): FindState {
     case "move":
       return { ...state, active: event.index, moveSeq: state.moveSeq + 1 };
     case "reset":
-      return { ...INITIAL_FIND_STATE, moveSeq: state.moveSeq };
+      return INITIAL_FIND_STATE;
   }
 }
 
@@ -178,10 +175,9 @@ export interface FindView {
   // Every row in order, the normal matches first: what Up, Down and Enter cross.
   rows: readonly WorkspaceFindMatch[];
   matches: readonly WorkspaceFindMatch[];
-  // None where there is nothing to say about ignored files.
+  // Null when there is nothing to show about ignored files.
   ignored: IgnoredGroup | null;
-  // What stands in place of the list: the search failed, has yet to answer, or both groups came back
-  // empty.
+  // The message for the list: the search failed, has yet to answer, or nothing matched.
   status: "error" | "searching" | "empty" | null;
 }
 
@@ -204,7 +200,7 @@ export function findView({ answer, ignored, error }: FindState, loading: boolean
   if (error) status = "error";
   else if (rows.length === 0 && (loading || !answer)) status = "searching";
   else if (rows.length === 0 && ignored) status = "empty";
-  return { rows, matches, ignored: status === "searching" || status === "error" ? null : group, status };
+  return { rows, matches, ignored: status === "searching" ? null : group, status };
 }
 
 // The line under the ignored group, if it has one. `truncatedNote` is the app's wording for a list

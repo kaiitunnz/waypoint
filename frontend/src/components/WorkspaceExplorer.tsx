@@ -85,6 +85,8 @@ function highlightMatch(text: string, query: string): ReactNode {
   );
 }
 
+const MORE_MATCHES = "More matches — refine the search.";
+
 function WorkspaceFindResults({
   find,
   query,
@@ -98,15 +100,13 @@ function WorkspaceFindResults({
 }) {
   const list = useScrollToMoved<HTMLDivElement>(find.moveSeq);
   const headingId = useId();
-  const { topRef, footRef, pinned, bringUp } = usePinnedHeading();
+  const { topRef, footRef, pinned, buttonProps } = usePinnedHeading();
   if (find.status === "error")
     return <div className="wp-find-status error">{find.error}</div>;
   if (find.status === "searching")
     return <div className="wp-find-status">Searching…</div>;
   const { matches, ignored } = find;
-  const note = ignored
-    ? ignoredNote(ignored, "More matches — refine the search.")
-    : null;
+  const note = ignored ? ignoredNote(ignored, MORE_MATCHES) : null;
   const row = (match: WorkspaceFindMatch, index: number) => {
     const { name, dir } = splitDir(match.path);
     const status = gitFileMap.get(match.path);
@@ -146,7 +146,7 @@ function WorkspaceFindResults({
         >
           {matches.map(row)}
           {find.truncated ? (
-            <li className="wp-find-more">More matches — refine the search.</li>
+            <li className="wp-find-more">{MORE_MATCHES}</li>
           ) : null}
         </ul>
       ) : null}
@@ -157,11 +157,8 @@ function WorkspaceFindResults({
           <button
             type="button"
             id={headingId}
-            className={`wp-find-group${pinned ? " pinned" : ""}`}
-            tabIndex={pinned ? 0 : -1}
-            aria-disabled={!pinned}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={bringUp}
+            className={`wp-changes-header wp-find-group${pinned ? " pinned" : ""}`}
+            {...buttonProps}
           >
             <span>Ignored</span>
             {ignored.matches.length > 0 ? (

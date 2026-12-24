@@ -8,7 +8,7 @@
   list-style: none;
 }
 
-/* The Changes group's heading, without its fold. Its top line shows while it is pinned. */
+/* Matches the Changes group's heading in the tree column. */
 .heading {
   position: sticky;
   bottom: 0;
@@ -38,6 +38,23 @@
   color: var(--faint);
 }
 
+/* The heading pins above the safe area, so paint the band under it, and judge "below the view" from
+   that edge. */
+.pinned::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: var(--safe-bottom);
+  background: var(--ground);
+}
+
+.foot {
+  position: relative;
+  top: var(--safe-bottom);
+}
+
 .count {
   font-weight: 400;
   color: var(--muted);
@@ -65,7 +82,7 @@
 
 /* A row scrolled to by the keyboard clears the pinned heading. */
 .results li[role="option"] {
-  scroll-margin-bottom: 32px;
+  scroll-margin-bottom: calc(32px + var(--safe-bottom));
 }
 
 .dir {
@@ -73,7 +90,7 @@
   min-width: 0;
 }
 
-/* In line with the rows' text, inside a list's own padding or out of it. */
+/* Lines a list's note up with the rows' text. */
 .results .note {
   padding-inline: 10px;
 }
@@ -106,6 +123,6 @@
   }
 
   .results li[role="option"] {
-    scroll-margin-bottom: 44px;
+    scroll-margin-bottom: calc(44px + var(--safe-bottom));
   }
 }

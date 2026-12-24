@@ -44,6 +44,8 @@ export function GoToFileField() {
   );
 }
 
+const firstMatches = (count: number) => `First ${count} matches`;
+
 export function FindResults() {
   const { explorer } = useWorkspace();
   const { find } = explorer;
@@ -60,7 +62,7 @@ export function FindResults() {
           {matches.map((match, index) => (
             <FindResult key={match.path} path={match.path} query={query} active={index === find.active} />
           ))}
-          {find.truncated ? <li className={styles.note}>First {matches.length} matches</li> : null}
+          {find.truncated ? <li className={styles.note}>{firstMatches(matches.length)}</li> : null}
         </ul>
       ) : null}
       {ignored ? <IgnoredResults group={ignored} query={query} first={matches.length} /> : null}
@@ -68,13 +70,12 @@ export function FindResults() {
   );
 }
 
-// The heading stays at the foot of the list while its group is below it, and brings the group up
-// from there. It is a sibling of the lists, so that it can stick anywhere over them.
+// The heading is a sibling of the lists, so that it can stick anywhere over them.
 function IgnoredResults({ group, query, first }: { group: IgnoredGroup; query: string; first: number }) {
   const { explorer } = useWorkspace();
   const headingId = useId();
-  const { topRef, footRef, pinned, bringUp } = usePinnedHeading();
-  const note = ignoredNote(group, `First ${group.matches.length} matches`);
+  const { topRef, footRef, pinned, buttonProps } = usePinnedHeading();
+  const note = ignoredNote(group, firstMatches(group.matches.length));
   return (
     <>
       <div ref={topRef} />
@@ -82,17 +83,13 @@ function IgnoredResults({ group, query, first }: { group: IgnoredGroup; query: s
         type="button"
         id={headingId}
         className={cx(styles.heading, pinned && styles.pinned)}
-        tabIndex={pinned ? 0 : -1}
-        aria-disabled={!pinned}
-        // The field keeps the focus, and a phone its keyboard.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={bringUp}
+        {...buttonProps}
       >
         Ignored
         {group.matches.length > 0 ? <span className={styles.count}>{group.matches.length}</span> : null}
         {pinned ? <Icon name="chevron-down" size={14} strokeWidth={2} /> : null}
       </button>
-      <div ref={footRef} />
+      <div ref={footRef} className={styles.foot} />
       <ul className={styles.results} role="listbox" aria-labelledby={headingId}>
         {group.matches.map((match, index) => (
           <FindResult key={match.path} path={match.path} query={query} active={first + index === explorer.find.active} />

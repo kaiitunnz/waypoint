@@ -17871,25 +17871,15 @@ body.wp-dock-resizing {
   color: var(--text);
 }
 
-/* The Changes header's type, over the ignored matches. It sticks to the foot of
- * the list while its group is below it, with a line over it. */
+/* Over .wp-changes-header. Sticks to the foot of the list while its group is
+ * below it. */
 .wp-find-group {
   position: sticky;
   bottom: -4px;
   z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
   padding: 10px 12px 4px;
-  border: none;
   border-top: 1px solid transparent;
   background: var(--wp-list-surface);
-  font-family: var(--font-mono);
-  font-size: 0.62rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--muted-soft);
   cursor: default;
 }
 

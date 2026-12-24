@@ -6,7 +6,7 @@ import { workspaceRawUrl, type WorkspaceGitFileStatus, type WorkspaceGitStatus, 
 import { copyText } from "../clipboard";
 import { summarizeChanges } from "../session/changesSummary";
 import { sessionFilesHref } from "../shellNav";
-import { findKeyAction, trackOpenings } from "../workspace/find";
+import { findKeyAction } from "../workspace/find";
 import { dirtyDirs, indexByPath, splitChanges, type ChangeGroups } from "../workspace/gitChanges";
 import { diffFallsBack, planOpen, type ExplorerPane, type PreviewMode, type WorkspaceOpen } from "../workspace/openTarget";
 import { mtimeLabel } from "../workspace/preview";
@@ -154,15 +154,7 @@ export function useWorkspaceExplorer({
   const changes = useMemo(() => splitChanges(gitFiles ?? NO_FILES), [gitFiles]);
   const changedCount = useMemo(() => summarizeChanges(git)?.count ?? 0, [git]);
 
-  // The ignored files are listed once, and again for a refresh or when the explorer comes back on
-  // screen. `Math.random` since `randomUUID` needs a secure origin.
-  const [mount] = useState(() => Math.random().toString(36).slice(2, 10));
-  const [openings, setOpenings] = useState({ active, count: 0 });
-  const nowOpen = trackOpenings(openings, active);
-  if (nowOpen !== openings) setOpenings(nowOpen);
-  const listing = `${mount}.${nowOpen.count}.${treeRefreshSeq}`;
-
-  const find = useWorkspaceFind({ host, token, sessionId, query: filterQuery, listing });
+  const find = useWorkspaceFind({ host, token, sessionId, query: filterQuery, active, refreshSeq: treeRefreshSeq });
   const diff = useWorkspaceDiff({
     host,
     token,

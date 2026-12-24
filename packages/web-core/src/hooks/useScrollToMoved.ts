@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, type RefObject } from "react";
 
-// Scrolls the selected option into view after the keyboard moves the highlight, and only then: an
-// answer arriving leaves the list where the reader has it.
+// Scrolls the selected option into view on keyboard moves only, so an arriving answer leaves the
+// scroll position alone.
 export function useScrollToMoved<T extends HTMLElement>(moveSeq: number): RefObject<T | null> {
   const container = useRef<T>(null);
   const seen = useRef(moveSeq);

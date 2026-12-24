@@ -136,8 +136,9 @@ describe("findReducer", () => {
     expect(view(state)).toMatchObject({ rows: [], ignored: { loading: true } });
   });
 
-  it("keeps the group through a normal refresh of the same query", () => {
-    const state = run(answer("a", "one"), ignored("a", ["tmp/a"]), answer("a", "one", "new"));
+  it("keeps the group through a refresh of the same query", () => {
+    const refreshed: FindEvent = { type: "answer", answer: { query: "a", listing: "l2", matches: rows("one", "new"), truncated: false } };
+    const state = run(answer("a", "one"), ignored("a", ["tmp/a"]), refreshed);
 
     expect(paths(view(state).rows)).toEqual(["one", "new", "tmp/a"]);
   });
@@ -202,10 +203,10 @@ describe("findReducer", () => {
     expect(view(findReducer(state, ignored("a", ["tmp/a"]))).rows).toEqual([]);
   });
 
-  it("forgets everything when the query empties, but not that the keys moved", () => {
+  it("forgets everything when the query empties", () => {
     const state = run(answer("a", "one"), ignored("a", ["tmp/a"]), { type: "move", index: 1 }, ignored("ab", ["tmp/ab"]), { type: "reset" });
 
-    expect(state).toEqual({ ...INITIAL_FIND_STATE, moveSeq: 1 });
+    expect(state).toEqual(INITIAL_FIND_STATE);
   });
 });
 
@@ -277,21 +278,21 @@ describe("runFindAsks", () => {
   };
 
   it("runs both at once while the files are being listed", () => {
-    const run = asks();
-    runFindAsks(run.matches, run.ignored, false);
+    const harness = asks();
+    runFindAsks(harness.matches, harness.ignored, false);
 
-    expect(run.asked).toEqual(["matches", "ignored"]);
+    expect(harness.asked).toEqual(["matches", "ignored"]);
   });
 
   it("asks for ignored matches after the normal answer once they are listed", async () => {
-    const run = asks();
-    runFindAsks(run.matches, run.ignored, true);
-    expect(run.asked).toEqual(["matches"]);
+    const harness = asks();
+    runFindAsks(harness.matches, harness.ignored, true);
+    expect(harness.asked).toEqual(["matches"]);
 
-    run.answer();
+    harness.answer();
     await Promise.resolve();
     await Promise.resolve();
-    expect(run.asked).toEqual(["matches", "ignored"]);
+    expect(harness.asked).toEqual(["matches", "ignored"]);
   });
 });
 

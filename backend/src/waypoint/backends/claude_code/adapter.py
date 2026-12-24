@@ -1970,7 +1970,8 @@ class ClaudeCliAdapter:
         if snapshot is not None:
             state.context_usage_snapshot = snapshot
             await self._publish_context_usage(state, snapshot)
-            await self._publish_token_usage(state, message_id, snapshot)
+            message_model = str(message.get("model") or "") or None
+            await self._publish_token_usage(state, message_id, snapshot, message_model)
 
     async def _handle_user(
         self, state: ClaudeSessionState, event: dict[str, Any]
@@ -2183,11 +2184,16 @@ class ClaudeCliAdapter:
         state: ClaudeSessionState,
         record_id: str,
         snapshot: SessionContextUsage,
+        message_model: str | None,
     ) -> None:
         if self._on_token_usage is None:
             return
         record = claude_token_usage_record(
-            record_id, snapshot, model=state.resolved_model, effort=state.effort
+            record_id,
+            snapshot,
+            # A pick mid-turn clears the resolved one until the next init.
+            model=state.resolved_model or message_model,
+            effort=state.effort,
         )
         if record is None:
             return

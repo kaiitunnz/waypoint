@@ -384,6 +384,33 @@ async def test_choosing_the_running_model_records_what_runs_again(
     )
 
 
+async def test_usage_after_a_mid_turn_switch_back_keeps_its_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claude = Structured(tmp_path)
+    await claude.switch()
+    recorded = AsyncMock()
+    monkeypatch.setattr(claude.adapter, "_on_token_usage", recorded)
+    monkeypatch.setattr(claude.adapter, "_send_control_request", AsyncMock())
+    await claude.adapter.set_model("s1", "opus")
+
+    await claude.adapter._dispatch(
+        claude.state,
+        {
+            "type": "assistant",
+            "message": {
+                "id": "m1",
+                "model": "claude-opus-5",
+                "content": [],
+                "usage": {"input_tokens": 10, "output_tokens": 1},
+            },
+        },
+    )
+
+    assert recorded.await_args is not None
+    assert recorded.await_args.args[1].model == "claude-opus-5"
+
+
 async def test_an_init_on_another_model_ends_the_switch(tmp_path: Path) -> None:
     claude = Structured(tmp_path)
     await claude.switch()

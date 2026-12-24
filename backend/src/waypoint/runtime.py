@@ -5029,8 +5029,9 @@ class SessionRuntime:
             )
         async with self._keep_read(session_id):
             await plugin.apply_model(self, session, cleaned)
+        # Read again: Claude may have switched while the model was applied.
         self.storage.update_session(
-            session_id, model=cleaned, **session.leaving_fallback()
+            session_id, model=cleaned, **self.get_session(session_id).leaving_fallback()
         )
         # Refresh the window immediately for restart-style transports (claude_tty
         # tails from EOF and won't otherwise update until the next turn). A no-op

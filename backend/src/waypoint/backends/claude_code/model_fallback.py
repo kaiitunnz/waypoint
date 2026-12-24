@@ -80,9 +80,10 @@ def model_label(runtime: "SessionRuntime", backend: str, model_id: str) -> str:
 def model_id_for_label(
     runtime: "SessionRuntime", backend: str, label: str
 ) -> str | None:
-    """The catalogue id of the model the apps name ``label``, else None."""
+    """The id of the model named ``label`` by the apps, else by the built-in
+    catalogue, whose names are Claude's own; else None."""
     wanted = label.strip().casefold()
-    options = _catalogue(runtime, backend)
+    options = [*_catalogue(runtime, backend), *DEFAULT_CLAUDE_MODELS]
     return next((o.id for o in options if o.label.casefold() == wanted), None)
 
 

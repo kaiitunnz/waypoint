@@ -851,8 +851,9 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
             ) from exc
-        # The respawn runs the chosen model.
-        if leaving := session.leaving_fallback():
+        # The respawn runs the chosen model. Read again: a switch may have been
+        # recorded while it ran.
+        if leaving := runtime.get_session(session.id).leaving_fallback():
             runtime.storage.update_session(session.id, **leaving)
         return True
 

@@ -588,14 +588,14 @@ session status; on `FAILED` it records nothing. `answer_question` holds
 until the answer event is persisted; a concurrent operation on the same request
 gets a 409. Provider-originated endings must carry the request id (OpenCode's
 `form.replied` / `form.cancelled` normalize to correlated closure notes).
+Without the protocol the tracker closes the session's open questions and
+rejects cancels.
 
 A question whose input carries `optionsOnly: true` is answered by one of its
 labels alone: clients offer no free-text answer, and the plugin refuses one. Text
 an answer makes the agent hand back unsent goes to
 `runtime.questions.hand_back(session_id, text)`, and the answer response returns
 it as `returned_input`.
-Without the protocol the tracker closes the session's open questions and
-rejects cancels.
 
 An agent that keeps working after it asks gets a stand-in card instead of a
 parked request: its plugin delivers the answer as an ordinary message and

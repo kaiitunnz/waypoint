@@ -20,6 +20,7 @@ from waypoint.backends.claude_code.adapter import (
 from waypoint.backends.claude_code.model_fallback import (
     ModelSwitch,
     launch_model,
+    model_id_for_label,
     model_label,
     read_model_switch,
     record_model_switch,
@@ -142,6 +143,24 @@ def test_a_note_uses_the_names_of_a_configured_catalogue() -> None:
     runtime.settings.plugin_config.return_value = config
 
     assert model_label(runtime, "claude_code", "claude-opus-5") == "House Opus"
+    assert model_id_for_label(runtime, "claude_code", "House Opus") == "claude-opus-5"
+    # Claude's own name for a model, as a terminal pick reports it.
+    assert model_id_for_label(runtime, "claude_code", "Sonnet 5.6") == "sonnet"
+
+
+async def test_a_switch_recorded_while_a_model_is_applied_is_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+
+    async def applying(*_: Any) -> None:
+        await record_model_switch(runtime, "s1", SWITCH)
+
+    monkeypatch.setattr(ClaudeTtyPlugin, "apply_model", applying)
+
+    await runtime.set_model("s1", "opus")
+
+    assert session_of(runtime).fallback_model is None
 
 
 @pytest.mark.parametrize(

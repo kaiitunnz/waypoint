@@ -2191,7 +2191,7 @@ class ClaudeCliAdapter:
         record = claude_token_usage_record(
             record_id,
             snapshot,
-            # A pick mid-turn clears the resolved one until the next init.
+            # A switch back mid-turn clears the resolved one until the next init.
             model=state.resolved_model or message_model,
             effort=state.effort,
         )

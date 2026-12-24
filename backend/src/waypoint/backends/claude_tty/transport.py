@@ -265,7 +265,8 @@ class ClaudeTtyTransport(TmuxTransport):
         input lock so no message is typed meanwhile.
 
         A refused reply leaves the card: answerable again once the terminal is off
-        the popup's text row, or closed by the tailer once the dialog has gone."""
+        the popup's text row, or closed once the dialog has gone, by question
+        reconciliation where an interrupt cleared it."""
         target = self._target(session)
         async with self._input_lock(session):
             models = self._plugin.model_dialogs(session.id)

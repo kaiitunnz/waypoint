@@ -895,9 +895,10 @@ class ClaudeTtyPlugin:
     async def close_model_dialogs(
         self, runtime: "SessionRuntime", session_id: str, note: str
     ) -> None:
-        await model_dialog.close_cards(runtime, session_id, note)
+        # First, so that a poll while the card closes raises no other.
         if (models := self.model_dialogs(session_id)) is not None:
-            models.release()
+            models.dismiss()
+        await model_dialog.close_cards(runtime, session_id, note)
 
     async def reply_refusal(
         self, session_id: str, pending: PendingTtyApproval

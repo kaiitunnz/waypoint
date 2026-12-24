@@ -183,15 +183,22 @@ class ModelDialogWatcher:
 
     def mark_replied(self, card: EventRecord) -> None:
         """Note that the card's dialog was sent a key."""
-        self._replied = card.metadata[MODEL_DIALOG_KEY]["identity"]
-        self._replied_polls = 0
-        self.release()
+        self._await_redraw(card.metadata[MODEL_DIALOG_KEY]["identity"])
+
+    def dismiss(self) -> None:
+        """Note that the pane's dialog is being cleared away, so that a poll
+        before the redraw raises no card for it."""
+        self._await_redraw(self._debounce.identity)
 
     async def close(self, note: str) -> None:
         await close_cards(self._runtime, self._session_id, note)
-        self.release()
+        self._release()
 
-    def release(self) -> None:
+    def _await_redraw(self, identity: str | None) -> None:
+        self._replied, self._replied_polls = identity, 0
+        self._release()
+
+    def _release(self) -> None:
         self._held = None
         self._gone_polls = self._idle_polls = 0
 

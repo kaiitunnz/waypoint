@@ -776,6 +776,27 @@ async def test_a_dialog_taller_than_the_pane_is_read_and_answered_from_scrollbac
     claude.tmux.send_input.assert_awaited_once_with("%0", "1", submit=False)
 
 
+async def test_an_interrupt_before_the_redraw_raises_no_second_card(
+    claude: Claude,
+) -> None:
+    await claude.raise_card()
+
+    await claude.runtime.interrupt("s1")
+    await claude.poll()
+
+    assert claude.open == []
+    assert len(claude.cards) == 1
+
+
+async def test_an_interrupt_with_no_dialog_notes_only_itself(claude: Claude) -> None:
+    await claude.poll(RUNNING)
+    claude.after_key = IDLE
+
+    await claude.runtime.interrupt("s1")
+
+    assert claude.notes == ["Sent interrupt"]
+
+
 async def test_an_interrupt_closes_the_card(claude: Claude) -> None:
     await claude.raise_card()
     claude.after_key = IDLE

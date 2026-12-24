@@ -111,7 +111,6 @@ _POPUPS_2_1_345 = [
         ("model_selector.txt", PaneScreen.MODEL_SELECTOR),
         ("effort_popup.txt", PaneScreen.EFFORT_POPUP),
         ("auto_mode_teaching.txt", PaneScreen.AUTO_MODE_TEACHING),
-        ("safeguard_flag_popup.txt", PaneScreen.MODEL_FLAG),
         *_POPUPS_2_1_345,
         ("ready.txt", PaneScreen.OTHER),
         ("slash_menu.txt", PaneScreen.OTHER),
@@ -140,7 +139,6 @@ def test_classify(fixture: str, expected: PaneScreen) -> None:
         ("model_selector.txt", True),
         ("effort_popup.txt", True),
         ("auto_mode_teaching.txt", True),
-        ("safeguard_flag_popup.txt", True),
         *((name, True) for name, _ in _POPUPS_2_1_345),
         ("ready.txt", False),
         ("slash_menu.txt", False),
@@ -2012,41 +2010,3 @@ def test_a_draft_quoting_the_auto_mode_popup_is_no_popup() -> None:
     )
     assert classify(screen) is PaneScreen.OTHER
     assert shows_blocking_dialog(screen) is False
-
-
-def test_the_safeguards_popup_is_not_a_question() -> None:
-    # Its footer carries "enter to select" and "esc to cancel" like an
-    # AskUserQuestion popup, so without its own screen it read as QUESTION and
-    # the watcher sent Esc, cancelling the turn and saving no choice.
-    screen = _load("safeguard_flag_popup.txt")
-    assert classify(screen) is PaneScreen.MODEL_FLAG
-    assert shows_blocking_dialog(screen) is True
-    assert parse_approval(screen) is None
-
-
-def test_safeguard_picker_and_switch_confirmation() -> None:
-    from waypoint.backends.claude_tty.pane_dialog import (
-        DialogOption,
-        parse_switch_confirm,
-    )
-    from waypoint.backends.claude_tty.safeguard import picker_position
-
-    options = parse_model_selector(_load("safeguard_model_picker.txt"))
-    assert options is not None
-    assert [
-        picker_position(options, label)
-        for label in ("Opus 5.6", "Fable 5.2", "Haiku 5.5")
-    ] == [1, 2, 4]
-    assert picker_position(options, "Sonnet 5.5") is None
-    # The live picker (2.1.358) names the row first and its description carries
-    # the catalogue label.
-    live = [
-        DialogOption(1, "Default (recommended)  Use the default · $4/$20", False),
-        DialogOption(2, "Opus   Opus 5.6 · For complex work", False),
-        DialogOption(3, "Fable  Fable 5.2 · For your toughest challenges", True),
-    ]
-    assert picker_position(live, "Fable 5.2") == 2
-    assert picker_position(live, "Opus 5.6") == 1
-    confirm = parse_switch_confirm(_load("safeguard_switch_confirm.txt"))
-    assert confirm is not None and confirm.model == "Fable 5.2"
-    assert parse_switch_confirm(_load("safeguard_model_picker.txt")) is None

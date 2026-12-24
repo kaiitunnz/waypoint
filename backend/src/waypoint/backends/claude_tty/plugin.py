@@ -23,7 +23,6 @@ Output is read by a transcript tailer over ``~/.claude/projects/<cwd>/
 """
 
 import asyncio
-import json
 import logging
 import posixpath
 import shutil
@@ -32,7 +31,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, Self
+from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast
 
 from fastapi import HTTPException, status
 from pydantic import BaseModel, Field, model_validator
@@ -54,6 +53,7 @@ from waypoint.backends.claude_code.history import (
     read_local_claude_history,
     read_local_claude_token_usage_history,
 )
+from waypoint.backends.claude_code.model_fallback import launch_model
 from waypoint.backends.claude_code.models import (
     CLAUDE_EFFORT_LEVELS,
     DEFAULT_CLAUDE_MODELS,
@@ -98,7 +98,7 @@ from waypoint.backends.claude_code.threads import (
     local_claude_thread_artifacts,
 )
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
-from waypoint.backends.claude_tty import pane_dialog
+from waypoint.backends.claude_tty import model_dialog, pane_dialog
 from waypoint.backends.claude_tty.byte_source import (
     ClaudeTranscriptSource,
     LocalTranscriptByteSource,
@@ -135,6 +135,7 @@ from waypoint.schemas import (
 from waypoint.transports.base import TransportAdapter
 
 if TYPE_CHECKING:
+    from waypoint.backends.claude_tty.transport import ClaudeTtyTransport
     from waypoint.backends.context_usage_source import ContextUsageSource
     from waypoint.runtime import SessionRuntime
 
@@ -153,10 +154,6 @@ _CLEAR_LOOKUP_INTERVAL_SECONDS = 0.5
 # How long a cancel waits for a tailer that started on a copy to read it.
 _CANCEL_GRACE_SECONDS = 10.0
 
-# The switchModelsOnFlag setting, passed as --settings on every launch.
-_SWITCH_ON_FLAG_SETTINGS = json.dumps(
-    {"switchModelsOnFlag": True}, separators=(",", ":")
-)
 # CLI flags Waypoint owns; users may not smuggle them in through custom args.
 _RESERVED_CLI_FLAGS = frozenset(
     {
@@ -184,9 +181,6 @@ class ClaudeTtyPluginConfig(PluginConfig):
     extra_models: list[BackendModelOption] = Field(default_factory=list)
     default_model_id: str | None = Field(default_factory=claude_default_model_id)
     default_effort: str | None = None
-    # Launch Claude with switchModelsOnFlag so its safeguards switch models on a
-    # flag without stopping the turn; the tailer then switches back when idle.
-    safeguard_fallback: bool = False
 
     @model_validator(mode="after")
     def _warn_extra_model_overrides(self) -> Self:
@@ -281,8 +275,6 @@ class ClaudeTtyPlugin:
         # Session id -> the text of a send whose submit was not confirmed there.
         self.unsubmitted: dict[str, str] = {}
         self._pending_approvals: dict[str, PendingTtyApproval] = {}
-        # Sessions already warned that their own --settings leaves the flag out.
-        self._settings_warned: set[str] = set()
         # Resolver from this transport's own config, used only by the
         # backend=claude_tty rebase hook (the sole path with no runtime handle to
         # read the session's agent config). The per-session tailer/seed/import
@@ -620,31 +612,6 @@ class ClaudeTtyPlugin:
             thread_id, cwd, launch_target, config_dir
         )
 
-    def _launch_command_args(
-        self,
-        runtime: "SessionRuntime",
-        launch_args: list[str],
-        *,
-        session_id: str,
-    ) -> list[str]:
-        """The command args for a launch: ``launch_args`` plus the safeguards
-        auto-switch --settings when the config asks for it. Stored launch args
-        stay without it, so restarts do not accumulate the flag."""
-        if not self._config(runtime).safeguard_fallback:
-            return launch_args
-        if any(
-            arg == "--settings" or arg.startswith("--settings=") for arg in launch_args
-        ):
-            if session_id not in self._settings_warned:
-                self._settings_warned.add(session_id)
-                log.warning(
-                    "safeguard_fallback is on but the launch args already carry "
-                    "--settings; leaving them",
-                    extra={"session_id": session_id},
-                )
-            return launch_args
-        return [*launch_args, "--settings", _SWITCH_ON_FLAG_SETTINGS]
-
     # ── Session lifecycle ────────────────────────────────────────────────────
 
     def _start_tailer(
@@ -919,6 +886,18 @@ class ClaudeTtyPlugin:
         run = self._tailers.get(session_id)
         return run.tailer.expected_interrupt if run else None
 
+    def model_dialogs(self, session_id: str) -> model_dialog.ModelDialogWatcher | None:
+        run = self._tailers.get(session_id)
+        return run.tailer.dialogs.models if run else None
+
+    async def close_model_dialogs(
+        self, runtime: "SessionRuntime", session_id: str, note: str
+    ) -> None:
+        """Close the session's safeguard-dialog cards."""
+        await model_dialog.close_cards(runtime, session_id, note)
+        if (models := self.model_dialogs(session_id)) is not None:
+            models.release()
+
     async def reply_refusal(
         self, session_id: str, pending: PendingTtyApproval
     ) -> str | None:
@@ -966,6 +945,9 @@ class ClaudeTtyPlugin:
         await self.drop_pending_approval(
             runtime, session.id, "Pending approval cleared by terminate"
         )
+        await self.close_model_dialogs(
+            runtime, session.id, "Question closed: the session was terminated"
+        )
         await self._cancel_tailer(session.id)
 
     async def create_session(
@@ -998,7 +980,7 @@ class ClaudeTtyPlugin:
         try:
             command = runtime._command_for_backend(
                 self.id,
-                self._launch_command_args(runtime, launch_args, session_id=session_id),
+                launch_args,
                 launch_target,
                 request.cwd,
                 allocate_tty=True,
@@ -1136,8 +1118,11 @@ class ClaudeTtyPlugin:
         )
         # `--resume` restores only a model the CLI recognizes in the transcript
         # (a custom gateway model falls back to the default), so pin the controls.
+        await self.close_model_dialogs(
+            runtime, session.id, "Question closed: the session restarted"
+        )
         control_flags = self._claude.launch_flags(
-            model=session.model,
+            model=launch_model(session.model, session.fallback_model),
             effort=session.effort,
             permission_mode=session.permission_mode,
         )
@@ -1161,7 +1146,7 @@ class ClaudeTtyPlugin:
         try:
             command = runtime._command_for_backend(
                 self.id,
-                self._launch_command_args(runtime, launch_args, session_id=session.id),
+                launch_args,
                 launch_target,
                 session.cwd,
                 allocate_tty=True,
@@ -1205,12 +1190,13 @@ class ClaudeTtyPlugin:
             "launch_args": launch_args,
             **_carried_state(session.permission_mode, state),
         }
-        # The respawned pane hasn't confirmed a model yet.
+        # The respawned pane hasn't confirmed a model yet, and runs the chosen one.
         runtime.storage.update_session(
             session.id,
             transport_state=new_state,
             status=SessionStatus.STARTING,
             resolved_model=None,
+            fallback_model=None,
         )
         message = (
             f"Session reconnected (resumed thread {new_thread_id})"
@@ -1263,7 +1249,7 @@ class ClaudeTtyPlugin:
             stored_args if isinstance(stored_args, list) else []
         )
         control_flags = self._claude.launch_flags(
-            model=session.model,
+            model=launch_model(session.model, session.fallback_model),
             effort=session.effort,
             permission_mode=session.permission_mode,
         )
@@ -1298,9 +1284,7 @@ class ClaudeTtyPlugin:
         try:
             command = runtime._command_for_backend(
                 self.id,
-                self._launch_command_args(
-                    runtime, launch_args, session_id=new_session_id
-                ),
+                launch_args,
                 launch_target,
                 folder,
                 allocate_tty=True,
@@ -1506,7 +1490,9 @@ class ClaudeTtyPlugin:
             session.permission_mode or None,
         )
         merged = (new_model or None, new_effort or None, new_permission_mode or None)
-        if merged == current:
+        # Picking the chosen model while Claude runs another switches back.
+        switching_back = model is not _UNSET and session.fallback_model is not None
+        if merged == current and not switching_back:
             return False
 
         state = session.transport_state
@@ -1533,6 +1519,9 @@ class ClaudeTtyPlugin:
         await self.drop_pending_approval(
             runtime, session.id, "Pending approval cleared by restart"
         )
+        await self.close_model_dialogs(
+            runtime, session.id, "Question closed: the session restarted"
+        )
         await self._cancel_tailer(session.id)
         # The tailer may have moved the session's folder up to here.
         session = runtime.get_session(session.id)
@@ -1554,7 +1543,9 @@ class ClaudeTtyPlugin:
             stored_args if isinstance(stored_args, list) else []
         )
         flag_pairs = self._claude.launch_flags(
-            model=merged[0], effort=merged[1], permission_mode=merged[2]
+            model=launch_model(merged[0], session.fallback_model),
+            effort=merged[1],
+            permission_mode=merged[2],
         )
 
         # The thread file is only written on first input, so a settings change
@@ -1566,7 +1557,7 @@ class ClaudeTtyPlugin:
         launch_args = [*identity, *flag_pairs, *base_args]
         command = runtime._command_for_backend(
             self.id,
-            self._launch_command_args(runtime, launch_args, session_id=session.id),
+            launch_args,
             launch_target,
             session.cwd,
             allocate_tty=True,
@@ -1608,6 +1599,7 @@ class ClaudeTtyPlugin:
             transport_state=new_state,
             status=SessionStatus.STARTING,
             resolved_model=None,
+            fallback_model=None,
         )
         note = (
             f"Interrupted the running turn and restarted Claude TUI session to "
@@ -1704,7 +1696,7 @@ class ClaudeTtyPlugin:
             "--resume",
             thread_id,
             *self._claude.launch_flags(
-                model=new_session.model,
+                model=launch_model(new_session.model, parent.fallback_model),
                 effort=new_session.effort,
                 permission_mode=new_session.permission_mode,
             ),
@@ -1713,7 +1705,7 @@ class ClaudeTtyPlugin:
         folder = await relaunch_folder(runtime, parent)
         command = runtime._command_for_backend(
             self.id,
-            self._launch_command_args(runtime, launch_args, session_id=new_session.id),
+            launch_args,
             launch_target,
             folder,
             allocate_tty=True,
@@ -1798,6 +1790,10 @@ class ClaudeTtyPlugin:
         """
         event = runtime.questions.resolve_open(session.id, tool_use_id)
         tool_use_id = event.metadata["tool_use_id"]
+        if model_dialog.is_model_dialog(event):
+            return await self._answer_model_dialog(
+                runtime, session, event, answer, answers
+            )
         with runtime.questions.operation(session.id, tool_use_id):
             transport = runtime.transport_for(session)
             await transport.send_input(
@@ -1811,6 +1807,42 @@ class ClaudeTtyPlugin:
             )
         return updated
 
+    @staticmethod
+    def _pane_transport(
+        runtime: "SessionRuntime", session: SessionRecord
+    ) -> "ClaudeTtyTransport":
+        return cast("ClaudeTtyTransport", runtime.transport_for(session))
+
+    async def _answer_model_dialog(
+        self,
+        runtime: "SessionRuntime",
+        session: SessionRecord,
+        event: EventRecord,
+        answer: str,
+        answers: list[dict[str, Any]] | None,
+    ) -> SessionRecord:
+        """Press the chosen option of a safeguard dialog."""
+        tool_use_id = event.metadata["tool_use_id"]
+        number = model_dialog.chosen_option(event, answer, answers)
+        transport = self._pane_transport(runtime, session)
+
+        async def record() -> None:
+            await runtime.questions.record_answer(
+                session.id, tool_use_id, answer, answers
+            )
+
+        with runtime.questions.operation(session.id, tool_use_id):
+            sent = await transport.answer_model_dialog(session, event, number, record)
+        if not sent:
+            await runtime.questions.close(
+                session.id, tool_use_id, model_dialog.STALE_DIALOG_NOTE
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="the terminal no longer shows this question",
+            )
+        return runtime.get_session(session.id)
+
     def question_liveness(
         self,
         runtime: "SessionRuntime",
@@ -1820,17 +1852,36 @@ class ClaudeTtyPlugin:
         # The popup was Esc-dismissed when the tailer surfaced it, so the open
         # card is a Waypoint proxy that lives until resolved; it only needs a
         # live pane to deliver an answer.
-        state = (
-            QuestionLiveness.UNAVAILABLE
-            if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}
-            else QuestionLiveness.ACTIONABLE
-        )
-        return dict.fromkeys(tool_use_ids, state)
+        if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
+            return dict.fromkeys(tool_use_ids, QuestionLiveness.UNAVAILABLE)
+        states = dict.fromkeys(tool_use_ids, QuestionLiveness.ACTIONABLE)
+        # A safeguard dialog still waits in the pane, so its card lives only as
+        # long as the dialog does.
+        for tool_use_id in tool_use_ids:
+            if tool_use_id.startswith(model_dialog.MODEL_DIALOG_ID_PREFIX):
+                models = self.model_dialogs(session.id)
+                held = models.holds(tool_use_id) if models else None
+                if held is None:
+                    states[tool_use_id] = QuestionLiveness.UNAVAILABLE
+                elif not held:
+                    states[tool_use_id] = QuestionLiveness.CLOSED
+        return states
 
     async def decline_question(
         self, runtime: "SessionRuntime", session: SessionRecord, tool_use_id: str
     ) -> QuestionDecline:
-        # The agent moved on when its popup was dismissed, so nothing is sent.
+        event = runtime.questions.resolve_open(session.id, tool_use_id)
+        if not model_dialog.is_model_dialog(event):
+            # The agent moved on when its popup was dismissed, so nothing is sent.
+            return QuestionDecline.AGENT_IDLE
+        transport = self._pane_transport(runtime, session)
+
+        async def record() -> None:
+            return None
+
+        # Esc, as the dialog's footer offers; the turn ends.
+        if not await transport.answer_model_dialog(session, event, None, record):
+            return QuestionDecline.MISSING
         return QuestionDecline.AGENT_IDLE
 
     # ── Thread discovery + import ────────────────────────────────────────────
@@ -1943,7 +1994,7 @@ class ClaudeTtyPlugin:
         try:
             command = runtime._command_for_backend(
                 self.id,
-                self._launch_command_args(runtime, launch_args, session_id=session_id),
+                launch_args,
                 None,
                 cwd,
                 allocate_tty=True,

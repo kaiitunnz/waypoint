@@ -678,6 +678,22 @@ class TypedPrompt:
         return compact_as_typed(message) == strip_whitespace(self.text)
 
 
+# What Claude records for every model picked in the pane: typed, from the picker,
+# or for the session only.
+_MODEL_PICK_RE = re.compile(r"<local-command-stdout>Set model to `([^`]+)`")
+
+
+def picked_model(record: dict[str, Any]) -> str | None:
+    """The name of the model a record shows the human picked with ``/model``,
+    else None."""
+    if record.get("type") != "user" or _is_human_prompt(record):
+        return None
+    content = (record.get("message") or {}).get("content")
+    if not isinstance(content, str) or not (match := _MODEL_PICK_RE.match(content)):
+        return None
+    return match[1]
+
+
 def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
     """The input line a transcript record shows the TUI took, else None.
 

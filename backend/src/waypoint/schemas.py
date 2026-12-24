@@ -568,6 +568,10 @@ class SessionRecord(BaseModel):
     # prefer this field so a session's shown model doesn't drift when a
     # catalogue update changes what an alias currently resolves to.
     resolved_model: str | None = None
+    # The model the agent is running because it switched away from ``model`` by
+    # itself, as Claude does when its safeguards flag a message; ``None``
+    # otherwise. ``model`` stays the human's choice.
+    fallback_model: str | None = None
     effort: str | None = None
     args: list[str] = Field(default_factory=list)
     # Backend-specific structured overrides distinct from raw ``args``.
@@ -1341,6 +1345,8 @@ class PendingAskPrompt(BaseModel):
     header: str | None = None
     multi_select: bool
     options: list[PendingAskOption]
+    # Only a listed option answers it: the clients offer no free-text answer.
+    options_only: bool = False
 
 
 class PendingAskQuestion(BaseModel):

@@ -24,6 +24,10 @@ from waypoint.backends.claude_tty.call_match import (
     match_call,
     match_plan_call,
 )
+from waypoint.backends.claude_tty.model_dialog import (
+    DEEP_CAPTURE_LINE,
+    ModelDialogWatcher,
+)
 from waypoint.backends.claude_tty.pending_calls import (
     CallSource,
     PendingCall,
@@ -58,8 +62,6 @@ _RESOLVED_CHECK_POLLS = 5
 _REDRAW_POLLS = 2
 # Polls after which a replied-to dialog still drawn is raised again regardless.
 _LOST_REPLY_POLLS = 5
-# Scrollback captured when a tall dialog's heading is above the usual window.
-_DEEP_CAPTURE_LINE = -2000
 # The most of a plan file read; a longer plan counts as unreadable.
 _PLAN_LIMIT = 1024 * 1024
 _ARROW_DOWN = b"\x1b[B"
@@ -75,12 +77,6 @@ _ESC_DISMISS_LOG: dict[pane_dialog.PaneScreen, str] = {
     ),
 }
 _DIALOG_CLOSED_NOTE = "Approval dialog closed in the terminal"
-# The safeguards popup offers to switch models. Esc cancels the turn and saves
-# no choice, so the human answers it in the Terminal view.
-_MODEL_FLAG_NOTE = (
-    "Claude's safeguards flagged a message. Answer the model-switch prompt in "
-    "the Terminal view to keep going."
-)
 # The dialog is still up, and what its card said about it has changed.
 _UPDATED_NOTE = "Approval request updated"
 _EXPIRED_NOTE = "Pending approval expired"
@@ -263,8 +259,8 @@ class DialogWatcher:
         # The popup kind already sent Esc this appearance, so one popup replacing
         # another still gets its own.
         self._dismissed_screen: pane_dialog.PaneScreen | None = None
-        # Whether the safeguards popup's note was recorded for this appearance.
-        self._noted_model_flag = False
+        # Claude's safeguard dialogs, raised as questions.
+        self.models = ModelDialogWatcher(session_id, runtime)
         # The plan path on screen, once the footer's cut-short one is resolved.
         self._plan_path: _PlanPath | None = None
         # (dialog signature, approval id) of cards an earlier tailer left open:
@@ -309,28 +305,14 @@ class DialogWatcher:
         if self._overtaken(entry):
             return
 
-        screen = pane_dialog.classify(snapshot)
+        screen, snapshot = await self.read_screen(pane, snapshot)
         if screen is not pane_dialog.PaneScreen.TRUST:
             self._trust_arrowed = None
             self._trust_selected_polls = 0
-        if screen is not pane_dialog.PaneScreen.MODEL_FLAG:
-            self._noted_model_flag = False
+        await self.models.poll(screen, snapshot)
         match screen:
             case pane_dialog.PaneScreen.TRUST:
                 await self._accept_trust(pane, snapshot)
-            case pane_dialog.PaneScreen.MODEL_FLAG:
-                # Never answered with keys: its first option writes the user's
-                # settings and Esc just cancels the turn without saving a choice.
-                self._cleared_polls = 0
-                if not self._noted_model_flag:
-                    self._noted_model_flag = True
-                    log.info(
-                        "safeguards model-switch popup shown",
-                        extra={"session_id": self._session_id},
-                    )
-                    await self._runtime._record_system_event(
-                        self._session_id, _MODEL_FLAG_NOTE
-                    )
             case _ if screen in _ESC_DISMISS_LOG:
                 await self._dismiss(pane, screen)
             case pane_dialog.PaneScreen.PLAN:
@@ -344,6 +326,35 @@ class DialogWatcher:
                 await self._poll_approval(pane, snapshot, entry)
             case _:
                 await self._on_no_dialog()
+
+    async def read_screen(
+        self, pane: str, snapshot: str
+    ) -> tuple[pane_dialog.PaneScreen, str]:
+        """What the pane shows, and the capture it was read from. A safeguard
+        dialog taller than the pane has its title above the screen, where it
+        reads as a question and would be dismissed."""
+        screen = pane_dialog.classify(snapshot)
+        clipped = (
+            screen is pane_dialog.PaneScreen.QUESTION
+            or (
+                screen is pane_dialog.PaneScreen.OTHER
+                and not pane_dialog.composer_drawn(snapshot)
+            )
+            or (
+                screen is pane_dialog.PaneScreen.MODEL_DIALOG
+                and pane_dialog.parse_model_dialog(snapshot) is None
+            )
+        )
+        if clipped:
+            try:
+                deeper = await self._runtime.tmux.capture_snapshot(
+                    pane, DEEP_CAPTURE_LINE
+                )
+            except TmuxError:
+                return screen, snapshot
+            if pane_dialog.parse_model_dialog(deeper) is not None:
+                return pane_dialog.PaneScreen.MODEL_DIALOG, deeper
+        return screen, snapshot
 
     def forget(self) -> None:
         """Treat whatever dialog is on screen as not yet raised."""
@@ -402,6 +413,7 @@ class DialogWatcher:
         if self._runtime.storage.get_session(self._session_id) is None:
             self._plugin._pending_approvals.pop(self._session_id, None)
             return
+        await self.models.close("Question closed: the session stopped")
         await self._expire_adoptable()
         await self._plugin.drop_pending_approval(
             self._runtime, self._session_id, _EXPIRED_NOTE
@@ -499,7 +511,7 @@ class DialogWatcher:
         if dialog is None or dialog.heading is not None:
             return dialog
         try:
-            deeper = await self._runtime.tmux.capture_snapshot(pane, _DEEP_CAPTURE_LINE)
+            deeper = await self._runtime.tmux.capture_snapshot(pane, DEEP_CAPTURE_LINE)
         except TmuxError:
             return dialog
         return pane_dialog.parse_approval(deeper) or dialog

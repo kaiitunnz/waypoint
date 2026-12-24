@@ -11,15 +11,21 @@ import json
 import logging
 import time
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from waypoint.backends.claude_code.adapter import (
     _context_usage_snapshot_from_message,
     claude_token_usage_record,
 )
+from waypoint.backends.claude_code.model_fallback import (
+    model_id_for_label,
+    read_model_switch,
+    record_model_switch,
+    running_model,
+)
 from waypoint.backends.claude_code.models import (
     ClaudeContextWindowResolver,
+    catalogue_model_id,
     claude_context_window_for_model,
     is_claude_plan_switching_model,
     observe_claude_model,
@@ -32,17 +38,10 @@ from waypoint.backends.claude_tty.dialog_watch import DialogWatcher, pane_target
 from waypoint.backends.claude_tty.normalize import (
     SYNTHETIC_MODEL_ID,
     TranscriptNormalizer,
+    picked_model,
     typed_prompt,
 )
 from waypoint.backends.claude_tty.pending_calls import CallSource
-from waypoint.backends.claude_tty.safeguard import (
-    STATE_KEY,
-    FallbackState,
-    SafeguardSwitch,
-    base_model,
-    is_fallback_record,
-    on_fallback_record,
-)
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.schemas import EventKind, SessionStatus
@@ -137,10 +136,6 @@ class TranscriptTailer:
         # of one message.
         self._last_observed_base: str | None = None
         self._model_seen_ids: set[str] = set()
-        # (adopted base, selection before it) when a reply adopted a new model,
-        # so a late fallback record can restore the chosen selection.
-        self._pre_adoption: tuple[str | None, str | None] | None = None
-        self._safeguard = SafeguardSwitch(session_id, runtime, plugin)
         self._stop_requested = False
         self._copy_boundary = copy_boundary
         # The file size when the copy's boundary was last looked for and not found.
@@ -296,10 +291,8 @@ class TranscriptTailer:
             if record.get("type") == "assistant" and not quiet:
                 # Before the normalizer, so the divider precedes the new-model turn.
                 await self._maybe_observe_model(record)
-            if not quiet and is_fallback_record(record):
-                await self._observe_fallback(record)
-            elif not quiet and self._is_compact_boundary(record):
-                await self._reset_fallback_for_compaction()
+            if not quiet:
+                await self._maybe_observe_model_choice(record)
             for ev in self._normalizer.process_record(record):
                 if ev.kind is EventKind.STATUS_UPDATE and ev.status is not None:
                     if not quiet:
@@ -316,6 +309,7 @@ class TranscriptTailer:
                 )
             if record.get("type") == "assistant":
                 await self._maybe_publish_context_usage(record)
+            self._note_turn(record)
             if (prompt := typed_prompt(record)) is not None:
                 self._runtime.held.drop_submitted(
                     self._session_id, prompt.submitted_at, prompt.matches
@@ -374,7 +368,14 @@ class TranscriptTailer:
         read = await asyncio.to_thread(
             self._source.read_from, max(0, end - _RELOCATION_TAIL_BYTES), force=True
         )
-        for line in reversed(read.data.split(b"\n")):
+        lines = read.data.split(b"\n")
+        # The turn's messages, which a dialog waiting since before is about.
+        for line in lines:
+            try:
+                self._note_turn(json.loads(line))
+            except ValueError:
+                continue
+        for line in reversed(lines):
             if b'"relocated"' not in line:
                 continue
             try:
@@ -407,40 +408,27 @@ class TranscriptTailer:
         if is_claude_plan_switching_model(selection):
             return
 
-        previous_base = self._last_observed_base
-        fallback = FallbackState.from_session(session)
-        concrete_base = base_model(concrete)
-        if fallback is not None and fallback.on_fallback and concrete_base is not None:
-            if concrete_base == base_model(fallback.fallback):
-                # A reply from the fallback model does not replace the chosen one.
-                observation = observe_claude_model(concrete, selection, previous_base)
-                if observation is None:
-                    return
-                self._last_observed_base = observation.resolved_base
-                if session.resolved_model != observation.resolved_base:
+        if session.fallback_model is not None:
+            base = catalogue_model_id(concrete)
+            if base == catalogue_model_id(session.fallback_model):
+                # A reply from the model Claude switched to leaves the choice
+                # as it was.
+                self._last_observed_base = base
+                if session.resolved_model != base:
                     await self._runtime.update_session_fields(
-                        self._session_id, resolved_model=observation.resolved_base
+                        self._session_id, resolved_model=base
                     )
                 return
-            # A third model means a person picked it: drop the state and adopt
-            # it as today.
-            await self._write_transport_state(
-                {k: v for k, v in session.transport_state.items() if k != STATE_KEY}
+            # Claude is back on the chosen model, or the human picked another.
+            await self._runtime.update_session_fields(
+                self._session_id, fallback_model=None
             )
-            self._pre_adoption = None
-            session = self._runtime.storage.get_session(self._session_id) or session
 
+        previous_base = self._last_observed_base
         observation = observe_claude_model(concrete, selection, previous_base)
         if observation is None:
             return
         self._last_observed_base = observation.resolved_base
-        if observation.adopt_selection is not None:
-            self._pre_adoption = (
-                base_model(observation.resolved_base),
-                selection,
-            )
-        else:
-            self._pre_adoption = None
 
         updates: dict[str, Any] = {"resolved_model": observation.resolved_base}
         if observation.adopt_selection is not None:
@@ -469,57 +457,32 @@ class TranscriptTailer:
             None,
         )
 
-    async def _write_transport_state(self, state: dict[str, Any]) -> None:
-        await self._runtime.update_session_fields(
-            self._session_id, transport_state=state
-        )
-
-    async def _observe_fallback(self, record: dict[str, Any]) -> None:
-        """Keep the chosen model through a ``model_refusal_fallback`` record."""
+    async def _maybe_observe_model_choice(self, record: dict[str, Any]) -> None:
+        """Record a model switch Claude made by itself, or a model the human
+        picked in the pane."""
+        if (switch := read_model_switch(record)) is not None:
+            running = await record_model_switch(self._runtime, self._session_id, switch)
+            # The reply that follows announces nothing more.
+            self._last_observed_base = running or self._last_observed_base
+            return
+        if (label := picked_model(record)) is None:
+            return
         session = self._runtime.storage.get_session(self._session_id)
         if session is None:
             return
-        previous = FallbackState.from_session(session)
-        tracked = self._pre_adoption
-        chosen = tracked[1] if tracked is not None and tracked[1] else session.model
-        state, note = on_fallback_record(
-            previous, record, chosen, now=datetime.now(UTC)
-        )
-        updates: dict[str, Any] = {
-            "transport_state": {**session.transport_state, STATE_KEY: state.to_dict()}
-        }
-        if (
-            tracked is not None
-            and tracked[0] == base_model(state.fallback)
-            and tracked[1] is not None
-        ):
-            updates["model"] = tracked[1]
-        elif base_model(session.model) == base_model(state.fallback):
-            updates["model"] = state.original
+        # A pick ends the switch, the model Claude switched to included.
+        updates: dict[str, Any] = {"fallback_model": None}
+        if model := model_id_for_label(self._runtime, session.backend, label):
+            updates["model"] = model
+            updates["resolved_model"] = catalogue_model_id(model)
         await self._runtime.update_session_fields(self._session_id, **updates)
-        self._pre_adoption = None
-        await self._runtime._record_system_event(self._session_id, note)
 
-    def _is_compact_boundary(self, record: dict[str, Any]) -> bool:
-        return (
-            record.get("type") == "system"
-            and record.get("subtype") == "compact_boundary"
-        )
-
-    async def _reset_fallback_for_compaction(self) -> None:
-        session = self._runtime.storage.get_session(self._session_id)
-        if session is None:
-            return
-        state = FallbackState.from_session(session)
-        if state is None:
-            return
-        reset = FallbackState(
-            state.original, state.fallback, 0, None, state.on_fallback
-        )
-        await self._runtime.update_session_fields(
-            self._session_id,
-            transport_state={**session.transport_state, STATE_KEY: reset.to_dict()},
-        )
+    def _note_turn(self, record: dict[str, Any]) -> None:
+        """Keep the running turn's messages for a safeguard dialog over it."""
+        if (prompt := typed_prompt(record)) is not None:
+            self.dialogs.models.note_prompt(str(record.get("uuid") or ""), prompt.text)
+        elif record.get("subtype") == "turn_duration":
+            self.dialogs.models.note_turn_end()
 
     async def _maybe_publish_context_usage(self, record: dict[str, Any]) -> None:
         message: dict[str, Any] = record.get("message") or {}
@@ -528,9 +491,11 @@ class TranscriptTailer:
         # id drops the ``[1m]`` that a model such as Sonnet 4.6 needs for 1M. Read
         # it fresh each publish to follow a model change.
         session = self._runtime.storage.get_session(self._session_id)
-        model = (session.model if session is not None else None) or (
-            str(message.get("model") or "") or None
-        )
+        model = (
+            running_model(session.model, session.fallback_model)
+            if session is not None
+            else None
+        ) or (str(message.get("model") or "") or None)
         snapshot = _context_usage_snapshot_from_message(
             model, usage, self._context_window_resolver
         )
@@ -620,7 +585,6 @@ class TranscriptTailer:
                 if self._dialog_check_elapsed >= _DIALOG_POLL_INTERVAL:
                     self._dialog_check_elapsed = 0.0
                     await self.dialogs.poll()
-                    await self._safeguard.tick()
 
             if session.status in (SessionStatus.EXITED, SessionStatus.ERROR):
                 # One final drain in case records landed between the status

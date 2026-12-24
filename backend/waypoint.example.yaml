@@ -86,10 +86,6 @@ plugin_configs:
     #     config_dir: ~/.codex-work
     #     transcript_policy: copy_thread_on_switch  # require_existing | symlink_shared | copy_thread_on_switch
     #     expected_account_key: codex:work@example.com   # gate the switch to this account (optional)
-  # claude_tty:
-  #   # Let Claude switch models when its safeguards flag a message, and switch
-  #   # the session back to your model once it is idle. See docs/coding_agent_plugins.md.
-  #   safeguard_fallback: true
   claude_code:                             # claude_tty honors the same catalogue fields
     # default_model_id: opus
     # default_effort: high

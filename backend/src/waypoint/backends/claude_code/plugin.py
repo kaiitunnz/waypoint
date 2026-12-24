@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, Self
 
@@ -48,6 +49,10 @@ from waypoint.backends.claude_code.commands import (
 from waypoint.backends.claude_code.history import (
     read_local_claude_history,
     read_local_claude_token_usage_history,
+)
+from waypoint.backends.claude_code.model_fallback import (
+    launch_model,
+    record_model_switch,
 )
 from waypoint.backends.claude_code.models import (
     CLAUDE_EFFORT_LEVELS,
@@ -433,6 +438,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             on_init=runtime.handle_completion_source_init,
             on_session_update=runtime.session_update_callback(),
             on_token_usage=runtime.token_usage_callback(),
+            on_model_switch=partial(record_model_switch, runtime),
             default_model_id=config.default_model_id,
             context_window_resolver=self._context_window_resolver,
         )
@@ -845,6 +851,8 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
             ) from exc
+        # The respawn runs the chosen model.
+        runtime.storage.update_session(session.id, fallback_model=None)
         return True
 
     def _offered_models_with_version(
@@ -1062,7 +1070,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 fork_thread_id,
                 self.launch_factory(runtime, session.launch_target_id),
                 permission_mode=session.permission_mode,
-                model=session.model,
+                model=launch_model(session.model, session.fallback_model),
                 effort=session.effort,
                 launch_env=process_env,
             )
@@ -1241,7 +1249,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 new_claude_session_id,
                 self.launch_factory(runtime, session.launch_target_id),
                 permission_mode=session.permission_mode,
-                model=session.model,
+                model=launch_model(session.model, session.fallback_model),
                 effort=session.effort,
                 custom_args=self._effective_args(
                     runtime, session.launch_target_id, session.args
@@ -1354,7 +1362,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 thread_id,
                 self.launch_factory(runtime, session.launch_target_id),
                 permission_mode=session.permission_mode,
-                model=session.model,
+                model=launch_model(session.model, session.fallback_model),
                 effort=session.effort,
                 custom_args=self._effective_args(
                     runtime, session.launch_target_id, session.args
@@ -1376,7 +1384,9 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 status=SessionStatus.ERROR,
             )
             return
-        runtime.storage.update_session(session.id, status=SessionStatus.IDLE)
+        runtime.storage.update_session(
+            session.id, status=SessionStatus.IDLE, fallback_model=None
+        )
         await self._register_rate_limit_probe(
             runtime,
             session.id,

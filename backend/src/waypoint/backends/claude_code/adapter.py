@@ -17,8 +17,15 @@ from typing import Any
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.attachments import ResolvedAttachment, append_attachment_paths
 from waypoint.backends.approvals import is_approve_decision
+from waypoint.backends.claude_code.model_fallback import (
+    ModelSwitch,
+    launch_model,
+    read_model_switch,
+    running_model,
+)
 from waypoint.backends.claude_code.models import (
     ClaudeContextWindowResolver,
+    catalogue_model_id,
     claude_context_window_for_model,
     claude_model_family,
 )
@@ -372,6 +379,8 @@ class ClaudeSessionState:
     closing: bool = False
     expected_interrupt: ExpectedInterrupt = field(default_factory=ExpectedInterrupt)
     model: str | None = None
+    # The model Claude switched to by itself; ``model`` stays the chosen one.
+    fallback_model: str | None = None
     # The raw concrete model id the CLI last reported resolving to (e.g.
     # ``claude-sonnet-5``), mirrored from the persisted
     # ``SessionRecord.resolved_model`` so repeated ``system.init`` events for
@@ -436,6 +445,7 @@ class ClaudeCliAdapter:
         on_init: InitCallback | None = None,
         on_session_update: SessionUpdateCallback | None = None,
         on_token_usage: TokenUsageCallback | None = None,
+        on_model_switch: Callable[[str, ModelSwitch], Awaitable[object]] | None = None,
         default_model_id: str | None = None,
         context_window_resolver: ClaudeContextWindowResolver = (
             claude_context_window_for_model
@@ -447,6 +457,7 @@ class ClaudeCliAdapter:
         self._on_init = on_init
         self._on_session_update = on_session_update
         self._on_token_usage = on_token_usage
+        self._on_model_switch = on_model_switch
         self._default_model_id = (default_model_id or "").strip() or None
         self._context_window_resolver = context_window_resolver
         self._sessions: dict[str, ClaudeSessionState] = {}
@@ -550,9 +561,10 @@ class ClaudeCliAdapter:
         await self._send_control_request(session_id, request_id, payload)
         state = self._sessions.get(session_id)
         if state is not None:
-            previous_model = state.model
+            previous = running_model(state.model, state.fallback_model)
             state.model = self._effective_model_id(model)
-            if state.model != previous_model:
+            state.fallback_model = None
+            if state.model != previous:
                 await self._refresh_context_usage(state)
 
     def session_model(self, session_id: str) -> str | None:
@@ -605,7 +617,7 @@ class ClaudeCliAdapter:
         cwd = previous.cwd
         claude_session_id = previous.claude_session_id
         permission_mode = previous.permission_mode
-        model = previous.model
+        model = launch_model(previous.model, previous.fallback_model)
         custom_args = previous.custom_args
         launch_factory = previous.launch_factory
         launch_env = dict(previous.launch_env)
@@ -1752,6 +1764,9 @@ class ClaudeCliAdapter:
         self, state: ClaudeSessionState, event: dict[str, Any]
     ) -> None:
         subtype = event.get("subtype")
+        if (switch := read_model_switch(event)) is not None:
+            await self._handle_model_switch(state, switch)
+            return
         if subtype == "init":
             slash_commands = event.get("slash_commands")
             if isinstance(slash_commands, list):
@@ -1761,6 +1776,15 @@ class ClaudeCliAdapter:
                     if isinstance(command, str) and command
                 )
             model = self._effective_model_id(event.get("model"))
+            if state.fallback_model is not None:
+                if catalogue_model_id(model) == state.fallback_model:
+                    model = None  # Still the model Claude switched to.
+                else:
+                    state.fallback_model = None
+                    if self._on_session_update is not None:
+                        await self._on_session_update(
+                            state.session_id, {"fallback_model": None}, True
+                        )
             if model is not None:
                 current_family = claude_model_family(state.model)
                 incoming_family = claude_model_family(model)
@@ -1936,7 +1960,7 @@ class ClaudeCliAdapter:
                 # Optional surface; hide behind an opt-in later if too noisy.
                 continue
         snapshot = _context_usage_snapshot_from_message(
-            state.model,
+            running_model(state.model, state.fallback_model),
             usage if isinstance(usage, dict) else {},
             self._context_window_resolver,
         )
@@ -2213,11 +2237,23 @@ class ClaudeCliAdapter:
             True,
         )
 
+    async def _handle_model_switch(
+        self, state: ClaudeSessionState, switch: ModelSwitch
+    ) -> None:
+        running = catalogue_model_id(switch.fallback) or switch.fallback
+        state.fallback_model = running
+        state.resolved_model = running
+        if self._on_model_switch is not None:
+            await self._on_model_switch(state.session_id, switch)
+        await self._refresh_context_usage(state)
+
     async def _refresh_context_usage(self, state: ClaudeSessionState) -> None:
         snapshot = state.context_usage_snapshot
         if snapshot is None:
             return
-        model = state.model or self._default_model_id
+        model = (
+            running_model(state.model, state.fallback_model) or self._default_model_id
+        )
         if model is None:
             return
         context_window_tokens = self._context_window_resolver(model)

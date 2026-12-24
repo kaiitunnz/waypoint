@@ -1074,17 +1074,18 @@ verification](pending_asks.md#call-verification)):
 A reply presses the option's digit only while the pane still shows the request,
 and messages are typed only while the composer is drawn.
 
-When Claude's safeguards flag a message, the TUI's model-switch popup is
-`MODEL_FLAG`: no key is sent and one note asks the user to answer it in Terminal view. The `model_refusal_fallback` record keeps the chosen model, stores
-fallback/attempts/next try in `transport_state.safeguard_fallback`, notes both
-models, lets fallback replies change only `resolved_model`, clears on a third.
-`safeguard_fallback: true` (default off) passes
-`--settings '{"switchModelsOnFlag":true}'` on every launch, leaving user
-`--settings` alone with one warning; stored launch args stay without it. On a
-fallback, an idle tick with an empty composer (under the send lock) opens
-`/model`, moves to the chosen model's label, presses `s`, confirms with Enter,
-and checks the composer returns; failures Esc back, retry after 30 min, 1 h, 2 h,
-then note to use `/model`; compaction resets the count.
+When Claude's safeguards flag a message, the TUI may show a model-switch popup.
+No key is sent to it; a note asks the user to answer it in the Terminal view. A
+`model_refusal_fallback` record in the transcript keeps the session's chosen
+model: replies from the fallback model change only `resolved_model`, and a third
+model counts as the user's own choice. With `safeguard_fallback: true` in the
+`claude_tty` plugin config (default off), every launch passes
+`--settings '{"switchModelsOnFlag":true}'`, so Claude switches without asking
+(launch args that already carry `--settings` are left alone). Once the session is
+idle with an empty composer, Waypoint opens `/model`, picks the chosen model and
+presses `s`, which lasts for that session only. It tries 30 minutes after a
+fallback, then after 1 and 2 hours, then stops; a compaction resets the count and
+allows a try at once.
 
 `/clear` starts a new conversation in a new transcript, whose `derived-from`
 header record names the old thread with `via: "clear"`. After a `/clear` sent

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
-from claude_tty_transcripts import FIXTURES
+from claude_tty_transcripts import FIXTURES, FedSource, jsonl, prompt
 from test_claude_tty_send import Pane
 from waypoint.backends.claude_tty import model_dialog, pane_dialog
 from waypoint.backends.claude_tty import transport as transport_mod
@@ -146,6 +146,32 @@ def test_the_switch_notice_changes_no_question_screen() -> None:
         ), path.name
 
 
+# The popup's choices as a command, a plan or a question may quote them.
+QUOTED_CHOICES = (
+    "  ❯ 1. Switch automatically\n"
+    "       Continue on Opus 5 now, and switch without asking from now on\n"
+)
+
+
+@pytest.mark.parametrize(
+    "name, before, expected",
+    [
+        ("fallback_approval.txt", " touch probe-file.txt", "APPROVAL"),
+        ("plan_approval_2_1_345.txt", "   Would you like to proceed?", "PLAN"),
+        ("fallback_question.txt", "  ❯ 1. Red", "QUESTION"),
+    ],
+    ids=["approval", "plan", "question"],
+)
+def test_a_dialog_quoting_the_popups_choices_is_still_itself(
+    name: str, before: str, expected: str
+) -> None:
+    captured = screen(name)
+    assert before in captured
+    quoted = captured.replace(before, QUOTED_CHOICES + before, 1)
+
+    assert pane_dialog.classify(quoted) is pane_dialog.PaneScreen[expected]
+
+
 def test_a_popup_with_its_title_scrolled_off_is_not_a_question() -> None:
     clipped = POPUP[POPUP.index("  ❯ 1. Switch automatically") :]
 
@@ -215,7 +241,7 @@ def composer(name: str) -> pane_dialog.ComposerInput:
         ("returned_prompt_composer_ansi.txt", [PROMPT], PROMPT),
         ("returned_prompt_composer_ansi.txt", ["an earlier one", PROMPT], PROMPT),
         ("returned_prompt_composer_ansi.txt", ["something else entirely"], None),
-        ("returned_prompt_composer_ansi.txt", [], PROMPT),
+        ("returned_prompt_composer_ansi.txt", [], None),
         ("fallback_idle_composer_ansi.txt", [PROMPT], None),
     ],
     ids=["one", "latest", "edited", "unknown-turn", "empty"],
@@ -224,6 +250,12 @@ def test_returned_input_is_the_turns_message(
     name: str, prompts: list[str], returned: str | None
 ) -> None:
     assert model_dialog.returned_input(composer(name), prompts) == returned
+
+
+def test_a_message_edited_in_the_box_is_not_the_returned_one() -> None:
+    edited = pane_dialog.ComposerInput(False, (f"{PROMPT}, kindly",), ("", ""))
+
+    assert model_dialog.returned_input(edited, [PROMPT]) is None
 
 
 # ── the card ──────────────────────────────────────────────────────────────────
@@ -292,7 +324,7 @@ class Claude:
             await self.tailer.dialogs.poll()
 
     async def raise_card(self, shown: str = POPUP) -> str:
-        self.tailer.dialogs.models.note_prompt("p1", PROMPT)
+        self.tailer.dialogs.models.note_prompt("p1", PROMPT, queued=False)
         await self.poll(shown)
         [tool_use_id] = self.open
         return tool_use_id
@@ -503,6 +535,113 @@ async def test_an_agents_question_in_a_flagged_turn_is_dismissed_as_ever(
 
     assert claude.cards == []
     claude.tmux.send_bytes.assert_awaited_once_with("%0", b"\x1b")
+
+
+def typed(record_id: str, text: str, source: str = "typed") -> dict[str, Any]:
+    return prompt(
+        text,
+        uuid=record_id,
+        timestamp="2026-07-29T12:00:00.000Z",
+        origin={"kind": "human"},
+        promptSource=source,
+    )
+
+
+@pytest.mark.parametrize(
+    "records, kept, returned",
+    [
+        # A stopped turn records no end, so the next message replaces its own.
+        ([typed("a", "an abandoned message"), typed("b", PROMPT)], ["b"], PROMPT),
+        (
+            [typed("a", "please"), typed("b", "FLAGME now", "queued")],
+            ["a", "b"],
+            "please\nFLAGME now",
+        ),
+    ],
+    ids=["after-a-stopped-turn", "queued"],
+)
+async def test_the_tailer_gives_the_watcher_the_turns_messages(
+    claude: Claude, records: list[dict[str, Any]], kept: list[str], returned: str
+) -> None:
+    source = FedSource()
+    claude.tailer._source = source
+    source.feed(jsonl(*records))
+    await claude.tailer._drain()
+    await claude.poll(POPUP)
+    [card] = claude.cards
+    claude.after_key = RETURNED
+
+    await claude.answer(STAY, card.metadata["tool_use_id"])
+
+    assert [i for i, _ in card.metadata[model_dialog.MODEL_DIALOG_KEY]["prompts"]] == (
+        kept
+    )
+    assert claude.runtime.questions.take_handed_back("s1") == returned
+
+
+async def test_a_turn_end_leaves_a_waiting_dialog_waiting(claude: Claude) -> None:
+    await claude.raise_card()
+
+    await claude.runtime.update_session_fields("s1", status=SessionStatus.IDLE)
+
+    assert claude.session.status is SessionStatus.WAITING_INPUT
+    assert not claude.session.awaiting_answer
+
+
+async def test_a_dialog_still_drawn_after_its_answer_raises_no_second_card(
+    claude: Claude,
+) -> None:
+    tool_use_id = await claude.raise_card()
+
+    await claude.answer(SWITCH, tool_use_id)
+    await claude.poll(times=3)
+
+    assert len(claude.cards) == 1
+
+
+async def test_a_send_settles_a_turn_the_terminal_stopped(claude: Claude) -> None:
+    await claude.raise_card()
+    pane = Pane(PROMPT)
+    claude.runtime.tmux = pane.tmux
+
+    await claude.runtime.transport_for(claude.session).send_input(
+        claude.session, "next message"
+    )
+
+    assert claude.open == []
+    assert pane.deletions
+    assert pane.submitted == ["next message"]
+
+
+async def test_a_copy_of_the_card_is_not_adopted(claude: Claude) -> None:
+    tool_use_id = await claude.raise_card()
+    fork = claude.session.model_copy(update={"id": "s2"})
+    claude.runtime.storage.create_session(fork)
+    claude.runtime.storage.clone_events("s1", "s2")
+    models = model_dialog.ModelDialogWatcher("s2", claude.runtime)
+
+    await models.poll(pane_dialog.PaneScreen.OTHER, IDLE)
+
+    assert models.holds(tool_use_id) is False
+
+
+async def test_a_dialog_taller_than_the_pane_is_read_and_answered_from_scrollback(
+    claude: Claude,
+) -> None:
+    short, deep = (
+        screen("session_paused_short.txt"),
+        screen("session_paused_short_deep.txt"),
+    )
+    assert pane_dialog.classify(short) is pane_dialog.PaneScreen.OTHER
+    claude.tmux.capture_snapshot.side_effect = lambda pane, start_line=None: (
+        deep if start_line else short
+    )
+
+    await claude.poll()
+    [tool_use_id] = claude.open
+    await claude.answer("Switch to Opus 5", tool_use_id)
+
+    claude.tmux.send_input.assert_awaited_once_with("%0", "1", submit=False)
 
 
 async def test_an_interrupt_closes_the_card(claude: Claude) -> None:

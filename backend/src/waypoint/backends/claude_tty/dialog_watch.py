@@ -305,7 +305,7 @@ class DialogWatcher:
         if self._overtaken(entry):
             return
 
-        screen, snapshot = await self.read_screen(pane, snapshot)
+        screen, snapshot = await self._read_screen(pane, snapshot)
         if screen is not pane_dialog.PaneScreen.TRUST:
             self._trust_arrowed = None
             self._trust_selected_polls = 0
@@ -327,7 +327,7 @@ class DialogWatcher:
             case _:
                 await self._on_no_dialog()
 
-    async def read_screen(
+    async def _read_screen(
         self, pane: str, snapshot: str
     ) -> tuple[pane_dialog.PaneScreen, str]:
         """What the pane shows, and the capture it was read from. A safeguard

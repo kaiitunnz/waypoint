@@ -1,7 +1,7 @@
            Claude Code v2.1.358
  ▐▛███▛█   Opus 5.6 with medium effort
 ▝▜██████▀  API Usage Billing
- ▝▝   ▝▝   /…/tmp/pr740-worker/live/cwd
+ ▝▝   ▝▝   /…/work/demo
 
   Dream even bigger with Opus 5.6 and Sonnet
   5.6. /model to switch

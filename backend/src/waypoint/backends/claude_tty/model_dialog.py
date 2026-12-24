@@ -8,7 +8,7 @@ turn leaves the message in Claude's input box, which this settles.
 
 import logging
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from fastapi import HTTPException, status
 
@@ -49,6 +49,17 @@ _LOST_REPLY_POLLS = 5
 # The most polls spent waiting to see whether a turn stopped or went on.
 _STOP_WATCH_POLLS = 30
 _ANSWERED_IN_TERMINAL = "Question closed: answered in the terminal"
+# The most messages of one turn that are kept.
+_TURN_PROMPTS = 8
+
+
+class TurnPrompt(NamedTuple):
+    """A message of the running turn."""
+
+    # Its transcript record's id.
+    record_id: str
+    # The message as typed.
+    text: str
 
 
 def is_model_dialog(event: EventRecord) -> bool:
@@ -69,7 +80,6 @@ def _open_cards(runtime: "SessionRuntime", session_id: str) -> list[EventRecord]
 
 
 async def close_cards(runtime: "SessionRuntime", session_id: str, note: str) -> None:
-    """Close the session's open dialog cards."""
     for event in _open_cards(runtime, session_id):
         await runtime.questions.close(
             session_id, str(event.metadata["tool_use_id"]), note
@@ -104,11 +114,10 @@ def returned_input(
     composer: pane_dialog.ComposerInput, prompts: list[str]
 ) -> str | None:
     """The text Claude put back in its input box, given the messages of the turn
-    it stopped. None when the box holds none of them."""
-    if not composer.holds_input or composer.shell:
+    it stopped. None unless the box holds just those, so that what a person typed
+    there is never taken for it."""
+    if not (prompts and composer.holds_input) or composer.shell:
         return None
-    if not prompts:
-        return _unwrapped(composer.rows)
     visible = strip_whitespace("".join(composer.rows))
     # A message with a queued one after it comes back as both.
     for start in range(len(prompts)):
@@ -117,13 +126,7 @@ def returned_input(
             return text
     if composer.overflows or any(map(pane_dialog.holds_chip, composer.rows)):
         return "\n".join(prompts)
-    if composer.holds_stranded(prompts[0]):
-        return _unwrapped(composer.rows)
     return None
-
-
-def _unwrapped(rows: tuple[str, ...]) -> str:
-    return "\n".join(row for row in rows if row)
 
 
 class ModelDialogWatcher:
@@ -132,26 +135,33 @@ class ModelDialogWatcher:
     def __init__(self, session_id: str, runtime: "SessionRuntime") -> None:
         self._session_id = session_id
         self._runtime = runtime
-        # The card whose dialog is being tracked, and whether the pane has been
-        # read at all.
+        # The card whose dialog is being tracked.
         self._held: str | None = None
+        # Whether the pane has been read at all.
         self._looked = False
+        # The dialog the last capture showed, and for how many captures running.
         self._stable_identity: str | None = None
         self._stable_count = 0
         # The dialog just replied to, until the pane redraws.
         self._replied: str | None = None
+        # Polls that have still drawn it since.
         self._replied_polls = 0
         # Polls since the dialog left the pane with its card still open.
         self._gone_polls = 0
+        # The polls among those that showed an idle composer.
         self._idle_polls = 0
-        # The turn's messages, newest last: (record id, text).
-        self._prompts: list[tuple[str, str]] = []
+        # The turn's messages, newest last.
+        self._prompts: list[TurnPrompt] = []
 
     # ── what the tailer reads ──
 
-    def note_prompt(self, record_id: str, text: str) -> None:
-        self._prompts.append((record_id, text))
-        del self._prompts[:-8]
+    def note_prompt(self, record_id: str, text: str, *, queued: bool) -> None:
+        """Keep a message of the running turn. One that was not queued behind
+        another starts a turn: a stopped turn records no end of its own."""
+        if not queued:
+            self._prompts.clear()
+        self._prompts.append(TurnPrompt(record_id, text))
+        del self._prompts[:-_TURN_PROMPTS]
 
     def note_turn_end(self) -> None:
         self._prompts.clear()
@@ -179,17 +189,16 @@ class ModelDialogWatcher:
         self.release()
 
     async def close(self, note: str) -> None:
-        """Close every open dialog card."""
         await close_cards(self._runtime, self._session_id, note)
         self.release()
 
     def release(self) -> None:
-        """Stop tracking the card."""
         self._held = None
         self._gone_polls = self._idle_polls = 0
 
     def _identity_of(self, dialog: pane_dialog.ModelDialog) -> str:
-        return dialog_identity(dialog, self._prompts[-1][0] if self._prompts else None)
+        newest = self._prompts[-1].record_id if self._prompts else None
+        return dialog_identity(dialog, newest)
 
     # ── polling ──
 
@@ -208,13 +217,19 @@ class ModelDialogWatcher:
             await self._on_gone(snapshot)
 
     def _adopt(self) -> None:
-        """Track the card an earlier tailer left open."""
-        if cards := _open_cards(self._runtime, self._session_id):
+        """Track the card an earlier tailer left open. A fork's copy of its
+        parent's card is not one: no dialog waits on the fork's pane."""
+        if cards := [
+            card
+            for card in _open_cards(self._runtime, self._session_id)
+            if card.metadata[MODEL_DIALOG_KEY]["session_id"] == self._session_id
+        ]:
             newest = cards[-1]
             self._held = str(newest.metadata["tool_use_id"])
             if not self._prompts:
                 self._prompts = [
-                    tuple(item) for item in newest.metadata[MODEL_DIALOG_KEY]["prompts"]
+                    TurnPrompt(*item)
+                    for item in newest.metadata[MODEL_DIALOG_KEY]["prompts"]
                 ]
             # Liveness changed without an event.
             self._runtime.questions.mark_dirty(self._session_id)
@@ -297,6 +312,7 @@ class ModelDialogWatcher:
             INTERACTION_METADATA_KEY: interaction.to_metadata(),
             MODEL_DIALOG_KEY: {
                 "identity": identity,
+                "session_id": self._session_id,
                 "prompts": [list(item) for item in self._prompts],
             },
             QUESTION_PARKS_TURN_KEY: True,
@@ -372,7 +388,9 @@ class ModelDialogWatcher:
             return None
         text = None
         if composer is not None:
-            text = returned_input(composer, [text for _, text in self._prompts])
+            text = returned_input(composer, [prompt.text for prompt in self._prompts])
+        # The turn is over, and these were its messages.
+        self._prompts.clear()
         if composer is not None and text is not None:
             await self._runtime.update_session_fields(
                 self._session_id,

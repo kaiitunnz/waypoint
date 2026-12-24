@@ -228,6 +228,9 @@ class ClaudeTtyTransport(TmuxTransport):
             if (cleared := pane_dialog.composer_input(snapshot)) is None:
                 raise InputBlockedError()
             typed = cleared
+        # Read again: clearing awaited, and the state may have moved on.
+        if (fresh := self._runtime.storage.get_session(session.id)) is None:
+            return typed
         await self._runtime.update_session_fields(
             session.id,
             transport_state={

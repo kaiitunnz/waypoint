@@ -1,0 +1,10 @@
+  deliver more capabilities faster, but can sometimes flag legitimate biology tasks. Send feedback
+  with /feedback or learn more: https://support.claude.com/en/articles/8106465
+
+  Details: `[bio]`
+
+  ❯ 1. Switch to Opus 5
+    2. Edit prompt and retry with Opus 5.6
+ ↑ 4 more lines
+  enter to confirm · esc to cancel
+

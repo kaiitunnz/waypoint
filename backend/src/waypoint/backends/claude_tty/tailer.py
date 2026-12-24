@@ -219,7 +219,7 @@ class TranscriptTailer:
             if self._start_at_end:
                 self._fetch_offset = read.size or 0
                 self._partial = b""
-                await self._follow_earlier_move(self._fetch_offset)
+                await self._read_earlier_tail(self._fetch_offset)
                 return False
 
         # Truncation (size shrank below the cursor) or replacement (file identity
@@ -362,14 +362,14 @@ class TranscriptTailer:
                     extra={"session_id": self._session_id},
                 )
 
-    async def _follow_earlier_move(self, end: int) -> None:
-        """Follow a move made before this tailer started, as after a restart or
-        reattach."""
+    async def _read_earlier_tail(self, end: int) -> None:
+        """Take from the transcript's tail what a tailer started late needs, as
+        after a restart or reattach: the running turn's messages, which a waiting
+        dialog is about, and a move to follow."""
         read = await asyncio.to_thread(
             self._source.read_from, max(0, end - _RELOCATION_TAIL_BYTES), force=True
         )
         lines = read.data.split(b"\n")
-        # The turn's messages, which a dialog waiting since before is about.
         for line in lines:
             try:
                 self._note_turn(json.loads(line))
@@ -480,7 +480,12 @@ class TranscriptTailer:
     def _note_turn(self, record: dict[str, Any]) -> None:
         """Keep the running turn's messages for a safeguard dialog over it."""
         if (prompt := typed_prompt(record)) is not None:
-            self.dialogs.models.note_prompt(str(record.get("uuid") or ""), prompt.text)
+            self.dialogs.models.note_prompt(
+                str(record.get("uuid") or ""),
+                prompt.text,
+                queued=record.get("type") == "attachment"
+                or record.get("promptSource") == "queued",
+            )
         elif record.get("subtype") == "turn_duration":
             self.dialogs.models.note_turn_end()
 

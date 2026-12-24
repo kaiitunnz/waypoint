@@ -76,18 +76,13 @@ _EFFORT_MARKERS = ("Effort", _HINT_ADJUST, _HINT_CANCEL)
 # The first-run auto-mode consent modal. Its footer follows the highlighted row
 # and "esc to cancel" is shared with other dialogs, so the title identifies it.
 _AUTO_MODE_TEACHING_MARKERS = ("Teach auto mode about your environment?", _HINT_CANCEL)
-# The two dialogs Claude's safeguards open over a flagged message. The first-time
-# popup is drawn by the widget AskUserQuestion uses, so its title together with its
-# own two choices tells it apart. Neither is known by its prose, which the
-# transcript repeats after a switch.
-_MODEL_SWITCH_HEADING = "Ask · Model switch"
-_SESSION_PAUSED_HEADING = "Session paused"
+# The footer of a question popup whose last row takes typed text.
 _HINT_SUBMIT = "enter to submit"
 # What the composer's footer offers while a turn runs.
 _HINT_INTERRUPT = "esc to interrupt"
-# A dialog taller than the pane marks the rows it scrolled: an arrow before a
-# choice, and a count of the hidden lines.
+# The arrow a dialog taller than the pane draws before a choice it scrolled.
 _SCROLL_MARK_RE = re.compile(r"^(\s*)[↑↓] (?=\d+\.\s)")
+# Such a dialog's count of the lines it hides.
 _HIDDEN_LINES_RE = re.compile(r"^\s*[↑↓] \d+ more lines?\s*$")
 # A dialog's footer, wrapped on a narrow pane, takes no more lines than this.
 _MODEL_FOOTER_LINES = 4
@@ -688,7 +683,7 @@ def classify(screen: str) -> PaneScreen:
     lines = _active_region(screen_lines)
     region = _Folded.of(lines)
     # Read by structure before any marker: these quote no other dialog.
-    if _read_model_dialog(lines) is not None or _is_clipped_model_popup(lines):
+    if _read_model_dialog(lines) is not None:
         return PaneScreen.MODEL_DIALOG
     if _asks_permission(lines):
         return PaneScreen.APPROVAL
@@ -698,6 +693,10 @@ def classify(screen: str) -> PaneScreen:
         return PaneScreen.APPROVAL
     if _asks_plan(lines):
         return PaneScreen.PLAN
+    # Below the approval and plan checks, whose text may quote the popup's choices,
+    # and above the question one, which this popup otherwise reads as.
+    if _is_clipped_model_popup(lines):
+        return PaneScreen.MODEL_DIALOG
     if region.has_all(*_QUESTION_SELECT_MARKERS) or _is_multiple_choice_tab(lines):
         return PaneScreen.QUESTION
     if region.has_all(_TRUST_MARKER) or region.has_all(_TRUST_OPTION, _HINT_CONFIRM):
@@ -1177,14 +1176,19 @@ def parse_model_selector(screen: str) -> list[DialogOption] | None:
 
 
 class ModelDialogKind(StrEnum):
+    # The first-time popup, which asks whether to switch from now on.
     SWITCH = "model_switch"
+    # The dialog of each flagged message once switching is off.
     PAUSED = "session_paused"
 
 
 @dataclass(frozen=True)
 class ModelDialogOption:
+    # The digit that picks it.
     number: int
+    # The choice as Claude words it.
     label: str
+    # The line Claude draws under it, where it draws one.
     description: str | None
 
 
@@ -1193,7 +1197,9 @@ class ModelDialog:
     """A safeguard dialog with its two choices, in Claude's words. The popup's
     free-text row is not one: Claude discards what is typed there."""
 
+    # Which of the two dialogs it is.
     kind: ModelDialogKind
+    # Its heading, without the popup's widget label.
     title: str
     # The prose above the choices, its wrapped rows joined.
     text: str
@@ -1219,7 +1225,12 @@ def parse_model_dialog(screen: str) -> ModelDialog | None:
 
 def _read_model_dialog(lines: list[str]) -> ModelDialog | None:
     """The safeguard dialog drawn below the lowest rule: its title, prose, two
-    choices and footer."""
+    choices and footer.
+
+    The popup is drawn by the widget AskUserQuestion uses, so its heading together
+    with its own two choices tells it apart. Neither dialog is known by its prose,
+    which the transcript repeats after a switch.
+    """
     lines = [line.replace("\xa0", " ") for line in lines]
     if (top := _last_rule_index(lines)) is None:
         return None
@@ -1283,8 +1294,10 @@ def _is_first_option(line: str) -> bool:
 
 def _is_clipped_model_popup(lines: list[str]) -> bool:
     """The safeguard popup on a pane too short to draw its title: a choice still
-    shows with its description. It reads as a question otherwise, whose
-    dismissal would cancel the turn."""
+    shows with its description, under no rule. It reads as a question otherwise,
+    whose dismissal would cancel the turn."""
+    if any(map(_is_column0_rule, lines)):
+        return False
     lines = [_SCROLL_MARK_RE.sub(r"\1", line) for line in lines]
     for row, below in zip(lines, lines[1:], strict=False):
         if (match := _OPTION_RE.match(row)) is None:

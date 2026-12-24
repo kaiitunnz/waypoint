@@ -1,6 +1,6 @@
 [38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.358[39m
 [38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus[39m [38;5;248m5 with medium effort ·[39m [38;5;248mAPI Usage Billing[39m
-[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m/scratch/tmp/pr740-worker/live/cwd[39m
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m/work/demo[39m
 
   Dream even bigger with Opus 5.6 and Sonnet 5.6. [38;5;153m/model[39m to switch
 

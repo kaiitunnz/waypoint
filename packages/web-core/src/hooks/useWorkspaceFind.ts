@@ -2,17 +2,25 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { ApiError, fetchWorkspaceFind, fetchWorkspaceFindIgnored } from "../api";
-import { FIND_DEBOUNCE_MS, findReducer, findView, INITIAL_FIND_STATE, type FindView, type IgnoredAnswer } from "../workspace/find";
+import { fetchWorkspaceFind, fetchWorkspaceFindIgnored } from "../api";
+import {
+  FIND_DEBOUNCE_MS,
+  findReducer,
+  findView,
+  ignoredFailure,
+  INITIAL_FIND_STATE,
+  runFindAsks,
+  type FindView,
+  type IgnoredAnswer,
+} from "../workspace/find";
 
 export interface WorkspaceFindOptions {
   host: string;
   token: string;
   sessionId: string;
   query: string;
-  // The search runs again when this changes: the files may have.
-  refreshSeq: number;
-  // Which listing of the ignored files to search: a new value lists them again.
+  // Which listing of the ignored files to search. A new value searches again and lists them again:
+  // the files may have changed.
   listing: string;
 }
 
@@ -31,7 +39,7 @@ export interface WorkspaceFind extends FindView {
 // "Go to file": the server's ranked matches for the query, asked FIND_DEBOUNCE_MS after the last
 // keystroke, and the ignored files that match, asked for apart. The previous matches stay up while
 // the next ask is out, and the highlighted result starts over only once a normal answer arrives.
-export function useWorkspaceFind({ host, token, sessionId, query, refreshSeq, listing }: WorkspaceFindOptions): WorkspaceFind {
+export function useWorkspaceFind({ host, token, sessionId, query, listing }: WorkspaceFindOptions): WorkspaceFind {
   const [state, dispatch] = useReducer(findReducer, INITIAL_FIND_STATE);
   const [loading, setLoading] = useState(false);
 
@@ -59,7 +67,7 @@ export function useWorkspaceFind({ host, token, sessionId, query, refreshSeq, li
     const askMatches = () =>
       fetchWorkspaceFind(host, token, sessionId, q)
         .then(({ matches, truncated }) => {
-          if (!signal.aborted) dispatch({ type: "answer", answer: { query: q, matches, truncated } });
+          if (!signal.aborted) dispatch({ type: "answer", answer: { query: q, listing, matches, truncated } });
         })
         .catch((e) => {
           if (!signal.aborted) dispatch({ type: "error", message: e instanceof Error ? e.message : "Search failed" });
@@ -70,33 +78,22 @@ export function useWorkspaceFind({ host, token, sessionId, query, refreshSeq, li
 
     const askIgnored = () => {
       if (signal.aborted) return;
-      const answer = (result: Omit<IgnoredAnswer, "query">) => {
+      const answer = (result: Omit<IgnoredAnswer, "query" | "listing">) => {
         if (signal.aborted) return;
         listed.current = asked;
-        dispatch({ type: "ignored", answer: { query: q, ...result } });
+        dispatch({ type: "ignored", answer: { query: q, listing, ...result } });
       };
       void fetchWorkspaceFindIgnored(host, token, sessionId, q, listing, signal)
         .then((result) => answer({ ...result, failure: null }))
-        .catch((e) => {
-          const failure = e instanceof ApiError && e.status === 404 ? "unsupported" : "error";
-          answer({ matches: [], truncated: false, capped: false, failure });
-        });
+        .catch((e) => answer({ matches: [], truncated: false, capped: false, failure: ignoredFailure(e) }));
     };
 
-    const handle = window.setTimeout(() => {
-      // The two searches run together only while the files are being listed: ranking them beside
-      // the normal search would slow it, and their group waits for it in any case.
-      if (listed.current === asked) void askMatches().then(askIgnored);
-      else {
-        void askMatches();
-        askIgnored();
-      }
-    }, FIND_DEBOUNCE_MS);
+    const handle = window.setTimeout(() => runFindAsks(askMatches, askIgnored, listed.current === asked), FIND_DEBOUNCE_MS);
     return () => {
       overtaken.abort();
       window.clearTimeout(handle);
     };
-  }, [query, host, token, sessionId, refreshSeq, listing]);
+  }, [query, host, token, sessionId, listing]);
 
   const move = useCallback((index: number) => dispatch({ type: "move", index }), []);
 

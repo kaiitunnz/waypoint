@@ -6,7 +6,7 @@ import { workspaceRawUrl, type WorkspaceGitFileStatus, type WorkspaceGitStatus, 
 import { copyText } from "../clipboard";
 import { summarizeChanges } from "../session/changesSummary";
 import { sessionFilesHref } from "../shellNav";
-import { findKeyAction } from "../workspace/find";
+import { findKeyAction, trackOpenings } from "../workspace/find";
 import { dirtyDirs, indexByPath, splitChanges, type ChangeGroups } from "../workspace/gitChanges";
 import { diffFallsBack, planOpen, type ExplorerPane, type PreviewMode, type WorkspaceOpen } from "../workspace/openTarget";
 import { mtimeLabel } from "../workspace/preview";
@@ -158,10 +158,11 @@ export function useWorkspaceExplorer({
   // screen. `Math.random` since `randomUUID` needs a secure origin.
   const [mount] = useState(() => Math.random().toString(36).slice(2, 10));
   const [openings, setOpenings] = useState({ active, count: 0 });
-  if (openings.active !== active) setOpenings({ active, count: openings.count + (active ? 1 : 0) });
-  const listing = `${mount}.${openings.count}.${treeRefreshSeq}`;
+  const nowOpen = trackOpenings(openings, active);
+  if (nowOpen !== openings) setOpenings(nowOpen);
+  const listing = `${mount}.${nowOpen.count}.${treeRefreshSeq}`;
 
-  const find = useWorkspaceFind({ host, token, sessionId, query: filterQuery, refreshSeq: treeRefreshSeq, listing });
+  const find = useWorkspaceFind({ host, token, sessionId, query: filterQuery, listing });
   const diff = useWorkspaceDiff({
     host,
     token,

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode, useId, useRef } from "react";
+import { type ReactNode, useId } from "react";
 
 import {
   type WorkspaceFindMatch,
@@ -12,7 +12,7 @@ import { FileIcon } from "@/components/AttachmentTray";
 import { FilePreview } from "@/components/FilePreview";
 import { WorkspaceDiff } from "@/components/WorkspaceDiff";
 import { WorkspaceTree } from "@/components/WorkspaceTree";
-import { useBelowView } from "@waypoint/web-core/hooks/useBelowView";
+import { usePinnedHeading } from "@waypoint/web-core/hooks/usePinnedHeading";
 import { useScrollToMoved } from "@waypoint/web-core/hooks/useScrollToMoved";
 import { useWorkspaceExplorer } from "@waypoint/web-core/hooks/useWorkspaceExplorer";
 import type { WorkspaceFind } from "@waypoint/web-core/hooks/useWorkspaceFind";
@@ -98,8 +98,7 @@ function WorkspaceFindResults({
 }) {
   const list = useScrollToMoved<HTMLDivElement>(find.moveSeq);
   const headingId = useId();
-  const groupTop = useRef<HTMLDivElement>(null);
-  const [groupFoot, pinned] = useBelowView<HTMLDivElement>();
+  const { topRef, footRef, pinned, bringUp } = usePinnedHeading();
   if (find.status === "error")
     return <div className="wp-find-status error">{find.error}</div>;
   if (find.status === "searching")
@@ -153,17 +152,16 @@ function WorkspaceFindResults({
       ) : null}
       {ignored ? (
         <>
-          <div ref={groupTop} />
+          <div ref={topRef} />
           {/* A sibling of the lists, so that it can stick anywhere over them. */}
           <button
             type="button"
             id={headingId}
             className={`wp-find-group${pinned ? " pinned" : ""}`}
             tabIndex={pinned ? 0 : -1}
+            aria-disabled={!pinned}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() =>
-              pinned && groupTop.current?.scrollIntoView({ block: "start" })
-            }
+            onClick={bringUp}
           >
             <span>Ignored</span>
             {ignored.matches.length > 0 ? (
@@ -175,7 +173,7 @@ function WorkspaceFindResults({
               </span>
             ) : null}
           </button>
-          <div ref={groupFoot} />
+          <div ref={footRef} />
           <ul
             className="wp-find-list"
             role="listbox"

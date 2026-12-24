@@ -1,13 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError, fetchWorkspaceFindIgnored } from "../api";
 import {
   findKeyAction,
   findReducer,
   findView,
+  ignoredFailure,
   ignoredNote,
   INITIAL_FIND_STATE,
+  runFindAsks,
   subsequencePositions,
   subsequenceRuns,
+  trackOpenings,
   type FindEvent,
   type FindState,
   type IgnoredAnswer,
@@ -84,10 +88,10 @@ describe("subsequencePositions", () => {
 });
 
 const rows = (...paths: string[]) => paths.map((path) => ({ path, kind: "file" as const }));
-const answer = (query: string, ...paths: string[]): FindEvent => ({ type: "answer", answer: { query, matches: rows(...paths), truncated: false } });
+const answer = (query: string, ...paths: string[]): FindEvent => ({ type: "answer", answer: { query, listing: "l1", matches: rows(...paths), truncated: false } });
 const ignored = (query: string, paths: string[], extra: Partial<IgnoredAnswer> = {}): FindEvent => ({
   type: "ignored",
-  answer: { query, matches: rows(...paths), truncated: false, capped: false, failure: null, ...extra },
+  answer: { query, listing: "l1", matches: rows(...paths), truncated: false, capped: false, failure: null, ...extra },
 });
 const run = (...events: FindEvent[]) => events.reduce(findReducer, INITIAL_FIND_STATE);
 const view = (state: FindState, loading = false) => findView(state, loading);
@@ -109,6 +113,12 @@ describe("findReducer", () => {
 
     expect(paths(view(early, true).rows)).toEqual(["one"]);
     expect(paths(view(findReducer(early, answer("ab", "two"))).rows)).toEqual(["two", "tmp/ab"]);
+  });
+
+  it("forgets a held answer once another query's normal one arrives", () => {
+    const state = run(ignored("ab", ["tmp/old"]), answer("a", "one"), answer("ab", "two"));
+
+    expect(paths(view(state).rows)).toEqual(["two"]);
   });
 
   it("keeps the last group under new normal matches until its successor arrives", () => {
@@ -139,11 +149,32 @@ describe("findReducer", () => {
   });
 
   it("clamps the highlight when its ignored file is gone", () => {
-    const state = run(answer("a", "one"), ignored("a", ["tmp/a", "tmp/b"]), { type: "move", index: 2 });
-    const gone = findReducer(state, ignored("a", []));
+    const state = run(answer("a", "one"), ignored("a", ["tmp/a", "tmp/b", "tmp/c"]), { type: "move", index: 3 });
+    const gone = findReducer(state, ignored("a", ["tmp/a"]));
 
-    expect(gone.active).toBe(0);
-    expect(highlighted(gone)).toBe("one");
+    expect(gone.active).toBe(1);
+    expect(highlighted(gone)).toBe("tmp/a");
+  });
+
+  it("starts the highlight over on every normal answer", () => {
+    const state = run(answer("a", "one", "two"), { type: "move", index: 1 }, answer("ab", "three", "four"));
+
+    expect(highlighted(state)).toBe("three");
+  });
+
+  it("clears an error once the search recovers", () => {
+    const state = run({ type: "error", message: "boom" }, answer("a", "one"));
+
+    expect(view(state)).toMatchObject({ status: null });
+    expect(state.error).toBeNull();
+  });
+
+  it("drops the last group once the files are being listed again", () => {
+    const later: FindEvent = { type: "answer", answer: { query: "ab", listing: "l2", matches: rows("two"), truncated: false } };
+    const state = run(answer("a", "one"), ignored("a", ["tmp/a"]), later);
+
+    expect(paths(view(state).rows)).toEqual(["two"]);
+    expect(view(state).ignored).toMatchObject({ loading: true });
   });
 
   it("highlights the first ignored match when there is no normal one", () => {
@@ -184,6 +215,10 @@ describe("findView", () => {
     expect(view(run(ignored("a", ["tmp/a"])), true)).toMatchObject({ status: "searching", rows: [] });
   });
 
+  it("searches again while the next query is out over an empty list", () => {
+    expect(view(run(answer("a"), ignored("a", [])), true)).toMatchObject({ status: "searching", ignored: null });
+  });
+
   it("says nothing matches only once both searches have answered", () => {
     const waiting = run(answer("a"));
     expect(view(waiting)).toMatchObject({ status: null, ignored: { loading: true } });
@@ -198,6 +233,10 @@ describe("findView", () => {
 
   it("keeps the group of an empty answer whose listing was capped", () => {
     expect(view(run(answer("a", "one"), ignored("a", [], { capped: true }))).ignored).toMatchObject({ capped: true, matches: [] });
+  });
+
+  it("says when the ignored matches are only the best of them", () => {
+    expect(view(run(answer("a"), ignored("a", ["tmp/a"], { truncated: true }))).ignored).toMatchObject({ truncated: true });
   });
 
   it("has no group when nothing ignored matches", () => {
@@ -215,5 +254,68 @@ describe("ignoredNote", () => {
     expect(ignoredNote({ ...group, failed: true }, cut)).toBe("Couldn’t search ignored files");
     expect(ignoredNote({ ...group, capped: true, truncated: true }, cut)).toBe("Not all ignored files were searched");
     expect(ignoredNote({ ...group, truncated: true }, cut)).toBe(cut);
+  });
+});
+
+describe("ignoredFailure", () => {
+  it("takes a 404 for a server without the search, and anything else for a failure", () => {
+    expect(ignoredFailure(new ApiError("Not Found", 404))).toBe("unsupported");
+    expect(ignoredFailure(new ApiError("workspace unavailable", 503))).toBe("error");
+    expect(ignoredFailure(new TypeError("Failed to fetch"))).toBe("error");
+  });
+});
+
+describe("runFindAsks", () => {
+  const asks = () => {
+    const asked: string[] = [];
+    let answer = () => {};
+    const matches = () => {
+      asked.push("matches");
+      return new Promise<void>((resolve) => (answer = resolve));
+    };
+    return { asked, matches, ignored: () => asked.push("ignored"), answer: () => answer() };
+  };
+
+  it("runs both at once while the files are being listed", () => {
+    const run = asks();
+    runFindAsks(run.matches, run.ignored, false);
+
+    expect(run.asked).toEqual(["matches", "ignored"]);
+  });
+
+  it("asks for ignored matches after the normal answer once they are listed", async () => {
+    const run = asks();
+    runFindAsks(run.matches, run.ignored, true);
+    expect(run.asked).toEqual(["matches"]);
+
+    run.answer();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(run.asked).toEqual(["matches", "ignored"]);
+  });
+});
+
+describe("trackOpenings", () => {
+  it("counts each time the panel comes on screen", () => {
+    const shown = { active: true, count: 0 };
+    expect(trackOpenings(shown, true)).toBe(shown);
+
+    const hidden = trackOpenings(shown, false);
+    expect(hidden).toEqual({ active: false, count: 0 });
+    expect(trackOpenings(hidden, true)).toEqual({ active: true, count: 1 });
+  });
+});
+
+describe("fetchWorkspaceFindIgnored", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends the listing and reads whether it was capped", async () => {
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ matches: [{ path: "tmp/a" }], truncated: true, capped: true })));
+    vi.stubGlobal("fetch", fetched);
+
+    const result = await fetchWorkspaceFindIgnored("http://host", "token", "s1", "a", "l1");
+
+    expect(result).toEqual({ matches: [{ path: "tmp/a", kind: "file" }], truncated: true, capped: true });
+    expect(fetched).toHaveBeenCalledWith("http://host/api/sessions/s1/workspace/find/ignored?q=a&listing=l1", expect.anything());
   });
 });

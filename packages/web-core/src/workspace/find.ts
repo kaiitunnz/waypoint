@@ -1,4 +1,4 @@
-import type { WorkspaceFindMatch } from "../api";
+import { ApiError, type WorkspaceFindMatch } from "../api";
 import { highlightRuns } from "../fuzzy";
 
 // How long "Go to file" waits after the last keystroke before it asks the server.
@@ -53,6 +53,8 @@ export function subsequenceRuns(text: string, query: string): MatchRun[] {
 
 export interface FindAnswer {
   query: string;
+  // The listing of ignored files current when it was asked for.
+  listing: string;
   matches: readonly WorkspaceFindMatch[];
   truncated: boolean;
 }
@@ -106,13 +108,40 @@ function allRows(answer: FindAnswer | null, ignored: IgnoredAnswer | null): read
   return ignored ? [...answer.matches, ...ignoredRows(answer, ignored)] : answer.matches;
 }
 
+// Why an ask for ignored files has no answer: a 404 is a server without that search.
+export function ignoredFailure(error: unknown): NonNullable<IgnoredAnswer["failure"]> {
+  return error instanceof ApiError && error.status === 404 ? "unsupported" : "error";
+}
+
+// Runs the two asks of one query. While the files are being listed they run together. Once they are
+// `listed`, asking costs only a ranking, which would slow the normal answer beside it, so it goes
+// second: its group waits for that answer in any case.
+export function runFindAsks(askMatches: () => Promise<void>, askIgnored: () => void, listed: boolean): void {
+  if (listed) void askMatches().then(askIgnored);
+  else {
+    void askMatches();
+    askIgnored();
+  }
+}
+
+// How often the panel that holds a search has come on screen.
+export interface PanelOpenings {
+  active: boolean;
+  count: number;
+}
+
+export function trackOpenings(seen: PanelOpenings, active: boolean): PanelOpenings {
+  return seen.active === active ? seen : { active, count: seen.count + (active ? 1 : 0) };
+}
+
 export function findReducer(state: FindState, event: FindEvent): FindState {
   switch (event.type) {
     case "answer": {
       const { query } = event.answer;
       // The last group stays up until its successor arrives, as the previous matches do. Not above
-      // an empty list, where its first row would be highlighted and then change.
-      const last = event.answer.matches.length > 0 ? state.ignored : null;
+      // an empty list, where its first row would be highlighted and then change, nor once the files
+      // are being listed again, which takes seconds.
+      const last = event.answer.matches.length > 0 && state.ignored?.listing === event.answer.listing ? state.ignored : null;
       const ignored = state.held?.query === query ? state.held : state.ignored?.query === query ? state.ignored : last;
       return { ...state, answer: event.answer, ignored, held: null, error: null, active: 0 };
     }

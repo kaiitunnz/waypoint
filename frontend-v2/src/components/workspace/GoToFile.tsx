@@ -1,8 +1,8 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useId } from "react";
 
-import { useBelowView } from "@waypoint/web-core/hooks/useBelowView";
+import { usePinnedHeading } from "@waypoint/web-core/hooks/usePinnedHeading";
 import { useScrollToMoved } from "@waypoint/web-core/hooks/useScrollToMoved";
 import { revealRegionProps } from "@waypoint/web-core/revealField";
 import { ignoredNote, subsequencePositions, type IgnoredGroup } from "@waypoint/web-core/workspace/find";
@@ -55,12 +55,14 @@ export function FindResults() {
   return (
     <div ref={list} className={styles.found}>
       {find.status === "empty" ? <p className={styles.note}>No files match “{query}”.</p> : null}
-      <ul className={styles.results} role="listbox" aria-label="Files found">
-        {matches.map((match, index) => (
-          <FindResult key={match.path} path={match.path} query={query} active={index === find.active} />
-        ))}
-        {find.truncated ? <li className={styles.note}>First {matches.length} matches</li> : null}
-      </ul>
+      {matches.length > 0 ? (
+        <ul className={styles.results} role="listbox" aria-label="Files found">
+          {matches.map((match, index) => (
+            <FindResult key={match.path} path={match.path} query={query} active={index === find.active} />
+          ))}
+          {find.truncated ? <li className={styles.note}>First {matches.length} matches</li> : null}
+        </ul>
+      ) : null}
       {ignored ? <IgnoredResults group={ignored} query={query} first={matches.length} /> : null}
     </div>
   );
@@ -71,26 +73,26 @@ export function FindResults() {
 function IgnoredResults({ group, query, first }: { group: IgnoredGroup; query: string; first: number }) {
   const { explorer } = useWorkspace();
   const headingId = useId();
-  const top = useRef<HTMLDivElement>(null);
-  const [foot, pinned] = useBelowView<HTMLDivElement>();
+  const { topRef, footRef, pinned, bringUp } = usePinnedHeading();
   const note = ignoredNote(group, `First ${group.matches.length} matches`);
   return (
     <>
-      <div ref={top} />
+      <div ref={topRef} />
       <button
         type="button"
         id={headingId}
         className={cx(styles.heading, pinned && styles.pinned)}
         tabIndex={pinned ? 0 : -1}
+        aria-disabled={!pinned}
         // The field keeps the focus, and a phone its keyboard.
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => pinned && top.current?.scrollIntoView({ block: "start" })}
+        onClick={bringUp}
       >
         Ignored
         {group.matches.length > 0 ? <span className={styles.count}>{group.matches.length}</span> : null}
         {pinned ? <Icon name="chevron-down" size={14} strokeWidth={2} /> : null}
       </button>
-      <div ref={foot} />
+      <div ref={footRef} />
       <ul className={styles.results} role="listbox" aria-labelledby={headingId}>
         {group.matches.map((match, index) => (
           <FindResult key={match.path} path={match.path} query={query} active={first + index === explorer.find.active} />

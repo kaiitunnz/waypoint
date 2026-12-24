@@ -2091,8 +2091,40 @@ export async function fetchWorkspaceFind(
 ): Promise<WorkspaceFindResult> {
   const params = new URLSearchParams({ q });
   if (limit) params.set("limit", String(limit));
+  const payload = await readWorkspaceFind(host, token, sessionId, "find", params, signal);
+  return parseWorkspaceFind(payload);
+}
+
+export interface WorkspaceFindIgnoredResult extends WorkspaceFindResult {
+  // The listing of ignored files stopped at its cap, so some were not searched.
+  capped: boolean;
+}
+
+// The same search over the files git ignores. Asks that carry the same `listing`
+// share one listing of them.
+export async function fetchWorkspaceFindIgnored(
+  host: string,
+  token: string,
+  sessionId: string,
+  q: string,
+  listing: string,
+  signal?: AbortSignal,
+): Promise<WorkspaceFindIgnoredResult> {
+  const params = new URLSearchParams({ q, listing });
+  const payload = await readWorkspaceFind(host, token, sessionId, "find/ignored", params, signal);
+  return { ...parseWorkspaceFind(payload), capped: Boolean(payload.capped) };
+}
+
+async function readWorkspaceFind(
+  host: string,
+  token: string,
+  sessionId: string,
+  route: string,
+  params: URLSearchParams,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
   const response = await fetch(
-    `${host}/api/sessions/${sessionId}/workspace/find?${params.toString()}`,
+    `${host}/api/sessions/${sessionId}/workspace/${route}?${params.toString()}`,
     {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
@@ -2100,7 +2132,10 @@ export async function fetchWorkspaceFind(
     },
   );
   await ensureOk(response, "failed to search workspace");
-  const payload = await response.json();
+  return (await response.json()) as Record<string, unknown>;
+}
+
+function parseWorkspaceFind(payload: Record<string, unknown>): WorkspaceFindResult {
   const matchesRaw = Array.isArray(payload.matches) ? payload.matches : [];
   return {
     matches: matchesRaw

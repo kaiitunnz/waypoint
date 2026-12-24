@@ -154,7 +154,14 @@ export function useWorkspaceExplorer({
   const changes = useMemo(() => splitChanges(gitFiles ?? NO_FILES), [gitFiles]);
   const changedCount = useMemo(() => summarizeChanges(git)?.count ?? 0, [git]);
 
-  const find = useWorkspaceFind({ host, token, sessionId, query: filterQuery, refreshSeq: treeRefreshSeq });
+  // The ignored files are listed once, and again for a refresh or when the explorer comes back on
+  // screen. `Math.random` since `randomUUID` needs a secure origin.
+  const [mount] = useState(() => Math.random().toString(36).slice(2, 10));
+  const [openings, setOpenings] = useState({ active, count: 0 });
+  if (openings.active !== active) setOpenings({ active, count: openings.count + (active ? 1 : 0) });
+  const listing = `${mount}.${openings.count}.${treeRefreshSeq}`;
+
+  const find = useWorkspaceFind({ host, token, sessionId, query: filterQuery, refreshSeq: treeRefreshSeq, listing });
   const diff = useWorkspaceDiff({
     host,
     token,
@@ -274,17 +281,17 @@ export function useWorkspaceExplorer({
     [selectFile],
   );
 
-  const { matches, active: activeMatch, setActive: setActiveMatch } = find;
+  const { rows, active: activeRow, move } = find;
   const onFilterKey = useCallback(
     (event: { key: string; preventDefault: () => void }) => {
-      const action = findKeyAction(event.key, activeMatch, matches.length);
+      const action = findKeyAction(event.key, activeRow, rows.length);
       if (!action) return;
       event.preventDefault();
-      if (action.type === "move") setActiveMatch(action.index);
+      if (action.type === "move") move(action.index);
       else if (action.type === "clear") setFilterQuery("");
-      else if (matches[activeMatch]) pickFindResult(matches[activeMatch].path);
+      else if (rows[activeRow]) pickFindResult(rows[activeRow].path);
     },
-    [activeMatch, matches, setActiveMatch, pickFindResult],
+    [activeRow, rows, move, pickFindResult],
   );
 
   const copyPath = useCallback(() => (openPath ? copyText(openPath) : Promise.resolve(false)), [openPath]);

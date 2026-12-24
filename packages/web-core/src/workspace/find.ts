@@ -1,3 +1,4 @@
+import type { WorkspaceFindMatch } from "../api";
 import { highlightRuns } from "../fuzzy";
 
 // How long "Go to file" waits after the last keystroke before it asks the server.
@@ -48,4 +49,136 @@ export function subsequencePositions(text: string, query: string): number[] {
 export function subsequenceRuns(text: string, query: string): MatchRun[] {
   if (!query) return [{ text, hit: false }];
   return highlightRuns(text, subsequencePositions(text, query)).map(({ hit, value }) => ({ text: value, hit }));
+}
+
+export interface FindAnswer {
+  query: string;
+  matches: readonly WorkspaceFindMatch[];
+  truncated: boolean;
+}
+
+export interface IgnoredAnswer extends FindAnswer {
+  capped: boolean;
+  // Why there are none: the search failed, or the server has none to ask.
+  failure: "error" | "unsupported" | null;
+}
+
+// "Go to file" asks for the normal matches and the ignored ones apart, and they answer in any
+// order. The ignored answer on screen is always for the query of the normal one, so the second
+// group never shows above results still to come.
+export interface FindState {
+  answer: FindAnswer | null;
+  ignored: IgnoredAnswer | null;
+  // An ignored answer that arrived before its normal one.
+  held: IgnoredAnswer | null;
+  error: string | null;
+  // The highlighted row, counted over both groups.
+  active: number;
+  // Counts the highlight's keyboard moves, which the list scrolls after.
+  moveSeq: number;
+}
+
+export type FindEvent =
+  | { type: "answer"; answer: FindAnswer }
+  | { type: "error"; message: string }
+  | { type: "ignored"; answer: IgnoredAnswer }
+  | { type: "move"; index: number }
+  | { type: "reset" };
+
+export const INITIAL_FIND_STATE: FindState = {
+  answer: null,
+  ignored: null,
+  held: null,
+  error: null,
+  active: 0,
+  moveSeq: 0,
+};
+
+// The ignored matches the normal ones don't already list: the two are read at different times.
+function ignoredRows(answer: FindAnswer, ignored: IgnoredAnswer): readonly WorkspaceFindMatch[] {
+  const listed = new Set(answer.matches.map((match) => match.path));
+  return ignored.matches.filter((match) => !listed.has(match.path));
+}
+
+function allRows(answer: FindAnswer | null, ignored: IgnoredAnswer | null): readonly WorkspaceFindMatch[] {
+  if (!answer) return [];
+  return ignored ? [...answer.matches, ...ignoredRows(answer, ignored)] : answer.matches;
+}
+
+export function findReducer(state: FindState, event: FindEvent): FindState {
+  switch (event.type) {
+    case "answer": {
+      const { query } = event.answer;
+      const ignored = state.held?.query === query ? state.held : state.ignored?.query === query ? state.ignored : null;
+      return { ...state, answer: event.answer, ignored, held: null, error: null, active: 0 };
+    }
+    case "error":
+      return { ...state, answer: null, ignored: null, held: null, error: event.message, active: 0 };
+    case "ignored": {
+      const { answer, ignored, active } = state;
+      if (answer?.query !== event.answer.query) return { ...state, held: event.answer };
+      // A failed refresh keeps what the last one found.
+      if (event.answer.failure && ignored && !ignored.failure) return state;
+      // The highlight moves only off an ignored row the new answer lists elsewhere or not at all.
+      if (active < answer.matches.length) return { ...state, ignored: event.answer };
+      const rows = allRows(answer, event.answer);
+      const path = allRows(answer, ignored)[active]?.path;
+      const found = rows.findIndex((row) => row.path === path);
+      return { ...state, ignored: event.answer, active: found >= 0 ? found : Math.max(0, Math.min(active, rows.length - 1)) };
+    }
+    case "move":
+      return { ...state, active: event.index, moveSeq: state.moveSeq + 1 };
+    case "reset":
+      return { ...INITIAL_FIND_STATE, moveSeq: state.moveSeq };
+  }
+}
+
+export interface IgnoredGroup {
+  matches: readonly WorkspaceFindMatch[];
+  loading: boolean;
+  truncated: boolean;
+  capped: boolean;
+  failed: boolean;
+}
+
+export interface FindView {
+  // Every row in order, the normal matches first: what Up, Down and Enter cross.
+  rows: readonly WorkspaceFindMatch[];
+  matches: readonly WorkspaceFindMatch[];
+  // None where there is nothing to say about ignored files.
+  ignored: IgnoredGroup | null;
+  // What stands in place of the list: the search failed, has yet to answer, or both groups came back
+  // empty.
+  status: "error" | "searching" | "empty" | null;
+}
+
+export function findView({ answer, ignored, error }: FindState, loading: boolean): FindView {
+  const rows = allRows(answer, ignored);
+  const matches = answer?.matches ?? [];
+  const found = rows.slice(matches.length);
+  let group: IgnoredGroup | null = null;
+  if (answer) {
+    group = {
+      matches: found,
+      loading: !ignored,
+      truncated: ignored?.truncated ?? false,
+      capped: ignored?.capped ?? false,
+      failed: ignored?.failure === "error",
+    };
+    if (!group.loading && found.length === 0 && !group.capped && !group.failed) group = null;
+  }
+  let status: FindView["status"] = null;
+  if (error) status = "error";
+  else if (rows.length === 0 && (loading || !answer)) status = "searching";
+  else if (rows.length === 0 && ignored) status = "empty";
+  return { rows, matches, ignored: status === "searching" || status === "error" ? null : group, status };
+}
+
+// The line under the ignored group, if it has one. `truncatedNote` is the app's wording for a list
+// cut to the best matches.
+export function ignoredNote(group: IgnoredGroup, truncatedNote: string): string | null {
+  if (group.loading) return "Searching…";
+  if (group.failed) return "Ignored files weren’t searched";
+  if (group.capped) return "Not all ignored files were searched";
+  return group.truncated ? truncatedNote : null;
 }

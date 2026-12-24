@@ -852,7 +852,8 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
             ) from exc
         # The respawn runs the chosen model.
-        runtime.storage.update_session(session.id, fallback_model=None)
+        if leaving := session.leaving_fallback():
+            runtime.storage.update_session(session.id, **leaving)
         return True
 
     def _offered_models_with_version(
@@ -1385,7 +1386,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             )
             return
         runtime.storage.update_session(
-            session.id, status=SessionStatus.IDLE, fallback_model=None
+            session.id, status=SessionStatus.IDLE, **session.leaving_fallback()
         )
         await self._register_rate_limit_probe(
             runtime,

@@ -360,6 +360,8 @@ async def test_setting_a_model_ends_the_switch(
 
     session = session_of(runtime)
     assert (session.model, session.fallback_model) == ("opus", None)
+    # The fallback model is not shown as running until a reply says what does.
+    assert session.resolved_model is None
 
 
 async def test_the_answer_reply_carries_the_returned_text(

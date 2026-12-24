@@ -2694,7 +2694,10 @@ def _build_settings_plan(
         opts.permission_mode is not None
         and opts.permission_mode != session.get("permission_mode")
     )
-    model_changed = opts.model is not _UNSET and opts.model != session.get("model")
+    # Naming the chosen model again switches back from the one the agent fell to.
+    model_changed = opts.model is not _UNSET and (
+        opts.model != session.get("model") or bool(session.get("fallback_model"))
+    )
     effort_changed = opts.effort is not _UNSET and opts.effort != session.get("effort")
 
     # ── restart-count formula ───────────────────────────────────────────────

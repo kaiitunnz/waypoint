@@ -49,7 +49,6 @@ _LOST_REPLY_POLLS = 5
 # The most polls spent waiting to see whether a turn stopped or went on.
 _STOP_WATCH_POLLS = 30
 _ANSWERED_IN_TERMINAL = "Question closed: answered in the terminal"
-STALE_DIALOG_NOTE = "Reply not sent: the terminal no longer shows this question"
 
 
 def is_model_dialog(event: EventRecord) -> bool:

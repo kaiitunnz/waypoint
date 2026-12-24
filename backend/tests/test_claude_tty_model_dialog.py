@@ -360,19 +360,28 @@ async def test_an_answer_presses_the_options_digit(claude: Claude) -> None:
     assert len(claude.cards) == 1
 
 
-async def test_an_answer_to_a_dialog_that_has_gone_is_refused(
-    claude: Claude,
+@pytest.mark.parametrize("cancels", [False, True], ids=["answer", "cancel"])
+async def test_a_reply_after_the_terminal_stopped_the_turn_is_refused(
+    claude: Claude, cancels: bool
 ) -> None:
     tool_use_id = await claude.raise_card()
-    claude.shown = IDLE
+    claude.shown = RETURNED
 
     with pytest.raises(HTTPException) as refused:
-        await claude.answer(SWITCH, tool_use_id)
+        if cancels:
+            await claude.runtime.cancel_question("s1", tool_use_id)
+        else:
+            await claude.answer(SWITCH, tool_use_id)
 
     assert refused.value.status_code == 400
     claude.tmux.send_input.assert_not_called()
+    claude.tmux.send_bytes.assert_not_called()
+    # The turn still settles, with the message Claude returned noted.
+    await claude.poll(times=4)
     assert claude.open == []
-    assert claude.notes[-1] == model_dialog.STALE_DIALOG_NOTE
+    assert claude.session.status is SessionStatus.IDLE
+    assert claude.notes[-1].endswith(f":\n{PROMPT}")
+    assert model_dialog.RETURNED_INPUT_KEY in claude.session.transport_state
 
 
 async def test_a_new_dialog_is_not_answered_by_the_old_card(claude: Claude) -> None:

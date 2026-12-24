@@ -4252,7 +4252,8 @@ class SessionRuntime:
                 ),
             )
         # Restored on the chosen model.
-        refreshed = self.storage.update_session(session.id, fallback_model=None)
+        if leaving := refreshed.leaving_fallback():
+            refreshed = self.storage.update_session(session.id, **leaving)
         self._start_context_usage_source(refreshed)
         # A transport switch resumes onto a target that may tail from EOF, so
         # rebase the retained snapshot's window to the durable model now rather
@@ -5028,7 +5029,9 @@ class SessionRuntime:
             )
         async with self._keep_read(session_id):
             await plugin.apply_model(self, session, cleaned)
-        self.storage.update_session(session_id, model=cleaned, fallback_model=None)
+        self.storage.update_session(
+            session_id, model=cleaned, **session.leaving_fallback()
+        )
         # Refresh the window immediately for restart-style transports (claude_tty
         # tails from EOF and won't otherwise update until the next turn). A no-op
         # for the native adapter, which already rebased during apply_model. Only

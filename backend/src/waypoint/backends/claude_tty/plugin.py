@@ -1834,14 +1834,17 @@ class ClaudeTtyPlugin:
         with runtime.questions.operation(session.id, tool_use_id):
             sent = await transport.answer_model_dialog(session, event, number, record)
         if not sent:
-            await runtime.questions.close(
-                session.id, tool_use_id, model_dialog.STALE_DIALOG_NOTE
-            )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="the terminal no longer shows this question",
-            )
+            raise self._stale_dialog()
         return runtime.get_session(session.id)
+
+    @staticmethod
+    def _stale_dialog() -> HTTPException:
+        """A reply to a dialog the pane no longer shows. The card stays for the
+        tailer, which closes it and settles the turn the terminal ended."""
+        return HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="the terminal no longer shows this question",
+        )
 
     def question_liveness(
         self,
@@ -1881,7 +1884,7 @@ class ClaudeTtyPlugin:
 
         # Esc, as the dialog's footer offers; the turn ends.
         if not await transport.answer_model_dialog(session, event, None, record):
-            return QuestionDecline.MISSING
+            raise self._stale_dialog()
         return QuestionDecline.AGENT_IDLE
 
     # ── Thread discovery + import ────────────────────────────────────────────

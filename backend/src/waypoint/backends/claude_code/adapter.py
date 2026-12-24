@@ -381,6 +381,8 @@ class ClaudeSessionState:
     model: str | None = None
     # The model Claude switched to by itself; ``model`` stays the chosen one.
     fallback_model: str | None = None
+    # Claude has switched this conversation's model, so a respawn names one.
+    model_switched: bool = False
     # The raw concrete model id the CLI last reported resolving to (e.g.
     # ``claude-sonnet-5``), mirrored from the persisted
     # ``SessionRecord.resolved_model`` so repeated ``system.init`` events for
@@ -617,7 +619,7 @@ class ClaudeCliAdapter:
         cwd = previous.cwd
         claude_session_id = previous.claude_session_id
         permission_mode = previous.permission_mode
-        model = launch_model(previous.model, previous.fallback_model)
+        model = launch_model(previous.model, previous.model_switched)
         custom_args = previous.custom_args
         launch_factory = previous.launch_factory
         launch_env = dict(previous.launch_env)
@@ -2240,9 +2242,8 @@ class ClaudeCliAdapter:
     async def _handle_model_switch(
         self, state: ClaudeSessionState, switch: ModelSwitch
     ) -> None:
-        running = catalogue_model_id(switch.fallback) or switch.fallback
-        state.fallback_model = running
-        state.resolved_model = running
+        state.fallback_model = state.resolved_model = switch.running
+        state.model_switched = True
         if self._on_model_switch is not None:
             await self._on_model_switch(state.session_id, switch)
         await self._refresh_context_usage(state)

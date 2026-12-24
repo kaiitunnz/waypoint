@@ -20,6 +20,7 @@ from waypoint.backends.claude_code.adapter import (
 from waypoint.backends.claude_code.model_fallback import (
     ModelSwitch,
     launch_model,
+    model_label,
     read_model_switch,
     record_model_switch,
     running_model,
@@ -28,6 +29,7 @@ from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
+    BackendModelOption,
     SessionRecord,
     SessionSource,
     SessionStatus,
@@ -116,18 +118,30 @@ def test_the_switch_record_is_read(
 
 
 @pytest.mark.parametrize(
-    "model, fallback, launched",
+    "model, switched, launched",
     [
-        ("opus", None, "opus"),
-        ("opus", "claude-opus-5", "opus"),
-        (None, None, None),
-        (None, "claude-opus-5", "default"),
+        ("opus", False, "opus"),
+        ("opus", True, "opus"),
+        (None, False, None),
+        (None, True, "default"),
     ],
 )
 def test_a_launch_goes_back_to_the_chosen_model(
-    model: str | None, fallback: str | None, launched: str | None
+    model: str | None, switched: bool, launched: str | None
 ) -> None:
-    assert launch_model(model, fallback) == launched
+    assert launch_model(model, switched) == launched
+
+
+def test_a_note_uses_the_names_of_a_configured_catalogue() -> None:
+    config = SimpleNamespace(
+        model_fields_set={"models"},
+        models=[BackendModelOption(id="claude-opus-5", label="House Opus")],
+        extra_models=[],
+    )
+    runtime = MagicMock()
+    runtime.settings.plugin_config.return_value = config
+
+    assert model_label(runtime, "claude_code", "claude-opus-5") == "House Opus"
 
 
 @pytest.mark.parametrize(
@@ -153,6 +167,7 @@ async def test_a_switch_keeps_the_choice_and_notes_it_once(tmp_path: Path) -> No
     session = session_of(runtime)
     assert session.model == "opus"
     assert session.fallback_model == session.resolved_model == "claude-opus-5"
+    assert session.model_switched
     assert switch_notes(runtime) == [NOTE]
     [note] = [e for e in runtime.storage.list_events("s1") if e.text == NOTE]
     # The default transcript view shows it.
@@ -161,6 +176,7 @@ async def test_a_switch_keeps_the_choice_and_notes_it_once(tmp_path: Path) -> No
     reopened = Storage(runtime.settings.database_path).get_session("s1")
     assert reopened is not None
     assert reopened.fallback_model == "claude-opus-5"
+    assert reopened.model_switched
 
 
 # ── the tty transcript ────────────────────────────────────────────────────────
@@ -335,7 +351,13 @@ async def test_an_effort_change_relaunches_on_the_chosen_model(
     launched: str,
 ) -> None:
     claude = Structured(tmp_path, model)
-    claude.state.fallback_model = "claude-sonnet-5-6"
+    # Another family, whose reports an unswitched session would take as its model.
+    await claude.read(
+        subtype="model_refusal_fallback",
+        original_model="claude-opus-5-6",
+        fallback_model="claude-sonnet-5-6",
+    )
+    await claude.read(subtype="init", model="claude-sonnet-5-6")
     monkeypatch.setattr(claude.adapter, "terminate_session", AsyncMock())
     spawn = AsyncMock()
     monkeypatch.setattr(claude.adapter, "_spawn", spawn)

@@ -263,6 +263,7 @@ async def test_restart_during_a_switch_goes_back_to_the_chosen_model(
     _stub_lifecycle(plugin)
     session = _make_session(model=model)
     session.fallback_model = "claude-opus-5"
+    session.model_switched = True
     runtime, _ = _restart_runtime(session)
 
     result = await plugin._restart_with_args(runtime, session, **settings)
@@ -344,6 +345,7 @@ async def test_reconnect_during_a_switch_pins_the_chosen_model() -> None:
     _stub_lifecycle(plugin)
     session = _make_session(status=SessionStatus.EXITED, model="opus")
     session.fallback_model = "claude-opus-5"
+    session.model_switched = True
     runtime, _ = _restart_runtime(session)
 
     await plugin.restore_session(runtime, session)
@@ -351,6 +353,29 @@ async def test_reconnect_during_a_switch_pins_the_chosen_model() -> None:
     built_args = runtime._command_for_backend.call_args.args[1]
     assert built_args[built_args.index("--model") + 1] == "opus"
     assert runtime.storage.update_session.call_args.kwargs["fallback_model"] is None
+
+
+@pytest.mark.parametrize("path", ["restart", "reconnect"])
+async def test_a_default_session_once_switched_keeps_naming_the_default(
+    path: str,
+) -> None:
+    # A relaunch has cleared the fallback, and no reply has arrived since.
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    reconnect = path == "reconnect"
+    session = _make_session(
+        status=SessionStatus.EXITED if reconnect else SessionStatus.IDLE, model=None
+    )
+    session.model_switched = True
+    runtime, _ = _restart_runtime(session)
+
+    if reconnect:
+        await plugin.restore_session(runtime, session)
+    else:
+        await plugin._restart_with_args(runtime, session, effort="high")
+
+    built_args = runtime._command_for_backend.call_args.args[1]
+    assert built_args[built_args.index("--model") + 1] == "default"
 
 
 async def test_reconnect_new_thread_pins_controls() -> None:
@@ -677,6 +702,7 @@ async def test_fork_session_inherits_source_agent_backend() -> None:
         launch_env={"SECRET_TOKEN": "sk-tty", "CLAUDE_CONFIG_DIR": "/cfg"},
     )
     source.backend = "claude_code"
+    source.model, source.model_switched = None, True
 
     forked = await plugin.fork_session(
         runtime,
@@ -689,6 +715,9 @@ async def test_fork_session_inherits_source_agent_backend() -> None:
 
     assert forked.backend == "claude_code"
     assert forked.transport == "claude_tty"
+    assert created["record"].model_switched
+    built_args = runtime._command_for_backend.call_args.args[1]
+    assert built_args[built_args.index("--model") + 1] == "default"
     assert created["record"].backend == "claude_code"
     # The child persists the source's private launch env, and the resumed tmux
     # command is built with that same environment (secret included).

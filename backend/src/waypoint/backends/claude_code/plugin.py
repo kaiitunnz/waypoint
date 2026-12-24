@@ -1071,7 +1071,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 fork_thread_id,
                 self.launch_factory(runtime, session.launch_target_id),
                 permission_mode=session.permission_mode,
-                model=launch_model(session.model, session.fallback_model),
+                model=launch_model(session.model, session.model_switched),
                 effort=session.effort,
                 launch_env=process_env,
             )
@@ -1250,7 +1250,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 new_claude_session_id,
                 self.launch_factory(runtime, session.launch_target_id),
                 permission_mode=session.permission_mode,
-                model=launch_model(session.model, session.fallback_model),
+                model=launch_model(session.model, session.model_switched),
                 effort=session.effort,
                 custom_args=self._effective_args(
                     runtime, session.launch_target_id, session.args
@@ -1291,6 +1291,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             transport_state={"thread_id": new_claude_session_id},
             permission_mode=session.permission_mode,
             model=session.model,
+            model_switched=session.model_switched,
             effort=session.effort,
             args=session.args,
             config_overrides=session.config_overrides,
@@ -1363,7 +1364,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 thread_id,
                 self.launch_factory(runtime, session.launch_target_id),
                 permission_mode=session.permission_mode,
-                model=launch_model(session.model, session.fallback_model),
+                model=launch_model(session.model, session.model_switched),
                 effort=session.effort,
                 custom_args=self._effective_args(
                     runtime, session.launch_target_id, session.args
@@ -2082,6 +2083,8 @@ def _format_claude_status(
         lines.append(f"- Repo: {repo}")
     if session.model:
         lines.append(f"- Model: {session.model}")
+    if session.fallback_model:
+        lines.append(f"- Running model: {session.fallback_model}")
     if session.effort:
         lines.append(f"- Effort: {session.effort}")
     if session.permission_mode:

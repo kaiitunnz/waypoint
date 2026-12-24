@@ -23,15 +23,22 @@ if TYPE_CHECKING:
 
 # The system record's subtype, in a transcript and in stream-json.
 SWITCH_RECORD_SUBTYPE = "model_refusal_fallback"
-# ``--model`` for a session with no chosen model: without it a resume restores the
-# model Claude switched to.
+# ``--model`` for a session with no chosen model, in a conversation Claude has
+# switched: without it a resume restores the model Claude switched to.
 _DEFAULT_MODEL_ARG = "default"
 _MODEL_SWITCH_METHOD = "model.fallback"
 
 
 class ModelSwitch(NamedTuple):
+    # The id of the model whose safeguards flagged the message.
     original: str
+    # The id of the model Claude switched to.
     fallback: str
+
+    @property
+    def running(self) -> str:
+        """The catalogue id of the model now running."""
+        return catalogue_model_id(self.fallback) or self.fallback
 
 
 def read_model_switch(record: dict[str, Any]) -> ModelSwitch | None:
@@ -48,16 +55,22 @@ def read_model_switch(record: dict[str, Any]) -> ModelSwitch | None:
     return ModelSwitch(original, fallback)
 
 
-def _catalogue(extra: list[BackendModelOption]) -> list[BackendModelOption]:
-    merged = merge_model_catalogue(DEFAULT_CLAUDE_MODELS, extra)
+def _catalogue(runtime: "SessionRuntime", backend: str) -> list[BackendModelOption]:
+    """The models the apps name for ``backend``: the configured list where a
+    deployment sets one, else the built-in one, with its extras."""
+    config = runtime.settings.plugin_config(backend)
+    base = (
+        getattr(config, "models", DEFAULT_CLAUDE_MODELS)
+        if "models" in config.model_fields_set
+        else DEFAULT_CLAUDE_MODELS
+    )
+    merged = merge_model_catalogue(base, getattr(config, "extra_models", []))
     return link_equivalent_ids(merged, claude_alias_targets(None))
 
 
 def model_label(runtime: "SessionRuntime", backend: str, model_id: str) -> str:
     """The name the apps show for ``model_id``, else the id."""
-    config = runtime.settings.plugin_config(backend)
-    extra = getattr(config, "extra_models", None)
-    options = _catalogue(list(extra) if isinstance(extra, list) else [])
+    options = _catalogue(runtime, backend)
     option = find_model_option(options, model_id) or find_model_option(
         options, catalogue_model_id(model_id)
     )
@@ -68,10 +81,8 @@ def model_id_for_label(
     runtime: "SessionRuntime", backend: str, label: str
 ) -> str | None:
     """The catalogue id of the model the apps name ``label``, else None."""
-    config = runtime.settings.plugin_config(backend)
-    extra = getattr(config, "extra_models", None)
-    options = _catalogue(list(extra) if isinstance(extra, list) else [])
     wanted = label.strip().casefold()
+    options = _catalogue(runtime, backend)
     return next((o.id for o in options if o.label.casefold() == wanted), None)
 
 
@@ -89,9 +100,12 @@ async def record_model_switch(
     session = runtime.storage.get_session(session_id)
     if session is None:
         return None
-    running = catalogue_model_id(switch.fallback) or switch.fallback
+    running = switch.running
     await runtime.update_session_fields(
-        session_id, fallback_model=running, resolved_model=running
+        session_id,
+        fallback_model=running,
+        resolved_model=running,
+        model_switched=True,
     )
     await runtime._record_system_event(
         session_id,
@@ -107,12 +121,13 @@ async def record_model_switch(
     return running
 
 
-def launch_model(model: str | None, fallback_model: str | None) -> str | None:
+def launch_model(model: str | None, model_switched: bool) -> str | None:
     """The ``--model`` a launch passes for a conversation whose chosen model is
-    ``model``, having switched to ``fallback_model``."""
+    ``model``. ``model_switched`` says Claude has switched that conversation's
+    model, so a resume with no ``--model`` may not run the default."""
     if model:
         return model
-    return _DEFAULT_MODEL_ARG if fallback_model else None
+    return _DEFAULT_MODEL_ARG if model_switched else None
 
 
 def running_model(model: str | None, fallback_model: str | None) -> str | None:

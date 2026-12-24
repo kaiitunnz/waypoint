@@ -31,7 +31,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, Self
 
 from fastapi import HTTPException, status
 from pydantic import BaseModel, Field, model_validator
@@ -893,7 +893,6 @@ class ClaudeTtyPlugin:
     async def close_model_dialogs(
         self, runtime: "SessionRuntime", session_id: str, note: str
     ) -> None:
-        """Close the session's safeguard-dialog cards."""
         await model_dialog.close_cards(runtime, session_id, note)
         if (models := self.model_dialogs(session_id)) is not None:
             models.release()
@@ -1122,7 +1121,7 @@ class ClaudeTtyPlugin:
             runtime, session.id, "Question closed: the session restarted"
         )
         control_flags = self._claude.launch_flags(
-            model=launch_model(session.model, session.fallback_model),
+            model=launch_model(session.model, session.model_switched),
             effort=session.effort,
             permission_mode=session.permission_mode,
         )
@@ -1249,7 +1248,7 @@ class ClaudeTtyPlugin:
             stored_args if isinstance(stored_args, list) else []
         )
         control_flags = self._claude.launch_flags(
-            model=launch_model(session.model, session.fallback_model),
+            model=launch_model(session.model, session.model_switched),
             effort=session.effort,
             permission_mode=session.permission_mode,
         )
@@ -1335,6 +1334,7 @@ class ClaudeTtyPlugin:
             },
             permission_mode=session.permission_mode,
             model=session.model,
+            model_switched=session.model_switched,
             effort=session.effort,
             args=session.args,
             launch_env=session.launch_env,
@@ -1543,7 +1543,7 @@ class ClaudeTtyPlugin:
             stored_args if isinstance(stored_args, list) else []
         )
         flag_pairs = self._claude.launch_flags(
-            model=launch_model(merged[0], session.fallback_model),
+            model=launch_model(merged[0], session.model_switched),
             effort=merged[1],
             permission_mode=merged[2],
         )
@@ -1696,7 +1696,7 @@ class ClaudeTtyPlugin:
             "--resume",
             thread_id,
             *self._claude.launch_flags(
-                model=launch_model(new_session.model, parent.fallback_model),
+                model=launch_model(new_session.model, parent.model_switched),
                 effort=new_session.effort,
                 permission_mode=new_session.permission_mode,
             ),
@@ -1811,7 +1811,11 @@ class ClaudeTtyPlugin:
     def _pane_transport(
         runtime: "SessionRuntime", session: SessionRecord
     ) -> "ClaudeTtyTransport":
-        return cast("ClaudeTtyTransport", runtime.transport_for(session))
+        from waypoint.backends.claude_tty.transport import ClaudeTtyTransport
+
+        transport = runtime.transport_for(session)
+        assert isinstance(transport, ClaudeTtyTransport)
+        return transport
 
     async def _answer_model_dialog(
         self,

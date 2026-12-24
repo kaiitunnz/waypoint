@@ -446,6 +446,7 @@ class Storage:
                 model TEXT,
                 resolved_model TEXT,
                 fallback_model TEXT,
+                model_switched INTEGER NOT NULL DEFAULT 0,
                 effort TEXT,
                 args TEXT NOT NULL DEFAULT '[]',
                 config_overrides TEXT NOT NULL DEFAULT '[]',
@@ -729,6 +730,7 @@ class Storage:
         self._ensure_column("sessions", "worktree_path", "TEXT")
         self._ensure_column("sessions", "resolved_model", "TEXT")
         self._ensure_column("sessions", "fallback_model", "TEXT")
+        self._ensure_column("sessions", "model_switched", "INTEGER NOT NULL DEFAULT 0")
         self._ensure_column("sessions", "tags", "TEXT NOT NULL DEFAULT '{}'")
         self._ensure_column("sessions", "preset_id", "TEXT")
         self._ensure_column("sessions", "preset_name", "TEXT")
@@ -936,12 +938,12 @@ class Storage:
                 last_event_at, raw_log_path, structured_log_path, transport_state,
                 pinned_at, spawner_session_id, worktree_path, focus, permission_mode, model,
                 resolved_model, effort, args, config_overrides, launch_env, context_usage,
-                fallback_model,
+                fallback_model, model_switched,
                 rate_limit_usage, tags, preset_id, preset_name,
                 account_profile_id, account_profile_label,
                 usage_limit_source, usage_provider_id, usage_provider_account_key,
                 read_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 session.id,
@@ -978,6 +980,7 @@ class Storage:
                     else None
                 ),
                 session.fallback_model,
+                1 if session.model_switched else 0,
                 (
                     json.dumps(session.rate_limit_usage.model_dump(mode="json"))
                     if session.rate_limit_usage is not None
@@ -4374,6 +4377,7 @@ class Storage:
         payload["status"] = SessionStatus(payload["status"])
         payload["context_watch"] = self.context_watches.summaries.get(payload["id"])
         payload["focus"] = bool(payload.get("focus", 0))
+        payload["model_switched"] = bool(payload.get("model_switched", 0))
         payload["awaiting_answer"] = bool(payload.get("awaiting_answer", 0))
         payload["launch_mode"] = payload.get("launch_mode") or "auto"
         raw_state = payload.pop("transport_state", None) or "{}"

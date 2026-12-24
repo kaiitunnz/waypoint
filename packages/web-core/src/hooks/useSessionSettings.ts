@@ -28,9 +28,12 @@ import type {
   UsageProviderOption,
 } from "../types";
 import {
+  pickModel,
   settingsApplyDisabled,
   settingsChanged,
+  switchesBack,
   transportStaged,
+  type ModelPick,
   type SettingsChanged,
 } from "../session/settingsChanged";
 import { settingsErrorMessage, shownApplyError } from "../session/settingsFields";
@@ -241,8 +244,8 @@ export function useSessionSettings(
   // Draft.
   const [title, setTitle] = useState("");
   const [permissionMode, setPermissionMode] = useState<string | null>(null);
-  const [model, setModelDraft] = useState<string | null>(null);
-  const [modelRepicked, setModelRepicked] = useState(false);
+  const [modelPick, setModelPick] = useState<ModelPick>({ model: null, repicked: false });
+  const { model } = modelPick;
   const [effort, setEffort] = useState<string | null>(null);
   const [accountProfileId, setAccountProfileId] = useState<string | null>(null);
   const [usageSelection, setUsageSelection] =
@@ -290,8 +293,7 @@ export function useSessionSettings(
     (record: SessionRecord, settings: SessionLaunchSettings | null) => {
       setTitle(record.title ?? "");
       setPermissionMode(record.permission_mode ?? null);
-      setModelDraft(record.model ?? null);
-      setModelRepicked(false);
+      setModelPick({ model: record.model ?? null, repicked: false });
       setEffort(record.effort ?? null);
       setAccountProfileId(record.account_profile_id ?? null);
       setUsageSelection(selectionFromRecord(record));
@@ -393,13 +395,7 @@ export function useSessionSettings(
 
   // The live record: a switch the agent makes while the editor is open shows at once.
   const fallbackModel = candidate?.fallback_model ?? null;
-  const setModel = useCallback(
-    (value: string | null) => {
-      setModelDraft(value);
-      setModelRepicked(fallbackModel !== null);
-    },
-    [fallbackModel],
-  );
+  const setModel = useCallback((value: string | null) => setModelPick(pickModel(value, fallbackModel)), [fallbackModel]);
 
   // ── env editing mutators ──────────────────────────────────────────────────
   const setExistingEnvOp = useCallback((key: string, op: EnvKeyOp) => {
@@ -533,7 +529,7 @@ export function useSessionSettings(
     transportSwitchAvailable,
     permissionMode,
     model,
-    switchBack: modelRepicked && fallbackModel !== null,
+    switchBack: switchesBack(modelPick, fallbackModel),
     effort,
     accountProfileId,
     usageSelection,

@@ -1,6 +1,6 @@
 import pytest
 
-from waypoint.backends.pane_text import blank_ghost
+from waypoint.backends.pane_text import blank_ghost, strip_ansi
 
 
 @pytest.mark.parametrize(
@@ -59,3 +59,11 @@ def test_blank_ghost_keeps_every_kind_of_line_break() -> None:
     screen = "one\x1b[2m\u2028ghost\x85\x1b[0mtwo"
 
     assert blank_ghost(screen).splitlines() == ["one", "     ", "two"]
+
+
+@pytest.mark.parametrize("end", ["\x07", "\x1b\\"], ids=["bel", "string-terminator"])
+def test_hyperlinks_leave_only_their_text(end: str) -> None:
+    screen = f"see \x1b]8;id=1;https://example.com/a{end}the page\x1b]8;;{end} now"
+
+    assert strip_ansi(screen) == "see the page now"
+    assert blank_ghost(screen) == "see the page now"

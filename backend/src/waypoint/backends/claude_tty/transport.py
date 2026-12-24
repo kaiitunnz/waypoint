@@ -175,7 +175,9 @@ class ClaudeTtyTransport(TmuxTransport):
         snapshot = await self.adapter.capture_snapshot(target)
         if (before := pane_dialog.composer_input(snapshot)) is None:
             raise InputBlockedError()
-        before = await self._remove_returned_input(session, target, confirmer, before)
+        before = await self._remove_returned_input(
+            session, target, confirmer, snapshot, before
+        )
         unsubmitted = self._plugin.unsubmitted
         occupied = self._holds_stranded(session.id, before)
         if before.holds_message(payload) or (
@@ -208,13 +210,14 @@ class ClaudeTtyTransport(TmuxTransport):
         session: SessionRecord,
         target: str,
         confirmer: PaneSubmitConfirming,
+        snapshot: str,
         typed: pane_dialog.ComposerInput,
     ) -> pane_dialog.ComposerInput:
         """Delete the text a stopped turn left in the composer, while it holds
-        exactly that; what the human has edited there is theirs. Returns what the
-        composer then holds."""
+        exactly that; what the human has edited there is theirs. ``snapshot`` is
+        the pane ``typed`` was read from. Returns what the composer then holds."""
         if (models := self._plugin.model_dialogs(session.id)) is not None:
-            await models.settle_before_send(await self.adapter.capture_snapshot(target))
+            await models.settle_before_send(snapshot)
         fresh = self._runtime.storage.get_session(session.id)
         if fresh is None:
             return typed

@@ -190,6 +190,80 @@ def test_walk_files_honors_visit_cap(tmp_path: Path) -> None:
     assert len(found) <= 4
 
 
+def _touch(root: Path, *rels: str) -> None:
+    for rel in rels:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+
+
+def test_walk_files_skips_bulky_dirs(tmp_path: Path) -> None:
+    _touch(
+        tmp_path,
+        "src/app.py",
+        "dist/bundle.js",
+        "target/notes.txt",
+        "web/node_modules/pkg/index.js",
+        "src/__pycache__/app.pyc",
+        "env/pyvenv.cfg",
+        "env/lib/site.py",
+        "rust/target/CACHEDIR.TAG",
+        "rust/target/debug/out",
+        "conda/conda-meta/history",
+        "conda/bin/tool",
+    )
+
+    found, truncated = walk_files(tmp_path)
+
+    assert sorted(found) == ["dist/bundle.js", "src/app.py", "target/notes.txt"]
+    assert truncated is False
+
+
+def test_walk_files_keeps_a_marked_root(tmp_path: Path) -> None:
+    _touch(tmp_path, "pyvenv.cfg", "lib/site.py")
+
+    found, _ = walk_files(tmp_path)
+
+    assert sorted(found) == ["lib/site.py", "pyvenv.cfg"]
+
+
+def test_walk_files_reads_overlapping_roots_once(tmp_path: Path) -> None:
+    _touch(tmp_path, "a/b/c.log", "cache/CACHEDIR.TAG", "cache/3/data", "x.log")
+
+    found, truncated = walk_files(
+        tmp_path,
+        roots=["a", "a/b", "a/b/c.log", "cache", "cache/3", "x.log", "gone.log"],
+        exclude={"x.log"},
+    )
+
+    assert found == ["a/b/c.log"]
+    assert truncated is False
+
+
+def test_walk_files_cap_keeps_shallow_files_of_every_root(tmp_path: Path) -> None:
+    _touch(tmp_path, *(f"big/deep/f{i}" for i in range(10)), "notes/todo.md")
+
+    found, truncated = walk_files(tmp_path, roots=["big", "notes"], visit_cap=3)
+
+    assert "notes/todo.md" in found
+    assert truncated is True
+
+
+def test_walk_files_symlinks(tmp_path: Path) -> None:
+    _touch(tmp_path, "real/file.txt")
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    (tmp_path / "real" / "loop").symlink_to(tmp_path)
+    (tmp_path / "file-link").symlink_to(tmp_path / "real" / "file.txt")
+
+    assert walk_files(tmp_path)[0] == ["real/file.txt"]
+
+    found, truncated = walk_files(tmp_path, follow_symlinks=True)
+
+    # The linked folder is listed beside the real one, and the loop ends.
+    assert sorted(found) == ["file-link", "link/file.txt", "real/file.txt"]
+    assert truncated is False
+
+
 def test_resolve_in_base_rejects_parent_traversal(tmp_path: Path) -> None:
     with pytest.raises(WorkspacePathError):
         resolve_in_base(tmp_path, "../outside.txt")

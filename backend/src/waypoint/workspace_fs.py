@@ -85,6 +85,20 @@ class WorkspaceFilesystem(ABC):
             ),
         )
 
+    async def list_ignored(self, base: str) -> WalkResult:
+        try:
+            result = await self._call(
+                "list_ignored",
+                base=base,
+                denylist=self._denylist,
+                follow_symlinks=self._follow,
+            )
+        except OSError as exc:
+            raise WorkspaceUnavailableError(
+                f"cannot list ignored files: {exc}"
+            ) from exc
+        return cast(WalkResult, result)
+
     async def resolve(
         self, base: str, rel: str, must_exist: bool = True
     ) -> ResolvedPath:

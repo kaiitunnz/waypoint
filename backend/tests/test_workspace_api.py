@@ -392,6 +392,51 @@ async def test_find_returns_ranked_matches(
     assert "readme.md" not in matches  # non-matching paths are dropped
 
 
+async def test_find_ignored_lists_once_per_key(
+    tmp_path: Path, target: SshLaunchTargetConfig | None
+) -> None:
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    _init_repo(workspace)
+    (workspace / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (workspace / "first.log").write_text("x\n", encoding="utf-8")
+    (workspace / "secret.pem.log").write_text("x\n", encoding="utf-8")  # denied
+    (workspace / "catalog.py").write_text("x\n", encoding="utf-8")  # not ignored
+    app, token = _app(
+        tmp_path, workspace, target, settings_kw={"workspace_denylist": ["*.pem.*"]}
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    url = "/api/sessions/s1/workspace/find/ignored"
+
+    async with _client(app) as client:
+
+        async def find(listing: str, q: str = "log") -> dict[str, Any]:
+            resp = await client.get(
+                url, params={"q": q, "listing": listing}, headers=headers
+            )
+            assert resp.status_code == 200
+            return resp.json()
+
+        first = await find("a")
+        (workspace / "later.log").write_text("x\n", encoding="utf-8")
+        same_key = await find("a")
+        new_key = await find("b")
+        by_path = await find("b", "later.log")
+        blank = await find("c", " ")
+        unauthorized = await client.get(url, params={"q": "log"})
+
+    assert first == {
+        "matches": [{"path": "first.log", "kind": "file"}],
+        "truncated": False,
+        "capped": False,
+    }
+    assert same_key == first
+    assert [m["path"] for m in new_key["matches"]] == ["first.log", "later.log"]
+    assert [m["path"] for m in by_path["matches"]] == ["later.log"]
+    assert blank["matches"] == []
+    assert unauthorized.status_code == 401
+
+
 async def test_unknown_or_disabled_target_is_unavailable_not_local(
     tmp_path: Path,
 ) -> None:

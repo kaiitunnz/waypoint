@@ -170,6 +170,7 @@ from waypoint.workspace_fs import (
     WorkspaceUnavailableError,
 )
 from waypoint.workspace_git import git_file_diff, git_list_files, git_status
+from waypoint.workspace_ignored import IgnoredListingCache
 from waypoint.workspace_preview import (
     WorkspaceFileTooLargeError,
     WorkspacePathError,
@@ -934,6 +935,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content_bytes=len(content.encode("utf-8")) if content else 0,
         )
 
+    ignored_listings = IgnoredListingCache()
+
     def _workspace_fs(launch_target_id: str | None) -> WorkspaceFilesystem:
         denylist = context.settings.workspace_denylist
         follow = context.settings.workspace_follow_symlinks
@@ -1035,6 +1038,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "matches": [{"path": path, "kind": "file"} for path in matches],
             "truncated": walk_truncated or rank_truncated,
+        }
+
+    @app.get("/api/sessions/{session_id}/workspace/find/ignored")
+    async def workspace_find_ignored(
+        session_id: str,
+        _: Annotated[str, Depends(token_dependency())],
+        q: Annotated[str, Query()] = "",
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        listing: Annotated[str, Query(max_length=64)] = "",
+    ) -> Any:
+        session, fs, base = _workspace(session_id)
+        query = q.strip()
+        if not query:
+            return {"matches": [], "truncated": False, "capped": False}
+        async with _workspace_errors():
+            listed = await ignored_listings.get(
+                (session.launch_target_id, base),
+                listing,
+                lambda: fs.list_ignored(base),
+            )
+        matches, rank_truncated = await asyncio.to_thread(
+            rank_files,
+            query,
+            listed["paths"],
+            context.settings.workspace_denylist,
+            limit,
+        )
+        return {
+            "matches": [{"path": path, "kind": "file"} for path in matches],
+            "truncated": listed["truncated"] or rank_truncated,
+            "capped": listed["truncated"],
         }
 
     @app.get("/api/sessions/{session_id}/workspace/file")

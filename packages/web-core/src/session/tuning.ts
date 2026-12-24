@@ -81,6 +81,12 @@ export function restartFields(session: SessionRecord | null, catalog: BackendCat
   };
 }
 
+// Whether a pick of `model` (null for the default) leaves the session as it is.
+// While another model runs, a pick of the chosen one switches back.
+export function modelPickIsNoop(session: SessionRecord, model: string | null): boolean {
+  return model === (session.model ?? null) && !session.fallback_model;
+}
+
 export function changeInterruptsTurn(session: SessionRecord, catalog: BackendCatalog): boolean {
   const interrupts = catalog.byId(session.backend)?.capabilities.settings_change_interrupts_turn;
   return Boolean(interrupts) && (session.status === "running" || session.status === "waiting_input");

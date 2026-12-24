@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 
 import { isAuthError, setSessionEffort, setSessionModel, setSessionPermissionMode } from "../api";
 import type { BackendCatalog } from "../backends";
-import { changeInterruptsTurn, type TuningField } from "../session/tuning";
+import { changeInterruptsTurn, modelPickIsNoop, type TuningField } from "../session/tuning";
 import type { SessionRecord } from "../types";
 
 const FIELD_NAMES: Record<TuningField, string> = { mode: "permission mode", model: "model", effort: "effort" };
@@ -88,8 +88,7 @@ export function useSessionTuning({
   const changeModel = useCallback(
     async (model: string, confirmed = false) => {
       const cleaned = model.trim() || null;
-      // While another model runs, a pick of the chosen one switches back.
-      if (!session || (cleaned === (session.model ?? null) && !session.fallback_model)) return;
+      if (!session || modelPickIsNoop(session, cleaned)) return;
       await change(
         "model",
         confirmed,

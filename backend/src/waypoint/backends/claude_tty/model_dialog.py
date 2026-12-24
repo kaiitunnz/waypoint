@@ -17,6 +17,7 @@ from waypoint.backends.events import (
     INTERACTION_METADATA_KEY,
     InteractionChoice,
     InteractionEnvelope,
+    mark_important,
 )
 from waypoint.backends.pane_text import compact_as_typed, strip_whitespace
 from waypoint.questions import ASK_USER_QUESTION_TOOL, QUESTION_PARKS_TURN_KEY
@@ -401,5 +402,6 @@ class ModelDialogWatcher:
             self._session_id,
             f"Claude stopped without answering this message:\n{text}",
             status=settled,
+            metadata=mark_important({}),
         )
         return text

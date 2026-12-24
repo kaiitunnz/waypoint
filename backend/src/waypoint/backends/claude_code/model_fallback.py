@@ -15,6 +15,7 @@ from waypoint.backends.claude_code.models import (
     merge_model_catalogue,
     observe_claude_model,
 )
+from waypoint.backends.events import mark_important
 from waypoint.schemas import BackendModelOption, find_model_option
 
 if TYPE_CHECKING:
@@ -95,11 +96,13 @@ async def record_model_switch(
     await runtime._record_system_event(
         session_id,
         switch_note(runtime, session.backend, switch),
-        metadata={
-            "method": _MODEL_SWITCH_METHOD,
-            "previous_model": catalogue_model_id(switch.original),
-            "current_model": running,
-        },
+        metadata=mark_important(
+            {
+                "method": _MODEL_SWITCH_METHOD,
+                "previous_model": catalogue_model_id(switch.original),
+                "current_model": running,
+            }
+        ),
     )
     return running
 

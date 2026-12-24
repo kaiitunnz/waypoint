@@ -247,6 +247,32 @@ async def test_restart_rebuilds_resume_flags_preserving_custom_args() -> None:
     assert captured["start_at_end"] is True
 
 
+@pytest.mark.parametrize(
+    "model, settings, launched",
+    [
+        ("opus", {"model": "opus"}, "opus"),
+        ("opus", {"effort": "high"}, "opus"),
+        (None, {"effort": "high"}, "default"),
+    ],
+    ids=["picked-again", "effort", "default"],
+)
+async def test_restart_during_a_switch_goes_back_to_the_chosen_model(
+    model: str | None, settings: dict[str, str], launched: str
+) -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    session = _make_session(model=model)
+    session.fallback_model = "claude-opus-5"
+    runtime, _ = _restart_runtime(session)
+
+    result = await plugin._restart_with_args(runtime, session, **settings)
+
+    assert result is True
+    built_args = runtime._command_for_backend.call_args.args[1]
+    assert built_args[built_args.index("--model") + 1] == launched
+    assert runtime.storage.update_session.call_args.kwargs["fallback_model"] is None
+
+
 async def test_restore_reconstructs_custom_args_when_launch_args_absent() -> None:
     # Transport-switch handoff: the runtime resets transport_state to the neutral
     # {thread_id} (no launch_args). claude_tty restore must fall back to the
@@ -311,6 +337,20 @@ async def test_reconnect_pins_controls_from_session_fields() -> None:
     ]
     state = runtime.storage.update_session.call_args.kwargs["transport_state"]
     assert state["launch_args"] == built_args
+
+
+async def test_reconnect_during_a_switch_pins_the_chosen_model() -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    session = _make_session(status=SessionStatus.EXITED, model="opus")
+    session.fallback_model = "claude-opus-5"
+    runtime, _ = _restart_runtime(session)
+
+    await plugin.restore_session(runtime, session)
+
+    built_args = runtime._command_for_backend.call_args.args[1]
+    assert built_args[built_args.index("--model") + 1] == "opus"
+    assert runtime.storage.update_session.call_args.kwargs["fallback_model"] is None
 
 
 async def test_reconnect_new_thread_pins_controls() -> None:

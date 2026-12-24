@@ -147,6 +147,7 @@ import {
   usePendingQuestionSnapshot,
 } from "@/components/AskQuestion";
 import { useAskQuestionState } from "@waypoint/web-core/hooks/useAskQuestionState";
+import { useReturnedDraft } from "@waypoint/web-core/hooks/useReturnedDraft";
 import { PendingQuestionDock } from "@/components/PendingQuestionDock";
 import { TaskProgressDock } from "@/components/TaskProgressDock";
 import { SideQuestionDock } from "@/components/SideQuestionDock";
@@ -2184,7 +2185,7 @@ const ReplyComposer = memo(function ReplyComposer({
   filesOpen,
   onFilesOpenChange,
 }: ReplyComposerProps) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useReturnedDraft(host, sessionId);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attachments = useAttachments({ host, token, sessionId, onError });
   useFileDropTarget(

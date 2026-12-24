@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { draftStore } from "../session/draftStore";
 import { DraftWriter } from "../session/draftWriter";
+import { openComposer } from "../session/returnedInput";
 
 // A field's text with its stored copy. The text is read once when the field mounts, so the caller mounts
 // the field again for another session. A change costs a ref write and a timer reset, with no storage; the
@@ -30,6 +31,8 @@ export function useSessionDraft(host: string, sessionId: string) {
       own.dispose();
     };
   }, [host, sessionId]);
+
+  useEffect(() => openComposer(host, sessionId, (text) => setDraft((current) => current || text)), [host, sessionId]);
 
   useEffect(() => {
     latest.current = draft;

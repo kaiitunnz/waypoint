@@ -13,6 +13,7 @@ import {
   type AskQuestionEvidence,
   type AskQuestionResolution,
 } from "../session/askQuestion";
+import { keepReturnedInput } from "../session/returnedInput";
 import type { EventRecord, PendingQuestionsSnapshot } from "../types";
 
 export type AskOperation = "send" | "cancel";
@@ -190,7 +191,8 @@ export function useAskQuestionState({
         run(
           toolUseId,
           "send",
-          () => answerAskQuestion(host, token, sessionId, text, toolUseId, answers),
+          () =>
+            keepReturnedInput(host, sessionId, answerAskQuestion(host, token, sessionId, text, toolUseId, answers)),
           "failed to send answer",
         ),
       cancel: (toolUseId) =>

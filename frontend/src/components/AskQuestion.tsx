@@ -187,7 +187,7 @@ export function AskQuestionForm({
             disabled={!actionable || busy}
           />
         )}
-        {actionable ? (
+        {actionable && !entry.optionsOnly ? (
           freeText || draft.notesOpen[index] ? (
             <div className="ask-question-note">
               <textarea

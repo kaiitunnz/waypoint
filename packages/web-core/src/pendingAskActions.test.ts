@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as api from "./api";
+import { openComposer } from "./session/returnedInput";
 import {
   answerQuestion,
   answersScreenDialog,
@@ -438,6 +439,20 @@ describe("answering and deciding", () => {
       "tu1",
       [{ question: "Which fix should I ship?", answer: "Retry on conflict" }],
     );
+  });
+
+  it("hands a returned message to the session's composer", async () => {
+    vi.mocked(api.answerAskQuestion).mockResolvedValueOnce("the message");
+    const taken: string[] = [];
+    const close = openComposer("h", "s1", (text) => taken.push(text));
+    const ask = {
+      ...base,
+      kind: "question",
+      question: { tool_use_id: "tu1", questions: [prompt()] },
+    } as unknown as PendingQuestionAsk;
+    await answerQuestion("h", "t", ask, [{ labels: ["Retry on conflict"], other: "" }]);
+    close();
+    expect(taken).toEqual(["the message"]);
   });
 
   it("refuses to send an unanswered question", async () => {

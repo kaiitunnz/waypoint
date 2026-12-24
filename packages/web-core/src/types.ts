@@ -267,6 +267,8 @@ export interface SessionRecord {
   // which is the user's selection (e.g. the alias "sonnet") and is what
   // relaunch/set-model send. Prefer this for display when present.
   resolved_model?: string | null;
+  // The model running because the agent switched away from `model` by itself; `model` stays the choice.
+  fallback_model?: string | null;
   effort?: string | null;
   context_usage?: SessionContextUsage | null;
   session_token_usage?: SessionTokenUsage | null;
@@ -696,6 +698,8 @@ export interface PendingAskPrompt {
   header: string | null;
   multi_select: boolean;
   options: PendingAskOption[];
+  // Only a listed option answers it, so no free-text answer is offered.
+  options_only?: boolean;
 }
 
 // Answered with POST /api/sessions/{id}/answer-question or .../cancel-question.

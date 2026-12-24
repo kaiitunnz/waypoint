@@ -14,9 +14,11 @@ from dataclasses import dataclass
 from waypoint.workspace_preview import WalkResult
 
 # A workspace is its launch target and directory.
-Workspace = tuple[str | None, str]
+type Workspace = tuple[str | None, str]
 
+# Listings kept, the least recently asked for dropped first.
 MAX_WORKSPACES = 8
+# First sightings of keys kept; a forgotten key costs one more listing.
 MAX_KEYS = 256
 
 
@@ -25,12 +27,16 @@ class _Listing:
     started: int
     """Order of this listing's start among all key sightings and starts."""
     task: asyncio.Task[WalkResult]
+    """The listing itself, running or done."""
 
 
 class IgnoredListingCache:
     def __init__(self) -> None:
+        # Orders key sightings and listing starts against each other.
         self._clock = itertools.count()
+        # The latest listing of each workspace.
         self._listings: OrderedDict[Workspace, _Listing] = OrderedDict()
+        # When each workspace first saw each key.
         self._keys: OrderedDict[tuple[Workspace, str], int] = OrderedDict()
 
     async def get(

@@ -3,7 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from waypoint.workspace_fs import WorkspaceFilesystem
+from waypoint.workspace_fs import (
+    LocalWorkspaceFilesystem,
+    WorkspaceFilesystem,
+    WorkspaceUnavailableError,
+)
 from waypoint.workspace_git import (
     git_file_diff,
     git_list_files,
@@ -296,6 +300,40 @@ async def test_list_ignored_where_git_names_the_workspace_itself(
     listed = await workspace_fs.list_ignored(str(tmp_path / "only" / "logs"))
 
     assert listed["paths"] == ["build.log"]
+
+
+def _fake_git(
+    monkeypatch: pytest.MonkeyPatch, tracked: bytes, listing: tuple[int, bytes]
+) -> None:
+    """Answers the ignored listing's git commands in place of git."""
+
+    def run(base: str, commands: list[list[str]]) -> list[tuple[int, bytes]]:
+        if commands[0][0] == "rev-parse":
+            return [(0, b"true\n"), (0, tracked), (1, b"")]
+        return [listing]
+
+    monkeypatch.setattr("waypoint.workspace_preview.run_git_commands", run)
+
+
+async def test_list_ignored_fails_when_git_cannot_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_git(monkeypatch, b"", (128, b""))
+
+    with pytest.raises(WorkspaceUnavailableError):
+        await LocalWorkspaceFilesystem([], False).list_ignored(str(tmp_path))
+
+
+async def test_list_ignored_drops_tracked_files_of_a_listed_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An older git may name a folder that holds a tracked file.
+    _touch(tmp_path, "tmp/kept.md", "tmp/new.md")
+    _fake_git(monkeypatch, b"tmp/kept.md\0", (0, b"tmp/\0"))
+
+    listed = await LocalWorkspaceFilesystem([], False).list_ignored(str(tmp_path))
+
+    assert listed["paths"] == ["tmp/new.md"]
 
 
 async def test_list_ignored_outside_a_repo_is_empty(

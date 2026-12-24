@@ -14,7 +14,6 @@ import json
 import os
 import subprocess
 import sys
-from collections import deque
 from collections.abc import Callable, Sequence, Set
 from pathlib import Path
 from typing import Any, Literal, TypedDict
@@ -227,8 +226,7 @@ def _has_symlink_component(base_resolved: Path, target: Path) -> bool:
 # tree.
 WALK_VISIT_CAP = 20000
 
-# Directories the file searches leave out: dependency trees, virtual
-# environments and caches, by name or by the marker each one holds.
+# Dependency trees and caches the walk leaves out by name.
 BULKY_DIR_NAMES = frozenset(
     {
         ".cache",
@@ -245,6 +243,8 @@ BULKY_DIR_NAMES = frozenset(
         "node_modules",
     }
 )
+# Files or folders that mark a directory as a cache or a virtual environment,
+# which the walk leaves out whatever its name.
 BULKY_DIR_MARKERS = frozenset({"CACHEDIR.TAG", "conda-meta", "pyvenv.cfg"})
 
 
@@ -273,18 +273,23 @@ def walk_files(
     exclude: Set[str] = frozenset(),
 ) -> tuple[list[str], bool]:
     # Walks ``roots`` (``base``-relative files and directories, ``""`` for
-    # ``base`` itself) breadth-first, so that under the cap one deep folder
-    # does not starve the rest. Returns ``base``-relative file paths outside
-    # ``exclude`` and whether the visit cap was hit. Denied and bulky
+    # ``base`` itself) one depth at a time, so that under the cap a deep folder
+    # does not starve a shallower one. Returns ``base``-relative file paths
+    # outside ``exclude`` and whether the visit cap was hit. Denied and bulky
     # directories are never descended.
     top = str(base.expanduser().resolve())
     out: list[str] = []
     seen_files: set[str] = set()
     seen_dirs: set[str] = set()
     bulky_ancestors: dict[str, bool] = {}
-    # Each directory carries the identities of those above it, which stops a
-    # followed symlink from looping.
-    queue: deque[tuple[str, frozenset[tuple[int, int]]]] = deque()
+    # What is left to visit, by depth: directories with the identities of those
+    # above them, which stops a followed symlink from looping, and ``None`` for
+    # a root that is a file.
+    levels: dict[int, list[tuple[str, frozenset[tuple[int, int]] | None]]] = {}
+
+    def enqueue(rel: str, above: frozenset[tuple[int, int]] | None) -> None:
+        depth = rel.count("/") + 1 if rel else 0
+        levels.setdefault(depth, []).append((rel, above))
 
     def add_dir(rel: str, above: frozenset[tuple[int, int]]) -> None:
         if rel in seen_dirs or (rel and is_denied(rel, denylist)):
@@ -299,7 +304,7 @@ def walk_files(
             if identity in above:
                 return
             above = above | {identity}
-        queue.append((rel, above))
+        enqueue(rel, above)
 
     def add_file(rel: str) -> bool:
         # ``False`` once the cap is spent.
@@ -332,31 +337,37 @@ def walk_files(
         if os.path.isdir(path):
             if parts[-1] not in BULKY_DIR_NAMES:
                 add_dir(root, frozenset())
-        elif os.path.lexists(path) and not add_file(root):
-            return out, True
+        elif os.path.lexists(path):
+            enqueue(root, None)
 
-    while queue:
-        rel, above = queue.popleft()
-        try:
-            with os.scandir(os.path.join(top, rel)) as scan:
-                entries = list(scan)
-        except OSError:
-            continue
-        if rel and any(entry.name in BULKY_DIR_MARKERS for entry in entries):
-            continue
-        for entry in entries:
-            child = f"{rel}/{entry.name}" if rel else entry.name
-            if not follow_symlinks and entry.is_symlink():
+    depth = 0
+    while levels:
+        for rel, above in levels.pop(depth, []):
+            if above is None:
+                if not add_file(rel):
+                    return out, True
                 continue
             try:
-                is_dir = entry.is_dir()
+                with os.scandir(os.path.join(top, rel)) as scan:
+                    entries = list(scan)
             except OSError:
-                is_dir = False
-            if is_dir:
-                if entry.name not in BULKY_DIR_NAMES:
-                    add_dir(child, above)
-            elif not add_file(child):
-                return out, True
+                continue
+            if rel and any(entry.name in BULKY_DIR_MARKERS for entry in entries):
+                continue
+            for entry in entries:
+                child = f"{rel}/{entry.name}" if rel else entry.name
+                if not follow_symlinks and entry.is_symlink():
+                    continue
+                try:
+                    is_dir = entry.is_dir()
+                except OSError:
+                    is_dir = False
+                if is_dir:
+                    if entry.name not in BULKY_DIR_NAMES:
+                        add_dir(child, above)
+                elif not add_file(child):
+                    return out, True
+        depth += 1
     return out, False
 
 

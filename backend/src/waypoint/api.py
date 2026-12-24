@@ -1042,6 +1042,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/sessions/{session_id}/workspace/find/ignored")
     async def workspace_find_ignored(
+        request: Request,
         session_id: str,
         _: Annotated[str, Depends(token_dependency())],
         q: Annotated[str, Query()] = "",
@@ -1058,6 +1059,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 listing,
                 lambda: fs.list_ignored(base),
             )
+        # A handler outlives its client, and every ask dropped during a listing
+        # resumes when it lands: rank for none of those.
+        if await request.is_disconnected():
+            return {"matches": [], "truncated": False, "capped": False}
         matches, rank_truncated = await asyncio.to_thread(
             rank_files,
             query,

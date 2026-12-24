@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -241,12 +242,33 @@ def test_walk_files_reads_overlapping_roots_once(tmp_path: Path) -> None:
 
 
 def test_walk_files_cap_keeps_shallow_files_of_every_root(tmp_path: Path) -> None:
-    _touch(tmp_path, *(f"big/deep/f{i}" for i in range(10)), "notes/todo.md")
+    deep = [f"{root}/d/f{i}" for root in ("a", "b") for i in range(10)]
+    _touch(tmp_path, "a/top.md", "b/top.md", *deep)
 
-    found, truncated = walk_files(tmp_path, roots=["big", "notes"], visit_cap=3)
+    found, truncated = walk_files(tmp_path, roots=["a", "b"], visit_cap=4)
 
-    assert "notes/todo.md" in found
+    assert {"a/top.md", "b/top.md"} <= set(found)
     assert truncated is True
+
+
+def test_walk_files_cap_takes_shallow_folders_before_deeper_listed_files(
+    tmp_path: Path,
+) -> None:
+    loose = ["src/a.o", "src/b.o", "src/c.o"]
+    _touch(tmp_path, "tmp/notes.md", *loose)
+
+    found, truncated = walk_files(tmp_path, roots=[*loose, "tmp"], visit_cap=2)
+
+    assert "tmp/notes.md" in found
+    assert truncated is True
+
+
+def test_walk_files_leaves_out_names_that_are_not_utf8(tmp_path: Path) -> None:
+    _touch(tmp_path, "good.log")
+    with open(os.fsencode(tmp_path) + b"/bad\xff.log", "wb"):
+        pass
+
+    assert walk_files(tmp_path) == (["good.log"], False)
 
 
 def test_walk_files_symlinks(tmp_path: Path) -> None:

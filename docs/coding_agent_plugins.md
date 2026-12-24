@@ -600,10 +600,10 @@ it as `returned_input`.
 An agent that keeps working after it asks gets a stand-in card instead of a
 parked request: its plugin delivers the answer as an ordinary message and
 records it with `runtime.questions.record_answer` inside the operation, and its
-`decline_question` sends nothing and returns `AGENT_IDLE`. `claude_tty` and
-Codex work this way and declare `question_parks_turn = False`; Codex's
-`request_user_input_async` mapping lives in
-[`codex/questions.py`](../backend/src/waypoint/backends/codex/questions.py).
+`decline_question` sends nothing and returns `AGENT_IDLE`. `claude_tty` (for
+`AskUserQuestion` popups) and Codex work this way and declare
+`question_parks_turn = False`; Codex's `request_user_input_async` mapping lives
+in [`codex/questions.py`](../backend/src/waypoint/backends/codex/questions.py).
 
 An `IDLE` written through the adapter-event sink, `_record_system_event`, or
 `update_session_fields` is stored as `WAITING_INPUT` while any `ACTIONABLE`
@@ -613,12 +613,13 @@ settling to the runtime. A plugin whose agent replaces its conversation
 `runtime.questions.close_open`.
 
 A plugin declares `question_parks_turn` true when the agent's turn blocks on an
-open question (claude_code, OpenCode). A single card that blocks the turn of an
-agent that otherwise does not sets `parks_turn` in its event metadata. For a
-stand-in agent with no pending approval, a settled wait also sets the session's
-`awaiting_answer`: the turn ended and the session is safe to message. A status
-change or an approval request clears it; a plugin rolling a status back after a
-failed send uses `storage.restore_status`.
+open question (claude_code, OpenCode). A card that blocks the turn of an agent
+declaring it false sets `parks_turn` in its event metadata, as a `claude_tty`
+safeguard dialog's does. For a stand-in agent with no pending approval and no
+such card open, a settled wait also sets the session's `awaiting_answer`: the
+turn ended and the session is safe to message. A status change or an approval
+request clears it; a plugin rolling a status back after a failed send uses
+`storage.restore_status`.
 
 ### Approval requests and plans
 
@@ -1104,8 +1105,9 @@ paused" once switching is off.
 
 A switch, reported by a `model_refusal_fallback` record, leaves the session's
 `model` as the chosen one, records the running one in `fallback_model`, and adds
-one note. A reply from another model or a model change through Waypoint clears
-it. A `/model` pick in the terminal clears it too, and becomes the chosen model.
+one note. A reply from another model, or a model change or relaunch through
+Waypoint, clears it. A `/model` pick in the terminal clears it too, and becomes
+the chosen model.
 
 A session with no chosen model takes the one Claude switched from as its chosen
 model. Setting the chosen model again switches back, restarting a `claude_tty`

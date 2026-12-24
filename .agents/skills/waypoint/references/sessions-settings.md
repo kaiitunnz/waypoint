@@ -8,6 +8,12 @@ transport, account profile, launch args/config/env, and usage-limit source (see
 `--transport` cannot be combined with `--permission-mode` / `--model` /
 `--effort`.
 
+## Switching back from a fallback model
+
+A session whose `fallback_model` is set runs that model instead of its chosen one,
+as when Claude's safeguards switch it. Set the chosen `model` again to switch
+back: `--model <model>`, or `--clear-model` where `model` is null.
+
 ## The restart-consent rule
 
 Some changes apply live; others restart the agent process and resume it (an

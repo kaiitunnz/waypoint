@@ -588,6 +588,12 @@ session status; on `FAILED` it records nothing. `answer_question` holds
 until the answer event is persisted; a concurrent operation on the same request
 gets a 409. Provider-originated endings must carry the request id (OpenCode's
 `form.replied` / `form.cancelled` normalize to correlated closure notes).
+
+A question whose input carries `optionsOnly: true` is answered by one of its
+labels alone: clients offer no free-text answer, and the plugin refuses one. Text
+an answer makes the agent hand back unsent goes to
+`runtime.questions.hand_back(session_id, text)`, and the answer response returns
+it as `returned_input`.
 Without the protocol the tracker closes the session's open questions and
 rejects cancels.
 
@@ -1087,17 +1093,22 @@ paused" once switching is off.
   A dialog answered in the terminal closes its card, and a restarted backend
   adopts the open card.
 - An answer that ends the turn (staying, editing the prompt, or cancelling)
-  leaves the session idle. Claude puts the message back in its input box.
-  Waypoint quotes it in a note, returns it as `returned_input` to the client that
+  leaves the session idle.
+- On staying or editing, Claude puts the message back in its input box. Waypoint
+  quotes it in a note, returns it as `returned_input` to the client that
   answered, and clears it before the next send while the box holds exactly that
   text.
 
 A switch, reported by a `model_refusal_fallback` record, leaves the session's
 `model` as the chosen one, records the running one in `fallback_model`, and adds
-one note. A reply from another model, a `/model` pick in the terminal, or a model
-change through Waypoint clears it. Relaunch, reconnect and fork pass the chosen
-model, or `--model default` where none is chosen. `claude_code`'s structured
-transport records a switch the same way.
+one note. A reply from another model or a model change through Waypoint clears
+it. A `/model` pick in the terminal clears it too, and becomes the chosen model.
+
+Setting the chosen model again (for Default, clearing the model) switches back,
+restarting a `claude_tty` session. Relaunch, reconnect and fork pass the chosen
+model; where none is chosen and Claude has switched the conversation's model they
+pass `--model default`, since a resume restores the switched one. `claude_code`'s
+structured transport records a switch the same way.
 
 `/clear` starts a new conversation in a new transcript, whose `derived-from`
 header record names the old thread with `via: "clear"`. After a `/clear` sent

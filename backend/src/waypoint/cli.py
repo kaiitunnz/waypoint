@@ -3722,7 +3722,9 @@ def sessions_answer_question(
     answer: Annotated[
         str,
         typer.Option(
-            "--answer", help="Free-text answer to the session's pending question."
+            "--answer",
+            help="Answer to the session's pending question: an option's label, "
+            "or text where the question takes it.",
         ),
     ],
     tool_use_id: Annotated[

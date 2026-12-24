@@ -99,6 +99,22 @@ def _restart_runtime(session: SessionRecord) -> tuple[MagicMock, MagicMock]:
     return runtime, target
 
 
+def _follow(runtime: MagicMock, session: SessionRecord) -> None:
+    """Apply what the plugin stores to ``session``, as the database would."""
+
+    def apply(_: str, **updates: Any) -> None:
+        for name, value in updates.items():
+            setattr(session, name, value)
+
+    runtime.storage.update_session.side_effect = apply
+    runtime.update_session_fields = AsyncMock(side_effect=apply)
+
+
+def _launched_model(runtime: MagicMock) -> str | None:
+    args = runtime._command_for_backend.call_args.args[1]
+    return args[args.index("--model") + 1] if "--model" in args else None
+
+
 def _stub_lifecycle(plugin: ClaudeTtyPlugin) -> dict[str, object]:
     captured: dict[str, object] = {}
 
@@ -281,14 +297,8 @@ async def test_restarts_before_a_reply_name_the_model_a_switch_recorded() -> Non
     _stub_lifecycle(plugin)
     session = _make_session(model=None)
     runtime, _ = _restart_runtime(session)
-
-    def apply(_: str, **updates: Any) -> None:
-        for name, value in updates.items():
-            setattr(session, name, value)
-
+    _follow(runtime, session)
     runtime.storage.get_session.return_value = session
-    runtime.storage.update_session.side_effect = apply
-    runtime.update_session_fields = AsyncMock(side_effect=apply)
     await record_model_switch(
         runtime, session.id, ModelSwitch("claude-opus-5-6", "claude-opus-5")
     )
@@ -297,23 +307,20 @@ async def test_restarts_before_a_reply_name_the_model_a_switch_recorded() -> Non
         session.status = SessionStatus.IDLE
         await plugin._restart_with_args(runtime, session, effort=effort)
 
-        built_args = runtime._command_for_backend.call_args.args[1]
-        assert built_args[built_args.index("--model") + 1] == "opus"
+        assert _launched_model(runtime) == "opus"
 
 
-def _follow(runtime: MagicMock, session: SessionRecord) -> None:
-    """Apply what the plugin stores to ``session``, as the database would."""
+async def test_a_switch_recorded_during_a_restart_is_named() -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    session = _make_session(model=None)
+    runtime, _ = _restart_runtime(session)
+    # What recording the switch writes, read while the pane is being killed.
+    runtime.tmux.kill_session.side_effect = lambda *_: setattr(session, "model", "opus")
 
-    def apply(_: str, **updates: Any) -> None:
-        for name, value in updates.items():
-            setattr(session, name, value)
+    await plugin._restart_with_args(runtime, session, effort="high")
 
-    runtime.storage.update_session.side_effect = apply
-
-
-def _launched_model(runtime: MagicMock) -> str | None:
-    args = runtime._command_for_backend.call_args.args[1]
-    return args[args.index("--model") + 1] if "--model" in args else None
+    assert _launched_model(runtime) == "opus"
 
 
 @pytest.mark.parametrize(
@@ -333,7 +340,6 @@ async def test_picking_the_default_names_it_until_a_reply(
     assert _launched_model(runtime) == "default"
     session.model = None
 
-    # One settings change after another, then a reconnect.
     session.status = SessionStatus.IDLE
     await plugin._restart_with_args(runtime, session, effort="high")
     assert _launched_model(runtime) == "default"
@@ -341,6 +347,11 @@ async def test_picking_the_default_names_it_until_a_reply(
     session.status, session.effort = SessionStatus.EXITED, "high"
     await plugin.restore_session(runtime, session)
     assert _launched_model(runtime) == "default"
+
+    # A reply records what runs as the chosen model.
+    session.status, session.model = SessionStatus.IDLE, "opus"
+    await plugin._restart_with_args(runtime, session, effort="low")
+    assert _launched_model(runtime) == "opus"
 
 
 async def test_a_session_with_no_model_that_nobody_picked_names_none() -> None:
@@ -574,6 +585,21 @@ async def test_launch_resumed_pane_kills_pane_on_post_start_failure() -> None:
 
     runtime.tmux.start_managed_session.assert_awaited_once()
     runtime.tmux.kill_session.assert_awaited_once_with(target.session)
+
+
+async def test_launch_resumed_pane_names_a_default_the_parent_picked() -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    parent = _make_session(
+        session_id="parent-1",
+        launch_args=["--resume", "thread-1", "--model", "default"],
+    )
+    new_session = _make_session(session_id="new-1", thread_id=None)
+    runtime, _ = _restart_runtime(new_session)
+
+    await plugin._launch_resumed_pane(runtime, parent, new_session, "fork-thread")
+
+    assert _launched_model(runtime) == "default"
 
 
 async def test_launch_resumed_pane_pins_controls_from_new_session() -> None:

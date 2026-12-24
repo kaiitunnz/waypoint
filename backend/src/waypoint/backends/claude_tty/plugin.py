@@ -1544,7 +1544,13 @@ class ClaudeTtyPlugin:
             stored_args if isinstance(stored_args, list) else []
         )
         flag_pairs = self._claude.launch_flags(
-            model=_relaunch_model(merged[0], stored_args, picked_default=model is None),
+            # Unasked, the model of the record as read again: a switch may have
+            # been recorded on it meanwhile.
+            model=_relaunch_model(
+                merged[0] if model is not _UNSET else session.model,
+                stored_args,
+                picked_default=model is None,
+            ),
             effort=merged[1],
             permission_mode=merged[2],
         )

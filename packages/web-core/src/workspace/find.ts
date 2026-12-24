@@ -64,10 +64,11 @@ export interface IgnoredAnswer extends FindAnswer {
 }
 
 // "Go to file" asks for the normal matches and the ignored ones apart, and they answer in any
-// order. The ignored answer on screen is always for the query of the normal one, so the second
-// group never shows above results still to come.
+// order. An ignored answer never shows before its normal one, so the second group never shows above
+// results still to come.
 export interface FindState {
   answer: FindAnswer | null;
+  // For the query of `answer`, or the last one while that is out.
   ignored: IgnoredAnswer | null;
   // An ignored answer that arrived before its normal one.
   held: IgnoredAnswer | null;
@@ -109,7 +110,10 @@ export function findReducer(state: FindState, event: FindEvent): FindState {
   switch (event.type) {
     case "answer": {
       const { query } = event.answer;
-      const ignored = state.held?.query === query ? state.held : state.ignored?.query === query ? state.ignored : null;
+      // The last group stays up until its successor arrives, as the previous matches do. Not above
+      // an empty list, where its first row would be highlighted and then change.
+      const last = event.answer.matches.length > 0 ? state.ignored : null;
+      const ignored = state.held?.query === query ? state.held : state.ignored?.query === query ? state.ignored : last;
       return { ...state, answer: event.answer, ignored, held: null, error: null, active: 0 };
     }
     case "error":
@@ -118,7 +122,7 @@ export function findReducer(state: FindState, event: FindEvent): FindState {
       const { answer, ignored, active } = state;
       if (answer?.query !== event.answer.query) return { ...state, held: event.answer };
       // A failed refresh keeps what the last one found.
-      if (event.answer.failure && ignored && !ignored.failure) return state;
+      if (event.answer.failure && ignored?.query === answer.query && !ignored.failure) return state;
       // The highlight moves only off an ignored row the new answer lists elsewhere or not at all.
       if (active < answer.matches.length) return { ...state, ignored: event.answer };
       const rows = allRows(answer, event.answer);

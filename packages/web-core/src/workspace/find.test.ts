@@ -111,11 +111,19 @@ describe("findReducer", () => {
     expect(paths(view(findReducer(early, answer("ab", "two"))).rows)).toEqual(["two", "tmp/ab"]);
   });
 
-  it("drops the group of an earlier query when new normal matches arrive", () => {
+  it("keeps the last group under new normal matches until its successor arrives", () => {
     const state = run(answer("a", "one"), ignored("a", ["tmp/a"]), answer("ab", "two"));
 
-    expect(paths(view(state).rows)).toEqual(["two"]);
-    expect(view(state).ignored).toMatchObject({ loading: true });
+    expect(paths(view(state).rows)).toEqual(["two", "tmp/a"]);
+    expect(highlighted(state)).toBe("two");
+    expect(paths(view(findReducer(state, ignored("ab", ["tmp/ab"]))).rows)).toEqual(["two", "tmp/ab"]);
+    expect(paths(view(findReducer(state, ignored("ab", [], { failure: "error" }))).rows)).toEqual(["two"]);
+  });
+
+  it("drops the group of an earlier query above an empty list", () => {
+    const state = run(answer("a", "one"), ignored("a", ["tmp/a"]), answer("ab"));
+
+    expect(view(state)).toMatchObject({ rows: [], ignored: { loading: true } });
   });
 
   it("keeps the group through a normal refresh of the same query", () => {

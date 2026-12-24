@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import { ApiError, fetchWorkspaceFind, fetchWorkspaceFindIgnored } from "../api";
-import { FIND_DEBOUNCE_MS, findReducer, findView, INITIAL_FIND_STATE, type FindView } from "../workspace/find";
+import { FIND_DEBOUNCE_MS, findReducer, findView, INITIAL_FIND_STATE, type FindView, type IgnoredAnswer } from "../workspace/find";
 
 export interface WorkspaceFindOptions {
   host: string;
@@ -29,8 +29,8 @@ export interface WorkspaceFind extends FindView {
 }
 
 // "Go to file": the server's ranked matches for the query, asked FIND_DEBOUNCE_MS after the last
-// keystroke, with the ignored files that match asked for beside them. The previous matches stay up
-// while the next ask is out, and the highlighted result starts over only once an answer arrives.
+// keystroke, and the ignored files that match, asked for apart. The previous matches stay up while
+// the next ask is out, and the highlighted result starts over only once a normal answer arrives.
 export function useWorkspaceFind({ host, token, sessionId, query, refreshSeq, listing }: WorkspaceFindOptions): WorkspaceFind {
   const [state, dispatch] = useReducer(findReducer, INITIAL_FIND_STATE);
   const [loading, setLoading] = useState(false);
@@ -38,6 +38,9 @@ export function useWorkspaceFind({ host, token, sessionId, query, refreshSeq, li
   useEffect(() => {
     dispatch({ type: "reset" });
   }, [host, sessionId]);
+
+  // The listing of ignored files that has answered once, after which asking it costs only a ranking.
+  const listed = useRef<string | null>(null);
 
   useEffect(() => {
     const q = query.trim();
@@ -47,50 +50,53 @@ export function useWorkspaceFind({ host, token, sessionId, query, refreshSeq, li
       return;
     }
     setLoading(true);
-    let cancelled = false;
-    const handle = window.setTimeout(() => {
-      void fetchWorkspaceFind(host, token, sessionId, q)
+    // Drops an overtaken ask, and aborts the one for ignored files: asks left waiting on a first
+    // listing would fill the browser's connections to the host and hold up the normal search.
+    const overtaken = new AbortController();
+    const { signal } = overtaken;
+    const asked = `${host} ${sessionId} ${listing}`;
+
+    const askMatches = () =>
+      fetchWorkspaceFind(host, token, sessionId, q)
         .then(({ matches, truncated }) => {
-          if (cancelled) return;
-          dispatch({ type: "answer", answer: { query: q, matches, truncated } });
+          if (!signal.aborted) dispatch({ type: "answer", answer: { query: q, matches, truncated } });
         })
         .catch((e) => {
-          if (cancelled) return;
-          dispatch({ type: "error", message: e instanceof Error ? e.message : "Search failed" });
+          if (!signal.aborted) dispatch({ type: "error", message: e instanceof Error ? e.message : "Search failed" });
         })
         .finally(() => {
-          if (!cancelled) setLoading(false);
+          if (!signal.aborted) setLoading(false);
         });
-    }, FIND_DEBOUNCE_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(handle);
-    };
-  }, [query, host, token, sessionId, refreshSeq]);
 
-  // The first listing takes seconds. An ask that is overtaken is aborted, since asks left waiting
-  // would fill the browser's connections to the host and hold up the normal search.
-  useEffect(() => {
-    const q = query.trim();
-    if (!q) return;
-    const controller = new AbortController();
-    const handle = window.setTimeout(() => {
-      void fetchWorkspaceFindIgnored(host, token, sessionId, q, listing, controller.signal)
-        .then(({ matches, truncated, capped }) => {
-          if (controller.signal.aborted) return;
-          dispatch({ type: "ignored", answer: { query: q, matches, truncated, capped, failure: null } });
-        })
+    const askIgnored = () => {
+      if (signal.aborted) return;
+      const answer = (result: Omit<IgnoredAnswer, "query">) => {
+        if (signal.aborted) return;
+        listed.current = asked;
+        dispatch({ type: "ignored", answer: { query: q, ...result } });
+      };
+      void fetchWorkspaceFindIgnored(host, token, sessionId, q, listing, signal)
+        .then((result) => answer({ ...result, failure: null }))
         .catch((e) => {
-          if (controller.signal.aborted) return;
           const failure = e instanceof ApiError && e.status === 404 ? "unsupported" : "error";
-          dispatch({ type: "ignored", answer: { query: q, matches: [], truncated: false, capped: false, failure } });
+          answer({ matches: [], truncated: false, capped: false, failure });
         });
+    };
+
+    const handle = window.setTimeout(() => {
+      // The two searches run together only while the files are being listed: ranking them beside
+      // the normal search would slow it, and their group waits for it in any case.
+      if (listed.current === asked) void askMatches().then(askIgnored);
+      else {
+        void askMatches();
+        askIgnored();
+      }
     }, FIND_DEBOUNCE_MS);
     return () => {
-      controller.abort();
+      overtaken.abort();
       window.clearTimeout(handle);
     };
-  }, [query, host, token, sessionId, listing]);
+  }, [query, host, token, sessionId, refreshSeq, listing]);
 
   const move = useCallback((index: number) => dispatch({ type: "move", index }), []);
 

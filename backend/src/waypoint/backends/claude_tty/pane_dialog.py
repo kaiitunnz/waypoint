@@ -1192,8 +1192,8 @@ class ModelDialog:
     text: str
     # The first switches models; the second ends the turn and keeps the model.
     options: tuple[InteractionChoice, InteractionChoice]
-    # Whether the highlight is on the popup's free-text row, where a digit is
-    # typed rather than picking a choice.
+    # Whether neither choice is highlighted: the popup's free-text row then
+    # takes a digit as text. Holding only blanks, that row reads as no row.
     on_text_row: bool
 
     @property
@@ -1270,7 +1270,7 @@ def _read_model_dialog(lines: list[str]) -> ModelDialog | None:
         title=title,
         text=_paragraphs(block[:first], columns(lines[top].rstrip())),
         options=(options[0], options[1]),
-        on_text_row=highlighted is not None and highlighted > len(options),
+        on_text_row=highlighted is None or highlighted > len(options),
     )
 
 

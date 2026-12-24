@@ -41,9 +41,11 @@ def screen(name: str) -> str:
 
 POPUP = screen("model_switch_popup.txt")
 PAUSED = screen("session_paused_ansi.txt")
-# The popup with the highlight moved to its free-text row, before and after typing.
-TEXT_ROW = POPUP.replace("❯ 1.", "  1.").replace("  3. Type", "❯ 3. Type")
+# The popup with its free-text row highlighted: untouched, typed on, and holding
+# only blanks.
+TEXT_ROW = screen("model_switch_popup_text_row.txt")
 TYPED_ROW = screen("model_switch_popup_free_text.txt")
+BLANK_ROW = screen("model_switch_popup_blank_row.txt")
 RETURNED = screen("returned_prompt_composer_ansi.txt")
 IDLE = screen("fallback_idle_composer_ansi.txt")
 RUNNING = screen("composer_light_queued.txt")
@@ -107,6 +109,8 @@ def test_the_dialogs_are_read_with_their_choices(
             "model_switch_popup_ansi.txt",
             "model_switch_popup_narrow.txt",
             "model_switch_popup_free_text.txt",
+            "model_switch_popup_text_row.txt",
+            "model_switch_popup_blank_row.txt",
         ),
         (
             "session_paused.txt",
@@ -196,8 +200,9 @@ def test_a_popup_with_its_title_scrolled_off_is_not_a_question() -> None:
         (PAUSED, False),
         (TEXT_ROW, True),
         (TYPED_ROW, True),
+        (BLANK_ROW, True),
     ],
-    ids=["first", "second", "paused", "text-row", "typed-on"],
+    ids=["first", "second", "paused", "text-row", "typed-on", "blank"],
 )
 def test_the_highlight_tells_whether_the_text_row_takes_the_keys(
     captured: str, on_text_row: bool
@@ -483,7 +488,9 @@ async def test_the_next_send_removes_only_the_returned_message(
     assert model_dialog.RETURNED_INPUT_KEY not in claude.session.transport_state
 
 
-@pytest.mark.parametrize("shown", [TEXT_ROW, TYPED_ROW], ids=["empty", "typed"])
+@pytest.mark.parametrize(
+    "shown", [TEXT_ROW, TYPED_ROW, BLANK_ROW], ids=["empty", "typed", "blank"]
+)
 async def test_an_answer_is_refused_while_the_terminal_is_on_the_text_row(
     claude: Claude, shown: str
 ) -> None:

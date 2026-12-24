@@ -33,6 +33,11 @@ class ModelSwitch(NamedTuple):
     fallback: str
 
     @property
+    def replaced(self) -> str | None:
+        """The catalogue id of the model switched from."""
+        return catalogue_model_id(self.original)
+
+    @property
     def running(self) -> str:
         """The catalogue id of the model now running."""
         return catalogue_model_id(self.fallback) or self.fallback
@@ -103,7 +108,7 @@ async def record_model_switch(
     if session is None:
         return None
     running = switch.running
-    chosen = catalogue_model_id(switch.original) if session.model is None else None
+    chosen = switch.replaced if session.model is None else None
     updates: dict[str, Any] = {"fallback_model": running, "resolved_model": running}
     if chosen is not None:
         updates["model"] = chosen
@@ -114,7 +119,7 @@ async def record_model_switch(
         metadata=mark_important(
             {
                 "method": _MODEL_SWITCH_METHOD,
-                "previous_model": catalogue_model_id(switch.original),
+                "previous_model": switch.replaced,
                 "current_model": running,
             }
         ),

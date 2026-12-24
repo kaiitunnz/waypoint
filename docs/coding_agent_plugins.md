@@ -1041,7 +1041,10 @@ AskUserQuestion dialog — lives on `claude_tty` itself.
 the pane with `claude --resume <thread>` plus the selected `--model`,
 `--effort`, and `--permission-mode` flags. The TUI has no in-process knob, so
 a swap on a running session interrupts the live turn before resuming; the
-plugin sets `settings_change_interrupts_turn` so the composer warns first.
+plugin sets `settings_change_interrupts_turn` so the composer warns first. A
+resume with no `--model` restores the conversation's own model, so picking the
+default relaunches with `--model default`, and later relaunches keep it until a
+reply records the running model as the chosen one.
 That is deliberately different from `claude_code`, which sends model and
 permission changes over Claude's stdio control protocol mid-turn and uses
 restart-with-resume only for effort changes. Thread discovery/import reads the
@@ -1106,13 +1109,8 @@ it. A `/model` pick in the terminal clears it too, and becomes the chosen model.
 
 A session with no chosen model takes the one Claude switched from as its chosen
 model. Setting the chosen model again switches back, restarting a `claude_tty`
-session. Relaunch, reconnect and fork pass the chosen model, since a resume with
-no `--model` restores the switched one. `claude_code`'s structured transport
-records a switch the same way.
-
-A resume with no `--model` restores the conversation's own model, so on
-`claude_tty` picking the default relaunches with `--model default`. Later
-relaunches keep it until a reply records the running model as the chosen one.
+session. Relaunch, reconnect and fork pass the chosen model. `claude_code`'s
+structured transport records a switch the same way.
 
 `/clear` starts a new conversation in a new transcript, whose `derived-from`
 header record names the old thread with `via: "clear"`. After a `/clear` sent

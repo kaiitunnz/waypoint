@@ -570,7 +570,8 @@ class SessionRecord(BaseModel):
     resolved_model: str | None = None
     # The model the agent is running because it switched away from ``model`` by
     # itself, as Claude does when its safeguards flag a message; ``None``
-    # otherwise. ``model`` stays the human's choice.
+    # otherwise. ``model`` stays the chosen one, and a session with none takes
+    # the one switched from.
     fallback_model: str | None = None
     effort: str | None = None
     args: list[str] = Field(default_factory=list)

@@ -267,7 +267,8 @@ export interface SessionRecord {
   // which is the user's selection (e.g. the alias "sonnet") and is what
   // relaunch/set-model send. Prefer this for display when present.
   resolved_model?: string | null;
-  // The model running because the agent switched away from `model` by itself; `model` stays the choice.
+  // The model running because the agent switched away from `model` by itself; `model` stays the
+  // chosen one, and a session with none takes the one switched from.
   fallback_model?: string | null;
   effort?: string | null;
   context_usage?: SessionContextUsage | null;

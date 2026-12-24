@@ -104,7 +104,7 @@ async def test_tick_moves_picker_to_chosen_model_with_s_and_clears_state() -> No
     await switch.tick()
 
     keys = [c.args[1] for c in runtime.tmux.send_bytes.call_args_list]
-    assert keys == [b"/model\r", b"\x1b[B", b"s", b"\r"]
+    assert keys == [b"/model", b"\r", b"\x1b[B", b"s", b"\r"]
     saved = runtime.update_session_fields.call_args.kwargs["transport_state"][STATE_KEY]
     assert saved["on_fallback"] is False
     runtime._record_system_event.assert_not_called()

@@ -410,9 +410,8 @@ class TranscriptTailer:
         previous_base = self._last_observed_base
         fallback = FallbackState.from_session(session)
         concrete_base = base_model(concrete)
-        if fallback is not None and fallback.on_fallback:
-            fallback_base = base_model(fallback.fallback)
-            if concrete_base == fallback_base:
+        if fallback is not None and fallback.on_fallback and concrete_base is not None:
+            if concrete_base == base_model(fallback.fallback):
                 # A reply from the fallback model does not replace the chosen one.
                 observation = observe_claude_model(concrete, selection, previous_base)
                 if observation is None:
@@ -423,14 +422,13 @@ class TranscriptTailer:
                         self._session_id, resolved_model=observation.resolved_base
                     )
                 return
-            if concrete_base is not None:
-                # A third model means a person picked it: drop the state and
-                # adopt it as today.
-                await self._write_transport_state(
-                    {k: v for k, v in session.transport_state.items() if k != STATE_KEY}
-                )
-                self._pre_adoption = None
-                session = self._runtime.storage.get_session(self._session_id) or session
+            # A third model means a person picked it: drop the state and adopt
+            # it as today.
+            await self._write_transport_state(
+                {k: v for k, v in session.transport_state.items() if k != STATE_KEY}
+            )
+            self._pre_adoption = None
+            session = self._runtime.storage.get_session(self._session_id) or session
 
         observation = observe_claude_model(concrete, selection, previous_base)
         if observation is None:
@@ -483,23 +481,20 @@ class TranscriptTailer:
             return
         previous = FallbackState.from_session(session)
         tracked = self._pre_adoption
-        chosen = session.model
-        if tracked is not None and tracked[1] is not None:
-            chosen = tracked[1]
+        chosen = tracked[1] if tracked is not None and tracked[1] else session.model
         state, note = on_fallback_record(
             previous, record, chosen, now=datetime.now(UTC)
         )
         updates: dict[str, Any] = {
             "transport_state": {**session.transport_state, STATE_KEY: state.to_dict()}
         }
-        adopted_fallback = tracked is not None and tracked[0] == base_model(
-            state.fallback
-        )
-        if adopted_fallback and tracked is not None and tracked[1] is not None:
-            updates["model"] = tracked[1]
-        elif session.model is not None and base_model(session.model) == base_model(
-            state.fallback
+        if (
+            tracked is not None
+            and tracked[0] == base_model(state.fallback)
+            and tracked[1] is not None
         ):
+            updates["model"] = tracked[1]
+        elif base_model(session.model) == base_model(state.fallback):
             updates["model"] = state.original
         await self._runtime.update_session_fields(self._session_id, **updates)
         self._pre_adoption = None

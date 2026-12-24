@@ -118,10 +118,23 @@ def on_fallback_record(
 
 
 def picker_position(options: list[pane_dialog.DialogOption], label: str) -> int | None:
+    # A row shows its name column, then a description starting with the
+    # catalogue label (``Fable  Fable 5.2 · …``) or the label itself when the
+    # picker has no name column. The name column wins; any later segment is a
+    # fallback.
     folded = label.strip().casefold()
+
+    def columns(option: pane_dialog.DialogOption) -> list[str]:
+        return [
+            segment.rstrip("✔").strip().casefold()
+            for segment in re.split(r"\s{2,}|·", option.label)
+        ]
+
     for position, option in enumerate(options):
-        column = re.split(r"\s{2,}|·", option.label, maxsplit=1)[0]
-        if column.rstrip("✔").strip().casefold() == folded:
+        if columns(option)[0] == folded:
+            return position
+    for position, option in enumerate(options):
+        if folded in columns(option):
             return position
     return None
 
@@ -281,7 +294,12 @@ class SafeguardSwitch:
     async def _drive(self, target: str, label: str) -> bool:
         tmux = self._runtime.tmux
         try:
-            await tmux.send_bytes(target, b"/model\r")
+            # Literal command and Enter arrive separately: in one burst the Enter
+            # can land after the picker opens and accept its highlighted row,
+            # saving the user's default model.
+            await tmux.send_bytes(target, b"/model")
+            await asyncio.sleep(max(self._poll_seconds, 0.4))
+            await tmux.send_bytes(target, b"\r")
         except TmuxError:
             return False
         picker_seen = chosen = False

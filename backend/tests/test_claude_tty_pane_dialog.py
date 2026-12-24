@@ -2025,7 +2025,10 @@ def test_the_safeguards_popup_is_not_a_question() -> None:
 
 
 def test_safeguard_picker_and_switch_confirmation() -> None:
-    from waypoint.backends.claude_tty.pane_dialog import parse_switch_confirm
+    from waypoint.backends.claude_tty.pane_dialog import (
+        DialogOption,
+        parse_switch_confirm,
+    )
     from waypoint.backends.claude_tty.safeguard import picker_position
 
     options = parse_model_selector(_load("safeguard_model_picker.txt"))
@@ -2035,6 +2038,15 @@ def test_safeguard_picker_and_switch_confirmation() -> None:
         for label in ("Opus 5.6", "Fable 5.2", "Haiku 5.5")
     ] == [1, 2, 4]
     assert picker_position(options, "Sonnet 5.5") is None
+    # The live picker (2.1.358) names the row first and its description carries
+    # the catalogue label.
+    live = [
+        DialogOption(1, "Default (recommended)  Use the default · $4/$20", False),
+        DialogOption(2, "Opus   Opus 5.6 · For complex work", False),
+        DialogOption(3, "Fable  Fable 5.2 · For your toughest challenges", True),
+    ]
+    assert picker_position(live, "Fable 5.2") == 2
+    assert picker_position(live, "Opus 5.6") == 1
     confirm = parse_switch_confirm(_load("safeguard_switch_confirm.txt"))
     assert confirm is not None and confirm.model == "Fable 5.2"
     assert parse_switch_confirm(_load("safeguard_model_picker.txt")) is None

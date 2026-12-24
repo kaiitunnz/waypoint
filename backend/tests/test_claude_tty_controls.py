@@ -268,27 +268,23 @@ async def test_restart_rebuilds_resume_flags_preserving_custom_args() -> None:
 
 
 @pytest.mark.parametrize(
-    "model, settings, launched",
-    [
-        ("opus", {"model": "opus"}, "opus"),
-        ("opus", {"effort": "high"}, "opus"),
-    ],
+    "settings",
+    [{"model": "opus"}, {"effort": "high"}],
     ids=["picked-again", "effort"],
 )
 async def test_restart_during_a_switch_goes_back_to_the_chosen_model(
-    model: str | None, settings: dict[str, str], launched: str
+    settings: dict[str, str],
 ) -> None:
     plugin = ClaudeTtyPlugin()
     _stub_lifecycle(plugin)
-    session = _make_session(model=model)
+    session = _make_session(model="opus")
     session.fallback_model = "claude-opus-5"
     runtime, _ = _restart_runtime(session)
 
     result = await plugin._restart_with_args(runtime, session, **settings)
 
     assert result is True
-    built_args = runtime._command_for_backend.call_args.args[1]
-    assert built_args[built_args.index("--model") + 1] == launched
+    assert _launched_model(runtime) == "opus"
     assert runtime.storage.update_session.call_args.kwargs["fallback_model"] is None
 
 
@@ -444,8 +440,7 @@ async def test_reconnect_during_a_switch_pins_the_chosen_model() -> None:
 
     await plugin.restore_session(runtime, session)
 
-    built_args = runtime._command_for_backend.call_args.args[1]
-    assert built_args[built_args.index("--model") + 1] == "opus"
+    assert _launched_model(runtime) == "opus"
     assert runtime.storage.update_session.call_args.kwargs["fallback_model"] is None
 
 

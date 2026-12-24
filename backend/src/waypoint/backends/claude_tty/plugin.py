@@ -1544,8 +1544,8 @@ class ClaudeTtyPlugin:
             stored_args if isinstance(stored_args, list) else []
         )
         flag_pairs = self._claude.launch_flags(
-            # Unasked, the model of the record as read again: a switch may have
-            # been recorded on it meanwhile.
+            # With no model requested, the record's, read again: a switch may
+            # have recorded one meanwhile.
             model=_relaunch_model(
                 merged[0] if model is not _UNSET else session.model,
                 stored_args,
@@ -1788,12 +1788,14 @@ class ClaudeTtyPlugin:
         tool_use_id: str | None,
         answers: list[dict[str, Any]] | None,
     ) -> SessionRecord:
-        """Deliver an answer to an open AskUserQuestion as a new user turn.
+        """Deliver an answer to an open question.
 
-        The popup was Esc-dismissed when the tailer surfaced it, so the answer
-        is an ordinary message and any question the transcript still shows as
-        open can be answered, oldest included. A synthetic tool_result closes
-        the card and a styled answers card records the choices.
+        A safeguard dialog's card presses the chosen option in the pane. An
+        AskUserQuestion popup was Esc-dismissed when the tailer surfaced it, so
+        its answer is an ordinary message and any such question the transcript
+        still shows as open can be answered, oldest included. A synthetic
+        tool_result closes the card and a styled answers card records the
+        choices.
         """
         event = runtime.questions.resolve_open(session.id, tool_use_id)
         tool_use_id = event.metadata["tool_use_id"]
@@ -1843,19 +1845,8 @@ class ClaudeTtyPlugin:
             )
 
         with runtime.questions.operation(session.id, tool_use_id):
-            sent = await transport.answer_model_dialog(session, event, number, record)
-        if not sent:
-            raise self._stale_dialog()
+            await transport.answer_model_dialog(session, event, number, record)
         return runtime.get_session(session.id)
-
-    @staticmethod
-    def _stale_dialog() -> HTTPException:
-        """A reply to a dialog the pane no longer shows. The card stays for the
-        tailer, which closes it and settles the turn the terminal ended."""
-        return HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="the terminal no longer shows this question",
-        )
 
     def question_liveness(
         self,
@@ -1863,9 +1854,9 @@ class ClaudeTtyPlugin:
         session: SessionRecord,
         tool_use_ids: list[str],
     ) -> dict[str, QuestionLiveness]:
-        # The popup was Esc-dismissed when the tailer surfaced it, so the open
-        # card is a Waypoint proxy that lives until resolved; it only needs a
-        # live pane to deliver an answer.
+        # An AskUserQuestion popup was Esc-dismissed when the tailer surfaced it,
+        # so its card is a Waypoint proxy that lives until resolved; it only
+        # needs a live pane to deliver an answer.
         if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
             return dict.fromkeys(tool_use_ids, QuestionLiveness.UNAVAILABLE)
         states = dict.fromkeys(tool_use_ids, QuestionLiveness.ACTIONABLE)
@@ -1874,11 +1865,11 @@ class ClaudeTtyPlugin:
         for tool_use_id in tool_use_ids:
             if tool_use_id.startswith(model_dialog.MODEL_DIALOG_ID_PREFIX):
                 models = self.model_dialogs(session.id)
-                held = models.holds(tool_use_id) if models else None
-                if held is None:
-                    states[tool_use_id] = QuestionLiveness.UNAVAILABLE
-                elif not held:
-                    states[tool_use_id] = QuestionLiveness.CLOSED
+                states[tool_use_id] = (
+                    models.liveness(tool_use_id)
+                    if models
+                    else QuestionLiveness.UNAVAILABLE
+                )
         return states
 
     async def decline_question(
@@ -1888,14 +1879,9 @@ class ClaudeTtyPlugin:
         if not model_dialog.is_model_dialog(event):
             # The agent moved on when its popup was dismissed, so nothing is sent.
             return QuestionDecline.AGENT_IDLE
-        transport = self._pane_transport(runtime, session)
-
-        async def record() -> None:
-            return None
-
         # Esc, as the dialog's footer offers; the turn ends.
-        if not await transport.answer_model_dialog(session, event, None, record):
-            raise self._stale_dialog()
+        transport = self._pane_transport(runtime, session)
+        await transport.answer_model_dialog(session, event, None)
         return QuestionDecline.AGENT_IDLE
 
     # ── Thread discovery + import ────────────────────────────────────────────

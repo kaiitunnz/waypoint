@@ -13,7 +13,7 @@ A permission dialog is a ruled block: a solid rule, a heading naming the tool
 rules, a "Do you want to …?" question, numbered options and, usually, a footer.
 The solid rule spans the pane, so it gives the width the text was wrapped to.
 
-Verified against fixtures captured from Claude Code 2.1.177 to 2.1.354 in
+Verified against fixtures captured from Claude Code 2.1.177 to 2.1.358 in
 ``tests/fixtures/claude_tty_pane/``.
 
 Key hints (``esc to cancel``, ``enter to select`` ...) are matched one by one,
@@ -29,6 +29,7 @@ from enum import StrEnum
 from textwrap import dedent
 from typing import Any, Self
 
+from waypoint.backends.events import InteractionChoice
 from waypoint.backends.pane_text import (
     blank_ghost,
     compact_as_typed,
@@ -535,7 +536,7 @@ class ComposerInput:
         fragments = self._fragments()
         if not (sent and fragments):
             # A chip may be all that shows of it.
-            return bool(sent) and any(map(_CHIP_RE.search, self.rows))
+            return bool(sent) and any(map(holds_chip, self.rows))
         return (
             sent in "".join(fragments)
             or all(fragment in sent for fragment in fragments)
@@ -547,8 +548,9 @@ class ComposerInput:
 
     @property
     def fingerprint(self) -> str:
-        """Tells whether the composer holds what it did before, however the pane
-        now wraps it. Rows scrolled out of view are counted, not read."""
+        """Tells whether the composer holds what it did before. A rewrap does not
+        change it while every row shows outside shell mode. Rows scrolled out of
+        view are counted, not read."""
         if self.overflows or self.shell:
             return digest("\n".join([str(self.shell), *self.hidden, *self.rows]))
         return digest(_compact("".join(self.rows)))
@@ -607,18 +609,22 @@ def _hidden_labels(lines: list[str], frame: tuple[int, int]) -> tuple[str, str]:
 
 def shows_idle_composer(screen: str) -> bool:
     """Whether the composer is drawn with no turn running."""
-    lines = _plain_lines(screen)
-    if (frame := _drawn_frame(lines)) is None:
-        return False
-    return not _Folded.of(lines[frame[1] + 1 :]).has_all(_HINT_INTERRUPT)
+    footer = _footer_below_composer(screen)
+    return footer is not None and not footer.has_all(_HINT_INTERRUPT)
 
 
 def shows_running_turn(screen: str) -> bool:
     """Whether the composer is drawn with a turn running."""
+    footer = _footer_below_composer(screen)
+    return footer is not None and footer.has_all(_HINT_INTERRUPT)
+
+
+def _footer_below_composer(screen: str) -> _Folded | None:
+    """What is drawn under the composer, or None when it is not drawn."""
     lines = _plain_lines(screen)
     if (frame := _drawn_frame(lines)) is None:
-        return False
-    return _Folded.of(lines[frame[1] + 1 :]).has_all(_HINT_INTERRUPT)
+        return None
+    return _Folded.of(lines[frame[1] + 1 :])
 
 
 def _active_region(lines: list[str]) -> list[str]:
@@ -1175,45 +1181,26 @@ def parse_model_selector(screen: str) -> list[DialogOption] | None:
     return _parse_options(lines[start:end])
 
 
-class ModelDialogKind(StrEnum):
-    # The first-time popup, which asks whether to switch from now on.
-    SWITCH = "model_switch"
-    # The dialog of each flagged message once switching is off.
-    PAUSED = "session_paused"
-
-
-@dataclass(frozen=True)
-class ModelDialogOption:
-    # The digit that picks it.
-    number: int
-    # The choice as Claude words it.
-    label: str
-    # The line Claude draws under it, where it draws one.
-    description: str | None
-
-
 @dataclass(frozen=True)
 class ModelDialog:
     """A safeguard dialog with its two choices, in Claude's words. The popup's
     free-text row is not one: Claude discards what is typed there."""
 
-    # Which of the two dialogs it is.
-    kind: ModelDialogKind
     # Its heading, without the popup's widget label.
     title: str
     # The prose above the choices, its wrapped rows joined.
     text: str
     # The first switches models; the second ends the turn and keeps the model.
-    options: tuple[ModelDialogOption, ModelDialogOption]
+    options: tuple[InteractionChoice, InteractionChoice]
 
     @property
     def identity(self) -> str:
         """A digest of what it asks, unchanged by the highlight, the free-text
         row or the pane's width."""
         parts = [
-            self.kind,
+            self.title,
             self.text,
-            *(f"{o.number}.{o.label}.{o.description or ''}" for o in self.options),
+            *(f"{o.label}.{o.description or ''}" for o in self.options),
         ]
         return digest(_compact("\n".join(parts)))
 
@@ -1238,12 +1225,11 @@ def _read_model_dialog(lines: list[str]) -> ModelDialog | None:
     start = _first_index(block, str.strip)
     if start == len(block):
         return None
-    heading = " ".join(block[start].split())
-    match heading:
+    match " ".join(block[start].split()):
         case "Ask · Model switch":
-            kind, title = ModelDialogKind.SWITCH, "Model switch"
+            popup = True
         case "Session paused":
-            kind, title = ModelDialogKind.PAUSED, "Session paused"
+            popup = False
         case _:
             return None
     block = block[start + 1 :]
@@ -1256,32 +1242,28 @@ def _read_model_dialog(lines: list[str]) -> ModelDialog | None:
     hints = _Folded.of(footer)
     if not hints.has_all(_HINT_CANCEL):
         return None
-    if kind is ModelDialogKind.SWITCH:
+    if popup:
         if not (2 <= len(rows) <= 3):
             return None
         if not (hints.has_all(_HINT_SELECT) or hints.has_all(_HINT_SUBMIT)):
             return None
+        title, wanted = "Model switch", ("Switch automatically", "Stay on ")
         # The third row is free text, and a person may have typed over it.
-        options = tuple(
-            ModelDialogOption(number, label[0], " ".join(label[1:]) or None)
-            for number, label in enumerate(rows[:2], start=1)
-        )
-        wanted = ("Switch automatically", "Stay on ")
+        options = [
+            InteractionChoice(label=row[0], description=" ".join(row[1:]) or None)
+            for row in rows[:2]
+        ]
     else:
         if len(rows) != 2 or not hints.has_all(_HINT_CONFIRM):
             return None
-        options = tuple(
-            ModelDialogOption(number, " ".join(label), None)
-            for number, label in enumerate(rows, start=1)
-        )
-        wanted = ("Switch to ", "Edit prompt and retry with ")
+        title, wanted = "Session paused", ("Switch to ", "Edit prompt and retry with ")
+        options = [InteractionChoice(label=" ".join(row)) for row in rows]
     if not all(
         _compact(option.label).startswith(_compact(start_of))
         for option, start_of in zip(options, wanted, strict=True)
     ):
         return None
     return ModelDialog(
-        kind=kind,
         title=title,
         text=_paragraphs(block[:first], columns(lines[top].rstrip())),
         options=(options[0], options[1]),
@@ -1341,8 +1323,10 @@ def _paragraphs(lines: list[str], width: int) -> str:
             current = previous = ""
             continue
         cut_link = (
-            previous.split()[-1].startswith("http") if previous.split() else False
-        ) and columns(previous.rstrip()) >= width - 2
+            bool(words := previous.split())
+            and words[-1].startswith("http")
+            and columns(previous.rstrip()) >= width - 2
+        )
         current = f"{current}{'' if cut_link else ' '}{text}" if current else text
         previous = line
     if current:

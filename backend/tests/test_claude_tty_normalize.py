@@ -1804,7 +1804,18 @@ def _queued(origin: str, kind: str = "queued_command") -> dict[str, Any]:
 def test_typed_prompt(record: dict[str, Any], typed: str | None) -> None:
     at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
-    assert typed_prompt(record) == (None if typed is None else TypedPrompt(typed, at))
+    queued = record["type"] == "attachment"
+    assert typed_prompt(record) == (
+        None if typed is None else TypedPrompt(typed, at, queued)
+    )
+
+
+def test_a_prompt_entered_behind_another_is_marked_queued() -> None:
+    prompt = typed_prompt(
+        _typed_record("and test", origin=_HUMAN, promptSource="queued")
+    )
+
+    assert prompt is not None and prompt.queued
 
 
 def test_a_typed_prompt_matches_the_message_that_types_it() -> None:

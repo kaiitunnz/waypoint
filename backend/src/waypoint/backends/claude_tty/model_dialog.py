@@ -13,14 +13,22 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from fastapi import HTTPException, status
 
 from waypoint.backends.claude_tty import pane_dialog
+from waypoint.backends.claude_tty.pane_polls import (
+    CLEARED_POLLS,
+    LOST_REPLY_POLLS,
+    Debounce,
+)
 from waypoint.backends.events import (
     INTERACTION_METADATA_KEY,
-    InteractionChoice,
     InteractionEnvelope,
     mark_important,
 )
 from waypoint.backends.pane_text import compact_as_typed, strip_whitespace
-from waypoint.questions import ASK_USER_QUESTION_TOOL, QUESTION_PARKS_TURN_KEY
+from waypoint.questions import (
+    ASK_USER_QUESTION_TOOL,
+    QUESTION_PARKS_TURN_KEY,
+    QuestionLiveness,
+)
 from waypoint.schemas import EventKind, EventRecord, SessionStatus
 
 if TYPE_CHECKING:
@@ -36,16 +44,7 @@ MODEL_DIALOG_KEY = "claude_dialog"
 # returned to its input box, which the next send removes.
 RETURNED_INPUT_KEY = "returned_input"
 
-# Scrollback read when a dialog's title is above the screen.
-DEEP_CAPTURE_LINE = -2000
 _METHOD = "pane.model_dialog"
-# Consecutive identical captures before a card is raised.
-_STABLE_TICKS = 2
-# Polls without the dialog before its card closes, and with an idle composer
-# before the turn counts as stopped.
-_CLEARED_POLLS = 2
-# Polls after which a dialog still drawn after its answer is raised again.
-_LOST_REPLY_POLLS = 5
 # The most polls spent waiting to see whether a turn stopped or went on.
 _STOP_WATCH_POLLS = 30
 _ANSWERED_IN_TERMINAL = "Question closed: answered in the terminal"
@@ -64,11 +63,6 @@ class TurnPrompt(NamedTuple):
 
 def is_model_dialog(event: EventRecord) -> bool:
     return MODEL_DIALOG_KEY in event.metadata
-
-
-def dialog_identity(dialog: pane_dialog.ModelDialog, prompt_id: str | None) -> str:
-    """Which dialog this is: what it asks, and the message it was raised over."""
-    return f"{dialog.identity}:{prompt_id or ''}"
 
 
 def _open_cards(runtime: "SessionRuntime", session_id: str) -> list[EventRecord]:
@@ -115,7 +109,8 @@ def returned_input(
 ) -> str | None:
     """The text Claude put back in its input box, given the messages of the turn
     it stopped. None unless the box holds just those, so that what a person typed
-    there is never taken for it."""
+    there is never taken for it. A box that overflows or draws a chip cannot be
+    compared in full and is taken to hold them all."""
     if not (prompts and composer.holds_input) or composer.shell:
         return None
     visible = strip_whitespace("".join(composer.rows))
@@ -139,9 +134,8 @@ class ModelDialogWatcher:
         self._held: str | None = None
         # Whether the pane has been read at all.
         self._looked = False
-        # The dialog the last capture showed, and for how many captures running.
-        self._stable_identity: str | None = None
-        self._stable_count = 0
+        # The dialog the captures are settling on.
+        self._debounce = Debounce()
         # The dialog just replied to, until the pane redraws.
         self._replied: str | None = None
         # Polls that have still drawn it since.
@@ -168,12 +162,14 @@ class ModelDialogWatcher:
 
     # ── what others ask ──
 
-    def holds(self, tool_use_id: str) -> bool | None:
-        """Whether this card's dialog is being tracked; None before the pane has
-        been read."""
+    def liveness(self, tool_use_id: str) -> QuestionLiveness:
+        """Whether this card's dialog is the one being tracked."""
         if self._held == tool_use_id:
-            return True
-        return False if self._looked else None
+            return QuestionLiveness.ACTIONABLE
+        # Until the pane has been read, the card may yet be adopted.
+        if not self._looked:
+            return QuestionLiveness.UNAVAILABLE
+        return QuestionLiveness.CLOSED
 
     def shows(self, snapshot: str, card: EventRecord) -> bool:
         """Whether the pane shows the dialog ``card`` was raised for."""
@@ -197,8 +193,10 @@ class ModelDialogWatcher:
         self._gone_polls = self._idle_polls = 0
 
     def _identity_of(self, dialog: pane_dialog.ModelDialog) -> str:
-        newest = self._prompts[-1].record_id if self._prompts else None
-        return dialog_identity(dialog, newest)
+        """Which dialog this is: what it asks, and the message it was raised
+        over."""
+        newest = self._prompts[-1].record_id if self._prompts else ""
+        return f"{dialog.identity}:{newest}"
 
     # ── polling ──
 
@@ -212,7 +210,7 @@ class ModelDialogWatcher:
                 await self._on_dialog(dialog)
             return
         self._replied = None
-        self._stable_identity, self._stable_count = None, 0
+        self._debounce.reset()
         if self._held is not None:
             await self._on_gone(snapshot)
 
@@ -249,13 +247,10 @@ class ModelDialogWatcher:
         identity = self._identity_of(dialog)
         if identity == self._replied:
             self._replied_polls += 1
-            if self._replied_polls < _LOST_REPLY_POLLS:
+            if self._replied_polls < LOST_REPLY_POLLS:
                 return
             self._replied = None
-        if identity != self._stable_identity:
-            self._stable_identity, self._stable_count = identity, 0
-        self._stable_count += 1
-        if self._stable_count < _STABLE_TICKS:
+        if not self._debounce.is_stable(identity):
             return
         if self._held is not None:
             card = self._card(self._held)
@@ -276,11 +271,7 @@ class ModelDialogWatcher:
 
     async def _raise(self, dialog: pane_dialog.ModelDialog, identity: str) -> None:
         tool_use_id = f"{MODEL_DIALOG_ID_PREFIX}{uuid.uuid4().hex}"
-        options = [
-            {"label": option.label}
-            | ({"description": option.description} if option.description else {})
-            for option in dialog.options
-        ]
+        options = [option.model_dump(exclude_none=True) for option in dialog.options]
         question = {
             "question": dialog.text,
             "header": dialog.title,
@@ -293,10 +284,7 @@ class ModelDialogWatcher:
             request_id=tool_use_id,
             title=dialog.title,
             body=dialog.text,
-            choices=[
-                InteractionChoice(label=o.label, description=o.description)
-                for o in dialog.options
-            ],
+            choices=list(dialog.options),
         )
         metadata: dict[str, Any] = {
             "method": _METHOD,
@@ -339,7 +327,7 @@ class ModelDialogWatcher:
             self._held = None
             return
         self._gone_polls += 1
-        if self._gone_polls < _CLEARED_POLLS:
+        if self._gone_polls < CLEARED_POLLS:
             return
         if pane_dialog.shows_running_turn(snapshot):
             await self.close(_ANSWERED_IN_TERMINAL)
@@ -348,11 +336,8 @@ class ModelDialogWatcher:
             )
         elif pane_dialog.shows_idle_composer(snapshot):
             self._idle_polls += 1
-            if self._idle_polls >= _CLEARED_POLLS:
-                await self.settle_stopped(
-                    pane_dialog.composer_input(snapshot),
-                    close_note=_ANSWERED_IN_TERMINAL,
-                )
+            if self._idle_polls >= CLEARED_POLLS:
+                await self.settle_stopped(snapshot, in_terminal=True)
         else:
             self._idle_polls = 0
             if self._gone_polls >= _STOP_WATCH_POLLS:
@@ -366,32 +351,24 @@ class ModelDialogWatcher:
             and not self._runtime.questions.busy(self._session_id, self._held)
             and self._card(self._held) is not None
         ):
-            await self.settle_stopped(
-                pane_dialog.composer_input(snapshot),
-                close_note=_ANSWERED_IN_TERMINAL,
-                sending=True,
-            )
+            await self.settle_stopped(snapshot, in_terminal=True, sending=True)
 
     async def settle_stopped(
-        self,
-        composer: pane_dialog.ComposerInput | None,
-        *,
-        close_note: str | None = None,
-        sending: bool = False,
+        self, snapshot: str, *, in_terminal: bool = False, sending: bool = False
     ) -> str | None:
-        """End a turn a dialog answer stopped: remember the message Claude
-        returned to its input box for the next send to remove, close the card
-        with ``close_note``, note the message, and go idle unless a send is what
-        noticed. Returns that text."""
+        """End a turn a dialog answer stopped, given a capture of the idle
+        composer: remember the message Claude returned to its input box for the
+        next send to remove, note it, and go idle unless a send is what noticed.
+        An answer given ``in_terminal`` also closes the card. Returns that
+        text."""
         session = self._runtime.storage.get_session(self._session_id)
         if session is None:
             return None
-        text = None
-        if composer is not None:
-            text = returned_input(composer, [prompt.text for prompt in self._prompts])
-        # The turn is over, and these were its messages.
+        composer = pane_dialog.composer_input(snapshot)
+        assert composer is not None
+        text = returned_input(composer, [prompt.text for prompt in self._prompts])
         self._prompts.clear()
-        if composer is not None and text is not None:
+        if text is not None:
             await self._runtime.update_session_fields(
                 self._session_id,
                 transport_state={
@@ -401,8 +378,8 @@ class ModelDialogWatcher:
             )
         # The fingerprint is stored first: closing the card can release a held
         # message.
-        if close_note is not None:
-            await self.close(close_note)
+        if in_terminal:
+            await self.close(_ANSWERED_IN_TERMINAL)
         settled = (
             SessionStatus.IDLE
             if not sending

@@ -1,6 +1,6 @@
 """Claude's safeguard dialogs on a claude_tty session: read by their structure,
-raised as a question, and answered by their option key. The screens are captures
-of Claude Code 2.1.358."""
+raised as a question, and answered by their option key. The safeguard screens are
+captures of Claude Code 2.1.358."""
 
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,24 +10,29 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
-from claude_tty_transcripts import FIXTURES, FedSource, jsonl, prompt
+from claude_tty_transcripts import (
+    FIXTURES,
+    FedSource,
+    append,
+    jsonl,
+    prompt,
+    session_tree,
+)
+from test_claude_model_fallback import make_runtime
 from test_claude_tty_send import Pane
 from waypoint.backends.claude_tty import model_dialog, pane_dialog
 from waypoint.backends.claude_tty import transport as transport_mod
 from waypoint.backends.claude_tty.byte_source import LocalTranscriptByteSource
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin, _TailerRun
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
-from waypoint.runtime import SessionRuntime
+from waypoint.questions import QuestionLiveness
 from waypoint.schemas import (
     EventKind,
     EventRecord,
     PendingQuestionAsk,
     SessionRecord,
-    SessionSource,
     SessionStatus,
 )
-from waypoint.settings import Settings
-from waypoint.storage import Storage
 
 
 def screen(name: str) -> str:
@@ -55,9 +60,9 @@ def _no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    "name, kind, labels",
+    "name, title, labels",
     [
-        (name, pane_dialog.ModelDialogKind.SWITCH, [SWITCH, STAY])
+        (name, "Model switch", [SWITCH, STAY])
         for name in (
             "model_switch_popup.txt",
             "model_switch_popup_ansi.txt",
@@ -68,7 +73,7 @@ def _no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     + [
         (
             name,
-            pane_dialog.ModelDialogKind.PAUSED,
+            "Session paused",
             ["Switch to Opus 5", "Edit prompt and retry with Opus 5.6"],
         )
         for name in (
@@ -79,13 +84,13 @@ def _no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     ],
 )
 def test_the_dialogs_are_read_with_their_choices(
-    name: str, kind: pane_dialog.ModelDialogKind, labels: list[str]
+    name: str, title: str, labels: list[str]
 ) -> None:
     assert pane_dialog.classify(screen(name)) is pane_dialog.PaneScreen.MODEL_DIALOG
     dialog = pane_dialog.parse_model_dialog(screen(name))
 
     assert dialog is not None
-    assert dialog.kind is kind
+    assert dialog.title == title
     assert [option.label for option in dialog.options] == labels
     assert dialog.text.startswith("Opus 5.6's safeguards flagged this message.")
     assert "\x1b" not in dialog.text
@@ -113,6 +118,7 @@ def test_a_dialog_keeps_its_identity_however_it_is_drawn(
 ) -> None:
     dialogs = [pane_dialog.parse_model_dialog(screen(name)) for name in names]
 
+    assert all(dialogs)
     assert len({d.identity for d in dialogs if d is not None}) == 1
 
 
@@ -244,7 +250,7 @@ def composer(name: str) -> pane_dialog.ComposerInput:
         ("returned_prompt_composer_ansi.txt", [], None),
         ("fallback_idle_composer_ansi.txt", [PROMPT], None),
     ],
-    ids=["one", "latest", "edited", "unknown-turn", "empty"],
+    ids=["one", "latest", "other-message", "unknown-turn", "empty"],
 )
 def test_returned_input_is_the_turns_message(
     name: str, prompts: list[str], returned: str | None
@@ -265,30 +271,7 @@ class Claude:
     """A claude_tty session whose pane shows ``shown``."""
 
     def __init__(self, tmp_path: Path) -> None:
-        settings = Settings(data_dir=tmp_path / "data")
-        settings.ensure_dirs()
-        self.runtime = SessionRuntime(settings, Storage(settings.database_path))
-        session_dir = settings.sessions_dir / "s1"
-        session_dir.mkdir(parents=True, exist_ok=True)
-        now = datetime.now(UTC)
-        self.runtime.storage.create_session(
-            SessionRecord(
-                id="s1",
-                backend="claude_code",
-                source=SessionSource.MANAGED,
-                transport="claude_tty",
-                title="tty",
-                cwd="/tmp",
-                status=SessionStatus.RUNNING,
-                created_at=now,
-                updated_at=now,
-                last_event_at=now,
-                model="opus",
-                transport_state={"tmux_pane": "%0", "thread_id": "thread-1"},
-                raw_log_path=str(session_dir / "raw.log"),
-                structured_log_path=str(session_dir / "events.jsonl"),
-            )
-        )
+        self.runtime = make_runtime(tmp_path)
         self.shown = POPUP
         # What the pane shows once it has taken a key.
         self.after_key: str | None = None
@@ -306,16 +289,24 @@ class Claude:
         if self.after_key is not None:
             self.shown = self.after_key
 
-    def new_tailer(self) -> TranscriptTailer:
+    def new_tailer(self, *, start_at_end: bool = False) -> TranscriptTailer:
         """What a backend restart leaves: a tailer that remembers nothing."""
         tailer = TranscriptTailer(
             session_id="s1",
             source=LocalTranscriptByteSource("/nonexistent", "thread-1", None),
             runtime=self.runtime,
             plugin=self.plugin,
+            start_at_end=start_at_end,
         )
         self.plugin._tailers["s1"] = _TailerRun(tailer, MagicMock())
         return tailer
+
+    async def read(self, *records: dict[str, Any]) -> None:
+        """Hand the tailer a transcript holding ``records``."""
+        source = FedSource()
+        source.feed(jsonl(*records))
+        self.tailer._source = source
+        await self.tailer._drain()
 
     async def poll(self, shown: str | None = None, times: int = 2) -> None:
         if shown is not None:
@@ -501,6 +492,21 @@ async def test_an_answer_in_the_terminal_that_stops_goes_idle(
     assert claude.notes[-1].endswith(f":\n{PROMPT}")
 
 
+async def test_a_tailer_started_late_reads_the_turns_messages(
+    claude: Claude, tmp_path: Path
+) -> None:
+    source, transcript = session_tree(tmp_path)
+    append(transcript, typed("a", PROMPT))
+    claude.tailer = claude.new_tailer(start_at_end=True)
+    claude.tailer._source = source
+    await claude.tailer._drain()
+
+    await claude.poll(POPUP)
+
+    [card] = claude.cards
+    assert card.metadata[model_dialog.MODEL_DIALOG_KEY]["prompts"] == [["a", PROMPT]]
+
+
 async def test_a_new_tailer_adopts_the_card_without_a_second_one(
     claude: Claude,
 ) -> None:
@@ -550,7 +556,7 @@ def typed(record_id: str, text: str, source: str = "typed") -> dict[str, Any]:
 @pytest.mark.parametrize(
     "records, kept, returned",
     [
-        # A stopped turn records no end, so the next message replaces its own.
+        # A stopped turn records no end, so the next message replaces the kept ones.
         ([typed("a", "an abandoned message"), typed("b", PROMPT)], ["b"], PROMPT),
         (
             [typed("a", "please"), typed("b", "FLAGME now", "queued")],
@@ -563,10 +569,7 @@ def typed(record_id: str, text: str, source: str = "typed") -> dict[str, Any]:
 async def test_the_tailer_gives_the_watcher_the_turns_messages(
     claude: Claude, records: list[dict[str, Any]], kept: list[str], returned: str
 ) -> None:
-    source = FedSource()
-    claude.tailer._source = source
-    source.feed(jsonl(*records))
-    await claude.tailer._drain()
+    await claude.read(*records)
     await claude.poll(POPUP)
     [card] = claude.cards
     claude.after_key = RETURNED
@@ -601,10 +604,7 @@ async def test_a_message_with_an_image_is_one_of_the_turns_messages(
                 "origin": {"kind": "human"},
             },
         }
-    source = FedSource()
-    claude.tailer._source = source
-    source.feed(jsonl(typed("a", "an abandoned message"), record))
-    await claude.tailer._drain()
+    await claude.read(typed("a", "an abandoned message"), record)
     await claude.poll(POPUP)
     [card] = claude.cards
 
@@ -672,7 +672,7 @@ async def test_a_copy_of_the_card_is_not_adopted(claude: Claude) -> None:
 
     await models.poll(pane_dialog.PaneScreen.OTHER, IDLE)
 
-    assert models.holds(tool_use_id) is False
+    assert models.liveness(tool_use_id) is QuestionLiveness.CLOSED
 
 
 async def test_a_dialog_taller_than_the_pane_is_read_and_answered_from_scrollback(

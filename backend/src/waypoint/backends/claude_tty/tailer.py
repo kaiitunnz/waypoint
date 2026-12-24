@@ -58,9 +58,10 @@ _DIALOG_POLL_INTERVAL = 1.0  # seconds between live-pane dialog captures
 # Protective cap on the unparsed trailing buffer: a JSONL record that never
 # completes past this size is dropped rather than grown without bound.
 _MAX_PARTIAL_BYTES = 8 * 1024 * 1024
-# The CLI re-appends ``relocated`` about every 32 KB it writes, so the tail of an
-# existing transcript holds the latest one. One remote read covers it.
-_RELOCATION_TAIL_BYTES = READ_LIMIT
+# How much of an existing transcript a tailer started late reads back, as much as
+# one remote read covers. The CLI re-appends ``relocated`` about every 32 KB it
+# writes, so the tail holds the latest one.
+_EARLIER_TAIL_BYTES = READ_LIMIT
 # Seconds between checks of the process registry, each one stat.
 _REGISTRY_CHECK_INTERVAL = 2.0
 # Seconds before a copy's boundary is asked for again after the host could not be.
@@ -367,7 +368,7 @@ class TranscriptTailer:
         after a restart or reattach: the running turn's messages, which a waiting
         dialog is about, and a move to follow."""
         read = await asyncio.to_thread(
-            self._source.read_from, max(0, end - _RELOCATION_TAIL_BYTES), force=True
+            self._source.read_from, max(0, end - _EARLIER_TAIL_BYTES), force=True
         )
         lines = read.data.split(b"\n")
         for line in lines:
@@ -389,7 +390,8 @@ class TranscriptTailer:
     async def _maybe_observe_model(self, record: dict[str, Any]) -> None:
         """Record a real assistant reply's model, adopt it into the selection
         when diverged (no restart), and emit a ``model.change`` note. Synthetic,
-        repeated same-id, and plan-switching selections are skipped.
+        repeated same-id, and plan-switching selections are skipped, and a reply
+        from the model Claude switched to by itself leaves the selection.
         """
         message: dict[str, Any] = record.get("message") or {}
         concrete = str(message.get("model") or "")
@@ -409,15 +411,8 @@ class TranscriptTailer:
             return
 
         if session.fallback_model is not None:
-            base = catalogue_model_id(concrete)
-            if base == catalogue_model_id(session.fallback_model):
-                # A reply from the model Claude switched to leaves the choice
-                # as it was.
-                self._last_observed_base = base
-                if session.resolved_model != base:
-                    await self._runtime.update_session_fields(
-                        self._session_id, resolved_model=base
-                    )
+            if catalogue_model_id(concrete) == session.fallback_model:
+                self._last_observed_base = session.fallback_model
                 return
             # Claude is back on the chosen model, or the human picked another.
             await self._runtime.update_session_fields(
@@ -481,10 +476,7 @@ class TranscriptTailer:
         """Keep the running turn's messages for a safeguard dialog over it."""
         if (prompt := typed_prompt(record)) is not None:
             self.dialogs.models.note_prompt(
-                str(record.get("uuid") or ""),
-                prompt.text,
-                queued=record.get("type") == "attachment"
-                or record.get("promptSource") == "queued",
+                str(record.get("uuid") or ""), prompt.text, queued=prompt.queued
             )
         elif record.get("subtype") == "turn_duration":
             self.dialogs.models.note_turn_end()

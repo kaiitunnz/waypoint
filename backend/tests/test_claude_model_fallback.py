@@ -345,6 +345,45 @@ async def test_stream_json_records_a_switch_beside_the_choice(
     assert switch_notes(claude.runtime) == [NOTE]
 
 
+async def test_stream_json_resolves_to_the_id_claude_gave(tmp_path: Path) -> None:
+    claude = Structured(tmp_path, "fable")
+
+    await claude.read(
+        subtype="model_refusal_fallback",
+        original_model="claude-fable-5-2",
+        fallback_model="claude-opus-5-6",
+    )
+
+    session = session_of(claude.runtime)
+    assert (session.fallback_model, session.resolved_model) == (
+        "opus",
+        "claude-opus-5-6",
+    )
+    assert claude.state.resolved_model == "claude-opus-5-6"
+
+
+async def test_choosing_the_running_model_records_what_runs_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claude = Structured(tmp_path)
+    await claude.switch()
+    await claude.read(subtype="init", model="claude-opus-5")
+    monkeypatch.setattr(claude.adapter, "_send_control_request", AsyncMock())
+    plugin = claude.runtime.registry.for_transport("claude_cli")
+    assert isinstance(plugin, ClaudeCodePlugin)
+    monkeypatch.setattr(plugin, "adapter", claude.adapter)
+
+    await claude.runtime.set_model("s1", "claude-opus-5")
+    await claude.read(subtype="init", model="claude-opus-5")
+
+    session = session_of(claude.runtime)
+    assert (session.model, session.fallback_model, session.resolved_model) == (
+        "claude-opus-5",
+        None,
+        "claude-opus-5",
+    )
+
+
 async def test_an_init_on_another_model_ends_the_switch(tmp_path: Path) -> None:
     claude = Structured(tmp_path)
     await claude.switch()

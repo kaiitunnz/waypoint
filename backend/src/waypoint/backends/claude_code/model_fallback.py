@@ -91,20 +91,28 @@ def switch_note(runtime: "SessionRuntime", backend: str, switch: ModelSwitch) ->
 
 
 async def record_model_switch(
-    runtime: "SessionRuntime", session_id: str, switch: ModelSwitch
+    runtime: "SessionRuntime",
+    session_id: str,
+    switch: ModelSwitch,
+    resolved_model: str | None = None,
 ) -> str | None:
     """Record the model now running beside the chosen one and note the switch.
 
     A session with no chosen model takes the one Claude switched from, so that a
     relaunch names it: a resume with no ``--model`` restores the model switched to.
     Returns the model recorded as chosen for such a session, else None.
+    ``resolved_model`` is the running model's id where the transport records it
+    otherwise than by its catalogue id.
     """
     session = runtime.storage.get_session(session_id)
     if session is None:
         return None
     running = switch.running
     chosen = switch.replaced if session.model is None else None
-    updates: dict[str, Any] = {"fallback_model": running, "resolved_model": running}
+    updates: dict[str, Any] = {
+        "fallback_model": running,
+        "resolved_model": resolved_model or running,
+    }
     if chosen is not None:
         updates["model"] = chosen
     await runtime.update_session_fields(session_id, **updates)

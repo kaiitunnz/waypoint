@@ -445,7 +445,7 @@ class ClaudeCliAdapter:
         on_session_update: SessionUpdateCallback | None = None,
         on_token_usage: TokenUsageCallback | None = None,
         on_model_switch: (
-            Callable[[str, ModelSwitch], Awaitable[str | None]] | None
+            Callable[[str, ModelSwitch, str], Awaitable[str | None]] | None
         ) = None,
         default_model_id: str | None = None,
         context_window_resolver: ClaudeContextWindowResolver = (
@@ -564,7 +564,9 @@ class ClaudeCliAdapter:
         if state is not None:
             previous = running_model(state.model, state.fallback_model)
             state.model = self._effective_model_id(model)
-            state.fallback_model = None
+            if state.fallback_model is not None:
+                # Cleared as the record's is, so the next init records what runs.
+                state.fallback_model = state.resolved_model = None
             if state.model != previous:
                 await self._refresh_context_usage(state)
 
@@ -2241,10 +2243,15 @@ class ClaudeCliAdapter:
     async def _handle_model_switch(
         self, state: ClaudeSessionState, switch: ModelSwitch
     ) -> None:
-        state.fallback_model = state.resolved_model = switch.running
+        state.fallback_model = switch.running
+        # As Claude gives it, like this transport's other ids for what runs.
+        state.resolved_model = switch.fallback
         if self._on_model_switch is not None:
             # A model recorded as chosen is the one a respawn runs.
-            if chosen := await self._on_model_switch(state.session_id, switch):
+            chosen = await self._on_model_switch(
+                state.session_id, switch, state.resolved_model
+            )
+            if chosen:
                 state.model = chosen
         await self._refresh_context_usage(state)
 

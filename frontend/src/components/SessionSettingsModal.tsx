@@ -19,7 +19,7 @@ import {
 import { trapTabFocus } from "@waypoint/web-core/keyboard";
 import { modelChoices } from "@waypoint/web-core/launch/models";
 import type { AssistantThreadOption, Backend, SessionRecord } from "@waypoint/web-core/types";
-import { modelFallback } from "@waypoint/web-core/session/modelFallback";
+import { modelFallback, offersSwitchBack } from "@waypoint/web-core/session/modelFallback";
 import { settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
 import {
   assistantSettingsControls,
@@ -231,7 +231,7 @@ export function SessionSettingsModal({
   });
   const modelEntries = modelChoices(models, model, (current ?? session).model ?? null);
   // The live record: a switch the agent makes while the modal is open shows at once.
-  const fallback = modelFallback(session, models);
+  const fallback = offersSwitchBack(session, catalog) ? modelFallback(session, models) : null;
 
   const assistantAgents = isAssistant
     ? launchableAgents(assistant?.backends.map((b) => b.id) ?? [], catalog)

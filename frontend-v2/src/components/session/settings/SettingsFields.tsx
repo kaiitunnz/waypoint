@@ -4,7 +4,7 @@ import { permissionModesFor, transportLabel, type BackendCatalog } from "@waypoi
 import type { SessionSettingsController } from "@waypoint/web-core/hooks/useSessionSettings";
 import { defaultModelChoiceLabel, effortChoices, modelChoices } from "@waypoint/web-core/launch/models";
 import { effortLabel } from "@waypoint/web-core/modelDisplay";
-import { modelFallback } from "@waypoint/web-core/session/modelFallback";
+import { modelFallback, offersSwitchBack } from "@waypoint/web-core/session/modelFallback";
 import { settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 import { selectUsageSource, usageSourceChoices } from "@waypoint/web-core/usageLimitSource";
@@ -39,7 +39,7 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
   const gates = settingsFieldGates(c, { openedTransport: session.transport, permissionModes, isAssistant });
 
   // The live record: a switch the agent makes while the form is open shows at once.
-  const fallback = modelFallback(session, c.models);
+  const fallback = offersSwitchBack(session, catalog) ? modelFallback(session, c.models) : null;
   const usage = usageSourceChoices(c.usageProviderOptions, c.usageSelection);
   const tuning = gates.showPermission || gates.showModel || gates.showEffort;
 

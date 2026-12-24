@@ -26,6 +26,7 @@ from waypoint.backends.claude_code.model_fallback import (
     record_model_switch,
     running_model,
 )
+from waypoint.backends.claude_code.plugin import ClaudeCodePlugin
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.runtime import SessionRuntime
@@ -385,6 +386,23 @@ async def test_an_effort_change_relaunches_on_the_chosen_model(
 
     assert spawn.await_args is not None
     assert spawn.await_args.kwargs["model"] == launched
+
+
+async def test_a_switch_recorded_while_the_effort_changes_is_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path, "claude_cli")
+    plugin = runtime.registry.for_transport("claude_cli")
+    assert isinstance(plugin, ClaudeCodePlugin)
+
+    async def applying(*_: Any) -> None:
+        await record_model_switch(runtime, "s1", SWITCH)
+
+    monkeypatch.setattr(plugin, "adapter", MagicMock(set_effort=applying))
+
+    await plugin.apply_effort(runtime, session_of(runtime), "high")
+
+    assert session_of(runtime).fallback_model is None
 
 
 # ── relaunch and reply ────────────────────────────────────────────────────────

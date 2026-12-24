@@ -415,9 +415,12 @@ class ModelDialogWatcher:
                     self._session_id, status=settled
                 )
             return None
+        # A chip here stands for an image, which does not come back with the text.
+        hint = " (attach its image again to resend it)"
         await self._runtime._record_system_event(
             self._session_id,
-            f"Claude stopped without answering this message:\n{text}",
+            "Claude stopped without answering this message"
+            f"{hint if pane_dialog.holds_chip(text) else ''}:\n{text}",
             status=settled,
             metadata=mark_important({}),
         )

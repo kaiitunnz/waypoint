@@ -613,6 +613,22 @@ async def test_a_message_with_an_image_is_one_of_the_turns_messages(
     assert len(prompts) == (2 if queued else 1)
 
 
+async def test_a_returned_image_message_says_to_attach_it_again(
+    claude: Claude,
+) -> None:
+    text = "[Image #1] please FLAGME now"
+    assert PROMPT in RETURNED
+    claude.tailer.dialogs.models.note_prompt("p1", text, queued=False)
+    await claude.poll(POPUP)
+    [tool_use_id] = claude.open
+    # Claude numbers the chip anew as it puts the message back.
+    claude.after_key = RETURNED.replace(PROMPT, "[Image #2] please FLAGME now")
+
+    await claude.answer(STAY, tool_use_id)
+
+    assert claude.notes[-1].endswith(f"(attach its image again to resend it):\n{text}")
+
+
 async def test_a_turn_end_leaves_a_waiting_dialog_waiting(claude: Claude) -> None:
     await claude.raise_card()
 

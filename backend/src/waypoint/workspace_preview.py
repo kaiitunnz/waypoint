@@ -586,8 +586,9 @@ def op_list_ignored(
     exclude = set(nul_paths(tracked))
     if self_ignored == 0:
         # git aborts on the ignored listing from two levels inside an ignored
-        # directory, so the workspace is walked whole. A rule can re-include
-        # files below a directory it ignores.
+        # directory, so the workspace is walked whole. ``check-ignore .`` also
+        # matches a rule on a directory's contents (``tmp/*``), under which
+        # another rule can re-include files.
         roots = [""]
         exclude.update(list_files("--others", "--exclude-standard"))
     else:

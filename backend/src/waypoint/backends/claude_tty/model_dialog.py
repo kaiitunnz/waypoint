@@ -147,8 +147,6 @@ class ModelDialogWatcher:
         self._idle_polls = 0
         # Whether a card closed with its turn still unseen, behind an overlay.
         self._unsettled = False
-        # The note of a dismissal that may have left a card open.
-        self._dismissed: str | None = None
         # The turn's messages, newest last.
         self._prompts: list[TurnPrompt] = []
 
@@ -181,7 +179,10 @@ class ModelDialogWatcher:
     def dialog_for(
         self, snapshot: str, card: EventRecord
     ) -> pane_dialog.ModelDialog | None:
-        """The dialog the pane shows, if ``card`` was raised for it."""
+        """The dialog the pane shows, if ``card`` was raised for it and is still
+        tracked: an interrupt may have cleared it since the pane was read."""
+        if self._held != card.metadata["tool_use_id"]:
+            return None
         dialog = pane_dialog.parse_model_dialog(snapshot)
         identity = card.metadata[MODEL_DIALOG_KEY]["identity"]
         if dialog is None or self._identity_of(dialog) != identity:
@@ -192,16 +193,15 @@ class ModelDialogWatcher:
         """Note that the card's dialog was sent a key."""
         self._await_redraw(card.metadata[MODEL_DIALOG_KEY]["identity"])
 
-    def dismiss(self, note: str) -> None:
-        """Note that the pane's dialog is being cleared away, its card closing
-        with ``note``: a poll before the redraw raises no other, and a later one
-        closes a card that a reply in flight kept open."""
+    def dismiss(self) -> None:
+        """Note that the pane's dialog is being cleared away, so that a poll
+        before the redraw raises no card for it."""
         self._await_redraw(self._debounce.identity)
-        self._dismissed = note
 
     async def close(self, note: str) -> None:
         await close_cards(self._runtime, self._session_id, note)
         self._release()
+        self._unsettled = False
 
     def _await_redraw(self, identity: str | None) -> None:
         self._replied, self._replied_polls = identity, 0
@@ -230,10 +230,6 @@ class ModelDialogWatcher:
             return
         self._replied = None
         self._debounce.reset()
-        if self._dismissed is not None:
-            await close_cards(self._runtime, self._session_id, self._dismissed)
-            if not _open_cards(self._runtime, self._session_id):
-                self._dismissed = None
         if self._held is not None or self._unsettled:
             await self._on_gone(screen, snapshot)
 
@@ -331,8 +327,6 @@ class ModelDialogWatcher:
         }
         # Held first: the card is live from the moment it is stored.
         self._held = tool_use_id
-        self._unsettled = False
-        self._dismissed = None
         log.info("safeguard dialog shown", extra={"session_id": self._session_id})
         await self._runtime._emit_adapter_event(
             self._session_id,
@@ -357,10 +351,8 @@ class ModelDialogWatcher:
             return
         if screen in (pane_dialog.PaneScreen.APPROVAL, pane_dialog.PaneScreen.PLAN):
             # The turn went on and asks something else.
-            self._unsettled = False
             await self.close(_ANSWERED_IN_TERMINAL)
         elif pane_dialog.shows_running_turn(snapshot):
-            self._unsettled = False
             await self.close(_ANSWERED_IN_TERMINAL)
             await self._runtime.update_session_fields(
                 self._session_id, status=SessionStatus.RUNNING
@@ -372,8 +364,8 @@ class ModelDialogWatcher:
         else:
             self._idle_polls = 0
             if self._held is not None and self._gone_polls >= _STOP_WATCH_POLLS:
-                self._unsettled = True
                 await self.close(_ANSWERED_IN_TERMINAL)
+                self._unsettled = True
 
     async def settle_before_send(self, snapshot: str) -> None:
         """Settle a turn the terminal stopped, for a send that beats the poll."""
@@ -397,7 +389,6 @@ class ModelDialogWatcher:
         session = self._runtime.storage.get_session(self._session_id)
         if session is None:
             return None
-        self._unsettled = False
         composer = pane_dialog.composer_input(snapshot)
         assert composer is not None
         text = returned_input(composer, [prompt.text for prompt in self._prompts])

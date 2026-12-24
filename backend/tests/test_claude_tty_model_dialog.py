@@ -553,9 +553,13 @@ async def test_an_interrupt_during_a_reply_sends_no_key_of_it(
     claude.tmux.send_input.assert_not_called()
     # The interrupt's own Esc alone.
     claude.tmux.send_bytes.assert_awaited_once_with("%0", b"\x1b")
-    await claude.poll()
+    # What the runtime's flusher does once the reply is over.
+    await claude.runtime.questions.reconcile("s1")
     assert claude.open == []
-    assert claude.notes == ["Sent interrupt", "Question closed: cleared by interrupt"]
+    assert claude.notes == [
+        "Sent interrupt",
+        "Question closed: the agent is no longer waiting for an answer",
+    ]
 
 
 async def test_cancel_presses_escape_and_ends_the_turn(claude: Claude) -> None:
@@ -643,6 +647,14 @@ async def overlaid(claude: Claude) -> Claude:
     return claude
 
 
+async def assert_watch_over(claude: Claude) -> None:
+    """A later idle composer leaves the session as it is."""
+    await claude.runtime.update_session_fields("s1", status=SessionStatus.RUNNING)
+    await claude.poll(IDLE, times=4)
+
+    assert claude.session.status is SessionStatus.RUNNING
+
+
 async def test_a_stopped_turn_is_settled_once_the_overlay_closes(
     overlaid: Claude,
 ) -> None:
@@ -652,6 +664,7 @@ async def test_a_stopped_turn_is_settled_once_the_overlay_closes(
     assert overlaid.notes[-1].endswith(f":\n{PROMPT}")
     assert model_dialog.RETURNED_INPUT_KEY in overlaid.session.transport_state
     assert overlaid.notes.count("Question closed: answered in the terminal") == 1
+    await assert_watch_over(overlaid)
 
 
 async def test_a_turn_that_went_on_is_running_once_the_overlay_closes(
@@ -661,6 +674,7 @@ async def test_a_turn_that_went_on_is_running_once_the_overlay_closes(
 
     assert overlaid.session.status is SessionStatus.RUNNING
     assert model_dialog.RETURNED_INPUT_KEY not in overlaid.session.transport_state
+    await assert_watch_over(overlaid)
 
 
 async def test_a_send_after_the_overlay_removes_the_returned_message(

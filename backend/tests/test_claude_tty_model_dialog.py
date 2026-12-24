@@ -671,6 +671,25 @@ async def test_the_tailer_gives_the_watcher_the_turns_messages(
     assert claude.runtime.questions.take_handed_back("s1") == returned
 
 
+async def test_a_command_the_cli_runs_leaves_the_turns_messages(claude: Claude) -> None:
+    context = {
+        "type": "system",
+        "subtype": "local_command",
+        "uuid": "c",
+        "timestamp": "2026-07-29T12:00:01.000Z",
+        "content": "<command-name>/context</command-name>\n"
+        "<command-message>context</command-message>\n<command-args></command-args>",
+    }
+    await claude.read(typed("a", PROMPT), context)
+    await claude.poll(POPUP)
+    [card] = claude.cards
+    claude.after_key = RETURNED
+
+    await claude.answer(STAY, card.metadata["tool_use_id"])
+
+    assert claude.runtime.questions.take_handed_back("s1") == PROMPT
+
+
 @pytest.mark.parametrize("queued", [False, True], ids=["sent", "queued"])
 async def test_a_message_with_an_image_is_one_of_the_turns_messages(
     claude: Claude, queued: bool

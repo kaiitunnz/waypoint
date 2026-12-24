@@ -674,6 +674,9 @@ class TypedPrompt:
     submitted_at: datetime
     # Whether it was entered behind a turn's earlier message.
     queued: bool = False
+    # Whether it is a command the CLI runs itself, such as /context, which is no
+    # message of a turn.
+    local_command: bool = False
 
     def matches(self, message: str) -> bool:
         """Whether typing ``message`` into the pane gives this line."""
@@ -730,10 +733,10 @@ def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
         return None
     if (submitted_at := parse_iso_timestamp(stamp)) is None:
         return None
-    queued = (
-        record.get("type") == "attachment" or record.get("promptSource") == "queued"
-    )
-    return TypedPrompt(text, submitted_at, queued)
+    attached = record.get("type") == "attachment"
+    queued = attached or record.get("promptSource") == "queued"
+    local_command = not (attached or _is_human_prompt(record))
+    return TypedPrompt(text, submitted_at, queued, local_command)
 
 
 def _blocks_text(content: list[Any]) -> str | None:

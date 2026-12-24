@@ -475,9 +475,10 @@ class TranscriptTailer:
     def _note_turn(self, record: dict[str, Any]) -> None:
         """Keep the running turn's messages for a safeguard dialog over it."""
         if (prompt := typed_prompt(record)) is not None:
-            self.dialogs.models.note_prompt(
-                str(record.get("uuid") or ""), prompt.text, queued=prompt.queued
-            )
+            if not prompt.local_command:
+                self.dialogs.models.note_prompt(
+                    str(record.get("uuid") or ""), prompt.text, queued=prompt.queued
+                )
         elif record.get("subtype") == "turn_duration":
             self.dialogs.models.note_turn_end()
 

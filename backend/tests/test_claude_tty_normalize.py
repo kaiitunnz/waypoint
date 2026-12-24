@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import ANY
 
 import pytest
 
@@ -1806,8 +1807,36 @@ def test_typed_prompt(record: dict[str, Any], typed: str | None) -> None:
 
     queued = record["type"] == "attachment"
     assert typed_prompt(record) == (
-        None if typed is None else TypedPrompt(typed, at, queued)
+        None if typed is None else TypedPrompt(typed, at, queued, ANY)
     )
+
+
+@pytest.mark.parametrize(
+    "record, local_command",
+    [
+        (_typed_record("start the build", origin=_HUMAN), False),
+        (_queued("human"), False),
+        # A custom command or skill starts a turn.
+        (_command_record("loop-revise", origin=_HUMAN), False),
+        (_command_record("compact"), True),
+        (
+            {
+                "type": "system",
+                "subtype": "local_command",
+                "timestamp": _STAMP,
+                "content": _command_record("context")["message"]["content"],
+            },
+            True,
+        ),
+    ],
+    ids=["message", "queued", "custom", "built-in", "local"],
+)
+def test_a_command_the_cli_runs_itself_is_marked(
+    record: dict[str, Any], local_command: bool
+) -> None:
+    prompt = typed_prompt(record)
+
+    assert prompt is not None and prompt.local_command is local_command
 
 
 def test_a_prompt_entered_behind_another_is_marked_queued() -> None:

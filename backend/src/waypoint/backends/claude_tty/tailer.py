@@ -461,9 +461,9 @@ class TranscriptTailer:
         """Record a model switch Claude made by itself, or a model the human
         picked in the pane."""
         if (switch := read_model_switch(record)) is not None:
-            running = await record_model_switch(self._runtime, self._session_id, switch)
+            await record_model_switch(self._runtime, self._session_id, switch)
             # The reply that follows announces nothing more.
-            self._last_observed_base = running or self._last_observed_base
+            self._last_observed_base = switch.running
             return
         if (label := picked_model(record)) is None:
             return

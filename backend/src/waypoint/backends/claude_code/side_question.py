@@ -45,7 +45,6 @@ from typing import TYPE_CHECKING
 
 from fastapi import HTTPException, status
 
-from waypoint.backends.claude_code.model_fallback import launch_model
 from waypoint.backends.claude_code.session_folder import relaunch_folder
 from waypoint.backends.claude_code.threads import claude_projects_root
 from waypoint.launch_targets import SshLaunchTargetConfig
@@ -442,7 +441,7 @@ async def _run_side_question_bg(
 
         config_dir = _session_config_dir(session)
         control_flags = plugin.launch_flags(
-            model=launch_model(session.model, session.model_switched),
+            model=session.model,
             effort=session.effort,
         )
         env = runtime.account_lookup_env(
@@ -675,7 +674,6 @@ async def fork_aside(
             transport_state={"thread_id": fork_thread_id},
             permission_mode=session.permission_mode,
             model=session.model,
-            model_switched=session.model_switched,
             effort=session.effort,
             args=session.args,
             config_overrides=session.config_overrides,

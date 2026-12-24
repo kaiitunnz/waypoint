@@ -12,7 +12,7 @@ transport, account profile, launch args/config/env, and usage-limit source (see
 
 A session whose `fallback_model` is set runs that model instead of its chosen one,
 as when Claude's safeguards switch it. Set the chosen `model` again to switch
-back: `--model <model>`, or `--clear-model` where `model` is null.
+back: `--model <model>`.
 
 ## The restart-consent rule
 

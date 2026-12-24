@@ -51,7 +51,6 @@ from waypoint.backends.claude_code.history import (
     read_local_claude_token_usage_history,
 )
 from waypoint.backends.claude_code.model_fallback import (
-    launch_model,
     record_model_switch,
 )
 from waypoint.backends.claude_code.models import (
@@ -1072,7 +1071,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 fork_thread_id,
                 self.launch_factory(runtime, session.launch_target_id),
                 permission_mode=session.permission_mode,
-                model=launch_model(session.model, session.model_switched),
+                model=session.model,
                 effort=session.effort,
                 launch_env=process_env,
             )
@@ -1251,7 +1250,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 new_claude_session_id,
                 self.launch_factory(runtime, session.launch_target_id),
                 permission_mode=session.permission_mode,
-                model=launch_model(session.model, session.model_switched),
+                model=session.model,
                 effort=session.effort,
                 custom_args=self._effective_args(
                     runtime, session.launch_target_id, session.args
@@ -1292,7 +1291,6 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             transport_state={"thread_id": new_claude_session_id},
             permission_mode=session.permission_mode,
             model=session.model,
-            model_switched=session.model_switched,
             effort=session.effort,
             args=session.args,
             config_overrides=session.config_overrides,
@@ -1365,7 +1363,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 thread_id,
                 self.launch_factory(runtime, session.launch_target_id),
                 permission_mode=session.permission_mode,
-                model=launch_model(session.model, session.model_switched),
+                model=session.model,
                 effort=session.effort,
                 custom_args=self._effective_args(
                     runtime, session.launch_target_id, session.args

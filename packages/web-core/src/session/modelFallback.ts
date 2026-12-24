@@ -10,7 +10,7 @@ import { isExitedSession } from "./send";
 import { changeInterruptsTurn, interruptPrompt, restartFields } from "./tuning";
 
 export interface ModelFallback {
-  // What a pick of the chosen model sends: "" for the agent's default.
+  // What a pick of the chosen model sends.
   chosen: string;
   // Both models in the names the app shows.
   chosenLabel: string;
@@ -21,11 +21,11 @@ export function modelFallback(
   session: Pick<SessionRecord, "model" | "fallback_model"> | null | undefined,
   modelOptions: readonly BackendModelOption[],
 ): ModelFallback | null {
-  if (!session?.fallback_model) return null;
-  const chosen = session.model ?? "";
+  // A switch leaves a session with a chosen model, so the two come together.
+  if (!session?.fallback_model || !session.model) return null;
   return {
-    chosen,
-    chosenLabel: chosen ? (findModelOption(modelOptions, chosen)?.label ?? chosen) : "the default model",
+    chosen: session.model,
+    chosenLabel: findModelOption(modelOptions, session.model)?.label ?? session.model,
     runningLabel: formatResolvedModelLabel(session.fallback_model, session.model, [...modelOptions]) ?? session.fallback_model,
   };
 }

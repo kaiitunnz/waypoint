@@ -23,9 +23,6 @@ if TYPE_CHECKING:
 
 # The system record's subtype, in a transcript and in stream-json.
 SWITCH_RECORD_SUBTYPE = "model_refusal_fallback"
-# ``--model`` for a session with no chosen model, in a conversation Claude has
-# switched: without it a resume restores the model Claude switched to.
-_DEFAULT_MODEL_ARG = "default"
 _MODEL_SWITCH_METHOD = "model.fallback"
 
 
@@ -97,17 +94,20 @@ async def record_model_switch(
     runtime: "SessionRuntime", session_id: str, switch: ModelSwitch
 ) -> str | None:
     """Record the model now running beside the chosen one and note the switch.
-    Returns the running model's id, or None for a session that is gone."""
+
+    A session with no chosen model takes the one Claude switched from, so that a
+    relaunch names it: a resume with no ``--model`` restores the model switched to.
+    Returns the model recorded as chosen for such a session, else None.
+    """
     session = runtime.storage.get_session(session_id)
     if session is None:
         return None
     running = switch.running
-    await runtime.update_session_fields(
-        session_id,
-        fallback_model=running,
-        resolved_model=running,
-        model_switched=True,
-    )
+    chosen = catalogue_model_id(switch.original) if session.model is None else None
+    updates: dict[str, Any] = {"fallback_model": running, "resolved_model": running}
+    if chosen is not None:
+        updates["model"] = chosen
+    await runtime.update_session_fields(session_id, **updates)
     await runtime._record_system_event(
         session_id,
         switch_note(runtime, session.backend, switch),
@@ -119,16 +119,7 @@ async def record_model_switch(
             }
         ),
     )
-    return running
-
-
-def launch_model(model: str | None, model_switched: bool) -> str | None:
-    """The ``--model`` a launch passes for a conversation whose chosen model is
-    ``model``. ``model_switched`` says Claude has switched that conversation's
-    model, so a resume with no ``--model`` may not run the default."""
-    if model:
-        return model
-    return _DEFAULT_MODEL_ARG if model_switched else None
+    return chosen
 
 
 def running_model(model: str | None, fallback_model: str | None) -> str | None:

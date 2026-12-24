@@ -19,7 +19,6 @@ from waypoint.attachments import ResolvedAttachment, append_attachment_paths
 from waypoint.backends.approvals import is_approve_decision
 from waypoint.backends.claude_code.model_fallback import (
     ModelSwitch,
-    launch_model,
     read_model_switch,
     running_model,
 )
@@ -381,8 +380,6 @@ class ClaudeSessionState:
     model: str | None = None
     # The model Claude switched to by itself; ``model`` stays the chosen one.
     fallback_model: str | None = None
-    # Claude has switched this conversation's model, so a respawn names one.
-    model_switched: bool = False
     # The raw concrete model id the CLI last reported resolving to (e.g.
     # ``claude-sonnet-5``), mirrored from the persisted
     # ``SessionRecord.resolved_model`` so repeated ``system.init`` events for
@@ -447,7 +444,9 @@ class ClaudeCliAdapter:
         on_init: InitCallback | None = None,
         on_session_update: SessionUpdateCallback | None = None,
         on_token_usage: TokenUsageCallback | None = None,
-        on_model_switch: Callable[[str, ModelSwitch], Awaitable[object]] | None = None,
+        on_model_switch: (
+            Callable[[str, ModelSwitch], Awaitable[str | None]] | None
+        ) = None,
         default_model_id: str | None = None,
         context_window_resolver: ClaudeContextWindowResolver = (
             claude_context_window_for_model
@@ -619,7 +618,7 @@ class ClaudeCliAdapter:
         cwd = previous.cwd
         claude_session_id = previous.claude_session_id
         permission_mode = previous.permission_mode
-        model = launch_model(previous.model, previous.model_switched)
+        model = previous.model
         custom_args = previous.custom_args
         launch_factory = previous.launch_factory
         launch_env = dict(previous.launch_env)
@@ -2243,9 +2242,10 @@ class ClaudeCliAdapter:
         self, state: ClaudeSessionState, switch: ModelSwitch
     ) -> None:
         state.fallback_model = state.resolved_model = switch.running
-        state.model_switched = True
         if self._on_model_switch is not None:
-            await self._on_model_switch(state.session_id, switch)
+            # A model recorded as chosen is the one a respawn runs.
+            if chosen := await self._on_model_switch(state.session_id, switch):
+                state.model = chosen
         await self._refresh_context_usage(state)
 
     async def _refresh_context_usage(self, state: ClaudeSessionState) -> None:

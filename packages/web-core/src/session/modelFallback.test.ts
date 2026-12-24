@@ -39,10 +39,6 @@ describe("modelFallback", () => {
     expect(modelFallback(session(), MODELS)).toEqual({ chosen: "opus", chosenLabel: "Opus 5.6", runningLabel: "Opus 5" });
   });
 
-  it("switches back to the agent's default where no model is chosen", () => {
-    expect(modelFallback(session({ model: null }), MODELS)).toMatchObject({ chosen: "", chosenLabel: "the default model" });
-  });
-
   it("names a running model before the model list loads", () => {
     expect(modelFallback(session(), [])).toMatchObject({ chosenLabel: "opus", runningLabel: "Opus 5" });
   });

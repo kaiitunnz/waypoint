@@ -572,10 +572,6 @@ class SessionRecord(BaseModel):
     # itself, as Claude does when its safeguards flag a message; ``None``
     # otherwise. ``model`` stays the human's choice.
     fallback_model: str | None = None
-    # The agent has switched this conversation's model at least once, so a resume
-    # names the model to run rather than leaving it to the conversation. Server
-    # state, never sent to a client.
-    model_switched: bool = Field(default=False, exclude=True)
     effort: str | None = None
     args: list[str] = Field(default_factory=list)
     # Backend-specific structured overrides distinct from raw ``args``.

@@ -17,6 +17,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
+from waypoint.backends.claude_code.model_fallback import (
+    ModelSwitch,
+    record_model_switch,
+)
 from waypoint.backends.claude_code.schemas import ClaudeThreadImportRequest
 from waypoint.backends.claude_code.threads import ClaudeThreadInfo
 from waypoint.backends.claude_tty import plugin as plugin_mod
@@ -252,9 +256,8 @@ async def test_restart_rebuilds_resume_flags_preserving_custom_args() -> None:
     [
         ("opus", {"model": "opus"}, "opus"),
         ("opus", {"effort": "high"}, "opus"),
-        (None, {"effort": "high"}, "default"),
     ],
-    ids=["picked-again", "effort", "default"],
+    ids=["picked-again", "effort"],
 )
 async def test_restart_during_a_switch_goes_back_to_the_chosen_model(
     model: str | None, settings: dict[str, str], launched: str
@@ -263,7 +266,6 @@ async def test_restart_during_a_switch_goes_back_to_the_chosen_model(
     _stub_lifecycle(plugin)
     session = _make_session(model=model)
     session.fallback_model = "claude-opus-5"
-    session.model_switched = True
     runtime, _ = _restart_runtime(session)
 
     result = await plugin._restart_with_args(runtime, session, **settings)
@@ -272,6 +274,88 @@ async def test_restart_during_a_switch_goes_back_to_the_chosen_model(
     built_args = runtime._command_for_backend.call_args.args[1]
     assert built_args[built_args.index("--model") + 1] == launched
     assert runtime.storage.update_session.call_args.kwargs["fallback_model"] is None
+
+
+async def test_restarts_before_a_reply_name_the_model_a_switch_recorded() -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    session = _make_session(model=None)
+    runtime, _ = _restart_runtime(session)
+
+    def apply(_: str, **updates: Any) -> None:
+        for name, value in updates.items():
+            setattr(session, name, value)
+
+    runtime.storage.get_session.return_value = session
+    runtime.storage.update_session.side_effect = apply
+    runtime.update_session_fields = AsyncMock(side_effect=apply)
+    await record_model_switch(
+        runtime, session.id, ModelSwitch("claude-opus-5-6", "claude-opus-5")
+    )
+
+    for effort in ("high", "low"):
+        session.status = SessionStatus.IDLE
+        await plugin._restart_with_args(runtime, session, effort=effort)
+
+        built_args = runtime._command_for_backend.call_args.args[1]
+        assert built_args[built_args.index("--model") + 1] == "opus"
+
+
+def _follow(runtime: MagicMock, session: SessionRecord) -> None:
+    """Apply what the plugin stores to ``session``, as the database would."""
+
+    def apply(_: str, **updates: Any) -> None:
+        for name, value in updates.items():
+            setattr(session, name, value)
+
+    runtime.storage.update_session.side_effect = apply
+
+
+def _launched_model(runtime: MagicMock) -> str | None:
+    args = runtime._command_for_backend.call_args.args[1]
+    return args[args.index("--model") + 1] if "--model" in args else None
+
+
+@pytest.mark.parametrize(
+    "fallback", [None, "claude-opus-5"], ids=["no-fallback", "on-a-fallback"]
+)
+async def test_picking_the_default_names_it_until_a_reply(
+    fallback: str | None,
+) -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    session = _make_session(model="sonnet")
+    session.fallback_model = fallback
+    runtime, _ = _restart_runtime(session)
+    _follow(runtime, session)
+
+    await plugin._restart_with_args(runtime, session, model=None)
+    assert _launched_model(runtime) == "default"
+    session.model = None
+
+    # One settings change after another, then a reconnect.
+    session.status = SessionStatus.IDLE
+    await plugin._restart_with_args(runtime, session, effort="high")
+    assert _launched_model(runtime) == "default"
+
+    session.status, session.effort = SessionStatus.EXITED, "high"
+    await plugin.restore_session(runtime, session)
+    assert _launched_model(runtime) == "default"
+
+
+async def test_a_session_with_no_model_that_nobody_picked_names_none() -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    session = _make_session(model=None)
+    runtime, _ = _restart_runtime(session)
+    _follow(runtime, session)
+
+    await plugin._restart_with_args(runtime, session, effort="high")
+    assert _launched_model(runtime) is None
+
+    session.status = SessionStatus.EXITED
+    await plugin.restore_session(runtime, session)
+    assert _launched_model(runtime) is None
 
 
 async def test_restore_reconstructs_custom_args_when_launch_args_absent() -> None:
@@ -345,7 +429,6 @@ async def test_reconnect_during_a_switch_pins_the_chosen_model() -> None:
     _stub_lifecycle(plugin)
     session = _make_session(status=SessionStatus.EXITED, model="opus")
     session.fallback_model = "claude-opus-5"
-    session.model_switched = True
     runtime, _ = _restart_runtime(session)
 
     await plugin.restore_session(runtime, session)
@@ -353,29 +436,6 @@ async def test_reconnect_during_a_switch_pins_the_chosen_model() -> None:
     built_args = runtime._command_for_backend.call_args.args[1]
     assert built_args[built_args.index("--model") + 1] == "opus"
     assert runtime.storage.update_session.call_args.kwargs["fallback_model"] is None
-
-
-@pytest.mark.parametrize("path", ["restart", "reconnect"])
-async def test_a_default_session_once_switched_keeps_naming_the_default(
-    path: str,
-) -> None:
-    # A relaunch has cleared the fallback, and no reply has arrived since.
-    plugin = ClaudeTtyPlugin()
-    _stub_lifecycle(plugin)
-    reconnect = path == "reconnect"
-    session = _make_session(
-        status=SessionStatus.EXITED if reconnect else SessionStatus.IDLE, model=None
-    )
-    session.model_switched = True
-    runtime, _ = _restart_runtime(session)
-
-    if reconnect:
-        await plugin.restore_session(runtime, session)
-    else:
-        await plugin._restart_with_args(runtime, session, effort="high")
-
-    built_args = runtime._command_for_backend.call_args.args[1]
-    assert built_args[built_args.index("--model") + 1] == "default"
 
 
 async def test_reconnect_new_thread_pins_controls() -> None:
@@ -702,7 +762,8 @@ async def test_fork_session_inherits_source_agent_backend() -> None:
         launch_env={"SECRET_TOKEN": "sk-tty", "CLAUDE_CONFIG_DIR": "/cfg"},
     )
     source.backend = "claude_code"
-    source.model, source.model_switched = None, True
+    source.model = None
+    source.transport_state["launch_args"] = ["--model", "default"]
 
     forked = await plugin.fork_session(
         runtime,
@@ -715,9 +776,7 @@ async def test_fork_session_inherits_source_agent_backend() -> None:
 
     assert forked.backend == "claude_code"
     assert forked.transport == "claude_tty"
-    assert created["record"].model_switched
-    built_args = runtime._command_for_backend.call_args.args[1]
-    assert built_args[built_args.index("--model") + 1] == "default"
+    assert _launched_model(runtime) == "default"
     assert created["record"].backend == "claude_code"
     # The child persists the source's private launch env, and the resumed tmux
     # command is built with that same environment (secret included).

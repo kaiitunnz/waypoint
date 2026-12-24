@@ -102,8 +102,8 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
               {fallback ? (
                 <RunningModel
                   label={fallback.runningLabel}
-                  disabled={busy || (c.changed.model && (c.model ?? "") === fallback.chosen)}
-                  onSwitchBack={() => c.setModel(fallback.chosen || null)}
+                  disabled={busy || (c.changed.model && c.model === fallback.chosen)}
+                  onSwitchBack={() => c.setModel(fallback.chosen)}
                   className={styles.running}
                 />
               ) : null}

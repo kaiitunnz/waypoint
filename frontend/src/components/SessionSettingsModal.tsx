@@ -538,8 +538,8 @@ export function SessionSettingsModal({
                       {fallback ? (
                         <RunningModel
                           fallback={fallback}
-                          disabled={busy || (controller.changed.model && (model ?? "") === fallback.chosen)}
-                          onSwitchBack={() => setModel(fallback.chosen || null)}
+                          disabled={busy || (controller.changed.model && model === fallback.chosen)}
+                          onSwitchBack={() => setModel(fallback.chosen)}
                         />
                       ) : null}
                     </div>

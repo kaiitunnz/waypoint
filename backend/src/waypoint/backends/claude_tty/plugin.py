@@ -30,6 +30,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Self
 
@@ -53,7 +54,6 @@ from waypoint.backends.claude_code.history import (
     read_local_claude_history,
     read_local_claude_token_usage_history,
 )
-from waypoint.backends.claude_code.model_fallback import launch_model
 from waypoint.backends.claude_code.models import (
     CLAUDE_EFFORT_LEVELS,
     DEFAULT_CLAUDE_MODELS,
@@ -145,6 +145,8 @@ log = logging.getLogger("waypoint.backends.claude_tty")
 # in the control-swap helper, so a caller can clear a flag (effort=None) while
 # the unspecified flags keep the session's current value.
 _UNSET: Any = object()
+# The ``--model`` value that names Claude's default model.
+_DEFAULT_MODEL_ARG = "default"
 
 # The age window covers the send's pane-ready and submit-confirm waits, which
 # run before the lookup starts.
@@ -1115,13 +1117,13 @@ class ClaudeTtyPlugin:
         base_args = _scrub_session_args(
             stored_args if isinstance(stored_args, list) else list(session.args)
         )
-        # `--resume` restores only a model the CLI recognizes in the transcript
-        # (a custom gateway model falls back to the default), so pin the controls.
         await self.close_model_dialogs(
             runtime, session.id, "Question closed: the session restarted"
         )
+        # `--resume` restores only a model the CLI recognizes in the transcript
+        # (a custom gateway model falls back to the default), so pin the controls.
         control_flags = self._claude.launch_flags(
-            model=launch_model(session.model, session.model_switched),
+            model=_relaunch_model(session.model, stored_args),
             effort=session.effort,
             permission_mode=session.permission_mode,
         )
@@ -1248,7 +1250,7 @@ class ClaudeTtyPlugin:
             stored_args if isinstance(stored_args, list) else []
         )
         control_flags = self._claude.launch_flags(
-            model=launch_model(session.model, session.model_switched),
+            model=_relaunch_model(session.model, stored_args),
             effort=session.effort,
             permission_mode=session.permission_mode,
         )
@@ -1334,7 +1336,6 @@ class ClaudeTtyPlugin:
             },
             permission_mode=session.permission_mode,
             model=session.model,
-            model_switched=session.model_switched,
             effort=session.effort,
             args=session.args,
             launch_env=session.launch_env,
@@ -1543,7 +1544,7 @@ class ClaudeTtyPlugin:
             stored_args if isinstance(stored_args, list) else []
         )
         flag_pairs = self._claude.launch_flags(
-            model=launch_model(merged[0], session.model_switched),
+            model=_relaunch_model(merged[0], stored_args, picked_default=model is None),
             effort=merged[1],
             permission_mode=merged[2],
         )
@@ -1696,7 +1697,7 @@ class ClaudeTtyPlugin:
             "--resume",
             thread_id,
             *self._claude.launch_flags(
-                model=launch_model(new_session.model, parent.model_switched),
+                model=_relaunch_model(new_session.model, stored_args),
                 effort=new_session.effort,
                 permission_mode=new_session.permission_mode,
             ),
@@ -2133,6 +2134,23 @@ async def _run_tailer_after(
     # task's own cancellation.
     await asyncio.wait({previous})
     await tailer.run()
+
+
+def _relaunch_model(
+    model: str | None, stored_args: Any, *, picked_default: bool = False
+) -> str | None:
+    """The ``--model`` a relaunch passes for the chosen ``model``.
+
+    A resume with no ``--model`` restores the conversation's own model, so a pick
+    of the default names it, and later relaunches keep naming it until a reply
+    records the running model as the chosen one.
+    """
+    if model:
+        return model
+    named = isinstance(stored_args, list) and (
+        ("--model", _DEFAULT_MODEL_ARG) in pairwise(stored_args)
+    )
+    return _DEFAULT_MODEL_ARG if picked_default or named else None
 
 
 def _scrub_session_args(args: list[str]) -> list[str]:

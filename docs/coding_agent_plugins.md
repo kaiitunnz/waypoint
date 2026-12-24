@@ -1104,11 +1104,15 @@ A switch, reported by a `model_refusal_fallback` record, leaves the session's
 one note. A reply from another model or a model change through Waypoint clears
 it. A `/model` pick in the terminal clears it too, and becomes the chosen model.
 
-Setting the chosen model again (for Default, clearing the model) switches back,
-restarting a `claude_tty` session. Relaunch, reconnect and fork pass the chosen
-model; where none is chosen and Claude has switched the conversation's model they
-pass `--model default`, since a resume restores the switched one. `claude_code`'s
-structured transport records a switch the same way.
+A session with no chosen model takes the one Claude switched from as its chosen
+model. Setting the chosen model again switches back, restarting a `claude_tty`
+session. Relaunch, reconnect and fork pass the chosen model, since a resume with
+no `--model` restores the switched one. `claude_code`'s structured transport
+records a switch the same way.
+
+A resume with no `--model` restores the conversation's own model, so on
+`claude_tty` picking the default relaunches with `--model default`. Later
+relaunches keep it until a reply records the running model as the chosen one.
 
 `/clear` starts a new conversation in a new transcript, whose `derived-from`
 header record names the old thread with `via: "clear"`. After a `/clear` sent

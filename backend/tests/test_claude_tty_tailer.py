@@ -652,6 +652,26 @@ async def test_fallback_record_keeps_chosen_model(camel: bool) -> None:
 
 
 @pytest.mark.asyncio
+async def test_second_fallback_keeps_first_chosen_model() -> None:
+    session = _make_session(model="opus")
+    session.transport_state["safeguard_fallback"] = {
+        "original": "opus",
+        "fallback": "claude-opus-5",
+        "attempts": 1,
+    }
+    runtime = _make_runtime(session)
+    tailer, source = _make_tailer(runtime)
+
+    source.feed(_jsonl(_fallback_record("claude-opus-5", "claude-opus-4-8")))
+    await tailer._drain()
+
+    state = _fallback_state(runtime)
+    assert state is not None
+    assert state["original"] == "opus"
+    assert state["fallback"] == "claude-opus-4-8"
+
+
+@pytest.mark.asyncio
 async def test_fallback_reply_before_record_is_not_adopted() -> None:
     # The transcript may show the fallback model's replies before the record.
     session = _make_session(model="sonnet")

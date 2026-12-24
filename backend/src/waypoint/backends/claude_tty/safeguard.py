@@ -84,6 +84,13 @@ def on_fallback_record(
     fallback_raw = record.get("fallback_model", record.get("fallbackModel"))
     original = base_model(original_raw if isinstance(original_raw, str) else None)
     fallback = base_model(fallback_raw if isinstance(fallback_raw, str) else None)
+    # Flagged again while on the fallback: the chosen model is still the first one.
+    if (
+        previous is not None
+        and previous.on_fallback
+        and original == base_model(previous.fallback)
+    ):
+        original = None
     if original is None:
         original = base_model(previous.original if previous else chosen) or chosen or ""
     if fallback is None:

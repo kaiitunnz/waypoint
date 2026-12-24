@@ -596,6 +596,53 @@ async def test_a_tailer_started_late_reads_the_turns_messages(
     assert card.metadata[model_dialog.MODEL_DIALOG_KEY]["prompts"] == [["a", PROMPT]]
 
 
+OVERLAY = screen("model_selector_2_1_345.txt")
+
+
+@pytest.fixture
+async def overlaid(claude: Claude) -> Claude:
+    """A dialog answered in the terminal, with an overlay left up until its card
+    closed."""
+    await claude.raise_card()
+    await claude.poll(OVERLAY, times=31)
+    assert claude.open == []
+    assert claude.session.status is SessionStatus.WAITING_INPUT
+    return claude
+
+
+async def test_a_stopped_turn_is_settled_once_the_overlay_closes(
+    overlaid: Claude,
+) -> None:
+    await overlaid.poll(RETURNED, times=4)
+
+    assert overlaid.session.status is SessionStatus.IDLE
+    assert overlaid.notes[-1].endswith(f":\n{PROMPT}")
+    assert model_dialog.RETURNED_INPUT_KEY in overlaid.session.transport_state
+    assert overlaid.notes.count("Question closed: answered in the terminal") == 1
+
+
+async def test_a_turn_that_went_on_is_running_once_the_overlay_closes(
+    overlaid: Claude,
+) -> None:
+    await overlaid.poll(RUNNING)
+
+    assert overlaid.session.status is SessionStatus.RUNNING
+    assert model_dialog.RETURNED_INPUT_KEY not in overlaid.session.transport_state
+
+
+async def test_a_send_after_the_overlay_removes_the_returned_message(
+    overlaid: Claude,
+) -> None:
+    pane = Pane(PROMPT)
+    overlaid.runtime.tmux = pane.tmux
+
+    await overlaid.runtime.transport_for(overlaid.session).send_input(
+        overlaid.session, "next message"
+    )
+
+    assert pane.submitted == ["next message"]
+
+
 async def test_a_new_tailer_adopts_the_card_without_a_second_one(
     claude: Claude,
 ) -> None:

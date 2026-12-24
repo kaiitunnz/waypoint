@@ -45,7 +45,8 @@ MODEL_DIALOG_KEY = "claude_dialog"
 RETURNED_INPUT_KEY = "returned_input"
 
 _METHOD = "pane.model_dialog"
-# The most polls spent waiting to see whether a turn stopped or went on.
+# The polls showing no composer after which a card closes before its turn is seen
+# to stop or go on.
 _STOP_WATCH_POLLS = 30
 _ANSWERED_IN_TERMINAL = "Question closed: answered in the terminal"
 # The most messages of one turn that are kept.
@@ -144,6 +145,8 @@ class ModelDialogWatcher:
         self._gone_polls = 0
         # The polls among those that showed an idle composer.
         self._idle_polls = 0
+        # Whether a card closed with its turn still unseen, behind an overlay.
+        self._unsettled = False
         # The turn's messages, newest last.
         self._prompts: list[TurnPrompt] = []
 
@@ -154,11 +157,13 @@ class ModelDialogWatcher:
         another starts a turn: a stopped turn records no end of its own."""
         if not queued:
             self._prompts.clear()
+            self._unsettled = False
         self._prompts.append(TurnPrompt(record_id, text))
         del self._prompts[:-_TURN_PROMPTS]
 
     def note_turn_end(self) -> None:
         self._prompts.clear()
+        self._unsettled = False
 
     # ── what others ask ──
 
@@ -221,7 +226,7 @@ class ModelDialogWatcher:
             return
         self._replied = None
         self._debounce.reset()
-        if self._held is not None:
+        if self._held is not None or self._unsettled:
             await self._on_gone(screen, snapshot)
 
     def _adopt(self) -> None:
@@ -318,6 +323,7 @@ class ModelDialogWatcher:
         }
         # Held first: the card is live from the moment it is stored.
         self._held = tool_use_id
+        self._unsettled = False
         log.info("safeguard dialog shown", extra={"session_id": self._session_id})
         await self._runtime._emit_adapter_event(
             self._session_id,
@@ -329,20 +335,23 @@ class ModelDialogWatcher:
 
     async def _on_gone(self, screen: pane_dialog.PaneScreen, snapshot: str) -> None:
         """The dialog left the pane unanswered by Waypoint: the terminal answered
-        it, and the turn goes on or has stopped."""
-        assert self._held is not None
-        if self._runtime.questions.busy(self._session_id, self._held):
-            return
-        if self._card(self._held) is None:
-            self._held = None
-            return
+        it, and the turn goes on or has stopped. An overlay such as the
+        transcript view hides which, so the pane is watched past the card."""
+        if self._held is not None:
+            if self._runtime.questions.busy(self._session_id, self._held):
+                return
+            if self._card(self._held) is None:
+                self._held = None
+                return
         self._gone_polls += 1
         if self._gone_polls < CLEARED_POLLS:
             return
         if screen in (pane_dialog.PaneScreen.APPROVAL, pane_dialog.PaneScreen.PLAN):
             # The turn went on and asks something else.
+            self._unsettled = False
             await self.close(_ANSWERED_IN_TERMINAL)
         elif pane_dialog.shows_running_turn(snapshot):
+            self._unsettled = False
             await self.close(_ANSWERED_IN_TERMINAL)
             await self._runtime.update_session_fields(
                 self._session_id, status=SessionStatus.RUNNING
@@ -353,14 +362,16 @@ class ModelDialogWatcher:
                 await self.settle_stopped(snapshot, in_terminal=True)
         else:
             self._idle_polls = 0
-            if self._gone_polls >= _STOP_WATCH_POLLS:
+            if self._held is not None and self._gone_polls >= _STOP_WATCH_POLLS:
+                self._unsettled = True
                 await self.close(_ANSWERED_IN_TERMINAL)
 
     async def settle_before_send(self, snapshot: str) -> None:
         """Settle a turn the terminal stopped, for a send that beats the poll."""
-        if (
+        if not pane_dialog.shows_idle_composer(snapshot):
+            return
+        if self._unsettled or (
             self._held is not None
-            and pane_dialog.shows_idle_composer(snapshot)
             and not self._runtime.questions.busy(self._session_id, self._held)
             and self._card(self._held) is not None
         ):
@@ -377,6 +388,7 @@ class ModelDialogWatcher:
         session = self._runtime.storage.get_session(self._session_id)
         if session is None:
             return None
+        self._unsettled = False
         composer = pane_dialog.composer_input(snapshot)
         assert composer is not None
         text = returned_input(composer, [prompt.text for prompt in self._prompts])

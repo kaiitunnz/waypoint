@@ -699,13 +699,16 @@ def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
 
     A running turn takes a prompt in as a ``queued_command`` attachment, stamped
     when it was entered. Slash and ``!`` commands are recorded as tags, mostly
-    without an origin.
+    without an origin. A message with an image is recorded as blocks, its text
+    holding the image's chip.
     """
     match record:
         case {"type": "user", "message": {"content": str(content)}}:
             text = _typed_command(content)
             if text is None and _is_human_prompt(record):
                 text = content
+        case {"type": "user", "message": {"content": list(content)}}:
+            text = _blocks_text(content) if _is_human_prompt(record) else None
         case {"type": "system", "subtype": "local_command", "content": str(content)}:
             text = _typed_command(content)
         case {
@@ -713,6 +716,11 @@ def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
             "attachment": {"type": "queued_command", "prompt": str(content)} as queued,
         }:
             text = content if _is_human_prompt(queued) else None
+        case {
+            "type": "attachment",
+            "attachment": {"type": "queued_command", "prompt": list(content)} as queued,
+        }:
+            text = _blocks_text(content) if _is_human_prompt(queued) else None
         case _:
             return None
     stamp = record.get("timestamp")
@@ -721,6 +729,16 @@ def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
     if (submitted_at := parse_iso_timestamp(stamp)) is None:
         return None
     return TypedPrompt(text, submitted_at)
+
+
+def _blocks_text(content: list[Any]) -> str | None:
+    """The text blocks of a message recorded as blocks, or None without one."""
+    texts = [
+        str(block.get("text") or "")
+        for block in iter_content_blocks(content)
+        if block.get("type") == "text"
+    ]
+    return "\n".join(texts) or None
 
 
 def _typed_command(content: str) -> str | None:

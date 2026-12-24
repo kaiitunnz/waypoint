@@ -579,6 +579,40 @@ async def test_the_tailer_gives_the_watcher_the_turns_messages(
     assert claude.runtime.questions.take_handed_back("s1") == returned
 
 
+@pytest.mark.parametrize("queued", [False, True], ids=["sent", "queued"])
+async def test_a_message_with_an_image_is_one_of_the_turns_messages(
+    claude: Claude, queued: bool
+) -> None:
+    # A pasted image makes the record a list of blocks, the chip in its text.
+    blocks: list[dict[str, Any]] = [
+        {"type": "text", "text": "[Image #1] please FLAGME now"},
+        {"type": "image", "source": {}},
+    ]
+    record = typed("b", "")
+    record["message"]["content"] = blocks
+    if queued:
+        record = {
+            "type": "attachment",
+            "uuid": "b",
+            "timestamp": record["timestamp"],
+            "attachment": {
+                "type": "queued_command",
+                "prompt": blocks,
+                "origin": {"kind": "human"},
+            },
+        }
+    source = FedSource()
+    claude.tailer._source = source
+    source.feed(jsonl(typed("a", "an abandoned message"), record))
+    await claude.tailer._drain()
+    await claude.poll(POPUP)
+    [card] = claude.cards
+
+    prompts = card.metadata[model_dialog.MODEL_DIALOG_KEY]["prompts"]
+    assert prompts[-1] == ["b", "[Image #1] please FLAGME now"]
+    assert len(prompts) == (2 if queued else 1)
+
+
 async def test_a_turn_end_leaves_a_waiting_dialog_waiting(claude: Claude) -> None:
     await claude.raise_card()
 

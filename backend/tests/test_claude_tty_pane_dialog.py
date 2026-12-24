@@ -2022,3 +2022,19 @@ def test_the_safeguards_popup_is_not_a_question() -> None:
     assert classify(screen) is PaneScreen.MODEL_FLAG
     assert shows_blocking_dialog(screen) is True
     assert parse_approval(screen) is None
+
+
+def test_safeguard_picker_and_switch_confirmation() -> None:
+    from waypoint.backends.claude_tty.pane_dialog import parse_switch_confirm
+    from waypoint.backends.claude_tty.safeguard import picker_position
+
+    options = parse_model_selector(_load("safeguard_model_picker.txt"))
+    assert options is not None
+    assert [
+        picker_position(options, label)
+        for label in ("Opus 5.6", "Fable 5.2", "Haiku 5.5")
+    ] == [1, 2, 4]
+    assert picker_position(options, "Sonnet 5.5") is None
+    confirm = parse_switch_confirm(_load("safeguard_switch_confirm.txt"))
+    assert confirm is not None and confirm.model == "Fable 5.2"
+    assert parse_switch_confirm(_load("safeguard_model_picker.txt")) is None

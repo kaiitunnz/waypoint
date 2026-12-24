@@ -623,6 +623,7 @@ class TranscriptTailer:
                 if self._dialog_check_elapsed >= _DIALOG_POLL_INTERVAL:
                     self._dialog_check_elapsed = 0.0
                     await self.dialogs.poll()
+                    await self._safeguard.tick()
 
             if session.status in (SessionStatus.EXITED, SessionStatus.ERROR):
                 # One final drain in case records landed between the status

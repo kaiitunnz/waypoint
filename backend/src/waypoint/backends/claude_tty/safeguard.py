@@ -183,6 +183,8 @@ class SafeguardSwitch:
 
     async def tick(self) -> None:
         """Switch back when the session is idle, clear, and the delay has passed."""
+        if not self._plugin._config(self._runtime).safeguard_fallback:
+            return
         session = self._runtime.storage.get_session(self._session_id)
         if session is None:
             return
@@ -279,7 +281,7 @@ class SafeguardSwitch:
     async def _drive(self, target: str, label: str) -> bool:
         tmux = self._runtime.tmux
         try:
-            await tmux.send_bytes(target, b"/model")
+            await tmux.send_bytes(target, b"/model\r")
         except TmuxError:
             return False
         picker_seen = chosen = False
@@ -294,6 +296,8 @@ class SafeguardSwitch:
                 return False
             if screen is pane_dialog.PaneScreen.MODEL_SELECTOR:
                 picker_seen = True
+                if chosen:
+                    continue
                 options = pane_dialog.parse_model_selector(snapshot) or []
                 where = picker_position(options, label)
                 selected = next(

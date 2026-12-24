@@ -598,3 +598,193 @@ async def test_drain_reports_a_prompt_the_tui_took_from_its_input() -> None:
     assert session_id == "sess-1"
     assert submitted_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     assert matches("start the build")
+
+
+def _fallback_record(
+    original: str | None = "claude-sonnet-5-6",
+    fallback: str | None = "claude-opus-5-6",
+    *,
+    camel: bool = False,
+) -> dict:
+    record: dict = {"type": "system", "subtype": "model_refusal_fallback"}
+    if camel:
+        if original is not None:
+            record["originalModel"] = original
+        if fallback is not None:
+            record["fallbackModel"] = fallback
+    else:
+        if original is not None:
+            record["original_model"] = original
+        if fallback is not None:
+            record["fallback_model"] = fallback
+    return record
+
+
+def _fallback_state(runtime: MagicMock) -> dict | None:
+    for call in reversed(runtime.update_session_fields.call_args_list):
+        state = call.kwargs.get("transport_state")
+        if state is not None:
+            return state.get("safeguard_fallback")
+    return None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("camel", [False, True])
+async def test_fallback_record_keeps_chosen_model(camel: bool) -> None:
+    session = _make_session(model="sonnet")
+    runtime = _make_runtime(session)
+    tailer, source = _make_tailer(runtime)
+
+    source.feed(_jsonl(_fallback_record(camel=camel)))
+    await tailer._drain()
+
+    state = _fallback_state(runtime)
+    assert state is not None
+    assert state["original"] == "sonnet"
+    assert state["fallback"] == "opus"
+    assert state["attempts"] == 1
+    assert state["next_try_at"] is not None
+    assert not any(
+        "model" in c.kwargs for c in runtime.update_session_fields.call_args_list
+    )
+    notes = [c.args[1] for c in runtime._record_system_event.call_args_list]
+    assert any("sonnet" in n and "opus" in n for n in notes)
+
+
+@pytest.mark.asyncio
+async def test_fallback_reply_before_record_is_not_adopted() -> None:
+    # The transcript may show the fallback model's replies before the record.
+    session = _make_session(model="sonnet")
+    runtime = _make_runtime(session)
+    tailer, source = _make_tailer(runtime)
+
+    source.feed(_jsonl(_assistant_record(message_id="m1", model="claude-opus-5-6")))
+    await tailer._drain()
+    source.feed(_jsonl(_fallback_record()))
+    await tailer._drain()
+
+    model_updates = [
+        c.kwargs["model"]
+        for c in runtime.update_session_fields.call_args_list
+        if "model" in c.kwargs
+    ]
+    # First adopted by the reply, then restored by the record.
+    assert model_updates == ["opus", "sonnet"]
+    resolved = [
+        c.kwargs["resolved_model"]
+        for c in runtime.update_session_fields.call_args_list
+        if "resolved_model" in c.kwargs
+    ]
+    assert resolved == ["opus"]
+    state = _fallback_state(runtime)
+    assert state is not None and state["original"] == "sonnet"
+
+
+@pytest.mark.asyncio
+async def test_reply_after_record_keeps_chosen_model() -> None:
+    session = _make_session(model="sonnet", resolved_model="sonnet")
+    runtime = _make_runtime(session)
+
+    async def _update(session_id: str, **fields):
+        for key, value in fields.items():
+            if hasattr(session, key):
+                setattr(session, key, value)
+
+    runtime.update_session_fields.side_effect = _update
+    tailer, source = _make_tailer(runtime)
+
+    source.feed(_jsonl(_fallback_record()))
+    await tailer._drain()
+    source.feed(_jsonl(_assistant_record(message_id="m2", model="claude-opus-5-6")))
+    await tailer._drain()
+
+    assert not any(
+        "model" in c.kwargs for c in runtime.update_session_fields.call_args_list
+    )
+    resolved = [
+        c.kwargs["resolved_model"]
+        for c in runtime.update_session_fields.call_args_list
+        if "resolved_model" in c.kwargs
+    ]
+    assert resolved == ["opus"]
+    assert _model_change_events(runtime) == []
+
+
+@pytest.mark.asyncio
+async def test_third_model_clears_fallback_state() -> None:
+    session = _make_session(model="sonnet", resolved_model="opus")
+    session.transport_state["safeguard_fallback"] = {
+        "original": "sonnet",
+        "fallback": "opus",
+        "attempts": 1,
+        "next_try_at": "2026-12-24T10:00:00+00:00",
+    }
+    runtime = _make_runtime(session)
+
+    async def _update(session_id: str, **fields):
+        for key, value in fields.items():
+            if hasattr(session, key):
+                setattr(session, key, value)
+
+    runtime.update_session_fields.side_effect = _update
+    tailer, source = _make_tailer(runtime)
+
+    source.feed(_jsonl(_assistant_record(message_id="m3", model="claude-haiku-5-5")))
+    await tailer._drain()
+
+    cleared = [
+        c.kwargs["transport_state"]
+        for c in runtime.update_session_fields.call_args_list
+        if "transport_state" in c.kwargs
+    ]
+    assert cleared and "safeguard_fallback" not in cleared[-1]
+    adopted = [
+        c.kwargs["model"]
+        for c in runtime.update_session_fields.call_args_list
+        if "model" in c.kwargs
+    ]
+    assert adopted == ["haiku"]
+
+
+@pytest.mark.asyncio
+async def test_fallback_record_missing_original_uses_selected_model() -> None:
+    session = _make_session(model="sonnet")
+    runtime = _make_runtime(session)
+    tailer, source = _make_tailer(runtime)
+
+    source.feed(_jsonl(_fallback_record(original=None, fallback="claude-opus-5-6")))
+    await tailer._drain()
+
+    state = _fallback_state(runtime)
+    assert state is not None
+    assert state["original"] == "sonnet"
+    assert state["fallback"] == "opus"
+
+
+@pytest.mark.asyncio
+async def test_compaction_resets_fallback_attempts() -> None:
+    session = _make_session(model="sonnet")
+    session.transport_state["safeguard_fallback"] = {
+        "original": "sonnet",
+        "fallback": "opus",
+        "attempts": 2,
+        "next_try_at": "2026-12-24T10:00:00+00:00",
+    }
+    runtime = _make_runtime(session)
+    tailer, source = _make_tailer(runtime)
+
+    source.feed(
+        _jsonl(
+            {
+                "type": "system",
+                "subtype": "compact_boundary",
+                "compactMetadata": {"trigger": "auto"},
+            }
+        )
+    )
+    await tailer._drain()
+
+    state = _fallback_state(runtime)
+    assert state is not None
+    assert state["attempts"] == 0
+    assert state["next_try_at"] is None

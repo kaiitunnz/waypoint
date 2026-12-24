@@ -11,6 +11,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from waypoint.backends.claude_code.adapter import (
@@ -34,6 +35,14 @@ from waypoint.backends.claude_tty.normalize import (
     typed_prompt,
 )
 from waypoint.backends.claude_tty.pending_calls import CallSource
+from waypoint.backends.claude_tty.safeguard import (
+    STATE_KEY,
+    FallbackState,
+    SafeguardSwitch,
+    base_model,
+    is_fallback_record,
+    on_fallback_record,
+)
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.schemas import EventKind, SessionStatus
@@ -128,6 +137,10 @@ class TranscriptTailer:
         # of one message.
         self._last_observed_base: str | None = None
         self._model_seen_ids: set[str] = set()
+        # (adopted base, selection before it) when a reply adopted a new model,
+        # so a late fallback record can restore the chosen selection.
+        self._pre_adoption: tuple[str | None, str | None] | None = None
+        self._safeguard = SafeguardSwitch(session_id, runtime, plugin)
         self._stop_requested = False
         self._copy_boundary = copy_boundary
         # The file size when the copy's boundary was last looked for and not found.
@@ -283,6 +296,10 @@ class TranscriptTailer:
             if record.get("type") == "assistant" and not quiet:
                 # Before the normalizer, so the divider precedes the new-model turn.
                 await self._maybe_observe_model(record)
+            if not quiet and is_fallback_record(record):
+                await self._observe_fallback(record)
+            elif not quiet and self._is_compact_boundary(record):
+                await self._reset_fallback_for_compaction()
             for ev in self._normalizer.process_record(record):
                 if ev.kind is EventKind.STATUS_UPDATE and ev.status is not None:
                     if not quiet:
@@ -391,10 +408,41 @@ class TranscriptTailer:
             return
 
         previous_base = self._last_observed_base
+        fallback = FallbackState.from_session(session)
+        concrete_base = base_model(concrete)
+        if fallback is not None and fallback.on_fallback:
+            fallback_base = base_model(fallback.fallback)
+            if concrete_base == fallback_base:
+                # A reply from the fallback model does not replace the chosen one.
+                observation = observe_claude_model(concrete, selection, previous_base)
+                if observation is None:
+                    return
+                self._last_observed_base = observation.resolved_base
+                if session.resolved_model != observation.resolved_base:
+                    await self._runtime.update_session_fields(
+                        self._session_id, resolved_model=observation.resolved_base
+                    )
+                return
+            if concrete_base is not None:
+                # A third model means a person picked it: drop the state and
+                # adopt it as today.
+                await self._write_transport_state(
+                    {k: v for k, v in session.transport_state.items() if k != STATE_KEY}
+                )
+                self._pre_adoption = None
+                session = self._runtime.storage.get_session(self._session_id) or session
+
         observation = observe_claude_model(concrete, selection, previous_base)
         if observation is None:
             return
         self._last_observed_base = observation.resolved_base
+        if observation.adopt_selection is not None:
+            self._pre_adoption = (
+                base_model(observation.resolved_base),
+                selection,
+            )
+        else:
+            self._pre_adoption = None
 
         updates: dict[str, Any] = {"resolved_model": observation.resolved_base}
         if observation.adopt_selection is not None:
@@ -421,6 +469,59 @@ class TranscriptTailer:
                 "selection": selection,
             },
             None,
+        )
+
+    async def _write_transport_state(self, state: dict[str, Any]) -> None:
+        await self._runtime.update_session_fields(
+            self._session_id, transport_state=state
+        )
+
+    async def _observe_fallback(self, record: dict[str, Any]) -> None:
+        """Keep the chosen model through a ``model_refusal_fallback`` record."""
+        session = self._runtime.storage.get_session(self._session_id)
+        if session is None:
+            return
+        previous = FallbackState.from_session(session)
+        tracked = self._pre_adoption
+        chosen = session.model
+        if tracked is not None and tracked[1] is not None:
+            chosen = tracked[1]
+        state, note = on_fallback_record(
+            previous, record, chosen, now=datetime.now(UTC)
+        )
+        updates: dict[str, Any] = {
+            "transport_state": {**session.transport_state, STATE_KEY: state.to_dict()}
+        }
+        adopted_fallback = tracked is not None and tracked[0] == base_model(
+            state.fallback
+        )
+        if adopted_fallback and tracked is not None and tracked[1] is not None:
+            updates["model"] = tracked[1]
+        elif session.model is not None and base_model(session.model) == base_model(
+            state.fallback
+        ):
+            updates["model"] = state.original
+        await self._runtime.update_session_fields(self._session_id, **updates)
+        self._pre_adoption = None
+        await self._runtime._record_system_event(self._session_id, note)
+
+    def _is_compact_boundary(self, record: dict[str, Any]) -> bool:
+        return (
+            record.get("type") == "system"
+            and record.get("subtype") == "compact_boundary"
+        )
+
+    async def _reset_fallback_for_compaction(self) -> None:
+        session = self._runtime.storage.get_session(self._session_id)
+        if session is None:
+            return
+        state = FallbackState.from_session(session)
+        if state is None:
+            return
+        reset = FallbackState(state.original, state.fallback, 0, None, True)
+        await self._runtime.update_session_fields(
+            self._session_id,
+            transport_state={**session.transport_state, STATE_KEY: reset.to_dict()},
         )
 
     async def _maybe_publish_context_usage(self, record: dict[str, Any]) -> None:

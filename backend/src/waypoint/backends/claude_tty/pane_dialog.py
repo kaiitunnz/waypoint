@@ -1130,3 +1130,28 @@ def parse_model_selector(screen: str) -> list[DialogOption] | None:
     start = _last_index(lines, lambda line: _shows_any(line, _MODEL_TITLE)) or 0
     end = _first_index(lines, lambda line: _shows_any(line, _HINT_CANCEL), start)
     return _parse_options(lines[start:end])
+
+
+@dataclass
+class SwitchConfirm:
+    """The "Switch model?" confirmation shown after ``s`` on the picker."""
+
+    model: str | None
+
+
+def parse_switch_confirm(screen: str) -> SwitchConfirm | None:
+    """Parse the model-switch confirmation, or None if the screen is not it."""
+    lines = _active_region(_strip_ansi(screen).splitlines())
+    region = _Folded.of(lines)
+    if not region.has_all("Switch model?", _HINT_CONFIRM):
+        return None
+    for line in lines:
+        match = re.search(r"yes, switch to\s+(.+?)\s*$", line, re.IGNORECASE)
+        if match:
+            return SwitchConfirm(match.group(1).strip().removesuffix("✔").strip())
+    return SwitchConfirm(None)
+
+
+def model_picker_label(screen: str, label: str) -> list[DialogOption] | None:
+    """The picker rows for ``label`` when the screen is the model picker."""
+    return parse_model_selector(screen)

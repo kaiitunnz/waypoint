@@ -1,0 +1,68 @@
+// A session whose agent switched models by itself keeps the chosen one as its `model` and names the
+// one running as its `fallback_model`. Picking the chosen model again switches back.
+
+import type { BackendCatalog } from "../backends";
+import { findModelOption } from "../launch/models";
+import { formatResolvedModelLabel } from "../modelDisplay";
+import type { BackendModelOption, SessionRecord } from "../types";
+
+import { isExitedSession } from "./send";
+import { changeInterruptsTurn, interruptPrompt, restartFields } from "./tuning";
+
+export interface ModelFallback {
+  // What a pick of the chosen model sends: "" for the agent's default.
+  chosen: string;
+  // Both models in the names the app shows.
+  chosenLabel: string;
+  runningLabel: string;
+}
+
+export function modelFallback(
+  session: Pick<SessionRecord, "model" | "fallback_model"> | null | undefined,
+  modelOptions: readonly BackendModelOption[],
+): ModelFallback | null {
+  if (!session?.fallback_model) return null;
+  const chosen = session.model ?? "";
+  return {
+    chosen,
+    chosenLabel: chosen ? (findModelOption(modelOptions, chosen)?.label ?? chosen) : "the default model",
+    runningLabel: formatResolvedModelLabel(session.fallback_model, session.model, [...modelOptions]) ?? session.fallback_model,
+  };
+}
+
+// Whether the session can be switched back from outside a model picker.
+export function offersSwitchBack(session: SessionRecord | null, catalog: BackendCatalog): boolean {
+  if (!session?.fallback_model || isExitedSession(session)) return false;
+  const pair = catalog.capsFor(session.backend, session.transport);
+  return Boolean(pair?.supports_set_model_inline || pair?.supports_set_model_with_restart);
+}
+
+export interface SwitchBackQuestion {
+  title: string;
+  detail: string;
+  confirmLabel: string;
+  // Asking for the restart a pick applies, as against cutting off a turn.
+  restarts: boolean;
+}
+
+// What a switch back asks first, as a pick of a model does: the restart, or cutting off the
+// running turn. Null where a pick applies at once.
+export function switchBackQuestion(
+  session: SessionRecord,
+  catalog: BackendCatalog,
+  agentName: string,
+  chosenLabel: string,
+): SwitchBackQuestion | null {
+  if (restartFields(session, catalog).model) {
+    return {
+      title: `Switch back to ${chosenLabel}?`,
+      detail: `Restart ${agentName} with ${chosenLabel}? The current turn is interrupted and the session resumes with the new settings.`,
+      confirmLabel: "Apply restart",
+      restarts: true,
+    };
+  }
+  if (changeInterruptsTurn(session, catalog)) {
+    return { title: "Interrupt the current turn?", detail: interruptPrompt("model"), confirmLabel: "Continue", restarts: false };
+  }
+  return null;
+}

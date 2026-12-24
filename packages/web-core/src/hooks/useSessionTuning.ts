@@ -88,7 +88,8 @@ export function useSessionTuning({
   const changeModel = useCallback(
     async (model: string, confirmed = false) => {
       const cleaned = model.trim() || null;
-      if (!session || cleaned === (session.model ?? null)) return;
+      // While another model runs, a pick of the chosen one switches back.
+      if (!session || (cleaned === (session.model ?? null) && !session.fallback_model)) return;
       await change(
         "model",
         confirmed,

@@ -25,6 +25,8 @@ export interface SettingsDraft {
   transportSwitchAvailable: boolean;
   permissionMode: string | null;
   model: string | null;
+  // The model was picked while the agent runs another, so applying it switches back.
+  switchBack: boolean;
   effort: string | null;
   accountProfileId: string | null;
   usageSelection: UsageLimitSourceValue;
@@ -53,7 +55,7 @@ export function settingsChanged(session: SessionRecord | null, launchSettings: S
     transport,
     profile: Boolean(session && (draft.accountProfileId ?? null) !== (session.account_profile_id ?? null)),
     permission: tuned(draft.permissionMode, session?.permission_mode),
-    model: tuned(draft.model, session?.model),
+    model: tuned(draft.model, session?.model) || Boolean(session && !transport && draft.switchBack),
     effort: tuned(draft.effort, session?.effort),
     // Applies on its own, so an interface switch leaves it be.
     usage: Boolean(session && !sameSelection(draft.usageSelection, selectionFromRecord(session))),

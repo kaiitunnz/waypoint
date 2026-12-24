@@ -4,11 +4,13 @@ import { permissionModesFor, transportLabel, type BackendCatalog } from "@waypoi
 import type { SessionSettingsController } from "@waypoint/web-core/hooks/useSessionSettings";
 import { defaultModelChoiceLabel, effortChoices, modelChoices } from "@waypoint/web-core/launch/models";
 import { effortLabel } from "@waypoint/web-core/modelDisplay";
+import { modelFallback } from "@waypoint/web-core/session/modelFallback";
 import { settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 import { selectUsageSource, usageSourceChoices } from "@waypoint/web-core/usageLimitSource";
 
 import { ARGS_FORMAT, CONFIG_FORMAT, Disclosure, LinesField } from "@/components/launch/AdvancedFields";
+import { RunningModel } from "@/components/session/RunningModel";
 import { ChoiceRow, type ChoiceOption } from "@/components/ui/Choice";
 import { SettingsSection } from "@/components/ui/Settings";
 import { TitleField } from "@/components/ui/TitleField";
@@ -36,6 +38,8 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
   const permissionModes = permissionModesFor(current.backend, catalog);
   const gates = settingsFieldGates(c, { openedTransport: session.transport, permissionModes, isAssistant });
 
+  // The live record: a switch the agent makes while the form is open shows at once.
+  const fallback = modelFallback(session, c.models);
   const usage = usageSourceChoices(c.usageProviderOptions, c.usageSelection);
   const tuning = gates.showPermission || gates.showModel || gates.showEffort;
 
@@ -83,17 +87,27 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
             />
           ) : null}
           {gates.showModel ? (
-            <ChoiceRow
-              label="Model"
-              value={c.model ?? ""}
-              options={[
-                { value: "", label: defaultModelChoiceLabel(c.defaultModelLabel) },
-                ...modelChoices(c.models, c.model, current.model ?? null).map((model) => ({ value: model.id, label: model.label, detail: model.description ?? undefined })),
-              ]}
-              onChange={(value) => c.setModel(value || null)}
-              disabled={busy}
-              staged={c.changed.model}
-            />
+            <div>
+              <ChoiceRow
+                label="Model"
+                value={c.model ?? ""}
+                options={[
+                  { value: "", label: defaultModelChoiceLabel(c.defaultModelLabel) },
+                  ...modelChoices(c.models, c.model, current.model ?? null).map((model) => ({ value: model.id, label: model.label, detail: model.description ?? undefined })),
+                ]}
+                onChange={(value) => c.setModel(value || null)}
+                disabled={busy}
+                staged={c.changed.model}
+              />
+              {fallback ? (
+                <RunningModel
+                  label={fallback.runningLabel}
+                  disabled={busy || (c.changed.model && (c.model ?? "") === fallback.chosen)}
+                  onSwitchBack={() => c.setModel(fallback.chosen || null)}
+                  className={styles.running}
+                />
+              ) : null}
+            </div>
           ) : null}
           {gates.showEffort ? (
             <ChoiceRow

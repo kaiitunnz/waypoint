@@ -7370,6 +7370,15 @@ html[data-theme="light"] .composer-tune-field select {
   outline-offset: 1px;
 }
 
+.running-model {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
 .composer-tune-toggle {
   display: flex;
   align-items: center;
@@ -12381,6 +12390,19 @@ html[data-theme="light"] .sched-dock-scrim {
   color: var(--muted);
   font-size: 0.9em;
   font-variant-numeric: tabular-nums;
+}
+
+.held-dock-action {
+  flex: none;
+  padding-right: 4px;
+  color: var(--text-strong);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.held-dock-toggle:disabled {
+  cursor: default;
 }
 
 .held-dock-chevron {

@@ -241,7 +241,8 @@ export function useSessionSettings(
   // Draft.
   const [title, setTitle] = useState("");
   const [permissionMode, setPermissionMode] = useState<string | null>(null);
-  const [model, setModel] = useState<string | null>(null);
+  const [model, setModelDraft] = useState<string | null>(null);
+  const [modelRepicked, setModelRepicked] = useState(false);
   const [effort, setEffort] = useState<string | null>(null);
   const [accountProfileId, setAccountProfileId] = useState<string | null>(null);
   const [usageSelection, setUsageSelection] =
@@ -289,7 +290,8 @@ export function useSessionSettings(
     (record: SessionRecord, settings: SessionLaunchSettings | null) => {
       setTitle(record.title ?? "");
       setPermissionMode(record.permission_mode ?? null);
-      setModel(record.model ?? null);
+      setModelDraft(record.model ?? null);
+      setModelRepicked(false);
       setEffort(record.effort ?? null);
       setAccountProfileId(record.account_profile_id ?? null);
       setUsageSelection(selectionFromRecord(record));
@@ -388,6 +390,16 @@ export function useSessionSettings(
       setPartialSuccess(false);
     }
   }, [open, load]);
+
+  // The live record: a switch the agent makes while the editor is open shows at once.
+  const fallbackModel = candidate?.fallback_model ?? null;
+  const setModel = useCallback(
+    (value: string | null) => {
+      setModelDraft(value);
+      setModelRepicked(fallbackModel !== null);
+    },
+    [fallbackModel],
+  );
 
   // ── env editing mutators ──────────────────────────────────────────────────
   const setExistingEnvOp = useCallback((key: string, op: EnvKeyOp) => {
@@ -521,6 +533,7 @@ export function useSessionSettings(
     transportSwitchAvailable,
     permissionMode,
     model,
+    switchBack: modelRepicked && fallbackModel !== null,
     effort,
     accountProfileId,
     usageSelection,

@@ -29,6 +29,7 @@ const untouched = (current: SessionRecord = session()): SettingsDraft => ({
   transportSwitchAvailable: true,
   permissionMode: current.permission_mode ?? null,
   model: current.model ?? null,
+  switchBack: false,
   effort: current.effort ?? null,
   accountProfileId: current.account_profile_id ?? null,
   usageSelection: PLUGIN_SELECTION,
@@ -58,6 +59,11 @@ describe("settingsChanged", () => {
     expect(changedBy({ config: [] })).toEqual(["config"]);
     expect(changedBy({ env: true })).toEqual(["env"]);
     expect(changedBy({ transport: "claude_code" })).toEqual(["transport"]);
+  });
+
+  it("flags the model for a switch back, though the draft holds the session's own", () => {
+    expect(changedBy({ switchBack: true })).toEqual(["model"]);
+    expect(changedBy({ switchBack: true, transport: "claude_code" })).toEqual(["transport"]);
   });
 
   it("ignores a title that is blank, or only the session's own with its spaces trimmed", () => {

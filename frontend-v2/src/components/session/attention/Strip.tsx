@@ -16,20 +16,24 @@ interface StripProps {
   meta?: ReactNode;
   count?: ReactNode;
   ariaLabel: string;
-  open: boolean;
+  // The strip runs this itself, where any other opens its list and ends in a chevron.
+  action?: string;
+  open?: boolean;
+  disabled?: boolean;
   onToggle: () => void;
   ref?: Ref<HTMLButtonElement>;
 }
 
-export function Strip({ glyph, label, command, meta, count, ariaLabel, open, onToggle, ref }: StripProps) {
+export function Strip({ glyph, label, command, meta, count, ariaLabel, action, open, disabled, onToggle, ref }: StripProps) {
   return (
     <button
       ref={ref}
       type="button"
       className={styles.strip}
-      aria-expanded={open}
-      aria-haspopup="dialog"
+      aria-expanded={action ? undefined : open}
+      aria-haspopup={action ? undefined : "dialog"}
       aria-label={ariaLabel}
+      disabled={disabled}
       onClick={onToggle}
     >
       <span className={styles.glyph} aria-hidden>
@@ -45,9 +49,15 @@ export function Strip({ glyph, label, command, meta, count, ariaLabel, open, onT
       </span>
       {meta ? <span className={styles.meta}>{meta}</span> : null}
       {count !== undefined ? <span className={styles.count}>{count}</span> : null}
-      <span className={styles.chevron} aria-hidden>
-        <Icon name="chevron-up" size={16} />
-      </span>
+      {action ? (
+        <span className={styles.action} aria-hidden>
+          {action}
+        </span>
+      ) : (
+        <span className={styles.chevron} aria-hidden>
+          <Icon name="chevron-up" size={16} />
+        </span>
+      )}
     </button>
   );
 }

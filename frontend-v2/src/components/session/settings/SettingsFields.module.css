@@ -4,6 +4,10 @@
   gap: 8px;
 }
 
+.running {
+  padding-bottom: 8px;
+}
+
 .advanced {
   border-top: 1px solid var(--line);
 }

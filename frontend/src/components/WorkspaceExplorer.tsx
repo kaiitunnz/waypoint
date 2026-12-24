@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useId, useRef } from "react";
 
 import {
   type WorkspaceFindMatch,
@@ -12,6 +12,7 @@ import { FileIcon } from "@/components/AttachmentTray";
 import { FilePreview } from "@/components/FilePreview";
 import { WorkspaceDiff } from "@/components/WorkspaceDiff";
 import { WorkspaceTree } from "@/components/WorkspaceTree";
+import { useBelowView } from "@waypoint/web-core/hooks/useBelowView";
 import { useScrollToMoved } from "@waypoint/web-core/hooks/useScrollToMoved";
 import { useWorkspaceExplorer } from "@waypoint/web-core/hooks/useWorkspaceExplorer";
 import type { WorkspaceFind } from "@waypoint/web-core/hooks/useWorkspaceFind";
@@ -97,6 +98,8 @@ function WorkspaceFindResults({
 }) {
   const list = useScrollToMoved<HTMLDivElement>(find.moveSeq);
   const headingId = useId();
+  const groupTop = useRef<HTMLDivElement>(null);
+  const [groupFoot, pinned] = useBelowView<HTMLDivElement>();
   if (find.status === "error")
     return <div className="wp-find-status error">{find.error}</div>;
   if (find.status === "searching")
@@ -136,32 +139,55 @@ function WorkspaceFindResults({
       {find.status === "empty" ? (
         <div className="wp-find-status">No files match “{query}”.</div>
       ) : null}
-      <div role="listbox" aria-label="File search results">
-        {matches.length > 0 ? (
-          <ul className="wp-find-list" role="presentation">
-            {matches.map(row)}
-            {find.truncated ? (
-              <li className="wp-find-more">More matches — refine the search.</li>
+      {matches.length > 0 ? (
+        <ul
+          className="wp-find-list"
+          role="listbox"
+          aria-label="File search results"
+        >
+          {matches.map(row)}
+          {find.truncated ? (
+            <li className="wp-find-more">More matches — refine the search.</li>
+          ) : null}
+        </ul>
+      ) : null}
+      {ignored ? (
+        <>
+          <div ref={groupTop} />
+          {/* A sibling of the lists, so that it can stick anywhere over them. */}
+          <button
+            type="button"
+            id={headingId}
+            className={`wp-find-group${pinned ? " pinned" : ""}`}
+            tabIndex={pinned ? 0 : -1}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() =>
+              pinned && groupTop.current?.scrollIntoView({ block: "start" })
+            }
+          >
+            <span>Ignored</span>
+            {ignored.matches.length > 0 ? (
+              <span className="wp-changes-total">{ignored.matches.length}</span>
             ) : null}
+            {pinned ? (
+              <span className="wp-find-group-go" aria-hidden="true">
+                ▾
+              </span>
+            ) : null}
+          </button>
+          <div ref={groupFoot} />
+          <ul
+            className="wp-find-list"
+            role="listbox"
+            aria-labelledby={headingId}
+          >
+            {ignored.matches.map((match, index) =>
+              row(match, matches.length + index),
+            )}
+            {note ? <li className="wp-find-more">{note}</li> : null}
           </ul>
-        ) : null}
-        {ignored ? (
-          <div role="group" aria-labelledby={headingId}>
-            <div id={headingId} className="wp-find-group">
-              <span>Ignored</span>
-              {ignored.matches.length > 0 ? (
-                <span className="wp-changes-total">{ignored.matches.length}</span>
-              ) : null}
-            </div>
-            <ul className="wp-find-list" role="presentation">
-              {ignored.matches.map((match, index) =>
-                row(match, matches.length + index),
-              )}
-              {note ? <li className="wp-find-more">{note}</li> : null}
-            </ul>
-          </div>
-        ) : null}
-      </div>
+        </>
+      ) : null}
     </div>
   );
 }

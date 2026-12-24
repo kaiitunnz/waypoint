@@ -204,7 +204,7 @@ describe("ignoredNote", () => {
   it("says what the group does not show", () => {
     expect(ignoredNote(group, cut)).toBeNull();
     expect(ignoredNote({ ...group, loading: true }, cut)).toBe("Searching…");
-    expect(ignoredNote({ ...group, failed: true }, cut)).toBe("Ignored files weren’t searched");
+    expect(ignoredNote({ ...group, failed: true }, cut)).toBe("Couldn’t search ignored files");
     expect(ignoredNote({ ...group, capped: true, truncated: true }, cut)).toBe("Not all ignored files were searched");
     expect(ignoredNote({ ...group, truncated: true }, cut)).toBe(cut);
   });

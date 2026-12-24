@@ -17871,17 +17871,54 @@ body.wp-dock-resizing {
   color: var(--text);
 }
 
-/* The Changes header's type, over the ignored matches. */
+/* The Changes header's type, over the ignored matches. It sticks to the foot of
+ * the list while its group is below it, with a line over it. */
 .wp-find-group {
+  position: sticky;
+  bottom: -4px;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
   padding: 10px 12px 4px;
+  border: none;
+  border-top: 1px solid transparent;
+  background: var(--wp-list-surface);
   font-family: var(--font-mono);
   font-size: 0.62rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--muted-soft);
+  cursor: default;
+}
+
+/* What a list in the explorer sits on: the page, or the dock over it. */
+html {
+  --wp-list-surface: var(--bg-base);
+}
+
+html[data-theme="light"] {
+  --wp-list-surface: var(--bg-deep);
+}
+
+.wp-dock {
+  --wp-list-surface: var(--glass-bg-thick);
+}
+
+.wp-find-group.pinned {
+  padding-block: 8px;
+  border-top-color: var(--line);
+  cursor: pointer;
+}
+
+.wp-find-group-go {
+  margin-left: auto;
+  font-size: 0.8rem;
+}
+
+.wp-find-list li[role="option"] {
+  scroll-margin-bottom: 34px;
 }
 
 .wp-find-status {
@@ -17898,7 +17935,7 @@ body.wp-dock-resizing {
   list-style: none;
   padding: 6px 8px 2px;
   font-size: 0.68rem;
-  color: var(--muted-soft);
+  color: var(--muted);
 }
 
 /* Segmented toggles (Content/Diff and Inline/Split): a single bordered group

@@ -1,14 +1,16 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useRef } from "react";
 
+import { useBelowView } from "@waypoint/web-core/hooks/useBelowView";
 import { useScrollToMoved } from "@waypoint/web-core/hooks/useScrollToMoved";
 import { revealRegionProps } from "@waypoint/web-core/revealField";
-import { ignoredNote, subsequencePositions } from "@waypoint/web-core/workspace/find";
+import { ignoredNote, subsequencePositions, type IgnoredGroup } from "@waypoint/web-core/workspace/find";
 import { gitBadge, splitDir } from "@waypoint/web-core/workspace/gitChanges";
 
 import { PathLabel } from "@/components/session/cards/PathLabel";
 import { FileName } from "@/components/ui/FileName";
+import { Icon } from "@/components/ui/Icon";
 import { SearchInput } from "@/components/ui/Field";
 import { cx } from "@/lib/cx";
 
@@ -47,37 +49,55 @@ export function FindResults() {
   const { find } = explorer;
   const query = explorer.filterQuery.trim();
   const list = useScrollToMoved<HTMLDivElement>(find.moveSeq);
-  const headingId = useId();
   if (find.status === "error") return <p className={cx(styles.note, styles.error)}>{find.error}</p>;
   if (find.status === "searching") return <p className={styles.note}>Searching…</p>;
   const { matches, ignored } = find;
-  const note = ignored ? ignoredNote(ignored, `First ${ignored.matches.length} matches`) : null;
   return (
     <div ref={list} className={styles.found}>
       {find.status === "empty" ? <p className={styles.note}>No files match “{query}”.</p> : null}
-      <div role="listbox" aria-label="Files found">
-        <ul role="presentation" className={styles.results}>
-          {matches.map((match, index) => (
-            <FindResult key={match.path} path={match.path} query={query} active={index === find.active} />
-          ))}
-          {find.truncated ? <li className={styles.note}>First {matches.length} matches</li> : null}
-        </ul>
-        {ignored ? (
-          <div role="group" aria-labelledby={headingId}>
-            <div id={headingId} className={styles.heading}>
-              Ignored
-              {ignored.matches.length > 0 ? <span className={styles.count}>{ignored.matches.length}</span> : null}
-            </div>
-            <ul role="presentation" className={styles.results}>
-              {ignored.matches.map((match, index) => (
-                <FindResult key={match.path} path={match.path} query={query} active={matches.length + index === find.active} />
-              ))}
-              {note ? <li className={styles.note}>{note}</li> : null}
-            </ul>
-          </div>
-        ) : null}
-      </div>
+      <ul className={styles.results} role="listbox" aria-label="Files found">
+        {matches.map((match, index) => (
+          <FindResult key={match.path} path={match.path} query={query} active={index === find.active} />
+        ))}
+        {find.truncated ? <li className={styles.note}>First {matches.length} matches</li> : null}
+      </ul>
+      {ignored ? <IgnoredResults group={ignored} query={query} first={matches.length} /> : null}
     </div>
+  );
+}
+
+// The heading stays at the foot of the list while its group is below it, and brings the group up
+// from there. It is a sibling of the lists, so that it can stick anywhere over them.
+function IgnoredResults({ group, query, first }: { group: IgnoredGroup; query: string; first: number }) {
+  const { explorer } = useWorkspace();
+  const headingId = useId();
+  const top = useRef<HTMLDivElement>(null);
+  const [foot, pinned] = useBelowView<HTMLDivElement>();
+  const note = ignoredNote(group, `First ${group.matches.length} matches`);
+  return (
+    <>
+      <div ref={top} />
+      <button
+        type="button"
+        id={headingId}
+        className={cx(styles.heading, pinned && styles.pinned)}
+        tabIndex={pinned ? 0 : -1}
+        // The field keeps the focus, and a phone its keyboard.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => pinned && top.current?.scrollIntoView({ block: "start" })}
+      >
+        Ignored
+        {group.matches.length > 0 ? <span className={styles.count}>{group.matches.length}</span> : null}
+        {pinned ? <Icon name="chevron-down" size={14} strokeWidth={2} /> : null}
+      </button>
+      <div ref={foot} />
+      <ul className={styles.results} role="listbox" aria-labelledby={headingId}>
+        {group.matches.map((match, index) => (
+          <FindResult key={match.path} path={match.path} query={query} active={first + index === explorer.find.active} />
+        ))}
+        {note ? <li className={styles.note}>{note}</li> : null}
+      </ul>
+    </>
   );
 }
 

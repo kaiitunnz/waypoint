@@ -8,17 +8,34 @@
   list-style: none;
 }
 
-/* The Changes group's heading, without its fold. */
+/* The Changes group's heading, without its fold. Its top line shows while it is pinned. */
 .heading {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
   min-height: 32px;
   margin-top: 8px;
   padding: 0 14px;
+  border-top: 1px solid transparent;
+  background: var(--ground);
   font-size: var(--f-body);
   font-weight: 600;
   color: var(--text);
+  cursor: default;
+}
+
+.pinned {
+  border-top-color: var(--line);
+  cursor: pointer;
+}
+
+.pinned svg {
+  margin-left: auto;
+  color: var(--faint);
 }
 
 .count {
@@ -46,14 +63,24 @@
   min-width: 0;
 }
 
+/* A row scrolled to by the keyboard clears the pinned heading. */
+.results li[role="option"] {
+  scroll-margin-bottom: 32px;
+}
+
 .dir {
   grid-column: 1 / -1;
   min-width: 0;
 }
 
+/* In line with the rows' text, inside a list's own padding or out of it. */
+.results .note {
+  padding-inline: 10px;
+}
+
 .note {
   margin: 0;
-  padding: 8px 16px;
+  padding: 8px 14px;
   font-size: var(--f-meta);
   color: var(--faint);
 }
@@ -66,10 +93,19 @@
   .result:hover:not(.active) {
     background: var(--fill-quiet);
   }
+
+  .pinned:hover {
+    background: color-mix(in srgb, var(--text) 7%, var(--ground));
+  }
 }
 
 @media not all and (hover: hover) and (pointer: fine) {
-  .result {
+  .result,
+  .heading {
     min-height: 44px;
+  }
+
+  .results li[role="option"] {
+    scroll-margin-bottom: 44px;
   }
 }

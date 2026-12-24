@@ -178,7 +178,7 @@ export function findView({ answer, ignored, error }: FindState, loading: boolean
 // cut to the best matches.
 export function ignoredNote(group: IgnoredGroup, truncatedNote: string): string | null {
   if (group.loading) return "Searching…";
-  if (group.failed) return "Ignored files weren’t searched";
+  if (group.failed) return "Couldn’t search ignored files";
   if (group.capped) return "Not all ignored files were searched";
   return group.truncated ? truncatedNote : null;
 }

@@ -101,12 +101,13 @@ def test_a_pid_file_stays_a_number_beside_what_identifies_its_process(
     tmp_path: Path,
 ) -> None:
     boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    path = _pid_file(tmp_path, os.getpid())
+    with held_group() as (leader,):
+        path = _pid_file(tmp_path, leader)
 
-    assert path.read_text() == f"{os.getpid()}\n"
-    identity = f"{os.getpid()} {boot_id} {stat_fields(os.getpid())[19]}\n"
-    assert identity_file(path).read_text() == identity
-    assert process.running_pid(path) == os.getpid()
+        assert path.read_text() == f"{leader}\n"
+        identity = f"{leader} {boot_id} {stat_fields(leader)[19]}\n"
+        assert identity_file(path).read_text() == identity
+        assert process.running_pid(path) == leader
 
 
 @pytest.mark.parametrize(

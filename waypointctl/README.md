@@ -51,9 +51,9 @@ point one at the other's directory with the env vars below if you want
 them to.
 
 Each `.identity` file identifies the process its `.pid` file was written for. If
-another process has taken that id, as after a crash or a reboot, the service (or
-`waypointd`) reads as stopped and that process is not signalled. A `.pid` file
-without one is trusted.
+another process has taken that process id, as after a crash or a reboot, the
+service (or `waypointd`) reads as stopped and that process is not signalled. A
+`.pid` file without an `.identity` file is trusted.
 
 ## Environment overrides
 

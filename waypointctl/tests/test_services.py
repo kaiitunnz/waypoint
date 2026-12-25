@@ -674,6 +674,8 @@ def test_a_service_whose_pid_another_process_holds_reads_as_stopped(
     with held_group("sleeper") as group:
         record_reused_pid(service.pid_path, group[0])
         assert service.status().state == "stopped"
+        assert not service.pid_path.exists()
+        assert not identity_file(service.pid_path).exists()
 
         record_reused_pid(service.pid_path, group[0])
         assert service.stop(lambda _stream, line: logs.append(line)).ok
@@ -681,7 +683,6 @@ def test_a_service_whose_pid_another_process_holds_reads_as_stopped(
         assert logs == [f"{name} already stopped"]
         assert not any(has_exited(pid) for pid in group)
     assert not service.pid_path.exists()
-    assert not identity_file(service.pid_path).exists()
 
 
 @linux_only

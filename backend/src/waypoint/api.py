@@ -170,6 +170,7 @@ from waypoint.workspace_fs import (
     WorkspaceUnavailableError,
 )
 from waypoint.workspace_git import git_file_diff, git_list_files, git_status
+from waypoint.workspace_ignored import IgnoredListingCache
 from waypoint.workspace_preview import (
     WorkspaceFileTooLargeError,
     WorkspacePathError,
@@ -179,6 +180,10 @@ from waypoint.workspace_preview import (
 )
 
 log = logging.getLogger("waypoint.api")
+
+
+def _file_matches(paths: list[str]) -> list[dict[str, str]]:
+    return [{"path": path, "kind": "file"} for path in paths]
 
 
 def session_matches_tag_filters(tags: dict[str, str], filters: list[str]) -> bool:
@@ -934,6 +939,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content_bytes=len(content.encode("utf-8")) if content else 0,
         )
 
+    ignored_listings = IgnoredListingCache()
+
     def _workspace_fs(launch_target_id: str | None) -> WorkspaceFilesystem:
         denylist = context.settings.workspace_denylist
         follow = context.settings.workspace_follow_symlinks
@@ -1033,8 +1040,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             query, candidates, context.settings.workspace_denylist, limit
         )
         return {
-            "matches": [{"path": path, "kind": "file"} for path in matches],
+            "matches": _file_matches(matches),
             "truncated": walk_truncated or rank_truncated,
+        }
+
+    @app.get("/api/sessions/{session_id}/workspace/find/ignored")
+    async def workspace_find_ignored(
+        request: Request,
+        session_id: str,
+        _: Annotated[str, Depends(token_dependency())],
+        q: Annotated[str, Query()] = "",
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        listing: Annotated[str, Query(max_length=64)] = "",
+    ) -> Any:
+        session, fs, base = _workspace(session_id)
+        query = q.strip()
+        nothing = {"matches": [], "truncated": False, "capped": False}
+        if not query:
+            return nothing
+        async with _workspace_errors():
+            listed = await ignored_listings.get(
+                (session.launch_target_id, base),
+                listing,
+                lambda: fs.list_ignored(base),
+            )
+        # Handlers outlive their clients: don't rank for asks dropped while the
+        # listing ran.
+        if await request.is_disconnected():
+            return nothing
+        matches, rank_truncated = await asyncio.to_thread(
+            rank_files,
+            query,
+            listed["paths"],
+            context.settings.workspace_denylist,
+            limit,
+        )
+        return {
+            "matches": _file_matches(matches),
+            "truncated": listed["truncated"] or rank_truncated,
+            "capped": listed["truncated"],
         }
 
     @app.get("/api/sessions/{session_id}/workspace/file")

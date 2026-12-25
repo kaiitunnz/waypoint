@@ -1,7 +1,63 @@
+.found {
+  padding-bottom: 12px;
+}
+
 .results {
   margin: 0;
-  padding: 0 4px 12px;
+  padding: 0 4px;
   list-style: none;
+}
+
+/* Matches the Changes group's heading in the tree column. */
+.heading {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  margin-top: 8px;
+  padding: 0 14px;
+  border-top: 1px solid transparent;
+  background: var(--ground);
+  font-size: var(--f-body);
+  font-weight: 600;
+  color: var(--text);
+  cursor: default;
+}
+
+.pinned {
+  border-top-color: var(--line);
+  cursor: pointer;
+}
+
+.pinned svg {
+  margin-left: auto;
+  color: var(--faint);
+}
+
+/* The heading pins above the safe area, so paint the band under it, and judge "below the view" from
+   that edge. */
+.pinned::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: var(--safe-bottom);
+  background: var(--ground);
+}
+
+.foot {
+  position: relative;
+  top: var(--safe-bottom);
+}
+
+.count {
+  font-weight: 400;
+  color: var(--muted);
 }
 
 .result {
@@ -24,14 +80,24 @@
   min-width: 0;
 }
 
+/* A row scrolled to by the keyboard clears the pinned heading. */
+.results li[role="option"] {
+  scroll-margin-bottom: calc(32px + var(--safe-bottom));
+}
+
 .dir {
   grid-column: 1 / -1;
   min-width: 0;
 }
 
+/* Lines a list's note up with the rows' text. */
+.results .note {
+  padding-inline: 10px;
+}
+
 .note {
   margin: 0;
-  padding: 8px 16px;
+  padding: 8px 14px;
   font-size: var(--f-meta);
   color: var(--faint);
 }
@@ -44,10 +110,19 @@
   .result:hover:not(.active) {
     background: var(--fill-quiet);
   }
+
+  .pinned:hover {
+    background: color-mix(in srgb, var(--text) 7%, var(--ground));
+  }
 }
 
 @media not all and (hover: hover) and (pointer: fine) {
-  .result {
+  .result,
+  .heading {
     min-height: 44px;
+  }
+
+  .results li[role="option"] {
+    scroll-margin-bottom: calc(44px + var(--safe-bottom));
   }
 }

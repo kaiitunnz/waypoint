@@ -154,7 +154,7 @@ export function useWorkspaceExplorer({
   const changes = useMemo(() => splitChanges(gitFiles ?? NO_FILES), [gitFiles]);
   const changedCount = useMemo(() => summarizeChanges(git)?.count ?? 0, [git]);
 
-  const find = useWorkspaceFind({ host, token, sessionId, query: filterQuery, refreshSeq: treeRefreshSeq });
+  const find = useWorkspaceFind({ host, token, sessionId, query: filterQuery, active, refreshSeq: treeRefreshSeq });
   const diff = useWorkspaceDiff({
     host,
     token,
@@ -274,17 +274,17 @@ export function useWorkspaceExplorer({
     [selectFile],
   );
 
-  const { matches, active: activeMatch, setActive: setActiveMatch } = find;
+  const { rows, active: activeRow, move } = find;
   const onFilterKey = useCallback(
     (event: { key: string; preventDefault: () => void }) => {
-      const action = findKeyAction(event.key, activeMatch, matches.length);
+      const action = findKeyAction(event.key, activeRow, rows.length);
       if (!action) return;
       event.preventDefault();
-      if (action.type === "move") setActiveMatch(action.index);
+      if (action.type === "move") move(action.index);
       else if (action.type === "clear") setFilterQuery("");
-      else if (matches[activeMatch]) pickFindResult(matches[activeMatch].path);
+      else if (rows[activeRow]) pickFindResult(rows[activeRow].path);
     },
-    [activeMatch, matches, setActiveMatch, pickFindResult],
+    [activeRow, rows, move, pickFindResult],
   );
 
   const copyPath = useCallback(() => (openPath ? copyText(openPath) : Promise.resolve(false)), [openPath]);

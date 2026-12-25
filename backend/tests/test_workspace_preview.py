@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -188,6 +189,114 @@ def test_walk_files_honors_visit_cap(tmp_path: Path) -> None:
     found, truncated = walk_files(tmp_path, visit_cap=4)
     assert truncated is True
     assert len(found) <= 4
+
+
+def _touch(root: Path, *rels: str) -> None:
+    for rel in rels:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+
+
+def test_walk_files_skips_bulky_dirs(tmp_path: Path) -> None:
+    _touch(
+        tmp_path,
+        "src/app.py",
+        "dist/bundle.js",
+        "target/notes.txt",
+        "web/node_modules/pkg/index.js",
+        "src/__pycache__/app.pyc",
+        "env/pyvenv.cfg",
+        "env/lib/site.py",
+        "rust/target/CACHEDIR.TAG",
+        "rust/target/debug/out",
+        "conda/conda-meta/history",
+        "conda/bin/tool",
+    )
+
+    found, truncated = walk_files(tmp_path)
+
+    assert sorted(found) == ["dist/bundle.js", "src/app.py", "target/notes.txt"]
+    assert truncated is False
+
+
+def test_walk_files_keeps_a_marked_root(tmp_path: Path) -> None:
+    _touch(tmp_path, "pyvenv.cfg", "lib/site.py")
+
+    found, _ = walk_files(tmp_path)
+
+    assert sorted(found) == ["lib/site.py", "pyvenv.cfg"]
+
+
+def test_walk_files_reads_overlapping_roots_once(tmp_path: Path) -> None:
+    _touch(tmp_path, "a/b/c.log", "cache/CACHEDIR.TAG", "cache/3/data", "x.log")
+
+    found, truncated = walk_files(
+        tmp_path,
+        roots=["a", "a/b", "a/b/c.log", "cache", "cache/3", "x.log", "gone.log"],
+        exclude={"x.log"},
+    )
+
+    assert found == ["a/b/c.log"]
+    assert truncated is False
+
+
+def test_walk_files_cap_keeps_shallow_files_of_every_root(tmp_path: Path) -> None:
+    deep = [f"{root}/d/f{i}" for root in ("a", "b") for i in range(10)]
+    _touch(tmp_path, "a/top.md", "b/top.md", *deep)
+
+    found, truncated = walk_files(tmp_path, roots=["a", "b"], visit_cap=4)
+
+    assert {"a/top.md", "b/top.md"} <= set(found)
+    assert truncated is True
+
+
+def test_walk_files_cap_takes_shallow_folders_before_deeper_listed_files(
+    tmp_path: Path,
+) -> None:
+    loose = ["src/a.o", "src/b.o", "src/c.o"]
+    _touch(tmp_path, "tmp/notes.md", *loose)
+
+    found, truncated = walk_files(tmp_path, roots=[*loose, "tmp"], visit_cap=2)
+
+    assert "tmp/notes.md" in found
+    assert truncated is True
+
+
+def test_walk_files_leaves_out_names_that_are_not_utf8(tmp_path: Path) -> None:
+    _touch(tmp_path, "good.log")
+    with open(os.fsencode(tmp_path) + b"/bad\xff.log", "wb"):
+        pass
+
+    assert walk_files(tmp_path) == (["good.log"], False)
+
+
+def test_walk_files_symlinks(tmp_path: Path) -> None:
+    _touch(tmp_path, "real/file.txt")
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    (tmp_path / "real" / "loop").symlink_to(tmp_path)
+    (tmp_path / "file-link").symlink_to(tmp_path / "real" / "file.txt")
+
+    assert walk_files(tmp_path)[0] == ["real/file.txt"]
+
+    found, truncated = walk_files(tmp_path, follow_symlinks=True)
+
+    # The linked folder is listed beside the real one, and the loop ends.
+    assert sorted(found) == ["file-link", "link/file.txt", "real/file.txt"]
+    assert truncated is False
+
+
+def test_walk_files_follows_no_link_out_of_the_workspace(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    outside = tmp_path / "ws-outside"
+    _touch(tmp_path, "ws/file.txt", "ws-outside/secret.txt")
+    (workspace / "dir-link").symlink_to(outside)
+    (workspace / "file-link").symlink_to(outside / "secret.txt")
+
+    # The links don't count against the cap either.
+    found = walk_files(workspace, follow_symlinks=True, visit_cap=1)
+
+    assert found == (["file.txt"], False)
 
 
 def test_resolve_in_base_rejects_parent_traversal(tmp_path: Path) -> None:

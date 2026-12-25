@@ -17,6 +17,9 @@ from waypoint.api import create_app
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 from waypoint.settings import Settings
+from waypoint.workspace_fs import WorkspaceFilesystem
+from waypoint.workspace_ignored import IgnoredListingCache
+from waypoint.workspace_preview import WalkResult
 
 
 @pytest.fixture(params=["local", "remote"])
@@ -390,6 +393,149 @@ async def test_find_returns_ranked_matches(
     assert "explorer.py" in matches
     assert "secret.pem" not in matches  # denied paths never surface
     assert "readme.md" not in matches  # non-matching paths are dropped
+
+
+async def test_find_ignored_lists_once_per_key(
+    tmp_path: Path, target: SshLaunchTargetConfig | None
+) -> None:
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    _init_repo(workspace)
+    (workspace / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (workspace / "first.log").write_text("x\n", encoding="utf-8")
+    (workspace / "secret.pem.log").write_text("x\n", encoding="utf-8")  # denied
+    (workspace / "catalog.py").write_text("x\n", encoding="utf-8")  # not ignored
+    app, token = _app(
+        tmp_path, workspace, target, settings_kw={"workspace_denylist": ["*.pem.*"]}
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    url = "/api/sessions/s1/workspace/find/ignored"
+
+    async with _client(app) as client:
+
+        async def find(listing: str, q: str = "log") -> dict[str, Any]:
+            resp = await client.get(
+                url, params={"q": q, "listing": listing}, headers=headers
+            )
+            assert resp.status_code == 200
+            return resp.json()
+
+        first = await find("a")
+        (workspace / "later.log").write_text("x\n", encoding="utf-8")
+        same_key = await find("a")
+        new_key = await find("b")
+        by_path = await find("b", "later.log")
+        blank = await find("c", " ")
+        unauthorized = await client.get(url, params={"q": "log"})
+
+    assert first == {
+        "matches": [{"path": "first.log", "kind": "file"}],
+        "truncated": False,
+        "capped": False,
+    }
+    assert same_key == first
+    assert [m["path"] for m in new_key["matches"]] == ["first.log", "later.log"]
+    assert [m["path"] for m in by_path["matches"]] == ["later.log"]
+    assert blank["matches"] == []
+    assert unauthorized.status_code == 401
+
+
+async def test_find_ignored_reports_a_capped_listing_apart_from_a_cut_ranking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capped = {"value": True}
+
+    async def list_ignored(self: WorkspaceFilesystem, base: str) -> WalkResult:
+        return {"paths": ["a.log", "b.log"], "truncated": capped["value"]}
+
+    monkeypatch.setattr(WorkspaceFilesystem, "list_ignored", list_ignored)
+    app, token = _app(tmp_path, tmp_path, None)
+    headers = {"Authorization": f"Bearer {token}"}
+    url = "/api/sessions/s1/workspace/find/ignored"
+
+    async with _client(app) as client:
+
+        async def find(**params: Any) -> tuple[int, bool, bool]:
+            resp = await client.get(url, params={"q": "log", **params}, headers=headers)
+            body = resp.json()
+            return len(body["matches"]), body["truncated"], body["capped"]
+
+        listing_capped = await find()
+        capped["value"] = False
+        ranking_cut = await find(limit=1)
+        whole = await find()
+
+    assert listing_capped == (2, True, True)
+    assert ranking_cut == (1, True, False)
+    assert whole == (2, False, False)
+
+
+async def test_find_ignored_ranks_nothing_for_a_client_that_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def list_ignored(self: WorkspaceFilesystem, base: str) -> WalkResult:
+        return {"paths": ["a.log"], "truncated": False}
+
+    ranked: list[str] = []
+
+    def rank(query: str, *_: Any) -> tuple[list[str], bool]:
+        ranked.append(query)
+        return [], False
+
+    monkeypatch.setattr(WorkspaceFilesystem, "list_ignored", list_ignored)
+    monkeypatch.setattr("waypoint.api.rank_files", rank)
+    app, token = _app(tmp_path, tmp_path, None)
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "GET",
+        "path": "/api/sessions/s1/workspace/find/ignored",
+        "raw_path": b"/api/sessions/s1/workspace/find/ignored",
+        "query_string": b"q=log",
+        "headers": [(b"authorization", f"Bearer {token}".encode())],
+        "scheme": "http",
+        "server": ("test", 80),
+        "client": ("test", 1),
+        "root_path": "",
+    }
+    sent: list[Any] = []
+
+    async def receive() -> dict[str, str]:
+        return {"type": "http.disconnect"}
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    await app(scope, receive, send)
+
+    assert ranked == []
+    assert sent[0]["status"] == 200
+
+
+async def test_find_ignored_keys_listings_by_target_and_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: SshLaunchTargetConfig | None,
+) -> None:
+    seen: list[tuple[str | None, str]] = []
+
+    async def get(
+        self: IgnoredListingCache, workspace: tuple[str | None, str], *_: Any
+    ) -> WalkResult:
+        seen.append(workspace)
+        return {"paths": [], "truncated": False}
+
+    monkeypatch.setattr(IgnoredListingCache, "get", get)
+    app, token = _app(tmp_path, tmp_path, target)
+
+    async with _client(app) as client:
+        await client.get(
+            "/api/sessions/s1/workspace/find/ignored",
+            params={"q": "log"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert seen == [(target.id if target else None, str(tmp_path))]
 
 
 async def test_unknown_or_disabled_target_is_unavailable_not_local(

@@ -14,7 +14,9 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Sequence, Set
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
@@ -222,9 +224,46 @@ def _has_symlink_component(base_resolved: Path, target: Path) -> bool:
     return False
 
 
-# Hard cap on entries visited by the fallback walk so a query never traverses an
-# unbounded tree (e.g. a non-repo workspace with a huge node_modules).
+# Hard cap on files visited by a walk so a query never traverses an unbounded
+# tree.
 WALK_VISIT_CAP = 20000
+
+# Dependency trees and caches the walk leaves out by name.
+BULKY_DIR_NAMES = frozenset(
+    {
+        ".cache",
+        ".gradle",
+        ".next",
+        ".nuxt",
+        ".parcel-cache",
+        ".pnpm-store",
+        ".svelte-kit",
+        ".terraform",
+        ".turbo",
+        "__pycache__",
+        "bower_components",
+        "node_modules",
+    }
+)
+# Files or folders that mark a directory as a cache or a virtual environment,
+# which the walk leaves out whatever its name.
+BULKY_DIR_MARKERS = frozenset({"CACHEDIR.TAG", "conda-meta", "pyvenv.cfg"})
+
+
+def _is_bulky_dir(path: str) -> bool:
+    return os.path.basename(path) in BULKY_DIR_NAMES or any(
+        os.path.exists(os.path.join(path, marker)) for marker in BULKY_DIR_MARKERS
+    )
+
+
+def _is_utf8(path: str) -> bool:
+    # A name that is not UTF-8 reads as surrogates, which no JSON client can
+    # send back.
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def walk_files(
@@ -232,36 +271,112 @@ def walk_files(
     denylist: list[str] | None = None,
     follow_symlinks: bool = False,
     visit_cap: int = WALK_VISIT_CAP,
+    roots: Sequence[str] = ("",),
+    exclude: Set[str] = frozenset(),
 ) -> tuple[list[str], bool]:
-    # Filesystem fallback for the file finder outside a git repo. Returns
-    # ``base``-relative file paths and whether the visit cap was hit. Denied
-    # directories are pruned so their subtrees are never descended.
+    # Walks ``roots`` (``base``-relative files and directories, ``""`` for
+    # ``base`` itself) one depth at a time, so that under the cap a deep folder
+    # does not starve a shallower one. Returns ``base``-relative file paths
+    # outside ``exclude`` and whether the visit cap was hit. Denied and bulky
+    # directories are never descended.
     base_resolved = base.expanduser().resolve()
+    top = str(base_resolved)
     out: list[str] = []
-    visited = 0
-    for root, dirs, files in os.walk(base_resolved, followlinks=follow_symlinks):
-        root_path = Path(root)
-        kept: list[str] = []
-        for name in dirs:
-            child = root_path / name
-            rel = child.relative_to(base_resolved)
-            if is_denied(rel, denylist):
+    seen_files: set[str] = set()
+    seen_dirs: set[str] = set()
+    # What is left to visit, by depth: directories with the identities of those
+    # above them, which stops a followed symlink from looping, and ``None`` for
+    # a root that is a file.
+    levels: defaultdict[int, list[tuple[str, frozenset[tuple[int, int]] | None]]]
+    levels = defaultdict(list)
+
+    def enqueue(rel: str, above: frozenset[tuple[int, int]] | None) -> None:
+        depth = rel.count("/") + 1 if rel else 0
+        levels[depth].append((rel, above))
+
+    def add_dir(rel: str, above: frozenset[tuple[int, int]]) -> None:
+        if (
+            rel in seen_dirs
+            or os.path.basename(rel) in BULKY_DIR_NAMES
+            or is_denied(rel, denylist)
+        ):
+            return
+        seen_dirs.add(rel)
+        if follow_symlinks:
+            try:
+                stat = os.stat(os.path.join(top, rel))
+            except OSError:
+                return
+            identity = (stat.st_dev, stat.st_ino)
+            if identity in above:
+                return
+            above = above | {identity}
+        enqueue(rel, above)
+
+    def add_file(rel: str) -> bool:
+        # ``False`` once the cap is spent.
+        if rel in seen_files or rel in exclude:
+            return True
+        seen_files.add(rel)
+        if len(seen_files) > visit_cap:
+            return False
+        if _is_utf8(rel) and not is_denied(rel, denylist):
+            out.append(rel)
+        return True
+
+    def skips_link(path: str) -> bool:
+        # A followed link must resolve inside ``base``, as ``resolve_in_base``
+        # demands of a path it opens.
+        return not follow_symlinks or not _is_within(
+            Path(os.path.realpath(path)), base_resolved
+        )
+
+    @lru_cache(maxsize=1024)
+    def is_bulky(rel: str) -> bool:
+        return _is_bulky_dir(os.path.join(top, rel))
+
+    for root in roots:
+        if not root:
+            add_dir("", frozenset())
+            continue
+        parts = root.split("/")
+        path = os.path.join(top, root)
+        if any(is_bulky("/".join(parts[:end])) for end in range(1, len(parts))):
+            continue
+        if os.path.islink(path) and skips_link(path):
+            continue
+        if os.path.isdir(path):
+            add_dir(root, frozenset())
+        elif os.path.lexists(path):
+            enqueue(root, None)
+
+    depth = 0
+    while levels:
+        for rel, above in levels.pop(depth, []):
+            if above is None:
+                if not add_file(rel):
+                    return out, True
                 continue
-            if not follow_symlinks and child.is_symlink():
+            try:
+                with os.scandir(os.path.join(top, rel)) as scan:
+                    entries = list(scan)
+            except OSError:
                 continue
-            kept.append(name)
-        dirs[:] = kept
-        for name in files:
-            visited += 1
-            if visited > visit_cap:
-                return out, True
-            child = root_path / name
-            if not follow_symlinks and child.is_symlink():
+            if rel and any(entry.name in BULKY_DIR_MARKERS for entry in entries):
                 continue
-            rel = child.relative_to(base_resolved)
-            if is_denied(rel, denylist):
-                continue
-            out.append(rel.as_posix())
+            for entry in entries:
+                child = f"{rel}/{entry.name}" if rel else entry.name
+                if entry.is_symlink() and skips_link(entry.path):
+                    continue
+                try:
+                    is_dir = entry.is_dir()
+                except OSError:
+                    is_dir = False
+                if is_dir:
+                    add_dir(child, above)
+                elif not add_file(child):
+                    return out, True
+        depth += 1
     return out, False
 
 
@@ -450,6 +565,58 @@ def op_walk_files(
     return {"paths": paths, "truncated": truncated}
 
 
+def nul_paths(output: bytes) -> list[str]:
+    return [p for p in output.decode("utf-8", errors="replace").split("\0") if p]
+
+
+def op_list_ignored(
+    base: str, denylist: list[str] | None, follow_symlinks: bool
+) -> WalkResult:
+    # The files git ignores under ``base``, bulky directories aside. Empty
+    # outside a repo.
+    (repo_code, repo), (_, tracked), (self_ignored, _) = run_git_commands(
+        base,
+        [
+            ["rev-parse", "--is-inside-work-tree"],
+            ["ls-files", "-z"],
+            ["check-ignore", "-q", "."],
+        ],
+    )
+    if repo_code != 0 or repo.strip() != b"true":
+        return {"paths": [], "truncated": False}
+
+    def list_files(*options: str) -> list[str]:
+        [(code, output)] = run_git_commands(base, [["ls-files", "-z", *options]])
+        if code != 0:
+            raise OSError(f"git ls-files exited {code}")
+        return nul_paths(output)
+
+    exclude = set(nul_paths(tracked))
+    if self_ignored == 0:
+        # git aborts on the ignored listing from two levels inside an ignored
+        # directory, so the workspace is walked whole. ``check-ignore .`` also
+        # matches a rule on a directory's contents (``tmp/*``), under which
+        # another rule can re-include files.
+        roots = [""]
+        exclude.update(list_files("--others", "--exclude-standard"))
+    else:
+        # "./" names the workspace itself.
+        roots = [
+            "" if path == "./" else path.rstrip("/")
+            for path in list_files(
+                "--others", "--ignored", "--exclude-standard", "--directory"
+            )
+        ]
+    paths, truncated = walk_files(
+        Path(base),
+        denylist,
+        follow_symlinks,
+        roots=roots,
+        exclude=exclude,
+    )
+    return {"paths": paths, "truncated": truncated}
+
+
 def op_resolve(
     base: str,
     rel: str,
@@ -553,6 +720,7 @@ def op_list_dirs(
 OPS: dict[str, Callable[..., Any]] = {
     "list_dir": op_list_dir,
     "walk_files": op_walk_files,
+    "list_ignored": op_list_ignored,
     "resolve": op_resolve,
     "read_file": op_read_file,
     "read_raw": op_read_raw,

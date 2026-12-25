@@ -1,7 +1,15 @@
 import subprocess
 from pathlib import Path
 
-from waypoint.workspace_fs import WorkspaceFilesystem
+import pytest
+
+from waypoint.settings import SshLaunchTargetConfig
+from waypoint.workspace_fs import (
+    LocalWorkspaceFilesystem,
+    RemoteWorkspaceFilesystem,
+    WorkspaceFilesystem,
+    WorkspaceUnavailableError,
+)
 from waypoint.workspace_git import (
     git_file_diff,
     git_list_files,
@@ -209,6 +217,170 @@ async def test_git_list_files_includes_untracked_skips_ignored(
     assert "tracked.py" in listed
     assert "fresh.txt" in listed
     assert "ignored.txt" not in listed
+
+
+def _touch(root: Path, *rels: str) -> None:
+    for rel in rels:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n", encoding="utf-8")
+
+
+def _ignoring_repo(root: Path) -> None:
+    _init_repo(root)
+    (root / ".gitignore").write_text(
+        "tmp*\n*.log\ndist/\nnode_modules/\n.venv/\n", encoding="utf-8"
+    )
+    _touch(root, "src/app.py", "tmp/tracked.md")
+    _git(root, "add", "src/app.py", ".gitignore")
+    _git(root, "add", "-f", "tmp/tracked.md")
+    _git(root, "commit", "-qm", "init")
+    _touch(
+        root,
+        "tmp/notes/plan.md",
+        "dist/bundle.js",
+        "mixed/debug.log",
+        "mixed/untracked.py",
+        "node_modules/pkg/index.js",
+        ".venv/pyvenv.cfg",
+        ".venv/lib/site.py",
+        ".mypy_cache/CACHEDIR.TAG",
+        ".mypy_cache/3.12/data.json",
+    )
+    # A tool cache that ignores itself, as uv's and mypy's do.
+    (root / ".mypy_cache" / ".gitignore").write_text("*\n", encoding="utf-8")
+
+
+async def test_list_ignored_leaves_out_listed_and_bulky_files(
+    tmp_path: Path, workspace_fs: WorkspaceFilesystem
+) -> None:
+    _ignoring_repo(tmp_path)
+
+    listed = await workspace_fs.list_ignored(str(tmp_path))
+
+    assert sorted(listed["paths"]) == [
+        "dist/bundle.js",
+        "mixed/debug.log",
+        "tmp/notes/plan.md",
+    ]
+    assert listed["truncated"] is False
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+async def test_list_ignored_deep_inside_an_ignored_folder(
+    tmp_path: Path, workspace_fs: WorkspaceFilesystem, tracked: bool
+) -> None:
+    _ignoring_repo(tmp_path)
+    _touch(tmp_path, "tmp/a/b/note.md", "tmp/a/b/c/other.md")
+    if tracked:
+        _git(tmp_path, "add", "-f", "tmp/a/b/note.md")
+
+    listed = await workspace_fs.list_ignored(str(tmp_path / "tmp" / "a" / "b"))
+
+    expected = ["c/other.md"] if tracked else ["c/other.md", "note.md"]
+    assert sorted(listed["paths"]) == expected
+
+
+async def test_list_ignored_where_git_names_the_workspace_itself(
+    tmp_path: Path, workspace_fs: WorkspaceFilesystem
+) -> None:
+    _init_repo(tmp_path)
+    (tmp_path / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    _touch(tmp_path, "kept.txt", "only/logs/build.log")
+    _commit(tmp_path, "init")
+
+    listed = await workspace_fs.list_ignored(str(tmp_path / "only" / "logs"))
+
+    assert listed["paths"] == ["build.log"]
+
+
+def _fake_git(
+    monkeypatch: pytest.MonkeyPatch, tracked: bytes, listing: tuple[int, bytes]
+) -> None:
+    def run(base: str, commands: list[list[str]]) -> list[tuple[int, bytes]]:
+        if commands[0][0] == "rev-parse":
+            return [(0, b"true\n"), (0, tracked), (1, b"")]
+        return [listing]
+
+    monkeypatch.setattr("waypoint.workspace_preview.run_git_commands", run)
+
+
+async def test_list_ignored_fails_when_git_cannot_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_git(monkeypatch, b"", (128, b""))
+
+    with pytest.raises(WorkspaceUnavailableError):
+        await LocalWorkspaceFilesystem([], False).list_ignored(str(tmp_path))
+
+
+async def test_list_ignored_drops_tracked_files_of_a_listed_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An older git may name a folder that holds a tracked file.
+    _touch(tmp_path, "tmp/kept.md", "tmp/new.md")
+    _fake_git(monkeypatch, b"tmp/kept.md\0", (0, b"tmp/\0"))
+
+    listed = await LocalWorkspaceFilesystem([], False).list_ignored(str(tmp_path))
+
+    assert listed["paths"] == ["tmp/new.md"]
+
+
+async def test_list_ignored_keeps_out_what_a_rule_re_includes(
+    tmp_path: Path, workspace_fs: WorkspaceFilesystem
+) -> None:
+    _init_repo(tmp_path)
+    (tmp_path / ".gitignore").write_text("tmp/*\n!tmp/keep/\n", encoding="utf-8")
+    _touch(tmp_path, "tmp/scratch.md", "tmp/keep/wanted.md")
+
+    listed = await workspace_fs.list_ignored(str(tmp_path / "tmp"))
+
+    assert listed["paths"] == ["scratch.md"]
+
+
+@pytest.mark.parametrize("follow", [False, True])
+@pytest.mark.parametrize("remote", [False, True])
+async def test_list_ignored_follows_links_only_inside_the_workspace(
+    tmp_path: Path,
+    loopback_target: SshLaunchTargetConfig,
+    remote: bool,
+    follow: bool,
+) -> None:
+    workspace = tmp_path / "ws"
+    outside = tmp_path / "ws-outside"
+    workspace.mkdir()
+    _init_repo(workspace)
+    (workspace / ".gitignore").write_text("out\nlinked*\n", encoding="utf-8")
+    _touch(tmp_path, "ws/out/real/note.md", "ws-outside/secret.txt")
+    # Links git names itself, and links in a folder it names.
+    for folder in (workspace, workspace / "out"):
+        (folder / "linked-dir-away").symlink_to(outside)
+        (folder / "linked-file-away").symlink_to(outside / "secret.txt")
+    (workspace / "linked-dir").symlink_to(workspace / "out" / "real")
+    (workspace / "out" / "linked-file").symlink_to(
+        workspace / "out" / "real" / "note.md"
+    )
+    filesystem: WorkspaceFilesystem = (
+        RemoteWorkspaceFilesystem(loopback_target, [], follow)
+        if remote
+        else LocalWorkspaceFilesystem([], follow)
+    )
+
+    listed = await filesystem.list_ignored(str(workspace))
+
+    linked = ["linked-dir/note.md", "out/linked-file"] if follow else []
+    assert sorted(listed["paths"]) == sorted([*linked, "out/real/note.md"])
+
+
+async def test_list_ignored_outside_a_repo_is_empty(
+    tmp_path: Path, workspace_fs: WorkspaceFilesystem
+) -> None:
+    _touch(tmp_path, "tmp/notes.md")
+
+    assert await workspace_fs.list_ignored(str(tmp_path)) == {
+        "paths": [],
+        "truncated": False,
+    }
 
 
 async def test_git_list_files_non_repo_returns_none(

@@ -580,8 +580,8 @@ page and websocket) and asks the plugin how live each one is:
 
 `decline_question` declines exactly one request with the provider and reports
 the outcome: `TURN_RESUMES` (the asking turn continues), `TURN_ENDS` (the
-asking turn ends, and its events set the status), `AGENT_IDLE` (nothing was
-sent; the agent no longer waits on it), `MISSING`, or `FAILED`. The tracker
+asking turn ends, and its events set the status), `AGENT_IDLE` (the agent no
+longer waits on it and runs no turn for it), `MISSING`, or `FAILED`. The tracker
 serializes the cancel, records the cancellation or closure, and settles the
 session status; on `FAILED` it records nothing. `answer_question` holds
 `runtime.questions.operation(session_id, tool_use_id)` from provider delivery
@@ -591,13 +591,19 @@ gets a 409. Provider-originated endings must carry the request id (OpenCode's
 Without the protocol the tracker closes the session's open questions and
 rejects cancels.
 
+A question whose input carries `optionsOnly: true` is answered by one of its
+labels alone: clients offer no free-text answer, and the plugin refuses one. Text
+an answer makes the agent hand back unsent goes to
+`runtime.questions.hand_back(session_id, text)`, and the answer response returns
+it as `returned_input`.
+
 An agent that keeps working after it asks gets a stand-in card instead of a
 parked request: its plugin delivers the answer as an ordinary message and
 records it with `runtime.questions.record_answer` inside the operation, and its
-`decline_question` sends nothing and returns `AGENT_IDLE`. `claude_tty` and
-Codex work this way and declare `question_parks_turn = False`; Codex's
-`request_user_input_async` mapping lives in
-[`codex/questions.py`](../backend/src/waypoint/backends/codex/questions.py).
+`decline_question` sends nothing and returns `AGENT_IDLE`. `claude_tty` (for
+`AskUserQuestion` popups) and Codex work this way and declare
+`question_parks_turn = False`; Codex's `request_user_input_async` mapping lives
+in [`codex/questions.py`](../backend/src/waypoint/backends/codex/questions.py).
 
 An `IDLE` written through the adapter-event sink, `_record_system_event`, or
 `update_session_fields` is stored as `WAITING_INPUT` while any `ACTIONABLE`
@@ -607,10 +613,12 @@ settling to the runtime. A plugin whose agent replaces its conversation
 `runtime.questions.close_open`.
 
 A plugin declares `question_parks_turn` true when the agent's turn blocks on an
-open question (claude_code, OpenCode). For a stand-in agent with no pending
-approval, a settled wait also sets the session's `awaiting_answer`: the turn
-ended and the session is safe to message. A status change or an approval request
-clears it; a plugin rolling a status back after a failed send uses
+open question (claude_code, OpenCode). A card that blocks the turn of an agent
+declaring it false sets `parks_turn` in its event metadata, as a `claude_tty`
+safeguard dialog's does. For a stand-in agent with no pending approval and no
+such card open, a settled wait also sets the session's `awaiting_answer`: the
+turn ended and the session is safe to message. A status change or an approval
+request clears it; a plugin rolling a status back after a failed send uses
 `storage.restore_status`.
 
 ### Approval requests and plans
@@ -1034,7 +1042,10 @@ AskUserQuestion dialog — lives on `claude_tty` itself.
 the pane with `claude --resume <thread>` plus the selected `--model`,
 `--effort`, and `--permission-mode` flags. The TUI has no in-process knob, so
 a swap on a running session interrupts the live turn before resuming; the
-plugin sets `settings_change_interrupts_turn` so the composer warns first.
+plugin sets `settings_change_interrupts_turn` so the composer warns first. A
+resume with no `--model` restores the conversation's own model, so picking the
+default relaunches with `--model default`, and later relaunches keep it until a
+reply records the running model as the chosen one.
 That is deliberately different from `claude_code`, which sends model and
 permission changes over Claude's stdio control protocol mid-turn and uses
 restart-with-resume only for effort changes. Thread discovery/import reads the
@@ -1073,6 +1084,36 @@ verification](pending_asks.md#call-verification)):
 
 A reply presses the option's digit only while the pane still shows the request,
 and messages are typed only while the composer is drawn.
+
+When Claude's safeguards flag a message, Claude Code either switches models by
+itself or opens a dialog: a "Model switch" popup the first time, and "Session
+paused" once switching is off.
+
+- A dialog is recognised by its title, its two choices and its footer. It is
+  raised as an `AskUserQuestion` card carrying the dialog's own text and choices,
+  marked `optionsOnly`; the popup's free-text row is not offered. The card is
+  `ACTIONABLE` only while the pane shows that dialog. An answer presses the
+  option's digit and a cancel presses Esc, only while the pane still shows it.
+  An answer is refused while the popup's free-text row is highlighted.
+  A dialog answered in the terminal closes its card, and a restarted backend
+  adopts the open card.
+- An answer that ends the turn (staying, editing the prompt, or cancelling)
+  leaves the session idle.
+- On staying or editing, Claude puts the message back in its input box. Waypoint
+  quotes it in a note, returns it as `returned_input` to the client that
+  answered, and clears it before the next send while the box holds exactly that
+  text.
+
+A switch, reported by a `model_refusal_fallback` record, leaves the session's
+`model` as the chosen one, records the running one in `fallback_model`, and adds
+one note. A reply from another model, or a model change or relaunch through
+Waypoint, clears it. A `/model` pick in the terminal clears it too, and becomes
+the chosen model.
+
+A session with no chosen model takes the one Claude switched from as its chosen
+model. Setting the chosen model again switches back, restarting a `claude_tty`
+session. Relaunch, reconnect and fork pass the chosen model. `claude_code`'s
+structured transport records a switch the same way.
 
 `/clear` starts a new conversation in a new transcript, whose `derived-from`
 header record names the old thread with `via: "clear"`. After a `/clear` sent

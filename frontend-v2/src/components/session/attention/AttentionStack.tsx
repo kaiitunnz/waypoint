@@ -5,11 +5,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { approvalDecisionsFor, supportsApprovalNote, type BackendCatalog } from "@waypoint/web-core/backends";
 import type { PlanViewModel } from "@waypoint/web-core/events";
 import { buildMessageQueue } from "@waypoint/web-core/session/messageQueue";
+import { offersSwitchBack } from "@waypoint/web-core/session/modelFallback";
 import type { SideQuestionState } from "@waypoint/web-core/session/sideQuestions";
 import type { EventRecord, HeldMessage, PendingQuestionsSnapshot, SessionRecord } from "@waypoint/web-core/types";
 
 import { ApprovalDock } from "./ApprovalDock";
 import styles from "./AttentionStack.module.css";
+import { ModelDock } from "./ModelDock";
 import { PlanApprovalDock } from "./PlanApprovalDock";
 import { QuestionDock } from "./QuestionDock";
 import { QueueDock } from "./QueueDock";
@@ -19,6 +21,7 @@ import { useQueueHandlers, type ScheduledMessages } from "./useQueueHandlers";
 interface AttentionStackProps {
   session: SessionRecord;
   catalog: BackendCatalog;
+  agentName: string;
   approvals: EventRecord[];
   // Shown only while no approval waits.
   plan: PlanViewModel | null;
@@ -32,11 +35,12 @@ interface AttentionStackProps {
 }
 
 // What waits on the human, above the composer: an approval, else the plan,
-// else the open questions; then one-line strips for the message queue and
-// side questions.
+// else the open questions; then one-line strips for a model the agent switched
+// to, the message queue and side questions.
 export function AttentionStack({
   session,
   catalog,
+  agentName,
   approvals,
   plan,
   pendingQuestions,
@@ -86,13 +90,15 @@ export function AttentionStack({
     ) : questions.length > 0 ? (
       <QuestionDock questions={questions} onReveal={onRevealQuestion} />
     ) : null;
-  const strips = queue.length > 0 || sideQuestions.items.size > 0;
+  const switched = offersSwitchBack(session, catalog);
+  const strips = switched || queue.length > 0 || sideQuestions.items.size > 0;
 
   return (
     <div ref={root} className={styles.stack}>
       {decision}
       {strips ? (
         <div className={styles.strips}>
+          {switched ? <ModelDock session={session} catalog={catalog} agentName={agentName} onSession={onSession} /> : null}
           <QueueDock items={queue} focus={Boolean(session.focus)} {...queueHandlers} />
           <SideQuestionDock
             questions={sideQuestions.items.values()}

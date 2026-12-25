@@ -22,6 +22,7 @@ from waypoint.questions import (
     ASK_QUESTION_CANCELLED,
     ASK_QUESTION_CLOSED,
     ASK_USER_QUESTION_TOOL,
+    QUESTION_PARKS_TURN_KEY,
     QUESTION_RESOLUTION_NOTE_KINDS,
     QuestionCloseReason,
     QuestionDecline,
@@ -67,6 +68,18 @@ class PendingQuestionTracker:
         self._signatures: dict[str, tuple[_Signature, int]] = {}
         self._published: dict[str, _Signature] = {}
         self._revision = 0
+        # Text an answer made the agent hand back, held until the reply takes it.
+        self._handed_back: dict[str, str] = {}
+
+    # ── Handed-back text ─────────────────────────────────────────────────
+
+    def hand_back(self, session_id: str, text: str) -> None:
+        """Note text the agent returned unsent in answering a question, for the
+        answering client's message box."""
+        self._handed_back[session_id] = text
+
+    def take_handed_back(self, session_id: str) -> str | None:
+        return self._handed_back.pop(session_id, None)
 
     # ── Operation guard ──────────────────────────────────────────────────
 
@@ -90,6 +103,10 @@ class PendingQuestionTracker:
         finally:
             self._operations.discard(key)
             self.mark_dirty(session_id)
+
+    def busy(self, session_id: str, tool_use_id: str) -> bool:
+        """Whether an answer or cancel for the request is in flight."""
+        return (session_id, tool_use_id) in self._operations
 
     def resolve_open(self, session_id: str, tool_use_id: str | None) -> EventRecord:
         """The open question ``tool_use_id`` names, or the newest when it is
@@ -117,29 +134,33 @@ class PendingQuestionTracker:
 
         An ``IDLE`` stays ``WAITING_INPUT`` while an actionable question other
         than ``resolving_id`` is open. It is ``awaiting_answer`` unless a request
-        parks the turn: an agent whose questions block it, or a pending approval.
+        parks the turn: an agent whose questions block it, a question marked as
+        parking it, or a pending approval.
         """
         if status != SessionStatus.IDLE:
             return status, False
         session = self._runtime.storage.get_session(session_id)
         if session is None:
             return status, False
-        ids = [
-            tool_use_id
-            for tool_use_id in self._runtime.storage.open_question_tool_use_ids(
-                session_id
-            )
-            if tool_use_id != resolving_id
+        events = {
+            str(event.metadata["tool_use_id"]): event
+            for event in self._runtime.storage.open_question_events(session_id)
+            if event.metadata["tool_use_id"] != resolving_id
+        }
+        actionable = [
+            events[tool_use_id]
+            for tool_use_id, state in self.liveness(session, list(events)).items()
+            if state is QuestionLiveness.ACTIONABLE
         ]
-        if not any(
-            state is QuestionLiveness.ACTIONABLE
-            for state in self.liveness(session, ids).values()
-        ):
+        if not actionable:
             return status, False
         plugin = self._runtime.registry.plugin_for(session)
         at_rest = (
             isinstance(plugin, QuestionLifecycle)
             and not plugin.question_parks_turn
+            and not any(
+                event.metadata.get(QUESTION_PARKS_TURN_KEY) for event in actionable
+            )
             and not self._runtime.transport_for(session).has_pending_approval(session)
         )
         return SessionStatus.WAITING_INPUT, at_rest
@@ -286,6 +307,18 @@ class PendingQuestionTracker:
                 "tool_use_id": tool_use_id,
                 "reason": reason.value,
             },
+        )
+
+    async def close(self, session_id: str, tool_use_id: str, text: str) -> None:
+        """Record a closure for one open question, unless it is in flight."""
+        if self.busy(session_id, tool_use_id):
+            return
+        if tool_use_id not in self._runtime.storage.open_question_tool_use_ids(
+            session_id
+        ):
+            return
+        await self._record_closed(
+            session_id, tool_use_id, QuestionCloseReason.PROVIDER_CLOSED, text
         )
 
     async def close_open(self, session_id: str, text: str) -> None:

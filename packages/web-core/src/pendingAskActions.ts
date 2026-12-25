@@ -1,6 +1,7 @@
 import { answerAskQuestion, ApiError, approvePlan, approveSession, type AskAnswerPayload } from "./api";
 import { FILE_EDIT_TOOLS, normalizeToolName, toolFilePath } from "./events";
 import { toggleSelection } from "./session/askQuestion";
+import { keepReturnedInput } from "./session/returnedInput";
 import { subagentTaskTitle } from "./session/approvals";
 import { subagentKind } from "./session/toolPresentation";
 import type { ShownTitle } from "./session/summary";
@@ -304,7 +305,12 @@ export function answerQuestion(
   const built = buildAnswer(ask.question.questions, picks);
   if (!built) return Promise.reject(new Error("nothing to send"));
   return retryWhileNotReady(
-    () => answerAskQuestion(host, token, ask.session_id, built.text, ask.question.tool_use_id, built.answers),
+    () =>
+      keepReturnedInput(
+        host,
+        ask.session_id,
+        answerAskQuestion(host, token, ask.session_id, built.text, ask.question.tool_use_id, built.answers),
+      ),
     retry,
   );
 }

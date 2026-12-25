@@ -829,9 +829,11 @@ async def test_esc_fires_per_kind_on_direct_popup_swap() -> None:
     screens = [question, question, modal, modal]
     idx = [0]
 
-    async def _side_effect(pane: str) -> str:
+    async def _side_effect(pane: str, start_line: int = -200) -> str:
         screen = screens[min(idx[0], len(screens) - 1)]
-        idx[0] += 1
+        # A deeper look before the Esc is the same screen, not the next one.
+        if start_line == -200:
+            idx[0] += 1
         return screen
 
     runtime = _make_runtime(session, question)

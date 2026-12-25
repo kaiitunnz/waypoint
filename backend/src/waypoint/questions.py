@@ -17,6 +17,10 @@ ASK_QUESTION_CLOSED = "ask_user_question_closed"
 
 QUESTION_RESOLUTION_NOTE_KINDS = (ASK_QUESTION_CANCELLED, ASK_QUESTION_CLOSED)
 
+# Set on a question event whose turn is blocked on the answer, whatever the
+# agent's ``question_parks_turn`` says of its ordinary questions.
+QUESTION_PARKS_TURN_KEY = "parks_turn"
+
 
 class QuestionLiveness(StrEnum):
     """Whether an open question can take an answer or a cancel right now."""
@@ -47,7 +51,7 @@ class QuestionDecline(StrEnum):
     # The provider took the decline and the asking turn ends; its events set
     # the session's status.
     TURN_ENDS = "turn_ends"
-    # Nothing was sent: the agent is no longer waiting on this question.
+    # The agent no longer waits on this question and runs no turn for it.
     AGENT_IDLE = "agent_idle"
     # The provider no longer has the request.
     MISSING = "missing"

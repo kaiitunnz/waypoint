@@ -5,6 +5,7 @@ import { useId, type RefObject } from "react";
 import { effortLabel } from "@waypoint/web-core/modelDisplay";
 import { interruptPrompt, pendingRestartLabel, tuningSummary } from "@waypoint/web-core/session/tuning";
 
+import { RunningModel } from "@/components/session/RunningModel";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Flyout } from "@/components/ui/Flyout";
@@ -28,7 +29,7 @@ interface TuneControlProps {
 export function TuneControl({ tuning, triggerRef, agentName, disabled, focus }: TuneControlProps) {
   const id = useId();
   const pointer = usePointerUI();
-  const { input, options, draft, busy, defaultEffort, open, interrupt } = tuning;
+  const { input, options, draft, busy, defaultEffort, open, interrupt, fallback } = tuning;
   const { modeOptions, defaultModelLabel } = input;
   const summary = tuningSummary(input, options);
   const parts = summary.length > 0 ? summary : ["Settings"];
@@ -106,6 +107,13 @@ export function TuneControl({ tuning, triggerRef, agentName, disabled, focus }: 
                 ))}
               </Select>
             </label>
+          ) : null}
+          {options.hasModelPicker && fallback ? (
+            <RunningModel
+              label={fallback.runningLabel}
+              disabled={busy.model || disabled || draft.pending.model === fallback.chosen}
+              onSwitchBack={() => draft.select("model", fallback.chosen)}
+            />
           ) : null}
           {options.hasEffortPicker ? (
             <label className={styles.field} htmlFor={`${id}-effort`}>

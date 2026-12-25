@@ -1701,6 +1701,7 @@ export interface AskAnswerPayload {
   notes?: string;
 }
 
+// Resolves to text the answer made the agent hand back unsent, if any.
 export async function answerAskQuestion(
   host: string,
   token: string,
@@ -1708,7 +1709,7 @@ export async function answerAskQuestion(
   answer: string,
   toolUseId?: string,
   answers?: AskAnswerPayload[],
-): Promise<void> {
+): Promise<string | null> {
   const response = await fetch(
     `${host}/api/sessions/${sessionId}/answer-question`,
     {
@@ -1725,6 +1726,8 @@ export async function answerAskQuestion(
     },
   );
   await ensureOk(response, "failed to send answer");
+  const body = (await response.json()) as { returned_input?: string | null };
+  return body.returned_input ?? null;
 }
 
 export async function cancelAskQuestion(

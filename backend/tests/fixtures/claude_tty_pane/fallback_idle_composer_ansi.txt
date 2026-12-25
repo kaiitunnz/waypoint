@@ -1,0 +1,50 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus[39m [38;5;248m5 with medium effort ·[39m [38;5;248mAPI Usage Billing[39m
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m/work/demo[39m
+
+  Dream even bigger with Opus 5.6 and Sonnet 5.6. [38;5;153m/model[39m to switch
+
+[38;5;248m[48;5;236m❯ [38;5;231mplease FLAGME ASKME[39m
+
+[38;5;220m[49m●[39m [1m[38;5;220mOpus 5.6's safeguards flagged this message. Our intentionally broad safeguards allow us to deliver more capabilities [0m
+  [1m[38;5;220mfaster, but can sometimes flag legitimate biology tasks. Switched to Opus 5. Send feedback with /feedback or learn [0m
+  [1m[38;5;220mmore: ]8;id=1e4hy6w;https://support.claude.com/en/articles/8106465\https://support.claude.com/en/articles/8106465[0m]8;;\
+
+  [1m[38;5;220mDetails: `[bio]`[0m
+[38;5;248m  ⎿  Tip: change model switching in /config[39m
+
+[38;5;248m●[39m Answered Claude's questions:
+[38;5;248m  ⎿  · Which color should the button be? → Red[39m
+
+[38;5;231m●[39m reply 64 from claude-opus-5
+
+[38;5;248m✻[39m [38;5;248mCogitated for 0s · done 1:45 PM[39m
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [2mreply 66 from claude-opus-5[0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;220m⚠[39m [38;5;220mswitched[39m [38;5;220mto[39m [38;5;220mOpus[39m [38;5;220m5[39m [38;5;220mafter[39m [38;5;220ma[39m [38;5;220mflagged[39m [38;5;220mmessage[39m [38;5;220m·[39m [38;5;220m/model[39m
+  [38;5;220m⏵⏵[39m [38;5;220mauto[39m [38;5;220mmode[39m [38;5;220mon[38;5;248m (shift+tab[39m [38;5;248mto[39m [38;5;248mcycle)[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

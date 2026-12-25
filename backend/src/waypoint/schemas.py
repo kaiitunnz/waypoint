@@ -568,6 +568,11 @@ class SessionRecord(BaseModel):
     # prefer this field so a session's shown model doesn't drift when a
     # catalogue update changes what an alias currently resolves to.
     resolved_model: str | None = None
+    # The model the agent is running because it switched away from ``model`` by
+    # itself, as Claude does when its safeguards flag a message; ``None``
+    # otherwise. ``model`` stays the chosen one, and a session with none takes
+    # the one switched from.
+    fallback_model: str | None = None
     effort: str | None = None
     args: list[str] = Field(default_factory=list)
     # Backend-specific structured overrides distinct from raw ``args``.
@@ -617,6 +622,13 @@ class SessionRecord(BaseModel):
     @property
     def unread(self) -> bool:
         return self.read_at is not None and self.last_event_at > self.read_at
+
+    def leaving_fallback(self) -> dict[str, Any]:
+        """The updates that end a fallback on a relaunch or a model pick, so the
+        next reply says what runs. Empty without one."""
+        if self.fallback_model is None:
+            return {}
+        return {"fallback_model": None, "resolved_model": None}
 
 
 class EventRecord(BaseModel):
@@ -1341,6 +1353,8 @@ class PendingAskPrompt(BaseModel):
     header: str | None = None
     multi_select: bool
     options: list[PendingAskOption]
+    # Only a listed option answers it: the clients offer no free-text answer.
+    options_only: bool = False
 
 
 class PendingAskQuestion(BaseModel):

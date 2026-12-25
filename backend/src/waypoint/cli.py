@@ -2694,7 +2694,10 @@ def _build_settings_plan(
         opts.permission_mode is not None
         and opts.permission_mode != session.get("permission_mode")
     )
-    model_changed = opts.model is not _UNSET and opts.model != session.get("model")
+    # Naming the chosen model again switches back from the one the agent fell to.
+    model_changed = opts.model is not _UNSET and (
+        opts.model != session.get("model") or bool(session.get("fallback_model"))
+    )
     effort_changed = opts.effort is not _UNSET and opts.effort != session.get("effort")
 
     # ── restart-count formula ───────────────────────────────────────────────
@@ -3719,7 +3722,9 @@ def sessions_answer_question(
     answer: Annotated[
         str,
         typer.Option(
-            "--answer", help="Free-text answer to the session's pending question."
+            "--answer",
+            help="Answer to the session's pending question: an option's label, "
+            "or text where the question takes it.",
         ),
     ],
     tool_use_id: Annotated[

@@ -1320,7 +1320,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session = await context.runtime.answer_question(
             session_id, request.answer, request.tool_use_id, answers
         )
-        return {"session": session.model_dump(mode="json")}
+        return {
+            "session": session.model_dump(mode="json"),
+            # Text the answer made the agent hand back unsent, if any.
+            "returned_input": context.runtime.questions.take_handed_back(session_id),
+        }
 
     @app.post("/api/sessions/{session_id}/cancel-question")
     async def session_cancel_question(

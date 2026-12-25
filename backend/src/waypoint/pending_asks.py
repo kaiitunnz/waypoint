@@ -96,6 +96,7 @@ def _question_prompts(event: EventRecord) -> list[PendingAskPrompt]:
                 header=header if isinstance(header, str) else None,
                 multi_select=entry.get("multiSelect") is True,
                 options=options,
+                options_only=entry.get("optionsOnly") is True,
             )
         )
     return prompts

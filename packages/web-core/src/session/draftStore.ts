@@ -1,6 +1,7 @@
 // Unsent composer text, kept on this device per session so leaving a session does not lose it.
-// One localStorage key per session holds `{ t, v }` (time written, text). Every storage call
-// is guarded: a full, blocked or corrupt store degrades to no persistence and never throws.
+// One localStorage key per session holds `{ t, v }` (time written, text), with `r` set where the
+// text is one an agent handed back. Every storage call is guarded: a full, blocked or corrupt store
+// degrades to no persistence and never throws.
 
 import { browserStorage } from "../storedFlag";
 
@@ -31,13 +32,13 @@ function whenIdle(run: () => void): void {
   else setTimeout(run, IDLE_FALLBACK_MS);
 }
 
-function parse(raw: string | null): { t: number; v: string } | null {
+function parse(raw: string | null): { t: number; v: string; r: boolean } | null {
   if (raw === null) return null;
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null) return null;
-    const { t, v } = value as { t?: unknown; v?: unknown };
-    return typeof t === "number" && Number.isFinite(t) && typeof v === "string" ? { t, v } : null;
+    const { t, v, r } = value as { t?: unknown; v?: unknown; r?: unknown };
+    return typeof t === "number" && Number.isFinite(t) && typeof v === "string" ? { t, v, r: r === true } : null;
   } catch {
     return null;
   }
@@ -98,35 +99,50 @@ export function createDraftStore({ storage = browserStorage, now = Date.now, idl
     idle(prune);
   }
 
-  function read(host: string, sessionId: string): string {
-    return guarded("", (store) => {
+  function entry(host: string, sessionId: string): { v: string; r: boolean } | null {
+    return guarded(null, (store) => {
       const key = draftKey(host, sessionId);
       const raw = store.getItem(key);
-      if (raw === null) return "";
-      const entry = parse(raw);
-      if (!entry || now() - entry.t > DRAFT_MAX_AGE_MS) {
+      if (raw === null) return null;
+      const stored = parse(raw);
+      if (!stored || now() - stored.t > DRAFT_MAX_AGE_MS) {
         store.removeItem(key);
-        return "";
+        return null;
       }
-      return entry.v;
+      return stored;
     });
   }
 
-  function write(host: string, sessionId: string, text: string): void {
+  function read(host: string, sessionId: string): string {
+    return entry(host, sessionId)?.v ?? "";
+  }
+
+  // The stored text only if an agent handed it back, for a field that keeps no drafts of its own.
+  function readReturned(host: string, sessionId: string): string {
+    const stored = entry(host, sessionId);
+    return stored?.r ? stored.v : "";
+  }
+
+  function clearReturned(host: string, sessionId: string): void {
+    if (entry(host, sessionId)?.r) clear(host, sessionId);
+  }
+
+  function write(host: string, sessionId: string, text: string, returned = false): void {
     if (forgotten.has(draftKey(host, sessionId))) return;
     if (text === "" || text.length > DRAFT_MAX_TEXT) {
       // An older, shorter text would otherwise come back in place of this one.
       clear(host, sessionId);
       return;
     }
-    guarded(undefined, (store) => store.setItem(draftKey(host, sessionId), JSON.stringify({ t: now(), v: text })));
+    const stored = JSON.stringify({ t: now(), v: text, ...(returned && { r: true }) });
+    guarded(undefined, (store) => store.setItem(draftKey(host, sessionId), stored));
     schedulePrune();
   }
 
   // Stores `text` unless newer text is stored, which returns false.
-  function restore(host: string, sessionId: string, text: string): boolean {
+  function restore(host: string, sessionId: string, text: string, returned = false): boolean {
     if (read(host, sessionId) !== "") return false;
-    write(host, sessionId, text);
+    write(host, sessionId, text, returned);
     return true;
   }
 
@@ -136,7 +152,7 @@ export function createDraftStore({ storage = browserStorage, now = Date.now, idl
     clear(host, sessionId);
   }
 
-  return { read, write, clear, restore, forget, prune };
+  return { read, readReturned, write, clear, clearReturned, restore, forget, prune };
 }
 
 export type DraftStore = ReturnType<typeof createDraftStore>;

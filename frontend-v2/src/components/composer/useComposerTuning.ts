@@ -6,6 +6,7 @@ import { permissionModesFor, type BackendCatalog } from "@waypoint/web-core/back
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
 import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
+import { modelFallback } from "@waypoint/web-core/session/modelFallback";
 import {
   currentPicks,
   nextModeId,
@@ -63,6 +64,7 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
     defaultModelId: models.defaultModelId,
     defaultModelLabel: models.defaultModelLabel,
     currentModel: session?.model ?? null,
+    fallbackModel: session?.fallback_model ?? null,
     currentEffort: session?.effort ?? null,
     permissionMode: session?.permission_mode ?? null,
   };
@@ -75,6 +77,7 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
 
   return {
     input,
+    fallback: modelFallback(session, catalog, models.modelOptions),
     options: tuningOptions(input),
     draft,
     busy: actions.busy,

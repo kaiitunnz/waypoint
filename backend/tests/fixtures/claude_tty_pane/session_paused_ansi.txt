@@ -1,0 +1,50 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus[39m [38;5;248m5.6[39m [38;5;248mwith[39m [38;5;248mmedium[39m [38;5;248meffort[39m [38;5;248m·[39m [38;5;248mAPI[39m [38;5;248mUsage[39m [38;5;248mBilling[39m
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m/work/demo[39m
+
+  Dream even bigger with Opus 5.6 and Sonnet 5.6. [38;5;153m/model[39m to switch
+
+[38;5;248m[48;5;236m❯ [38;5;231mplease FLAGME now[39m
+
+[38;5;220m[49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;5;220mSession paused[0m
+
+  Opus 5.6's safeguards flagged this message. Our intentionally broad safeguards allow us to deliver more capabilities
+  faster, but can sometimes flag legitimate biology tasks. Send feedback with /feedback or learn more:
+  ]8;id=1e4hy6w;https://support.claude.com/en/articles/8106465\https://support.claude.com/en/articles/8106465]8;;\
+
+  Details: `[bio]`
+
+  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mSwitch[39m [38;5;153mto[39m [38;5;153mOpus[39m [38;5;153m5[39m
+    [38;5;248m2.[39m Edit prompt and retry with Opus 5.6
+
+  [38;5;248menter[39m [38;5;248mto[39m [38;5;248mconfirm[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mcancel[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

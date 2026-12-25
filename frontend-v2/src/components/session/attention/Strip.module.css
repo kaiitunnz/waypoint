@@ -48,6 +48,15 @@
   white-space: nowrap;
 }
 
+.action {
+  flex: none;
+  padding-right: 4px;
+  font-size: var(--f-meta);
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+
 .chevron {
   display: grid;
   flex: none;

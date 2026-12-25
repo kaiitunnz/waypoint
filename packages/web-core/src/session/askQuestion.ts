@@ -17,6 +17,8 @@ export interface AskUserQuestion {
   header?: string;
   options: AskQuestionOption[];
   multiSelect?: boolean;
+  // Only a listed option answers it, so no free-text answer is offered.
+  optionsOnly?: boolean;
 }
 
 export interface AskAnswerEntry {
@@ -78,6 +80,7 @@ export function parseAskUserQuestion(event: EventRecord): AskUserQuestion[] | nu
       header: typeof q.header === "string" ? q.header : undefined,
       options,
       multiSelect: q.multiSelect === true,
+      ...(q.optionsOnly === true && { optionsOnly: true }),
     });
   }
   return parsed.length ? parsed : null;

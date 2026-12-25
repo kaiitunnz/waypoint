@@ -24,6 +24,14 @@ from waypoint.backends.claude_tty.call_match import (
     match_call,
     match_plan_call,
 )
+from waypoint.backends.claude_tty.model_dialog import ModelDialogWatcher
+from waypoint.backends.claude_tty.pane_polls import (
+    CLEARED_POLLS,
+    DEEP_CAPTURE_LINE,
+    LOST_REPLY_POLLS,
+    STABLE_TICKS,
+    Debounce,
+)
 from waypoint.backends.claude_tty.pending_calls import (
     CallSource,
     PendingCall,
@@ -45,21 +53,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("waypoint.backends.claude_tty")
 
-# Consecutive identical captures before a dialog is acted on.
-_STABLE_TICKS = 2
-# Polls without a dialog before the requests seen count as answered: one can
-# catch the TUI mid-redraw.
-_CLEARED_POLLS = 2
 # Polls an unverified card is matched again for a late-written call.
 _REMATCH_POLLS = 5
 # Polls between checks that a verified card's call is still pending.
 _RESOLVED_CHECK_POLLS = 5
 # Polls a replied-to dialog is given to redraw.
 _REDRAW_POLLS = 2
-# Polls after which a replied-to dialog still drawn is raised again regardless.
-_LOST_REPLY_POLLS = 5
-# Scrollback captured when a tall dialog's heading is above the usual window.
-_DEEP_CAPTURE_LINE = -2000
 # The most of a plan file read; a longer plan counts as unreadable.
 _PLAN_LIMIT = 1024 * 1024
 _ARROW_DOWN = b"\x1b[B"
@@ -233,9 +232,8 @@ class DialogWatcher:
         self._plugin = plugin
         self._source = source
         self._calls = calls or TranscriptCalls(source)
-        # What the last capture showed, and how many captures running.
-        self._stable_identity: str | None = None
-        self._stable_count = 0
+        # The dialog the captures are settling on.
+        self._debounce = Debounce()
         # The snapshot the last trust-prompt arrow burst acted on, and the polls
         # since.
         self._trust_arrowed: tuple[str, int] | None = None
@@ -257,6 +255,8 @@ class DialogWatcher:
         # The popup kind already sent Esc this appearance, so one popup replacing
         # another still gets its own.
         self._dismissed_screen: pane_dialog.PaneScreen | None = None
+        # Claude's safeguard dialogs, raised as questions.
+        self.models = ModelDialogWatcher(session_id, runtime)
         # The plan path on screen, once the footer's cut-short one is resolved.
         self._plan_path: _PlanPath | None = None
         # (dialog signature, approval id) of cards an earlier tailer left open:
@@ -301,10 +301,11 @@ class DialogWatcher:
         if self._overtaken(entry):
             return
 
-        screen = pane_dialog.classify(snapshot)
+        screen, snapshot = await self._read_screen(pane, snapshot)
         if screen is not pane_dialog.PaneScreen.TRUST:
             self._trust_arrowed = None
             self._trust_selected_polls = 0
+        await self.models.poll(screen, snapshot)
         match screen:
             case pane_dialog.PaneScreen.TRUST:
                 await self._accept_trust(pane, snapshot)
@@ -322,11 +323,40 @@ class DialogWatcher:
             case _:
                 await self._on_no_dialog()
 
+    async def _read_screen(
+        self, pane: str, snapshot: str
+    ) -> tuple[pane_dialog.PaneScreen, str]:
+        """What the pane shows, and the capture it was read from. A safeguard
+        dialog taller than the pane has its title above the screen, where it
+        reads as no dialog, or as a question, which would be dismissed."""
+        screen = pane_dialog.classify(snapshot)
+        clipped = (
+            screen is pane_dialog.PaneScreen.QUESTION
+            or (
+                screen is pane_dialog.PaneScreen.OTHER
+                and not pane_dialog.composer_drawn(snapshot)
+            )
+            or (
+                screen is pane_dialog.PaneScreen.MODEL_DIALOG
+                and pane_dialog.parse_model_dialog(snapshot) is None
+            )
+        )
+        if clipped:
+            try:
+                deeper = await self._runtime.tmux.capture_snapshot(
+                    pane, DEEP_CAPTURE_LINE
+                )
+            except TmuxError:
+                return screen, snapshot
+            if pane_dialog.parse_model_dialog(deeper) is not None:
+                return pane_dialog.PaneScreen.MODEL_DIALOG, deeper
+        return screen, snapshot
+
     def forget(self) -> None:
         """Treat whatever dialog is on screen as not yet raised."""
         self._surfaced = None
         self._plan_path = None
-        self._reset_debounce()
+        self._debounce.reset()
 
     def mark_answered(self, pending: PendingTtyApproval) -> None:
         """Note that ``pending``'s request was answered: its call is not named
@@ -379,6 +409,7 @@ class DialogWatcher:
         if self._runtime.storage.get_session(self._session_id) is None:
             self._plugin._pending_approvals.pop(self._session_id, None)
             return
+        await self.models.close("Question closed: the session stopped")
         await self._expire_adoptable()
         await self._plugin.drop_pending_approval(
             self._runtime, self._session_id, _EXPIRED_NOTE
@@ -412,7 +443,7 @@ class DialogWatcher:
             return
         self._trust_arrowed = None
         self._trust_selected_polls += 1
-        if self._trust_selected_polls < _STABLE_TICKS:
+        if self._trust_selected_polls < STABLE_TICKS:
             return
         log.info(
             "accepting workspace-trust prompt", extra={"session_id": self._session_id}
@@ -423,14 +454,17 @@ class DialogWatcher:
         # For AskUserQuestion the Esc flushes the withheld tool_use, which the
         # normalizer raises as a card; for the auto-mode modal it takes the
         # cancel path. Neither consents to anything.
-        if self._is_stable(screen.value) and self._dismissed_screen is not screen:
+        if (
+            self._debounce.is_stable(screen.value)
+            and self._dismissed_screen is not screen
+        ):
             log.info(_ESC_DISMISS_LOG[screen], extra={"session_id": self._session_id})
             await self._runtime.tmux.send_bytes(pane, b"\x1b")
             self._dismissed_screen = screen
 
     async def _on_no_dialog(self) -> None:
         self._cleared_polls += 1
-        if self._cleared_polls == _CLEARED_POLLS:
+        if self._cleared_polls == CLEARED_POLLS:
             for request in list(self._asking):
                 self.mark_answered(request)
         await self._expire_adoptable()
@@ -447,26 +481,14 @@ class DialogWatcher:
         current = self._plugin._pending_approvals.get(self._session_id)
         return current is not entry or (current is not None and current.replying)
 
-    def _is_stable(self, identity: str) -> bool:
-        if identity == self._stable_identity:
-            self._stable_count += 1
-        else:
-            self._stable_identity = identity
-            self._stable_count = 1
-        return self._stable_count >= _STABLE_TICKS
-
-    def _reset_debounce(self) -> None:
-        self._stable_identity = None
-        self._stable_count = 0
-
     # ── tool approvals ──
 
     async def _poll_approval(
         self, pane: str, snapshot: str, entry: PendingTtyApproval | None
     ) -> None:
         if (dialog := await self._read_approval(pane, snapshot)) is None:
-            self._reset_debounce()
-        elif self._is_stable(dialog.identity):
+            self._debounce.reset()
+        elif self._debounce.is_stable(dialog.identity):
             await self._surface_approval(dialog, entry)
 
     async def _read_approval(
@@ -476,7 +498,7 @@ class DialogWatcher:
         if dialog is None or dialog.heading is not None:
             return dialog
         try:
-            deeper = await self._runtime.tmux.capture_snapshot(pane, _DEEP_CAPTURE_LINE)
+            deeper = await self._runtime.tmux.capture_snapshot(pane, DEEP_CAPTURE_LINE)
         except TmuxError:
             return dialog
         return pane_dialog.parse_approval(deeper) or dialog
@@ -532,7 +554,7 @@ class DialogWatcher:
         shown.polls_since_reply += 1
         if shown.polls_since_reply < _REDRAW_POLLS:
             return False
-        if shown.polls_since_reply >= _LOST_REPLY_POLLS:
+        if shown.polls_since_reply >= LOST_REPLY_POLLS:
             return True
         return await self._match(dialog) is not None
 
@@ -610,10 +632,10 @@ class DialogWatcher:
         dialog = pane_dialog.parse_plan_dialog(snapshot)
         approval = _plan_approve_option(session, dialog) if dialog else None
         if dialog is None or approval is None:
-            self._reset_debounce()
+            self._debounce.reset()
             return
         identity = _plan_identity(dialog.plan_path)
-        if not self._is_stable(identity):
+        if not self._debounce.is_stable(identity):
             return
 
         plan = await self._read_plan_of(dialog)
@@ -628,7 +650,7 @@ class DialogWatcher:
             else:
                 shown.polls_since_reply += 1
                 if shown.polls_since_reply < _REDRAW_POLLS or (
-                    unchanged and shown.polls_since_reply < _LOST_REPLY_POLLS
+                    unchanged and shown.polls_since_reply < LOST_REPLY_POLLS
                 ):
                     return
 

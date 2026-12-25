@@ -69,6 +69,7 @@ import { useWorkspaceOpenRequests } from "@waypoint/web-core/hooks/useWorkspaceO
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
 import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
+import { modelFallback, switchBackQuestion } from "@waypoint/web-core/session/modelFallback";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deliverInput, submitTerminalMessage, type TerminalSubmitResult } from "@waypoint/web-core/sessionDelivery";
 import { SEND_MODES, type SendMode } from "@waypoint/web-core/session/sendModes";
@@ -121,6 +122,7 @@ import { AccountProfilePicker } from "@/components/AccountProfilePicker";
 import { ScheduleMessageModal } from "@/components/ScheduleMessageModal";
 import { FocusPill } from "@/components/FocusPill";
 import { HeldMessagesDock } from "@/components/HeldMessagesDock";
+import { ModelDock, RunningModel } from "@/components/RunningModel";
 import { ScheduledMessagesDock } from "@/components/ScheduledMessagesDock";
 import { SessionFilesPanel } from "@/components/SessionFilesPanel";
 import { SessionSettingsModal } from "@/components/SessionSettingsModal";
@@ -147,6 +149,7 @@ import {
   usePendingQuestionSnapshot,
 } from "@/components/AskQuestion";
 import { useAskQuestionState } from "@waypoint/web-core/hooks/useAskQuestionState";
+import { useReturnedDraft } from "@waypoint/web-core/hooks/useReturnedDraft";
 import { PendingQuestionDock } from "@/components/PendingQuestionDock";
 import { TaskProgressDock } from "@/components/TaskProgressDock";
 import { SideQuestionDock } from "@/components/SideQuestionDock";
@@ -1381,6 +1384,13 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
   }, [workspacePreviewEnabled, workspaceOpen, dockWidth, dockSheet]);
 
   const showTerminalPane = Boolean(session) && activeView === "terminal";
+  const fallback = modelFallback(session, catalog, modelOptions);
+  const switchBack = () => {
+    if (!session || !fallback) return;
+    const question = switchBackQuestion(session, catalog, humaniseBackend(session.backend, catalog), fallback.chosenLabel);
+    if (question && !window.confirm(question.detail)) return;
+    void handleModelChange(fallback.chosen, true);
+  };
   const notices = (
     <>
       {error ? (
@@ -1575,6 +1585,7 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
           onReveal={revealQuestion}
         />
       ) : null}
+      {fallback ? <ModelDock fallback={fallback} busy={modelBusy} onSwitchBack={switchBack} /> : null}
       {sideQuestions.items.size > 0 ? (
         <SideQuestionDock
           questions={[...sideQuestions.items.values()]}
@@ -2184,7 +2195,7 @@ const ReplyComposer = memo(function ReplyComposer({
   filesOpen,
   onFilesOpenChange,
 }: ReplyComposerProps) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useReturnedDraft(host, sessionId);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attachments = useAttachments({ host, token, sessionId, onError });
   useFileDropTarget(
@@ -2493,9 +2504,11 @@ const ReplyComposer = memo(function ReplyComposer({
     defaultModelId,
     defaultModelLabel,
     currentModel,
+    fallbackModel: session?.fallback_model ?? null,
     currentEffort,
     permissionMode,
   };
+  const fallback = modelFallback(session, catalog, modelOptions);
   const options = tuningOptions(tuningInput);
   const { modelEntries, effortOptions, customEffort, hasModelPicker, hasEffortPicker } = options;
   const tuning = useTuningDraft(
@@ -2813,6 +2826,13 @@ const ReplyComposer = memo(function ReplyComposer({
                     ))}
                   </select>
                 </label>
+              ) : null}
+              {hasModelPicker && fallback ? (
+                <RunningModel
+                  fallback={fallback}
+                  disabled={modelBusy || disabled || tuning.pending.model === fallback.chosen}
+                  onSwitchBack={() => tuning.select("model", fallback.chosen)}
+                />
               ) : null}
               {hasEffortPicker ? (
                 <label className="composer-tune-field">

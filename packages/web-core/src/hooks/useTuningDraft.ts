@@ -3,8 +3,8 @@
 import { useState } from "react";
 
 import {
-  currentPicks,
   NO_STAGED_PICKS,
+  stagePick,
   tuningDraft,
   type RestartFields,
   type StagedPicks,
@@ -37,8 +37,7 @@ export function useTuningDraft(
         void changes[field](value);
         return;
       }
-      const current = currentPicks(input)[field];
-      setStaged((picks) => ({ ...picks, [field]: value === current ? null : value }));
+      setStaged((picks) => stagePick(input, picks, field, value));
     },
     applyRestart: async () => {
       const { mode, model, effort } = draft.pending;

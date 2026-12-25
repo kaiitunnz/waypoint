@@ -11,8 +11,9 @@ import re
 _TAB_AS_SPACES = "    "
 # Control characters would be read as keys (ESC starts a sequence); LF stays.
 _UNTYPEABLE_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+# The two-byte form comes last: its range holds ``]``, which opens an OSC.
 _ANSI_RE = re.compile(
-    r"\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))"
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])"
 )
 _WHITESPACE_RE = re.compile(r"\s+")
 _TOKEN_RE = re.compile(

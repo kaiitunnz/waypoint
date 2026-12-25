@@ -445,6 +445,7 @@ class Storage:
                 permission_mode TEXT,
                 model TEXT,
                 resolved_model TEXT,
+                fallback_model TEXT,
                 effort TEXT,
                 args TEXT NOT NULL DEFAULT '[]',
                 config_overrides TEXT NOT NULL DEFAULT '[]',
@@ -727,6 +728,7 @@ class Storage:
         self._ensure_column("sessions", "spawner_session_id", "TEXT")
         self._ensure_column("sessions", "worktree_path", "TEXT")
         self._ensure_column("sessions", "resolved_model", "TEXT")
+        self._ensure_column("sessions", "fallback_model", "TEXT")
         self._ensure_column("sessions", "tags", "TEXT NOT NULL DEFAULT '{}'")
         self._ensure_column("sessions", "preset_id", "TEXT")
         self._ensure_column("sessions", "preset_name", "TEXT")
@@ -934,11 +936,12 @@ class Storage:
                 last_event_at, raw_log_path, structured_log_path, transport_state,
                 pinned_at, spawner_session_id, worktree_path, focus, permission_mode, model,
                 resolved_model, effort, args, config_overrides, launch_env, context_usage,
+                fallback_model,
                 rate_limit_usage, tags, preset_id, preset_name,
                 account_profile_id, account_profile_label,
                 usage_limit_source, usage_provider_id, usage_provider_account_key,
                 read_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 session.id,
@@ -974,6 +977,7 @@ class Storage:
                     if session.context_usage is not None
                     else None
                 ),
+                session.fallback_model,
                 (
                     json.dumps(session.rate_limit_usage.model_dump(mode="json"))
                     if session.rate_limit_usage is not None

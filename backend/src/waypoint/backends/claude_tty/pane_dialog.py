@@ -13,7 +13,7 @@ A permission dialog is a ruled block: a solid rule, a heading naming the tool
 rules, a "Do you want to …?" question, numbered options and, usually, a footer.
 The solid rule spans the pane, so it gives the width the text was wrapped to.
 
-Verified against fixtures captured from Claude Code 2.1.177 to 2.1.354 in
+Verified against fixtures captured from Claude Code 2.1.177 to 2.1.358 in
 ``tests/fixtures/claude_tty_pane/``.
 
 Key hints (``esc to cancel``, ``enter to select`` ...) are matched one by one,
@@ -29,6 +29,7 @@ from enum import StrEnum
 from textwrap import dedent
 from typing import Any, Self
 
+from waypoint.backends.events import InteractionChoice
 from waypoint.backends.pane_text import (
     blank_ghost,
     compact_as_typed,
@@ -45,6 +46,7 @@ class PaneScreen(StrEnum):
     MODEL_SELECTOR = "model_selector"
     EFFORT_POPUP = "effort_popup"
     AUTO_MODE_TEACHING = "auto_mode_teaching"
+    MODEL_DIALOG = "model_dialog"
     OTHER = "other"
 
 
@@ -75,6 +77,19 @@ _EFFORT_MARKERS = ("Effort", _HINT_ADJUST, _HINT_CANCEL)
 # The first-run auto-mode consent modal. Its footer follows the highlighted row
 # and "esc to cancel" is shared with other dialogs, so the title identifies it.
 _AUTO_MODE_TEACHING_MARKERS = ("Teach auto mode about your environment?", _HINT_CANCEL)
+# The footer of a question popup whose last row takes typed text.
+_HINT_SUBMIT = "enter to submit"
+# What the composer's footer offers while a turn runs.
+_HINT_INTERRUPT = "esc to interrupt"
+# The arrow a dialog taller than the pane draws before a choice it scrolled.
+_SCROLL_MARK_RE = re.compile(r"^(\s*)[↑↓] (?=\d+\.\s)")
+# Such a dialog's count of the lines it hides.
+_HIDDEN_LINES_RE = re.compile(r"^\s*[↑↓] \d+ more lines?\s*$")
+# A dialog's footer, wrapped on a narrow pane, takes no more lines than this.
+_MODEL_FOOTER_LINES = 4
+# The option of either safeguard dialog that ends the turn: "Stay on …" and
+# "Edit prompt and retry with …".
+MODEL_STOP_OPTION = 2
 _TRUST_MARKER = "Is this a project you created or one you trust?"
 # Claude Code 2.1.331 lists "No, exit" first, preselected and unnumbered. Its
 # ``❯`` row reads as a composer prompt, so the active region starts below the
@@ -483,6 +498,11 @@ def _is_input_row(line: str) -> bool:
     return not line.strip() or line[0].isspace()
 
 
+def holds_chip(row: str) -> bool:
+    """Whether a composer row draws a chip in place of an image or a paste."""
+    return _CHIP_RE.search(row) is not None
+
+
 @dataclass(frozen=True)
 class ComposerInput:
     """What the live composer holds, without its ghost text."""
@@ -516,7 +536,7 @@ class ComposerInput:
         fragments = self._fragments()
         if not (sent and fragments):
             # A chip may be all that shows of it.
-            return bool(sent) and any(map(_CHIP_RE.search, self.rows))
+            return bool(sent) and any(map(holds_chip, self.rows))
         return (
             sent in "".join(fragments)
             or all(fragment in sent for fragment in fragments)
@@ -525,6 +545,15 @@ class ComposerInput:
                 for fragment in fragments
             )
         )
+
+    @property
+    def fingerprint(self) -> str:
+        """Tells whether the composer holds what it did before. A rewrap does not
+        change it while every row shows outside shell mode. Rows scrolled out of
+        view are counted, not read."""
+        if self.overflows or self.shell:
+            return digest("\n".join([str(self.shell), *self.hidden, *self.rows]))
+        return digest(_compact("".join(self.rows)))
 
     def holds_message(self, text: str) -> bool:
         """Whether the visible input is ``text``, contains all of a long ``text``,
@@ -576,6 +605,26 @@ def _hidden_labels(lines: list[str], frame: tuple[int, int]) -> tuple[str, str]:
     above = _HIDDEN_ABOVE_RE.match(lines[top])
     below = _HIDDEN_BELOW_RE.match(lines[bottom])
     return (above[1] if above else "", below[1] if below else "")
+
+
+def shows_idle_composer(screen: str) -> bool:
+    """Whether the composer is drawn with no turn running."""
+    footer = _footer_below_composer(screen)
+    return footer is not None and not footer.has_all(_HINT_INTERRUPT)
+
+
+def shows_running_turn(screen: str) -> bool:
+    """Whether the composer is drawn with a turn running."""
+    footer = _footer_below_composer(screen)
+    return footer is not None and footer.has_all(_HINT_INTERRUPT)
+
+
+def _footer_below_composer(screen: str) -> _Folded | None:
+    """What is drawn under the composer, or None when it is not drawn."""
+    lines = _plain_lines(screen)
+    if (frame := _drawn_frame(lines)) is None:
+        return None
+    return _Folded.of(lines[frame[1] + 1 :])
 
 
 def _active_region(lines: list[str]) -> list[str]:
@@ -639,6 +688,9 @@ def classify(screen: str) -> PaneScreen:
     screen_lines = _strip_ansi(screen).splitlines()
     lines = _active_region(screen_lines)
     region = _Folded.of(lines)
+    # Read by structure before any marker: these quote no other dialog.
+    if _read_model_dialog(lines) is not None:
+        return PaneScreen.MODEL_DIALOG
     if _asks_permission(lines):
         return PaneScreen.APPROVAL
     # Read by structure before any other marker: a footer may be cut short or
@@ -647,6 +699,10 @@ def classify(screen: str) -> PaneScreen:
         return PaneScreen.APPROVAL
     if _asks_plan(lines):
         return PaneScreen.PLAN
+    # Below the approval and plan checks, whose text may quote the popup's choices,
+    # and above the question one, which this popup otherwise reads as.
+    if _is_clipped_model_popup(lines):
+        return PaneScreen.MODEL_DIALOG
     if region.has_all(*_QUESTION_SELECT_MARKERS) or _is_multiple_choice_tab(lines):
         return PaneScreen.QUESTION
     if region.has_all(_TRUST_MARKER) or region.has_all(_TRUST_OPTION, _HINT_CONFIRM):
@@ -1123,3 +1179,165 @@ def parse_model_selector(screen: str) -> list[DialogOption] | None:
     start = _last_index(lines, lambda line: _shows_any(line, _MODEL_TITLE)) or 0
     end = _first_index(lines, lambda line: _shows_any(line, _HINT_CANCEL), start)
     return _parse_options(lines[start:end])
+
+
+@dataclass(frozen=True)
+class ModelDialog:
+    """A safeguard dialog with its two choices, in Claude's words. The popup's
+    free-text row is not one: Claude discards what is typed there."""
+
+    # Its heading, without the popup's widget label.
+    title: str
+    # The prose above the choices, its wrapped rows joined.
+    text: str
+    # The first switches models; the second ends the turn and keeps the model.
+    options: tuple[InteractionChoice, InteractionChoice]
+    # Whether neither choice is highlighted: the popup's free-text row then
+    # takes a digit as text. Holding only blanks, that row reads as no row.
+    on_text_row: bool
+
+    @property
+    def identity(self) -> str:
+        """A digest of what it asks, unchanged by the highlight, the free-text
+        row or the pane's width."""
+        parts = [
+            self.title,
+            self.text,
+            *(f"{o.label}.{o.description or ''}" for o in self.options),
+        ]
+        return digest(_compact("\n".join(parts)))
+
+
+def parse_model_dialog(screen: str) -> ModelDialog | None:
+    """Parse a safeguard dialog, or None if the screen is not one."""
+    return _read_model_dialog(_active_region(_plain_lines(screen)))
+
+
+def _read_model_dialog(lines: list[str]) -> ModelDialog | None:
+    """The safeguard dialog drawn below the lowest rule: its title, prose, two
+    choices and footer.
+
+    The popup is drawn by the widget AskUserQuestion uses, so its heading together
+    with its own two choices tells it apart. Neither dialog is known by its prose,
+    which the transcript repeats after a switch.
+    """
+    lines = [line.replace("\xa0", " ") for line in lines]
+    if (top := _last_rule_index(lines)) is None:
+        return None
+    block = lines[top + 1 :]
+    start = _first_index(block, str.strip)
+    if start == len(block):
+        return None
+    match " ".join(block[start].split()):
+        case "Ask · Model switch":
+            popup = True
+        case "Session paused":
+            popup = False
+        case _:
+            return None
+    block = block[start + 1 :]
+    first = _first_index(block, _is_first_option)
+    if first == len(block):
+        return None
+    rows, highlighted, footer = _read_dialog_rows(block[first:])
+    if sum(1 for line in footer if line.strip()) > _MODEL_FOOTER_LINES:
+        return None
+    hints = _Folded.of(footer)
+    if not hints.has_all(_HINT_CANCEL):
+        return None
+    if popup:
+        if not (2 <= len(rows) <= 3):
+            return None
+        if not (hints.has_all(_HINT_SELECT) or hints.has_all(_HINT_SUBMIT)):
+            return None
+        title, wanted = "Model switch", ("Switch automatically", "Stay on ")
+        # The third row is free text, and a person may have typed over it.
+        options = [
+            InteractionChoice(label=row[0], description=" ".join(row[1:]) or None)
+            for row in rows[:2]
+        ]
+    else:
+        if len(rows) != 2 or not hints.has_all(_HINT_CONFIRM):
+            return None
+        title, wanted = "Session paused", ("Switch to ", "Edit prompt and retry with ")
+        options = [InteractionChoice(label=" ".join(row)) for row in rows]
+    if not all(
+        _compact(option.label).startswith(_compact(start_of))
+        for option, start_of in zip(options, wanted, strict=True)
+    ):
+        return None
+    return ModelDialog(
+        title=title,
+        text=_paragraphs(block[:first], columns(lines[top].rstrip())),
+        options=(options[0], options[1]),
+        on_text_row=highlighted is None or highlighted > len(options),
+    )
+
+
+def _is_first_option(line: str) -> bool:
+    return (match := _OPTION_RE.match(line)) is not None and match.group(2) == "1"
+
+
+def _is_clipped_model_popup(lines: list[str]) -> bool:
+    """The safeguard popup on a pane too short to draw its title: a choice still
+    shows with its description, under no rule. It reads as a question otherwise,
+    whose dismissal would cancel the turn."""
+    if any(map(_is_column0_rule, lines)):
+        return False
+    lines = [_SCROLL_MARK_RE.sub(r"\1", line) for line in lines]
+    for row, below in zip(lines, lines[1:], strict=False):
+        if (match := _OPTION_RE.match(row)) is None:
+            continue
+        label, detail = match.group(3), below.strip()
+        if (label == "Switch automatically" and detail.startswith("Continue on ")) or (
+            label.startswith("Stay on ") and detail.startswith("Stop here without")
+        ):
+            return _Folded.of(lines).has_all(_HINT_CANCEL)
+    return False
+
+
+def _read_dialog_rows(
+    lines: list[str],
+) -> tuple[list[list[str]], int | None, list[str]]:
+    """Each numbered row's label and the indented lines under it, the number of
+    the highlighted row, and the lines from the footer down."""
+    rows: list[list[str]] = []
+    highlighted: int | None = None
+    for index, line in enumerate(lines):
+        line = _SCROLL_MARK_RE.sub(r"\1", line)
+        if not line.strip() or _HIDDEN_LINES_RE.match(line):
+            continue
+        if (match := _OPTION_RE.match(line)) and int(match.group(2)) == len(rows) + 1:
+            rows.append([match.group(3)])
+            if match.group(1):
+                highlighted = len(rows)
+        elif rows and line.startswith(_OPTION_DETAIL_INDENT):
+            rows[-1].append(line.strip())
+        else:
+            return rows, highlighted, lines[index:]
+    return rows, highlighted, []
+
+
+def _paragraphs(lines: list[str], width: int) -> str:
+    """A dialog's prose, its wrapped rows joined into paragraphs. A link wider
+    than the pane is cut mid-way and joined without a space."""
+    paragraphs: list[str] = []
+    current = ""
+    previous = ""
+    for line in lines:
+        text = unboxed(line).strip()
+        if not text:
+            if current:
+                paragraphs.append(current)
+            current = previous = ""
+            continue
+        cut_link = (
+            bool(words := previous.split())
+            and words[-1].startswith("http")
+            and columns(previous.rstrip()) >= width - 2
+        )
+        current = f"{current}{'' if cut_link else ' '}{text}" if current else text
+        previous = line
+    if current:
+        paragraphs.append(current)
+    return "\n\n".join(paragraphs)

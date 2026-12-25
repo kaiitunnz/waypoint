@@ -12,6 +12,8 @@ export interface TuningInput {
   defaultModelId: string | null;
   defaultModelLabel: string | null;
   currentModel: string | null;
+  // The model the agent runs instead of `currentModel`, after switching by itself.
+  fallbackModel: string | null;
   currentEffort: string | null;
   permissionMode: string | null;
 }
@@ -79,6 +81,12 @@ export function restartFields(session: SessionRecord | null, catalog: BackendCat
   };
 }
 
+// Whether a pick of `model` (null for the default) leaves the session as it is.
+// While another model runs, a pick of the chosen one switches back.
+export function modelPickIsNoop(session: SessionRecord, model: string | null): boolean {
+  return model === (session.model ?? null) && !session.fallback_model;
+}
+
 export function changeInterruptsTurn(session: SessionRecord, catalog: BackendCatalog): boolean {
   const interrupts = catalog.byId(session.backend)?.capabilities.settings_change_interrupts_turn;
   return Boolean(interrupts) && (session.status === "running" || session.status === "waiting_input");
@@ -114,6 +122,17 @@ export function currentPicks(input: TuningInput): Record<TuningField, string> {
   };
 }
 
+// Whether picking a field's own value is still a change: the chosen model while another one runs.
+function repickApplies(input: TuningInput, field: TuningField): boolean {
+  return field === "model" && input.fallbackModel !== null;
+}
+
+// The staged picks after picking `value` for a field the session applies by restarting.
+export function stagePick(input: TuningInput, staged: StagedPicks, field: TuningField, value: string): StagedPicks {
+  const unchanged = value === currentPicks(input)[field] && !repickApplies(input, field);
+  return { ...staged, [field]: unchanged ? null : value };
+}
+
 export function tuningDraft(input: TuningInput, staged: StagedPicks, restart: RestartFields): TuningDraft {
   const current = currentPicks(input);
   const shown = { ...current };
@@ -124,7 +143,7 @@ export function tuningDraft(input: TuningInput, staged: StagedPicks, restart: Re
     const pick = restart[field] ? staged[field] : null;
     if (pick === null) continue;
     shown[field] = pick;
-    if (pick !== current[field]) pending[field] = pick;
+    if (pick !== current[field] || repickApplies(input, field)) pending[field] = pick;
   }
   return { shown, pending, hasPending: Object.values(pending).some((value) => value !== null) };
 }

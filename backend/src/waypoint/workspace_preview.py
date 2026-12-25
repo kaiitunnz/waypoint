@@ -279,7 +279,8 @@ def walk_files(
     # does not starve a shallower one. Returns ``base``-relative file paths
     # outside ``exclude`` and whether the visit cap was hit. Denied and bulky
     # directories are never descended.
-    top = str(base.expanduser().resolve())
+    base_resolved = base.expanduser().resolve()
+    top = str(base_resolved)
     out: list[str] = []
     seen_files: set[str] = set()
     seen_dirs: set[str] = set()
@@ -323,6 +324,13 @@ def walk_files(
             out.append(rel)
         return True
 
+    def skips_link(path: str) -> bool:
+        # A followed link must resolve inside ``base``, as ``resolve_in_base``
+        # demands of a path it opens.
+        return not follow_symlinks or not _is_within(
+            Path(os.path.realpath(path)), base_resolved
+        )
+
     @lru_cache(maxsize=1024)
     def is_bulky(rel: str) -> bool:
         return _is_bulky_dir(os.path.join(top, rel))
@@ -335,7 +343,7 @@ def walk_files(
         path = os.path.join(top, root)
         if any(is_bulky("/".join(parts[:end])) for end in range(1, len(parts))):
             continue
-        if not follow_symlinks and os.path.islink(path):
+        if os.path.islink(path) and skips_link(path):
             continue
         if os.path.isdir(path):
             add_dir(root, frozenset())
@@ -358,7 +366,7 @@ def walk_files(
                 continue
             for entry in entries:
                 child = f"{rel}/{entry.name}" if rel else entry.name
-                if not follow_symlinks and entry.is_symlink():
+                if entry.is_symlink() and skips_link(entry.path):
                     continue
                 try:
                     is_dir = entry.is_dir()

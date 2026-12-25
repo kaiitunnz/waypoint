@@ -3,8 +3,10 @@ from pathlib import Path
 
 import pytest
 
+from waypoint.settings import SshLaunchTargetConfig
 from waypoint.workspace_fs import (
     LocalWorkspaceFilesystem,
+    RemoteWorkspaceFilesystem,
     WorkspaceFilesystem,
     WorkspaceUnavailableError,
 )
@@ -334,6 +336,40 @@ async def test_list_ignored_keeps_out_what_a_rule_re_includes(
     listed = await workspace_fs.list_ignored(str(tmp_path / "tmp"))
 
     assert listed["paths"] == ["scratch.md"]
+
+
+@pytest.mark.parametrize("follow", [False, True])
+@pytest.mark.parametrize("remote", [False, True])
+async def test_list_ignored_follows_links_only_inside_the_workspace(
+    tmp_path: Path,
+    loopback_target: SshLaunchTargetConfig,
+    remote: bool,
+    follow: bool,
+) -> None:
+    workspace = tmp_path / "ws"
+    outside = tmp_path / "ws-outside"
+    workspace.mkdir()
+    _init_repo(workspace)
+    (workspace / ".gitignore").write_text("out\nlinked*\n", encoding="utf-8")
+    _touch(tmp_path, "ws/out/real/note.md", "ws-outside/secret.txt")
+    # Links git names itself, and links in a folder it names.
+    for folder in (workspace, workspace / "out"):
+        (folder / "linked-dir-away").symlink_to(outside)
+        (folder / "linked-file-away").symlink_to(outside / "secret.txt")
+    (workspace / "linked-dir").symlink_to(workspace / "out" / "real")
+    (workspace / "out" / "linked-file").symlink_to(
+        workspace / "out" / "real" / "note.md"
+    )
+    filesystem: WorkspaceFilesystem = (
+        RemoteWorkspaceFilesystem(loopback_target, [], follow)
+        if remote
+        else LocalWorkspaceFilesystem([], follow)
+    )
+
+    listed = await filesystem.list_ignored(str(workspace))
+
+    linked = ["linked-dir/note.md", "out/linked-file"] if follow else []
+    assert sorted(listed["paths"]) == sorted([*linked, "out/real/note.md"])
 
 
 async def test_list_ignored_outside_a_repo_is_empty(

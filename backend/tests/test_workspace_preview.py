@@ -286,6 +286,19 @@ def test_walk_files_symlinks(tmp_path: Path) -> None:
     assert truncated is False
 
 
+def test_walk_files_follows_no_link_out_of_the_workspace(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    outside = tmp_path / "ws-outside"
+    _touch(tmp_path, "ws/file.txt", "ws-outside/secret.txt")
+    (workspace / "dir-link").symlink_to(outside)
+    (workspace / "file-link").symlink_to(outside / "secret.txt")
+
+    # The links don't count against the cap either.
+    found = walk_files(workspace, follow_symlinks=True, visit_cap=1)
+
+    assert found == (["file.txt"], False)
+
+
 def test_resolve_in_base_rejects_parent_traversal(tmp_path: Path) -> None:
     with pytest.raises(WorkspacePathError):
         resolve_in_base(tmp_path, "../outside.txt")

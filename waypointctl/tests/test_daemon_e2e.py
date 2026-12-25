@@ -199,6 +199,9 @@ def test_daemon_status_e2e(state_dir: Path) -> None:
         pid = read_pid_file(waypoint_pid_path())
         assert pid == proc.pid
         assert waypoint_socket_path().exists()
+        identity = waypoint_pid_path().with_suffix(".identity")
+        assert identity.read_text().startswith(f"{pid} ")
+        assert live_daemon_pid() == pid
 
         client = DaemonClient(home)
         logs: list[tuple[str, str]] = []
@@ -213,6 +216,8 @@ def test_daemon_status_e2e(state_dir: Path) -> None:
         assert "frontend:" in text
     finally:
         _terminate(proc)
+    assert not waypoint_pid_path().exists()
+    assert not identity.exists()
 
 
 def test_daemon_rejects_deferred_restart_it_cannot_run(state_dir: Path) -> None:

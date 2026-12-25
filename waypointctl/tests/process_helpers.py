@@ -60,6 +60,15 @@ def wait_until(predicate: Callable[[], object], timeout: float = 5.0) -> bool:
     return bool(predicate())
 
 
+def record_another_process(pid_file: Path, pid: int) -> None:
+    """The files of a service whose pid ``pid`` another process has taken."""
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    pid_file.write_text(f"{pid}\n")
+    pid_file.with_suffix(".identity").write_text(
+        f"{pid} 00000000-0000-0000-0000-000000000000 1\n"
+    )
+
+
 # Yields a process group as [leader, *members], under a parent that never reaps.
 # A member is "sleeper", "stubborn" (ignores SIGTERM) or "exited" (a zombie).
 @contextlib.contextmanager

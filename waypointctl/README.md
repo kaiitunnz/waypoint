@@ -38,12 +38,17 @@ State (PID files, logs, default data dirs) lives under
 
 ```
 ~/.waypoint/
-├── run/           waypointd.{sock,pid}, {backend,frontend,frontend-preview,caffeinate}.{pid,started-this-run}, {frontend,frontend-preview}.variant
+├── run/           waypointd.{sock,pid,identity}, {backend,frontend,frontend-preview,caffeinate}.{pid,identity,started-this-run}, {frontend,frontend-preview}.variant
 ├── logs/          waypointd.log, backend.log, frontend.log, frontend-preview.log
 ├── tailscale/     Docker-backed tailnet state (per-profile dirs + `active-profile` marker)
 ├── backend-data/  (default; overridable via WAYPOINT_STACK_BACKEND_DATA_DIR)
 └── uv-cache/      (default; overridable via WAYPOINT_STACK_UV_CACHE_DIR)
 ```
+
+A `.pid` file holds only the process id. The `.identity` file beside it records
+which process that id named, so a service whose id another process holds after a
+crash or a reboot reads as stopped, and that process is left alone. A pid file
+without one is trusted as it is.
 
 This is intentionally separate from `scripts/waypoint.sh`'s
 repo-local `tmp/waypoint/`. The two tools do not share state by default;

@@ -14,7 +14,7 @@ from waypointctl.paths import (
     waypoint_pid_path,
     waypoint_socket_path,
 )
-from waypointctl.process import is_pid_running, read_pid_file
+from waypointctl.process import check_pid_file, is_pid_running
 from waypointctl.protocol import DaemonRequest, DaemonResult
 
 DAEMON_CONNECT_TIMEOUT_SECONDS = 5.0
@@ -135,10 +135,8 @@ def ensure_daemon(home: Path) -> DaemonClient:
 
 
 def live_daemon_pid() -> int | None:
-    pid = read_pid_file(waypoint_pid_path())
-    if pid is None or not is_pid_running(pid):
-        return None
-    return pid
+    pid, live = check_pid_file(waypoint_pid_path(), is_pid_running)
+    return pid if live else None
 
 
 def start_daemon(home: Path) -> None:

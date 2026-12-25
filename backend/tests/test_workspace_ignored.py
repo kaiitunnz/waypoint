@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from waypoint.workspace_ignored import MAX_WORKSPACES, IgnoredListingCache
+from waypoint.workspace_ignored import MAX_KEYS, MAX_WORKSPACES, IgnoredListingCache
 from waypoint.workspace_preview import WalkResult
 
 HERE = (None, "/repo")
@@ -155,19 +155,39 @@ async def test_a_running_listing_is_not_dropped_to_make_room() -> None:
     assert (await again)["paths"] == ["kept"]
 
 
-async def test_only_a_few_workspaces_are_kept() -> None:
+async def _list(
+    cache: IgnoredListingCache, lister: _Lister, name: str, key: str = "a"
+) -> None:
+    """Asks for one workspace, finishing the listing if the ask starts one."""
+    task = asyncio.create_task(cache.get((None, name), key, lister))
+    await _settle()
+    if not task.done():
+        lister.finish(name)
+    await task
+
+
+async def test_the_least_recently_asked_workspace_is_dropped_first() -> None:
     cache, lister = IgnoredListingCache(), _Lister()
 
-    async def list_one(name: str) -> None:
-        task = asyncio.create_task(cache.get((None, name), "a", lister))
-        await _settle()
-        if not task.done():
-            lister.finish(name)
-        await task
-
-    for index in range(MAX_WORKSPACES + 1):
-        await list_one(f"/repo-{index}")
-    await list_one(f"/repo-{MAX_WORKSPACES}")
+    for index in range(MAX_WORKSPACES):
+        await _list(cache, lister, f"/repo-{index}")
+    await _list(cache, lister, "/repo-0")
+    await _list(cache, lister, "/repo-new")
     assert lister.started == MAX_WORKSPACES + 1
-    await list_one("/repo-0")
+
+    await _list(cache, lister, "/repo-0")
+    await _list(cache, lister, "/repo-new")
+    assert lister.started == MAX_WORKSPACES + 1
+    await _list(cache, lister, "/repo-1")
     assert lister.started == MAX_WORKSPACES + 2
+
+
+async def test_the_newest_key_is_remembered_past_the_limit() -> None:
+    cache, lister = IgnoredListingCache(), _Lister()
+    for index in range(MAX_KEYS):
+        await _list(cache, lister, "/repo", str(index))
+
+    for _ in range(2):
+        await _list(cache, lister, "/repo", "newest")
+
+    assert lister.started == MAX_KEYS + 1

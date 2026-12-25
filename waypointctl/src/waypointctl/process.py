@@ -131,8 +131,8 @@ def _identity_allows(path: Path, pid: int) -> bool:
 
 def write_pid_file(path: Path, pid: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # The old files go first: the old identity would disown a new process that took
-    # the old pid. The pid file goes too, so no reader meets it without its identity.
+    # Both old files go first: the old identity would disown a new process that took
+    # the old pid, and no reader may meet the old pid file without its identity.
     remove_pid_file(path)
     path.write_text(f"{pid}\n", encoding="utf-8")
     if identity := _process_identity(pid):
@@ -151,7 +151,7 @@ def check_pid_file(
     # The pid in ``path``, and whether the process the file was written for runs.
     while (pid := read_pid_file(path)) is not None:
         live = is_running(pid) and _identity_allows(path, pid)
-        # A removal or a new start meanwhile takes the identity from under us.
+        # A removal or a new start during the check voids the verdict.
         if read_pid_file(path) == pid:
             return pid, live
     return None, False

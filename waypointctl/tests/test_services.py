@@ -12,8 +12,9 @@ from process_helpers import (
     exit_without_reaping,
     has_exited,
     held_group,
+    identity_file,
     linux_only,
-    record_another_process,
+    record_reused_pid,
     wait_until,
 )
 
@@ -664,22 +665,23 @@ def _service(
 
 @linux_only
 @pytest.mark.parametrize("name", _SERVICES)
-def test_another_process_on_a_services_pid_is_stopped_and_left_alone(
+def test_a_service_whose_pid_another_process_holds_reads_as_stopped(
     state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     service = _service(name, state_dir, tmp_path, monkeypatch)
     logs: list[str] = []
 
     with held_group("sleeper") as group:
-        record_another_process(service.pid_path, group[0])
+        record_reused_pid(service.pid_path, group[0])
         assert service.status().state == "stopped"
 
-        record_another_process(service.pid_path, group[0])
+        record_reused_pid(service.pid_path, group[0])
         assert service.stop(lambda _stream, line: logs.append(line)).ok
 
         assert logs == [f"{name} already stopped"]
         assert not any(has_exited(pid) for pid in group)
     assert not service.pid_path.exists()
+    assert not identity_file(service.pid_path).exists()
 
 
 @linux_only
@@ -696,7 +698,7 @@ def test_a_service_starts_although_another_process_holds_its_pid(
     service = _service(name, state_dir, tmp_path, monkeypatch)
 
     with held_group("sleeper") as group:
-        record_another_process(service.pid_path, group[0])
+        record_reused_pid(service.pid_path, group[0])
         if restart:
             assert service.stop(lambda *_: None).ok
         assert service.start(lambda *_: None).ok
@@ -714,11 +716,11 @@ def test_stop_kills_the_group_an_exited_leader_left(
 
     with held_group("sleeper") as (leader, member):
         write_pid_file(backend.pid_path, leader)
-        assert backend.pid_path.with_suffix(".identity").exists()
+        assert identity_file(backend.pid_path).exists()
         exit_without_reaping(leader)
 
         assert backend.stop(lambda *_: None).ok
 
         assert wait_until(lambda: has_exited(member))
     assert not backend.pid_path.exists()
-    assert not backend.pid_path.with_suffix(".identity").exists()
+    assert not identity_file(backend.pid_path).exists()

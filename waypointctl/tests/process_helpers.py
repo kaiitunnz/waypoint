@@ -38,13 +38,16 @@ for child in children:
 """
 
 
+def stat_fields(pid: int) -> list[str]:
+    # The fields after the command name, read independently of the code under test.
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+
+
 def state_of(pid: int) -> str | None:
-    # Read independently of the code under test.
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
+        return stat_fields(pid)[0]
     except OSError:
         return None
-    return stat.rsplit(")", 1)[1].split()[0]
 
 
 def has_exited(pid: int) -> bool:
@@ -60,11 +63,15 @@ def wait_until(predicate: Callable[[], object], timeout: float = 5.0) -> bool:
     return bool(predicate())
 
 
+def identity_file(pid_file: Path) -> Path:
+    return pid_file.with_suffix(".identity")
+
+
 # Writes the files of a service whose pid ``pid`` another process has taken.
-def record_another_process(pid_file: Path, pid: int) -> None:
+def record_reused_pid(pid_file: Path, pid: int) -> None:
     pid_file.parent.mkdir(parents=True, exist_ok=True)
     pid_file.write_text(f"{pid}\n")
-    pid_file.with_suffix(".identity").write_text(
+    identity_file(pid_file).write_text(
         f"{pid} 00000000-0000-0000-0000-000000000000 1\n"
     )
 

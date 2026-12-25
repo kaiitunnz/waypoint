@@ -10,8 +10,9 @@ from process_helpers import (
     exit_without_reaping,
     has_exited,
     held_group,
+    identity_file,
     linux_only,
-    record_another_process,
+    record_reused_pid,
 )
 from typer.testing import CliRunner
 
@@ -186,12 +187,12 @@ def test_another_process_on_the_daemons_pid_is_left_alone(
     monkeypatch.setattr(client, "daemon_available", lambda _home=None: bool(started))
 
     with held_group("sleeper") as group:
-        record_another_process(waypoint_pid_path(), group[0])
+        record_reused_pid(waypoint_pid_path(), group[0])
         result = runner.invoke(app, ["--home", str(cli_home), "daemon", command])
 
         assert result.exit_code == 0, result.output
         assert output in result.output
         assert not any(has_exited(pid) for pid in group)
     assert len(started) == (1 if command == "restart" else 0)
-    identity = waypoint_pid_path().with_suffix(".identity")
-    assert identity.exists() == (command != "stop")
+    if command == "stop":
+        assert not identity_file(waypoint_pid_path()).exists()

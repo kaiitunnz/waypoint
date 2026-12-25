@@ -45,15 +45,15 @@ State (PID files, logs, default data dirs) lives under
 └── uv-cache/      (default; overridable via WAYPOINT_STACK_UV_CACHE_DIR)
 ```
 
-A `.pid` file holds only the process id. The `.identity` file beside it records
-which process that id named, so a service whose id another process holds after a
-crash or a reboot reads as stopped, and that process is left alone. A pid file
-without one is trusted as it is.
-
 This is intentionally separate from `scripts/waypoint.sh`'s
 repo-local `tmp/waypoint/`. The two tools do not share state by default;
 point one at the other's directory with the env vars below if you want
 them to.
+
+Each `.identity` file identifies the process its `.pid` file was written for. If
+another process has taken that id, as after a crash or a reboot, the service (or
+`waypointd`) reads as stopped and that process is not signalled. A `.pid` file
+without one is trusted.
 
 ## Environment overrides
 

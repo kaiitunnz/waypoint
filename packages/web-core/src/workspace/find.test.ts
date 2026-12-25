@@ -157,6 +157,14 @@ describe("findReducer", () => {
     expect(highlighted(gone)).toBe("tmp/a");
   });
 
+  it("counts keyboard moves of the highlight, and no answer", () => {
+    const moved = run(answer("a", "one", "two"), { type: "move", index: 1 }, { type: "move", index: 0 });
+
+    expect(moved.moveSeq).toBe(2);
+    expect(run(answer("a", "one"), ignored("a", ["tmp/a"])).moveSeq).toBe(0);
+    expect(findReducer(moved, answer("ab", "three")).moveSeq).toBe(2);
+  });
+
   it("starts the highlight over on every normal answer", () => {
     const state = run(answer("a", "one", "two"), { type: "move", index: 1 }, answer("ab", "three", "four"));
 

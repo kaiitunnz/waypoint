@@ -649,10 +649,7 @@ _SERVICES = ["backend", "frontend", "frontend-preview", "caffeinate"]
 
 
 def _service(
-    name: str,
-    state_dir: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    name: str, state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> services.ManagedService:
     monkeypatch.setattr(services.platform, "system", lambda: "Darwin")
     config = _build_config(

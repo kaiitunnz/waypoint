@@ -193,3 +193,5 @@ def test_another_process_on_the_daemons_pid_is_left_alone(
         assert output in result.output
         assert not any(has_exited(pid) for pid in group)
     assert len(started) == (1 if command == "restart" else 0)
+    identity = waypoint_pid_path().with_suffix(".identity")
+    assert identity.exists() == (command != "stop")

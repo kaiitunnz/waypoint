@@ -60,8 +60,8 @@ def wait_until(predicate: Callable[[], object], timeout: float = 5.0) -> bool:
     return bool(predicate())
 
 
+# Writes the files of a service whose pid ``pid`` another process has taken.
 def record_another_process(pid_file: Path, pid: int) -> None:
-    """The files of a service whose pid ``pid`` another process has taken."""
     pid_file.parent.mkdir(parents=True, exist_ok=True)
     pid_file.write_text(f"{pid}\n")
     pid_file.with_suffix(".identity").write_text(

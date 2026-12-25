@@ -1,6 +1,8 @@
 import os
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from process_helpers import (
@@ -30,9 +32,9 @@ def _start_ticks(pid: int) -> str:
     return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
 
 
+# A host with no ``/proc``, whose ``ps`` prints the returned file and fails without it.
 @pytest.fixture
 def ps_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A host with no ``/proc``, whose ``ps`` prints this file and fails without it."""
     monkeypatch.setattr(process, "_PROC", tmp_path / "no-proc")
     bin_dir = tmp_path / "ps-bin"
     bin_dir.mkdir()
@@ -217,3 +219,44 @@ def test_a_removal_during_the_check_does_not_pass_a_stale_pid(
     monkeypatch.setattr(process, "is_service_running", removed_meanwhile)
 
     assert process.running_pid(path) is None
+
+
+def test_a_new_start_during_the_check_keeps_its_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "service.pid"
+    path.write_text(f"{os.getppid()}\n")
+
+    def restarted_meanwhile(pid: int) -> bool:
+        if pid != os.getppid():
+            return True
+        process.write_pid_file(path, os.getpid())
+        return False
+
+    monkeypatch.setattr(process, "is_service_running", restarted_meanwhile)
+
+    assert process.running_pid(path) == os.getpid()
+    assert path.exists() and _identity_file(path).exists()
+
+
+def test_a_reader_is_not_misled_between_the_steps_of_a_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The new process has taken the pid that the stale files name.
+    path = tmp_path / "service.pid"
+    record_another_process(path, os.getpid())
+    seen: list[bool] = []
+
+    def then_read(operation: Callable[..., Any]) -> Callable[..., None]:
+        def step(target: Path, *args: Any, **kwargs: Any) -> None:
+            operation(target, *args, **kwargs)
+            seen.append(process.check_pid_file(path, lambda _pid: True)[1])
+
+        return step
+
+    monkeypatch.setattr(Path, "unlink", then_read(Path.unlink))
+    monkeypatch.setattr(Path, "write_text", then_read(Path.write_text))
+    process.write_pid_file(path, os.getpid())
+
+    # Not running while the old files go, running once the new pid is written.
+    assert seen == [False, False, True, True]

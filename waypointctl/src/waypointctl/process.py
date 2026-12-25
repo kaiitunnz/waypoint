@@ -97,7 +97,6 @@ def _ps_start_time(pid: int) -> str | None:
 
 
 def _process_identity(pid: int) -> str | None:
-    # Tells the process holding ``pid`` apart from any other that held it.
     if not can_read_process_state():
         return _ps_start_time(pid)
     if (stat := _read_stat(pid)) is None:
@@ -132,7 +131,8 @@ def _identity_allows(path: Path, pid: int) -> bool:
 
 def write_pid_file(path: Path, pid: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Both go first, so no reader meets an old pid without its identity.
+    # The old files go first: the old identity would disown a new process that took
+    # the old pid. The pid file goes too, so no reader meets it without its identity.
     remove_pid_file(path)
     path.write_text(f"{pid}\n", encoding="utf-8")
     if identity := _process_identity(pid):

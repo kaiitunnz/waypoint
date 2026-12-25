@@ -254,9 +254,11 @@ def test_a_reader_is_not_misled_between_the_steps_of_a_write(
 
         return step
 
-    monkeypatch.setattr(Path, "unlink", then_read(Path.unlink))
-    monkeypatch.setattr(Path, "write_text", then_read(Path.write_text))
-    process.write_pid_file(path, os.getpid())
+    # Undone before the fixtures' teardown, which unlinks too.
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", then_read(Path.unlink))
+        patch.setattr(Path, "write_text", then_read(Path.write_text))
+        process.write_pid_file(path, os.getpid())
 
     # Not running while the old files go, running once the new pid is written.
     assert seen == [False, False, True, True]

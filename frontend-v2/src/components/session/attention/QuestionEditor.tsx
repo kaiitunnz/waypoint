@@ -38,7 +38,7 @@ interface QuestionEditorProps {
 export function QuestionEditor({ questions, headed, draft, onDraft, disabled, locked, onSubmit }: QuestionEditorProps) {
   const { index, total, entry, paginated, filled, freeText } = askFormView(questions, draft);
   if (!entry) return null;
-  const noteOpen = freeText || Boolean(draft.notesOpen[index]);
+  const noteOpen = !entry.optionsOnly && (freeText || Boolean(draft.notesOpen[index]));
   const multi = entry.multiSelect ?? false;
 
   const onNoteKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -79,7 +79,7 @@ export function QuestionEditor({ questions, headed, draft, onDraft, disabled, lo
           describe
           onOption={(label) => onDraft((current) => toggleLabel(current, index, label, multi))}
         >
-          {noteOpen ? null : (
+          {noteOpen || entry.optionsOnly ? null : (
             <Chip quiet disabled={disabled} onClick={() => onDraft((current) => setAskNoteOpen(current, index, true))}>
               Other…
             </Chip>

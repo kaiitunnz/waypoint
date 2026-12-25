@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { EnvVarRows } from "@/components/EnvVarRows";
+import { RunningModel } from "@/components/RunningModel";
 import { UsageLimitSourceField } from "@/components/UsageLimitSourceField";
 import type { AssistantControls } from "@/components/SessionDetail";
 import {
@@ -18,6 +19,7 @@ import {
 import { trapTabFocus } from "@waypoint/web-core/keyboard";
 import { modelChoices } from "@waypoint/web-core/launch/models";
 import type { AssistantThreadOption, Backend, SessionRecord } from "@waypoint/web-core/types";
+import { modelFallback } from "@waypoint/web-core/session/modelFallback";
 import { settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
 import {
   assistantSettingsControls,
@@ -228,6 +230,8 @@ export function SessionSettingsModal({
     isAssistant: Boolean(isAssistant),
   });
   const modelEntries = modelChoices(models, model, (current ?? session).model ?? null);
+  // The live record: a switch the agent makes while the modal is open shows at once.
+  const fallback = modelFallback(session, catalog, models);
 
   const assistantAgents = isAssistant
     ? launchableAgents(assistant?.backends.map((b) => b.id) ?? [], catalog)
@@ -531,6 +535,13 @@ export function SessionSettingsModal({
                           </option>
                         ))}
                       </select>
+                      {fallback ? (
+                        <RunningModel
+                          fallback={fallback}
+                          disabled={busy || (controller.changed.model && model === fallback.chosen)}
+                          onSwitchBack={() => setModel(fallback.chosen)}
+                        />
+                      ) : null}
                     </div>
                   ) : null}
                   {showEffort ? (

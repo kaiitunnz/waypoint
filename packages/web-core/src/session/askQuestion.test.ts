@@ -55,6 +55,11 @@ describe("parseAskUserQuestion", () => {
     expect(parseAskUserQuestion(askEvent([{ question: "q" }], "default_api:AskUserQuestion"))).toHaveLength(1);
   });
 
+  it("marks a question only a listed option answers", () => {
+    const parsed = parseAskUserQuestion(askEvent([{ question: "a", optionsOnly: true }, { question: "b" }]));
+    expect(parsed?.map((question) => question.optionsOnly)).toEqual([true, undefined]);
+  });
+
   it("returns null for other tools or a missing tool name", () => {
     expect(parseAskUserQuestion(askEvent([{ question: "q" }], "Bash"))).toBeNull();
     expect(parseAskUserQuestion(ev(1, "tool_call", "", {}))).toBeNull();

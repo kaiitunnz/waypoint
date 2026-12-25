@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 
 import { isAuthError, setSessionEffort, setSessionModel, setSessionPermissionMode } from "../api";
 import type { BackendCatalog } from "../backends";
-import { changeInterruptsTurn, type TuningField } from "../session/tuning";
+import { changeInterruptsTurn, modelPickIsNoop, type TuningField } from "../session/tuning";
 import type { SessionRecord } from "../types";
 
 const FIELD_NAMES: Record<TuningField, string> = { mode: "permission mode", model: "model", effort: "effort" };
@@ -20,7 +20,8 @@ export interface SessionTuningOptions {
   // Called with "" as a change starts, to clear the last failure.
   onError: (message: string) => void;
   onAuthFailure: () => void;
-  confirmInterrupt: (field: string) => boolean | Promise<boolean>;
+  // Without one, only a `confirmed` change may interrupt a turn.
+  confirmInterrupt?: (field: string) => boolean | Promise<boolean>;
 }
 
 export interface SessionTuningActions {
@@ -51,7 +52,7 @@ export function useSessionTuning({
       request: () => Promise<SessionRecord>,
       fallback: string,
     ) => {
-      if (!confirmed && changeInterruptsTurn(current, catalog) && !(await confirmInterrupt(FIELD_NAMES[field]))) {
+      if (!confirmed && changeInterruptsTurn(current, catalog) && !(await confirmInterrupt?.(FIELD_NAMES[field]))) {
         return;
       }
       setBusy((value) => ({ ...value, [field]: true }));
@@ -88,7 +89,7 @@ export function useSessionTuning({
   const changeModel = useCallback(
     async (model: string, confirmed = false) => {
       const cleaned = model.trim() || null;
-      if (!session || cleaned === (session.model ?? null)) return;
+      if (!session || modelPickIsNoop(session, cleaned)) return;
       await change(
         "model",
         confirmed,

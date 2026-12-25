@@ -29,7 +29,13 @@ from waypoint.backends.transcript_fs_remote import (
     RemoteTranscriptFilesystem,
 )
 from waypoint.runtime import SessionRuntime
-from waypoint.schemas import EventKind, SessionRecord, SessionSource, SessionStatus
+from waypoint.schemas import (
+    EventKind,
+    EventRecord,
+    SessionRecord,
+    SessionSource,
+    SessionStatus,
+)
 
 TID = "11111111-1111-1111-1111-111111111111"
 NEW_TID = "22222222-2222-2222-2222-222222222222"
@@ -67,6 +73,9 @@ class _Store:
     def update_session(self, session_id: str, **fields: Any) -> SessionRecord:
         self.session = self.session.model_copy(update=fields)
         return self.session
+
+    def open_question_events(self, session_id: str) -> list[EventRecord]:
+        return []
 
 
 def _runtime(session: SessionRecord) -> MagicMock:

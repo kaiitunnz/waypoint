@@ -4,10 +4,12 @@ import { buildCatalog } from "../backends";
 import type { BackendDescriptor, SessionRecord } from "../types";
 import {
   changeInterruptsTurn,
+  modelPickIsNoop,
   nextModeId,
   NO_STAGED_PICKS,
   pendingRestartLabel,
   restartFields,
+  stagePick,
   tuningDraft,
   tuningOptions,
   tuningSummary,
@@ -32,6 +34,7 @@ const input = (patch: Partial<TuningInput> = {}): TuningInput => ({
   defaultModelId: "opus",
   defaultModelLabel: "Opus",
   currentModel: null,
+  fallbackModel: null,
   currentEffort: null,
   permissionMode: null,
   ...patch,
@@ -118,6 +121,27 @@ describe("tuningDraft", () => {
     expect(draft.hasPending).toBe(false);
   });
 
+  it("stages a pick, and drops it when the session's own value is picked again", () => {
+    const value = input({ currentModel: "opus" });
+    const staged = stagePick(value, NO_STAGED_PICKS, "model", "haiku");
+    expect(staged.model).toBe("haiku");
+    expect(stagePick(value, staged, "model", "opus").model).toBeNull();
+  });
+
+  it("stages the chosen model again while another one runs", () => {
+    const value = input({ currentModel: "opus", fallbackModel: "claude-opus-5", permissionMode: "plan" });
+    const staged = stagePick(value, NO_STAGED_PICKS, "model", "opus");
+    const draft = tuningDraft(value, staged, restart);
+    expect(draft.pending).toEqual({ mode: null, model: "opus", effort: null });
+    expect(draft.shown.model).toBe("opus");
+    expect(stagePick(value, NO_STAGED_PICKS, "mode", "plan").mode).toBeNull();
+    // The default model, chosen, switches back the same way.
+    const unset = input({ fallbackModel: "claude-opus-5" });
+    expect(tuningDraft(unset, stagePick(unset, NO_STAGED_PICKS, "model", ""), restart).hasPending).toBe(true);
+    // Once the session is back on the chosen model, the pick is no change.
+    expect(tuningDraft(input({ currentModel: "opus" }), staged, restart).hasPending).toBe(false);
+  });
+
   it("labels the staged changes", () => {
     const value = input({ currentModel: "opus" });
     const options = tuningOptions(value);
@@ -154,5 +178,18 @@ describe("catalogue flags", () => {
     expect(changeInterruptsTurn(session({ status: "running" }), catalog)).toBe(true);
     expect(changeInterruptsTurn(session({ status: "waiting_input" }), catalog)).toBe(true);
     expect(changeInterruptsTurn(session(), catalog)).toBe(false);
+  });
+});
+
+describe("modelPickIsNoop", () => {
+  it("leaves the chosen model alone while it runs", () => {
+    expect(modelPickIsNoop(session({ model: "opus" }), "opus")).toBe(true);
+    expect(modelPickIsNoop(session({ model: null }), null)).toBe(true);
+    expect(modelPickIsNoop(session({ model: "opus" }), "sonnet")).toBe(false);
+  });
+
+  it("lets a pick of the chosen model through while another runs", () => {
+    expect(modelPickIsNoop(session({ model: "opus", fallback_model: "claude-opus-5" }), "opus")).toBe(false);
+    expect(modelPickIsNoop(session({ model: null, fallback_model: "claude-opus-5" }), null)).toBe(false);
   });
 });

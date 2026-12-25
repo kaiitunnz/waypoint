@@ -1,0 +1,13 @@
+.line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.text {
+  min-width: 0;
+  font-size: var(--f-meta);
+  color: var(--muted);
+}

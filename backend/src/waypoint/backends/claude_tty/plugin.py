@@ -30,6 +30,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Self
 
@@ -97,7 +98,7 @@ from waypoint.backends.claude_code.threads import (
     local_claude_thread_artifacts,
 )
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
-from waypoint.backends.claude_tty import pane_dialog
+from waypoint.backends.claude_tty import model_dialog, pane_dialog
 from waypoint.backends.claude_tty.byte_source import (
     ClaudeTranscriptSource,
     LocalTranscriptByteSource,
@@ -134,6 +135,7 @@ from waypoint.schemas import (
 from waypoint.transports.base import TransportAdapter
 
 if TYPE_CHECKING:
+    from waypoint.backends.claude_tty.transport import ClaudeTtyTransport
     from waypoint.backends.context_usage_source import ContextUsageSource
     from waypoint.runtime import SessionRuntime
 
@@ -143,6 +145,8 @@ log = logging.getLogger("waypoint.backends.claude_tty")
 # in the control-swap helper, so a caller can clear a flag (effort=None) while
 # the unspecified flags keep the session's current value.
 _UNSET: Any = object()
+# The ``--model`` value that names Claude's default model.
+_DEFAULT_MODEL_ARG = "default"
 
 # The age window covers the send's pane-ready and submit-confirm waits, which
 # run before the lookup starts.
@@ -884,6 +888,18 @@ class ClaudeTtyPlugin:
         run = self._tailers.get(session_id)
         return run.tailer.expected_interrupt if run else None
 
+    def model_dialogs(self, session_id: str) -> model_dialog.ModelDialogWatcher | None:
+        run = self._tailers.get(session_id)
+        return run.tailer.dialogs.models if run else None
+
+    async def close_model_dialogs(
+        self, runtime: "SessionRuntime", session_id: str, note: str
+    ) -> None:
+        # First, so that a poll while the card closes raises no other.
+        if (models := self.model_dialogs(session_id)) is not None:
+            models.dismiss()
+        await model_dialog.close_cards(runtime, session_id, note)
+
     async def reply_refusal(
         self, session_id: str, pending: PendingTtyApproval
     ) -> str | None:
@@ -930,6 +946,9 @@ class ClaudeTtyPlugin:
         await self._tmux.terminate_session(runtime, session)
         await self.drop_pending_approval(
             runtime, session.id, "Pending approval cleared by terminate"
+        )
+        await self.close_model_dialogs(
+            runtime, session.id, "Question closed: the session was terminated"
         )
         await self._cancel_tailer(session.id)
 
@@ -1099,10 +1118,13 @@ class ClaudeTtyPlugin:
         base_args = _scrub_session_args(
             stored_args if isinstance(stored_args, list) else list(session.args)
         )
+        await self.close_model_dialogs(
+            runtime, session.id, "Question closed: the session restarted"
+        )
         # `--resume` restores only a model the CLI recognizes in the transcript
         # (a custom gateway model falls back to the default), so pin the controls.
         control_flags = self._claude.launch_flags(
-            model=session.model,
+            model=_relaunch_model(session.model, stored_args),
             effort=session.effort,
             permission_mode=session.permission_mode,
         )
@@ -1170,12 +1192,13 @@ class ClaudeTtyPlugin:
             "launch_args": launch_args,
             **_carried_state(session.permission_mode, state),
         }
-        # The respawned pane hasn't confirmed a model yet.
+        # The respawned pane hasn't confirmed a model yet, and runs the chosen one.
         runtime.storage.update_session(
             session.id,
             transport_state=new_state,
             status=SessionStatus.STARTING,
             resolved_model=None,
+            fallback_model=None,
         )
         message = (
             f"Session reconnected (resumed thread {new_thread_id})"
@@ -1228,7 +1251,7 @@ class ClaudeTtyPlugin:
             stored_args if isinstance(stored_args, list) else []
         )
         control_flags = self._claude.launch_flags(
-            model=session.model,
+            model=_relaunch_model(session.model, stored_args),
             effort=session.effort,
             permission_mode=session.permission_mode,
         )
@@ -1469,7 +1492,9 @@ class ClaudeTtyPlugin:
             session.permission_mode or None,
         )
         merged = (new_model or None, new_effort or None, new_permission_mode or None)
-        if merged == current:
+        # Picking the chosen model while Claude runs another switches back.
+        switching_back = model is not _UNSET and session.fallback_model is not None
+        if merged == current and not switching_back:
             return False
 
         state = session.transport_state
@@ -1496,6 +1521,9 @@ class ClaudeTtyPlugin:
         await self.drop_pending_approval(
             runtime, session.id, "Pending approval cleared by restart"
         )
+        await self.close_model_dialogs(
+            runtime, session.id, "Question closed: the session restarted"
+        )
         await self._cancel_tailer(session.id)
         # The tailer may have moved the session's folder up to here.
         session = runtime.get_session(session.id)
@@ -1517,7 +1545,15 @@ class ClaudeTtyPlugin:
             stored_args if isinstance(stored_args, list) else []
         )
         flag_pairs = self._claude.launch_flags(
-            model=merged[0], effort=merged[1], permission_mode=merged[2]
+            # With no model requested, the record's, read again: a switch may
+            # have recorded one meanwhile.
+            model=_relaunch_model(
+                merged[0] if model is not _UNSET else session.model,
+                stored_args,
+                picked_default=model is None,
+            ),
+            effort=merged[1],
+            permission_mode=merged[2],
         )
 
         # The thread file is only written on first input, so a settings change
@@ -1571,6 +1607,7 @@ class ClaudeTtyPlugin:
             transport_state=new_state,
             status=SessionStatus.STARTING,
             resolved_model=None,
+            fallback_model=None,
         )
         note = (
             f"Interrupted the running turn and restarted Claude TUI session to "
@@ -1667,7 +1704,7 @@ class ClaudeTtyPlugin:
             "--resume",
             thread_id,
             *self._claude.launch_flags(
-                model=new_session.model,
+                model=_relaunch_model(new_session.model, stored_args),
                 effort=new_session.effort,
                 permission_mode=new_session.permission_mode,
             ),
@@ -1752,15 +1789,21 @@ class ClaudeTtyPlugin:
         tool_use_id: str | None,
         answers: list[dict[str, Any]] | None,
     ) -> SessionRecord:
-        """Deliver an answer to an open AskUserQuestion as a new user turn.
+        """Deliver an answer to an open question.
 
-        The popup was Esc-dismissed when the tailer surfaced it, so the answer
-        is an ordinary message and any question the transcript still shows as
-        open can be answered, oldest included. A synthetic tool_result closes
-        the card and a styled answers card records the choices.
+        A safeguard dialog's card presses the chosen option in the pane. An
+        AskUserQuestion popup was Esc-dismissed when the tailer surfaced it, so
+        its answer is an ordinary message and any such question the transcript
+        still shows as open can be answered, oldest included. A synthetic
+        tool_result closes the card and a styled answers card records the
+        choices.
         """
         event = runtime.questions.resolve_open(session.id, tool_use_id)
         tool_use_id = event.metadata["tool_use_id"]
+        if model_dialog.is_model_dialog(event):
+            return await self._answer_model_dialog(
+                runtime, session, event, answer, answers
+            )
         with runtime.questions.operation(session.id, tool_use_id):
             transport = runtime.transport_for(session)
             await transport.send_input(
@@ -1774,26 +1817,72 @@ class ClaudeTtyPlugin:
             )
         return updated
 
+    @staticmethod
+    def _pane_transport(
+        runtime: "SessionRuntime", session: SessionRecord
+    ) -> "ClaudeTtyTransport":
+        from waypoint.backends.claude_tty.transport import ClaudeTtyTransport
+
+        transport = runtime.transport_for(session)
+        assert isinstance(transport, ClaudeTtyTransport)
+        return transport
+
+    async def _answer_model_dialog(
+        self,
+        runtime: "SessionRuntime",
+        session: SessionRecord,
+        event: EventRecord,
+        answer: str,
+        answers: list[dict[str, Any]] | None,
+    ) -> SessionRecord:
+        """Press the chosen option of a safeguard dialog."""
+        tool_use_id = event.metadata["tool_use_id"]
+        number = model_dialog.chosen_option(event, answer, answers)
+        transport = self._pane_transport(runtime, session)
+
+        async def record() -> None:
+            await runtime.questions.record_answer(
+                session.id, tool_use_id, answer, answers
+            )
+
+        with runtime.questions.operation(session.id, tool_use_id):
+            await transport.answer_model_dialog(session, event, number, record)
+        return runtime.get_session(session.id)
+
     def question_liveness(
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
         tool_use_ids: list[str],
     ) -> dict[str, QuestionLiveness]:
-        # The popup was Esc-dismissed when the tailer surfaced it, so the open
-        # card is a Waypoint proxy that lives until resolved; it only needs a
-        # live pane to deliver an answer.
-        state = (
-            QuestionLiveness.UNAVAILABLE
-            if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}
-            else QuestionLiveness.ACTIONABLE
-        )
-        return dict.fromkeys(tool_use_ids, state)
+        # An AskUserQuestion popup was Esc-dismissed when the tailer surfaced it,
+        # so its card is a Waypoint proxy that lives until resolved; it only
+        # needs a live pane to deliver an answer.
+        if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
+            return dict.fromkeys(tool_use_ids, QuestionLiveness.UNAVAILABLE)
+        states = dict.fromkeys(tool_use_ids, QuestionLiveness.ACTIONABLE)
+        # A safeguard dialog still waits in the pane, so its card lives only as
+        # long as the dialog does.
+        for tool_use_id in tool_use_ids:
+            if tool_use_id.startswith(model_dialog.MODEL_DIALOG_ID_PREFIX):
+                models = self.model_dialogs(session.id)
+                states[tool_use_id] = (
+                    models.liveness(tool_use_id)
+                    if models
+                    else QuestionLiveness.UNAVAILABLE
+                )
+        return states
 
     async def decline_question(
         self, runtime: "SessionRuntime", session: SessionRecord, tool_use_id: str
     ) -> QuestionDecline:
-        # The agent moved on when its popup was dismissed, so nothing is sent.
+        event = runtime.questions.resolve_open(session.id, tool_use_id)
+        if not model_dialog.is_model_dialog(event):
+            # The agent moved on when its popup was dismissed, so nothing is sent.
+            return QuestionDecline.AGENT_IDLE
+        # Esc, as the dialog's footer offers; the turn ends.
+        transport = self._pane_transport(runtime, session)
+        await transport.answer_model_dialog(session, event, None)
         return QuestionDecline.AGENT_IDLE
 
     # ── Thread discovery + import ────────────────────────────────────────────
@@ -2038,6 +2127,23 @@ async def _run_tailer_after(
     # task's own cancellation.
     await asyncio.wait({previous})
     await tailer.run()
+
+
+def _relaunch_model(
+    model: str | None, stored_args: Any, *, picked_default: bool = False
+) -> str | None:
+    """The ``--model`` a relaunch passes for the chosen ``model``.
+
+    A resume with no ``--model`` restores the conversation's own model, so a pick
+    of the default names it, and later relaunches keep naming it until a reply
+    records the running model as the chosen one.
+    """
+    if model:
+        return model
+    named = isinstance(stored_args, list) and (
+        ("--model", _DEFAULT_MODEL_ARG) in pairwise(stored_args)
+    )
+    return _DEFAULT_MODEL_ARG if picked_default or named else None
 
 
 def _scrub_session_args(args: list[str]) -> list[str]:

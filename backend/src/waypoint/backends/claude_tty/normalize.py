@@ -672,10 +672,31 @@ class TypedPrompt:
     text: str
     # The transcript record's timestamp.
     submitted_at: datetime
+    # Whether it was entered behind a turn's earlier message.
+    queued: bool = False
+    # Whether it is a command the CLI runs itself, such as /context, which is no
+    # message of a turn.
+    local_command: bool = False
 
     def matches(self, message: str) -> bool:
         """Whether typing ``message`` into the pane gives this line."""
         return compact_as_typed(message) == strip_whitespace(self.text)
+
+
+# What Claude records for every model picked in the pane: typed, from the picker,
+# or for the session only.
+_MODEL_PICK_RE = re.compile(r"<local-command-stdout>Set model to `([^`]+)`")
+
+
+def picked_model(record: dict[str, Any]) -> str | None:
+    """The name of the model a record shows the human picked with ``/model``,
+    else None."""
+    if record.get("type") != "user" or _is_human_prompt(record):
+        return None
+    content = (record.get("message") or {}).get("content")
+    if not isinstance(content, str) or not (match := _MODEL_PICK_RE.match(content)):
+        return None
+    return match[1]
 
 
 def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
@@ -683,13 +704,16 @@ def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
 
     A running turn takes a prompt in as a ``queued_command`` attachment, stamped
     when it was entered. Slash and ``!`` commands are recorded as tags, mostly
-    without an origin.
+    without an origin. A message with an image is recorded as blocks, its text
+    holding the image's chip.
     """
     match record:
         case {"type": "user", "message": {"content": str(content)}}:
             text = _typed_command(content)
             if text is None and _is_human_prompt(record):
                 text = content
+        case {"type": "user", "message": {"content": list(content)}}:
+            text = _blocks_text(content) if _is_human_prompt(record) else None
         case {"type": "system", "subtype": "local_command", "content": str(content)}:
             text = _typed_command(content)
         case {
@@ -697,6 +721,11 @@ def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
             "attachment": {"type": "queued_command", "prompt": str(content)} as queued,
         }:
             text = content if _is_human_prompt(queued) else None
+        case {
+            "type": "attachment",
+            "attachment": {"type": "queued_command", "prompt": list(content)} as queued,
+        }:
+            text = _blocks_text(content) if _is_human_prompt(queued) else None
         case _:
             return None
     stamp = record.get("timestamp")
@@ -704,7 +733,20 @@ def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
         return None
     if (submitted_at := parse_iso_timestamp(stamp)) is None:
         return None
-    return TypedPrompt(text, submitted_at)
+    attached = record.get("type") == "attachment"
+    queued = attached or record.get("promptSource") == "queued"
+    local_command = not (attached or _is_human_prompt(record))
+    return TypedPrompt(text, submitted_at, queued, local_command)
+
+
+def _blocks_text(content: list[Any]) -> str | None:
+    """The text blocks of a message recorded as blocks, or None without one."""
+    texts = [
+        str(block.get("text") or "")
+        for block in iter_content_blocks(content)
+        if block.get("type") == "text"
+    ]
+    return "\n".join(texts) or None
 
 
 def _typed_command(content: str) -> str | None:

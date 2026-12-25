@@ -50,6 +50,9 @@ since a backend reads one or the other: an `--answers-json` entry's `answer` joi
 the chosen labels with `, `, and `--answer` carries `"<question>"="<label>, <label>"`
 for each question, the questions separated by `, `.
 
+A question marked `optionsOnly`, such as Claude's model-switch dialog, takes only
+one of its option labels as the answer.
+
 `sessions send` injects a normal message and will **not** satisfy the blocking
 question; only `answer-question` does. Without `--tool-use-id` it answers the
 newest pending question.

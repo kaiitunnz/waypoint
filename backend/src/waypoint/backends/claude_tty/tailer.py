@@ -17,8 +17,15 @@ from waypoint.backends.claude_code.adapter import (
     _context_usage_snapshot_from_message,
     claude_token_usage_record,
 )
+from waypoint.backends.claude_code.model_fallback import (
+    model_id_for_label,
+    read_model_switch,
+    record_model_switch,
+    running_model,
+)
 from waypoint.backends.claude_code.models import (
     ClaudeContextWindowResolver,
+    catalogue_model_id,
     claude_context_window_for_model,
     is_claude_plan_switching_model,
     observe_claude_model,
@@ -31,6 +38,7 @@ from waypoint.backends.claude_tty.dialog_watch import DialogWatcher, pane_target
 from waypoint.backends.claude_tty.normalize import (
     SYNTHETIC_MODEL_ID,
     TranscriptNormalizer,
+    picked_model,
     typed_prompt,
 )
 from waypoint.backends.claude_tty.pending_calls import CallSource
@@ -50,9 +58,10 @@ _DIALOG_POLL_INTERVAL = 1.0  # seconds between live-pane dialog captures
 # Protective cap on the unparsed trailing buffer: a JSONL record that never
 # completes past this size is dropped rather than grown without bound.
 _MAX_PARTIAL_BYTES = 8 * 1024 * 1024
-# The CLI re-appends ``relocated`` about every 32 KB it writes, so the tail of an
-# existing transcript holds the latest one. One remote read covers it.
-_RELOCATION_TAIL_BYTES = READ_LIMIT
+# How much of an existing transcript a tailer started late reads back, as much as
+# one remote read covers. The CLI re-appends ``relocated`` about every 32 KB it
+# writes, so the tail holds the latest one.
+_EARLIER_TAIL_BYTES = READ_LIMIT
 # Seconds between checks of the process registry, each one stat.
 _REGISTRY_CHECK_INTERVAL = 2.0
 # Seconds before a copy's boundary is asked for again after the host could not be.
@@ -211,7 +220,7 @@ class TranscriptTailer:
             if self._start_at_end:
                 self._fetch_offset = read.size or 0
                 self._partial = b""
-                await self._follow_earlier_move(self._fetch_offset)
+                await self._read_earlier_tail(self._fetch_offset)
                 return False
 
         # Truncation (size shrank below the cursor) or replacement (file identity
@@ -283,6 +292,8 @@ class TranscriptTailer:
             if record.get("type") == "assistant" and not quiet:
                 # Before the normalizer, so the divider precedes the new-model turn.
                 await self._maybe_observe_model(record)
+            if not quiet:
+                await self._maybe_observe_model_choice(record)
             for ev in self._normalizer.process_record(record):
                 if ev.kind is EventKind.STATUS_UPDATE and ev.status is not None:
                     if not quiet:
@@ -299,6 +310,7 @@ class TranscriptTailer:
                 )
             if record.get("type") == "assistant":
                 await self._maybe_publish_context_usage(record)
+            self._note_turn(record)
             if (prompt := typed_prompt(record)) is not None:
                 self._runtime.held.drop_submitted(
                     self._session_id, prompt.submitted_at, prompt.matches
@@ -351,13 +363,20 @@ class TranscriptTailer:
                     extra={"session_id": self._session_id},
                 )
 
-    async def _follow_earlier_move(self, end: int) -> None:
-        """Follow a move made before this tailer started, as after a restart or
-        reattach."""
+    async def _read_earlier_tail(self, end: int) -> None:
+        """Take from the transcript's tail what a tailer started late needs, as
+        after a restart or reattach: the running turn's messages, which a waiting
+        dialog is about, and a move to follow."""
         read = await asyncio.to_thread(
-            self._source.read_from, max(0, end - _RELOCATION_TAIL_BYTES), force=True
+            self._source.read_from, max(0, end - _EARLIER_TAIL_BYTES), force=True
         )
-        for line in reversed(read.data.split(b"\n")):
+        lines = read.data.split(b"\n")
+        for line in lines:
+            try:
+                self._note_turn(json.loads(line))
+            except ValueError:
+                continue
+        for line in reversed(lines):
             if b'"relocated"' not in line:
                 continue
             try:
@@ -371,7 +390,8 @@ class TranscriptTailer:
     async def _maybe_observe_model(self, record: dict[str, Any]) -> None:
         """Record a real assistant reply's model, adopt it into the selection
         when diverged (no restart), and emit a ``model.change`` note. Synthetic,
-        repeated same-id, and plan-switching selections are skipped.
+        repeated same-id, and plan-switching selections are skipped, and a reply
+        from the model Claude switched to by itself leaves the selection.
         """
         message: dict[str, Any] = record.get("message") or {}
         concrete = str(message.get("model") or "")
@@ -389,6 +409,15 @@ class TranscriptTailer:
         selection = session.model
         if is_claude_plan_switching_model(selection):
             return
+
+        if session.fallback_model is not None:
+            if catalogue_model_id(concrete) == session.fallback_model:
+                self._last_observed_base = session.fallback_model
+                return
+            # Claude is back on the chosen model, or the human picked another.
+            await self._runtime.update_session_fields(
+                self._session_id, fallback_model=None
+            )
 
         previous_base = self._last_observed_base
         observation = observe_claude_model(concrete, selection, previous_base)
@@ -423,6 +452,36 @@ class TranscriptTailer:
             None,
         )
 
+    async def _maybe_observe_model_choice(self, record: dict[str, Any]) -> None:
+        """Record a model switch Claude made by itself, or a model the human
+        picked in the pane."""
+        if (switch := read_model_switch(record)) is not None:
+            await record_model_switch(self._runtime, self._session_id, switch)
+            # The reply that follows announces nothing more.
+            self._last_observed_base = switch.running
+            return
+        if (label := picked_model(record)) is None:
+            return
+        session = self._runtime.storage.get_session(self._session_id)
+        if session is None:
+            return
+        # A pick ends the switch, the model Claude switched to included.
+        updates: dict[str, Any] = {"fallback_model": None}
+        if model := model_id_for_label(self._runtime, session.backend, label):
+            updates["model"] = model
+            updates["resolved_model"] = catalogue_model_id(model)
+        await self._runtime.update_session_fields(self._session_id, **updates)
+
+    def _note_turn(self, record: dict[str, Any]) -> None:
+        """Keep the running turn's messages for a safeguard dialog over it."""
+        if (prompt := typed_prompt(record)) is not None:
+            if not prompt.local_command:
+                self.dialogs.models.note_prompt(
+                    str(record.get("uuid") or ""), prompt.text, queued=prompt.queued
+                )
+        elif record.get("subtype") == "turn_duration":
+            self.dialogs.models.note_turn_end()
+
     async def _maybe_publish_context_usage(self, record: dict[str, Any]) -> None:
         message: dict[str, Any] = record.get("message") or {}
         usage: dict[str, Any] = message.get("usage") or {}
@@ -430,9 +489,11 @@ class TranscriptTailer:
         # id drops the ``[1m]`` that a model such as Sonnet 4.6 needs for 1M. Read
         # it fresh each publish to follow a model change.
         session = self._runtime.storage.get_session(self._session_id)
-        model = (session.model if session is not None else None) or (
-            str(message.get("model") or "") or None
-        )
+        model = (
+            running_model(session.model, session.fallback_model)
+            if session is not None
+            else None
+        ) or (str(message.get("model") or "") or None)
         snapshot = _context_usage_snapshot_from_message(
             model, usage, self._context_window_resolver
         )

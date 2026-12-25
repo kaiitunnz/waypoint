@@ -15,6 +15,8 @@ Thin subclass of ``TmuxTransport`` that overrides:
   dialogs by pressing the option's digit in the TUI pane, after checking the
   pane still shows what the ask was raised for. Pending state is owned by the
   plugin singleton (``ClaudeTtyPlugin``).
+- ``answer_model_dialog`` does the same for a safeguard dialog's card, and
+  ``send_input`` first removes the text a stopped turn left in the composer.
 """
 
 import asyncio
@@ -24,15 +26,18 @@ from contextlib import AbstractContextManager, nullcontext
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
+from fastapi import HTTPException, status
+
 from waypoint.attachments import ResolvedAttachment
 from waypoint.backends.approvals import is_approve_decision
 from waypoint.backends.base import PaneSubmitConfirming
 from waypoint.backends.claude_code.pane_input import CLAUDE_PANE_TYPING
-from waypoint.backends.claude_tty import pane_dialog
+from waypoint.backends.claude_tty import model_dialog, pane_dialog
 from waypoint.backends.claude_tty.dialog_watch import PendingTtyApproval
+from waypoint.backends.claude_tty.pane_polls import DEEP_CAPTURE_LINE
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.transport import TmuxTransport
-from waypoint.schemas import SessionRecord, SessionStatus
+from waypoint.schemas import EventRecord, SessionRecord, SessionStatus
 from waypoint.transports import (
     CompactionTransport,
     InputBlockedError,
@@ -54,6 +59,7 @@ _INTERRUPTIBLE_DIALOGS = frozenset(
         pane_dialog.PaneScreen.APPROVAL,
         pane_dialog.PaneScreen.PLAN,
         pane_dialog.PaneScreen.QUESTION,
+        pane_dialog.PaneScreen.MODEL_DIALOG,
     }
 )
 # A single Esc can lose the TUI's escape-disambiguation race, so confirm the
@@ -75,6 +81,8 @@ _DELETE_ROW = b"\x15"
 _CLEAR_BATCH = 200
 # Rounds before giving up on emptying the composer.
 _CLEAR_ROUNDS = 20
+# Polls for the composer after an answer stops the turn.
+_STOP_WAIT_ATTEMPTS = 20
 _NOT_SUBMITTED = "the message was typed into the session's input but not submitted"
 _STILL_HELD = (
     "the session's input still holds an earlier send's text; "
@@ -86,6 +94,11 @@ _CLEAR_UNFOLLOWED_NOTE = (
     "replies after it may not appear here."
 )
 _TURN_IN_FLIGHT = frozenset({SessionStatus.RUNNING, SessionStatus.WAITING_INPUT})
+
+
+def _refused_reply(detail: str) -> HTTPException:
+    """A reply to a safeguard dialog that cannot be sent as the pane stands."""
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
 
 class _Clearing(Enum):
@@ -170,6 +183,9 @@ class ClaudeTtyTransport(TmuxTransport):
         snapshot = await self.adapter.capture_snapshot(target)
         if (before := pane_dialog.composer_input(snapshot)) is None:
             raise InputBlockedError()
+        before = await self._remove_returned_input(
+            session, target, confirmer, snapshot, before
+        )
         unsubmitted = self._plugin.unsubmitted
         occupied = self._holds_stranded(session.id, before)
         if before.holds_message(payload) or (
@@ -196,6 +212,105 @@ class ClaudeTtyTransport(TmuxTransport):
         # of the composer tells.
         if emptied:
             unsubmitted.pop(session.id, None)
+
+    async def _remove_returned_input(
+        self,
+        session: SessionRecord,
+        target: str,
+        confirmer: PaneSubmitConfirming,
+        snapshot: str,
+        typed: pane_dialog.ComposerInput,
+    ) -> pane_dialog.ComposerInput:
+        """Delete the text a stopped turn left in the composer, while it holds
+        exactly that; what the human has edited there is theirs. ``snapshot`` is
+        the pane ``typed`` was read from. Returns what the composer then holds."""
+        if (models := self._plugin.model_dialogs(session.id)) is not None:
+            await models.settle_before_send(snapshot)
+        fresh = self._runtime.storage.get_session(session.id)
+        if fresh is None:
+            return typed
+        returned = fresh.transport_state.get(model_dialog.RETURNED_INPUT_KEY)
+        if not isinstance(returned, str):
+            return typed
+        if typed.fingerprint == returned:
+            if await self._clear_composer(target, confirmer) is _Clearing.STUCK:
+                raise InputOccupiedError(_STILL_HELD)
+            snapshot = await self.adapter.capture_snapshot(target)
+            if (cleared := pane_dialog.composer_input(snapshot)) is None:
+                raise InputBlockedError()
+            typed = cleared
+        # Read again: clearing awaited, and the state may have moved on.
+        if (fresh := self._runtime.storage.get_session(session.id)) is None:
+            return typed
+        await self._runtime.update_session_fields(
+            session.id,
+            transport_state={
+                key: value
+                for key, value in fresh.transport_state.items()
+                if key != model_dialog.RETURNED_INPUT_KEY
+            },
+        )
+        return typed
+
+    async def answer_model_dialog(
+        self,
+        session: SessionRecord,
+        card: EventRecord,
+        number: int | None,
+        on_sent: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        """Press the option ``number`` of the card's safeguard dialog, or Esc
+        without one, only while the pane still shows that dialog. ``on_sent``
+        records the reply before a turn the key stopped is settled, all under the
+        input lock so no message is typed meanwhile.
+
+        A refused reply leaves the card: answerable again once the terminal is off
+        the popup's text row, or closed once the dialog has gone, by question
+        reconciliation where an interrupt cleared it."""
+        target = self._target(session)
+        async with self._input_lock(session):
+            models = self._plugin.model_dialogs(session.id)
+            dialog = None
+            if models is not None:
+                dialog = models.dialog_for(
+                    await self.adapter.capture_snapshot(target), card
+                ) or models.dialog_for(
+                    # A dialog taller than the pane has its title above the screen.
+                    await self.adapter.capture_snapshot(target, DEEP_CAPTURE_LINE),
+                    card,
+                )
+            if models is None or dialog is None:
+                raise _refused_reply("the terminal no longer shows this question")
+            if number is not None and dialog.on_text_row:
+                raise _refused_reply(
+                    'the terminal is on "Type something else"; '
+                    "choose another row there, or cancel the question"
+                )
+            models.mark_replied(card)
+            if number is None:
+                await self.adapter.send_bytes(target, b"\x1b")
+            else:
+                await self.adapter.send_input(target, str(number), submit=False)
+            if on_sent is not None:
+                await on_sent()
+            if number == pane_dialog.MODEL_STOP_OPTION:
+                await self._settle_stopped_turn(session, target, models)
+
+    async def _settle_stopped_turn(
+        self,
+        session: SessionRecord,
+        target: str,
+        models: model_dialog.ModelDialogWatcher,
+    ) -> None:
+        for _ in range(_STOP_WAIT_ATTEMPTS):
+            await asyncio.sleep(_SUBMIT_POLL_SECONDS)
+            snapshot = await self.adapter.capture_snapshot(target)
+            if not pane_dialog.shows_idle_composer(snapshot):
+                continue
+            if text := await models.settle_stopped(snapshot):
+                self._runtime.questions.hand_back(session.id, text)
+            return
+        await self._runtime.update_session_fields(session.id, status=SessionStatus.IDLE)
 
     async def _confirm_submit(
         self,
@@ -327,10 +442,14 @@ class ClaudeTtyTransport(TmuxTransport):
         # permission dialog, which it declines. Drop any pending approval now
         # so ``has_pending_approval`` goes false immediately instead of lingering
         # until the next dialog poll, where a racing ``respond_to_approval``
-        # would fire a stray digit at the ready prompt. Open questions stay
-        # answerable: their popup was already dismissed when surfaced.
+        # would fire a stray digit at the ready prompt. An AskUserQuestion card
+        # stays answerable, its popup dismissed when surfaced; a safeguard
+        # dialog's card closes, as the Esc cancels it.
         await self._plugin.drop_pending_approval(
             self._runtime, session.id, "Pending approval cleared by interrupt"
+        )
+        await self._plugin.close_model_dialogs(
+            self._runtime, session.id, "Question closed: cleared by interrupt"
         )
         target = self._target(session)
         # Before the Esc, so the tailer cannot read its marker first. The marker

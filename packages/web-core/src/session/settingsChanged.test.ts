@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SessionLaunchSettings, SessionRecord } from "../types";
 import { PLUGIN_SELECTION } from "../usageLimitSource";
-import { settingsApplyDisabled, settingsChanged, transportStaged, type SettingsDraft } from "./settingsChanged";
+import { pickModel, settingsApplyDisabled, settingsChanged, switchesBack, transportStaged, type SettingsDraft } from "./settingsChanged";
 
 const session = (overrides: Partial<SessionRecord> = {}): SessionRecord =>
   ({
@@ -29,6 +29,7 @@ const untouched = (current: SessionRecord = session()): SettingsDraft => ({
   transportSwitchAvailable: true,
   permissionMode: current.permission_mode ?? null,
   model: current.model ?? null,
+  switchBack: false,
   effort: current.effort ?? null,
   accountProfileId: current.account_profile_id ?? null,
   usageSelection: PLUGIN_SELECTION,
@@ -58,6 +59,20 @@ describe("settingsChanged", () => {
     expect(changedBy({ config: [] })).toEqual(["config"]);
     expect(changedBy({ env: true })).toEqual(["env"]);
     expect(changedBy({ transport: "claude_code" })).toEqual(["transport"]);
+  });
+
+  it("switches back on a pick made while the agent ran another model, the chosen one's included", () => {
+    const pick = pickModel("opus", "claude-opus-5");
+    expect(switchesBack(pick, "claude-opus-5")).toBe(true);
+    expect(changedBy({ model: pick.model, switchBack: switchesBack(pick, "claude-opus-5") })).toEqual(["model"]);
+    // The switch has ended since, or the pick predates it.
+    expect(switchesBack(pick, null)).toBe(false);
+    expect(switchesBack(pickModel("opus", null), "claude-opus-5")).toBe(false);
+  });
+
+  it("flags the model for a switch back, though the draft holds the session's own", () => {
+    expect(changedBy({ switchBack: true })).toEqual(["model"]);
+    expect(changedBy({ switchBack: true, transport: "claude_code" })).toEqual(["transport"]);
   });
 
   it("ignores a title that is blank, or only the session's own with its spaces trimmed", () => {

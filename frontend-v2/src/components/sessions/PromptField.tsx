@@ -49,7 +49,7 @@ export function PromptField({
             More
           </ActionChip>
         ) : null}
-        {otherOpen ? null : (
+        {otherOpen || prompt.options_only ? null : (
           <Chip quiet disabled={disabled} onClick={() => setOtherOpen(true)}>
             Other…
           </Chip>

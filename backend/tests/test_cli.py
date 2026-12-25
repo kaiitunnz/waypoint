@@ -3827,6 +3827,7 @@ def _launch_capable_handler(
     transport_options: list[dict[str, Any]] | None = None,
     extra_caps: dict[str, Any] | None = None,
     launch_view: dict[str, Any] | None = None,
+    session_fields: dict[str, Any] | None = None,
 ) -> Any:
     """Handler serving the fetch trio + mutation endpoints `sessions settings`
     (and its `set-account`/`mode` shims) drive against a launch-capable session.
@@ -3850,6 +3851,7 @@ def _launch_capable_handler(
                         "effort": None,
                         "title": "t",
                         "usage_limit_source": "plugin",
+                        **(session_fields or {}),
                     }
                 },
             )
@@ -3997,6 +3999,32 @@ def test_sessions_settings_requires_a_mutation_option(tmp_path: Path) -> None:
     result = _settings_invoke(tmp_path)
     assert result.exit_code == 2
     assert "no settings to change" in _error_text(result.output)
+
+
+@pytest.mark.parametrize(
+    "fallback, applied", [("claude-opus-5", ["model"]), (None, [])]
+)
+def test_sessions_settings_naming_the_chosen_model_switches_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fallback: str | None,
+    applied: list[str],
+) -> None:
+    state: dict[str, Any] = {}
+    monkeypatch.setattr(
+        "waypoint.cli.WaypointClient",
+        _fake_client_factory(
+            _launch_capable_handler(
+                state,
+                extra_caps={"supports_set_model_inline": True},
+                session_fields={"model": "opus", "fallback_model": fallback},
+            )
+        ),
+    )
+    result = _settings_invoke(tmp_path, "--model", "opus")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["applied"] == applied
+    assert state.get("model_body") == ({"model": "opus"} if fallback else None)
 
 
 def test_sessions_settings_title_only_applies_inline(

@@ -15,6 +15,22 @@ export interface SettingsChanged {
   env: boolean;
 }
 
+// The Model draft, and whether it was picked while the agent ran another model than the chosen one.
+export interface ModelPick {
+  model: string | null;
+  repicked: boolean;
+}
+
+export function pickModel(model: string | null, fallbackModel: string | null): ModelPick {
+  return { model, repicked: fallbackModel !== null };
+}
+
+// Whether applying the pick switches back, the chosen model's own name included: it was picked while
+// the agent ran another model, as it still does.
+export function switchesBack(pick: ModelPick, fallbackModel: string | null): boolean {
+  return pick.repicked && fallbackModel !== null;
+}
+
 export interface SettingsDraft {
   // The latest load succeeded, so the draft holds the session's own values; before that it is blank
   // or stale, and would read as changed in every field.
@@ -25,6 +41,8 @@ export interface SettingsDraft {
   transportSwitchAvailable: boolean;
   permissionMode: string | null;
   model: string | null;
+  // The model was picked while the agent runs another, so applying it switches back.
+  switchBack: boolean;
   effort: string | null;
   accountProfileId: string | null;
   usageSelection: UsageLimitSourceValue;
@@ -53,7 +71,7 @@ export function settingsChanged(session: SessionRecord | null, launchSettings: S
     transport,
     profile: Boolean(session && (draft.accountProfileId ?? null) !== (session.account_profile_id ?? null)),
     permission: tuned(draft.permissionMode, session?.permission_mode),
-    model: tuned(draft.model, session?.model),
+    model: tuned(draft.model, session?.model) || Boolean(session && !transport && draft.switchBack),
     effort: tuned(draft.effort, session?.effort),
     // Applies on its own, so an interface switch leaves it be.
     usage: Boolean(session && !sameSelection(draft.usageSelection, selectionFromRecord(session))),

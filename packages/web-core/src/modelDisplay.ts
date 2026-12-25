@@ -58,7 +58,7 @@ function parseClaudeConcreteModelId(id: string): string | null {
 export function formatResolvedModelLabel(
   resolvedModel: string | null | undefined,
   selectionId: string | null | undefined,
-  modelOptions: BackendModelOption[],
+  modelOptions: readonly BackendModelOption[],
 ): string | null {
   if (!resolvedModel) {
     return null;

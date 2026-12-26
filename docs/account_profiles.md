@@ -57,6 +57,7 @@ Each profile accepts:
 | `transcript_policy` | no (default `require_existing`) | How the target profile gets to see the session's native thread on a switch. See below. |
 | `shared_transcript_dir` | only for `symlink_shared` | The shared transcript directory the target's store is symlinked to. |
 | `expected_account_key` | no | The account the profile is asserted to authenticate as (e.g. `claude_code:<org>`, `codex:<email>`). When set, a switch is rejected unless the target actually authenticates as this key; when unset, a switch that would resolve to the *current* account is rejected as a no-op. |
+| `usage_provider` | no | A [usage provider](usage-providers.md) id. Every session on the profile reads its rate limits from that provider, and choosing another source for one is rejected. The provider has to report exactly one account. |
 
 ### A profile's `config_dir` must be a set-up config home
 

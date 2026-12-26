@@ -187,6 +187,9 @@ other accounts.
 
 ## Per-session usage limit source
 
+An [account profile](account_profiles.md) can fix the source for all of its
+sessions with `usage_provider: <provider id>`.
+
 A session's rate-limit readout defaults to its coding-agent plugin resolver
 (`usage_limit_source: plugin`). A session may instead read one enabled provider
 account (`usage_limit_source: usage_provider` with `usage_provider_id` and an

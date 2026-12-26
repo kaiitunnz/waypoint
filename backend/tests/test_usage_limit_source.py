@@ -94,9 +94,9 @@ class _FakeProvider:
 
 
 def _make_runtime(
-    tmp_path, provider: _FakeProvider | None
+    tmp_path, provider: _FakeProvider | None, **plugin_configs: Any
 ) -> tuple[SessionRuntime, Storage]:
-    settings = Settings(data_dir=tmp_path / "data")
+    settings = Settings(data_dir=tmp_path / "data", plugin_configs=plugin_configs)
     settings.ensure_dirs()
     storage = Storage(settings.database_path)
     runtime = SessionRuntime(settings, storage)
@@ -618,3 +618,47 @@ async def test_clear_context_with_stale_source_keeps_live_thread(
     assert exc_info.value.status_code == 409
     assert captured == {}
     assert runtime.assistant_session_id == "assistant-live"
+
+
+# ── account profile that fixes the source ────────────────────────────────────
+
+
+def _pinned_runtime(tmp_path: Path) -> tuple[SessionRuntime, Storage]:
+    profile = {
+        "label": "Work",
+        "config_dir": str(tmp_path / "codex-work"),
+        "usage_provider": "lumid",
+    }
+    runtime, storage = _make_runtime(
+        tmp_path, _FakeProvider(), codex={"account_profiles": {"work": profile}}
+    )
+    runtime.registry.get("codex").adapter = _CodexAdapter()  # type: ignore[attr-defined]
+    return runtime, storage
+
+
+async def test_launch_on_profile_with_provider_reads_from_it(tmp_path: Path) -> None:
+    runtime, _ = _pinned_runtime(tmp_path)
+    launched = await runtime.create_session(
+        SessionCreateRequest(
+            backend="codex",
+            cwd="/tmp",
+            transport="codex_app_server",
+            account_profile_id="work",
+        )
+    )
+    _assert_provider_source(runtime.get_session(launched.id))
+
+
+async def test_profile_provider_takes_over_and_cannot_be_left(tmp_path: Path) -> None:
+    runtime, storage = _pinned_runtime(tmp_path)
+    _session(storage, account_profile_id="work")
+    assert runtime.usage_providers is not None
+    await runtime.usage_providers.refresh_one("lumid")
+    _assert_provider_source(runtime.get_session("sess"))
+
+    with pytest.raises(HTTPException) as exc_info:
+        await runtime.set_usage_limit_source(
+            "sess", UsageLimitSourceUpdateRequest(usage_limit_source="plugin")
+        )
+    assert exc_info.value.status_code == 409
+    _assert_provider_source(runtime.get_session("sess"))

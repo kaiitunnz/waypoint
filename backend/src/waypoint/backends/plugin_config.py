@@ -46,6 +46,9 @@ class AccountProfileConfig(BaseModel):
     transcript_policy: TranscriptPolicy = "require_existing"
     shared_transcript_dir: str | None = None
     expected_account_key: str | None = None
+    # The ``usage_providers`` id every session on this profile reads its rate
+    # limits from. The provider has to report exactly one account.
+    usage_provider: str | None = None
 
     @model_validator(mode="after")
     def _require_shared_dir_for_symlink(self) -> "AccountProfileConfig":

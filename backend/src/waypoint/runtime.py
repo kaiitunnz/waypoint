@@ -1994,6 +1994,36 @@ class SessionRuntime:
         self._start_context_usage_source(session)
         return self._launched_read(session)
 
+    def _profile_usage_pin(
+        self,
+        backend: str,
+        account_profile_id: str | None,
+        launch_target_id: str | None,
+    ) -> UsageSelection | None:
+        """The usage source an account profile fixes for its sessions, if any.
+
+        ``None`` while the profile's provider does not report exactly one
+        account, so a session keeps the source it has.
+        """
+        if account_profile_id is None or self.usage_providers is None:
+            return None
+        profile = resolve_account_profiles(
+            self.settings, backend, self._find_launch_target(launch_target_id)
+        ).get(account_profile_id)
+        if profile is None or profile.usage_provider is None:
+            return None
+        accounts = self.usage_providers.provider_buckets(profile.usage_provider)
+        if len(accounts) != 1:
+            return None
+        return UsageSelection(
+            "usage_provider", profile.usage_provider, accounts[0].account_key
+        )
+
+    def _session_usage_pin(self, session: SessionRecord) -> UsageSelection | None:
+        return self._profile_usage_pin(
+            session.backend, session.account_profile_id, session.launch_target_id
+        )
+
     async def _apply_usage_selection(
         self, session: SessionRecord, selection: UsageSelection
     ) -> SessionRecord:
@@ -2001,8 +2031,9 @@ class SessionRuntime:
 
         Plugins never read the selection, so it is stamped after launch. A
         provider selection projects its cached snapshot without an upstream
-        request.
+        request. A source the session's account profile fixes wins.
         """
+        selection = self._session_usage_pin(session) or selection
         if selection.source != "usage_provider":
             return session
         # Clear any plugin-origin projection a launch-time probe wrote before the
@@ -3502,14 +3533,22 @@ class SessionRuntime:
         projects the new source (cached provider snapshot, or a best-effort
         plugin refresh). Never sets ``restart`` or touches the agent process.
         """
-        self.get_session(session_id)  # 404 if unknown
-        normalized_source, provider_id, account_key = (
-            self.validate_usage_limit_selection(
-                request.usage_limit_source,
-                request.usage_provider_id,
-                request.usage_provider_account_key,
-            )
+        session = self.get_session(session_id)  # 404 if unknown
+        selection = self.validate_usage_limit_selection(
+            request.usage_limit_source,
+            request.usage_provider_id,
+            request.usage_provider_account_key,
         )
+        pin = self._session_usage_pin(session)
+        if pin is not None and selection != pin:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"account profile {session.account_profile_id!r} always reads "
+                    f"limits from usage provider {pin.provider_id!r}"
+                ),
+            )
+        normalized_source, provider_id, account_key = selection
         # Persist the selection and clear the prior projection in one write so
         # the UI never shows a stale prior-source snapshot as current.
         self.storage.update_session(
@@ -3539,6 +3578,17 @@ class SessionRuntime:
         plugin data."""
         by_account = {snap.account_key: snap for snap in buckets}
         for session in self.storage.list_sessions():
+            # Catches a session that got its profile some other way, such as one
+            # that ran before the profile named a provider.
+            pin = self._session_usage_pin(session)
+            if pin is not None and pin != UsageSelection.of(session):
+                session = self.storage.update_session(
+                    session.id,
+                    usage_limit_source=pin.source,
+                    usage_provider_id=pin.provider_id,
+                    usage_provider_account_key=pin.account_key,
+                    rate_limit_usage=None,
+                )
             if (
                 session.usage_limit_source != "usage_provider"
                 or session.usage_provider_id != provider_id
@@ -4215,6 +4265,22 @@ class SessionRuntime:
             session.id, plugin.terminate_session(self, session)
         )
         await self._cancel_context_usage_source(session.id)
+        # A profile that fixes the usage source sets it, and leaving such a
+        # profile goes back to the plugin's own readout.
+        target_pin = self._profile_usage_pin(
+            session.backend, selected_profile_id, session.launch_target_id
+        )
+        usage_fields: dict[str, Any] = {}
+        usage_selection = target_pin
+        if usage_selection is None and self._session_usage_pin(session) is not None:
+            usage_selection = PLUGIN_USAGE_SELECTION
+        if usage_selection is not None:
+            usage_fields = {
+                "usage_limit_source": usage_selection.source,
+                "usage_provider_id": usage_selection.provider_id,
+                "usage_provider_account_key": usage_selection.account_key,
+                "rate_limit_usage": None,
+            }
         self.storage.update_session(
             session.id,
             status=SessionStatus.EXITED,
@@ -4225,7 +4291,10 @@ class SessionRuntime:
             account_profile_label=new_profile_label,
             **transport_state_fields,
             **verified_account_fields,
+            **usage_fields,
         )
+        if target_pin is not None and target_pin.provider_id is not None:
+            await self._project_cached_provider_usage(target_pin.provider_id)
         restored_session = self.get_session(session.id)
         target_plugin = self.registry.resolve(session.backend, target_transport)
         failure = await self.restores.run(

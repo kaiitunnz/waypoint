@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from test_usage_limit_source import _FakeProvider
 from waypoint.backends.account_profiles import probe_account
 from waypoint.backends.transcripts import ThreadAvailability
 from waypoint.runtime import SessionRuntime
@@ -28,6 +29,7 @@ from waypoint.schemas import (
 )
 from waypoint.settings import Settings
 from waypoint.storage import Storage
+from waypoint.usage_providers.service import UsageProviderService
 
 TID = "11111111-1111-1111-1111-111111111111"
 
@@ -796,6 +798,80 @@ async def test_update_switches_account_profile_for_tmux_wrapped_claude_code(
     assert seen["restore_status"] == SessionStatus.EXITED
     assert updated.account_profile_id == "work"
     assert updated.launch_env["CLAUDE_CONFIG_DIR"] == str(target_dir)
+
+
+async def test_switching_profiles_follows_their_usage_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target_dir = tmp_path / "claude-target"
+    _write_claude_thread(target_dir)
+    _write_claude_onboarding_complete(target_dir)
+    profiles = {
+        "account_profiles": {
+            "work": {
+                "label": "Work",
+                "config_dir": str(target_dir),
+                "transcript_policy": "require_existing",
+                "expected_account_key": "claude:work@co",
+                "usage_provider": "lumid",
+            },
+            "home": {
+                "label": "Home",
+                "config_dir": str(target_dir),
+                "transcript_policy": "require_existing",
+                "expected_account_key": "claude:work@co",
+            },
+        }
+    }
+    runtime = _runtime(tmp_path, claude_code=profiles)
+    runtime.usage_providers = UsageProviderService(
+        [_FakeProvider()], observer=runtime._project_provider_sessions
+    )
+    _session(
+        runtime,
+        backend="claude_code",
+        transport="tmux",
+        cwd="/repo/app",
+        launch_env={"CLAUDE_CONFIG_DIR": str(tmp_path / "claude-current")},
+    )
+    # A (claude_code, tmux) pair drives through the tmux transport-owning
+    # plugin (registry.resolve keys the pair to the transport owner), not the
+    # claude_code plugin directly.
+    plugin = runtime.registry.plugin_for(runtime.get_session("s1"))
+    assert plugin.id == "tmux"
+    seen: dict[str, Any] = {}
+
+    async def fake_terminate(*_a: Any, **_k: Any) -> None:
+        seen["terminated"] = True
+
+    async def fake_restore(_self_rt: Any, session: SessionRecord) -> None:
+        seen["restore_status"] = session.status
+        runtime.storage.update_session(session.id, status=SessionStatus.IDLE)
+
+    monkeypatch.setattr(plugin, "terminate_session", fake_terminate)
+    monkeypatch.setattr(plugin, "restore_session", fake_restore)
+
+    async def fake_probe(*_a: Any, **_k: Any) -> AccountProbeResult:
+        return AccountProbeResult(account_key="claude:work@co", account_label="work@co")
+
+    monkeypatch.setattr("waypoint.runtime.probe_account", fake_probe)
+
+    updated = await runtime.update_launch_settings(
+        "s1", LaunchSettingsUpdateRequest(account_profile_id="work", restart=True)
+    )
+
+    assert seen["terminated"] is True
+    assert updated.usage_limit_source == "usage_provider"
+    assert updated.usage_provider_id == "lumid"
+    assert updated.rate_limit_usage is not None
+    assert updated.rate_limit_usage.origin == "usage_provider"
+
+    left = await runtime.update_launch_settings(
+        "s1", LaunchSettingsUpdateRequest(account_profile_id="home", restart=True)
+    )
+
+    assert left.usage_limit_source == "plugin"
+    assert left.usage_provider_id is None
 
 
 async def test_update_switches_account_profile_for_tmux_wrapped_codex(

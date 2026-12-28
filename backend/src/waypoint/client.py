@@ -230,7 +230,8 @@ class WaypointClient:
     def find_session(self, session_id: str) -> dict[str, Any] | None:
         """The session with this id, or ``None``.
 
-        A backend that ignores ``id`` answers with every session, so the id is
+        Asked for with ``?id=``, so typed text cannot reach another route. A
+        backend that ignores ``id`` answers with every session, so the id is
         matched here too.
         """
         sessions: list[dict[str, Any]] = self._request(

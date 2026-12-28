@@ -441,6 +441,28 @@ async def test_fork_keeps_plugin_source(
 
 
 @pytest.mark.parametrize("kind", ["fork", "side_question"])
+async def test_fork_signs_in_as_its_sources_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    runtime, storage, _ = _fork_runtime(tmp_path, monkeypatch, {})
+    probed_at = datetime.now(UTC)
+    storage.update_session(
+        "src",
+        verified_account_key="codex:mira@example.test",
+        verified_account_label="mira@example.test",
+        verified_account_probed_at=probed_at,
+    )
+
+    child = await _fork(runtime, kind)
+
+    stored = storage.get_session(child.id)
+    assert stored is not None
+    assert stored.verified_account_key == "codex:mira@example.test"
+    assert stored.verified_account_label == "mira@example.test"
+    assert stored.verified_account_probed_at == probed_at
+
+
+@pytest.mark.parametrize("kind", ["fork", "side_question"])
 async def test_fork_with_stale_source_fails_before_spawning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:

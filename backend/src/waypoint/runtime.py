@@ -1472,6 +1472,19 @@ class SessionRuntime:
             verified_account_probed_at=probed_at,
         )
 
+    def _carry_verified_account(
+        self, source: SessionRecord, fork: SessionRecord
+    ) -> SessionRecord:
+        """A fork runs on its source's launch env, so it signs in as the same account."""
+        if source.verified_account_key is None:
+            return fork
+        return self.storage.update_session(
+            fork.id,
+            verified_account_key=source.verified_account_key,
+            verified_account_label=source.verified_account_label,
+            verified_account_probed_at=source.verified_account_probed_at,
+        )
+
     def _schedule_verified_account_probe(
         self,
         session_id: str,
@@ -2900,6 +2913,7 @@ class SessionRuntime:
             raw_log=raw_log,
             structured_log=structured_log,
         )
+        new_session = self._carry_verified_account(session, new_session)
         new_session = await self._apply_usage_selection(new_session, usage_selection)
         new_session = self._launched_read(new_session)
         await self.broadcast_session_list()
@@ -2949,6 +2963,7 @@ class SessionRuntime:
             structured_log,
         )
         new_session = self._stamp_owner(new_session, overrides)
+        new_session = self._carry_verified_account(session, new_session)
         new_session = await self._apply_usage_selection(new_session, usage_selection)
         new_session = self._launched_read(new_session)
         self._warm_command_completions(new_session)

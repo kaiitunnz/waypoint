@@ -1,5 +1,19 @@
-import type { SessionLaunchSettings, SessionRecord } from "../types";
-import { sameSelection, selectionFromRecord, type UsageLimitSourceValue } from "../usageLimitSource";
+import type {
+  AccountProfile,
+  Backend,
+  SessionLaunchSettings,
+  SessionRecord,
+  UsageProviderOption,
+  UsageSourceFields,
+} from "../types";
+import {
+  PLUGIN_SELECTION,
+  profileUsageDefault,
+  sameSelection,
+  selectionFromRecord,
+  usageAfterProfileSwitch,
+  type UsageLimitSourceValue,
+} from "../usageLimitSource";
 
 // Fields whose draft differs from the session's own.
 export interface SettingsChanged {
@@ -50,6 +64,49 @@ export interface SettingsDraft {
   config: string[];
   // The environment draft adds, replaces or removes a variable.
   env: boolean;
+}
+
+export interface UsageDraft {
+  // The account profile the change ends on.
+  accountProfileId: string | null;
+  // A staged assistant replacement: the agent of the new thread and the thread it adopts, if any.
+  replacement: { backend: Backend; threadId: string | null } | null;
+}
+
+// The source the "Usage limits from" field shows: the person's pick, else what applying the draft
+// gives, else the session's own. `profiles` are those of the agent the draft ends on.
+export function stagedUsageSelection(
+  session: SessionRecord | null,
+  pick: UsageLimitSourceValue | null,
+  { accountProfileId, replacement }: UsageDraft,
+  profiles: AccountProfile[],
+  options: UsageProviderOption[],
+): UsageLimitSourceValue {
+  if (pick) return pick;
+  if (!session) return PLUGIN_SELECTION;
+  const current = selectionFromRecord(session);
+  const opened = session.account_profile_id ?? null;
+  const find = (id: string | null) => profiles.find((profile) => profile.id === id);
+  if (replacement) {
+    // A new thread on the same agent account keeps the source; another account, or an adopted
+    // thread, starts on its profile's default.
+    const keeps = !replacement.threadId && replacement.backend === session.backend && accountProfileId === opened;
+    return keeps ? current : (profileUsageDefault(find(accountProfileId), options) ?? PLUGIN_SELECTION);
+  }
+  if (accountProfileId === opened) return current;
+  return usageAfterProfileSwitch(current, find(opened), find(accountProfileId), options);
+}
+
+// What a change says about the source. A pick goes with it even where it matches the session's own,
+// since the server would otherwise apply a default; without one the server applies the rule the field
+// showed.
+export function pickedUsageFields(pick: UsageLimitSourceValue | null): UsageSourceFields {
+  if (!pick) return {};
+  return {
+    usage_limit_source: pick.source,
+    usage_provider_id: pick.providerId,
+    usage_provider_account_key: pick.accountKey,
+  };
 }
 
 const sameStringList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, index) => value === b[index]);

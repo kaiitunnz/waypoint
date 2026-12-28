@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { fetchUsageProviderOptions } from "../api";
 import type { BackendCatalog } from "../backends";
 import type { EnvEntry } from "../launch/env";
 import type { LaunchSession } from "../launch/sessionSource";
@@ -13,6 +14,7 @@ import {
   createSessionRequest,
   initialLaunchForm,
   launchCapabilities,
+  launchUsage,
   presetSpecFromForm,
   resetAgentScope,
   scheduleLaunchRequest,
@@ -79,7 +81,9 @@ export interface LaunchForm {
   setEnvEntries: (entries: EnvEntry[]) => void;
   modelInfo: BackendModelListResponse | null;
   usageProviderOptions: UsageProviderOption[];
+  // The source shown, and the one shown with none picked: the account profile's default.
   usageSelection: UsageLimitSourceValue;
+  usageDefault: UsageLimitSourceValue;
   setUsageSelection: (value: UsageLimitSourceValue) => void;
   changeBackend: (backend: Backend) => void;
   applyPreset: (spec: SessionPresetSpec) => void;
@@ -105,13 +109,24 @@ export function useLaunchForm({
   launchTargetId,
   defaultLaunchEnvByBackend,
   accountProfilesByBackend,
-  usageProviderOptions,
+  usageProviderOptions: bootstrapOptions,
   catalog,
   initialPreset,
 }: UseLaunchFormParams): LaunchForm {
+  // The options the form holds came with the page, so a form that stays open reads them again; the
+  // default it shows is the one the server applies.
+  const [readOptions, setReadOptions] = useState<{ host: string; options: UsageProviderOption[] } | null>(null);
+  const usageProviderOptions = readOptions?.host === host ? readOptions.options : bootstrapOptions;
   const context = useMemo<LaunchFormContext>(
-    () => ({ catalog, launchableBackends, defaultBackend, defaultLaunchEnvByBackend, accountProfilesByBackend }),
-    [catalog, launchableBackends, defaultBackend, defaultLaunchEnvByBackend, accountProfilesByBackend],
+    () => ({
+      catalog,
+      launchableBackends,
+      defaultBackend,
+      defaultLaunchEnvByBackend,
+      accountProfilesByBackend,
+      usageProviderOptions,
+    }),
+    [catalog, launchableBackends, defaultBackend, defaultLaunchEnvByBackend, accountProfilesByBackend, usageProviderOptions],
   );
   const contextRef = useRef(context);
   useEffect(() => {
@@ -130,6 +145,21 @@ export function useLaunchForm({
     onAuthFailure,
     fetchModels,
   );
+
+  const { accountProfileId } = state;
+  useEffect(() => {
+    if (!fetchModels || !host || !token) return;
+    let current = true;
+    fetchUsageProviderOptions(host, token)
+      .then((options) => {
+        if (current) setReadOptions({ host, options });
+      })
+      // The options the page came with stand.
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [host, token, fetchModels, accountProfileId]);
 
   const patch = useCallback((next: Partial<LaunchFormState>) => setState((current) => ({ ...current, ...next })), []);
 
@@ -193,7 +223,11 @@ export function useLaunchForm({
     [patch],
   );
   const setEnvEntries = useCallback((envEntries: EnvEntry[]) => patch({ envEntries }), [patch]);
-  const setUsageSelection = useCallback((usageSelection: UsageLimitSourceValue) => patch({ usageSelection }), [patch]);
+  const setUsageSelection = useCallback(
+    (selection: UsageLimitSourceValue) => patch({ usageChoice: { selection } }),
+    [patch],
+  );
+  const usage = useMemo(() => launchUsage(state, context), [state, context]);
 
   const presetSpec = useCallback(() => presetSpecFromForm(state, caps), [state, caps]);
   const createRequest = useCallback(
@@ -231,7 +265,8 @@ export function useLaunchForm({
     setEnvEntries,
     modelInfo,
     usageProviderOptions,
-    usageSelection: state.usageSelection,
+    usageSelection: usage.selection,
+    usageDefault: usage.fallback,
     setUsageSelection,
     changeBackend,
     applyPreset,

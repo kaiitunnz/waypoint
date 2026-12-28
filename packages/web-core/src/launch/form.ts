@@ -9,8 +9,15 @@ import type {
   SessionCreateRequest,
   SessionPresetSpec,
   SessionTransport,
+  UsageProviderOption,
 } from "../types";
-import { PLUGIN_SELECTION, type UsageLimitSourceValue } from "../usageLimitSource";
+import {
+  PLUGIN_SELECTION,
+  profileUsageDefault,
+  sameSelection,
+  selectionFromRecord,
+  type UsageLimitSourceValue,
+} from "../usageLimitSource";
 import { entriesToRecord, envSummary, inheritedKeys, recordToEntries, type EnvEntry } from "./env";
 import { effortLevelsFor } from "./models";
 import { sourceSpec, type LaunchSession } from "./sessionSource";
@@ -30,8 +37,16 @@ export interface LaunchFormState {
   envEntries: EnvEntry[];
   // The session whose variables the inherited rows of `envEntries` stand for.
   inheritFrom: string | null;
-  // Independent of the agent, so agent and interface changes keep it.
-  usageSelection: UsageLimitSourceValue;
+  // Null leaves the source to the account profile's default.
+  usageChoice: UsageChoice | null;
+}
+
+// A usage limit source picked for the launch, by the person or from a preset or session.
+export interface UsageChoice {
+  selection: UsageLimitSourceValue;
+  // Set for a source copied from a session: it belongs to that session's agent account, so it holds
+  // only on the same account profile ("" for none) and goes when the agent or target changes.
+  onProfile?: string;
 }
 
 // What the selected host or launch target offers.
@@ -43,6 +58,7 @@ export interface LaunchFormContext {
   defaultLaunchEnvByBackend: Record<Backend, Record<string, string>>;
   // Target-merged when a launch target is active.
   accountProfilesByBackend: Record<Backend, AccountProfile[]>;
+  usageProviderOptions: UsageProviderOption[];
 }
 
 const DEFAULT_PERMISSION_MODE = "default";
@@ -61,7 +77,7 @@ export function initialLaunchForm(defaultBackend: Backend, defaultCwd: string, c
     configOverridesText: "",
     envEntries: recordToEntries(context.defaultLaunchEnvByBackend[defaultBackend]),
     inheritFrom: null,
-    usageSelection: PLUGIN_SELECTION,
+    usageChoice: null,
   };
 }
 
@@ -83,7 +99,25 @@ export function resetAgentScope(state: LaunchFormState, context: LaunchFormConte
     accountProfileId: "",
     envEntries: recordToEntries(context.defaultLaunchEnvByBackend[state.backend]),
     inheritFrom: null,
+    usageChoice: state.usageChoice?.onProfile === undefined ? state.usageChoice : null,
   };
+}
+
+function chosenUsage(state: LaunchFormState): UsageLimitSourceValue | null {
+  const choice = state.usageChoice;
+  if (!choice || (choice.onProfile !== undefined && choice.onProfile !== state.accountProfileId)) return null;
+  return choice.selection;
+}
+
+// The source the form shows, and the one it shows with none chosen: the account profile's default,
+// which the server applies to a launch that names none.
+export function launchUsage(
+  state: LaunchFormState,
+  context: LaunchFormContext,
+): { selection: UsageLimitSourceValue; fallback: UsageLimitSourceValue } {
+  const profile = context.accountProfilesByBackend[state.backend]?.find((entry) => entry.id === state.accountProfileId);
+  const fallback = profileUsageDefault(profile, context.usageProviderOptions) ?? PLUGIN_SELECTION;
+  return { selection: chosenUsage(state) ?? fallback, fallback };
 }
 
 export function changeAgent(state: LaunchFormState, backend: Backend, context: LaunchFormContext): LaunchFormState {
@@ -103,14 +137,17 @@ export function applyPresetSpec(state: LaunchFormState, spec: SessionPresetSpec,
     permissionMode: spec.permission_mode || base.permissionMode,
     customArgsText: (spec.args ?? []).join("\n"),
     configOverridesText: (spec.config_overrides ?? []).join("\n"),
-    usageSelection:
+    // Every preset the form saves holds the agent's readout, so that one is not a choice.
+    usageChoice:
       spec.usage_limit_source === "usage_provider"
         ? {
-            source: "usage_provider",
-            providerId: spec.usage_provider_id ?? null,
-            accountKey: spec.usage_provider_account_key ?? null,
+            selection: {
+              source: "usage_provider",
+              providerId: spec.usage_provider_id ?? null,
+              accountKey: spec.usage_provider_account_key ?? null,
+            },
           }
-        : PLUGIN_SELECTION,
+        : null,
     model: spec.model ?? "",
     effort: spec.effort ?? "",
     accountProfileId: spec.account_profile_id ?? "",
@@ -122,10 +159,16 @@ export function applyPresetSpec(state: LaunchFormState, spec: SessionPresetSpec,
 
 // Fills the form from an open session as a preset would, except that its variables
 // stay on the server: the rows arrive with `withInheritedEnv`. A session without a
-// permission mode takes the agent's default.
+// permission mode takes the agent's default, and its usage limit source is copied as
+// it is, the agent's readout included.
 export function applySessionSource(state: LaunchFormState, session: LaunchSession, context: LaunchFormContext): LaunchFormState {
   const filled = applyPresetSpec(state, sourceSpec(session), context);
-  return { ...filled, permissionMode: session.permission_mode || DEFAULT_PERMISSION_MODE, inheritFrom: session.id };
+  return {
+    ...filled,
+    permissionMode: session.permission_mode || DEFAULT_PERMISSION_MODE,
+    inheritFrom: session.id,
+    usageChoice: { selection: selectionFromRecord(session), onProfile: session.account_profile_id ?? "" },
+  };
 }
 
 // The inherited rows, unless the form has left the session since (another agent or target). Rows the
@@ -232,10 +275,18 @@ const lines = (text: string) =>
     .map((value) => value.trim())
     .filter(Boolean);
 
+const usageFields = (selection: UsageLimitSourceValue) => ({
+  usage_limit_source: selection.source,
+  usage_provider_id: selection.providerId,
+  usage_provider_account_key: selection.accountKey,
+});
+
 // What a launch pins besides cwd, title and the launch target; a preset saved
 // from the form holds exactly these. Variables inherited from a session are left
-// out: a preset's values can be read back by the browser.
+// out: a preset's values can be read back by the browser. A usage limit source
+// nobody chose is left out too, so the server applies the profile's default.
 function launchFields(state: LaunchFormState, caps: LaunchCapabilities) {
+  const usage = chosenUsage(state);
   return {
     backend: state.backend,
     transport: state.transport || null,
@@ -243,17 +294,17 @@ function launchFields(state: LaunchFormState, caps: LaunchCapabilities) {
     effort: caps.effortSupported ? state.effort.trim() || null : null,
     permission_mode: state.permissionMode || null,
     account_profile_id: state.accountProfileId || null,
-    usage_limit_source: state.usageSelection.source,
-    usage_provider_id: state.usageSelection.providerId,
-    usage_provider_account_key: state.usageSelection.accountKey,
+    ...(usage ? usageFields(usage) : {}),
     args: caps.supportsCustomArgs ? lines(state.customArgsText) : [],
     config_overrides: caps.supportsConfigOverrides ? lines(state.configOverridesText) : [],
     launch_env: entriesToRecord(state.envEntries),
   };
 }
 
+// A preset update keeps what it is not sent, so the source is always named; the agent's readout
+// clears a saved provider and pins nothing.
 export function presetSpecFromForm(state: LaunchFormState, caps: LaunchCapabilities): SessionPresetSpec {
-  return launchFields(state, caps);
+  return { ...launchFields(state, caps), ...usageFields(chosenUsage(state) ?? PLUGIN_SELECTION) };
 }
 
 function inheritance(state: LaunchFormState): { inherit_launch_env?: LaunchEnvInheritance } {
@@ -301,11 +352,14 @@ export function scheduleLaunchRequest(
 
 // The Advanced settings that differ from the defaults, for its collapsed summary.
 export function advancedOverrides(
-  state: Pick<LaunchFormState, "usageSelection" | "envEntries" | "customArgsText" | "configOverridesText">,
+  state: Pick<LaunchFormState, "envEntries" | "customArgsText" | "configOverridesText"> & {
+    usageSelection: UsageLimitSourceValue;
+    usageDefault: UsageLimitSourceValue;
+  },
   caps: LaunchCapabilities,
 ): string[] {
   const set: string[] = [];
-  if (state.usageSelection.source !== "plugin") set.push("usage");
+  if (!sameSelection(state.usageSelection, state.usageDefault)) set.push("usage");
   if (envSummary(state.envEntries)) set.push("environment");
   if (caps.supportsCustomArgs && state.customArgsText.trim()) set.push("arguments");
   if (caps.supportsConfigOverrides && state.configOverridesText.trim()) set.push("overrides");

@@ -33,6 +33,7 @@ from waypoint.backends.claude_code.models import (
 from waypoint.backends.claude_code.session_folder import follow_relocation
 from waypoint.backends.claude_code.thread_copies import CopyWatch, LiveCopySource
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
+from waypoint.backends.claude_tty import model_picker
 from waypoint.backends.claude_tty.auto_switch_back import AutoSwitchBack
 from waypoint.backends.claude_tty.byte_source import READ_LIMIT, TailedTranscript
 from waypoint.backends.claude_tty.dialog_watch import DialogWatcher, pane_target
@@ -459,6 +460,7 @@ class TranscriptTailer:
         picked in the pane."""
         if (switch := read_model_switch(record)) is not None:
             await record_model_switch(self._runtime, self._session_id, switch)
+            await self._forget_pick()
             await self._switch_back.note_switch()
             # The reply that follows announces nothing more.
             self._last_observed_base = switch.running
@@ -473,10 +475,34 @@ class TranscriptTailer:
             return
         # A pick ends the switch, the model Claude switched to included.
         updates: dict[str, Any] = {"fallback_model": None}
-        if model := model_id_for_label(self._runtime, session.backend, label):
+        own = session.model is not None and model_picker.is_own_pick(
+            session.transport_state.get(model_picker.STATE_KEY), label
+        )
+        if own:
+            # Waypoint's own switch back keeps the chosen id, which the name
+            # Claude reports does not spell.
+            self._last_observed_base = catalogue_model_id(session.model)
+            updates["resolved_model"] = self._last_observed_base
+        elif model := model_id_for_label(self._runtime, session.backend, label):
             updates["model"] = model
             updates["resolved_model"] = catalogue_model_id(model)
         await self._runtime.update_session_fields(self._session_id, **updates)
+        await self._forget_pick()
+
+    async def _forget_pick(self) -> None:
+        """Drop the names of a pick of Waypoint's once it has been reported, or
+        can no longer be."""
+        session = self._runtime.storage.get_session(self._session_id)
+        if session is None or model_picker.STATE_KEY not in session.transport_state:
+            return
+        await self._runtime.update_session_fields(
+            self._session_id,
+            transport_state={
+                key: value
+                for key, value in session.transport_state.items()
+                if key != model_picker.STATE_KEY
+            },
+        )
 
     def _note_turn(self, record: dict[str, Any]) -> None:
         """Keep the running turn's messages for a safeguard dialog over it."""
@@ -589,7 +615,7 @@ class TranscriptTailer:
                 if self._dialog_check_elapsed >= _DIALOG_POLL_INTERVAL:
                     self._dialog_check_elapsed = 0.0
                     await self.dialogs.poll()
-                    await self._switch_back.tick()
+                    self._switch_back.poll()
 
             if session.status in (SessionStatus.EXITED, SessionStatus.ERROR):
                 # One final drain in case records landed between the status

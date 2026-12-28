@@ -34,6 +34,7 @@
       "terminal_key_injection": false,
       "terminal_resizable": false,
       "supports_shell_commands": false,
+      "supports_switch_back_in_place": false,
       "supports_thread_discovery": true,
       "supports_thread_import": true,
       "supports_thread_import_model": true,
@@ -293,6 +294,7 @@
       "terminal_key_injection": false,
       "terminal_resizable": false,
       "supports_shell_commands": false,
+      "supports_switch_back_in_place": false,
       "is_fallback_for_managed_launch": false
     }
   },
@@ -329,6 +331,7 @@
       "terminal_key_injection": true,
       "terminal_resizable": false,
       "supports_shell_commands": true,
+      "supports_switch_back_in_place": true,
       "supports_thread_discovery": true,
       "supports_thread_import": true,
       "supports_thread_import_model": true,
@@ -588,6 +591,7 @@
       "terminal_key_injection": true,
       "terminal_resizable": false,
       "supports_shell_commands": true,
+      "supports_switch_back_in_place": true,
       "is_fallback_for_managed_launch": false
     }
   },
@@ -625,6 +629,7 @@
       "terminal_key_injection": false,
       "terminal_resizable": false,
       "supports_shell_commands": true,
+      "supports_switch_back_in_place": false,
       "supports_thread_discovery": true,
       "supports_thread_import": true,
       "supports_thread_import_model": false,
@@ -790,6 +795,7 @@
       "terminal_key_injection": false,
       "terminal_resizable": false,
       "supports_shell_commands": true,
+      "supports_switch_back_in_place": false,
       "is_fallback_for_managed_launch": false
     }
   },
@@ -827,6 +833,7 @@
       "terminal_key_injection": false,
       "terminal_resizable": false,
       "supports_shell_commands": true,
+      "supports_switch_back_in_place": false,
       "supports_thread_discovery": true,
       "supports_thread_import": true,
       "supports_thread_import_model": false,
@@ -1004,6 +1011,7 @@
       "terminal_key_injection": false,
       "terminal_resizable": false,
       "supports_shell_commands": true,
+      "supports_switch_back_in_place": false,
       "is_fallback_for_managed_launch": false
     }
   },
@@ -1040,6 +1048,7 @@
       "terminal_key_injection": true,
       "terminal_resizable": true,
       "supports_shell_commands": false,
+      "supports_switch_back_in_place": false,
       "supports_thread_discovery": false,
       "supports_thread_import": false,
       "supports_thread_import_model": false,
@@ -1117,6 +1126,7 @@
       "terminal_key_injection": true,
       "terminal_resizable": true,
       "supports_shell_commands": false,
+      "supports_switch_back_in_place": false,
       "is_fallback_for_managed_launch": true
     }
   }

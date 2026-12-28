@@ -250,6 +250,30 @@ class ContextCompaction(Protocol):
     self_compact_allow_rule: str | None
 
 
+class SwitchBackOutcome(StrEnum):
+    """How an in-place switch back ended."""
+
+    SWITCHED = "switched"
+    # The session was not in a state to type into; nothing was sent.
+    NOT_READY = "not_ready"
+    # The keys were sent and the model was not picked.
+    FAILED = "failed"
+
+
+@runtime_checkable
+class InPlaceSwitchBack(Protocol):
+    """A transport plugin that can put a session back on its chosen model without
+    restarting the agent. Its capability flag ``supports_switch_back_in_place``
+    is true exactly for the plugins that implement it."""
+
+    async def switch_back_in_place(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> SwitchBackOutcome:
+        """Run ``session.model`` again, keeping the process. The caller clears
+        the record's ``fallback_model`` on ``SWITCHED``."""
+        ...
+
+
 class ShellOutputUnavailable(Exception):
     """``run_shell_command`` sent the command, but the agent's stream will not, or
     may not, show it, so no output may follow. The message says why; the command

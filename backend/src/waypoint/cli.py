@@ -59,6 +59,7 @@ from waypoint.schemas import (
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import MergeStats, Storage
 from waypoint.telemetry.ingest import TelemetryIngester
+from waypoint.transports.base import RESTART_REQUIRED_DETAIL
 
 # Statuses that, by default, end a `sessions wait`: the session is idle,
 # blocked on the user, or finished. `starting`/`running`/`interrupted` are
@@ -2463,6 +2464,10 @@ class _SettingsPlan:
     model: Any = _UNSET
     effort: Any = _UNSET
     usage: tuple[str, str | None, str | None] | None = None
+    # The model op switches back without a restart where the server can.
+    switches_back_in_place: bool = False
+    # Another restart in the plan switches back, so the model needs no op.
+    model_covered: bool = False
 
     def to_public(self) -> dict[str, Any]:
         return {
@@ -2701,11 +2706,27 @@ def _build_settings_plan(
     )
     effort_changed = opts.effort is not _UNSET and opts.effort != session.get("effort")
 
+    # ── switching back without a restart ────────────────────────────────────
+    in_place = (
+        model_changed
+        and bool(session.get("fallback_model"))
+        and opts.model == session.get("model")
+        and bool(caps.get("supports_switch_back_in_place"))
+    )
+    # Any other restart relaunches with the chosen model, which switches back.
+    model_covered = in_place and (
+        restart_launch_changed or perm_changed or effort_changed
+    )
+    keeps_process = in_place and status in (
+        SessionStatus.IDLE,
+        SessionStatus.INTERRUPTED,
+    )
+
     # ── restart-count formula ───────────────────────────────────────────────
     interrupts = bool(caps.get("settings_change_interrupts_turn"))
     if interrupts:
         tune_restarts = (
-            (1 if model_changed else 0)
+            (1 if model_changed and not (model_covered or keeps_process) else 0)
             + (1 if effort_changed else 0)
             + (1 if perm_changed else 0)
         )
@@ -2815,6 +2836,8 @@ def _build_settings_plan(
         model=opts.model if model_changed else _UNSET,
         effort=opts.effort if effort_changed else _UNSET,
         usage=usage,
+        switches_back_in_place=in_place,
+        model_covered=model_covered,
     )
 
 
@@ -2824,6 +2847,8 @@ def _execute_settings_plan(
     plan: _SettingsPlan,
     applied: list[str],
     state: dict[str, Any],
+    *,
+    restart: bool,
 ) -> None:
     """Run the plan in frontend order, recording progress into ``applied``.
 
@@ -2841,8 +2866,12 @@ def _execute_settings_plan(
             state["session"] = client.set_permission_mode(
                 session_id, plan.permission_mode
             )
-        elif op == "model":
-            state["session"] = client.set_model(session_id, plan.model)
+        elif op == "model" and not plan.model_covered:
+            state["session"] = client.set_model(
+                session_id,
+                plan.model,
+                allow_restart=restart if plan.switches_back_in_place else None,
+            )
         elif op == "effort":
             state["session"] = client.set_effort(session_id, plan.effort)
         elif op == "usage_limit_source" and plan.usage is not None:
@@ -2903,8 +2932,33 @@ def _run_settings(
         applied: list[str] = []
         state: dict[str, Any] = {"session": session}
         try:
-            _execute_settings_plan(client, session_id, plan, applied, state)
+            _execute_settings_plan(
+                client, session_id, plan, applied, state, restart=restart
+            )
         except WaypointError as exc:
+            if exc.status_code == 409 and RESTART_REQUIRED_DETAIL in str(exc):
+                # The switch back could not keep the process, so it takes the
+                # same consent as any restart.
+                typer.echo(
+                    json.dumps(
+                        {
+                            "plan": {
+                                **plan.to_public(),
+                                "restart_count": plan.restart_count + 1,
+                                "warnings": [
+                                    *plan.warnings,
+                                    "The session process will restart and resume.",
+                                ],
+                            },
+                            "confirmation_required": True,
+                            "remediation": "rerun with --restart",
+                            "session": state["session"],
+                            "applied": applied,
+                        },
+                        indent=2,
+                    )
+                )
+                raise typer.Exit(code=_SETTINGS_CONFIRM_EXIT) from exc
             typer.echo(
                 json.dumps(
                     {

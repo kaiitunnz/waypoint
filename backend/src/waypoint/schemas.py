@@ -1663,6 +1663,9 @@ class SessionPermissionModeRequest(BaseModel):
 
 class SessionModelRequest(BaseModel):
     model: str | None = None
+    # False refuses a change that would restart the session, rather than making
+    # it. A client that asks before sending leaves it True.
+    allow_restart: bool = True
 
 
 class SessionEffortRequest(BaseModel):

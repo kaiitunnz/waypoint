@@ -23,13 +23,12 @@ Output is read by a transcript tailer over ``~/.claude/projects/<cwd>/
 """
 
 import asyncio
-import itertools
 import json
 import logging
 import posixpath
 import shutil
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -42,6 +41,7 @@ from pydantic import BaseModel, Field, model_validator
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.base import (
     PaneTypingSpec,
+    SwitchBackOutcome,
     TerminalAppearance,
     config_dir_for,
 )
@@ -101,7 +101,8 @@ from waypoint.backends.claude_code.threads import (
     local_claude_thread_artifacts,
 )
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
-from waypoint.backends.claude_tty import model_dialog, pane_dialog
+from waypoint.backends.claude_code.version import detect_claude_cli_version
+from waypoint.backends.claude_tty import model_dialog, model_picker, pane_dialog
 from waypoint.backends.claude_tty.byte_source import (
     ClaudeTranscriptSource,
     LocalTranscriptByteSource,
@@ -268,6 +269,7 @@ class ClaudeTtyPlugin:
         terminal_key_injection=True,
         terminal_resizable=False,
         supports_shell_commands=True,
+        supports_switch_back_in_place=True,
         cli_binary="claude",
         target_aliases=("claude_tty",),
     )
@@ -280,6 +282,8 @@ class ClaudeTtyPlugin:
         self._claude = ClaudeCodePlugin()
         self._tmux = TmuxPlugin()
         self._tailers: dict[str, _TailerRun] = {}
+        # Session id -> its automatic switch back, while one runs.
+        self._switch_backs: dict[str, asyncio.Task[None]] = {}
         # Session id -> the text of a send whose submit was not confirmed there.
         self.unsubmitted: dict[str, str] = {}
         self._pending_approvals: dict[str, PendingTtyApproval] = {}
@@ -332,7 +336,9 @@ class ClaudeTtyPlugin:
         )
 
     async def shutdown(self, runtime: "SessionRuntime") -> None:
-        return None
+        for task in list(self._switch_backs.values()):
+            await cancel_and_wait(task)
+        self._switch_backs.clear()
 
     def create_context_usage_source(
         self, session: SessionRecord, runtime: "SessionRuntime"
@@ -623,12 +629,35 @@ class ClaudeTtyPlugin:
     def auto_switch_back_enabled(self, runtime: "SessionRuntime") -> bool:
         return self._config(runtime).auto_switch_back
 
-    def can_type_into(self, session_id: str) -> bool:
-        """Whether no approval is pending and no send is left unsubmitted."""
-        return (
-            session_id not in self._pending_approvals
-            and session_id not in self.unsubmitted
+    async def switch_back_in_place(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> SwitchBackOutcome:
+        """Pick the chosen model in the ``/model`` selector, for the session
+        only, so the process and its background tasks keep running."""
+        if session.model is None:
+            return SwitchBackOutcome.NOT_READY
+        launch_target = runtime._find_launch_target(session.launch_target_id)
+        version = await asyncio.to_thread(
+            detect_claude_cli_version,
+            self._config(runtime).local_bin
+            or self._claude.capabilities.cli_binary
+            or "claude",
+            launch_target,
         )
+        return await self._pane_transport(runtime, session).switch_model_in_place(
+            session, model_picker.model_target(session.model, version)
+        )
+
+    def start_switch_back(
+        self, session_id: str, attempt: Callable[[], Coroutine[Any, Any, None]]
+    ) -> None:
+        """Run the session's automatic switch back beside its tailer, which goes
+        on reading the transcript and so the session's status. One at a time."""
+        running = self._switch_backs.get(session_id)
+        if running is None or running.done():
+            self._switch_backs[session_id] = asyncio.create_task(
+                attempt(), name=f"switch-back-{session_id}"
+            )
 
     def _launch_command_args(
         self, runtime: "SessionRuntime", launch_args: list[str], session_id: str
@@ -646,8 +675,7 @@ class ClaudeTtyPlugin:
         # Has Claude's safeguards switch models without stopping to ask.
         settings: dict[str, Any] = {"switchModelsOnFlag": True}
         model = next(
-            (v for flag, v in itertools.pairwise(launch_args) if flag == "--model"),
-            None,
+            (v for flag, v in pairwise(launch_args) if flag == "--model"), None
         )
         # The ``/model`` selector always lists the aliases' models, and another
         # one only while it runs, so name the chosen one as a row of its own.
@@ -1112,6 +1140,9 @@ class ClaudeTtyPlugin:
         thread_id: str | None = state.get("thread_id")
 
         if session.status != SessionStatus.EXITED:
+            if model_picker.STATE_KEY in state:
+                transport = self._pane_transport(runtime, session)
+                await transport.close_interrupted_pick(session.id)
             # Boot-time restore: pane should still be running.  Start the
             # tailer at the current end of the transcript so we don't replay
             # records that are already in the event DB, unless the process has

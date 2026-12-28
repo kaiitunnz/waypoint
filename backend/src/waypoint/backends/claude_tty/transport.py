@@ -17,12 +17,14 @@ Thin subclass of ``TmuxTransport`` that overrides:
   plugin singleton (``ClaudeTtyPlugin``).
 - ``answer_model_dialog`` does the same for a safeguard dialog's card, and
   ``send_input`` first removes the text a stopped turn left in the composer.
+- ``switch_model_in_place`` picks a model in the ``/model`` selector for the
+  session only, keeping the process.
 """
 
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
@@ -30,11 +32,14 @@ from fastapi import HTTPException, status
 
 from waypoint.attachments import ResolvedAttachment
 from waypoint.backends.approvals import is_approve_decision
-from waypoint.backends.base import PaneSubmitConfirming
+from waypoint.backends.base import PaneSubmitConfirming, SwitchBackOutcome
+from waypoint.backends.claude_code.model_fallback import model_label
+from waypoint.backends.claude_code.models import catalogue_model_id
 from waypoint.backends.claude_code.pane_input import CLAUDE_PANE_TYPING
-from waypoint.backends.claude_tty import model_dialog, pane_dialog
+from waypoint.backends.claude_tty import model_dialog, model_picker, pane_dialog
 from waypoint.backends.claude_tty.dialog_watch import PendingTtyApproval
 from waypoint.backends.claude_tty.pane_polls import DEEP_CAPTURE_LINE
+from waypoint.backends.events import mark_important
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.transport import TmuxTransport
 from waypoint.schemas import EventRecord, SessionRecord, SessionStatus
@@ -94,6 +99,7 @@ _CLEAR_UNFOLLOWED_NOTE = (
     "replies after it may not appear here."
 )
 _TURN_IN_FLIGHT = frozenset({SessionStatus.RUNNING, SessionStatus.WAITING_INPUT})
+_IDLE = frozenset({SessionStatus.IDLE, SessionStatus.INTERRUPTED})
 
 
 def _refused_reply(detail: str) -> HTTPException:
@@ -251,6 +257,140 @@ class ClaudeTtyTransport(TmuxTransport):
             },
         )
         return typed
+
+    async def switch_model_in_place(
+        self, session: SessionRecord, target: model_picker.ModelTarget
+    ) -> SwitchBackOutcome:
+        """Pick ``target``, the chosen model, in the ``/model`` selector for this
+        session only, and clear the session's ``fallback_model``. Types nothing
+        unless the session is idle at an empty input box, and leaves no selector
+        open."""
+        pane = self._target(session)
+        async with self._input_lock(session):
+            fresh = self._runtime.storage.get_session(session.id)
+            if fresh is None or fresh.model != target.model:
+                return SwitchBackOutcome.NOT_READY
+            if fresh.fallback_model is None:
+                # A pick ahead of this one in the lock switched back.
+                return SwitchBackOutcome.SWITCHED
+            try:
+                if not await self._ready_to_pick(session.id, pane):
+                    return SwitchBackOutcome.NOT_READY
+            except TmuxError:
+                return SwitchBackOutcome.NOT_READY
+            if not await self._pick_model(session.id, pane, target):
+                return SwitchBackOutcome.FAILED
+            fresh = self._runtime.storage.get_session(session.id)
+            if fresh is not None and fresh.fallback_model is not None:
+                await self._runtime.update_session_fields(
+                    session.id, fallback_model=None, resolved_model=None
+                )
+            label = model_label(self._runtime, session.backend, target.model)
+            await self._runtime.record_system_event(
+                session.id,
+                f"Switched back to {label}",
+                metadata=mark_important(
+                    {
+                        "method": "model.switch_back",
+                        "current_model": catalogue_model_id(target.model),
+                    }
+                ),
+            )
+            return SwitchBackOutcome.SWITCHED
+
+    async def _pick_model(
+        self, session_id: str, pane: str, target: model_picker.ModelTarget
+    ) -> bool:
+        # Stored before the first key, so a restarted backend knows to close what
+        # the pick left open.
+        await self._store_pick(session_id, model_picker.pick_names(target, None))
+        pressed = False
+
+        async def on_press(row: pane_dialog.ModelRow) -> None:
+            nonlocal pressed
+            await self._store_pick(
+                session_id, model_picker.pick_names(target, row), pressed=True
+            )
+            pressed = True
+
+        try:
+            picked = await model_picker.pick_for_session(
+                self.adapter,
+                pane,
+                target,
+                still_idle=lambda: self._is_idle(session_id),
+                on_press=on_press,
+            )
+        except TmuxError:
+            picked = False
+        if not picked:
+            with suppress(TmuxError):
+                await model_picker.close(self.adapter, pane)
+            # A pick key that was sent may still be reported in the transcript.
+            if not pressed:
+                await self._store_pick(session_id, None)
+        return picked
+
+    async def close_interrupted_pick(self, session_id: str) -> None:
+        """At boot, finish what a pick this process did not: take the switch the
+        pane already reports, else close what the pick left open."""
+        session = self._runtime.storage.get_session(session_id)
+        if session is None:
+            return
+        state = session.transport_state.get(model_picker.STATE_KEY)
+        if not isinstance(state, dict):
+            return
+        pane = self._target(session)
+        async with self._input_lock(session):
+            with suppress(TmuxError):
+                if state.get("pressed") and pane_dialog.shows_session_pick(
+                    await self.adapter.capture_snapshot(pane), state.get("names", [])
+                ):
+                    await self._runtime.update_session_fields(
+                        session_id, fallback_model=None, resolved_model=None
+                    )
+                else:
+                    await model_picker.close(self.adapter, pane)
+            await self._store_pick(session_id, None)
+
+    def _is_idle(self, session_id: str) -> bool:
+        """Whether no turn is running: idle, or stopped by the human."""
+        session = self._runtime.storage.get_session(session_id)
+        return session is not None and session.status in _IDLE
+
+    async def _ready_to_pick(self, session_id: str, pane: str) -> bool:
+        """Whether a command typed now would reach an idle Claude and nothing
+        else."""
+        if not self._is_idle(session_id):
+            return False
+        if session_id in self._plugin._pending_approvals:
+            return False
+        snapshot = await self.adapter.capture_snapshot(pane)
+        typed = pane_dialog.composer_input(snapshot)
+        if typed is None or not typed.clear:
+            return False
+        # Forgets an earlier send's text, which an empty box no longer holds.
+        self._holds_stranded(session_id, typed)
+        return pane_dialog.shows_idle_composer(
+            snapshot
+        ) and not pane_dialog.shows_blocking_dialog(snapshot)
+
+    async def _store_pick(
+        self, session_id: str, names: list[str] | None, *, pressed: bool = False
+    ) -> None:
+        """Record the names a pick under way may be reported by, and whether the
+        key that picks was sent; None clears it."""
+        session = self._runtime.storage.get_session(session_id)
+        if session is None:
+            return
+        state = {
+            key: value
+            for key, value in session.transport_state.items()
+            if key != model_picker.STATE_KEY
+        }
+        if names is not None:
+            state[model_picker.STATE_KEY] = {"names": names, "pressed": pressed}
+        await self._runtime.update_session_fields(session_id, transport_state=state)
 
     async def answer_model_dialog(
         self,

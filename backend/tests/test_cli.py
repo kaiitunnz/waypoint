@@ -4934,3 +4934,132 @@ def test_inbox_post_attach_missing_file_fails_before_upload(
     assert result.exit_code != 0
     assert "not a readable file" in result.output
     assert "uploads" not in captured
+
+
+_TTY_CAPS = {
+    "supports_set_model_with_restart": True,
+    "supports_set_effort_with_restart": True,
+    "settings_change_interrupts_turn": True,
+}
+
+
+def _switch_back_handler(
+    state: dict[str, Any],
+    *,
+    status: str = "idle",
+    in_place: bool = True,
+    refuses: bool = False,
+) -> Any:
+    base = _launch_capable_handler(
+        state,
+        backend="claude_code",
+        transport="claude_tty",
+        status=status,
+        extra_caps={**_TTY_CAPS, "supports_switch_back_in_place": in_place},
+        session_fields={"model": "opus", "fallback_model": "claude-opus-5"},
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if refuses and request.url.path == "/api/sessions/s1/model":
+            state["model_body"] = json.loads(request.content)
+            return httpx.Response(409, json={"detail": "restart-required"})
+        return base(request)
+
+    return handler
+
+
+def _switch_back(
+    monkeypatch: pytest.MonkeyPatch, handler: Any, tmp_path: Path, *args: str
+) -> Any:
+    monkeypatch.setattr("waypoint.cli.WaypointClient", _fake_client_factory(handler))
+    return _settings_invoke(tmp_path, "--model", "opus", *args)
+
+
+def test_sessions_settings_switches_back_without_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state: dict[str, Any] = {}
+
+    result = _switch_back(monkeypatch, _switch_back_handler(state), tmp_path)
+
+    assert result.exit_code == 0, result.output
+    assert state["model_body"] == {"model": "opus", "allow_restart": False}
+    assert json.loads(result.stdout)["plan"]["restart_count"] == 0
+    assert json.loads(result.stdout)["plan"]["warnings"] == []
+
+
+def test_sessions_settings_asks_when_the_switch_back_needs_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state: dict[str, Any] = {}
+    handler = _switch_back_handler(state, refuses=True)
+
+    refused = _switch_back(monkeypatch, handler, tmp_path)
+
+    assert refused.exit_code == 4, refused.output
+    payload = json.loads(refused.stdout)
+    assert payload["remediation"] == "rerun with --restart"
+    assert payload["plan"]["restart_count"] == 1
+    assert payload["applied"] == []
+
+
+def test_sessions_settings_restart_allows_the_switch_back_to_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state: dict[str, Any] = {}
+
+    result = _switch_back(
+        monkeypatch, _switch_back_handler(state), tmp_path, "--restart"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert state["model_body"] == {"model": "opus", "allow_restart": True}
+
+
+def test_sessions_settings_does_not_switch_back_over_a_running_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state: dict[str, Any] = {}
+
+    result = _switch_back(
+        monkeypatch, _switch_back_handler(state, status="running"), tmp_path
+    )
+
+    assert result.exit_code == 4, result.output
+    assert json.loads(result.stdout)["plan"]["will_interrupt_turn"] is True
+    assert "model_body" not in state
+
+
+def test_sessions_settings_another_restart_covers_the_switch_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state: dict[str, Any] = {}
+
+    result = _switch_back(
+        monkeypatch,
+        _switch_back_handler(state),
+        tmp_path,
+        "--effort",
+        "high",
+        "--restart",
+    )
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["plan"]["restart_count"] == 1
+    assert payload["applied"] == ["model", "effort"]
+    assert "model_body" not in state
+
+
+def test_sessions_settings_without_in_place_switch_back_needs_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state: dict[str, Any] = {}
+    handler = _switch_back_handler(state, in_place=False)
+
+    refused = _switch_back(monkeypatch, handler, tmp_path)
+    assert refused.exit_code == 4, refused.output
+
+    applied = _switch_back(monkeypatch, handler, tmp_path, "--restart")
+    assert applied.exit_code == 0, applied.output
+    assert state["model_body"] == {"model": "opus"}

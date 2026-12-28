@@ -137,6 +137,11 @@ class TransportCapabilities(_FrozenModel):
     # ``backends/base.py``): the ``!`` of the agent's own UI. The frontend offers
     # shell mode in the composer only where it is set.
     supports_shell_commands: bool = False
+    # The transport can run the chosen model again without restarting the agent
+    # (``InPlaceSwitchBack`` in ``backends/base.py``), after the agent switched
+    # models by itself. It may still refuse, so a client sends the change with a
+    # restart disallowed and asks before one.
+    supports_switch_back_in_place: bool = False
     is_fallback_for_managed_launch: bool = False
 
 
@@ -209,6 +214,8 @@ class BackendCapabilities(_FrozenModel):
     terminal_resizable: bool = False
     # Mirrors TransportCapabilities.
     supports_shell_commands: bool = False
+    # Mirrors TransportCapabilities.
+    supports_switch_back_in_place: bool = False
     supports_thread_discovery: bool = False
     supports_thread_import: bool = False
     # The agent consumes a durable model selection at thread import; drives the
@@ -329,6 +336,7 @@ class BackendCapabilities(_FrozenModel):
             terminal_key_injection=self.terminal_key_injection,
             terminal_resizable=self.terminal_resizable,
             supports_shell_commands=self.supports_shell_commands,
+            supports_switch_back_in_place=self.supports_switch_back_in_place,
             is_fallback_for_managed_launch=self.is_fallback_for_managed_launch,
         )
 

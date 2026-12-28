@@ -53,8 +53,10 @@ from waypoint.backends.base import (
     ContextUsageRebasing,
     DefaultConfigDirProviding,
     FreshThreadRestarting,
+    InPlaceSwitchBack,
     ShellCommands,
     ShellOutputUnavailable,
+    SwitchBackOutcome,
     config_dir_for,
 )
 from waypoint.backends.capabilities import BackendCapabilities
@@ -188,6 +190,7 @@ from waypoint.telemetry.summarizer import CodingAgentSummarizer, build_nl_reques
 from waypoint.transports import (
     InputBlockedError,
     InputNotSubmittedError,
+    RestartRequiredError,
     TransportAdapter,
 )
 from waypoint.usage_providers import UsageProviderService, profile_default
@@ -5104,7 +5107,13 @@ class SessionRuntime:
             },
         )
 
-    async def set_model(self, session_id: str, model: str | None) -> SessionRecord:
+    async def set_model(
+        self, session_id: str, model: str | None, *, allow_restart: bool = True
+    ) -> SessionRecord:
+        """Change the session's model. A pick of the chosen model while the agent
+        runs another switches back, in place where the transport can. Without
+        ``allow_restart`` a change that would restart the session raises
+        ``RestartRequiredError`` instead."""
         session = self.require_drivable(session_id)
         cleaned = model.strip() if isinstance(model, str) and model.strip() else None
         plugin = self.registry.plugin_for(session)
@@ -5118,7 +5127,7 @@ class SessionRuntime:
                 detail=f"model selection is not supported for {session.backend}",
             )
         async with self._keep_read(session_id):
-            await plugin.apply_model(self, session, cleaned)
+            await self._apply_model(plugin, session, cleaned, allow_restart)
         # Read again: Claude may have switched while the model was applied.
         self.storage.update_session(
             session_id, model=cleaned, **self.get_session(session_id).leaving_fallback()
@@ -5134,6 +5143,39 @@ class SessionRuntime:
         updated = self.get_session(session_id)
         await self.broadcast_session_list()
         return updated
+
+    async def _apply_model(
+        self,
+        plugin: BackendPlugin,
+        session: SessionRecord,
+        model: str | None,
+        allow_restart: bool,
+    ) -> None:
+        outcome: SwitchBackOutcome | None = None
+        switching_back = session.fallback_model is not None and model == session.model
+        if switching_back and isinstance(plugin, InPlaceSwitchBack):
+            outcome = await plugin.switch_back_in_place(self, session)
+            if outcome is SwitchBackOutcome.SWITCHED:
+                return
+            session = self.get_session(session.id)
+        caps = plugin.capabilities
+        if (
+            not allow_restart
+            and caps.supports_set_model_with_restart
+            and (model != session.model or session.fallback_model is not None)
+        ):
+            raise RestartRequiredError(attempted=outcome is SwitchBackOutcome.FAILED)
+        await plugin.apply_model(self, session, model)
+
+    async def record_system_event(
+        self,
+        session_id: str,
+        text: str,
+        status: SessionStatus | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Add a note of Waypoint's own to the session's transcript."""
+        await self._record_system_event(session_id, text, status, metadata)
 
     async def set_effort(self, session_id: str, effort: str | None) -> SessionRecord:
         session = self.require_drivable(session_id)

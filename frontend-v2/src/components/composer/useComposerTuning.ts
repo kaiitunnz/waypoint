@@ -10,7 +10,6 @@ import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
 import {
   modelFallback,
   restartQuestion,
-  switchBackRestartCost,
   switchesBackInPlace,
   type SwitchBackQuestion,
 } from "@waypoint/web-core/session/modelFallback";
@@ -100,8 +99,7 @@ export function useComposerTuning({ host, token, session, catalog, agentName, on
     fallback,
     options: tuningOptions(input),
     draft,
-    // What a restart to switch back does to the session now.
-    switchBackCost: session ? switchBackRestartCost(session) : null,
+    session,
     busy: actions.busy,
     defaultEffort: models.defaultEffort,
     open: openedBy !== null,

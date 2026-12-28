@@ -89,9 +89,14 @@ export function modelPickIsNoop(session: SessionRecord, model: string | null): b
   return model === (session.model ?? null) && !session.fallback_model;
 }
 
+// Whether a turn runs or waits on the person, which a restart would cut off.
+export function isTurnInFlight(session: SessionRecord): boolean {
+  return session.status === "running" || session.status === "waiting_input";
+}
+
 export function changeInterruptsTurn(session: SessionRecord, catalog: BackendCatalog): boolean {
   const interrupts = catalog.byId(session.backend)?.capabilities.settings_change_interrupts_turn;
-  return Boolean(interrupts) && (session.status === "running" || session.status === "waiting_input");
+  return Boolean(interrupts) && isTurnInFlight(session);
 }
 
 export function interruptPrompt(field: string): string {

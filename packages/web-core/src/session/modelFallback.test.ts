@@ -11,8 +11,9 @@ import {
   offersSwitchBack,
   sendSettingsModel,
   sendSwitchBack,
+  settingsRestartQuestion,
   settingsSwitchBack,
-  stagesSwitchBackAlone,
+  stagedSwitchBackCost,
   switchBackQuestion,
   switchesBackInPlace,
 } from "./modelFallback";
@@ -133,20 +134,56 @@ describe("switching back in place", () => {
   });
 });
 
-describe("stagesSwitchBackAlone", () => {
+describe("stagedSwitchBackCost", () => {
   const picks = { mode: null, model: "opus", effort: null };
   const chosen = modelFallback(session(), restarting, MODELS)?.chosen;
 
-  it("is the chosen model staged by itself", () => {
-    expect(stagesSwitchBackAlone(picks, chosen)).toBe(true);
+  it("says what a staged switch back costs as the session is now", () => {
+    expect(stagedSwitchBackCost(session(), picks, chosen)).toBe(
+      "Its background tasks end, and the session resumes with the new settings.",
+    );
+    expect(stagedSwitchBackCost(session({ status: "running" }), picks, chosen)).toBe(
+      "The current turn is interrupted, its background tasks end, and the session resumes with the new settings.",
+    );
   });
 
-  it("is not a change of anything more, or one while the chosen model runs", () => {
-    expect(stagesSwitchBackAlone({ ...picks, effort: "high" }, chosen)).toBe(false);
-    expect(stagesSwitchBackAlone({ ...picks, mode: "plan" }, chosen)).toBe(false);
-    expect(stagesSwitchBackAlone({ ...picks, model: "haiku" }, chosen)).toBe(false);
-    expect(stagesSwitchBackAlone({ ...picks, model: null }, chosen)).toBe(false);
-    expect(stagesSwitchBackAlone(picks, undefined)).toBe(false);
+  it("is null for a change of anything more, or one while the chosen model runs", () => {
+    for (const other of [{ effort: "high" }, { mode: "plan" }, { model: "haiku" }, { model: null }]) {
+      expect(stagedSwitchBackCost(session(), { ...picks, ...other }, chosen)).toBeNull();
+    }
+    expect(stagedSwitchBackCost(session(), picks, undefined)).toBeNull();
+    expect(stagedSwitchBackCost(null, picks, chosen)).toBeNull();
+  });
+});
+
+describe("settingsRestartQuestion", () => {
+  const draft = { switchBack: true, model: "opus", modelChanged: true, apply: "restart" as const, restarts: 1 };
+  const running = session({ status: "running" });
+
+  it("asks the restart question where switching back is all that restarts", () => {
+    expect(settingsRestartQuestion(running, keeping, draft, "Opus 5.6")).toBe(
+      "Restart Claude Code with Opus 5.6? The current turn is interrupted, its background tasks end, and the session resumes with the new settings.",
+    );
+    // A backend without the in-place switch restarts between turns too.
+    expect(settingsRestartQuestion(session(), restarting, { ...draft, apply: "none" }, "Opus 5.6")).toBe(
+      "Restart Claude Code with Opus 5.6? Its background tasks end, and the session resumes with the new settings.",
+    );
+  });
+
+  it("leaves every other apply its general warnings", () => {
+    for (const other of [
+      { apply: "in-place" as const, restarts: 0 },
+      { apply: "covered" as const },
+      { restarts: 2 },
+      // An interface switch holds the model back and is the one restart.
+      { modelChanged: false },
+      { model: "haiku" },
+      { switchBack: false },
+    ]) {
+      expect(settingsRestartQuestion(running, keeping, { ...draft, ...other }, "Opus 5.6")).toBeNull();
+    }
+    expect(settingsRestartQuestion(running, inline, { ...draft, apply: "none" }, "Opus 5.6")).toBeNull();
+    expect(settingsRestartQuestion(null, keeping, draft, "Opus 5.6")).toBeNull();
   });
 });
 

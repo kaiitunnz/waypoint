@@ -20,6 +20,7 @@ import {
   modelFallback,
   modelRestarts,
   sendSettingsModel,
+  settingsRestartQuestion,
   settingsSwitchBack,
 } from "../session/modelFallback";
 import type {
@@ -48,6 +49,7 @@ import {
   type SettingsChanged,
 } from "../session/settingsChanged";
 import { settingsErrorMessage, shownApplyError } from "../session/settingsFields";
+import { isTurnInFlight } from "../session/tuning";
 import type { UsageLimitSourceValue } from "../usageLimitSource";
 
 // Editing model for an existing (redacted) env key. Its stored value is never
@@ -644,20 +646,38 @@ export function useSessionSettings(
       }
     }
     const restartCount = (restartLaunchChanged ? 1 : 0) + tuneRestarts;
-    const running = live?.status === "running" || live?.status === "waiting_input";
-    const willInterruptTurn = restartCount > 0 && running;
+    const willInterruptTurn = restartCount > 0 && Boolean(live && isTurnInFlight(live));
+    // A switch back that alone restarts the session says what that costs.
+    const switchBackQuestion = catalog
+      ? settingsRestartQuestion(
+          live,
+          catalog,
+          {
+            switchBack: switchesBack(modelPick, fallbackModel),
+            model,
+            modelChanged,
+            apply: switchBack,
+            restarts: restartCount,
+          },
+          chosenLabel,
+        )
+      : null;
 
-    if (transportChanged) {
-      warnings.push("The session will be restarted, keeping its conversation.");
-    } else if (restartCount > 1) {
-      warnings.push(
-        `Applying these changes will restart the session ${restartCount} times and resume it.`,
-      );
-    } else if (restartCount === 1) {
-      warnings.push("The session process will restart and resume.");
-    }
-    if (willInterruptTurn) {
-      warnings.push("The current turn will be interrupted.");
+    if (switchBackQuestion) {
+      warnings.push(switchBackQuestion);
+    } else {
+      if (transportChanged) {
+        warnings.push("The session will be restarted, keeping its conversation.");
+      } else if (restartCount > 1) {
+        warnings.push(
+          `Applying these changes will restart the session ${restartCount} times and resume it.`,
+        );
+      } else if (restartCount === 1) {
+        warnings.push("The session process will restart and resume.");
+      }
+      if (willInterruptTurn) {
+        warnings.push("The current turn will be interrupted.");
+      }
     }
     if (profileChanged) {
       warnings.push(
@@ -682,6 +702,11 @@ export function useSessionSettings(
     profileChanged,
     live,
     switchBack,
+    catalog,
+    modelPick,
+    fallbackModel,
+    model,
+    chosenLabel,
     dirty,
     usageLimitSourceChanged,
     usagePick,

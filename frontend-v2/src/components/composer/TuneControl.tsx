@@ -3,7 +3,7 @@
 import { useId, type RefObject } from "react";
 
 import { effortLabel } from "@waypoint/web-core/modelDisplay";
-import { stagesSwitchBackAlone } from "@waypoint/web-core/session/modelFallback";
+import { stagedSwitchBackCost } from "@waypoint/web-core/session/modelFallback";
 import { interruptPrompt, pendingRestartLabel, tuningSummary } from "@waypoint/web-core/session/tuning";
 
 import { RunningModel } from "@/components/session/RunningModel";
@@ -36,9 +36,8 @@ export function TuneControl({ tuning, triggerRef, agentName, disabled, focus }: 
   const summary = tuningSummary(input, options);
   const parts = summary.length > 0 ? summary : ["Settings"];
   const restartBusy = busy.mode || busy.model || busy.effort;
-  // A staged switch back and nothing else says what it costs; any other staged change keeps the usual words.
   const restartEffect =
-    (stagesSwitchBackAlone(draft.pending, fallback?.chosen) ? tuning.switchBackCost : null) ??
+    stagedSwitchBackCost(tuning.session, draft.pending, fallback?.chosen) ??
     "The current turn is interrupted and the session resumes with the new settings.";
 
   async function applyRestart() {

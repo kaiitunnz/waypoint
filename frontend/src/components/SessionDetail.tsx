@@ -72,9 +72,8 @@ import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
 import {
   modelFallback,
   restartQuestion,
-  stagesSwitchBackAlone,
+  stagedSwitchBackCost,
   switchBackQuestion,
-  switchBackRestartCost,
   switchesBackInPlace,
 } from "@waypoint/web-core/session/modelFallback";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
@@ -2538,9 +2537,7 @@ const ReplyComposer = memo(function ReplyComposer({
     onSwitchBack,
   );
   const restartLabel = pendingRestartLabel(tuning, modeOptions, modelEntries);
-  // What the staged restart does where it only switches back; null for any other staged change.
-  const switchBackCost =
-    session && stagesSwitchBackAlone(tuning.pending, fallback?.chosen) ? switchBackRestartCost(session) : null;
+  const switchBackCost = stagedSwitchBackCost(session, tuning.pending, fallback?.chosen);
   const restartBusy = modeBusy || modelBusy || effortBusy;
   const applyPendingRestart = async () => {
     setTuneOpen(false);

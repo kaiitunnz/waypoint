@@ -3,13 +3,13 @@
 // process where the transport can.
 
 import { isRestartRequired } from "../api";
-import type { BackendCatalog } from "../backends";
+import { humaniseBackend, type BackendCatalog } from "../backends";
 import { findModelOption } from "../launch/models";
 import { formatResolvedModelLabel } from "../modelDisplay";
 import type { BackendModelOption, SessionRecord } from "../types";
 
 import { isExitedSession } from "./send";
-import { changeInterruptsTurn, interruptPrompt, restartFields, type StagedPicks } from "./tuning";
+import { changeInterruptsTurn, interruptPrompt, isTurnInFlight, restartFields, type StagedPicks } from "./tuning";
 
 export interface ModelFallback {
   // What a pick of the chosen model sends.
@@ -131,8 +131,8 @@ export async function sendSettingsModel(
 }
 
 // What a restart to switch back does to the session as it is now.
-export function switchBackRestartCost(session: SessionRecord): string {
-  return session.status === "running" || session.status === "waiting_input"
+function switchBackRestartCost(session: SessionRecord): string {
+  return isTurnInFlight(session)
     ? "The current turn is interrupted, its background tasks end, and the session resumes with the new settings."
     : "Its background tasks end, and the session resumes with the new settings.";
 }
@@ -146,10 +146,33 @@ export function restartQuestion(session: SessionRecord, agentName: string, chose
   };
 }
 
-// Whether the picks staged for a restart are a switch back and nothing else. `chosen` is the chosen
-// model while another runs, as `modelFallback` names it.
-export function stagesSwitchBackAlone(pending: StagedPicks, chosen: string | undefined): boolean {
-  return chosen !== undefined && pending.model === chosen && pending.mode === null && pending.effort === null;
+// What applying staged picks costs where they only switch back; null for any other staged change.
+// `chosen` is the chosen model while another runs, as `modelFallback` names it.
+export function stagedSwitchBackCost(
+  session: SessionRecord | null,
+  pending: StagedPicks,
+  chosen: string | undefined,
+): string | null {
+  if (!session || chosen === undefined || pending.model !== chosen || pending.mode !== null || pending.effort !== null) {
+    return null;
+  }
+  return switchBackRestartCost(session);
+}
+
+// The restart question a settings form shows in place of its general restart warnings, where
+// switching back is all that restarts the session; null otherwise.
+export function settingsRestartQuestion(
+  session: SessionRecord | null,
+  catalog: BackendCatalog,
+  // `switchBack`: the pick was made while another model runs. `restarts`: how many the apply makes.
+  draft: { switchBack: boolean; model: string | null; modelChanged: boolean; apply: SwitchBackApply; restarts: number },
+  chosenLabel: string,
+): string | null {
+  if (!session || !draft.switchBack || draft.model !== (session.model ?? null)) return null;
+  // The one restart has to be the model's, on a transport that changes it by restarting.
+  if (draft.restarts !== 1 || !modelRestarts(draft.modelChanged, draft.apply)) return null;
+  if (!restartFields(session, catalog).model) return null;
+  return restartQuestion(session, humaniseBackend(session.backend, catalog), chosenLabel).detail;
 }
 
 // What a switch back asks first, as a pick of a model does: the restart, or cutting off the

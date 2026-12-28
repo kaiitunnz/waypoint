@@ -1,8 +1,95 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { assistantSettingsControls } from "./useSessionSettings";
+import { ApiError, fetchSession, setSessionModel } from "../api";
+import { buildCatalog } from "../backends";
+import type { BackendDescriptor, SessionRecord } from "../types";
+import { assistantSettingsControls, useSessionSettings, type SessionSettingsController } from "./useSessionSettings";
+
+vi.mock("../api", async (original) => ({
+  ...(await original<typeof import("../api")>()),
+  fetchSession: vi.fn(),
+  setSessionModel: vi.fn(),
+}));
+// The form counts a change only once it has loaded, by effects a static render does not run, so the
+// model reads as the one changed field.
+vi.mock("../session/settingsChanged", async (original) => ({
+  ...(await original<typeof import("../session/settingsChanged")>()),
+  settingsChanged: () => ({
+    title: false,
+    transport: false,
+    profile: false,
+    permission: false,
+    model: true,
+    effort: false,
+    usage: false,
+    args: false,
+    config: false,
+    env: false,
+  }),
+}));
 
 const accountProfilesFor = () => [];
+
+const switched = {
+  id: "s1",
+  backend: "claude_code",
+  transport: "claude_tty",
+  status: "idle",
+  model: "opus",
+  fallback_model: "claude-opus-5",
+} as SessionRecord;
+
+const catalog = buildCatalog([
+  {
+    id: "claude_code",
+    transport_id: "claude_tty",
+    supported_transports: ["claude_tty"],
+    agent_capabilities: {},
+    transport_capabilities: {
+      supports_set_model_with_restart: true,
+      supports_switch_back_in_place: true,
+      settings_change_interrupts_turn: true,
+    },
+    capabilities: {},
+  } as unknown as BackendDescriptor,
+]);
+
+// The form once the chosen model has been picked again.
+function pickedBack(session: SessionRecord, confirmRestart = vi.fn(() => false)) {
+  let controller: SessionSettingsController | null = null;
+  let picked = false;
+  function Probe() {
+    controller = useSessionSettings({ host: "h", token: "t", open: true, session, catalog, confirmRestart });
+    if (!picked) {
+      picked = true;
+      controller.setModel("opus");
+    }
+    return null;
+  }
+  renderToStaticMarkup(createElement(Probe));
+  return { controller: controller as unknown as SessionSettingsController, confirmRestart };
+}
+
+describe("a settings form's switch back", () => {
+  it("shows the restart question in place of the general warnings during a turn", () => {
+    const { controller } = pickedBack({ ...switched, status: "running" });
+    expect(controller.plan.warnings).toEqual([
+      "Restart Claude Code with opus? The current turn is interrupted, its background tasks end, and the session resumes with the new settings.",
+    ]);
+  });
+
+  it("asks about the session as it stands once refused, not as the form opened", async () => {
+    vi.mocked(setSessionModel).mockRejectedValueOnce(new ApiError("restart-required", 409));
+    vi.mocked(fetchSession).mockResolvedValue({ ...switched, status: "running" });
+    const { controller, confirmRestart } = pickedBack(switched);
+    expect(controller.plan.warnings).toEqual([]);
+    await expect(controller.apply()).resolves.toBe(false);
+    expect(fetchSession).toHaveBeenCalledWith("h", "t", "s1");
+    expect(confirmRestart).toHaveBeenCalledWith(expect.objectContaining({ status: "running" }), "opus");
+  });
+});
 
 describe("assistantSettingsControls", () => {
   it("passes a switch and an attach through to the assistant's lifecycle", async () => {

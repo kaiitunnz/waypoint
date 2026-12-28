@@ -17,6 +17,7 @@ genuine data gap).
 """
 
 import json
+from collections import defaultdict
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -315,14 +316,13 @@ def current_limit_snapshots(
         TelemetryFactKind.LIMIT_SNAPSHOT, ALL_TIME_RANGE, flt
     )
     latest: dict[tuple[str, str, str], dict[str, Any]] = {}
-    profile_labels: dict[tuple[str, str], list[str]] = {}
+    profile_labels: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
     for row in rows:
         if not _is_real_account(row["account_key"]):
             continue
         account_group = (row["backend"], row["account_key"])
-        profile_labels.setdefault(account_group, []).append(
-            row["profile_label"] or "Default"
-        )
+        if label := row["profile_label"]:
+            profile_labels[account_group].append(label)
         key = (*account_group, row["window_id"])
         existing = latest.get(key)
         if existing is None or row["occurred_at"] > existing["occurred_at"]:
@@ -806,16 +806,15 @@ def _limits_series(
     storage: Storage, rng: TelemetryRange, flt: TelemetryFilter, settings: Settings
 ) -> list[LimitSeries]:
     groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
-    profile_labels: dict[tuple[str, str], list[str]] = {}
+    profile_labels: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
     for row in storage.telemetry.query_facts(
         TelemetryFactKind.LIMIT_SNAPSHOT, rng, flt
     ):
         if not _is_real_account(row["account_key"]):
             continue
         account_group = (row["backend"], row["account_key"])
-        profile_labels.setdefault(account_group, []).append(
-            row["profile_label"] or "Default"
-        )
+        if label := row["profile_label"]:
+            profile_labels[account_group].append(label)
         key = (*account_group, row["window_id"])
         groups.setdefault(key, []).append(row)
 

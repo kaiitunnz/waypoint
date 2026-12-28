@@ -95,11 +95,12 @@ used it.
 Rate-limit snapshots are grouped by **account**, not session — a 5-hour or weekly
 window is shared by every session on that account (two profiles can resolve to
 the same account). The grouping key is a **pseudonymous digest**; the account is
-labeled by its user-chosen profile name ("Default", or e.g. "nus"), never a raw
-OAuth email or org. The provider-derived account label is shown only when
-`telemetry_local_labels` is enabled (an explicit opt-in). Limit data is
-account-wide, so the limit card is hidden whenever a session-scoping filter is
-active.
+labeled by the user-chosen name of a profile that signs in as it (e.g. "nus"),
+or "Default" for sessions without a profile and for an account no profile signs
+in as, never a raw OAuth email or org. The provider-derived account label is
+shown only when `telemetry_local_labels` is enabled (an explicit opt-in). Limit
+data is account-wide, so the limit card is hidden whenever a session-scoping
+filter is active.
 
 Configured usage providers (see [`usage-providers.md`](usage-providers.md))
 contribute account-scoped limit snapshots the same way when telemetry is

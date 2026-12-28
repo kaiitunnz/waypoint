@@ -6,10 +6,17 @@ from typing import cast
 import click
 import pytest
 import typer
-from process_helpers import exit_without_reaping, held_group, linux_only
+from process_helpers import (
+    exit_without_reaping,
+    has_exited,
+    held_group,
+    identity_file,
+    linux_only,
+    record_reused_pid,
+)
 from typer.testing import CliRunner
 
-from waypointctl import cli
+from waypointctl import cli, client
 from waypointctl.cli import app
 from waypointctl.paths import pid_file_for, waypoint_pid_path
 
@@ -161,3 +168,31 @@ def test_an_exited_daemon_reads_as_gone_whatever_it_left_running(
         result = runner.invoke(app, ["--home", str(cli_home), "daemon", "status"])
 
     assert "waypointd: stopped" in result.output
+
+
+@linux_only
+@pytest.mark.parametrize(
+    ("command", "output"),
+    [
+        ("status", "waypointd: stopped"),
+        ("stop", "waypointd not running"),
+        ("restart", "waypointd restarted"),
+    ],
+)
+def test_another_process_on_the_daemons_pid_is_left_alone(
+    cli_home: Path, monkeypatch: pytest.MonkeyPatch, command: str, output: str
+) -> None:
+    started: list[Path] = []
+    monkeypatch.setattr(client, "start_daemon", started.append)
+    monkeypatch.setattr(client, "daemon_available", lambda _home=None: bool(started))
+
+    with held_group("sleeper") as group:
+        record_reused_pid(waypoint_pid_path(), group[0])
+        result = runner.invoke(app, ["--home", str(cli_home), "daemon", command])
+
+        assert result.exit_code == 0, result.output
+        assert output in result.output
+        assert not any(has_exited(pid) for pid in group)
+    assert len(started) == (1 if command == "restart" else 0)
+    if command == "stop":
+        assert not identity_file(waypoint_pid_path()).exists()

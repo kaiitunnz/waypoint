@@ -76,8 +76,8 @@ class LimitSnapshotView(BaseModel):
     # (default off); ``None`` otherwise (FR-9 — ``account_key`` is always the
     # pseudonym, never a raw email/org).
     account_label: str | None = None
-    # The user-chosen local profile name ("nus") or "Default" for a no-profile
-    # session — never the raw OAuth email/org, so it's FR-9-safe and shown by
+    # The user-chosen name ("nus") of a profile that signs in as the account, else
+    # "Default" — never the raw OAuth email/org, so it's FR-9-safe and shown by
     # default (unlike ``account_label`` above, which needs local labels on).
     profile_label: str | None = None
     window_id: str

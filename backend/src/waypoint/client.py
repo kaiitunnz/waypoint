@@ -805,6 +805,9 @@ class WaypointClient:
         config_overrides: list[str] | None = None,
         env_set: dict[str, str] | None = None,
         env_unset: list[str] | None = None,
+        usage_limit_source: str | None = None,
+        usage_provider_id: str | None = None,
+        usage_provider_account_key: str | None = None,
         restart: bool = False,
     ) -> dict[str, Any]:
         # Omitted fields are left unchanged server-side; only send the fields the
@@ -825,6 +828,13 @@ class WaypointClient:
             body["env_set"] = env_set
         if env_unset:
             body["env_unset"] = env_unset
+        for key, value in (
+            ("usage_limit_source", usage_limit_source),
+            ("usage_provider_id", usage_provider_id),
+            ("usage_provider_account_key", usage_provider_account_key),
+        ):
+            if value is not None:
+                body[key] = value
         data: dict[str, Any] = self._request(
             "PATCH", f"/api/sessions/{session_id}/launch-settings", json=body
         ).json()["session"]

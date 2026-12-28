@@ -165,10 +165,9 @@ class TelemetryIngester:
         # telemetry_update broadcast can only announce facts already stored —
         # never a burst that a slow drain hasn't written yet.
         self._on_persisted = on_persisted
-        # Backend-plugin lookup for resolving a rate-limit snapshot's account
-        # when the session has no verified probe (``resolve_account``). Only
-        # ``None`` in tests that don't exercise that fallback; the runtime
-        # always supplies its real registry.
+        # Backend-plugin lookup for reading a rate-limit snapshot's account
+        # (``resolve_account``). Only ``None`` in tests that don't exercise it;
+        # the runtime always supplies its real registry.
         self._registry = registry
         self._batch_size = batch_size
         self._drain_debounce_seconds = drain_debounce_seconds
@@ -508,14 +507,9 @@ class TelemetryIngester:
             # duplicate history and falsely attribute one account observation to
             # each selected session. Only plugin-origin snapshots derive here.
             #
-            # Provider limits are account-scoped (FR-6). Without a resolvable
-            # account the snapshot can't be attributed to one, so skip it
-            # rather than mint a per-session pseudo-account that fragments
-            # the account-scoped limit view into one row per session. Prefers
-            # the session's verified probe, falling back to the plugin's own
-            # ``rate_limit_account`` (e.g. CC/profile-less-Codex org/email
-            # notes) so sessions that never ran a verified-account probe
-            # still surface (root cause of the "only Codex shows" bug).
+            # Provider limits are account-scoped (FR-6), so a snapshot with no
+            # resolvable account is skipped: a per-session pseudo-account would
+            # fragment the view.
             resolved = resolve_account(
                 rate_limit_usage,
                 registry=self._registry,
@@ -530,11 +524,15 @@ class TelemetryIngester:
             account_key = _pseudonymize_account_key(raw_account_key)
             # The user-chosen local profile name is FR-9-safe (never the raw
             # OAuth email/org) and is the primary, always-shown display label.
-            profile_label = (
-                session.account_profile_label
-                if session.account_profile_id and session.account_profile_label
-                else "Default"
-            )
+            # It names only the account its profile signs in as: a profile with
+            # a static token reads another account's saved login.
+            profile_label: str | None = "Default"
+            if session.account_profile_id and session.account_profile_label:
+                profile_label = (
+                    session.account_profile_label
+                    if session.verified_account_key == raw_account_key
+                    else None
+                )
             for window in rate_limit_usage.windows:
                 self._enqueue(
                     LimitSnapshotFact(
@@ -545,6 +543,9 @@ class TelemetryIngester:
                         source=rate_limit_usage.source,
                         session_id=session.id,
                         occurred_at=rate_limit_usage.updated_at,
+                        # Sessions on one config dir share a reading, so a copy
+                        # that names the group replaces one that does not.
+                        revision=0 if profile_label is None else 1,
                         dims=dims,
                         account_key=account_key,
                         account_label=account_label,

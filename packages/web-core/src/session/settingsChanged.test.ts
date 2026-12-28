@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
 
+import { LUMID_SELECTION, OCGO_SELECTION, USAGE_PROFILES, usageProviders } from "../test-helpers";
 import type { SessionLaunchSettings, SessionRecord } from "../types";
-import { PLUGIN_SELECTION } from "../usageLimitSource";
-import { pickModel, settingsApplyDisabled, settingsChanged, switchesBack, transportStaged, type SettingsDraft } from "./settingsChanged";
+import { PLUGIN_SELECTION, type UsageLimitSourceValue } from "../usageLimitSource";
+import {
+  pickModel,
+  settingsApplyDisabled,
+  settingsChanged,
+  stagedUsageSelection,
+  switchesBack,
+  transportStaged,
+  usageApplyFields,
+  type SettingsDraft,
+} from "./settingsChanged";
 
 const session = (overrides: Partial<SessionRecord> = {}): SessionRecord =>
   ({
@@ -144,5 +154,76 @@ describe("settingsApplyDisabled", () => {
 
   it.each([{ loaded: false }, { loading: true }, { applying: true }, { dirty: false }])("is shut for %j, even beside a draft that reads as changed", (patch) => {
     expect(settingsApplyDisabled({ ...ready, ...patch })).toBe(true);
+  });
+});
+
+describe("usage limit source across a profile switch", () => {
+  const on = (profile: string | null, usage = PLUGIN_SELECTION as UsageLimitSourceValue) =>
+    session({
+      account_profile_id: profile,
+      usage_limit_source: usage.source,
+      usage_provider_id: usage.providerId,
+      usage_provider_account_key: usage.accountKey,
+    });
+  const shown = (current: SessionRecord, profile: string | null, pick: UsageLimitSourceValue | null = null, lumid?: string[]) =>
+    stagedUsageSelection(current, pick, { accountProfileId: profile, replacement: null }, USAGE_PROFILES, usageProviders(lumid));
+
+  it("shows the session's own source while the profile stays", () => {
+    expect(shown(on("home", OCGO_SELECTION), "home")).toEqual(OCGO_SELECTION);
+    expect(shown(on("work"), "work")).toEqual(PLUGIN_SELECTION);
+  });
+
+  it("shows the new profile's default when switching onto it", () => {
+    expect(shown(on("home"), "work")).toEqual(LUMID_SELECTION);
+    expect(shown(on(null, OCGO_SELECTION), "work")).toEqual(LUMID_SELECTION);
+    expect(shown(on("home"), "work", null, [])).toEqual(PLUGIN_SELECTION);
+  });
+
+  it("returns a session still on the old default to the agent's readout", () => {
+    expect(shown(on("work", LUMID_SELECTION), "home")).toEqual(PLUGIN_SELECTION);
+    expect(shown(on("work", LUMID_SELECTION), null)).toEqual(PLUGIN_SELECTION);
+    expect(shown(on("work", LUMID_SELECTION), "home", null, [])).toEqual(PLUGIN_SELECTION);
+  });
+
+  it("keeps another source, and an account picked among several", () => {
+    expect(shown(on("work", OCGO_SELECTION), "home")).toEqual(OCGO_SELECTION);
+    expect(shown(on("work", LUMID_SELECTION), "home", null, ["me", "you"])).toEqual(LUMID_SELECTION);
+  });
+
+  it("keeps a pick over the rule", () => {
+    expect(shown(on("home"), "work", PLUGIN_SELECTION)).toEqual(PLUGIN_SELECTION);
+  });
+
+  const unchanged = { replacement: false, profileChanged: false, usageChanged: false };
+  const AGENT_FIELDS = { usage_limit_source: "plugin", usage_provider_id: null, usage_provider_account_key: null };
+  const OCGO_FIELDS = { usage_limit_source: "usage_provider", usage_provider_id: "ocgo", usage_provider_account_key: "go" };
+
+  it.each([{ profileChanged: true }, { replacement: true }])("sends a pick inside the change for %j, even where it matches", (change) => {
+    const draft = { ...unchanged, ...change };
+    // Picking the session's own source leaves it unchanged, and it still has to be said.
+    expect(usageApplyFields(PLUGIN_SELECTION, PLUGIN_SELECTION, draft)).toEqual({ carried: AGENT_FIELDS, separate: null });
+    expect(usageApplyFields(OCGO_SELECTION, OCGO_SELECTION, { ...draft, usageChanged: true })).toEqual({ carried: OCGO_FIELDS, separate: null });
+  });
+
+  it.each([{ profileChanged: true }, { replacement: true }])("leaves the source to the server for %j without a pick", (change) => {
+    expect(usageApplyFields(null, LUMID_SELECTION, { ...unchanged, ...change, usageChanged: true })).toEqual({ carried: {}, separate: null });
+  });
+
+  it("sends a changed source on its own when neither applies", () => {
+    expect(usageApplyFields(OCGO_SELECTION, OCGO_SELECTION, { ...unchanged, usageChanged: true })).toEqual({ carried: {}, separate: OCGO_FIELDS });
+    expect(usageApplyFields(PLUGIN_SELECTION, PLUGIN_SELECTION, unchanged)).toEqual({ carried: {}, separate: null });
+  });
+
+  it("shows what a new assistant thread starts on while a replacement is staged", () => {
+    const replaced = (current: SessionRecord, profile: string | null, backend = current.backend, threadId: string | null = null) =>
+      stagedUsageSelection(current, null, { accountProfileId: profile, replacement: { backend, threadId } }, USAGE_PROFILES, usageProviders());
+    // The same account keeps its source, the agent's readout included.
+    expect(replaced(on("work", OCGO_SELECTION), "work")).toEqual(OCGO_SELECTION);
+    expect(replaced(on("work"), "work")).toEqual(PLUGIN_SELECTION);
+    // Another agent or profile, and an adopted thread, start on their profile's default.
+    expect(replaced(on("home", OCGO_SELECTION), "work")).toEqual(LUMID_SELECTION);
+    expect(replaced(on("work", LUMID_SELECTION), "home")).toEqual(PLUGIN_SELECTION);
+    expect(replaced(on("work"), "work", "codex")).toEqual(LUMID_SELECTION);
+    expect(replaced(on("work"), "work", "claude_code", "thread-1")).toEqual(LUMID_SELECTION);
   });
 });

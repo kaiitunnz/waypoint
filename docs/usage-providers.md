@@ -4,7 +4,9 @@ Usage providers surface account rate-limit usage that has no live coding session
 behind it. A provider fetches its own account's usage directly and publishes it
 to the home-page usage panel and `GET /api/usage` alongside the session-derived
 Claude Code and Codex cards, so the card persists even when no session is
-running.
+running. A session-derived card is named after the account its readings come
+from; a reading that names no account counts under the account the session's
+profile signs in as.
 
 The subsystem is **opt-in and off by default**. With no enabled
 `usage_providers` block, nothing is fetched, no background requests are made, and
@@ -198,18 +200,18 @@ Schedule) and in the session settings modal: a provider with one account is a
 single option (`Lumid — user@example.com`), one with several reveals an account
 picker. The CLI takes `--usage-limit-source`, `--usage-provider`, and
 `--usage-provider-account` on `sessions start`, `schedule create`, and
-`presets create`/`update`; the API
-takes the same fields on create/schedule plus a dedicated non-restart
-`PATCH /api/sessions/{id}/usage-limit-source`, and `GET /api/usage-provider-options`
+`presets create`/`update`. The API takes the same fields on create, schedule,
+launch-settings and assistant reset/attach, plus a dedicated non-restart
+`PATCH /api/sessions/{id}/usage-limit-source`; `GET /api/usage-provider-options`
 (and launch bootstrap) list the current choices. Only opaque account keys and
 server-derived labels cross the wire.
 
 `/new`, fork, side-question fork, and clearing the assistant's context copy the
 source session's selection, and fail with the reason when it is unavailable. A
 spawned child that sets no source inherits its spawner's when both run on the
-same backend, launch target, and account profile, and uses the plugin source
-when the spawner's selection is unavailable. A preset carries only a provider
-selection.
+same backend, launch target, and account profile. Otherwise, or when the
+spawner's selection is unavailable, it takes its profile's default. A preset
+carries only a provider selection.
 
 Changing the source in settings never restarts or interrupts the agent.
 Switching to a provider projects that account's cached snapshot immediately;
@@ -221,6 +223,32 @@ marked stale/unavailable rather than falling back to plugin data, and a
 scheduled run with a now-unavailable selection fails instead of launching under
 an unintended source. The projection reuses the provider's own dashboard card
 and telemetry facts, so it is never counted twice.
+
+### Default source from an account profile
+
+An [account profile](account_profiles.md) can name a provider with
+`usage_provider: <provider id>`. A new session on it starts on that provider's
+account: from either launch form, the CLI or API, a schedule, thread import or
+the assistant. The default yields to a source you choose, to a preset's
+provider and, for a spawned child on the same account, to the spawner's source.
+
+The default applies while the provider is enabled and reports exactly one
+account. Otherwise the session starts on the plugin source, and no launch fails
+for it; `waypoint accounts doctor` says why. A schedule with no chosen source
+takes the default in force when it fires, and that includes a schedule an earlier
+release saved on the plugin source. A profile that names a provider that is not
+configured stops the backend at startup.
+
+Switching a session onto the profile takes the default, unless you choose a
+source in the same change. Switching away returns the session to the plugin
+source if it is still on the old profile's provider and that provider reports at
+most one account. Adding `usage_provider` to a profile moves none of its existing
+sessions.
+
+The personal assistant's settings offer the usage limit source as other sessions'
+do. A new assistant thread on the same agent account keeps the current source;
+one on another agent or account profile, or an attached thread, takes its
+profile's default. A source chosen with the change applies to the new thread.
 
 ## Security
 

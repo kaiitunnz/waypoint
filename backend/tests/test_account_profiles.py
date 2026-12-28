@@ -2,8 +2,8 @@
 
 Phase 1 of the account-switching RFC. Profiles are agent-owned config
 (claude_code / codex), merged field-by-field per launch target, and surfaced as
-redacted ``{id, label, config_dir_key}`` metadata on the read APIs — never the
-config-dir path, expected account key, or transcript policy.
+redacted ``{id, label, config_dir_key, usage_provider}`` metadata on the read
+APIs — never the config-dir path, expected account key, or transcript policy.
 """
 
 from pathlib import Path

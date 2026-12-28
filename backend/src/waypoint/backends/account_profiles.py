@@ -10,20 +10,21 @@ Global profiles come from ``Settings.plugin_config(backend)``. A launch target
 may override an existing profile field-by-field by id (only the fields it sets
 win; unset fields fall back to the global) and may introduce target-only ids.
 
-Public payloads expose only ``{id, label, config_dir_key}`` — never the
-``config_dir`` path, ``expected_account_key``, or ``transcript_policy``.
+Public payloads expose only ``{id, label, config_dir_key, usage_provider}`` —
+never the ``config_dir`` path, ``expected_account_key``, or
+``transcript_policy``.
 """
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from waypoint.backends.base import (
     ConfigDirReadinessReporting,
     StaticAccountIdentifying,
     config_dir_for,
 )
-from waypoint.backends.plugin_config import AccountProfileConfig
+from waypoint.backends.plugin_config import AccountProfileConfig, account_profiles_of
 from waypoint.backends.registry import get_registry
 from waypoint.schemas import AccountProbeResult, ProfileCheck
 
@@ -41,12 +42,6 @@ def backend_hosts_account_profiles(settings: "Settings", backend: str) -> bool:
     other backend rejects an ``account_profiles`` block at parse time.
     """
     return "account_profiles" in type(settings.plugin_config(backend)).model_fields
-
-
-def _profiles_of(config: Any) -> dict[str, AccountProfileConfig]:
-    # ``account_profiles`` lives only on the agent config subclasses; the
-    # getattr default covers configs that don't host it.
-    return dict(getattr(config, "account_profiles", {}))
 
 
 def _merge_profile(
@@ -73,9 +68,10 @@ def resolve_account_profiles(
     """Global profiles for ``backend``, with target overrides merged in by id."""
     if not backend_hosts_account_profiles(settings, backend):
         return {}
-    profiles = _profiles_of(settings.plugin_config(backend))
+    profiles = dict(account_profiles_of(settings.plugin_config(backend)))
     if launch_target is not None:
-        for pid, override in _profiles_of(launch_target.plugin_config(backend)).items():
+        overrides = account_profiles_of(launch_target.plugin_config(backend))
+        for pid, override in overrides.items():
             base = profiles.get(pid)
             profiles[pid] = (
                 _merge_profile(base, override) if base is not None else override
@@ -88,7 +84,8 @@ def redacted_profile_metadata(
     backend: str,
     launch_target: "SshLaunchTargetConfig | None" = None,
 ) -> list[dict[str, str]]:
-    """Public ``{id, label, config_dir_key}`` metadata for a backend's profiles.
+    """Public metadata for a backend's profiles: ``id``, ``label``,
+    ``config_dir_key``, and ``usage_provider`` where the profile names one.
 
     Returns an empty list for backends that don't host profiles. Never leaks the
     config-dir path, expected account key, or transcript policy.
@@ -97,10 +94,13 @@ def redacted_profile_metadata(
     if config_dir_key is None:
         return []
     profiles = resolve_account_profiles(settings, backend, launch_target)
-    return [
-        {"id": pid, "label": profile.label, "config_dir_key": config_dir_key}
-        for pid, profile in profiles.items()
-    ]
+    rows: list[dict[str, str]] = []
+    for pid, profile in profiles.items():
+        row = {"id": pid, "label": profile.label, "config_dir_key": config_dir_key}
+        if profile.usage_provider is not None:
+            row["usage_provider"] = profile.usage_provider
+        rows.append(row)
+    return rows
 
 
 def _redact_path(path: str, show_paths: bool) -> str:

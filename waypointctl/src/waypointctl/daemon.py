@@ -20,7 +20,7 @@ from waypointctl.paths import (
     waypoint_pid_path,
     waypoint_socket_path,
 )
-from waypointctl.process import write_pid_file
+from waypointctl.process import remove_pid_file, write_pid_file
 from waypointctl.protocol import DaemonLog, DaemonRequest, DaemonResult
 from waypointctl.stack import WaypointStack
 
@@ -236,7 +236,7 @@ def serve(home: Path) -> None:
         server.join_workers(timeout=WORKER_SHUTDOWN_GRACE_SECONDS)
         server.server_close()
         socket_path.unlink(missing_ok=True)
-        pid_path.unlink(missing_ok=True)
+        remove_pid_file(pid_path)
 
 
 def _start_control_server(

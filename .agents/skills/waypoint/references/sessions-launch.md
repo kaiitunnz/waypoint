@@ -54,7 +54,9 @@ waypoint presets create --name worker-codex-high \
   --permission-mode <auto-approving-mode> \
   --launch-env KEY=VAL --config-override X --tag role=worker [--default] [ARGS...]
 # also: --account-profile <id>; --usage-limit-source plugin|usage_provider
-#       (usage_provider needs --usage-provider and --usage-provider-account)
+#       (usage_provider needs --usage-provider and --usage-provider-account;
+#       plugin clears a saved provider and pins nothing, so a launch takes its
+#       usual default)
 waypoint presets update <id-or-name> [same launch options]   # PATCH: only passed fields change
 waypoint presets delete <id-or-name>           # existing sessions/schedules are unaffected
 waypoint presets default [<id-or-name>]        # set the default, or print it with no arg

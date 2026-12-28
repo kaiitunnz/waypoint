@@ -1931,9 +1931,10 @@ def sessions_start(
             "--usage-limit-source",
             help="Rate-limit readout source: 'plugin' (the agent resolver) or "
             "'usage_provider' (a configured provider account). Defaults to the "
-            "preset's, else the spawner's on the same backend, launch target, "
-            "and account profile, else 'plugin'. 'usage_provider' requires "
-            "--usage-provider and --usage-provider-account.",
+            "preset's provider, else the spawner's source on the same backend, "
+            "launch target, and account profile, else the account profile's "
+            "default, else 'plugin'. 'usage_provider' requires --usage-provider "
+            "and --usage-provider-account.",
         ),
     ] = None,
     usage_provider: _UsageProviderOption = None,
@@ -2733,16 +2734,26 @@ def _build_settings_plan(
     if will_interrupt:
         warnings.append("The current turn will be interrupted.")
     if profile_field_changed:
-        warnings.append(
+        warning = (
             "Switching account profile restarts the session under the new "
             "profile. For Codex, a thread with no persisted transcript starts "
             "fresh."
         )
+        if opts.usage_source is None:
+            warning += (
+                " The usage limit source can change with the profile; to choose "
+                "it, pass --usage-limit-source to `sessions settings`."
+            )
+        warnings.append(warning)
 
     # ── usage-limit source ──────────────────────────────────────────────────
     usage: tuple[str, str | None, str | None] | None = None
     usage_changed = False
-    if opts.usage_source is not None:
+    # A profile switch settles the source, so a chosen one travels with it, even
+    # one equal to the current: the server would otherwise apply the new
+    # profile's default.
+    usage_with_profile = profile_field_changed and opts.usage_source is not None
+    if opts.usage_source is not None and not usage_with_profile:
         candidate = (
             opts.usage_source,
             opts.usage_provider_id,
@@ -2763,6 +2774,12 @@ def _build_settings_plan(
             launch_update["transport"] = opts.transport
         if profile_field_changed:
             launch_update["account_profile_id"] = opts.account_profile_id
+        if usage_with_profile:
+            launch_update["usage_limit_source"] = opts.usage_source
+            launch_update["usage_provider_id"] = opts.usage_provider_id
+            launch_update["usage_provider_account_key"] = (
+                opts.usage_provider_account_key
+            )
         if args_changed:
             launch_update["args"] = opts.args
         if config_changed:
@@ -3133,8 +3150,9 @@ def sessions_set_account(
     (exit 4) rather than blocking or sending a doomed request. ``--no-restart`` is
     a deprecated synonym for that safe default. Accepted when the agent maps a
     config-dir env var and its transport can restart-and-resume; an attached-tmux
-    pane or a backend without a config-dir env var (OpenCode) is rejected. Use
-    ``sessions settings`` for batched edits.
+    pane or a backend without a config-dir env var (OpenCode) is rejected. The
+    usage limit source can change with the profile. Use ``sessions settings`` to
+    choose it (``--usage-limit-source``), or for batched edits.
     """
     if no_restart:
         typer.echo(
@@ -4968,9 +4986,10 @@ def schedule_create(
         str | None,
         typer.Option(
             "--usage-limit-source",
-            help="Rate-limit readout source: 'plugin' (default) or "
-            "'usage_provider' (requires --usage-provider and "
-            "--usage-provider-account).",
+            help="Rate-limit readout source: 'plugin' or 'usage_provider' "
+            "(requires --usage-provider and --usage-provider-account). Defaults "
+            "to the preset's provider, else the account profile's default when "
+            "the schedule fires, else 'plugin'.",
         ),
     ] = None,
     usage_provider: _UsageProviderOption = None,
@@ -5128,7 +5147,9 @@ _PresetUsageLimitSourceOption = Annotated[
     typer.Option(
         "--usage-limit-source",
         help="Rate-limit readout source: 'plugin' or 'usage_provider'. "
-        "'usage_provider' requires --usage-provider and --usage-provider-account.",
+        "'usage_provider' requires --usage-provider and --usage-provider-account. "
+        "'plugin' clears a saved provider and pins nothing, so a launch takes "
+        "its usual default.",
     ),
 ]
 
@@ -6112,7 +6133,7 @@ def accounts_list(
         ),
     ] = None,
 ) -> None:
-    """List configured account/config profiles (redacted; ids, labels, config-dir keys).
+    """List configured account/config profiles, redacted: no paths or account keys.
 
     Only agent backends that host profiles (claude_code, codex) appear. With a
     launch target the profiles are target-merged; without one they are the local
@@ -6223,8 +6244,8 @@ def accounts_doctor(
     """Diagnose account profiles per backend; exits non-zero on any failing check.
 
     Runs a checklist (config dir, readiness, transcript setup, expected-account
-    match, support) for each profile. Human table by default; ``--json`` emits a
-    machine-readable report.
+    match, support, default usage provider) for each profile. Human table by
+    default; ``--json`` emits a machine-readable report.
     """
 
     def run(c: WaypointClient) -> list[dict[str, Any]]:

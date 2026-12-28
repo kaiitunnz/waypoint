@@ -38,6 +38,8 @@ export interface SettingsFieldGates {
   showAccountProfile: boolean;
   // Usage limits from: also where the session has no editable launch fields.
   usageSourceVisible: boolean;
+  // The launch fields under Advanced; the assistant's are not edited here.
+  launchFieldsShown: boolean;
   advancedVisible: boolean;
   effortOptions: string[];
   accountProfiles: AccountProfile[];
@@ -90,18 +92,29 @@ export function settingsFieldGates(state: SettingsFieldGateState, options: Setti
   const showAccountProfile =
     accountProfiles.length > 0 &&
     Boolean(transportChanged ? activeTransportOption?.supports_account_profile_with_restart : launchSettings?.supports_account_profile_with_restart);
-  const usageSourceVisible = !isAssistant && (usageProviderOptions.length > 0 || usageSelection.source === "usage_provider");
+  const usageSourceVisible = usageProviderOptions.length > 0 || usageSelection.source === "usage_provider";
+  const launchFieldsShown = !isAssistant;
   const advancedVisible =
-    !isAssistant &&
-    Boolean(
-      launchSettings?.supports_custom_args ||
-        launchSettings?.supports_config_overrides ||
-        launchFieldsAvailable ||
-        launchFieldsDisabledReason !== null ||
-        usageSourceVisible,
-    );
+    usageSourceVisible ||
+    (launchFieldsShown &&
+      Boolean(
+        launchSettings?.supports_custom_args ||
+          launchSettings?.supports_config_overrides ||
+          launchFieldsAvailable ||
+          launchFieldsDisabledReason !== null,
+      ));
 
-  return { showPermission, showModel, showEffort, showAccountProfile, usageSourceVisible, advancedVisible, effortOptions, accountProfiles };
+  return {
+    showPermission,
+    showModel,
+    showEffort,
+    showAccountProfile,
+    usageSourceVisible,
+    launchFieldsShown,
+    advancedVisible,
+    effortOptions,
+    accountProfiles,
+  };
 }
 
 // A request that never reaches the server rejects with a TypeError worded by the browser ("Load

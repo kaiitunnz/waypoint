@@ -254,10 +254,10 @@ def _backend_descriptors(
                 "label": plugin.label,
                 "badges": dict(caps.badges),
                 "default_launch_env": dict(settings.plugin_config(plugin.id).env),
-                # Redacted global account-profile metadata ({id, label,
-                # config_dir_key} only). Non-empty for agent backends that host
-                # profiles (claude_code, codex); empty otherwise. Target-merged
-                # profiles live on GET /api/me per launch target.
+                # Redacted global account-profile metadata. Non-empty for agent
+                # backends that host profiles (claude_code, codex); empty
+                # otherwise. Target-merged profiles live on GET /api/me per launch
+                # target.
                 "account_profiles": redacted_profile_metadata(settings, plugin.id),
                 # The flat ``capabilities`` object stays byte-identical for
                 # existing consumers; the split sub-objects are emitted
@@ -431,6 +431,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             model=body.model,
             effort=body.effort,
             permission_mode=body.permission_mode,
+            usage=body.usage_choice,
         )
 
     @app.post("/api/assistant/attach", response_model=AssistantSummary)
@@ -445,6 +446,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             thread_id=body.thread_id,
             launch_target_id=body.launch_target_id,
             account_profile_id=body.account_profile_id,
+            usage=body.usage_choice,
         )
 
     @app.post("/api/assistant/terminate", response_model=AssistantSummary)

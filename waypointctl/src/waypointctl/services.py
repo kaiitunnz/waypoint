@@ -19,7 +19,12 @@ from waypointctl.paths import (
     state_run_dir,
     variant_file_for,
 )
-from waypointctl.process import read_pid_file, running_pid, write_pid_file
+from waypointctl.process import (
+    read_pid_file,
+    remove_pid_file,
+    running_pid,
+    write_pid_file,
+)
 from waypointctl.procgroup import spawn_detached, terminate_group
 from waypointctl.workspace import APP_DIRS, FrontendVariant, as_variant
 
@@ -85,7 +90,7 @@ class ManagedService:
         return ServiceResult(ok=True)
 
     def _remove_state_files(self) -> None:
-        self.pid_path.unlink(missing_ok=True)
+        remove_pid_file(self.pid_path)
 
     def _write_marker(self) -> None:
         self.started_marker.parent.mkdir(parents=True, exist_ok=True)

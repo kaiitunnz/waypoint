@@ -3,10 +3,11 @@
 `waypoint sessions settings <session-id>` changes a non-assistant session's
 settings in one non-interactive command: title, permission mode, model/effort,
 transport, account profile, launch args/config/env, and usage-limit source (see
-`--help` for the flags). An omitted option is unchanged; a repeated `--arg` /
-`--config-override` replaces the whole list, `--clear-*` empties it, and
-`--transport` cannot be combined with `--permission-mode` / `--model` /
-`--effort`.
+`--help` for the flags). An omitted option is unchanged, except that switching
+account profile can change the usage-limit source unless `--usage-limit-source`
+is given. A repeated `--arg` / `--config-override` replaces the whole list,
+`--clear-*` empties it, and `--transport` cannot be combined with
+`--permission-mode` / `--model` / `--effort`.
 
 ## Switching back from a fallback model
 

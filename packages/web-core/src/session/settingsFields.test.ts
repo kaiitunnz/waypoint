@@ -196,8 +196,13 @@ describe("advanced fields", () => {
     expect(gates({ ...bare }).usageSourceVisible).toBe(false);
   });
 
-  it("is hidden for the assistant", () => {
-    expect(gates({ isAssistant: true, usageProviderOptions: [provider] })).toMatchObject({ advancedVisible: false, usageSourceVisible: false });
+  it("offers the assistant only the usage limit source", () => {
+    expect(gates({ isAssistant: true, usageProviderOptions: [provider] })).toMatchObject({
+      advancedVisible: true,
+      usageSourceVisible: true,
+      launchFieldsShown: false,
+    });
+    expect(gates({ isAssistant: true })).toMatchObject({ advancedVisible: false, usageSourceVisible: false, launchFieldsShown: false });
   });
 });
 

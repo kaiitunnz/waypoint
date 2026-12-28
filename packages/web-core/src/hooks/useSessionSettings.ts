@@ -647,7 +647,6 @@ export function useSessionSettings(
     }
     const restartCount = (restartLaunchChanged ? 1 : 0) + tuneRestarts;
     const willInterruptTurn = restartCount > 0 && Boolean(live && isTurnInFlight(live));
-    // A switch back that alone restarts the session says what that costs.
     const switchBackQuestion = catalog
       ? settingsRestartQuestion(
           live,

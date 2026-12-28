@@ -373,30 +373,24 @@ async def test_provider_poll_lets_the_loop_run_between_sessions(
     assert written == ["first", "last"]
 
 
-async def test_provider_passes_apply_in_the_order_they_started(tmp_path) -> None:
+async def test_selecting_a_provider_touches_no_other_session(tmp_path) -> None:
     provider = _FakeProvider()
     runtime, storage = _make_runtime(tmp_path, provider)
-    _newest_first(storage, "s1", "s2", "s3")
+    _session(storage, "other", **_PROVIDER_FIELDS)
+    _session(storage, "switching")
+    before = storage.get_session("other")
 
-    def pass_at(used_percent: float) -> Any:
-        [bucket] = provider.buckets()
-        window = UsageWindow(id="5h", label="5h", used_percent=used_percent)
-        reading = bucket.snapshot.model_copy(update={"windows": [window]})
-        return runtime._project_provider_sessions(
-            "lumid",
-            [bucket.model_copy(update={"snapshot": reading})],
-            provider.status(),
-        )
+    switched = await runtime.set_usage_limit_source(
+        "switching",
+        UsageLimitSourceUpdateRequest(
+            usage_limit_source="usage_provider",
+            usage_provider_id="lumid",
+            usage_provider_account_key=_ACCOUNT_KEY,
+        ),
+    )
 
-    older = asyncio.create_task(pass_at(10.0))
-    await asyncio.sleep(0)
-    # An event moves the last session first, so a newer pass reaches it early.
-    storage.update_session("s3", last_event_at=datetime.now(UTC))
-    await asyncio.gather(older, pass_at(90.0))
-
-    for session in storage.list_sessions():
-        assert session.rate_limit_usage is not None
-        assert session.rate_limit_usage.windows[0].used_percent == 90.0
+    assert switched.rate_limit_usage is not None
+    assert storage.get_session("other") == before
 
 
 async def test_a_session_that_selects_a_provider_is_never_without_its_reading(

@@ -640,11 +640,6 @@ class SessionRuntime:
         self.held = HeldQueue(self)
         self.questions = PendingQuestionTracker(self)
         self.asks = PendingAskFeed(self)
-        # A provider's projection passes run one at a time, in the order they
-        # started, so the newest reading is the one that stays.
-        self._projection_locks: defaultdict[str, asyncio.Lock] = defaultdict(
-            asyncio.Lock
-        )
         self.session_presence = SessionPresenceRegistry()
         self.notifications: NotificationService | None = (
             NotificationService(
@@ -2062,17 +2057,18 @@ class SessionRuntime:
     async def _project_cached_provider_usage(
         self, provider_id: str, session_id: str
     ) -> None:
-        """Project the cached snapshot on the provider's sessions, ``session_id``,
-        which has just selected it, before the others."""
+        """Project the cached snapshot onto ``session_id``, which has just selected
+        the provider. The refresh observer keeps its other sessions current."""
         if self.usage_providers is None:
             return
         provider_status = self.usage_providers.provider_status(provider_id)
         if provider_status is not None:
-            await self._project_provider_sessions(
+            buckets = self.usage_providers.provider_buckets(provider_id)
+            await self._project_provider_session(
+                session_id,
                 provider_id,
-                self.usage_providers.provider_buckets(provider_id),
+                {snap.account_key: snap for snap in buckets},
                 provider_status,
-                first=session_id,
             )
 
     @staticmethod
@@ -3596,26 +3592,19 @@ class SessionRuntime:
         provider_id: str,
         buckets: list[ProviderUsageSnapshot],
         provider_status: ProviderUsageStatus,
-        first: str | None = None,
     ) -> None:
         """Post-refresh observer: re-project every session selecting this
         provider/account from the provider's current snapshot. Marks a session
         stale/unavailable when its account is missing; never falls back to
         plugin data."""
         by_account = {snap.account_key: snap for snap in buckets}
-        # Before anything yields, so ``first`` is never seen without a reading.
-        if first is not None:
+        # Most of a long history can select one provider, so the loop runs
+        # between sessions.
+        for session_id in self.storage.list_usage_provider_session_ids(provider_id):
+            await asyncio.sleep(0)
             await self._project_provider_session(
-                first, provider_id, by_account, provider_status
+                session_id, provider_id, by_account, provider_status
             )
-        async with self._projection_locks[provider_id]:
-            # Most of a long history can select one provider, so the loop runs
-            # between sessions.
-            for session_id in self.storage.list_usage_provider_session_ids(provider_id):
-                await asyncio.sleep(0)
-                await self._project_provider_session(
-                    session_id, provider_id, by_account, provider_status
-                )
 
     async def _project_provider_session(
         self,

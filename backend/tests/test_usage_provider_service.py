@@ -1,5 +1,6 @@
 """UsageProviderService + dashboard composition + telemetry ingest seam."""
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -266,6 +267,35 @@ async def test_observer_fires_on_success_and_failure() -> None:
     await service.refresh_all(force=True)
     # The observer runs for both the successful and the failed provider (FR-8).
     assert {pid for pid, _ in seen} == {"good", "bad"}
+
+
+async def test_a_provider_never_runs_two_observer_passes_at_once() -> None:
+    # The observer yields between sessions, and a source switch writes beside it,
+    # so only one pass per provider may be under way.
+    observing = asyncio.Event()
+    finish = asyncio.Event()
+    passes: list[str] = []
+
+    async def observer(
+        provider_id: str,
+        buckets: list[ProviderUsageSnapshot],
+        status: ProviderUsageStatus,
+    ) -> None:
+        passes.append(provider_id)
+        observing.set()
+        await finish.wait()
+
+    provider = _FakeProvider()
+    service = UsageProviderService([provider], observer=observer)
+    first = asyncio.create_task(service.refresh_one("lumid"))
+    await observing.wait()
+    second = asyncio.create_task(service.refresh_one("lumid"))
+    await asyncio.sleep(0)
+    finish.set()
+    await asyncio.gather(first, second)
+
+    assert passes == ["lumid"]
+    assert provider.refresh_calls == 1
 
 
 async def test_telemetry_hook_called_on_success(tmp_path: Path) -> None:

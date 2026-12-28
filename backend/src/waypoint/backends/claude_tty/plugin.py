@@ -101,7 +101,7 @@ from waypoint.backends.claude_code.threads import (
 )
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
 from waypoint.backends.claude_code.version import detect_claude_cli_version
-from waypoint.backends.claude_tty import model_dialog, pane_dialog
+from waypoint.backends.claude_tty import model_dialog, model_picker, pane_dialog
 from waypoint.backends.claude_tty.byte_source import (
     ClaudeTranscriptSource,
     LocalTranscriptByteSource,
@@ -1156,9 +1156,9 @@ class ClaudeTtyPlugin:
         thread_id: str | None = state.get("thread_id")
 
         if session.status != SessionStatus.EXITED:
-            await self._pane_transport(runtime, session).close_interrupted_pick(
-                session.id
-            )
+            if model_picker.STATE_KEY in state:
+                transport = self._pane_transport(runtime, session)
+                await transport.close_interrupted_pick(session.id)
             # Boot-time restore: pane should still be running.  Start the
             # tailer at the current end of the transcript so we don't replay
             # records that are already in the event DB, unless the process has

@@ -2,17 +2,17 @@
 only.
 
 A pick there changes the model without restarting the process, so background
-tasks keep running, and ``s`` writes no setting. Every key is sent after reading
-the screen it lands on.
+tasks keep running, and a pick made with ``s`` writes no setting. Every key is
+sent after reading the screen it lands on.
 """
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from waypoint.backends.claude_code.models import (
     claude_alias_targets,
@@ -25,6 +25,9 @@ from waypoint.backends.claude_tty import pane_dialog
 from waypoint.backends.pane_text import strip_whitespace
 from waypoint.backends.tmux.adapter import TmuxAdapter
 from waypoint.schemas import find_model_option
+
+if TYPE_CHECKING:
+    from waypoint.runtime import SessionRuntime
 
 # The session's ``transport_state`` key of its ``PickMarker``.
 STATE_KEY = "model_pick"
@@ -50,8 +53,9 @@ class PickMarker(BaseModel):
     """A pick of Waypoint's, held in ``transport_state`` from before its first
     key until the transcript accounts for it."""
 
-    # The names Claude may report for the model, case-folded.
-    names: list[str]
+    # The names Claude may report for the model, case-folded; empty until the
+    # key that picks is sent.
+    names: list[str] = Field(default_factory=list)
     # Whether the key that picks was sent, so a report of the pick may follow.
     pressed: bool = False
 
@@ -67,8 +71,17 @@ def read_marker(state: Mapping[str, Any]) -> PickMarker | None:
         return None
 
 
-def without_marker(state: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in state.items() if key != STATE_KEY}
+async def store_marker(
+    runtime: "SessionRuntime", session_id: str, marker: PickMarker | None
+) -> None:
+    """Record the session's pick under way; None clears it."""
+    session = runtime.storage.get_session(session_id)
+    if session is None or (marker is None and STATE_KEY not in session.transport_state):
+        return
+    state = {k: v for k, v in session.transport_state.items() if k != STATE_KEY}
+    if marker is not None:
+        state[STATE_KEY] = marker.model_dump()
+    await runtime.update_session_fields(session_id, transport_state=state)
 
 
 @dataclass(frozen=True)
@@ -132,12 +145,10 @@ def find_row(rows: list[pane_dialog.ModelRow], target: ModelTarget) -> int | Non
     return None
 
 
-def pick_names(target: ModelTarget, row: pane_dialog.ModelRow | None) -> list[str]:
+def _pick_names(target: ModelTarget, row: pane_dialog.ModelRow) -> list[str]:
     """The names Claude may report for a pick of ``target`` on ``row``,
     case-folded."""
-    names = [target.label or "", *target.names]
-    if row is not None:
-        names += [row.name, row.description.split("·")[0].strip()]
+    names = [*target.names, row.name, row.description.split("·")[0].strip()]
     return sorted({name.casefold() for name in names if name})
 
 
@@ -171,6 +182,7 @@ def _holds_command(screen: str) -> bool:
 
 def _is_closable(screen: str) -> bool:
     """Whether Esc on ``screen`` only closes what a pick opened."""
+    # A selector a short pane cuts the title off reads as the effort popup.
     return pane_dialog.classify(screen) in (
         pane_dialog.PaneScreen.MODEL_SELECTOR,
         pane_dialog.PaneScreen.EFFORT_POPUP,
@@ -183,12 +195,12 @@ async def pick_for_session(
     target: ModelTarget,
     *,
     still_idle: Callable[[], bool],
-    on_press: Callable[[pane_dialog.ModelRow], Awaitable[None]],
+    on_press: Callable[[list[str]], Awaitable[None]],
 ) -> bool:
     """Open the selector from an empty input box, pick ``target`` for the session
-    only, and confirm. ``on_press`` runs before the key that picks. Returns
-    whether Claude reported the pick; a False leaves whatever it opened for
-    :func:`close`."""
+    only, and confirm. ``on_press`` runs before the key that picks, with the
+    names Claude may report for it. Returns whether Claude reported the pick; a
+    False leaves whatever it opened for :func:`close`."""
     await adapter.send_bytes(pane, _COMMAND)
     if await _wait_for(adapter, pane, _holds_command) is None:
         return False
@@ -221,9 +233,9 @@ async def pick_for_session(
     if row is None or not still_idle():
         return False
 
-    await on_press(row)
+    names = _pick_names(target, row)
+    await on_press(names)
     await adapter.send_bytes(pane, b"s")
-    names = pick_names(target, row)
     confirmed = False
     for _ in range(_PASSES):
         await asyncio.sleep(POLL_SECONDS)

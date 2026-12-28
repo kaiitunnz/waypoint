@@ -42,7 +42,12 @@ from waypoint.backends.claude_tty.pane_polls import DEEP_CAPTURE_LINE
 from waypoint.backends.events import mark_important
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.transport import TmuxTransport
-from waypoint.schemas import EventRecord, SessionRecord, SessionStatus
+from waypoint.schemas import (
+    BETWEEN_TURNS,
+    EventRecord,
+    SessionRecord,
+    SessionStatus,
+)
 from waypoint.transports import (
     CompactionTransport,
     InputBlockedError,
@@ -97,7 +102,6 @@ _CLEAR_UNFOLLOWED_NOTE = (
     "replies after it may not appear here."
 )
 _TURN_IN_FLIGHT = frozenset({SessionStatus.RUNNING, SessionStatus.WAITING_INPUT})
-_IDLE = frozenset({SessionStatus.IDLE, SessionStatus.INTERRUPTED})
 
 
 def _refused_reply(detail: str) -> HTTPException:
@@ -256,13 +260,14 @@ class ClaudeTtyTransport(TmuxTransport):
         )
         return typed
 
-    async def switch_back_in_place(
-        self, session: SessionRecord, target: model_picker.ModelTarget
-    ) -> SwitchBackOutcome:
-        """Pick ``target``, the chosen model, in the ``/model`` selector for this
-        session only, and clear the session's ``fallback_model``. Types nothing
-        unless the session is idle at an empty input box, and leaves no selector
-        open."""
+    async def switch_back_in_place(self, session: SessionRecord) -> SwitchBackOutcome:
+        """Pick the chosen model in the ``/model`` selector for this session
+        only, and clear the session's ``fallback_model``. Types nothing unless
+        the session is idle at an empty input box, and leaves no selector open."""
+        if session.model is None:
+            return SwitchBackOutcome.NOT_READY
+        version = await self._plugin.cli_version(self._runtime, session)
+        target = model_picker.model_target(session.model, version)
         pane = self._target(session)
         async with self._input_lock(session):
             fresh = self._runtime.storage.get_session(session.id)
@@ -286,20 +291,15 @@ class ClaudeTtyTransport(TmuxTransport):
     ) -> bool:
         # Stored before the first key, so a restarted backend knows to close what
         # the pick left open.
-        await self._store_pick(
-            session_id,
-            model_picker.PickMarker(names=model_picker.pick_names(target, None)),
+        await model_picker.store_marker(
+            self._runtime, session_id, model_picker.PickMarker()
         )
         pressed = False
 
-        async def on_press(row: pane_dialog.ModelRow) -> None:
+        async def on_press(names: list[str]) -> None:
             nonlocal pressed
-            await self._store_pick(
-                session_id,
-                model_picker.PickMarker(
-                    names=model_picker.pick_names(target, row), pressed=True
-                ),
-            )
+            marker = model_picker.PickMarker(names=names, pressed=True)
+            await model_picker.store_marker(self._runtime, session_id, marker)
             pressed = True
 
         try:
@@ -316,10 +316,10 @@ class ClaudeTtyTransport(TmuxTransport):
             closed = False
             with suppress(TmuxError):
                 closed = await model_picker.close(self.adapter, pane)
-            # Claude may still report a sent pick key, and records a selector it
+            # Claude may yet record the outcome of a sent `s` or of a selector it
             # closed; the tailer drops the marker as it reads either.
             if not (closed or pressed):
-                await self._store_pick(session_id, None)
+                await model_picker.store_marker(self._runtime, session_id, None)
         return picked
 
     async def _finish_switch_back(self, session_id: str, model: str) -> None:
@@ -344,8 +344,8 @@ class ClaudeTtyTransport(TmuxTransport):
         )
 
     async def close_interrupted_pick(self, session_id: str) -> None:
-        """At boot, finish what a pick this process did not: take the switch the
-        pane already reports, else close what the pick left open."""
+        """At boot, finish a pick an earlier process left: take the switch the
+        pane already reports, else close what it left open."""
         session = self._runtime.storage.get_session(session_id)
         if session is None:
             return
@@ -362,39 +362,25 @@ class ClaudeTtyTransport(TmuxTransport):
                         await self._finish_switch_back(session_id, session.model)
                 else:
                     await model_picker.close(self.adapter, pane)
-            await self._store_pick(session_id, None)
+            await model_picker.store_marker(self._runtime, session_id, None)
 
     def _is_idle(self, session_id: str) -> bool:
         """Whether no turn is running: idle, or stopped by the human."""
         session = self._runtime.storage.get_session(session_id)
-        return session is not None and session.status in _IDLE
+        return session is not None and session.status in BETWEEN_TURNS
 
     async def _ready_to_pick(self, session: SessionRecord, pane: str) -> bool:
         """Whether a command typed now would reach an idle Claude and nothing
         else."""
-        if session.status not in _IDLE or self.has_pending_approval(session):
+        if session.status not in BETWEEN_TURNS or self.has_pending_approval(session):
             return False
         snapshot = await self.adapter.capture_snapshot(pane)
         typed = pane_dialog.composer_input(snapshot)
         if typed is None or not typed.clear:
             return False
-        # Forgets an earlier send's text, which an empty box no longer holds.
-        self._holds_stranded(session.id, typed)
         return pane_dialog.shows_idle_composer(
             snapshot
         ) and not pane_dialog.shows_blocking_dialog(snapshot)
-
-    async def _store_pick(
-        self, session_id: str, marker: model_picker.PickMarker | None
-    ) -> None:
-        """Record the pick under way; None clears it."""
-        session = self._runtime.storage.get_session(session_id)
-        if session is None:
-            return
-        state = model_picker.without_marker(session.transport_state)
-        if marker is not None:
-            state[model_picker.STATE_KEY] = marker.model_dump()
-        await self._runtime.update_session_fields(session_id, transport_state=state)
 
     async def answer_model_dialog(
         self,
@@ -632,7 +618,7 @@ class ClaudeTtyTransport(TmuxTransport):
     async def input_blocked(self, session: SessionRecord) -> bool:
         if self.has_pending_approval(session):
             return True
-        # Under the lock: a model pick has a selector of Waypoint's own on screen.
+        # Under the lock, or a model pick's own selector reads as a blocking dialog.
         async with self._input_lock(session):
             return await super().input_blocked(session)
 

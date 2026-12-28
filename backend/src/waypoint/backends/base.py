@@ -253,6 +253,7 @@ class ContextCompaction(Protocol):
 class SwitchBackOutcome(StrEnum):
     """How an in-place switch back ended."""
 
+    # The session runs its chosen model again.
     SWITCHED = "switched"
     # The session was not in a state to type into; nothing was sent.
     NOT_READY = "not_ready"
@@ -262,13 +263,11 @@ class SwitchBackOutcome(StrEnum):
 
 @runtime_checkable
 class InPlaceSwitchBack(Protocol):
-    """A transport plugin that can put a session back on its chosen model without
+    """A transport that can put a session back on its chosen model without
     restarting the agent. Its capability flag ``supports_switch_back_in_place``
-    is true exactly for the plugins that implement it."""
+    is true exactly for the transports that implement it."""
 
-    async def switch_back_in_place(
-        self, runtime: "SessionRuntime", session: SessionRecord
-    ) -> SwitchBackOutcome:
+    async def switch_back_in_place(self, session: SessionRecord) -> SwitchBackOutcome:
         """Run ``session.model`` again, keeping the process. On ``SWITCHED`` the
         implementation has recorded it: ``fallback_model`` cleared and the
         transcript noted."""

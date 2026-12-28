@@ -5153,8 +5153,9 @@ class SessionRuntime:
     ) -> None:
         outcome: SwitchBackOutcome | None = None
         switching_back = session.fallback_model is not None and model == session.model
-        if switching_back and isinstance(plugin, InPlaceSwitchBack):
-            outcome = await plugin.switch_back_in_place(self, session)
+        transport = self.transport_for(session)
+        if switching_back and isinstance(transport, InPlaceSwitchBack):
+            outcome = await transport.switch_back_in_place(session)
             if outcome is SwitchBackOutcome.SWITCHED:
                 return
             session = self.get_session(session.id)
@@ -5168,14 +5169,10 @@ class SessionRuntime:
         await plugin.apply_model(self, session, model)
 
     async def record_system_event(
-        self,
-        session_id: str,
-        text: str,
-        status: SessionStatus | None = None,
-        metadata: dict[str, Any] | None = None,
+        self, session_id: str, text: str, metadata: dict[str, Any] | None = None
     ) -> None:
         """Add a note of Waypoint's own to the session's transcript."""
-        await self._record_system_event(session_id, text, status, metadata)
+        await self._record_system_event(session_id, text, metadata=metadata)
 
     async def set_effort(self, session_id: str, effort: str | None) -> SessionRecord:
         session = self.require_drivable(session_id)

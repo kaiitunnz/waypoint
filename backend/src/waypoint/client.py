@@ -780,7 +780,8 @@ class WaypointClient:
     ) -> dict[str, Any]:
         # ``model: null`` clears an explicit override back to the launch default.
         body: dict[str, Any] = {"model": model}
-        # Sent only to refuse: a backend without the field restarts regardless.
+        # A backend without ``supports_switch_back_in_place`` ignores the field
+        # and restarts.
         if not allow_restart:
             body["allow_restart"] = False
         data: dict[str, Any] = self._request(

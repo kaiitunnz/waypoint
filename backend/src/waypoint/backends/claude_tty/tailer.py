@@ -492,10 +492,10 @@ class TranscriptTailer:
         await self._forget_pick()
 
     async def _leaves_out_pick_record(self, record: dict[str, Any]) -> bool:
-        """Read what Claude records when a pick of Waypoint's ends without one,
-        and say whether the transcript view leaves the record out. The command
-        line and "Kept model as" are Waypoint's own doing; anything else it
-        says, such as a hook's refusal, is worth reading."""
+        """Handle what Claude records when a pick of Waypoint's ends without one;
+        True leaves the record out of the transcript view. The ``/model`` line
+        and "Kept model as" come from Waypoint closing its selector; anything
+        else, such as a hook's refusal, shows."""
         if record.get("subtype") != "local_command":
             return False
         session = self._runtime.storage.get_session(self._session_id)
@@ -507,15 +507,8 @@ class TranscriptTailer:
         return is_model_kept_record(record)
 
     async def _forget_pick(self) -> None:
-        """Drop the names of a pick of Waypoint's once it has been reported, or
-        can no longer be."""
-        session = self._runtime.storage.get_session(self._session_id)
-        if session is None or model_picker.STATE_KEY not in session.transport_state:
-            return
-        await self._runtime.update_session_fields(
-            self._session_id,
-            transport_state=model_picker.without_marker(session.transport_state),
-        )
+        """Drop the pick marker once the pick is reported or can no longer be."""
+        await model_picker.store_marker(self._runtime, self._session_id, None)
 
     def _note_turn(self, record: dict[str, Any]) -> None:
         """Keep the running turn's messages for a safeguard dialog over it."""

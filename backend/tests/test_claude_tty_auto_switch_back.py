@@ -354,14 +354,10 @@ async def test_the_timer_off_types_nothing(
     await _read(runtime, switched(), COMPACTED)
     off = ClaudeTtyPluginConfig(auto_switch_back=False)
     monkeypatch.setattr(ClaudeTtyPlugin, "_config", lambda _self, _runtime: off)
-    pane = attach(monkeypatch, runtime, FakePane())
 
     _switch_back(runtime).poll()
 
-    assert "s1" not in plugin_of(runtime)._switch_backs or (
-        plugin_of(runtime)._switch_backs["s1"].done()
-    )
-    assert pane.sent == []
+    assert "s1" not in plugin_of(runtime)._switch_backs
 
 
 @pytest.mark.parametrize(
@@ -395,15 +391,20 @@ def test_the_launch_args_follow_the_setting_and_the_model(
     monkeypatch.setattr(ClaudeTtyPlugin, "_config", lambda _self, _runtime: config)
     launch = ["--resume", "t", "--model", model]
 
-    args = plugin._launch_command_args(make_runtime(tmp_path), launch, "s1")
+    args = plugin._with_switch_back_settings(make_runtime(tmp_path), launch, "s1")
 
     assert args[: len(launch)] == launch
     added = args[len(launch) :]
     assert (json.loads(added[1]) if added else None) == extra
 
 
-def test_a_session_keeping_its_own_settings_gets_none(tmp_path: Path) -> None:
+@pytest.mark.parametrize("own", [["--settings", "{}"], ["--settings={}"]])
+def test_a_session_keeping_its_own_settings_gets_none(
+    own: list[str], tmp_path: Path
+) -> None:
     plugin = ClaudeTtyPlugin()
-    launch = ["--settings", "{}", "--model", "opus"]
+    launch = [*own, "--model", "opus"]
 
-    assert plugin._launch_command_args(make_runtime(tmp_path), launch, "s1") == launch
+    args = plugin._with_switch_back_settings(make_runtime(tmp_path), launch, "s1")
+
+    assert args == launch

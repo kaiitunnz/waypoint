@@ -1,8 +1,6 @@
-"""Switch back by itself after Claude's safeguards switched a session's model,
-when ``auto_switch_back`` is on.
-
-It makes the model change Switch back makes, with a restart disallowed, so the
-process and its background tasks keep running.
+"""Switch a session back to its chosen model by itself after Claude's
+safeguards switched it, when ``auto_switch_back`` is on. A restart is
+disallowed, so background tasks keep running.
 """
 
 import logging
@@ -14,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from waypoint.backends.claude_code.model_fallback import model_label
 from waypoint.backends.events import mark_important
-from waypoint.schemas import SessionRecord, SessionStatus
+from waypoint.schemas import BETWEEN_TURNS, SessionRecord
 from waypoint.transports import RestartRequiredError
 
 if TYPE_CHECKING:
@@ -112,15 +110,12 @@ class AutoSwitchBack:
         """The session to switch back now: switched, not in a turn, its wait
         over."""
         session = self._switched_session()
-        if session is None or session.status not in (
-            SessionStatus.IDLE,
-            SessionStatus.INTERRUPTED,
-        ):
+        if session is None or session.status not in BETWEEN_TURNS:
             return None
         return session if self._state(session).due(datetime.now(UTC)) else None
 
     def poll(self) -> None:
-        """Start a switch back when one is due. The tailer's loop calls this."""
+        """Start a switch back when one is due."""
         if self._due() is not None:
             self._plugin.start_switch_back(self._session_id, self.attempt)
 

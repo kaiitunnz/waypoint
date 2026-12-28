@@ -32,8 +32,7 @@ class RestartRequiredError(HTTPException):
         super().__init__(
             status_code=status.HTTP_409_CONFLICT, detail=RESTART_REQUIRED_DETAIL
         )
-        # Whether an in-place change was tried and failed, rather than the
-        # session not being ready for one.
+        # Whether an in-place change was tried and failed.
         self.attempted = attempted
 
 

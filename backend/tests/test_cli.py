@@ -4939,6 +4939,7 @@ def test_inbox_post_attach_missing_file_fails_before_upload(
 _TTY_CAPS = {
     "supports_set_model_with_restart": True,
     "supports_set_effort_with_restart": True,
+    "supports_set_permission_mode_with_restart": True,
     "settings_change_interrupts_turn": True,
 }
 
@@ -4963,6 +4964,8 @@ def _switch_back_handler(
         if refuses and request.url.path == "/api/sessions/s1/model":
             state["model_body"] = json.loads(request.content)
             return httpx.Response(409, json={"detail": "restart-required"})
+        if request.url.path == "/api/sessions/s1/mode":
+            return httpx.Response(200, json={"session": {"id": "s1"}})
         return base(request)
 
     return handler
@@ -5031,25 +5034,31 @@ def test_sessions_settings_does_not_switch_back_over_a_running_turn(
     assert "model_body" not in state
 
 
+@pytest.mark.parametrize(
+    "change, covering",
+    [
+        (("--effort", "high"), "effort"),
+        (("--permission-mode", "plan"), "permission_mode"),
+        (("--arg", "--foo"), "launch_settings"),
+    ],
+)
 def test_sessions_settings_another_restart_covers_the_switch_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    change: tuple[str, str],
+    covering: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     state: dict[str, Any] = {}
 
     result = _switch_back(
-        monkeypatch,
-        _switch_back_handler(state),
-        tmp_path,
-        "--effort",
-        "high",
-        "--restart",
+        monkeypatch, _switch_back_handler(state), tmp_path, *change, "--restart"
     )
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["plan"]["restart_count"] == 1
     # Listed once the restart that switches back has been made.
-    assert payload["applied"] == ["effort", "model"]
+    assert payload["applied"] == [covering, "model"]
     assert "model_body" not in state
 
 

@@ -2,18 +2,16 @@
 of a ``/model`` pick with captured screens, and readers of the session."""
 
 import re
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from claude_tty_transcripts import FedSource, jsonl
+from claude_tty_transcripts import FIXTURES
+from test_claude_model_fallback import Transcript
 from waypoint.backends.claude_tty import model_picker
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
-from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.runtime import SessionRuntime
 
-FIXTURES = Path(__file__).parent / "fixtures" / "claude_tty_pane"
 UP, DOWN, ESC, ENTER = b"\x1b[A", b"\x1b[B", b"\x1b", b"\r"
 _ROW_RE = re.compile(r"^(\s*)(?:❯ |  )(\d+\.)", re.M)
 
@@ -122,9 +120,4 @@ def notes_of(runtime: SessionRuntime) -> list[str]:
 
 async def read_records(runtime: SessionRuntime, *records: dict[str, Any]) -> None:
     """Have a tailer of the session read ``records``."""
-    source = FedSource()
-    tailer = TranscriptTailer(
-        session_id="s1", source=source, runtime=runtime, plugin=plugin_of(runtime)
-    )
-    source.feed(jsonl(*records))
-    await tailer._drain()
+    await Transcript(runtime, plugin_of(runtime)).read(*records)

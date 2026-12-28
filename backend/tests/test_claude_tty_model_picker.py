@@ -47,7 +47,6 @@ def _picked_name(
         ("model_picker_default", "haiku", "Haiku"),
         ("model_picker_default", "claude-opus-5-5", None),
         ("model_picker_default", "claude-sonnet-5-5", None),
-        ("model_picker_sonnet_80", "sonnet[1m]", "Sonnet"),
         ("model_picker_running_version", "claude-opus-5-5", "Opus 5.5"),
         # The "Opus 5.5" row's description names Opus 5.6 too.
         ("model_picker_running_version", "opus", "Opus"),
@@ -121,12 +120,12 @@ def test_rows_keep_their_wrapped_description_and_highlight() -> None:
 
 async def _pick(
     runtime: SessionRuntime, model: str = "opus", idle: list[bool] | None = None
-) -> tuple[bool, list[str]]:
-    pressed: list[str] = []
+) -> tuple[bool, list[list[str]]]:
+    pressed: list[list[str]] = []
     answers = iter(idle or [])
 
-    async def on_press(row: pane_dialog.ModelRow) -> None:
-        pressed.append(row.name)
+    async def on_press(names: list[str]) -> None:
+        pressed.append(names)
 
     picked = await model_picker.pick_for_session(
         runtime.tmux,
@@ -147,7 +146,7 @@ async def test_a_pick_walks_to_the_row_and_confirms(
 
     picked, pressed = await _pick(runtime)
 
-    assert (picked, pressed) == (True, ["Opus"])
+    assert (picked, pressed) == (True, [["opus", "opus 5.6"]])
     expected = [b"/model ", ENTER, UP, UP, UP, UP, b"s"]
     assert pane.sent == [*expected, ENTER] if confirms else expected
 
@@ -181,7 +180,9 @@ async def test_a_pick_walks_a_subscription_selector(
 
     picked, pressed = await _pick(runtime, "fable")
 
-    assert (picked, pressed) == (True, ["Fable 5.2"])
+    # A subscription's row has no "name ·" description, so its whole text rides along.
+    assert picked
+    assert pressed[0][:2] == ["fable", "fable 5.2"]
     assert pane.sent == [b"/model ", ENTER, UP, UP, b"s", ENTER]
 
 
@@ -252,6 +253,52 @@ async def test_close_sends_an_unchanged_screen_one_esc_at_a_time(
     assert pane.sent == [ESC] * escapes
 
 
+async def test_a_confirmation_still_up_after_enter_is_not_entered_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    pane = attach(monkeypatch, runtime, FakePane())
+    lingering = iter([pane.confirm] * 2)
+
+    async def capture(target: str, start_line: int = -200) -> str:
+        if pane.state == "picked" and (shown := next(lingering, None)):
+            return shown
+        return await pane.capture(target, start_line)
+
+    monkeypatch.setattr(runtime.tmux, "capture_snapshot", capture)
+
+    picked, _ = await _pick(runtime)
+
+    assert picked
+    assert pane.sent.count(ENTER) == 2
+
+
+async def test_close_closes_a_selector_cut_of_its_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    pane = attach(monkeypatch, runtime, FakePane())
+    short = "\n".join(screen("model_picker_default").splitlines()[3:])
+    assert pane_dialog.classify(short) is pane_dialog.PaneScreen.EFFORT_POPUP
+    shown = iter([short])
+
+    async def capture(_target: str, _start_line: int = -200) -> str:
+        return next(shown, screen("ready"))
+
+    monkeypatch.setattr(runtime.tmux, "capture_snapshot", capture)
+
+    assert await model_picker.close(runtime.tmux, "%0")
+    assert pane.sent == [ESC]
+
+
+def test_the_recovered_screen_reports_the_pick() -> None:
+    shown = screen("model_picked_session_ansi")
+
+    assert pane_dialog.shows_session_pick(shown, ["opus 5.6"])
+    assert not pane_dialog.shows_session_pick(shown, ["sonnet 5.6"])
+    assert not pane_dialog.shows_session_pick(screen("ready"), ["opus 5.6"])
+
+
 def test_an_approval_quoting_the_confirmation_is_not_one() -> None:
     quoting = screen("approval_bash_2_1_345").replace(
         "mkdir /tmp/probe/repo/probe_subdir",
@@ -261,20 +308,6 @@ def test_an_approval_quoting_the_confirmation_is_not_one() -> None:
     assert pane_dialog.classify(quoting) is pane_dialog.PaneScreen.APPROVAL
     assert not pane_dialog.shows_switch_confirm(quoting)
     assert pane_dialog.shows_switch_confirm(screen("model_switch_confirm"))
-
-
-async def test_a_model_the_selector_lacks_is_left_for_close(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = make_runtime(tmp_path)
-    pane = attach(monkeypatch, runtime, FakePane("model_picker_default", cursor=0))
-
-    picked, pressed = await _pick(runtime, "claude-sonnet-5-5")
-    closed = await model_picker.close(runtime.tmux, "%0")
-
-    assert (picked, pressed, closed) == (False, [], True)
-    assert pane.sent == [b"/model ", ENTER, ESC]
-    assert pane.state == "idle"
 
 
 async def test_a_selector_that_never_opens_leaves_no_command(

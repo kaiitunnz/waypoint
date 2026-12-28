@@ -225,13 +225,13 @@ def picked(label: str) -> dict[str, Any]:
 
 
 class Transcript:
-    def __init__(self, runtime: SessionRuntime) -> None:
+    def __init__(self, runtime: SessionRuntime, plugin: Any = None) -> None:
         self.source = FedSource()
         self.tailer = TranscriptTailer(
             session_id="s1",
             source=self.source,
             runtime=runtime,
-            plugin=MagicMock(),
+            plugin=plugin or MagicMock(),
         )
 
     async def read(self, *records: dict[str, Any]) -> None:

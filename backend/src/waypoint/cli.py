@@ -48,6 +48,7 @@ from waypoint.item_streams import (
 )
 from waypoint.launch_env import validate_launch_env
 from waypoint.schemas import (
+    BETWEEN_TURNS,
     ContextWatchGrounding,
     ContextWatchParkLevel,
     ContextWatchPhase,
@@ -2722,10 +2723,7 @@ def _build_settings_plan(
             model_covered_by = "permission_mode"
         elif effort_changed and caps.get("supports_set_effort_with_restart"):
             model_covered_by = "effort"
-    keeps_process = in_place and status in (
-        SessionStatus.IDLE,
-        SessionStatus.INTERRUPTED,
-    )
+    keeps_process = in_place and status in BETWEEN_TURNS
 
     # ── restart-count formula ───────────────────────────────────────────────
     interrupts = bool(caps.get("settings_change_interrupts_turn"))
@@ -2894,6 +2892,23 @@ def _execute_settings_plan(
             applied.append("model")
 
 
+def _refuse_for_consent(plan: dict[str, Any], **progress: Any) -> typer.Exit:
+    """Print that ``plan`` needs ``--restart``, with any ``progress`` already
+    made, and return the exit to raise."""
+    typer.echo(
+        json.dumps(
+            {
+                "plan": plan,
+                "confirmation_required": True,
+                "remediation": "rerun with --restart",
+                **progress,
+            },
+            indent=2,
+        )
+    )
+    return typer.Exit(code=_SETTINGS_CONFIRM_EXIT)
+
+
 def _run_settings(
     settings: Settings,
     session_id: str,
@@ -2926,17 +2941,7 @@ def _run_settings(
         if dry_run:
             return {"plan": plan.to_public(), "dry_run": True}
         if plan.requires_restart and not restart:
-            typer.echo(
-                json.dumps(
-                    {
-                        "plan": plan.to_public(),
-                        "confirmation_required": True,
-                        "remediation": "rerun with --restart",
-                    },
-                    indent=2,
-                )
-            )
-            raise typer.Exit(code=_SETTINGS_CONFIRM_EXIT)
+            raise _refuse_for_consent(plan.to_public())
 
         applied: list[str] = []
         state: dict[str, Any] = {"session": session}
@@ -2948,26 +2953,17 @@ def _run_settings(
             if exc.status_code == 409 and RESTART_REQUIRED_DETAIL in str(exc):
                 # The switch back could not keep the process, so it takes the
                 # same consent as any restart.
-                typer.echo(
-                    json.dumps(
-                        {
-                            "plan": {
-                                **plan.to_public(),
-                                "restart_count": plan.restart_count + 1,
-                                "warnings": [
-                                    *plan.warnings,
-                                    "The session process will restart and resume.",
-                                ],
-                            },
-                            "confirmation_required": True,
-                            "remediation": "rerun with --restart",
-                            "session": state["session"],
-                            "applied": applied,
-                        },
-                        indent=2,
-                    )
-                )
-                raise typer.Exit(code=_SETTINGS_CONFIRM_EXIT) from exc
+                refused = {
+                    **plan.to_public(),
+                    "restart_count": plan.restart_count + 1,
+                    "warnings": [
+                        *plan.warnings,
+                        "The session process will restart and resume.",
+                    ],
+                }
+                raise _refuse_for_consent(
+                    refused, session=state["session"], applied=applied
+                ) from exc
             typer.echo(
                 json.dumps(
                     {

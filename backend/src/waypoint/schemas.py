@@ -86,6 +86,10 @@ class SessionStatus(StrEnum):
     ERROR = "error"
 
 
+# No turn is running: the session is idle, or the human stopped it.
+BETWEEN_TURNS = frozenset({SessionStatus.IDLE, SessionStatus.INTERRUPTED})
+
+
 class EventKind(StrEnum):
     USER_INPUT = "user_input"
     AGENT_OUTPUT = "agent_output"
@@ -1663,8 +1667,7 @@ class SessionPermissionModeRequest(BaseModel):
 
 class SessionModelRequest(BaseModel):
     model: str | None = None
-    # False refuses a change that would restart the session, rather than making
-    # it. A client that asks before sending leaves it True.
+    # False refuses, with 409, a change that would restart the session.
     allow_restart: bool = True
 
 

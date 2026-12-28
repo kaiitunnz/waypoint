@@ -1185,6 +1185,13 @@ class ModelRow(NamedTuple):
 
 def parse_model_selector(screen: str) -> list[DialogOption] | None:
     """Parse the ``/model`` selector's choices, or None if not on that screen."""
+    lines = _model_selector_lines(screen)
+    return None if lines is None else _parse_options(lines)
+
+
+def _model_selector_lines(screen: str) -> list[str] | None:
+    """The ``/model`` selector's lines from its title to its footer, or None if
+    not on that screen."""
     screen = _strip_ansi(screen)
     if classify(screen) is not PaneScreen.MODEL_SELECTOR:
         return None
@@ -1193,22 +1200,18 @@ def parse_model_selector(screen: str) -> list[DialogOption] | None:
     lines = _active_region(screen.splitlines())
     start = _last_index(lines, lambda line: _shows_any(line, _MODEL_TITLE)) or 0
     end = _first_index(lines, lambda line: _shows_any(line, _HINT_CANCEL), start)
-    return _parse_options(lines[start:end])
+    return lines[start:end]
 
 
 def parse_model_rows(screen: str) -> list[ModelRow] | None:
     """The ``/model`` selector's rows, each split into its name and description,
     or None if not on that screen."""
-    screen = _strip_ansi(screen)
-    if classify(screen) is not PaneScreen.MODEL_SELECTOR:
+    if (lines := _model_selector_lines(screen)) is None:
         return None
-    lines = _active_region(screen.splitlines())
-    start = _last_index(lines, lambda line: _shows_any(line, _MODEL_TITLE)) or 0
-    end = _first_index(lines, lambda line: _shows_any(line, _HINT_CANCEL), start)
     rows: list[ModelRow] = []
     # The column the last row's name starts in, while its description may go on.
     column: int | None = None
-    for line in lines[start:end]:
+    for line in lines:
         if match := _OPTION_RE.match(line):
             name, *description = re.split(r"\s{2,}", match.group(3))
             rows.append(
@@ -1227,27 +1230,29 @@ def parse_model_rows(screen: str) -> list[ModelRow] | None:
     return rows
 
 
+def _region(screen: str) -> list[str]:
+    """The bottom-most dialog or composer block of ``screen``, unstyled."""
+    return _active_region(_strip_ansi(screen).splitlines())
+
+
 def offers_session_only_pick(screen: str) -> bool:
     """Whether the ``/model`` selector can pick for this session alone."""
-    lines = _active_region(_strip_ansi(screen).splitlines())
-    return _Folded.of(lines).has_all(_HINT_SESSION_ONLY)
+    return _Folded.of(_region(screen)).has_all(_HINT_SESSION_ONLY)
 
 
 def shows_switch_confirm(screen: str) -> bool:
     """Whether the "Switch model?" confirmation of a ``/model`` pick is up."""
-    lines = _active_region(_strip_ansi(screen).splitlines())
     # Another dialog, such as an approval, may quote these words.
-    return classify(screen) is PaneScreen.OTHER and _Folded.of(lines).has_all(
+    return classify(screen) is PaneScreen.OTHER and _Folded.of(_region(screen)).has_all(
         "Switch model?", _HINT_CONFIRM
     )
 
 
 def switch_confirm_highlights_yes(screen: str) -> bool:
     """Whether Enter on the "Switch model?" confirmation would switch."""
-    lines = _active_region(_strip_ansi(screen).splitlines())
     return any(
         option.selected and option.label.startswith("Yes,")
-        for option in _parse_options(lines)
+        for option in _parse_options(_region(screen))
     )
 
 

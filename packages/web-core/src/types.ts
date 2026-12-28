@@ -866,8 +866,8 @@ export interface SessionCreateRequest {
   config_overrides: string[];
   launch_env: Record<string, string>;
   inherit_launch_env?: LaunchEnvInheritance;
-  // Provenance. The server fills only what the request omits, which here is a
-  // usage limit source nobody chose.
+  // Provenance. The server also fills from the preset what the request omits:
+  // tags, launch mode, and a usage limit source nobody chose.
   preset_id: string | null;
 }
 

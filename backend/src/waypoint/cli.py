@@ -2741,8 +2741,8 @@ def _build_settings_plan(
         )
         if opts.usage_source is None:
             warning += (
-                " The usage limit source follows the new profile; pass "
-                "--usage-limit-source to keep the current one."
+                " The usage limit source can change with the profile; to choose "
+                "it, pass --usage-limit-source to `sessions settings`."
             )
         warnings.append(warning)
 
@@ -3151,9 +3151,8 @@ def sessions_set_account(
     a deprecated synonym for that safe default. Accepted when the agent maps a
     config-dir env var and its transport can restart-and-resume; an attached-tmux
     pane or a backend without a config-dir env var (OpenCode) is rejected. The
-    usage limit source follows the new profile, and this command has no
-    ``--usage-limit-source``. Use ``sessions settings`` to keep the current
-    source, or for batched edits.
+    usage limit source can change with the profile. Use ``sessions settings`` to
+    choose it (``--usage-limit-source``), or for batched edits.
     """
     if no_restart:
         typer.echo(

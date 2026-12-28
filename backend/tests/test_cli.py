@@ -4124,7 +4124,7 @@ def test_sessions_settings_profile_switch_says_where_the_source_goes(
     )
     assert result.exit_code == 0, result.output
     warnings = json.loads(result.stdout)["plan"]["warnings"]
-    assert any("usage limit source follows" in w for w in warnings) is noted
+    assert any("usage limit source can change" in w for w in warnings) is noted
 
 
 def test_sessions_settings_restart_required_refused_without_flag(

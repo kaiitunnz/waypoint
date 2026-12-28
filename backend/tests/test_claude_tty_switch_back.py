@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from claude_tty_model_pane import (
     ENTER,
@@ -20,9 +21,11 @@ from claude_tty_model_pane import (
     read_records,
 )
 from test_claude_model_fallback import (
+    Transcript,
     make_runtime,
     make_session,
     picked,
+    reply,
     session_of,
     switched,
 )
@@ -33,9 +36,10 @@ from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.backends.claude_tty.transport import ClaudeTtyTransport
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.runtime import SessionRuntime
-from waypoint.schemas import SessionStatus
+from waypoint.schemas import SessionRecord, SessionStatus
 from waypoint.settings import Settings
 from waypoint.transports import RestartRequiredError
+from waypoint.transports.base import RESTART_REQUIRED_DETAIL
 
 
 @pytest.fixture(autouse=True)
@@ -477,6 +481,58 @@ async def test_a_report_that_comes_late_keeps_the_chosen_id(
 
     session = session_of(runtime)
     assert (session.model, session.fallback_model) == ("opus[1m]", None)
+
+
+async def test_the_reply_after_a_switch_back_announces_no_model_change(
+    tmp_path: Path,
+) -> None:
+    runtime = _switched(tmp_path, "opus[1m]")
+    transcript = Transcript(runtime, plugin_of(runtime))
+    await transcript.read(reply("claude-opus-5", "m1"))
+    await _mark_pick(runtime)
+
+    await transcript.read(picked("Opus 5.6"), reply("claude-opus-5-6", "m2"))
+
+    assert not any("Model changed" in note for note in notes_of(runtime))
+
+
+async def test_a_report_that_lands_while_the_pick_fails_refuses_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: AsyncMock
+) -> None:
+    runtime = _switched(tmp_path, "opus[1m]")
+
+    async def fails_late(_session: SessionRecord) -> SwitchBackOutcome:
+        runtime.storage.update_session("s1", fallback_model=None)
+        return SwitchBackOutcome.FAILED
+
+    transport = runtime.transport_for(session_of(runtime))
+    monkeypatch.setattr(transport, "switch_back_in_place", fails_late)
+
+    await runtime.set_model("s1", "opus[1m]", allow_restart=False)
+
+    # The change sees the session as it now is, so nothing is left to switch.
+    assert restart.await_args is not None
+    assert restart.await_args.args[1].fallback_model is None
+
+
+async def test_a_session_terminated_while_the_pick_runs_is_not_relaunched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: AsyncMock
+) -> None:
+    runtime = _switched(tmp_path)
+
+    async def terminated(_session: SessionRecord) -> SwitchBackOutcome:
+        runtime.storage.update_session("s1", status=SessionStatus.EXITED)
+        return SwitchBackOutcome.FAILED
+
+    transport = runtime.transport_for(session_of(runtime))
+    monkeypatch.setattr(transport, "switch_back_in_place", terminated)
+
+    with pytest.raises(HTTPException) as refused:
+        await runtime.set_model("s1", "opus")
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail != RESTART_REQUIRED_DETAIL
+    restart.assert_not_awaited()
 
 
 async def test_restoring_a_live_session_finishes_an_interrupted_pick(

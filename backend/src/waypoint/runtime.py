@@ -5178,6 +5178,12 @@ class SessionRuntime:
             if outcome is SwitchBackOutcome.SWITCHED:
                 return
             session = self.get_session(session.id)
+            # A restart would relaunch a session terminated meanwhile.
+            if session.status == SessionStatus.EXITED:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="session is not running; resume it to change its model",
+                )
         caps = plugin.capabilities
         if (
             not allow_restart

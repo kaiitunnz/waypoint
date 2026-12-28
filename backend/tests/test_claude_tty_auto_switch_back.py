@@ -30,6 +30,7 @@ from test_claude_tty_controls import (
     _stub_lifecycle,
     _thread_info,
 )
+from waypoint.backends.base import SwitchBackOutcome
 from waypoint.backends.claude_code.schemas import ClaudeThreadImportRequest
 from waypoint.backends.claude_tty import plugin as plugin_module
 from waypoint.backends.claude_tty import tailer as tailer_module
@@ -41,7 +42,7 @@ from waypoint.backends.claude_tty.plugin import (
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.backends.events import IMPORTANT_VISIBILITY, VISIBILITY_METADATA_KEY
 from waypoint.runtime import SessionRuntime
-from waypoint.schemas import SessionCreateRequest, SessionStatus
+from waypoint.schemas import SessionCreateRequest, SessionRecord, SessionStatus
 
 COMPACTED = {"type": "system", "subtype": "compact_boundary", "compactMetadata": {}}
 
@@ -135,6 +136,26 @@ async def test_a_pick_that_fails_is_noted_and_waits_longer(
     restart.assert_not_awaited()
 
 
+async def test_a_session_terminated_during_an_attempt_is_not_noted_as_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: AsyncMock
+) -> None:
+    runtime = make_runtime(tmp_path)
+    await _read(runtime, switched(), COMPACTED)
+
+    async def terminated(_session: SessionRecord) -> SwitchBackOutcome:
+        runtime.storage.update_session("s1", status=SessionStatus.EXITED)
+        return SwitchBackOutcome.FAILED
+
+    transport = runtime.transport_for(session_of(runtime))
+    monkeypatch.setattr(transport, "switch_back_in_place", terminated)
+
+    await _switch_back(runtime).attempt()
+
+    assert _state(runtime)["attempts"] == 0
+    assert not any("Could not switch" in note for note in notes_of(runtime))
+    restart.assert_not_awaited()
+
+
 async def test_a_session_that_cannot_take_the_pick_is_not_counted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: AsyncMock
 ) -> None:
@@ -170,6 +191,8 @@ async def test_one_attempt_runs_at_a_time(
 
     assert pane.sent.count(b"/model ") == 1
     assert ESC not in pane.sent
+    # A finished attempt is not kept.
+    assert plugin_of(runtime)._switch_backs == {}
 
 
 async def test_shutting_down_stops_a_running_attempt(

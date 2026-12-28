@@ -650,11 +650,10 @@ class ClaudeTtyPlugin:
     ) -> None:
         """Run the session's automatic switch back as its own task, so the
         tailer keeps its status current meanwhile. One at a time."""
-        running = self._switch_backs.get(session_id)
-        if not self._stopping and (running is None or running.done()):
-            self._switch_backs[session_id] = asyncio.create_task(
-                attempt(), name=f"switch-back-{session_id}"
-            )
+        if not self._stopping and session_id not in self._switch_backs:
+            task = asyncio.create_task(attempt(), name=f"switch-back-{session_id}")
+            task.add_done_callback(lambda _: self._switch_backs.pop(session_id, None))
+            self._switch_backs[session_id] = task
 
     def _pane_command(
         self,

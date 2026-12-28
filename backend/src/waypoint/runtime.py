@@ -2063,11 +2063,10 @@ class SessionRuntime:
             return
         provider_status = self.usage_providers.provider_status(provider_id)
         if provider_status is not None:
-            buckets = self.usage_providers.provider_buckets(provider_id)
             await self._project_provider_session(
-                session_id,
                 provider_id,
-                {snap.account_key: snap for snap in buckets},
+                session_id,
+                self.usage_providers.provider_buckets(provider_id),
                 provider_status,
             )
 
@@ -3597,24 +3596,23 @@ class SessionRuntime:
         provider/account from the provider's current snapshot. Marks a session
         stale/unavailable when its account is missing; never falls back to
         plugin data."""
-        by_account = {snap.account_key: snap for snap in buckets}
         # Most of a long history can select one provider, so the loop runs
         # between sessions.
         for session_id in self.storage.list_usage_provider_session_ids(provider_id):
             await asyncio.sleep(0)
             await self._project_provider_session(
-                session_id, provider_id, by_account, provider_status
+                provider_id, session_id, buckets, provider_status
             )
 
     async def _project_provider_session(
         self,
-        session_id: str,
         provider_id: str,
-        by_account: Mapping[str, ProviderUsageSnapshot],
+        session_id: str,
+        buckets: list[ProviderUsageSnapshot],
         provider_status: ProviderUsageStatus,
     ) -> None:
-        # Read just before it is written, which keeps a source switched or a
-        # session deleted meanwhile.
+        # Read just before the write, so a source switch or a delete made
+        # meanwhile stands.
         session = self.storage.get_session(session_id)
         if (
             session is None
@@ -3623,7 +3621,7 @@ class SessionRuntime:
         ):
             return
         key = session.usage_provider_account_key
-        snapshot = by_account.get(key) if key else None
+        snapshot = next((snap for snap in buckets if snap.account_key == key), None)
         projection = self._build_provider_projection(session, snapshot, provider_status)
         await self.update_session_fields(session.id, rate_limit_usage=projection)
 

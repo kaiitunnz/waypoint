@@ -228,7 +228,11 @@ class WaypointClient:
         return data
 
     def find_session(self, session_id: str) -> dict[str, Any] | None:
-        """The session with this id, or ``None``; any typed text is safe to pass."""
+        """The session with this id, or ``None``.
+
+        A backend that ignores ``id`` answers with every session, so the id is
+        matched here too.
+        """
         sessions: list[dict[str, Any]] = self._request(
             "GET", "/api/sessions", params={"id": session_id}
         ).json()["sessions"]

@@ -160,7 +160,7 @@ def build_dashboard(
         buckets.values(),
         key=lambda bucket: (bucket.backend, -bucket.snapshot.updated_at.timestamp()),
     )
-    return UsageDashboardResponse(buckets=list(session_ordered))
+    return UsageDashboardResponse(buckets=session_ordered)
 
 
 def add_provider_usage(

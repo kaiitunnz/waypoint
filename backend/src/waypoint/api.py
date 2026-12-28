@@ -212,9 +212,9 @@ def _session_list_response(
 ) -> Response:
     """``{"sessions": [...]}`` for the list filters. Call off the event loop.
 
-    Records are encoded as they are read, each as FastAPI encodes a returned
-    value. They are joined as bytes: one non-ASCII title would widen the whole
-    body as ``str``, and copying and encoding that holds the GIL.
+    The bytes match FastAPI's encoding of the same dict. The body is built as
+    ``bytes``: one non-ASCII title widens a ``str`` body, and copying and
+    encoding that holds the GIL.
     """
     sessions = storage.iter_sessions(spawned_by=spawned_by, recursive=recursive)
     if tags:
@@ -518,11 +518,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             records = context.runtime.storage.get_sessions_by_ids(session_id)
             return {"sessions": [record.model_dump(mode="json") for record in records]}
         return await asyncio.to_thread(
-            _session_list_response,
-            context.runtime.storage,
-            spawned_by,
-            recursive,
-            tag,
+            _session_list_response, context.runtime.storage, spawned_by, recursive, tag
         )
 
     # Literal path registered before ``/api/sessions/{session_id}``.
@@ -1401,7 +1397,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"session": session.model_dump(mode="json")}
 
     async def _session_usage() -> UsageDashboardResponse:
-        """The session accounts of the usage dashboard, built off the loop."""
         sessions = context.runtime.storage.iter_sessions(with_usage_reading=True)
         return await asyncio.to_thread(
             build_dashboard, sessions, context.runtime.registry

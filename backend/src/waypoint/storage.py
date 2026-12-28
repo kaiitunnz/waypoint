@@ -119,8 +119,8 @@ _LIVE_SESSION_STATUSES = tuple(
 _HISTORY_PREDICATE = "status = 'exited' AND pinned_at IS NULL"
 _HISTORY_TABLE = "sessions INDEXED BY idx_sessions_history"
 
-# The order of ``list_sessions``, shared by the reads that return a part of it;
-# ``rowid`` settles ties.
+# The order of ``list_sessions``; ``rowid`` settles ties, so a filtered read
+# keeps it.
 _SESSION_ORDER = "last_event_at DESC, created_at DESC, rowid DESC"
 
 # ``latest_todo_event_id`` of a session with no task list; NULL is a session not
@@ -412,8 +412,7 @@ class Storage:
         # synchronous NORMAL is safe under WAL (a crash can lose only the
         # last un-checkpointed commits, never corrupt the db). This single
         # connection is serialized by ``_synchronized``; a long read takes
-        # ``_reader``, which WAL lets run beside its writes. busy_timeout is
-        # defensive.
+        # ``_reader``, which WAL lets run beside its writes.
         self.connection.execute("PRAGMA journal_mode=WAL")
         self.connection.execute("PRAGMA synchronous=NORMAL")
         self.connection.execute("PRAGMA busy_timeout=5000")
@@ -1019,12 +1018,11 @@ class Storage:
         recursive: bool = False,
         with_usage_reading: bool = False,
     ) -> Iterator[SessionRecord]:
-        """Sessions in ``list_sessions`` order, without holding the storage lock.
+        """Sessions in ``list_sessions`` order, read without the storage lock.
 
-        The read grows with history, so consume it in a worker thread: the query
-        runs when the first record is taken, and each record is built as it is
-        taken. A caller that keeps no record holds off a full garbage collection,
-        which would stall the event loop from any thread.
+        Consume it in a worker thread, where the query then runs, and keep no
+        record: holding a long history triggers a full garbage collection, which
+        stalls the event loop from any thread.
 
         ``spawned_by`` keeps that session's children, or with ``recursive`` its
         whole spawn subtree, never the session itself.
@@ -1052,8 +1050,7 @@ class Storage:
         where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         with self._reader() as reader:
             rows = reader.execute(
-                f"{cte}SELECT * FROM sessions {where} ORDER BY {_SESSION_ORDER}",
-                params,
+                f"{cte}SELECT * FROM sessions {where} ORDER BY {_SESSION_ORDER}", params
             ).fetchall()
         for row in rows:
             yield self._session_from_row(row)
@@ -1120,8 +1117,7 @@ class Storage:
     def _reader(self) -> Iterator[sqlite3.Connection]:
         """A private read-only connection, for a read too long to hold the lock.
 
-        WAL lets it read beside the shared connection's writes, and it sees every
-        write committed before its query.
+        It sees every write committed before its query.
         """
         uri = f"{self.database_path.resolve().as_uri()}?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as reader:
@@ -1134,8 +1130,7 @@ class Storage:
         """Raw ``columns`` of every history row, newest activity first.
 
         Only plain columns are read so a search pass never decodes the JSON
-        blobs or validates full records for rows that don't match. The scan
-        grows with history, so it does not hold the shared lock.
+        blobs or validates full records for rows that don't match.
         """
         with self._lock:
             known = self._session_columns()
@@ -1166,7 +1161,6 @@ class Storage:
 
     @_synchronized
     def list_usage_provider_session_ids(self, provider_id: str) -> list[str]:
-        """Ids of the sessions that select the usage provider ``provider_id``."""
         rows = self.connection.execute(
             "SELECT id FROM sessions WHERE usage_limit_source = 'usage_provider' "
             f"AND usage_provider_id = ? ORDER BY {_SESSION_ORDER}",

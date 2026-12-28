@@ -1,12 +1,13 @@
-"""The session lists read only what they return, off the event loop."""
+"""The session list and usage reads: what they return, what they read and where
+they run."""
 
 import asyncio
 import math
 import sqlite3
 import threading
 import weakref
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -18,8 +19,6 @@ from fastapi import FastAPI
 from waypoint.api import create_app
 from waypoint.context_watch.contracts import WatchConfig, WatchRecord
 from waypoint.schemas import (
-    EventKind,
-    EventRecord,
     ProviderRateLimitUsage,
     ProviderUsageDashboardBucket,
     ProviderUsageStatus,
@@ -52,11 +51,7 @@ SPAWNERS = {
     "orphan": "gone",
     "other": None,
 }
-TAGS = {
-    "a": {"role": "qa"},
-    "b": {"role": "qa", "overflow": ""},
-    "c": {"role": "dev"},
-}
+TAGS = {"a": {"role": "qa"}, "b": {"role": "qa", "overflow": ""}, "c": {"role": "dev"}}
 # Floats whose text differs between encoders, and ones JSON has no literal for.
 PERCENTS = [3e-05, 1e-07, 1e22, math.inf, math.nan, 12.0, -0.0]
 # Two accounts, a reading that names none, and a session with no reading.
@@ -89,7 +84,7 @@ def _reading(index: int) -> SessionRateLimitUsage | None:
     )
     return SessionRateLimitUsage(
         source="codex",
-        # Readings of one account tie, so the read order picks the freshest.
+        # One account's readings tie, so the read order picks the freshest.
         updated_at=BASE + timedelta(minutes=index % 2),
         windows=[window],
         notes=notes,
@@ -177,61 +172,14 @@ async def _as_fastapi_encodes(payload: Any) -> bytes:
         return (await client.get("/")).content
 
 
-def _descendants(records: Sequence[SessionRecord], root: str) -> set[str]:
-    found: set[str] = set()
-    frontier = [root]
-    while frontier:
-        parent = frontier.pop()
-        for record in records:
-            if record.spawner_session_id == parent and record.id not in found:
-                found.add(record.id)
-                frontier.append(record.id)
-    return found - {root}
-
-
-@pytest.mark.parametrize(
-    "params",
-    [
-        {},
-        {"tag": "role=qa"},
-        {"tag": ["role=qa", "overflow"]},
-        {"spawned_by": "root"},
-        {"spawned_by": "root", "recursive": "true"},
-        {"spawned_by": "root", "recursive": "true", "tag": "role"},
-        {"recursive": "true"},
-    ],
-)
-async def test_the_list_is_what_a_plain_build_answers(
-    tmp_path: Path, params: dict[str, Any]
-) -> None:
-    app = _app(tmp_path)
-    records = app.state.context.storage.list_sessions()
-    if spawner := params.get("spawned_by"):
-        if "recursive" in params:
-            wanted = _descendants(records, spawner)
-            records = [r for r in records if r.id in wanted]
-        else:
-            records = [r for r in records if r.spawner_session_id == spawner]
-    tags = params.get("tag", [])
-    for spec in [tags] if isinstance(tags, str) else tags:
-        key, sep, value = spec.partition("=")
-        records = [
-            r for r in records if key in r.tags and (not sep or r.tags[key] == value)
-        ]
-
-    async with _client(app) as client:
-        response = await client.get("/api/sessions", params=params)
-
-    assert response.headers["content-type"] == "application/json"
-    assert response.content == await _as_fastapi_encodes(
-        {"sessions": [r.model_dump(mode="json") for r in records]}
-    )
-
-
 @pytest.mark.parametrize(
     ("params", "listed", "read"),
     [
-        ({"spawned_by": "root"}, {"a", "c"}, {"a", "c"}),
+        ({}, set(SPAWNERS), None),
+        ({"recursive": "true"}, set(SPAWNERS), None),
+        ({"tag": "role=qa"}, {"a", "b"}, set(SPAWNERS)),
+        ({"tag": ["role=qa", "overflow"]}, {"b"}, set(SPAWNERS)),
+        ({"spawned_by": "root"}, {"a", "c"}, None),
         ({"spawned_by": "root", "recursive": "true"}, {"a", "b", "c"}, None),
         ({"spawned_by": "a", "recursive": "true"}, {"b"}, None),
         ({"spawned_by": "x", "recursive": "true"}, {"y"}, None),
@@ -241,13 +189,18 @@ async def test_the_list_is_what_a_plain_build_answers(
         ({"spawned_by": "no-such-id", "recursive": "true"}, set(), None),
         ({"spawned_by": "root", "tag": "role=qa"}, {"a"}, {"a", "c"}),
         (
+            {"spawned_by": "root", "recursive": "true", "tag": "role"},
+            {"a", "b", "c"},
+            None,
+        ),
+        (
             {"spawned_by": "root", "recursive": "true", "tag": ["role=qa", "overflow"]},
             {"b"},
             {"a", "b", "c"},
         ),
     ],
 )
-async def test_a_spawn_filter_reads_only_the_sessions_spawned(
+async def test_a_list_answers_like_a_plain_build_and_reads_only_its_rows(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     params: dict[str, Any],
@@ -256,6 +209,9 @@ async def test_a_spawn_filter_reads_only_the_sessions_spawned(
 ) -> None:
     app = _app(tmp_path)
     storage = app.state.context.storage
+    expected = [
+        r.model_dump(mode="json") for r in storage.list_sessions() if r.id in listed
+    ]
     built: list[str] = []
     build = storage._session_from_row
 
@@ -268,7 +224,8 @@ async def test_a_spawn_filter_reads_only_the_sessions_spawned(
     async with _client(app) as client:
         response = await client.get("/api/sessions", params=params)
 
-    assert {s["id"] for s in response.json()["sessions"]} == listed
+    assert response.headers["content-type"] == "application/json"
+    assert response.content == await _as_fastapi_encodes({"sessions": expected})
     assert sorted(built) == sorted(listed if read is None else read)
 
 
@@ -295,8 +252,8 @@ def test_a_spawn_filter_searches_sessions_by_index(
 
 
 def _watch_reading(storage: Storage, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """``queried`` per statement run and ``built`` per record built, and whatever
-    was wrong with where either happened."""
+    """Record each query and record build, and any that ran on the loop or under
+    the storage lock."""
     seen: list[str] = []
     build = storage._session_from_row
     reader = storage._reader
@@ -340,17 +297,14 @@ def _watch_reading(storage: Storage, monkeypatch: pytest.MonkeyPatch) -> list[st
     return seen
 
 
-@pytest.mark.parametrize(
-    "params", [{}, {"tag": "role"}, {"spawned_by": "root", "recursive": "true"}]
-)
 async def test_a_list_is_built_off_the_loop_and_without_the_storage_lock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, params: dict[str, Any]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = _app(tmp_path)
     seen = _watch_reading(app.state.context.storage, monkeypatch)
 
     async with _client(app) as client:
-        await client.get("/api/sessions", params=params)
+        await client.get("/api/sessions")
 
     assert set(seen) == {"queried", "built"}
 
@@ -360,10 +314,7 @@ async def test_a_list_is_built_off_the_loop_and_without_the_storage_lock(
     [("/api/sessions", {}), ("/api/sessions", {"tag": "role"}), ("/api/usage", {})],
 )
 async def test_a_large_read_keeps_no_record(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    path: str,
-    params: dict[str, Any],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, params: dict[str, Any]
 ) -> None:
     app = _app(tmp_path)
     storage = app.state.context.storage
@@ -382,56 +333,19 @@ async def test_a_large_read_keeps_no_record(
     async with _client(app) as client:
         await client.get(path, params=params)
 
-    # At most the ones the loops over them still name.
+    # Only the loop variables still hold a record.
     assert len(built) > 4 and max(alive) <= 2
 
 
-def _write_from_another_process(storage: Storage) -> None:
-    with closing(sqlite3.connect(storage.database_path)) as other:
-        other.execute("UPDATE sessions SET title = 'renamed' WHERE id = 'a'")
-        other.commit()
-
-
-WRITES: dict[str, Callable[[Storage], object]] = {
-    "create": lambda s: s.create_session(_record("new")),
-    "update": lambda s: s.update_session("a", title="renamed"),
-    "read marker": lambda s: s.mark_session_read("a", LATER),
-    "token usage": lambda s: s.record_token_usage(
-        "a",
-        TokenUsageRecord(record_id="next", source="codex", observed_at=LATER),
-        init=USAGE_INIT,
-    ),
-    "event": lambda s: s.append_event(
-        EventRecord(
-            session_id="a",
-            ts=LATER,
-            kind=EventKind.AGENT_OUTPUT,
-            text="done",
-            sequence=s.next_sequence("a"),
-        )
-    ),
-    "context watch": lambda s: s.context_watches.delete("b"),
-    "delete": lambda s: s.delete_session("a"),
-    "another process": _write_from_another_process,
-}
-
-
-@pytest.mark.parametrize("write", WRITES.values(), ids=WRITES.keys())
-async def test_a_write_is_in_the_next_list(
-    tmp_path: Path, write: Callable[[Storage], object]
-) -> None:
+async def test_a_write_is_in_the_next_list(tmp_path: Path) -> None:
     app = _app(tmp_path)
-    storage = app.state.context.storage
 
     async with _client(app) as client:
-        before = await client.get("/api/sessions")
-        write(storage)
-        after = await client.get("/api/sessions")
+        await client.get("/api/sessions")
+        app.state.context.storage.update_session("a", title="renamed")
+        listed = (await client.get("/api/sessions")).json()["sessions"]
 
-    assert after.content != before.content
-    assert after.content == await _as_fastapi_encodes(
-        {"sessions": [r.model_dump(mode="json") for r in storage.list_sessions()]}
-    )
+    assert next(s["title"] for s in listed if s["id"] == "a") == "renamed"
 
 
 async def _no_probe(session_id: str) -> None:

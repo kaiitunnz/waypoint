@@ -147,7 +147,9 @@ async def test_dashboard_merges_session_and_provider_buckets() -> None:
 
 
 async def test_dashboard_without_provider_service_is_unchanged() -> None:
-    dashboard = build_dashboard(_session_bucket_source(), _StubRegistry())
+    dashboard = add_provider_usage(
+        build_dashboard(_session_bucket_source(), _StubRegistry()), None
+    )
     assert all(b.origin == "session" for b in dashboard.buckets)
     assert dashboard.providers == []
 
@@ -270,8 +272,8 @@ async def test_observer_fires_on_success_and_failure() -> None:
 
 
 async def test_a_provider_never_runs_two_observer_passes_at_once() -> None:
-    # The observer yields between sessions, and a source switch writes beside it,
-    # so only one pass per provider may be under way.
+    # The observer yields between sessions, so two passes of one provider could
+    # write an older reading over a newer one.
     observing = asyncio.Event()
     finish = asyncio.Event()
     passes: list[str] = []

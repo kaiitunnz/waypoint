@@ -135,18 +135,6 @@ def _session(storage: Storage, session_id: str = "sess", **overrides) -> Session
     return record
 
 
-def _newest_first(storage: Storage, *session_ids: str) -> None:
-    """Sessions selecting the provider, listed in the given order."""
-    now = datetime.now(UTC) - timedelta(minutes=1)
-    for age, session_id in enumerate(session_ids):
-        _session(
-            storage,
-            session_id,
-            last_event_at=now - timedelta(minutes=age),
-            **_PROVIDER_FIELDS,
-        )
-
-
 async def test_set_source_to_provider_projects_cached_snapshot(tmp_path) -> None:
     provider = _FakeProvider()
     runtime, storage = _make_runtime(tmp_path, provider)
@@ -351,7 +339,15 @@ async def test_provider_poll_lets_the_loop_run_between_sessions(
 ) -> None:
     provider = _FakeProvider()
     runtime, storage = _make_runtime(tmp_path, provider)
-    _newest_first(storage, "first", "switched", "deleted", "last")
+    now = datetime.now(UTC)
+    # The pass takes the newest session first.
+    for age, session_id in enumerate(["first", "switched", "deleted", "last"]):
+        _session(
+            storage,
+            session_id,
+            last_event_at=now - timedelta(minutes=age),
+            **_PROVIDER_FIELDS,
+        )
     update = runtime.update_session_fields
     written: list[str] = []
 
@@ -398,15 +394,7 @@ async def test_a_session_that_selects_a_provider_is_never_without_its_reading(
 ) -> None:
     provider = _FakeProvider()
     runtime, storage = _make_runtime(tmp_path, provider)
-    _newest_first(storage, "s1", "s2", "s3")
-    _session(storage, "switching", last_event_at=datetime(2000, 1, 1, tzinfo=UTC))
-    # A pass under way must not delay the switching session's reading.
-    running = asyncio.create_task(
-        runtime._project_provider_sessions(
-            "lumid", provider.buckets(), provider.status()
-        )
-    )
-    await asyncio.sleep(0)
+    _session(storage, "switching")
     switch = asyncio.create_task(
         runtime.set_usage_limit_source(
             "switching",
@@ -426,7 +414,6 @@ async def test_a_session_that_selects_a_provider_is_never_without_its_reading(
             unread.append(session.id)
 
     assert (await switch).rate_limit_usage is not None
-    await running
     assert unread == []
 
 

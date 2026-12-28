@@ -668,7 +668,6 @@ def test_sessions_tree_renders_nested(
     assert tree["id"] == "root"
     assert tree["children"][0]["id"] == "a"
     assert tree["children"][0]["children"][0]["id"] == "b"
-    # Only the root and its subtree are asked for, never every session.
     assert asked == [{"id": "root"}, {"spawned_by": "root", "recursive": "true"}]
 
 

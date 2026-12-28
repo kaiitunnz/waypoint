@@ -41,8 +41,8 @@ export interface UseLaunchFormParams {
   token: string;
   // Must be stable.
   onAuthFailure: () => void;
-  // False skips the model list, for a view that does not show the form.
-  fetchModels: boolean;
+  // False skips the form's reads, for a view that does not show it.
+  fetchOptions: boolean;
   launchableBackends: Backend[];
   defaultBackend: Backend;
   defaultCwd: string;
@@ -102,7 +102,7 @@ export function useLaunchForm({
   host,
   token,
   onAuthFailure,
-  fetchModels,
+  fetchOptions,
   launchableBackends,
   defaultBackend,
   defaultCwd,
@@ -113,8 +113,8 @@ export function useLaunchForm({
   catalog,
   initialPreset,
 }: UseLaunchFormParams): LaunchForm {
-  // The options the form holds came with the page, so a form that stays open reads them again; the
-  // default it shows is the one the server applies.
+  // The options that came with the page can be stale, so read them again on opening and on an account
+  // change: the default shown must be the server's.
   const [readOptions, setReadOptions] = useState<{ host: string; options: UsageProviderOption[] } | null>(null);
   const usageProviderOptions = readOptions?.host === host ? readOptions.options : bootstrapOptions;
   const context = useMemo<LaunchFormContext>(
@@ -143,12 +143,12 @@ export function useLaunchForm({
     launchTargetId,
     state.accountProfileId || null,
     onAuthFailure,
-    fetchModels,
+    fetchOptions,
   );
 
   const { accountProfileId } = state;
   useEffect(() => {
-    if (!fetchModels || !host || !token) return;
+    if (!fetchOptions || !host || !token) return;
     let current = true;
     fetchUsageProviderOptions(host, token)
       .then((options) => {
@@ -159,7 +159,7 @@ export function useLaunchForm({
     return () => {
       current = false;
     };
-  }, [host, token, fetchModels, accountProfileId]);
+  }, [host, token, fetchOptions, accountProfileId]);
 
   const patch = useCallback((next: Partial<LaunchFormState>) => setState((current) => ({ ...current, ...next })), []);
 
@@ -266,7 +266,7 @@ export function useLaunchForm({
     modelInfo,
     usageProviderOptions,
     usageSelection: usage.selection,
-    usageDefault: usage.fallback,
+    usageDefault: usage.usageDefault,
     setUsageSelection,
     changeBackend,
     applyPreset,

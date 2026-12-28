@@ -1,4 +1,11 @@
-import type { AccountProfile, SessionRecord, UsageLimitSource, UsageProviderAccountOption, UsageProviderOption } from "./types";
+import type {
+  AccountProfile,
+  SessionPresetSpec,
+  UsageLimitSource,
+  UsageProviderAccountOption,
+  UsageProviderOption,
+  UsageSourceFields,
+} from "./types";
 
 export interface UsageLimitSourceValue {
   source: UsageLimitSource;
@@ -12,8 +19,9 @@ export const PLUGIN_SELECTION: UsageLimitSourceValue = {
   accountKey: null,
 };
 
+// Reads a session record or a preset spec.
 export function selectionFromRecord(
-  record: Pick<SessionRecord, "usage_limit_source" | "usage_provider_id" | "usage_provider_account_key">,
+  record: Pick<SessionPresetSpec, "usage_limit_source" | "usage_provider_id" | "usage_provider_account_key">,
 ): UsageLimitSourceValue {
   if (record.usage_limit_source === "usage_provider") {
     return {
@@ -23,6 +31,14 @@ export function selectionFromRecord(
     };
   }
   return PLUGIN_SELECTION;
+}
+
+export function usageSourceFields(selection: UsageLimitSourceValue): Required<UsageSourceFields> {
+  return {
+    usage_limit_source: selection.source,
+    usage_provider_id: selection.providerId,
+    usage_provider_account_key: selection.accountKey,
+  };
 }
 
 export function sameSelection(

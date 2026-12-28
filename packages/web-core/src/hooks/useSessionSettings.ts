@@ -41,7 +41,7 @@ import {
   type SettingsChanged,
 } from "../session/settingsChanged";
 import { settingsErrorMessage, shownApplyError } from "../session/settingsFields";
-import type { UsageLimitSourceValue } from "../usageLimitSource";
+import { usageSourceFields, type UsageLimitSourceValue } from "../usageLimitSource";
 
 // Editing model for an existing (redacted) env key. Its stored value is never
 // fetched or prefilled: the user may keep it, replace it (typing a new value),
@@ -767,11 +767,7 @@ export function useSessionSettings(
       // without the user's other edits.
       // A profile switch settles the source with it.
       if (usageLimitSourceChanged && !(restartLaunchChanged && profileChanged)) {
-        const updated = await setUsageLimitSource(host, token, sessionId, {
-          usage_limit_source: usageSelection.source,
-          usage_provider_id: usageSelection.providerId,
-          usage_provider_account_key: usageSelection.accountKey,
-        });
+        const updated = await setUsageLimitSource(host, token, sessionId, usageSourceFields(usageSelection));
         anySucceeded = true;
         setSession(updated);
         onApplied?.(updated);

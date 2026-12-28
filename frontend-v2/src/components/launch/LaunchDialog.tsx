@@ -160,7 +160,7 @@ function LaunchSurface({
     host,
     token,
     onAuthFailure: handleAuthFailure,
-    fetchModels: mode === "new" || mode === "schedule",
+    fetchOptions: mode === "new" || mode === "schedule",
     launchableBackends: defaults.launchableBackends,
     defaultBackend: defaults.defaultBackend,
     defaultCwd: folder ?? defaults.defaultCwd,

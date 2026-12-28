@@ -1,4 +1,4 @@
-import type { BackendDescriptor, EventKind, EventRecord, EventsPage } from "./types";
+import type { AccountProfile, BackendDescriptor, EventKind, EventRecord, EventsPage, UsageProviderOption } from "./types";
 
 export function ev(
   sequence: number,
@@ -178,3 +178,18 @@ export class MemoryStorage {
     this.data.delete(key);
   }
 }
+
+// Two account profiles, `work` defaulting to the `lumid` usage provider.
+export const USAGE_PROFILES = [
+  { id: "work", label: "Work", config_dir_key: "K", usage_provider: "lumid" },
+  { id: "home", label: "Home", config_dir_key: "K" },
+] as AccountProfile[];
+
+export function usageProviders(lumidAccounts: string[] = ["me"]): UsageProviderOption[] {
+  const provider = (id: string, accounts: string[]) =>
+    ({ id, label: id, accounts: accounts.map((key) => ({ account_key: key, account_label: key })) }) as UsageProviderOption;
+  return [provider("lumid", lumidAccounts), provider("ocgo", ["go"])];
+}
+
+export const LUMID_SELECTION = { source: "usage_provider" as const, providerId: "lumid", accountKey: "me" };
+export const OCGO_SELECTION = { source: "usage_provider" as const, providerId: "ocgo", accountKey: "go" };

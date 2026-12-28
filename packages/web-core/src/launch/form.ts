@@ -16,6 +16,7 @@ import {
   profileUsageDefault,
   sameSelection,
   selectionFromRecord,
+  usageSourceFields,
   type UsageLimitSourceValue,
 } from "../usageLimitSource";
 import { entriesToRecord, envSummary, inheritedKeys, recordToEntries, type EnvEntry } from "./env";
@@ -114,10 +115,10 @@ function chosenUsage(state: LaunchFormState): UsageLimitSourceValue | null {
 export function launchUsage(
   state: LaunchFormState,
   context: LaunchFormContext,
-): { selection: UsageLimitSourceValue; fallback: UsageLimitSourceValue } {
+): { selection: UsageLimitSourceValue; usageDefault: UsageLimitSourceValue } {
   const profile = context.accountProfilesByBackend[state.backend]?.find((entry) => entry.id === state.accountProfileId);
-  const fallback = profileUsageDefault(profile, context.usageProviderOptions) ?? PLUGIN_SELECTION;
-  return { selection: chosenUsage(state) ?? fallback, fallback };
+  const usageDefault = profileUsageDefault(profile, context.usageProviderOptions) ?? PLUGIN_SELECTION;
+  return { selection: chosenUsage(state) ?? usageDefault, usageDefault };
 }
 
 export function changeAgent(state: LaunchFormState, backend: Backend, context: LaunchFormContext): LaunchFormState {
@@ -137,17 +138,8 @@ export function applyPresetSpec(state: LaunchFormState, spec: SessionPresetSpec,
     permissionMode: spec.permission_mode || base.permissionMode,
     customArgsText: (spec.args ?? []).join("\n"),
     configOverridesText: (spec.config_overrides ?? []).join("\n"),
-    // Every preset the form saves holds the agent's readout, so that one is not a choice.
-    usageChoice:
-      spec.usage_limit_source === "usage_provider"
-        ? {
-            selection: {
-              source: "usage_provider",
-              providerId: spec.usage_provider_id ?? null,
-              accountKey: spec.usage_provider_account_key ?? null,
-            },
-          }
-        : null,
+    // A preset with nothing chosen is saved on the agent's readout, so that one is not a choice.
+    usageChoice: spec.usage_limit_source === "usage_provider" ? { selection: selectionFromRecord(spec) } : null,
     model: spec.model ?? "",
     effort: spec.effort ?? "",
     accountProfileId: spec.account_profile_id ?? "",
@@ -275,16 +267,10 @@ const lines = (text: string) =>
     .map((value) => value.trim())
     .filter(Boolean);
 
-const usageFields = (selection: UsageLimitSourceValue) => ({
-  usage_limit_source: selection.source,
-  usage_provider_id: selection.providerId,
-  usage_provider_account_key: selection.accountKey,
-});
-
-// What a launch pins besides cwd, title and the launch target; a preset saved
-// from the form holds exactly these. Variables inherited from a session are left
-// out: a preset's values can be read back by the browser. A usage limit source
-// nobody chose is left out too, so the server applies the profile's default.
+// What a launch pins besides cwd, title and the launch target. Variables inherited
+// from a session are left out: a preset's values can be read back by the browser. A
+// usage limit source nobody chose is left out too, so the server applies the
+// profile's default; a preset names one anyway (`presetSpecFromForm`).
 function launchFields(state: LaunchFormState, caps: LaunchCapabilities) {
   const usage = chosenUsage(state);
   return {
@@ -294,7 +280,7 @@ function launchFields(state: LaunchFormState, caps: LaunchCapabilities) {
     effort: caps.effortSupported ? state.effort.trim() || null : null,
     permission_mode: state.permissionMode || null,
     account_profile_id: state.accountProfileId || null,
-    ...(usage ? usageFields(usage) : {}),
+    ...(usage ? usageSourceFields(usage) : {}),
     args: caps.supportsCustomArgs ? lines(state.customArgsText) : [],
     config_overrides: caps.supportsConfigOverrides ? lines(state.configOverridesText) : [],
     launch_env: entriesToRecord(state.envEntries),
@@ -304,7 +290,7 @@ function launchFields(state: LaunchFormState, caps: LaunchCapabilities) {
 // A preset update keeps what it is not sent, so the source is always named; the agent's readout
 // clears a saved provider and pins nothing.
 export function presetSpecFromForm(state: LaunchFormState, caps: LaunchCapabilities): SessionPresetSpec {
-  return { ...launchFields(state, caps), ...usageFields(chosenUsage(state) ?? PLUGIN_SELECTION) };
+  return { ...launchFields(state, caps), ...usageSourceFields(chosenUsage(state) ?? PLUGIN_SELECTION) };
 }
 
 function inheritance(state: LaunchFormState): { inherit_launch_env?: LaunchEnvInheritance } {

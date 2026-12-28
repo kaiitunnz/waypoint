@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCatalog } from "../backends";
-import { launchCatalogDescriptors } from "../test-helpers";
-import type { AccountProfile, BackendModelListResponse, SessionPresetSpec, UsageProviderOption } from "../types";
+import { launchCatalogDescriptors, LUMID_SELECTION, OCGO_SELECTION, USAGE_PROFILES, usageProviders } from "../test-helpers";
+import type { BackendModelListResponse, SessionPresetSpec } from "../types";
 import { PLUGIN_SELECTION } from "../usageLimitSource";
 import {
   advancedOverrides,
@@ -378,7 +378,7 @@ describe("starting from a session", () => {
 
   it("counts the inherited rows as environment overrides", () => {
     const form = start();
-    const shown = { ...form, ...launchUsage(form, context), usageDefault: PLUGIN_SELECTION, usageSelection: PLUGIN_SELECTION };
+    const shown = { ...form, usageDefault: PLUGIN_SELECTION, usageSelection: PLUGIN_SELECTION };
     expect(advancedOverrides(shown, launchCapabilities(form, context, null))).toContain("environment");
   });
 
@@ -395,20 +395,12 @@ describe("starting from a session", () => {
 });
 
 describe("usage limit source", () => {
-  const provider = (id: string, accounts: string[]): UsageProviderOption =>
-    ({ id, label: id, accounts: accounts.map((key) => ({ account_key: key, account_label: key })) }) as UsageProviderOption;
-  const profiles = [
-    { id: "work", label: "Work", config_dir_key: "K", usage_provider: "lumid" },
-    { id: "home", label: "Home", config_dir_key: "K" },
-  ] as AccountProfile[];
-  const withProviders = (lumid: string[] = ["me"]): LaunchFormContext => ({
+  const withProviders = (lumid?: string[]): LaunchFormContext => ({
     ...context,
-    accountProfilesByBackend: { claude_code: profiles },
-    usageProviderOptions: [provider("lumid", lumid), provider("ocgo", ["go"])],
+    accountProfilesByBackend: { claude_code: USAGE_PROFILES },
+    usageProviderOptions: usageProviders(lumid),
   });
   const ctx = withProviders();
-  const LUMID = { source: "usage_provider" as const, providerId: "lumid", accountKey: "me" };
-  const OCGO = { source: "usage_provider" as const, providerId: "ocgo", accountKey: "go" };
   const on = (accountProfileId: string, extra: Partial<LaunchFormState> = {}): LaunchFormState => ({
     ...initialLaunchForm("claude_code", "~", ctx),
     accountProfileId,
@@ -438,15 +430,12 @@ describe("usage limit source", () => {
   });
 
   it("shows the profile's default and leaves it to the server", () => {
-    expect(launchUsage(on("work"), ctx)).toEqual({ selection: LUMID, fallback: LUMID });
+    expect(launchUsage(on("work"), ctx)).toEqual({ selection: LUMID_SELECTION, usageDefault: LUMID_SELECTION });
     expect(sent(on("work"))).toEqual(["omitted", "omitted"]);
   });
 
-  it("returns to the agent's readout on leaving the profile", () => {
+  it("has no default off the profile, or while the provider reports no account or several", () => {
     for (const next of ["", "home"]) expect(launchUsage(on(next), ctx).selection).toEqual(PLUGIN_SELECTION);
-  });
-
-  it("has no default while the provider reports no account or several", () => {
     for (const lumid of [[], ["me", "you"]]) {
       expect(launchUsage(on("work"), withProviders(lumid)).selection).toEqual(PLUGIN_SELECTION);
     }
@@ -462,13 +451,13 @@ describe("usage limit source", () => {
 
   it("takes no choice from a preset saved with the agent's readout", () => {
     const filled = preset({ account_profile_id: "work", usage_limit_source: "plugin" });
-    expect(launchUsage(filled, ctx).selection).toEqual(LUMID);
+    expect(launchUsage(filled, ctx).selection).toEqual(LUMID_SELECTION);
     expect(sent(filled)).toEqual(["omitted", "omitted"]);
   });
 
   it("keeps a preset's provider, and sends an agent's readout picked over it", () => {
     const filled = preset({ account_profile_id: "work", usage_limit_source: "usage_provider", usage_provider_id: "ocgo", usage_provider_account_key: "go" });
-    expect(launchUsage(filled, ctx).selection).toEqual(OCGO);
+    expect(launchUsage(filled, ctx).selection).toEqual(OCGO_SELECTION);
     expect(sent(filled)).toEqual([["usage_provider", "ocgo"], ["usage_provider", "ocgo"]]);
     // The server overlays the preset onto a request that says nothing, so the pick has to be said.
     const repicked = { ...filled, usageChoice: { selection: PLUGIN_SELECTION } };
@@ -477,9 +466,9 @@ describe("usage limit source", () => {
 
   it("copies the session's source, the agent's readout included", () => {
     const copied = applySessionSource(on(""), session(), ctx);
-    expect(launchUsage(copied, ctx)).toEqual({ selection: PLUGIN_SELECTION, fallback: LUMID });
+    expect(launchUsage(copied, ctx)).toEqual({ selection: PLUGIN_SELECTION, usageDefault: LUMID_SELECTION });
     expect(sent(copied)).toEqual([["plugin", null], ["plugin", null]]);
-    expect(launchUsage(applySessionSource(on(""), session({ usage_limit_source: "usage_provider", usage_provider_id: "ocgo", usage_provider_account_key: "go" }), ctx), ctx).selection).toEqual(OCGO);
+    expect(launchUsage(applySessionSource(on(""), session({ usage_limit_source: "usage_provider", usage_provider_id: "ocgo", usage_provider_account_key: "go" }), ctx), ctx).selection).toEqual(OCGO_SELECTION);
   });
 
   it("holds a copied source only on the session's account", () => {
@@ -492,20 +481,20 @@ describe("usage limit source", () => {
   });
 
   it("keeps a picked or preset source across agent and target changes", () => {
-    const picked = on("", { usageChoice: { selection: OCGO } });
-    expect(changeAgent(picked, "codex", ctx).usageChoice).toEqual({ selection: OCGO });
+    const picked = on("", { usageChoice: { selection: OCGO_SELECTION } });
+    expect(changeAgent(picked, "codex", ctx).usageChoice).toEqual({ selection: OCGO_SELECTION });
   });
 
   it("saves a preset that names its source, so an update clears a saved provider", () => {
     const save = (state: LaunchFormState) => presetSpecFromForm(state, launchCapabilities(state, ctx, null));
     expect(save(on("work"))).toMatchObject({ usage_limit_source: "plugin", usage_provider_id: null, usage_provider_account_key: null });
-    expect(save(on("work", { usageChoice: { selection: OCGO } }))).toMatchObject({ usage_limit_source: "usage_provider", usage_provider_id: "ocgo" });
+    expect(save(on("work", { usageChoice: { selection: OCGO_SELECTION } }))).toMatchObject({ usage_limit_source: "usage_provider", usage_provider_id: "ocgo" });
   });
 
   it("counts a source that differs from the default as an override", () => {
     const overrides = (state: LaunchFormState) => {
       const usage = launchUsage(state, ctx);
-      return advancedOverrides({ ...state, envEntries: [], usageSelection: usage.selection, usageDefault: usage.fallback }, launchCapabilities(state, ctx, null));
+      return advancedOverrides({ ...state, envEntries: [], usageSelection: usage.selection, usageDefault: usage.usageDefault }, launchCapabilities(state, ctx, null));
     };
     expect(overrides(on("work"))).toEqual([]);
     expect(overrides(on("work", { usageChoice: { selection: PLUGIN_SELECTION } }))).toEqual(["usage"]);

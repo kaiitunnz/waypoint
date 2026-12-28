@@ -221,7 +221,6 @@ export interface AssistantSettingsSource {
   accountProfilesFor: (backend: Backend) => AccountProfile[];
   // Rebuild the assistant on the chosen agent and transport. Changing either
   // starts a fresh thread, since the transport is fixed at launch.
-  // `usage` names a source picked along with the change, for the new thread.
   onSwitchBackend: (
     backend: Backend,
     transport: SessionTransport,
@@ -657,16 +656,15 @@ export interface TransportSettingsOption {
   supports_config_overrides: boolean;
 }
 
-// A usage limit source named along with a change. Without one the server settles it: a profile change
-// takes the new profile's default.
+// A usage limit source named along with a change. Without one the server settles it.
 export interface UsageSourceFields {
   usage_limit_source?: UsageLimitSource;
   usage_provider_id?: string | null;
   usage_provider_account_key?: string | null;
 }
 
-// PATCH body for the same endpoint; omitted fields are left unchanged. `restart`
-// must be true to switch a running session (phase 1).
+// PATCH body for the same endpoint. An omitted field is left unchanged, except that a profile change
+// can change the usage limit source. `restart` must be true to switch a running session (phase 1).
 export interface LaunchSettingsUpdate extends UsageSourceFields {
   // When set and different from the current transport, restart the session onto
   // the selected interface, keeping its native thread.

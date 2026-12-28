@@ -136,7 +136,7 @@ export function LaunchPanel({
     host,
     token,
     onAuthFailure,
-    fetchModels: mode === "new" || mode === "schedule",
+    fetchOptions: mode === "new" || mode === "schedule",
     launchableBackends: supportedBackends,
     defaultBackend,
     defaultCwd,

@@ -12,6 +12,7 @@ import {
   sameSelection,
   selectionFromRecord,
   usageAfterProfileSwitch,
+  usageSourceFields,
   type UsageLimitSourceValue,
 } from "../usageLimitSource";
 
@@ -88,8 +89,7 @@ export function stagedUsageSelection(
   const opened = session.account_profile_id ?? null;
   const find = (id: string | null) => profiles.find((profile) => profile.id === id);
   if (replacement) {
-    // A new thread on the same agent account keeps the source; another account, or an adopted
-    // thread, starts on its profile's default.
+    // Mirrors the server's reset and attach rules.
     const keeps = !replacement.threadId && replacement.backend === session.backend && accountProfileId === opened;
     return keeps ? current : (profileUsageDefault(find(accountProfileId), options) ?? PLUGIN_SELECTION);
   }
@@ -97,16 +97,9 @@ export function stagedUsageSelection(
   return usageAfterProfileSwitch(current, find(opened), find(accountProfileId), options);
 }
 
-// What a change says about the source. A pick goes with it even where it matches the session's own,
-// since the server would otherwise apply a default; without one the server applies the rule the field
-// showed.
+// A pick is sent even where it matches the session's own, or the server applies a default over it.
 export function pickedUsageFields(pick: UsageLimitSourceValue | null): UsageSourceFields {
-  if (!pick) return {};
-  return {
-    usage_limit_source: pick.source,
-    usage_provider_id: pick.providerId,
-    usage_provider_account_key: pick.accountKey,
-  };
+  return pick ? usageSourceFields(pick) : {};
 }
 
 const sameStringList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, index) => value === b[index]);

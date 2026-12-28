@@ -2734,11 +2734,17 @@ def _build_settings_plan(
     if will_interrupt:
         warnings.append("The current turn will be interrupted.")
     if profile_field_changed:
-        warnings.append(
+        warning = (
             "Switching account profile restarts the session under the new "
             "profile. For Codex, a thread with no persisted transcript starts "
             "fresh."
         )
+        if opts.usage_source is None:
+            warning += (
+                " The usage limit source follows the new profile; pass "
+                "--usage-limit-source to keep the current one."
+            )
+        warnings.append(warning)
 
     # ── usage-limit source ──────────────────────────────────────────────────
     usage: tuple[str, str | None, str | None] | None = None
@@ -3144,8 +3150,10 @@ def sessions_set_account(
     (exit 4) rather than blocking or sending a doomed request. ``--no-restart`` is
     a deprecated synonym for that safe default. Accepted when the agent maps a
     config-dir env var and its transport can restart-and-resume; an attached-tmux
-    pane or a backend without a config-dir env var (OpenCode) is rejected. Use
-    ``sessions settings`` for batched edits.
+    pane or a backend without a config-dir env var (OpenCode) is rejected. The
+    usage limit source follows the new profile, and this command has no
+    ``--usage-limit-source``. Use ``sessions settings`` to keep the current
+    source, or for batched edits.
     """
     if no_restart:
         typer.echo(
@@ -5140,7 +5148,9 @@ _PresetUsageLimitSourceOption = Annotated[
     typer.Option(
         "--usage-limit-source",
         help="Rate-limit readout source: 'plugin' or 'usage_provider'. "
-        "'usage_provider' requires --usage-provider and --usage-provider-account.",
+        "'usage_provider' requires --usage-provider and --usage-provider-account. "
+        "'plugin' clears a saved provider and pins nothing, so a launch takes "
+        "its usual default.",
     ),
 ]
 

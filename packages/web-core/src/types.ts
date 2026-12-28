@@ -337,8 +337,7 @@ export interface BackendPermissionMode {
 }
 
 // Redacted account/config-profile metadata. Never carries the config-dir path,
-// expected account key, or transcript policy — display id/label plus the
-// config-dir env key the profile maps to.
+// expected account key, or transcript policy.
 export interface AccountProfile {
   id: string;
   label: string;
@@ -867,7 +866,8 @@ export interface SessionCreateRequest {
   config_overrides: string[];
   launch_env: Record<string, string>;
   inherit_launch_env?: LaunchEnvInheritance;
-  // Provenance only: the fields are already resolved.
+  // Provenance. The server fills only what the request omits, which here is a
+  // usage limit source nobody chose.
   preset_id: string | null;
 }
 
@@ -896,8 +896,8 @@ export interface ScheduleCreateRequest {
   cron?: string | null;
   timezone?: string | null;
   start_at?: string | null;
-  // Provenance only — the frontend submits already-resolved fields; sending the
-  // selected preset id lets the server stamp it onto the scheduled record.
+  // Stamped onto the scheduled record. The server fills only what the request
+  // omits, which here is a usage limit source nobody chose.
   preset_id?: string | null;
   account_profile_id?: string | null;
   usage_limit_source?: UsageLimitSource;

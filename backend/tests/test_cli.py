@@ -4106,6 +4106,27 @@ def test_sessions_settings_dry_run_never_mutates(
     assert "patch_body" not in state
 
 
+@pytest.mark.parametrize(
+    "chosen, noted", [((), True), (("--usage-limit-source", "plugin"), False)]
+)
+def test_sessions_settings_profile_switch_says_where_the_source_goes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chosen: tuple[str, ...],
+    noted: bool,
+) -> None:
+    monkeypatch.setattr(
+        "waypoint.cli.WaypointClient",
+        _fake_client_factory(_launch_capable_handler({})),
+    )
+    result = _settings_invoke(
+        tmp_path, "--account-profile", "work", *chosen, "--dry-run"
+    )
+    assert result.exit_code == 0, result.output
+    warnings = json.loads(result.stdout)["plan"]["warnings"]
+    assert any("usage limit source follows" in w for w in warnings) is noted
+
+
 def test_sessions_settings_restart_required_refused_without_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

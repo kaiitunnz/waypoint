@@ -3,6 +3,7 @@
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { Dialog } from "@/components/ui/Dialog";
+import { useSessionsData } from "@/lib/shell-data";
 
 import { SessionSettings } from "./SessionSettings";
 import styles from "./SessionSettingsDialog.module.css";
@@ -15,9 +16,12 @@ interface SessionSettingsDialogProps {
 }
 
 export function SessionSettingsDialog({ session, assistant, onApplied, onClose }: SessionSettingsDialogProps) {
+  const { sessions } = useSessionsData();
+  // `session` is the record the dialog opened with.
+  const current = sessions?.find((item) => item.id === session.id) ?? session;
   return (
     <SessionSettings
-      session={session}
+      session={current}
       assistant={assistant}
       onApplied={onApplied}
       onDone={onClose}

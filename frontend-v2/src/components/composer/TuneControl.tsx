@@ -167,7 +167,7 @@ export function TuneControl({ tuning, triggerRef, agentName, disabled, focus }: 
         onConfirm={() => interrupt.answer(true)}
         onClose={() => interrupt.answer(false)}
       />
-      <SwitchBackDialog question={restartConfirm.question} onAnswer={restartConfirm.answer} />
+      <SwitchBackDialog question={restartConfirm.question} onAnswer={restartConfirm.answer} opener={triggerRef} busy={busy.model} />
     </>
   );
 }

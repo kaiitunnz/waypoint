@@ -92,6 +92,8 @@ export interface SwitchBackQuestion {
   confirmLabel: string;
   // Whether it asks for a restart; otherwise it asks to cut off the running turn.
   restarts: boolean;
+  // The chosen model in the name the app shows.
+  chosenLabel: string;
 }
 
 // How applying a settings draft switches back: "covered" where another restart in the same apply
@@ -145,7 +147,18 @@ export function restartQuestion(session: SessionRecord, catalog: BackendCatalog,
     detail: `Restart ${agentLabel(session, catalog)} with ${chosenLabel}? ${switchBackRestartCost(session)}`,
     confirmLabel: "Apply restart",
     restarts: true,
+    chosenLabel,
   };
+}
+
+// A question held open, in the words for the session as it is now: a turn can start or end under
+// it, which changes what a restart costs.
+export function questionAsItStands(
+  asked: SwitchBackQuestion | null,
+  session: SessionRecord | null,
+  catalog: BackendCatalog,
+): SwitchBackQuestion | null {
+  return asked?.restarts && session ? restartQuestion(session, catalog, asked.chosenLabel) : asked;
 }
 
 // What applying staged picks costs where they only switch back; null for any other staged change.
@@ -166,7 +179,13 @@ export function switchBackQuestion(
   if (switchesBackInPlace(session, catalog)) return null;
   if (restartFields(session, catalog).model) return restartQuestion(session, catalog, chosenLabel);
   if (changeInterruptsTurn(session, catalog)) {
-    return { title: "Interrupt the current turn?", detail: interruptPrompt("model"), confirmLabel: "Continue", restarts: false };
+    return {
+      title: "Interrupt the current turn?",
+      detail: interruptPrompt("model"),
+      confirmLabel: "Continue",
+      restarts: false,
+      chosenLabel,
+    };
   }
   return null;
 }

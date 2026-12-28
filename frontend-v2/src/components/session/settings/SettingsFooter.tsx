@@ -1,3 +1,5 @@
+import type { Ref } from "react";
+
 import type { SessionSettingsController } from "@waypoint/web-core/hooks/useSessionSettings";
 
 import { Button } from "@/components/ui/Button";
@@ -10,9 +12,10 @@ interface SettingsFooterProps {
   onDone: () => void;
   // Applies the staged changes; a dialog's Enter runs the same action.
   onApply: () => void;
+  applyRef?: Ref<HTMLButtonElement>;
 }
 
-export function SettingsFooter({ controller, onDone, onApply }: SettingsFooterProps) {
+export function SettingsFooter({ controller, onDone, onApply, applyRef }: SettingsFooterProps) {
   const { loading, applying, applyFailure, plan, applyDisabled } = controller;
   return (
     <div className={styles.footer}>
@@ -36,6 +39,7 @@ export function SettingsFooter({ controller, onDone, onApply }: SettingsFooterPr
           Cancel
         </Button>
         <Button
+          ref={applyRef}
           variant="primary"
           className={styles.apply}
           disabled={applyDisabled}

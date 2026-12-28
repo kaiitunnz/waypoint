@@ -6,8 +6,9 @@ import { permissionModesFor, type BackendCatalog } from "@waypoint/web-core/back
 import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
+import { useSwitchBackConfirmation } from "@waypoint/web-core/hooks/useSwitchBackConfirmation";
 import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
-import { modelFallback, switchesBackInPlace, type SwitchBackQuestion } from "@waypoint/web-core/session/modelFallback";
+import { modelFallback, switchesBackInPlace } from "@waypoint/web-core/session/modelFallback";
 import {
   currentPicks,
   nextModeId,
@@ -41,7 +42,7 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
   const models = useSessionModels(host, token, session, handleAuthFailure);
   const fallback = modelFallback(session, catalog, models.modelOptions);
   // The restart question after a switch back that could not be picked in place.
-  const restartConfirm = useConfirmation<SwitchBackQuestion>(!session?.fallback_model);
+  const restartConfirm = useSwitchBackConfirmation(session, catalog);
   const actions = useSessionTuning({
     host,
     token,

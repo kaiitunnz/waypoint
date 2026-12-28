@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 
-import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
-import type { SwitchBackQuestion } from "@waypoint/web-core/session/modelFallback";
+import { useSwitchBackConfirmation } from "@waypoint/web-core/hooks/useSwitchBackConfirmation";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { SwitchBackDialog } from "@/components/session/SwitchBackDialog";
@@ -39,7 +38,8 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
   const { host, token, catalog } = useShellData();
   const assistantControls = useMemo(() => (assistant ? assistantSettingsControls(assistant) : undefined), [assistant]);
   // The restart question after a switch back that could not be picked in place.
-  const restartConfirm = useConfirmation<SwitchBackQuestion>();
+  const restartConfirm = useSwitchBackConfirmation(session, catalog);
+  const applyButton = useRef<HTMLButtonElement>(null);
   const controller = useSessionSettings({
     host,
     token,
@@ -84,11 +84,11 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
     <>
       {layout({
         fields,
-        footer: <SettingsFooter controller={controller} onDone={onDone} onApply={apply} />,
+        footer: <SettingsFooter controller={controller} onDone={onDone} onApply={apply} applyRef={applyButton} />,
         busy: applying,
         submit: controller.applyDisabled ? undefined : apply,
       })}
-      <SwitchBackDialog question={restartConfirm.question} onAnswer={restartConfirm.answer} />
+      <SwitchBackDialog question={restartConfirm.question} onAnswer={restartConfirm.answer} opener={applyButton} busy={applying} />
     </>
   );
 }

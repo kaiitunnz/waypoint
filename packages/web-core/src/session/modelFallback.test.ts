@@ -9,6 +9,8 @@ import {
   modelRestarts,
   offersInPlaceSwitchBack,
   offersSwitchBack,
+  questionAsItStands,
+  restartQuestion,
   sendSettingsModel,
   sendSwitchBack,
   settingsSwitchBack,
@@ -65,6 +67,7 @@ describe("switchBackQuestion", () => {
         detail: "Restart Claude Code with Opus 5.6? Its background tasks end, and the session resumes with the new settings.",
         confirmLabel: "Apply restart",
         restarts: true,
+        chosenLabel: "Opus 5.6",
       });
     }
   });
@@ -83,6 +86,21 @@ describe("switchBackQuestion", () => {
       restarts: false,
     });
     expect(switchBackQuestion(session(), inline, "Opus 5.6")).toBeNull();
+  });
+});
+
+describe("questionAsItStands", () => {
+  it("words a restart question for a turn that started or ended under it", () => {
+    const between = restartQuestion(session(), restarting, "Opus 5.6");
+    const during = restartQuestion(session({ status: "running" }), restarting, "Opus 5.6");
+    expect(questionAsItStands(between, session({ status: "running" }), restarting)).toEqual(during);
+    expect(questionAsItStands(during, session(), restarting)).toEqual(between);
+  });
+
+  it("leaves the interrupt question and no question as they are", () => {
+    const interrupt = switchBackQuestion(session({ status: "running" }), inline, "Opus 5.6");
+    expect(questionAsItStands(interrupt, session(), inline)).toBe(interrupt);
+    expect(questionAsItStands(null, session(), restarting)).toBeNull();
   });
 });
 

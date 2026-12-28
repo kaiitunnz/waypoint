@@ -15,7 +15,7 @@ import {
   updateLaunchSettings,
 } from "../api";
 import type { BackendCatalog } from "../backends";
-import { modelFallback, sendSwitchBack, settingsSwitchBack } from "../session/modelFallback";
+import { modelFallback, modelRestarts, sendSettingsModel, settingsSwitchBack } from "../session/modelFallback";
 import type {
   AccountProfile,
   AssistantSettingsSource,
@@ -625,7 +625,7 @@ export function useSessionSettings(
     let tuneRestarts = 0;
     if (interrupts) {
       tuneRestarts =
-        (modelChanged && switchBack !== "in-place" && switchBack !== "covered" ? 1 : 0) +
+        (modelRestarts(modelChanged, switchBack) ? 1 : 0) +
         (effortChanged ? 1 : 0) +
         (permissionChanged ? 1 : 0);
     } else {
@@ -777,21 +777,17 @@ export function useSessionSettings(
       }
       // A switch back the person declines to restart for stays staged.
       let declined = false;
-      if (modelChanged && switchBack !== "covered") {
-        const updated =
-          switchBack === "none"
-            ? await setSessionModel(host, token, sessionId, model)
-            : await sendSwitchBack(
-                (allowRestart) => setSessionModel(host, token, sessionId, model, { allowRestart }),
-                switchBack === "restart",
-                confirmRestart && (() => confirmRestart(chosenLabel)),
-              );
-        if (updated) {
+      if (modelChanged) {
+        const sent = await sendSettingsModel(
+          switchBack,
+          (options) => setSessionModel(host, token, sessionId, model, options),
+          confirmRestart && (() => confirmRestart(chosenLabel)),
+        );
+        declined = sent.declined;
+        if (sent.updated) {
           anySucceeded = true;
-          setSession(updated);
-          onApplied?.(updated);
-        } else {
-          declined = true;
+          setSession(sent.updated);
+          onApplied?.(sent.updated);
         }
       }
       if (effortChanged) {

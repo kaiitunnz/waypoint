@@ -31,7 +31,7 @@ export function TuneControl({ tuning, triggerRef, agentName, disabled, focus }: 
   const id = useId();
   const pointer = usePointerUI();
   const { input, options, draft, busy, defaultEffort, open, interrupt, fallback, restartConfirm } = tuning;
-  const refused = restartConfirm.open && fallback ? restartQuestion(agentName, fallback.chosenLabel) : null;
+  const refused = restartConfirm.question === null ? null : restartQuestion(agentName, restartConfirm.question);
   const { modeOptions, defaultModelLabel } = input;
   const summary = tuningSummary(input, options);
   const parts = summary.length > 0 ? summary : ["Settings"];

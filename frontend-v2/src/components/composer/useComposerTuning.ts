@@ -48,8 +48,13 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
       setInterrupt({ field, answer });
     });
   }, []);
-  // The restart question after a switch back that could not be picked in place.
-  const restartConfirm = useConfirmation();
+  const fallback = modelFallback(session, catalog, models.modelOptions);
+  // The restart question after a switch back that could not be picked in place, asked about the
+  // chosen model's label.
+  const restartConfirm = useConfirmation<string>(!session?.fallback_model);
+  const { ask } = restartConfirm;
+  const chosenLabel = fallback?.chosenLabel ?? "";
+  const confirmRestart = useCallback(() => ask(chosenLabel), [ask, chosenLabel]);
   const actions = useSessionTuning({
     host,
     token,
@@ -59,7 +64,7 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
     onError,
     onAuthFailure: handleAuthFailure,
     confirmInterrupt,
-    confirmRestart: restartConfirm.ask,
+    confirmRestart,
   });
   const input: TuningInput = {
     modeOptions: session ? permissionModesFor(session.backend, catalog) : [],
@@ -83,7 +88,7 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
 
   return {
     input,
-    fallback: modelFallback(session, catalog, models.modelOptions),
+    fallback,
     options: tuningOptions(input),
     draft,
     busy: actions.busy,

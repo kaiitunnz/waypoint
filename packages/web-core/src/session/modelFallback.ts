@@ -102,6 +102,24 @@ export function settingsSwitchBack(
   return isBetweenTurns(session) ? "in-place" : "restart";
 }
 
+// Whether a settings apply's model change restarts the session by itself.
+export function modelRestarts(modelChanged: boolean, apply: SwitchBackApply): boolean {
+  return modelChanged && apply !== "in-place" && apply !== "covered";
+}
+
+// Sends a settings apply's model change, or nothing where another restart in the apply makes it.
+// `declined` says the person said no to the restart a switch back needs.
+export async function sendSettingsModel(
+  apply: SwitchBackApply,
+  send: (options?: { allowRestart: boolean }) => Promise<SessionRecord>,
+  confirmRestart: (() => boolean | Promise<boolean>) | undefined,
+): Promise<{ updated: SessionRecord | null; declined: boolean }> {
+  if (apply === "covered") return { updated: null, declined: false };
+  if (apply === "none") return { updated: await send(), declined: false };
+  const updated = await sendSwitchBack((allowRestart) => send({ allowRestart }), apply === "restart", confirmRestart);
+  return { updated, declined: updated === null };
+}
+
 export function restartQuestion(agentName: string, chosenLabel: string): SwitchBackQuestion {
   return {
     title: `Switch back to ${chosenLabel}?`,

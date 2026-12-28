@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import {
+  currentPicks,
   NO_STAGED_PICKS,
   stagePick,
   switchesBackAtOnce,
@@ -32,6 +33,11 @@ export function useTuningDraft(
 ): TuningDraftControls {
   const [staged, setStaged] = useState<StagedPicks>(NO_STAGED_PICKS);
   const draft = tuningDraft(input, staged, restart);
+  // A staged switch back that stops waiting for a restart is dropped, or it would wait again with
+  // the next turn.
+  if (staged.model !== null && draft.pending.model === null && staged.model === currentPicks(input).model) {
+    setStaged((picks) => ({ ...picks, model: null }));
+  }
 
   return {
     ...draft,

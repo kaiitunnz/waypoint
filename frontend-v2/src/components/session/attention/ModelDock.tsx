@@ -1,12 +1,17 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
-import { modelFallback, restartQuestion, switchBackQuestion } from "@waypoint/web-core/session/modelFallback";
+import {
+  modelFallback,
+  restartQuestion,
+  switchBackQuestion,
+  type SwitchBackQuestion,
+} from "@waypoint/web-core/session/modelFallback";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -28,7 +33,6 @@ interface ModelDockProps {
 export function ModelDock({ session, catalog, agentName, onSession }: ModelDockProps) {
   const { host, token } = useShellData();
   const { toast } = useToast();
-  const [asking, setAsking] = useState(false);
   const { modelOptions } = useSessionModels(host, token, session, handleAuthFailure);
   const onError = useCallback(
     (message: string) => {
@@ -36,8 +40,13 @@ export function ModelDock({ session, catalog, agentName, onSession }: ModelDockP
     },
     [toast],
   );
-  // Asked where the model could not be picked in place.
-  const refused = useConfirmation();
+  const fallback = modelFallback(session, catalog, modelOptions);
+  const chosenLabel = fallback?.chosenLabel ?? "";
+  // Asked before a switch back that restarts or cuts off a turn.
+  const question = fallback ? switchBackQuestion(session, catalog, agentName, chosenLabel) : null;
+  // The question before a switch back, or after one that could not be picked in place.
+  const { question: asked, ask, answer } = useConfirmation<SwitchBackQuestion>(!session.fallback_model);
+  const confirmRestart = useCallback(() => ask(restartQuestion(agentName, chosenLabel)), [ask, agentName, chosenLabel]);
   const { busy, switchBack } = useSessionTuning({
     host,
     token,
@@ -46,12 +55,12 @@ export function ModelDock({ session, catalog, agentName, onSession }: ModelDockP
     onSession,
     onError,
     onAuthFailure: handleAuthFailure,
-    confirmRestart: refused.ask,
+    confirmRestart,
   });
-  const fallback = modelFallback(session, catalog, modelOptions);
   if (!fallback) return null;
-  const question = switchBackQuestion(session, catalog, agentName, fallback.chosenLabel);
-  const shown = asking ? question : refused.open ? restartQuestion(agentName, fallback.chosenLabel) : null;
+  const onSwitchBack = question
+    ? () => void ask(question).then((yes) => (yes ? switchBack(true) : undefined))
+    : () => void switchBack();
 
   return (
     <>
@@ -61,19 +70,16 @@ export function ModelDock({ session, catalog, agentName, onSession }: ModelDockP
         action={busy.model ? "Switching…" : "Switch back"}
         ariaLabel={`Running ${fallback.runningLabel}. Switch back to ${fallback.chosenLabel}`}
         disabled={busy.model}
-        onToggle={question ? () => setAsking(true) : () => void switchBack()}
+        onToggle={onSwitchBack}
       />
       <ConfirmDialog
-        open={shown !== null}
-        title={shown?.title ?? ""}
-        detail={shown?.detail ?? ""}
-        confirmLabel={shown?.confirmLabel ?? ""}
-        tone={shown?.restarts ? "primary" : "danger"}
-        onConfirm={() => (asking ? void switchBack(true) : refused.answer(true))}
-        onClose={() => {
-          setAsking(false);
-          refused.answer(false);
-        }}
+        open={asked !== null}
+        title={asked?.title ?? ""}
+        detail={asked?.detail ?? ""}
+        confirmLabel={asked?.confirmLabel ?? ""}
+        tone={asked?.restarts ? "primary" : "danger"}
+        onConfirm={() => answer(true)}
+        onClose={() => answer(false)}
       />
     </>
   );

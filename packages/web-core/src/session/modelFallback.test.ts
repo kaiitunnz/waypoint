@@ -5,8 +5,10 @@ import { buildCatalog } from "../backends";
 import type { BackendDescriptor, BackendModelOption, SessionRecord } from "../types";
 import {
   modelFallback,
+  modelRestarts,
   offersInPlaceSwitchBack,
   offersSwitchBack,
+  sendSettingsModel,
   sendSwitchBack,
   settingsSwitchBack,
   switchBackQuestion,
@@ -171,5 +173,45 @@ describe("settingsSwitchBack", () => {
     expect(settingsSwitchBack(session(), keeping, { ...draft, switchBack: false })).toBe("none");
     expect(settingsSwitchBack(session(), restarting, draft)).toBe("none");
     expect(settingsSwitchBack(null, keeping, draft)).toBe("none");
+  });
+});
+
+describe("a settings apply's model change", () => {
+  const record = session();
+  const refusal = () => new ApiError("restart-required", 409);
+
+  it("counts a restart unless it is made in place or by another change", () => {
+    expect(modelRestarts(true, "none")).toBe(true);
+    expect(modelRestarts(true, "restart")).toBe(true);
+    expect(modelRestarts(true, "in-place")).toBe(false);
+    expect(modelRestarts(true, "covered")).toBe(false);
+    expect(modelRestarts(false, "none")).toBe(false);
+  });
+
+  it("sends today's request for another model, and nothing where a restart covers it", async () => {
+    const send = vi.fn().mockResolvedValue(record);
+    await expect(sendSettingsModel("none", send, undefined)).resolves.toEqual({ updated: record, declined: false });
+    expect(send.mock.calls).toEqual([[]]);
+    send.mockClear();
+    await expect(sendSettingsModel("covered", send, undefined)).resolves.toEqual({ updated: null, declined: false });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("asks before the restart a switch back turns out to need, and stays staged on no", async () => {
+    for (const yes of [true, false]) {
+      const send = vi.fn().mockRejectedValueOnce(refusal()).mockResolvedValue(record);
+      const confirm = vi.fn(() => yes);
+      await expect(sendSettingsModel("in-place", send, confirm)).resolves.toEqual(
+        yes ? { updated: record, declined: false } : { updated: null, declined: true },
+      );
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(send.mock.calls).toEqual(yes ? [[{ allowRestart: false }], [{ allowRestart: true }]] : [[{ allowRestart: false }]]);
+    }
+  });
+
+  it("allows the restart the form warned of", async () => {
+    const send = vi.fn().mockResolvedValue(record);
+    await sendSettingsModel("restart", send, undefined);
+    expect(send.mock.calls).toEqual([[{ allowRestart: true }]]);
   });
 });

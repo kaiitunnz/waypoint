@@ -5,7 +5,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { humaniseBackend } from "@waypoint/web-core/backends";
 import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
-import { modelFallback, restartQuestion } from "@waypoint/web-core/session/modelFallback";
+import { restartQuestion } from "@waypoint/web-core/session/modelFallback";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { ActionChip } from "@/components/ui/ActionChip";
@@ -39,8 +39,9 @@ interface SessionSettingsProps {
 export function SessionSettings({ session, assistant, onApplied, onDone, stayOpen, onBusyChange, onStagedChange, layout }: SessionSettingsProps) {
   const { host, token, catalog } = useShellData();
   const assistantControls = useMemo(() => (assistant ? assistantSettingsControls(assistant) : undefined), [assistant]);
-  // The restart question after a switch back that could not be picked in place.
-  const restartConfirm = useConfirmation();
+  // The restart question after a switch back that could not be picked in place, asked about the
+  // chosen model's label.
+  const restartConfirm = useConfirmation<string>();
   const controller = useSessionSettings({
     host,
     token,
@@ -81,8 +82,8 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
       if (ok && !staysOpen) onDone();
     });
   };
-  const chosen = restartConfirm.open ? modelFallback(session, catalog, controller.models)?.chosenLabel : undefined;
-  const refused = chosen ? restartQuestion(humaniseBackend(session.backend, catalog), chosen) : null;
+  const refused =
+    restartConfirm.question === null ? null : restartQuestion(humaniseBackend(session.backend, catalog), restartConfirm.question);
   return (
     <>
       {layout({

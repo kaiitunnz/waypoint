@@ -148,6 +148,7 @@ describe("tuningDraft", () => {
     expect(switchesBackAtOnce(value, NO_STAGED_PICKS, "opus")).toBe(true);
     // Not at once with another pick staged, or where the process cannot be kept.
     expect(switchesBackAtOnce(value, { ...NO_STAGED_PICKS, effort: "high" }, "opus")).toBe(false);
+    expect(switchesBackAtOnce(value, { ...NO_STAGED_PICKS, mode: "plan" }, "opus")).toBe(false);
     expect(switchesBackAtOnce({ ...value, switchBackInPlace: false }, NO_STAGED_PICKS, "opus")).toBe(false);
     expect(switchesBackAtOnce(value, NO_STAGED_PICKS, "haiku")).toBe(false);
   });

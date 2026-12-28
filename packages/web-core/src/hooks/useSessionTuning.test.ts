@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, fetchSession, setSessionModel } from "../api";
 import type { SwitchBackQuestion } from "../session/modelFallback";
 import { claudeTtyCatalog, switchedSession } from "../test-helpers";
+import type { SessionRecord } from "../types";
 import { useSessionTuning, type SessionTuningActions } from "./useSessionTuning";
 
 vi.mock("../api", async (original) => ({
@@ -17,8 +18,13 @@ const switched = switchedSession();
 
 const keeping = claudeTtyCatalog({ supports_set_model_with_restart: true, supports_switch_back_in_place: true });
 const restarting = claudeTtyCatalog({ supports_set_model_with_restart: true });
+const interrupting = claudeTtyCatalog({ supports_set_model_with_restart: true }, { settings_change_interrupts_turn: true });
 
-function tuningOf(catalog: ReturnType<typeof claudeTtyCatalog>, confirmRestart?: (question: SwitchBackQuestion) => boolean) {
+function tuningOf(
+  catalog: ReturnType<typeof claudeTtyCatalog>,
+  confirmRestart?: (question: SwitchBackQuestion) => boolean,
+  { session = switched, confirmInterrupt }: { session?: SessionRecord; confirmInterrupt?: () => boolean } = {},
+) {
   const onSession = vi.fn();
   const onError = vi.fn();
   let actions: SessionTuningActions | null = null;
@@ -26,13 +32,14 @@ function tuningOf(catalog: ReturnType<typeof claudeTtyCatalog>, confirmRestart?:
     actions = useSessionTuning({
       host: "h",
       token: "t",
-      session: switched,
+      session,
       catalog,
       modelOptions: [{ id: "opus", label: "Opus 5.6" }],
       onSession,
       onError,
       onAuthFailure: vi.fn(),
       confirmRestart,
+      confirmInterrupt,
     });
     return null;
   }
@@ -91,6 +98,17 @@ describe("switchBack", () => {
           "Restart Claude Code with Opus 5.6? The current turn is interrupted, its background tasks end, and the session resumes with the new settings.",
       }),
     );
+  });
+
+  it("asks no second time about a restart already agreed to, on a backend without it", async () => {
+    for (const agreed of [true, false]) {
+      request.mockClear();
+      const confirmInterrupt = vi.fn(() => false);
+      const { actions } = tuningOf(interrupting, undefined, { session: { ...switched, status: "running" }, confirmInterrupt });
+      await actions.switchBack(agreed);
+      expect(confirmInterrupt).toHaveBeenCalledTimes(agreed ? 0 : 1);
+      expect(request).toHaveBeenCalledTimes(agreed ? 1 : 0);
+    }
   });
 
   it("sends a plain request to a backend without it", async () => {

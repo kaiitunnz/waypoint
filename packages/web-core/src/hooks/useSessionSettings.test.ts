@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, fetchSession, setSessionModel } from "../api";
 import { claudeTtyCatalog, switchedSession } from "../test-helpers";
@@ -13,16 +13,18 @@ vi.mock("../api", async (original) => ({
   setSessionModel: vi.fn(),
 }));
 // The form counts a change only once it has loaded, by effects a static render does not run, so the
-// model reads as the one changed field.
+// model reads as changed, and with it whatever a test stages.
+const staged = vi.hoisted(() => ({ transport: false, permission: false, effort: false }));
 vi.mock("../session/settingsChanged", async (original) => ({
   ...(await original<typeof import("../session/settingsChanged")>()),
+  transportStaged: () => staged.transport,
   settingsChanged: () => ({
     title: false,
-    transport: false,
+    transport: staged.transport,
     profile: false,
-    permission: false,
+    permission: staged.permission,
     model: true,
-    effort: false,
+    effort: staged.effort,
     usage: false,
     args: false,
     config: false,
@@ -55,6 +57,10 @@ function pickedBack(session: SessionRecord, catalog = keeping) {
   return { controller: controller as unknown as SessionSettingsController, confirmRestart };
 }
 
+beforeEach(() => {
+  Object.assign(staged, { transport: false, permission: false, effort: false });
+});
+
 describe("a settings form's switch back", () => {
   const during =
     "Restart Claude Code with opus? The current turn is interrupted, its background tasks end, and the session resumes with the new settings.";
@@ -68,6 +74,29 @@ describe("a settings form's switch back", () => {
     const { controller } = pickedBack(switched, restarting);
     expect(controller.plan.warnings).toEqual([
       "Restart Claude Code with opus? Its background tasks end, and the session resumes with the new settings.",
+    ]);
+  });
+
+  const keepingWith = (restarts: Record<string, boolean>) =>
+    claudeTtyCatalog({ ...interrupting, ...restarts, supports_switch_back_in_place: true });
+
+  it.each([
+    ["effort", keepingWith({ supports_set_effort_with_restart: true })],
+    ["permission", keepingWith({ supports_set_permission_mode_with_restart: true })],
+    ["transport", keepingWith({})],
+  ] as const)("leaves the switch back to the restart a staged %s change makes", (field, catalog) => {
+    staged[field] = true;
+    const { controller } = pickedBack({ ...switched, status: "running" }, catalog);
+    expect(controller.plan.restartCount).toBe(1);
+    expect(controller.plan.warnings).not.toContain(during);
+  });
+
+  it("words no restart question where the apply restarts twice", () => {
+    staged.effort = true;
+    const { controller } = pickedBack({ ...switched, status: "running" });
+    expect(controller.plan.warnings).toEqual([
+      "Applying these changes will restart the session 2 times and resume it.",
+      "The current turn will be interrupted.",
     ]);
   });
 

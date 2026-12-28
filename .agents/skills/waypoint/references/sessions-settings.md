@@ -15,15 +15,15 @@ A session whose `fallback_model` is set runs that model instead of its chosen on
 as when Claude's safeguards switch it. Set the chosen `model` again to switch
 back: `--model <model>`. A Claude TTY session that is idle switches back without
 restarting, so no `--restart` is needed. Where that is not possible (a turn is
-running, the terminal's input box holds text, or the model cannot be picked), the
-command exits `4`; `--restart` then allows the restart.
+running, the terminal holds a dialog or unsent text, or the model cannot be
+picked), the command exits `4`; `--restart` then allows the restart.
 
 ## The restart-consent rule
 
 Some changes apply live; others restart the agent process and resume it (an
-account-profile switch, a launch-settings edit, or any tuning on a Claude TTY
-session, which has no in-process knob). A restart interrupts a running turn. The
-command never asks interactively:
+account-profile switch, a launch-settings edit, or a tuning change on a Claude
+TTY session other than switching an idle one back). A restart interrupts a
+running turn. The command never asks interactively:
 
 - `--dry-run` prints the plan (`restart_count`, `will_interrupt_turn`,
   `warnings`) and exits `0` without mutating.

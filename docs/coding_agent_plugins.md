@@ -183,7 +183,7 @@ Properties of the channel — how the agent is driven.
 | `terminal_resizable` | `bool` | The pane's dimensions can be driven by the client viewport. `True` for `tmux`; `False` for `claude_tty` (fixed server-side grid managed by the relaunch cycle). |
 | `is_fallback_for_managed_launch` | `bool` | Marks the transport the runtime falls back to when a structured agent's adapter isn't ready (or it isn't structured). Exactly one registered plugin sets this — today only `tmux`. |
 | `supports_shell_commands` | `bool` | The transport implements `ShellCommands`, so the composer offers shell mode and `POST /api/sessions/{id}/shell` runs a command. |
-| `supports_switch_back_in_place` | `bool` | The transport implements `InPlaceSwitchBack`, so it can run the chosen model again without restarting after the agent switched models by itself. The apps and CLI then send that change with `allow_restart: false` and ask before a restart. |
+| `supports_switch_back_in_place` | `bool` | The transport implements `InPlaceSwitchBack`, so it can run the chosen model again without restarting after the agent switched models by itself. The apps then send that change with `allow_restart: false` and ask before a restart, and the CLI restarts only with `--restart`. |
 
 > Migrating plugins to declare the two halves directly (and a per-axis
 > registry) is a later phase. Today plugins declare one flat
@@ -1041,9 +1041,10 @@ AskUserQuestion dialog — lives on `claude_tty` itself.
 
 `claude_tty` applies model, effort, and permission-mode swaps by relaunching
 the pane with `claude --resume <thread>` plus the selected `--model`,
-`--effort`, and `--permission-mode` flags. The TUI has no in-process knob, so
-a swap on a running session interrupts the live turn before resuming; the
-plugin sets `settings_change_interrupts_turn` so the composer warns first. A
+`--effort`, and `--permission-mode` flags. A swap on a running session
+interrupts the live turn before resuming, so the plugin sets
+`settings_change_interrupts_turn` and the composer warns first. A switch back to
+the chosen model is picked in the running TUI where it can be. A
 resume with no `--model` restores the conversation's own model, so picking the
 default relaunches with `--model default`, and later relaunches keep it until a
 reply records the running model as the chosen one.
@@ -1121,27 +1122,30 @@ it types `/model`, moves to the chosen model's row and presses `s`, which sets
 the model for the session only and writes no setting. The session's `model` is
 unchanged.
 
-- Keys are sent under the send lock, only while the session is idle or stopped,
-  the input box empty and no dialog up, and each after reading the screen it
-  lands on.
+- Keys are sent under the send lock, which a message sent meanwhile waits on,
+  only while the session is idle or stopped, the input box empty and no dialog
+  up, and each after reading the screen it lands on.
 - The row is found by Claude's own name for the model, or by its id in a "Custom
   model" row, never by a configured label. The "Default" row is never picked.
 - A pick that fails closes only the selector or confirmation it opened, and
   Claude's record of that is left out of the transcript view. A backend restarted
-  during a pick closes it as it restores the session.
+  during a pick closes it as it restores the session, or records the switch where
+  Claude had made it.
 - The selector lists the aliases' models, and another one only while it runs.
 - `POST /api/sessions/{id}/model` with `"allow_restart": false` answers `409`
-  `restart-required` where the change would restart the session: a turn is
-  running, the input box holds text, the selector lacks the model or the pick
-  fails. The apps and `waypoint sessions settings` restart only on a yes.
+  `restart-required` where the change would restart the session: a change to
+  another model, or a switch back with a turn running, a dialog or text in the
+  terminal, a model the selector lacks or a failed pick. The apps and
+  `waypoint sessions settings` restart only on a yes.
 
 With `plugin_configs.claude_tty.auto_switch_back` on, a `claude_tty` session also
 switches back by itself. Claude is launched with `switchModelsOnFlag`, so it
 switches without asking, and a chosen version, such as `claude-sonnet-5-5`, is
 named with `ANTHROPIC_CUSTOM_MODEL_OPTION` so that the selector lists it.
 Waypoint switches back once the session is idle: 30 minutes after the first
-switch, then 1 and 2 hours, and at once after a compaction. After more than three
-switches or failed tries it waits for the next compaction. It never restarts a
+switch, then 1 and 2 hours. A compaction starts the count again, so a session
+switched then is switched back at once. After more than three switches or failed
+tries without one, it waits for the next compaction. It never restarts a
 session. A session launched with its own `--settings` keeps those, and one
 launched before the setting was on needs one restart for its version to be
 listed.

@@ -519,9 +519,16 @@ async def test_a_session_terminated_while_the_pick_runs_is_not_relaunched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: AsyncMock
 ) -> None:
     runtime = _switched(tmp_path)
+    lock = runtime._session_lock("s1")
+
+    def marked_exited() -> None:
+        runtime.storage.update_session("s1", status=SessionStatus.EXITED)
+        lock.release()
 
     async def terminated(_session: SessionRecord) -> SwitchBackOutcome:
-        runtime.storage.update_session("s1", status=SessionStatus.EXITED)
+        # Terminate has ended the pane and still holds the session's lock.
+        await lock.acquire()
+        asyncio.get_running_loop().call_soon(marked_exited)
         return SwitchBackOutcome.FAILED
 
     transport = runtime.transport_for(session_of(runtime))
@@ -533,6 +540,18 @@ async def test_a_session_terminated_while_the_pick_runs_is_not_relaunched(
     assert refused.value.status_code == 409
     assert refused.value.detail != RESTART_REQUIRED_DETAIL
     restart.assert_not_awaited()
+
+
+async def test_an_exited_session_is_switched_back_by_relaunching_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: AsyncMock
+) -> None:
+    runtime = _switched(tmp_path, status=SessionStatus.EXITED)
+    pane = attach(monkeypatch, runtime, FakePane())
+
+    await runtime.set_model("s1", "opus")
+
+    assert pane.sent == []
+    restart.assert_awaited_once()
 
 
 async def test_restoring_a_live_session_finishes_an_interrupted_pick(

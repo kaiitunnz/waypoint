@@ -5173,12 +5173,19 @@ class SessionRuntime:
         outcome: SwitchBackOutcome | None = None
         switching_back = session.fallback_model is not None and model == session.model
         transport = self.transport_for(session)
-        if switching_back and isinstance(transport, InPlaceSwitchBack):
+        # An exited session has no pane to pick in; the change relaunches it.
+        if (
+            switching_back
+            and isinstance(transport, InPlaceSwitchBack)
+            and session.status != SessionStatus.EXITED
+        ):
             outcome = await transport.switch_back_in_place(session)
             if outcome is SwitchBackOutcome.SWITCHED:
                 return
-            session = self.get_session(session.id)
-            # A restart would relaunch a session terminated meanwhile.
+            # A terminate ends the pane before it marks the session, under this lock.
+            async with self._session_lock(session.id):
+                session = self.get_session(session.id)
+            # A restart would relaunch a session terminated during the pick.
             if session.status == SessionStatus.EXITED:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,

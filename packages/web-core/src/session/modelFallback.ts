@@ -70,13 +70,19 @@ export async function sendSwitchBack(
 }
 
 // A restart question put about the session as the server has it when asked: a turn can have
-// started since the pick.
+// started since the pick. What was read is published too, since an open question is worded from
+// the app's record.
 export function confirmAsItStands(
   read: () => Promise<SessionRecord>,
+  publish: (session: SessionRecord) => void,
   known: SessionRecord,
   confirm: (session: SessionRecord) => boolean | Promise<boolean>,
 ): () => Promise<boolean> {
-  return async () => confirm(await read().catch(() => known));
+  return async () => {
+    const record = await read().catch(() => null);
+    if (record) publish(record);
+    return confirm(record ?? known);
+  };
 }
 
 // Whether the session can be switched back.

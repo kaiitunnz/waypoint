@@ -803,8 +803,11 @@ export function useSessionSettings(
           (options) => setSessionModel(host, token, sessionId, model, options),
           confirmRestart &&
             catalog &&
-            confirmAsItStands(() => fetchSession(host, token, sessionId), live ?? session, (current) =>
-              confirmRestart(restartQuestion(current, catalog, chosenLabel)),
+            confirmAsItStands(
+              () => fetchSession(host, token, sessionId),
+              (record) => onApplied?.(record),
+              live ?? session,
+              (current) => confirmRestart(restartQuestion(current, catalog, chosenLabel)),
             ),
         );
         declined = sent.declined;

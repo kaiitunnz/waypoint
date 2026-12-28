@@ -80,7 +80,8 @@ describe("switchBack", () => {
       await actions.switchBack();
       expect(confirm).toHaveBeenCalledOnce();
       expect(request).toHaveBeenCalledTimes(yes ? 2 : 1);
-      expect(onSession).toHaveBeenCalledTimes(yes ? 1 : 0);
+      // The record read for the question, then the restarted one.
+      expect(onSession).toHaveBeenCalledTimes(yes ? 2 : 1);
       expect(onError.mock.calls).toEqual([[""]]);
     }
   });
@@ -89,9 +90,10 @@ describe("switchBack", () => {
     request.mockRejectedValueOnce(new ApiError("restart-required", 409)).mockResolvedValue(switched);
     read.mockResolvedValue({ ...switched, status: "running" });
     const confirm = vi.fn(() => false);
-    const { actions } = tuningOf(keeping, confirm);
+    const { actions, onSession } = tuningOf(keeping, confirm);
     await actions.switchBack();
     expect(read).toHaveBeenCalledWith("h", "t", "s1");
+    expect(onSession).toHaveBeenCalledWith({ ...switched, status: "running" });
     expect(confirm).toHaveBeenCalledWith(
       expect.objectContaining({
         detail:

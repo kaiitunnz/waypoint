@@ -155,6 +155,7 @@ export function useSessionTuning({
             confirmRestart &&
               confirmAsItStands(
                 () => fetchSession(host, token, session.id),
+                onSession,
                 session,
                 (current) => confirmRestart(restartQuestion(current, catalog, chosenLabel)),
               ),
@@ -162,7 +163,7 @@ export function useSessionTuning({
         "failed to update model",
       );
     },
-    [catalog, change, changeModel, confirmRestart, host, modelOptions, session, token],
+    [catalog, change, changeModel, confirmRestart, host, modelOptions, onSession, session, token],
   );
 
   return { busy, changeMode, changeModel, changeEffort, switchBack };

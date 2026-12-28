@@ -153,9 +153,11 @@ describe("confirmAsItStands", () => {
     const known = session();
     const now = session({ status: "running" });
     const confirm = vi.fn(() => true);
-    await expect(confirmAsItStands(() => Promise.resolve(now), known, confirm)()).resolves.toBe(true);
-    await expect(confirmAsItStands(() => Promise.reject(new Error("offline")), known, confirm)()).resolves.toBe(true);
+    const publish = vi.fn();
+    await expect(confirmAsItStands(() => Promise.resolve(now), publish, known, confirm)()).resolves.toBe(true);
+    await expect(confirmAsItStands(() => Promise.reject(new Error("offline")), publish, known, confirm)()).resolves.toBe(true);
     expect(confirm.mock.calls).toEqual([[now], [known]]);
+    expect(publish.mock.calls).toEqual([[now]]);
   });
 });
 

@@ -51,8 +51,11 @@ describe("useSwitchBackConfirmation", () => {
     await expect(answered).resolves.toBe(true);
   });
 
-  it("declines it once the session runs its chosen model", async () => {
-    const { answered } = held(switchedSession({ fallback_model: null }));
+  it.each([
+    ["runs its chosen model", { fallback_model: null }],
+    ["has exited", { status: "exited" as const }],
+  ])("declines it once the session %s", async (_, patch) => {
+    const { answered } = held(switchedSession(patch));
     await expect(answered).resolves.toBe(false);
   });
 });

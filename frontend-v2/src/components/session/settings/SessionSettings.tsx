@@ -19,7 +19,8 @@ interface SessionSettingsProps {
   session: SessionRecord;
   // Present only for the Personal Assistant.
   assistant?: AssistantSettingsSource;
-  // Each step that went through, with the session record it returned.
+  // The session record as each step that went through returned it, and as read for a restart
+  // question.
   onApplied: (session: SessionRecord) => void;
   // The editor is finished: cancelled, or applied where it does not stay open.
   onDone: () => void;

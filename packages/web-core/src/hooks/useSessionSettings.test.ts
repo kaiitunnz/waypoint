@@ -43,10 +43,11 @@ const restarting = claudeTtyCatalog(interrupting);
 // The form once the chosen model has been picked again.
 function pickedBack(session: SessionRecord, catalog = keeping) {
   const confirmRestart = vi.fn(() => false);
+  const onApplied = vi.fn();
   let controller: SessionSettingsController | null = null;
   let picked = false;
   function Probe() {
-    controller = useSessionSettings({ host: "h", token: "t", open: true, session, catalog, confirmRestart });
+    controller = useSessionSettings({ host: "h", token: "t", open: true, session, catalog, confirmRestart, onApplied });
     if (!picked) {
       picked = true;
       controller.setModel("opus");
@@ -54,7 +55,7 @@ function pickedBack(session: SessionRecord, catalog = keeping) {
     return null;
   }
   renderToStaticMarkup(createElement(Probe));
-  return { controller: controller as unknown as SessionSettingsController, confirmRestart };
+  return { controller: controller as unknown as SessionSettingsController, confirmRestart, onApplied };
 }
 
 beforeEach(() => {
@@ -103,9 +104,10 @@ describe("a settings form's switch back", () => {
   it("asks about the session as it stands once refused, not as the form opened", async () => {
     vi.mocked(setSessionModel).mockRejectedValueOnce(new ApiError("restart-required", 409));
     vi.mocked(fetchSession).mockResolvedValue({ ...switched, status: "running" });
-    const { controller, confirmRestart } = pickedBack(switched);
+    const { controller, confirmRestart, onApplied } = pickedBack(switched);
     expect(controller.plan.warnings).toEqual([]);
     await expect(controller.apply()).resolves.toBe(false);
+    expect(onApplied.mock.calls).toEqual([[{ ...switched, status: "running" }]]);
     expect(fetchSession).toHaveBeenCalledWith("h", "t", "s1");
     expect(confirmRestart).toHaveBeenCalledWith(expect.objectContaining({ detail: during }));
   });

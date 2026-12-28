@@ -657,8 +657,6 @@ export interface TransportSettingsOption {
   supports_config_overrides: boolean;
 }
 
-// PATCH body for the same endpoint; omitted fields are left unchanged. `restart`
-// must be true to switch a running session (phase 1).
 // A usage limit source named along with a change. Without one the server settles it: a profile change
 // takes the new profile's default.
 export interface UsageSourceFields {
@@ -667,6 +665,8 @@ export interface UsageSourceFields {
   usage_provider_account_key?: string | null;
 }
 
+// PATCH body for the same endpoint; omitted fields are left unchanged. `restart`
+// must be true to switch a running session (phase 1).
 export interface LaunchSettingsUpdate extends UsageSourceFields {
   // When set and different from the current transport, restart the session onto
   // the selected interface, keeping its native thread.

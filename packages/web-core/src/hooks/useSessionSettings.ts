@@ -495,7 +495,6 @@ export function useSessionSettings(
     return key && accountProfileId ? [key] : [];
   }, [launchSettings?.config_dir_env_var, accountProfileId]);
 
-
   // ── env patch computation (redaction-safe) ────────────────────────────────
   const envPatch = useMemo(() => {
     const envSet: Record<string, string> = {};

@@ -119,6 +119,10 @@ _LIVE_SESSION_STATUSES = tuple(
 _HISTORY_PREDICATE = "status = 'exited' AND pinned_at IS NULL"
 _HISTORY_TABLE = "sessions INDEXED BY idx_sessions_history"
 
+# The order of ``list_sessions``; ``rowid`` settles ties, so a filtered read
+# keeps it.
+_SESSION_ORDER = "last_event_at DESC, created_at DESC, rowid DESC"
+
 # ``latest_todo_event_id`` of a session with no task list; NULL is a session not
 # yet searched.
 _NO_TODO_EVENT = 0
@@ -407,9 +411,8 @@ class Storage:
         # that fsync otherwise serializes the whole asyncio loop.
         # synchronous NORMAL is safe under WAL (a crash can lose only the
         # last un-checkpointed commits, never corrupt the db). This single
-        # connection is serialized by ``_synchronized``, so WAL's
-        # concurrent-reader benefit doesn't apply today; busy_timeout is
-        # defensive in case that ever changes.
+        # connection is serialized by ``_synchronized``; a long read takes
+        # ``_reader``, which WAL lets run beside its writes.
         self.connection.execute("PRAGMA journal_mode=WAL")
         self.connection.execute("PRAGMA synchronous=NORMAL")
         self.connection.execute("PRAGMA busy_timeout=5000")
@@ -1005,9 +1008,52 @@ class Storage:
     @_synchronized
     def list_sessions(self) -> list[SessionRecord]:
         rows = self.connection.execute(
-            "SELECT * FROM sessions ORDER BY last_event_at DESC, created_at DESC"
+            f"SELECT * FROM sessions ORDER BY {_SESSION_ORDER}"
         ).fetchall()
         return [self._session_from_row(row) for row in rows]
+
+    def iter_sessions(
+        self,
+        spawned_by: str | None = None,
+        recursive: bool = False,
+        with_usage_reading: bool = False,
+    ) -> Iterator[SessionRecord]:
+        """Sessions in ``list_sessions`` order, read without the storage lock.
+
+        Consume it in a worker thread, where the query then runs, and keep no
+        record: holding a long history triggers a full garbage collection, which
+        stalls the event loop from any thread.
+
+        ``spawned_by`` keeps that session's children, or with ``recursive`` its
+        whole spawn subtree, never the session itself.
+        ``with_usage_reading`` keeps the sessions that have a rate-limit reading.
+        """
+        cte = ""
+        conditions: list[str] = []
+        params: list[str] = []
+        if spawned_by is not None and recursive:
+            # UNION drops a session already found, which ends a spawn loop.
+            cte = (
+                "WITH RECURSIVE subtree(id) AS ("
+                "SELECT id FROM sessions WHERE spawner_session_id = ? "
+                "UNION SELECT child.id FROM subtree JOIN sessions AS child "
+                "ON child.spawner_session_id = subtree.id) "
+            )
+            # ``id IN``: joining from ``subtree`` scans the whole table.
+            conditions.append("id IN (SELECT id FROM subtree) AND id != ?")
+            params = [spawned_by, spawned_by]
+        elif spawned_by is not None:
+            conditions.append("spawner_session_id = ?")
+            params = [spawned_by]
+        if with_usage_reading:
+            conditions.append("rate_limit_usage IS NOT NULL")
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        with self._reader() as reader:
+            rows = reader.execute(
+                f"{cte}SELECT * FROM sessions {where} ORDER BY {_SESSION_ORDER}", params
+            ).fetchall()
+        for row in rows:
+            yield self._session_from_row(row)
 
     @_synchronized
     def list_live_sessions(self) -> list[SessionRecord]:
@@ -1067,15 +1113,24 @@ class Storage:
         )
         return [self._session_from_row(row) for row in rows], has_more, next_cursor
 
+    @contextmanager
+    def _reader(self) -> Iterator[sqlite3.Connection]:
+        """A private read-only connection, for a read too long to hold the lock.
+
+        It sees every write committed before its query.
+        """
+        uri = f"{self.database_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as reader:
+            reader.row_factory = sqlite3.Row
+            yield reader
+
     def history_search_rows(
         self, columns: Sequence[str], exclude_sources: Sequence[str] = ()
     ) -> list[dict[str, Any]]:
         """Raw ``columns`` of every history row, newest activity first.
 
         Only plain columns are read so a search pass never decodes the JSON
-        blobs or validates full records for rows that don't match. The scan
-        grows with history, so it reads on its own read-only connection (WAL
-        allows concurrent readers) instead of holding the shared lock.
+        blobs or validates full records for rows that don't match.
         """
         with self._lock:
             known = self._session_columns()
@@ -1084,9 +1139,7 @@ class Storage:
             if required not in selected:
                 selected.append(required)
         where, params = _history_where(exclude_sources)
-        uri = f"{self.database_path.resolve().as_uri()}?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True)) as reader:
-            reader.row_factory = sqlite3.Row
+        with self._reader() as reader:
             rows = reader.execute(
                 f"SELECT {', '.join(selected)} FROM {_HISTORY_TABLE} WHERE {where} "
                 "ORDER BY last_event_at DESC, id DESC",
@@ -1103,6 +1156,15 @@ class Storage:
             params.extend(exclude_sources)
         rows = self.connection.execute(
             sql + " ORDER BY last_event_at DESC, id DESC", params
+        ).fetchall()
+        return [row["id"] for row in rows]
+
+    @_synchronized
+    def list_usage_provider_session_ids(self, provider_id: str) -> list[str]:
+        rows = self.connection.execute(
+            "SELECT id FROM sessions WHERE usage_limit_source = 'usage_provider' "
+            f"AND usage_provider_id = ? ORDER BY {_SESSION_ORDER}",
+            (provider_id,),
         ).fetchall()
         return [row["id"] for row in rows]
 

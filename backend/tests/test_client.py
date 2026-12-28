@@ -1017,6 +1017,28 @@ def test_list_sessions_omits_spawned_by_when_none(
     assert "spawned_by" not in state["params"]
 
 
+@pytest.mark.parametrize(
+    ("returned", "found"),
+    [
+        ([{"id": "s1"}], {"id": "s1"}),
+        ([], None),
+        # A backend that ignores ``id`` returns every session.
+        ([{"id": "s0"}, {"id": "s1"}], {"id": "s1"}),
+    ],
+)
+def test_find_session_asks_for_one_id(
+    tmp_path: Path, returned: list[dict], found: dict | None
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/sessions"
+        assert dict(request.url.params) == {"id": "s1"}
+        return httpx.Response(200, json={"sessions": returned})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
+    with WaypointClient(_settings(tmp_path), token="t", client=http) as client:
+        assert client.find_session("s1") == found
+
+
 def test_get_usage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WAYPOINT_TOKEN", VALID_TOKEN)
 

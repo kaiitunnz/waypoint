@@ -921,9 +921,6 @@ class SessionRuntime:
         await self.ssh_master.disconnect_all(list(self.ssh_targets.values()))
         self.storage.close()
 
-    def list_sessions(self) -> list[SessionRecord]:
-        return self.storage.list_sessions()
-
     async def list_history(
         self,
         query: str = "",
@@ -2054,16 +2051,21 @@ class SessionRuntime:
         # stamp, in the same write, so it never shows as provider data.
         self.storage.update_session(session.id, **selection.stamp())
         if selection.provider_id is not None:
-            await self._project_cached_provider_usage(selection.provider_id)
+            await self._project_cached_provider_usage(selection.provider_id, session.id)
         return self.get_session(session.id)
 
-    async def _project_cached_provider_usage(self, provider_id: str) -> None:
+    async def _project_cached_provider_usage(
+        self, provider_id: str, session_id: str
+    ) -> None:
+        """Project the cached snapshot onto ``session_id``, which has just selected
+        the provider. The refresh observer keeps its other sessions current."""
         if self.usage_providers is None:
             return
         provider_status = self.usage_providers.provider_status(provider_id)
         if provider_status is not None:
-            await self._project_provider_sessions(
+            await self._project_provider_session(
                 provider_id,
+                session_id,
                 self.usage_providers.provider_buckets(provider_id),
                 provider_status,
             )
@@ -3579,7 +3581,7 @@ class SessionRuntime:
         self._publish_session_state(session_id)
         if selection.provider_id is not None:
             # Project the cached snapshot immediately (no upstream request).
-            await self._project_cached_provider_usage(selection.provider_id)
+            await self._project_cached_provider_usage(selection.provider_id, session_id)
         else:
             await self.refresh_rate_limit_usage(session_id)
         return self.get_session(session_id)
@@ -3594,19 +3596,34 @@ class SessionRuntime:
         provider/account from the provider's current snapshot. Marks a session
         stale/unavailable when its account is missing; never falls back to
         plugin data."""
-        by_account = {snap.account_key: snap for snap in buckets}
-        for session in self.storage.list_sessions():
-            if (
-                session.usage_limit_source != "usage_provider"
-                or session.usage_provider_id != provider_id
-            ):
-                continue
-            key = session.usage_provider_account_key
-            snapshot = by_account.get(key) if key else None
-            projection = self._build_provider_projection(
-                session, snapshot, provider_status
+        # Most of a long history can select one provider, so the loop runs
+        # between sessions.
+        for session_id in self.storage.list_usage_provider_session_ids(provider_id):
+            await asyncio.sleep(0)
+            await self._project_provider_session(
+                provider_id, session_id, buckets, provider_status
             )
-            await self.update_session_fields(session.id, rate_limit_usage=projection)
+
+    async def _project_provider_session(
+        self,
+        provider_id: str,
+        session_id: str,
+        buckets: list[ProviderUsageSnapshot],
+        provider_status: ProviderUsageStatus,
+    ) -> None:
+        # Read just before the write, so a source switch or a delete made
+        # meanwhile stands.
+        session = self.storage.get_session(session_id)
+        if (
+            session is None
+            or session.usage_limit_source != "usage_provider"
+            or session.usage_provider_id != provider_id
+        ):
+            return
+        key = session.usage_provider_account_key
+        snapshot = next((snap for snap in buckets if snap.account_key == key), None)
+        projection = self._build_provider_projection(session, snapshot, provider_status)
+        await self.update_session_fields(session.id, rate_limit_usage=projection)
 
     def _build_provider_projection(
         self,
@@ -4325,7 +4342,9 @@ class SessionRuntime:
         # After the restore: publishing a row that reads EXITED drops a pane
         # session from the live list.
         if usage_fields and usage_selection.provider_id is not None:
-            await self._project_cached_provider_usage(usage_selection.provider_id)
+            await self._project_cached_provider_usage(
+                usage_selection.provider_id, session.id
+            )
         if isinstance(failure, HTTPException):
             raise failure
         refreshed = self.get_session(session.id)

@@ -27,6 +27,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from pydantic import TypeAdapter
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.auth import TokenStore, require_token
@@ -137,6 +138,7 @@ from waypoint.schemas import (
     TicketCreateRequest,
     TicketTransitionRequest,
     TicketUpdateRequest,
+    UsageDashboardResponse,
     UsageLimitSourceUpdateRequest,
     UsageProviderOption,
     WakeRegisterRequest,
@@ -162,7 +164,7 @@ from waypoint.telemetry.instance import insights as instance_insights
 from waypoint.telemetry.instance import service as instance_service
 from waypoint.telemetry.nl import NLInsight
 from waypoint.telemetry.query import parse_range_filter
-from waypoint.usage_dashboard import build_dashboard
+from waypoint.usage_dashboard import add_provider_usage, build_dashboard
 from waypoint.workspace_fs import (
     LocalWorkspaceFilesystem,
     RemoteWorkspaceFilesystem,
@@ -186,6 +188,9 @@ def _file_matches(paths: list[str]) -> list[dict[str, str]]:
     return [{"path": path, "kind": "file"} for path in paths]
 
 
+_SESSION_JSON = TypeAdapter(SessionRecord)
+
+
 def session_matches_tag_filters(tags: dict[str, str], filters: list[str]) -> bool:
     """Whether ``tags`` satisfies every filter (AND semantics).
 
@@ -202,25 +207,22 @@ def session_matches_tag_filters(tags: dict[str, str], filters: list[str]) -> boo
     return True
 
 
-def _descendant_ids(sessions: list[SessionRecord], root_id: str) -> set[str]:
-    """Ids of every transitive descendant of ``root_id`` (excluding the root).
+def _session_list_response(
+    storage: Storage, spawned_by: str | None, recursive: bool, tags: list[str] | None
+) -> Response:
+    """``{"sessions": [...]}`` for the list filters. Call off the event loop.
 
-    Walks the ``spawner_session_id`` parent pointers with a visited set so a
-    cycle or an orphaned subtree can't loop forever.
+    The bytes match FastAPI's encoding of the same dict. The body is built as
+    ``bytes``: one non-ASCII title widens a ``str`` body, and copying and
+    encoding that holds the GIL.
     """
-    children: dict[str, list[str]] = {}
-    for session in sessions:
-        if session.spawner_session_id is not None:
-            children.setdefault(session.spawner_session_id, []).append(session.id)
-    found: set[str] = set()
-    queue = list(children.get(root_id, []))
-    while queue:
-        current = queue.pop()
-        if current in found or current == root_id:
-            continue
-        found.add(current)
-        queue.extend(children.get(current, []))
-    return found
+    sessions = storage.iter_sessions(spawned_by=spawned_by, recursive=recursive)
+    if tags:
+        sessions = (s for s in sessions if session_matches_tag_filters(s.tags, tags))
+    body = b",".join(_SESSION_JSON.dump_json(session) for session in sessions)
+    return Response(
+        b"".join((b'{"sessions":[', body, b"]}")), media_type="application/json"
+    )
 
 
 def _backend_descriptors(
@@ -515,21 +517,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if session_id:
             records = context.runtime.storage.get_sessions_by_ids(session_id)
             return {"sessions": [record.model_dump(mode="json") for record in records]}
-        all_sessions = context.runtime.list_sessions()
-        if spawned_by is not None:
-            if recursive:
-                wanted = _descendant_ids(all_sessions, spawned_by)
-                all_sessions = [s for s in all_sessions if s.id in wanted]
-            else:
-                all_sessions = [
-                    s for s in all_sessions if s.spawner_session_id == spawned_by
-                ]
-        if tag:
-            all_sessions = [
-                s for s in all_sessions if session_matches_tag_filters(s.tags, tag)
-            ]
-        sessions = [session.model_dump(mode="json") for session in all_sessions]
-        return {"sessions": sessions}
+        return await asyncio.to_thread(
+            _session_list_response, context.runtime.storage, spawned_by, recursive, tag
+        )
 
     # Literal path registered before ``/api/sessions/{session_id}``.
     @app.get("/api/sessions/history")
@@ -1406,14 +1396,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session = await context.runtime.set_usage_limit_source(session_id, body)
         return {"session": session.model_dump(mode="json")}
 
+    async def _session_usage() -> UsageDashboardResponse:
+        sessions = context.runtime.storage.iter_sessions(with_usage_reading=True)
+        return await asyncio.to_thread(
+            build_dashboard, sessions, context.runtime.registry
+        )
+
     @app.get("/api/usage")
     async def get_usage_dashboard(
         _: Annotated[str, Depends(token_dependency())],
     ) -> Any:
-        dashboard = build_dashboard(
-            context.runtime.list_sessions(),
-            context.runtime.registry,
-            context.runtime.usage_providers,
+        dashboard = add_provider_usage(
+            await _session_usage(), context.runtime.usage_providers
         )
         return dashboard.model_dump(mode="json")
 
@@ -1426,9 +1420,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # one is enough to update the bucket's snapshot. Configured usage
         # providers refresh concurrently; a failure in one source class must
         # not fail the other.
-        dashboard = build_dashboard(
-            context.runtime.list_sessions(), context.runtime.registry
-        )
+        dashboard = await _session_usage()
         targets = [
             bucket.session_ids[0] for bucket in dashboard.buckets if bucket.session_ids
         ]
@@ -1439,10 +1431,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tasks.append(context.runtime.usage_providers.refresh_all(force=True))
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        refreshed = build_dashboard(
-            context.runtime.list_sessions(),
-            context.runtime.registry,
-            context.runtime.usage_providers,
+        refreshed = add_provider_usage(
+            await _session_usage(), context.runtime.usage_providers
         )
         return refreshed.model_dump(mode="json")
 

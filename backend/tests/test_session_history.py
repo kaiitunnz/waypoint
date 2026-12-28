@@ -363,7 +363,7 @@ async def test_delete_exited_sweep_spares_revived_and_assistant(
     task = runtime._delete_exited_task
     assert task is not None
     assert await task == 2
-    remaining = {session.id for session in runtime.list_sessions()}
+    remaining = {session.id for session in runtime.storage.list_sessions()}
     assert remaining == {"revived", "helper"}
 
 

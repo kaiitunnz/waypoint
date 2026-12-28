@@ -6,7 +6,9 @@ inheritance by derived sessions (`/new`, fork, side-question fork, spawned
 children).
 """
 
-from datetime import UTC, datetime
+import asyncio
+import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -300,6 +302,119 @@ async def test_provider_poll_marks_unavailable_when_account_gone(tmp_path) -> No
     assert session.rate_limit_usage.unavailable is True
     # Never substituted plugin data.
     assert session.rate_limit_usage.source == "lumid"
+
+
+async def test_provider_poll_projects_every_session_that_selects_it(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = _FakeProvider()
+    runtime, storage = _make_runtime(tmp_path, provider)
+    _session(storage, "idle", **_PROVIDER_FIELDS)
+    _session(storage, "exited", status=SessionStatus.EXITED, **_PROVIDER_FIELDS)
+    _session(storage, "gone", **_STALE_FIELDS)
+    _session(storage, "other", **(_PROVIDER_FIELDS | {"usage_provider_id": "go"}))
+    _session(storage, "plugin")
+    built: set[str] = set()
+    build = storage._session_from_row
+
+    def record_built(row: sqlite3.Row) -> SessionRecord:
+        built.add(row["id"])
+        return build(row)
+
+    monkeypatch.setattr(storage, "_session_from_row", record_built)
+
+    await runtime.usage_providers.refresh_one("lumid", force=True)  # type: ignore[union-attr]
+
+    assert built == {"idle", "exited", "gone"}
+    readings = {s.id: s.rate_limit_usage for s in storage.list_sessions()}
+    for session_id in ("idle", "exited"):
+        assert readings[session_id].windows[0].used_percent == 61.9  # type: ignore[union-attr]
+    assert readings["gone"].unavailable is True  # type: ignore[union-attr]
+    assert readings["other"] is None
+    assert readings["plugin"] is None
+
+
+async def test_provider_poll_lets_the_loop_run_between_sessions(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = _FakeProvider()
+    runtime, storage = _make_runtime(tmp_path, provider)
+    now = datetime.now(UTC)
+    # The pass takes the newest session first.
+    for age, session_id in enumerate(["first", "switched", "deleted", "last"]):
+        _session(
+            storage,
+            session_id,
+            last_event_at=now - timedelta(minutes=age),
+            **_PROVIDER_FIELDS,
+        )
+    update = runtime.update_session_fields
+    written: list[str] = []
+
+    def change_the_next_ones() -> None:
+        storage.update_session("switched", usage_limit_source="plugin")
+        storage.delete_session("deleted")
+
+    async def update_then_queue_the_changes(session_id: str, **fields: Any) -> Any:
+        written.append(session_id)
+        if session_id == "first":
+            asyncio.get_running_loop().call_soon(change_the_next_ones)
+        return await update(session_id, **fields)
+
+    monkeypatch.setattr(runtime, "update_session_fields", update_then_queue_the_changes)
+
+    await runtime.usage_providers.refresh_one("lumid", force=True)  # type: ignore[union-attr]
+
+    # Both changes landed before their sessions were read.
+    assert written == ["first", "last"]
+
+
+async def test_selecting_a_provider_touches_no_other_session(tmp_path) -> None:
+    provider = _FakeProvider()
+    runtime, storage = _make_runtime(tmp_path, provider)
+    _session(storage, "other", **_PROVIDER_FIELDS)
+    _session(storage, "switching")
+    before = storage.get_session("other")
+
+    switched = await runtime.set_usage_limit_source(
+        "switching",
+        UsageLimitSourceUpdateRequest(
+            usage_limit_source="usage_provider",
+            usage_provider_id="lumid",
+            usage_provider_account_key=_ACCOUNT_KEY,
+        ),
+    )
+
+    assert switched.rate_limit_usage is not None
+    assert storage.get_session("other") == before
+
+
+async def test_a_session_that_selects_a_provider_is_never_without_its_reading(
+    tmp_path,
+) -> None:
+    provider = _FakeProvider()
+    runtime, storage = _make_runtime(tmp_path, provider)
+    _session(storage, "switching")
+    switch = asyncio.create_task(
+        runtime.set_usage_limit_source(
+            "switching",
+            UsageLimitSourceUpdateRequest(
+                usage_limit_source="usage_provider",
+                usage_provider_id="lumid",
+                usage_provider_account_key=_ACCOUNT_KEY,
+            ),
+        )
+    )
+    unread: list[str] = []
+
+    while not switch.done():
+        await asyncio.sleep(0)
+        session = runtime.get_session("switching")
+        if session.usage_provider_id == "lumid" and session.rate_limit_usage is None:
+            unread.append(session.id)
+
+    assert (await switch).rate_limit_usage is not None
+    assert unread == []
 
 
 async def test_reconcile_marks_unavailable_when_provider_removed(tmp_path) -> None:

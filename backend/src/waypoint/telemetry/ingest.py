@@ -165,10 +165,9 @@ class TelemetryIngester:
         # telemetry_update broadcast can only announce facts already stored —
         # never a burst that a slow drain hasn't written yet.
         self._on_persisted = on_persisted
-        # Backend-plugin lookup for resolving a rate-limit snapshot's account
-        # when the session has no verified probe (``resolve_account``). Only
-        # ``None`` in tests that don't exercise that fallback; the runtime
-        # always supplies its real registry.
+        # Backend-plugin lookup for reading a rate-limit snapshot's account
+        # (``resolve_account``). Only ``None`` in tests that don't exercise it;
+        # the runtime always supplies its real registry.
         self._registry = registry
         self._batch_size = batch_size
         self._drain_debounce_seconds = drain_debounce_seconds
@@ -511,11 +510,10 @@ class TelemetryIngester:
             # Provider limits are account-scoped (FR-6). Without a resolvable
             # account the snapshot can't be attributed to one, so skip it
             # rather than mint a per-session pseudo-account that fragments
-            # the account-scoped limit view into one row per session. Prefers
-            # the session's verified probe, falling back to the plugin's own
-            # ``rate_limit_account`` (e.g. CC/profile-less-Codex org/email
-            # notes) so sessions that never ran a verified-account probe
-            # still surface (root cause of the "only Codex shows" bug).
+            # the account-scoped limit view into one row per session. The
+            # account the snapshot names wins over the session's verified
+            # probe, so sessions that never ran one still surface (root cause
+            # of the "only Codex shows" bug).
             resolved = resolve_account(
                 rate_limit_usage,
                 registry=self._registry,

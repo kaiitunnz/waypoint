@@ -1090,6 +1090,31 @@ def test_rate_limit_usage_derives_one_fact_per_window(tmp_path: Path) -> None:
     assert all(r["account_label"] == "acct-abc" for r in rows)
 
 
+def test_rate_limit_usage_is_keyed_on_the_account_the_reading_names(
+    tmp_path: Path, registry: BackendRegistry
+) -> None:
+    storage = Storage(tmp_path / "db.sqlite")
+    reading = SessionRateLimitUsage(
+        source="codex",
+        updated_at=datetime.now(UTC),
+        windows=[UsageWindow(id="5h", label="5 hour", used_percent=42.0)],
+        notes=["mira@example.test"],
+    )
+    plain = _make_session(storage, "plain")
+    token = _make_session(storage, "token").model_copy(
+        update={"verified_account_key": "codex:someone-else@example.test"}
+    )
+    ingester = TelemetryIngester(storage, registry)
+
+    for session in (plain, token):
+        ingester.derive_from_session_update(session, {"rate_limit_usage": reading})
+    ingester._drain_available()
+
+    rows = [r for r in _facts(storage) if r["kind"] == "limit_snapshot"]
+    assert {r["account_label"] for r in rows} == {"mira@example.test"}
+    assert len({r["account_key"] for r in rows}) == 1
+
+
 def test_rate_limit_usage_carries_profile_label_for_profiled_session(
     tmp_path: Path,
 ) -> None:

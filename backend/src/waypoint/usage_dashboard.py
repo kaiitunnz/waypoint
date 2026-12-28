@@ -54,29 +54,30 @@ def resolve_account(
 ) -> tuple[str, str] | None:
     """Return the raw ``(account_key, account_label)`` for a snapshot, or ``None``.
 
-    Resolution order: the session's persisted ``verified_account_key``/``label``
-    (last probed at launch/switch/reattach) when present — it's already in the
-    same ``{backend}:{identity}`` shape ``rate_limit_account`` produces, since
-    both derive from the same probe — else the snapshot's agent plugin's own
-    ``rate_limit_account``. ``None`` means neither source could attribute the
-    snapshot to an account; callers decide what that means for them (the
-    dashboard buckets it per-session below, telemetry ingest skips it instead
-    of minting a per-session pseudo-account).
+    The account is the one the numbers come from: the agent plugin's
+    ``rate_limit_account`` reads it off the snapshot. A snapshot that names none
+    takes the session's ``verified_account_key``/``label`` (the account its
+    profile signs in as). The two can differ, since a profile with a static
+    token still reads limits from the login saved in its config dir. ``None``
+    means neither source could attribute the snapshot to an account; callers
+    decide what that means for them (the dashboard buckets it per-session below,
+    telemetry ingest skips it instead of minting a per-session pseudo-account).
     """
+    account = _snapshot_account(snapshot, registry)
+    if account is not None:
+        return account
     if verified_account_key is not None:
         return verified_account_key, verified_account_label or verified_account_key
-    if registry is None:
-        return None
-    plugin = (
-        registry.get(snapshot.source) if registry.has_backend(snapshot.source) else None
-    )
-    if plugin is not None:
-        resolver = getattr(plugin, "rate_limit_account", None)
-        if resolver is not None:
-            account = resolver(snapshot)
-            if account is not None:
-                return account
     return None
+
+
+def _snapshot_account(
+    snapshot: SessionRateLimitUsage, registry: _PluginRegistry | None
+) -> tuple[str, str] | None:
+    if registry is None or not registry.has_backend(snapshot.source):
+        return None
+    resolver = getattr(registry.get(snapshot.source), "rate_limit_account", None)
+    return None if resolver is None else resolver(snapshot)
 
 
 def account_bucket_for(

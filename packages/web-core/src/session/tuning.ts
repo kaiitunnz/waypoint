@@ -134,8 +134,8 @@ function repickApplies(input: TuningInput, field: TuningField): boolean {
   return field === "model" && input.fallbackModel !== null;
 }
 
-// Whether a pick of `value` switches back at once rather than waiting for a restart: the chosen
-// model while another runs, where the process can be kept and nothing else waits to restart it.
+// Whether a pick of `value` switches back at once: the chosen model while another runs, where the
+// process can be kept and no mode or effort pick is staged.
 export function switchesBackAtOnce(input: TuningInput, pending: StagedPicks, value: string): boolean {
   return (
     Boolean(input.switchBackInPlace) &&

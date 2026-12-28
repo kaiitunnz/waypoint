@@ -7,6 +7,7 @@ import { stagedSwitchBackCost } from "@waypoint/web-core/session/modelFallback";
 import { interruptPrompt, pendingRestartLabel, tuningSummary } from "@waypoint/web-core/session/tuning";
 
 import { RunningModel } from "@/components/session/RunningModel";
+import { SwitchBackDialog } from "@/components/session/SwitchBackDialog";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Flyout } from "@/components/ui/Flyout";
@@ -31,13 +32,12 @@ export function TuneControl({ tuning, triggerRef, agentName, disabled, focus }: 
   const id = useId();
   const pointer = usePointerUI();
   const { input, options, draft, busy, defaultEffort, open, interrupt, fallback, restartConfirm } = tuning;
-  const refused = restartConfirm.question;
   const { modeOptions, defaultModelLabel } = input;
   const summary = tuningSummary(input, options);
   const parts = summary.length > 0 ? summary : ["Settings"];
   const restartBusy = busy.mode || busy.model || busy.effort;
   const restartEffect =
-    stagedSwitchBackCost(tuning.session, draft.pending, fallback?.chosen) ??
+    stagedSwitchBackCost(tuning.session, draft.pending) ??
     "The current turn is interrupted and the session resumes with the new settings.";
 
   async function applyRestart() {
@@ -160,22 +160,14 @@ export function TuneControl({ tuning, triggerRef, agentName, disabled, focus }: 
         </div>
       </Flyout>
       <ConfirmDialog
-        open={interrupt !== null}
+        open={interrupt.question !== null}
         title="Interrupt the current turn?"
-        detail={interrupt ? interruptPrompt(interrupt.field) : ""}
+        detail={interrupt.question !== null ? interruptPrompt(interrupt.question) : ""}
         confirmLabel="Continue"
-        onConfirm={() => interrupt?.answer(true)}
-        onClose={tuning.dismissInterrupt}
+        onConfirm={() => interrupt.answer(true)}
+        onClose={() => interrupt.answer(false)}
       />
-      <ConfirmDialog
-        open={refused !== null}
-        title={refused?.title ?? ""}
-        detail={refused?.detail ?? ""}
-        confirmLabel={refused?.confirmLabel ?? ""}
-        tone="primary"
-        onConfirm={() => restartConfirm.answer(true)}
-        onClose={() => restartConfirm.answer(false)}
-      />
+      <SwitchBackDialog question={restartConfirm.question} onAnswer={restartConfirm.answer} />
     </>
   );
 }

@@ -1,4 +1,5 @@
-import type { AccountProfile, BackendDescriptor, EventKind, EventRecord, EventsPage, UsageProviderOption } from "./types";
+import { buildCatalog, type BackendCatalog } from "./backends";
+import type { AccountProfile, BackendDescriptor, EventKind, EventRecord, EventsPage, SessionRecord, UsageProviderOption } from "./types";
 
 export function ev(
   sequence: number,
@@ -193,3 +194,30 @@ export function usageProviders(lumidAccounts: string[] = ["me"]): UsageProviderO
 
 export const LUMID_SELECTION = { source: "usage_provider" as const, providerId: "lumid", accountKey: "me" };
 export const OCGO_SELECTION = { source: "usage_provider" as const, providerId: "ocgo", accountKey: "go" };
+
+// A claude_tty session whose agent switched from the chosen Opus to an older one.
+export function switchedSession(patch: Partial<SessionRecord> = {}): SessionRecord {
+  return {
+    id: "s1",
+    backend: "claude_code",
+    transport: "claude_tty",
+    status: "idle",
+    model: "opus",
+    fallback_model: "claude-opus-5",
+    ...patch,
+  } as SessionRecord;
+}
+
+// A catalog of the claude_tty pair alone.
+export function claudeTtyCatalog(transport: Record<string, boolean>, agent: Record<string, boolean> = {}): BackendCatalog {
+  return buildCatalog([
+    {
+      id: "claude_code",
+      transport_id: "claude_tty",
+      supported_transports: ["claude_tty"],
+      agent_capabilities: {},
+      transport_capabilities: transport,
+      capabilities: agent,
+    } as unknown as BackendDescriptor,
+  ]);
+}

@@ -28,7 +28,6 @@ export function useTuningDraft(
   input: TuningInput,
   restart: RestartFields,
   changes: Record<TuningField, Change>,
-  // Picks the chosen model again in place.
   switchBack: () => void | Promise<void>,
 ): TuningDraftControls {
   const [staged, setStaged] = useState<StagedPicks>(NO_STAGED_PICKS);

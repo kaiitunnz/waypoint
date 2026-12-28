@@ -1002,7 +1002,7 @@ export async function setSessionModel(
   token: string,
   sessionId: string,
   model: string | null,
-  // False has the backend refuse the change instead of restarting the session for it.
+  // False has the backend refuse a change that would restart the session.
   { allowRestart = true }: { allowRestart?: boolean } = {},
 ): Promise<SessionRecord> {
   const response = await fetch(`${host}/api/sessions/${sessionId}/model`, {

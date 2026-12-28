@@ -19,9 +19,10 @@ import {
   confirmAsItStands,
   modelFallback,
   modelRestarts,
+  restartQuestion,
   sendSettingsModel,
-  settingsRestartQuestion,
   settingsSwitchBack,
+  type SwitchBackQuestion,
 } from "../session/modelFallback";
 import type {
   AccountProfile,
@@ -130,9 +131,9 @@ export interface UseSessionSettingsParams {
   // Present only for the Personal Assistant; enables the replacement path.
   isAssistant?: boolean;
   assistantControls?: AssistantSettingsControls;
-  // Asks before a switch back that turned out to need a restart, about the session as it then
-  // stands. Without one, it is not restarted. Must be stable.
-  confirmRestart?: (session: SessionRecord, chosenLabel: string) => boolean | Promise<boolean>;
+  // Puts the restart question where a switch back turned out to need a restart. Without one, it is
+  // not restarted. Must be stable.
+  confirmRestart?: (question: SwitchBackQuestion) => boolean | Promise<boolean>;
 }
 
 export interface SessionSettingsController {
@@ -554,6 +555,8 @@ export function useSessionSettings(
     [configOverridesText],
   );
 
+  // The model was picked while the agent runs another.
+  const repicked = switchesBack(modelPick, fallbackModel);
   const changed = settingsChanged(session, launchSettings, {
     loaded,
     title,
@@ -561,7 +564,7 @@ export function useSessionSettings(
     transportSwitchAvailable,
     permissionMode,
     model,
-    switchBack: switchesBack(modelPick, fallbackModel),
+    switchBack: repicked,
     effort,
     accountProfileId,
     usageSelection,
@@ -594,7 +597,7 @@ export function useSessionSettings(
   const live = candidate ?? session;
   const switchBack = catalog
     ? settingsSwitchBack(live, catalog, {
-        switchBack: switchesBack(modelPick, fallbackModel),
+        switchBack: repicked,
         model,
         restarting:
           restartLaunchChanged ||
@@ -647,23 +650,13 @@ export function useSessionSettings(
     }
     const restartCount = (restartLaunchChanged ? 1 : 0) + tuneRestarts;
     const willInterruptTurn = restartCount > 0 && Boolean(live && isTurnInFlight(live));
-    const switchBackQuestion = catalog
-      ? settingsRestartQuestion(
-          live,
-          catalog,
-          {
-            switchBack: switchesBack(modelPick, fallbackModel),
-            model,
-            modelChanged,
-            apply: switchBack,
-            restarts: restartCount,
-          },
-          chosenLabel,
-        )
-      : null;
+    const question =
+      switchBack === "restart" && restartCount === 1 && live && catalog
+        ? restartQuestion(live, catalog, chosenLabel).detail
+        : null;
 
-    if (switchBackQuestion) {
-      warnings.push(switchBackQuestion);
+    if (question) {
+      warnings.push(question);
     } else {
       if (transportChanged) {
         warnings.push("The session will be restarted, keeping its conversation.");
@@ -702,9 +695,6 @@ export function useSessionSettings(
     live,
     switchBack,
     catalog,
-    modelPick,
-    fallbackModel,
-    model,
     chosenLabel,
     dirty,
     usageLimitSourceChanged,
@@ -812,8 +802,9 @@ export function useSessionSettings(
           switchBack,
           (options) => setSessionModel(host, token, sessionId, model, options),
           confirmRestart &&
+            catalog &&
             confirmAsItStands(() => fetchSession(host, token, sessionId), live ?? session, (current) =>
-              confirmRestart(current, chosenLabel),
+              confirmRestart(restartQuestion(current, catalog, chosenLabel)),
             ),
         );
         declined = sent.declined;
@@ -884,6 +875,7 @@ export function useSessionSettings(
     model,
     switchBack,
     confirmRestart,
+    catalog,
     chosenLabel,
     live,
     effortChanged,

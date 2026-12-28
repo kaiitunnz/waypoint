@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { ApiError, fetchSession, setSessionModel } from "../api";
-import { buildCatalog } from "../backends";
-import type { BackendDescriptor, SessionRecord } from "../types";
+import { claudeTtyCatalog, switchedSession } from "../test-helpers";
+import type { SessionRecord } from "../types";
 import { assistantSettingsControls, useSessionSettings, type SessionSettingsController } from "./useSessionSettings";
 
 vi.mock("../api", async (original) => ({
@@ -32,32 +32,15 @@ vi.mock("../session/settingsChanged", async (original) => ({
 
 const accountProfilesFor = () => [];
 
-const switched = {
-  id: "s1",
-  backend: "claude_code",
-  transport: "claude_tty",
-  status: "idle",
-  model: "opus",
-  fallback_model: "claude-opus-5",
-} as SessionRecord;
+const switched = switchedSession();
 
-const catalog = buildCatalog([
-  {
-    id: "claude_code",
-    transport_id: "claude_tty",
-    supported_transports: ["claude_tty"],
-    agent_capabilities: {},
-    transport_capabilities: {
-      supports_set_model_with_restart: true,
-      supports_switch_back_in_place: true,
-      settings_change_interrupts_turn: true,
-    },
-    capabilities: {},
-  } as unknown as BackendDescriptor,
-]);
+const interrupting = { supports_set_model_with_restart: true, settings_change_interrupts_turn: true };
+const keeping = claudeTtyCatalog({ ...interrupting, supports_switch_back_in_place: true });
+const restarting = claudeTtyCatalog(interrupting);
 
 // The form once the chosen model has been picked again.
-function pickedBack(session: SessionRecord, confirmRestart = vi.fn(() => false)) {
+function pickedBack(session: SessionRecord, catalog = keeping) {
+  const confirmRestart = vi.fn(() => false);
   let controller: SessionSettingsController | null = null;
   let picked = false;
   function Probe() {
@@ -73,10 +56,18 @@ function pickedBack(session: SessionRecord, confirmRestart = vi.fn(() => false))
 }
 
 describe("a settings form's switch back", () => {
+  const during =
+    "Restart Claude Code with opus? The current turn is interrupted, its background tasks end, and the session resumes with the new settings.";
+
   it("shows the restart question in place of the general warnings during a turn", () => {
     const { controller } = pickedBack({ ...switched, status: "running" });
+    expect(controller.plan.warnings).toEqual([during]);
+  });
+
+  it("shows it between turns too where the transport cannot switch back in place", () => {
+    const { controller } = pickedBack(switched, restarting);
     expect(controller.plan.warnings).toEqual([
-      "Restart Claude Code with opus? The current turn is interrupted, its background tasks end, and the session resumes with the new settings.",
+      "Restart Claude Code with opus? Its background tasks end, and the session resumes with the new settings.",
     ]);
   });
 
@@ -87,7 +78,7 @@ describe("a settings form's switch back", () => {
     expect(controller.plan.warnings).toEqual([]);
     await expect(controller.apply()).resolves.toBe(false);
     expect(fetchSession).toHaveBeenCalledWith("h", "t", "s1");
-    expect(confirmRestart).toHaveBeenCalledWith(expect.objectContaining({ status: "running" }), "opus");
+    expect(confirmRestart).toHaveBeenCalledWith(expect.objectContaining({ detail: during }));
   });
 });
 

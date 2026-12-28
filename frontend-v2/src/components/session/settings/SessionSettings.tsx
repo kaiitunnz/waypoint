@@ -1,15 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 
-import { humaniseBackend } from "@waypoint/web-core/backends";
 import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
-import { restartQuestion, type SwitchBackQuestion } from "@waypoint/web-core/session/modelFallback";
+import type { SwitchBackQuestion } from "@waypoint/web-core/session/modelFallback";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
+import { SwitchBackDialog } from "@/components/session/SwitchBackDialog";
 import { ActionChip } from "@/components/ui/ActionChip";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 
@@ -41,12 +40,6 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
   const assistantControls = useMemo(() => (assistant ? assistantSettingsControls(assistant) : undefined), [assistant]);
   // The restart question after a switch back that could not be picked in place.
   const restartConfirm = useConfirmation<SwitchBackQuestion>();
-  const { ask } = restartConfirm;
-  const confirmRestart = useCallback(
-    (current: SessionRecord, chosenLabel: string) =>
-      ask(restartQuestion(current, humaniseBackend(current.backend, catalog), chosenLabel)),
-    [ask, catalog],
-  );
   const controller = useSessionSettings({
     host,
     token,
@@ -57,7 +50,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
     onAuthFailure: handleAuthFailure,
     isAssistant: Boolean(assistant),
     assistantControls,
-    confirmRestart,
+    confirmRestart: restartConfirm.ask,
   });
   const { loading, loadError, applying, dirty } = controller;
   useEffect(() => {
@@ -87,7 +80,6 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
       if (ok && !staysOpen) onDone();
     });
   };
-  const refused = restartConfirm.question;
   return (
     <>
       {layout({
@@ -96,15 +88,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
         busy: applying,
         submit: controller.applyDisabled ? undefined : apply,
       })}
-      <ConfirmDialog
-        open={refused !== null}
-        title={refused?.title ?? ""}
-        detail={refused?.detail ?? ""}
-        confirmLabel={refused?.confirmLabel ?? ""}
-        tone="primary"
-        onConfirm={() => restartConfirm.answer(true)}
-        onClose={() => restartConfirm.answer(false)}
-      />
+      <SwitchBackDialog question={restartConfirm.question} onAnswer={restartConfirm.answer} />
     </>
   );
 }

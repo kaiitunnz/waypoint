@@ -21,7 +21,6 @@ import { useQueueHandlers, type ScheduledMessages } from "./useQueueHandlers";
 interface AttentionStackProps {
   session: SessionRecord;
   catalog: BackendCatalog;
-  agentName: string;
   approvals: EventRecord[];
   // Shown only while no approval waits.
   plan: PlanViewModel | null;
@@ -40,7 +39,6 @@ interface AttentionStackProps {
 export function AttentionStack({
   session,
   catalog,
-  agentName,
   approvals,
   plan,
   pendingQuestions,
@@ -98,7 +96,7 @@ export function AttentionStack({
       {decision}
       {strips ? (
         <div className={styles.strips}>
-          {switched ? <ModelDock session={session} catalog={catalog} agentName={agentName} onSession={onSession} /> : null}
+          {switched ? <ModelDock session={session} catalog={catalog} onSession={onSession} /> : null}
           <QueueDock items={queue} focus={Boolean(session.focus)} {...queueHandlers} />
           <SideQuestionDock
             questions={sideQuestions.items.values()}

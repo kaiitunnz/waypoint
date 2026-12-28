@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { EnvVarRows } from "@/components/EnvVarRows";
-import { RunningModel } from "@/components/RunningModel";
+import { confirmSwitchBack, RunningModel } from "@/components/RunningModel";
 import { UsageLimitSourceField } from "@/components/UsageLimitSourceField";
 import type { AssistantControls } from "@/components/SessionDetail";
 import {
@@ -19,7 +19,7 @@ import {
 import { trapTabFocus } from "@waypoint/web-core/keyboard";
 import { modelChoices } from "@waypoint/web-core/launch/models";
 import type { AssistantThreadOption, Backend, SessionRecord } from "@waypoint/web-core/types";
-import { modelFallback, restartQuestion } from "@waypoint/web-core/session/modelFallback";
+import { modelFallback } from "@waypoint/web-core/session/modelFallback";
 import { settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
 import {
   assistantSettingsControls,
@@ -75,13 +75,6 @@ export function SessionSettingsModal({
     [isAssistant, assistant],
   );
 
-  // Asked where a switch back turned out to need a restart.
-  const confirmRestart = useCallback(
-    (current: SessionRecord, chosenLabel: string) =>
-      window.confirm(restartQuestion(current, humaniseBackend(current.backend, catalog), chosenLabel).detail),
-    [catalog],
-  );
-
   const controller = useSessionSettings({
     host,
     token,
@@ -92,7 +85,7 @@ export function SessionSettingsModal({
     onAuthFailure,
     isAssistant,
     assistantControls,
-    confirmRestart,
+    confirmRestart: confirmSwitchBack,
   });
 
   const {

@@ -111,7 +111,7 @@ export function Composer({
     onScheduled,
   });
 
-  const tuning = useComposerTuning({ host, token, session, catalog, agentName, onSession, onError: reportError });
+  const tuning = useComposerTuning({ host, token, session, catalog, onSession, onError: reportError });
 
   const todo = useMemo(() => currentTodoEvent(events, latestTodo), [events, latestTodo]);
   const tasks = useMemo(() => summarizeTodos(readTodoEntries(todo)), [todo]);

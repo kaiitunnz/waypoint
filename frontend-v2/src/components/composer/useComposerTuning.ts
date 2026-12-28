@@ -1,18 +1,13 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useState } from "react";
 
 import { permissionModesFor, type BackendCatalog } from "@waypoint/web-core/backends";
 import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
 import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
-import {
-  modelFallback,
-  restartQuestion,
-  switchesBackInPlace,
-  type SwitchBackQuestion,
-} from "@waypoint/web-core/session/modelFallback";
+import { modelFallback, switchesBackInPlace, type SwitchBackQuestion } from "@waypoint/web-core/session/modelFallback";
 import {
   currentPicks,
   nextModeId,
@@ -29,50 +24,35 @@ interface Options {
   token: string;
   session: SessionRecord | null;
   catalog: BackendCatalog;
-  agentName: string;
   onSession: (session: SessionRecord) => void;
   onError: (message: string) => void;
 }
 
 // The session's mode, model and effort as the composer changes them, and the
-// state of the popover and the interrupt question.
-export function useComposerTuning({ host, token, session, catalog, agentName, onSession, onError }: Options) {
+// state of the popover and of the interrupt and restart questions.
+export function useComposerTuning({ host, token, session, catalog, onSession, onError }: Options) {
   // Opened by Shift+Tab, the popover leaves the focus in the field, which keeps
   // cycling.
   const [openedBy, setOpenedBy] = useState<"trigger" | "key" | null>(null);
-  // The setting waiting on a yes to cut off the running turn.
-  const [interrupt, setInterrupt] = useState<{ field: string; answer: (yes: boolean) => void } | null>(null);
-  const unanswered = useRef<((yes: boolean) => void) | null>(null);
+  // Asked about the setting whose change would cut off the running turn.
+  const interrupt = useConfirmation<string>();
   // The mode Shift+Tab last picked, in words for a screen reader.
   const [announcement, setAnnouncement] = useState("");
   const models = useSessionModels(host, token, session, handleAuthFailure);
-  const confirmInterrupt = useCallback((field: string) => {
-    // A newer question replaces an open one, which counts as declined.
-    unanswered.current?.(false);
-    return new Promise<boolean>((answer) => {
-      unanswered.current = answer;
-      setInterrupt({ field, answer });
-    });
-  }, []);
   const fallback = modelFallback(session, catalog, models.modelOptions);
   // The restart question after a switch back that could not be picked in place.
   const restartConfirm = useConfirmation<SwitchBackQuestion>(!session?.fallback_model);
-  const { ask } = restartConfirm;
-  const chosenLabel = fallback?.chosenLabel ?? "";
-  const confirmRestart = useCallback(
-    (current: SessionRecord) => ask(restartQuestion(current, agentName, chosenLabel)),
-    [ask, agentName, chosenLabel],
-  );
   const actions = useSessionTuning({
     host,
     token,
     session,
     catalog,
+    modelOptions: models.modelOptions,
     onSession,
     onError,
     onAuthFailure: handleAuthFailure,
-    confirmInterrupt,
-    confirmRestart,
+    confirmInterrupt: interrupt.ask,
+    confirmRestart: restartConfirm.ask,
   });
   const input: TuningInput = {
     modeOptions: session ? permissionModesFor(session.backend, catalog) : [],
@@ -121,10 +101,6 @@ export function useComposerTuning({ host, token, session, catalog, agentName, on
     announcement,
     restartConfirm,
     interrupt,
-    dismissInterrupt: () => {
-      interrupt?.answer(false);
-      setInterrupt(null);
-    },
   };
 }
 

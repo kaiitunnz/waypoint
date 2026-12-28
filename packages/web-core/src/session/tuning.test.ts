@@ -146,7 +146,7 @@ describe("tuningDraft", () => {
   it("applies a switch back at once where the process can be kept", () => {
     const value = input({ currentModel: "opus", fallbackModel: "claude-opus-5", switchBackInPlace: true });
     expect(switchesBackAtOnce(value, NO_STAGED_PICKS, "opus")).toBe(true);
-    // Another staged restart covers the switch back, and so does a turn that needs one.
+    // Not at once with another pick staged, or where the process cannot be kept.
     expect(switchesBackAtOnce(value, { ...NO_STAGED_PICKS, effort: "high" }, "opus")).toBe(false);
     expect(switchesBackAtOnce({ ...value, switchBackInPlace: false }, NO_STAGED_PICKS, "opus")).toBe(false);
     expect(switchesBackAtOnce(value, NO_STAGED_PICKS, "haiku")).toBe(false);

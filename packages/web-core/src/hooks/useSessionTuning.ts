@@ -2,9 +2,9 @@
 
 import { useCallback, useState } from "react";
 
-import { isAuthError, setSessionEffort, setSessionModel, setSessionPermissionMode } from "../api";
+import { fetchSession, isAuthError, setSessionEffort, setSessionModel, setSessionPermissionMode } from "../api";
 import type { BackendCatalog } from "../backends";
-import { offersInPlaceSwitchBack, sendSwitchBack } from "../session/modelFallback";
+import { confirmAsItStands, offersInPlaceSwitchBack, sendSwitchBack } from "../session/modelFallback";
 import { changeInterruptsTurn, modelPickIsNoop, type TuningField } from "../session/tuning";
 import type { SessionRecord } from "../types";
 
@@ -23,8 +23,9 @@ export interface SessionTuningOptions {
   onAuthFailure: () => void;
   // Without one, only a `confirmed` change may interrupt a turn.
   confirmInterrupt?: (field: string) => boolean | Promise<boolean>;
-  // Asks before a switch back that turned out to need a restart. Without one, it is not restarted.
-  confirmRestart?: () => boolean | Promise<boolean>;
+  // Asks before a switch back that turned out to need a restart, about the session as it then
+  // stands. Without one, it is not restarted.
+  confirmRestart?: (session: SessionRecord) => boolean | Promise<boolean>;
 }
 
 export interface SessionTuningActions {
@@ -141,7 +142,7 @@ export function useSessionTuning({
           sendSwitchBack(
             (allowRestart) => setSessionModel(host, token, session.id, chosen, { allowRestart }),
             restartAgreed,
-            confirmRestart,
+            confirmRestart && confirmAsItStands(() => fetchSession(host, token, session.id), session, confirmRestart),
           ),
         "failed to update model",
       );

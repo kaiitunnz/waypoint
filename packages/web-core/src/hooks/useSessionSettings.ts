@@ -15,7 +15,13 @@ import {
   updateLaunchSettings,
 } from "../api";
 import type { BackendCatalog } from "../backends";
-import { modelFallback, modelRestarts, sendSettingsModel, settingsSwitchBack } from "../session/modelFallback";
+import {
+  confirmAsItStands,
+  modelFallback,
+  modelRestarts,
+  sendSettingsModel,
+  settingsSwitchBack,
+} from "../session/modelFallback";
 import type {
   AccountProfile,
   AssistantSettingsSource,
@@ -122,9 +128,9 @@ export interface UseSessionSettingsParams {
   // Present only for the Personal Assistant; enables the replacement path.
   isAssistant?: boolean;
   assistantControls?: AssistantSettingsControls;
-  // Asks before a switch back that turned out to need a restart. Without one, it is not restarted.
-  // Must be stable.
-  confirmRestart?: (chosenLabel: string) => boolean | Promise<boolean>;
+  // Asks before a switch back that turned out to need a restart, about the session as it then
+  // stands. Without one, it is not restarted. Must be stable.
+  confirmRestart?: (session: SessionRecord, chosenLabel: string) => boolean | Promise<boolean>;
 }
 
 export interface SessionSettingsController {
@@ -781,7 +787,10 @@ export function useSessionSettings(
         const sent = await sendSettingsModel(
           switchBack,
           (options) => setSessionModel(host, token, sessionId, model, options),
-          confirmRestart && (() => confirmRestart(chosenLabel)),
+          confirmRestart &&
+            confirmAsItStands(() => fetchSession(host, token, sessionId), live ?? session, (current) =>
+              confirmRestart(current, chosenLabel),
+            ),
         );
         declined = sent.declined;
         if (sent.updated) {
@@ -852,6 +861,7 @@ export function useSessionSettings(
     switchBack,
     confirmRestart,
     chosenLabel,
+    live,
     effortChanged,
     effort,
     usageLimitSourceChanged,

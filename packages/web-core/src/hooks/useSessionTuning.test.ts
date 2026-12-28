@@ -2,13 +2,17 @@ import { createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, setSessionModel } from "../api";
+import { ApiError, fetchSession, setSessionModel } from "../api";
 import { buildCatalog } from "../backends";
 import type { BackendDescriptor, SessionRecord } from "../types";
 import { useSessionTuning, type SessionTuningActions } from "./useSessionTuning";
 import { useTuningDraft, type TuningDraftControls } from "./useTuningDraft";
 
-vi.mock("../api", async (original) => ({ ...(await original<typeof import("../api")>()), setSessionModel: vi.fn() }));
+vi.mock("../api", async (original) => ({
+  ...(await original<typeof import("../api")>()),
+  fetchSession: vi.fn(),
+  setSessionModel: vi.fn(),
+}));
 
 const switched = {
   id: "s1",
@@ -34,7 +38,7 @@ const catalogOf = (transport: Record<string, boolean>) =>
 const keeping = catalogOf({ supports_set_model_with_restart: true, supports_switch_back_in_place: true });
 const restarting = catalogOf({ supports_set_model_with_restart: true });
 
-function tuningOf(catalog: ReturnType<typeof catalogOf>, confirmRestart?: () => boolean) {
+function tuningOf(catalog: ReturnType<typeof catalogOf>, confirmRestart?: (session: SessionRecord) => boolean) {
   const onSession = vi.fn();
   const onError = vi.fn();
   let actions: SessionTuningActions | null = null;
@@ -56,10 +60,13 @@ function tuningOf(catalog: ReturnType<typeof catalogOf>, confirmRestart?: () => 
 }
 
 const request = vi.mocked(setSessionModel);
+const read = vi.mocked(fetchSession);
 
 beforeEach(() => {
   request.mockReset();
   request.mockResolvedValue(switched);
+  read.mockReset();
+  read.mockResolvedValue(switched);
 });
 
 describe("switchBack", () => {
@@ -88,6 +95,16 @@ describe("switchBack", () => {
       expect(onSession).toHaveBeenCalledTimes(yes ? 1 : 0);
       expect(onError.mock.calls).toEqual([[""]]);
     }
+  });
+
+  it("asks about the session as it stands once refused, not as it was picked", async () => {
+    request.mockRejectedValueOnce(new ApiError("restart-required", 409)).mockResolvedValue(switched);
+    read.mockResolvedValue({ ...switched, status: "running" });
+    const confirm = vi.fn(() => false);
+    const { actions } = tuningOf(keeping, confirm);
+    await actions.switchBack();
+    expect(read).toHaveBeenCalledWith("h", "t", "s1");
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ status: "running" }));
   });
 
   it("sends today's request to a backend without it", async () => {

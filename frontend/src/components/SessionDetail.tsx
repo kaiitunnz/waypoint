@@ -69,7 +69,14 @@ import { useWorkspaceOpenRequests } from "@waypoint/web-core/hooks/useWorkspaceO
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
 import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
-import { modelFallback, restartQuestion, switchBackQuestion, switchesBackInPlace } from "@waypoint/web-core/session/modelFallback";
+import {
+  modelFallback,
+  restartQuestion,
+  stagesSwitchBackAlone,
+  switchBackQuestion,
+  switchBackRestartCost,
+  switchesBackInPlace,
+} from "@waypoint/web-core/session/modelFallback";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deliverInput, submitTerminalMessage, type TerminalSubmitResult } from "@waypoint/web-core/sessionDelivery";
 import { SEND_MODES, type SendMode } from "@waypoint/web-core/session/sendModes";
@@ -440,10 +447,10 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
     handleAuthFailure,
   );
   // Asked where a switch back turned out to need a restart.
-  const confirmRestart = useCallback(() => {
+  const confirmRestart = useCallback((current: SessionRecord) => {
     const chosen = modelFallback(session, catalog, modelOptions)?.chosenLabel;
-    if (!session || !chosen) return false;
-    return window.confirm(restartQuestion(humaniseBackend(session.backend, catalog), chosen).detail);
+    if (!chosen) return false;
+    return window.confirm(restartQuestion(current, humaniseBackend(current.backend, catalog), chosen).detail);
   }, [session, catalog, modelOptions]);
   const {
     busy: tuningBusy,
@@ -2531,6 +2538,9 @@ const ReplyComposer = memo(function ReplyComposer({
     onSwitchBack,
   );
   const restartLabel = pendingRestartLabel(tuning, modeOptions, modelEntries);
+  // What the staged restart does where it only switches back; null for any other staged change.
+  const switchBackCost =
+    session && stagesSwitchBackAlone(tuning.pending, fallback?.chosen) ? switchBackRestartCost(session) : null;
   const restartBusy = modeBusy || modelBusy || effortBusy;
   const applyPendingRestart = async () => {
     setTuneOpen(false);
@@ -2890,9 +2900,10 @@ const ReplyComposer = memo(function ReplyComposer({
               {tuning.hasPending ? (
                 <div className="composer-tune-restart">
                   <p>
-                    Restart Claude with <strong>{restartLabel}</strong>?
-                    The current turn is interrupted and the session resumes with
-                    the new settings.
+                    Restart {switchBackCost && session ? humaniseBackend(session.backend, catalog) : "Claude"} with{" "}
+                    <strong>{restartLabel}</strong>?{" "}
+                    {switchBackCost ??
+                      "The current turn is interrupted and the session resumes with the new settings."}
                   </p>
                   <button
                     type="button"

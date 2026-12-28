@@ -9,7 +9,7 @@ import { formatResolvedModelLabel } from "../modelDisplay";
 import type { BackendModelOption, SessionRecord } from "../types";
 
 import { isExitedSession } from "./send";
-import { changeInterruptsTurn, interruptPrompt, restartFields } from "./tuning";
+import { changeInterruptsTurn, interruptPrompt, restartFields, type StagedPicks } from "./tuning";
 
 export interface ModelFallback {
   // What a pick of the chosen model sends.
@@ -69,6 +69,16 @@ export async function sendSwitchBack(
   }
 }
 
+// The restart confirmation for `sendSwitchBack`, put about the session as the server has it when
+// asked: a turn can have started since the pick.
+export function confirmAsItStands(
+  read: () => Promise<SessionRecord>,
+  known: SessionRecord,
+  confirm: (session: SessionRecord) => boolean | Promise<boolean>,
+): () => Promise<boolean> {
+  return async () => confirm(await read().catch(() => known));
+}
+
 // Whether the session can be switched back.
 export function offersSwitchBack(session: SessionRecord | null, catalog: BackendCatalog): boolean {
   if (!session?.fallback_model || isExitedSession(session)) return false;
@@ -120,13 +130,26 @@ export async function sendSettingsModel(
   return { updated, declined: updated === null };
 }
 
-export function restartQuestion(agentName: string, chosenLabel: string): SwitchBackQuestion {
+// What a restart to switch back does to the session as it is now.
+export function switchBackRestartCost(session: SessionRecord): string {
+  return session.status === "running" || session.status === "waiting_input"
+    ? "The current turn is interrupted, its background tasks end, and the session resumes with the new settings."
+    : "Its background tasks end, and the session resumes with the new settings.";
+}
+
+export function restartQuestion(session: SessionRecord, agentName: string, chosenLabel: string): SwitchBackQuestion {
   return {
     title: `Switch back to ${chosenLabel}?`,
-    detail: `Restart ${agentName} with ${chosenLabel}? The current turn is interrupted and the session resumes with the new settings.`,
+    detail: `Restart ${agentName} with ${chosenLabel}? ${switchBackRestartCost(session)}`,
     confirmLabel: "Apply restart",
     restarts: true,
   };
+}
+
+// Whether the picks staged for a restart are a switch back and nothing else. `chosen` is the chosen
+// model while another runs, as `modelFallback` names it.
+export function stagesSwitchBackAlone(pending: StagedPicks, chosen: string | undefined): boolean {
+  return chosen !== undefined && pending.model === chosen && pending.mode === null && pending.effort === null;
 }
 
 // What a switch back asks first, as a pick of a model does: the restart, or cutting off the
@@ -138,7 +161,7 @@ export function switchBackQuestion(
   chosenLabel: string,
 ): SwitchBackQuestion | null {
   if (switchesBackInPlace(session, catalog)) return null;
-  if (restartFields(session, catalog).model) return restartQuestion(agentName, chosenLabel);
+  if (restartFields(session, catalog).model) return restartQuestion(session, agentName, chosenLabel);
   if (changeInterruptsTurn(session, catalog)) {
     return { title: "Interrupt the current turn?", detail: interruptPrompt("model"), confirmLabel: "Continue", restarts: false };
   }

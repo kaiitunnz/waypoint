@@ -3,7 +3,7 @@
 import { useId, type RefObject } from "react";
 
 import { effortLabel } from "@waypoint/web-core/modelDisplay";
-import { restartQuestion } from "@waypoint/web-core/session/modelFallback";
+import { stagesSwitchBackAlone } from "@waypoint/web-core/session/modelFallback";
 import { interruptPrompt, pendingRestartLabel, tuningSummary } from "@waypoint/web-core/session/tuning";
 
 import { RunningModel } from "@/components/session/RunningModel";
@@ -31,11 +31,15 @@ export function TuneControl({ tuning, triggerRef, agentName, disabled, focus }: 
   const id = useId();
   const pointer = usePointerUI();
   const { input, options, draft, busy, defaultEffort, open, interrupt, fallback, restartConfirm } = tuning;
-  const refused = restartConfirm.question === null ? null : restartQuestion(agentName, restartConfirm.question);
+  const refused = restartConfirm.question;
   const { modeOptions, defaultModelLabel } = input;
   const summary = tuningSummary(input, options);
   const parts = summary.length > 0 ? summary : ["Settings"];
   const restartBusy = busy.mode || busy.model || busy.effort;
+  // A staged switch back and nothing else says what it costs; any other staged change keeps the usual words.
+  const restartEffect =
+    (stagesSwitchBackAlone(draft.pending, fallback?.chosen) ? tuning.switchBackCost : null) ??
+    "The current turn is interrupted and the session resumes with the new settings.";
 
   async function applyRestart() {
     tuning.setOpen(false);
@@ -146,8 +150,8 @@ export function TuneControl({ tuning, triggerRef, agentName, disabled, focus }: 
           {draft.hasPending ? (
             <div className={styles.restart}>
               <p>
-                Restart {agentName} with <strong>{pendingRestartLabel(draft, modeOptions, options.modelEntries)}</strong>?
-                The current turn is interrupted and the session resumes with the new settings.
+                Restart {agentName} with <strong>{pendingRestartLabel(draft, modeOptions, options.modelEntries)}</strong>?{" "}
+                {restartEffect}
               </p>
               <Button variant="primary" size="sm" busy={restartBusy} onClick={() => void applyRestart()}>
                 {restartBusy ? "Restarting…" : "Apply restart"}

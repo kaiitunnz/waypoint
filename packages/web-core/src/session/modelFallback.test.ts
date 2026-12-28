@@ -4,6 +4,7 @@ import { ApiError } from "../api";
 import { buildCatalog } from "../backends";
 import type { BackendDescriptor, BackendModelOption, SessionRecord } from "../types";
 import {
+  confirmAsItStands,
   modelFallback,
   modelRestarts,
   offersInPlaceSwitchBack,
@@ -11,6 +12,7 @@ import {
   sendSettingsModel,
   sendSwitchBack,
   settingsSwitchBack,
+  stagesSwitchBackAlone,
   switchBackQuestion,
   switchesBackInPlace,
 } from "./modelFallback";
@@ -78,13 +80,23 @@ describe("offersSwitchBack", () => {
 });
 
 describe("switchBackQuestion", () => {
-  it("asks for the restart where the model changes by one, whatever the session is doing", () => {
-    expect(switchBackQuestion(session(), restarting, "Claude Code", "Opus 5.6")).toEqual({
-      title: "Switch back to Opus 5.6?",
-      detail: "Restart Claude Code with Opus 5.6? The current turn is interrupted and the session resumes with the new settings.",
-      confirmLabel: "Apply restart",
-      restarts: true,
-    });
+  it("asks for the restart between turns, saying that background tasks end", () => {
+    for (const status of ["idle", "interrupted"] as const) {
+      expect(switchBackQuestion(session({ status }), restarting, "Claude Code", "Opus 5.6")).toEqual({
+        title: "Switch back to Opus 5.6?",
+        detail: "Restart Claude Code with Opus 5.6? Its background tasks end, and the session resumes with the new settings.",
+        confirmLabel: "Apply restart",
+        restarts: true,
+      });
+    }
+  });
+
+  it("says during a turn that the turn is interrupted too", () => {
+    for (const status of ["running", "waiting_input"] as const) {
+      expect(switchBackQuestion(session({ status }), restarting, "Claude Code", "Opus 5.6")?.detail).toBe(
+        "Restart Claude Code with Opus 5.6? The current turn is interrupted, its background tasks end, and the session resumes with the new settings.",
+      );
+    }
   });
 
   it("asks before cutting off a turn where the model changes in place", () => {
@@ -118,6 +130,34 @@ describe("switching back in place", () => {
     expect(switchBackQuestion(session({ status: "running" }), keeping, "Claude Code", "Opus 5.6")).toMatchObject({ restarts: true });
     // A backend without it still asks first.
     expect(switchBackQuestion(session(), restarting, "Claude Code", "Opus 5.6")).toMatchObject({ restarts: true });
+  });
+});
+
+describe("stagesSwitchBackAlone", () => {
+  const picks = { mode: null, model: "opus", effort: null };
+  const chosen = modelFallback(session(), restarting, MODELS)?.chosen;
+
+  it("is the chosen model staged by itself", () => {
+    expect(stagesSwitchBackAlone(picks, chosen)).toBe(true);
+  });
+
+  it("is not a change of anything more, or one while the chosen model runs", () => {
+    expect(stagesSwitchBackAlone({ ...picks, effort: "high" }, chosen)).toBe(false);
+    expect(stagesSwitchBackAlone({ ...picks, mode: "plan" }, chosen)).toBe(false);
+    expect(stagesSwitchBackAlone({ ...picks, model: "haiku" }, chosen)).toBe(false);
+    expect(stagesSwitchBackAlone({ ...picks, model: null }, chosen)).toBe(false);
+    expect(stagesSwitchBackAlone(picks, undefined)).toBe(false);
+  });
+});
+
+describe("confirmAsItStands", () => {
+  it("asks about the session as the server has it, or as last known where it cannot be read", async () => {
+    const known = session();
+    const now = session({ status: "running" });
+    const confirm = vi.fn(() => true);
+    await expect(confirmAsItStands(() => Promise.resolve(now), known, confirm)()).resolves.toBe(true);
+    await expect(confirmAsItStands(() => Promise.reject(new Error("offline")), known, confirm)()).resolves.toBe(true);
+    expect(confirm.mock.calls).toEqual([[now], [known]]);
   });
 });
 

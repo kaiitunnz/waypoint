@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 
 import { humaniseBackend } from "@waypoint/web-core/backends";
 import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
-import { restartQuestion } from "@waypoint/web-core/session/modelFallback";
+import { restartQuestion, type SwitchBackQuestion } from "@waypoint/web-core/session/modelFallback";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { ActionChip } from "@/components/ui/ActionChip";
@@ -39,9 +39,14 @@ interface SessionSettingsProps {
 export function SessionSettings({ session, assistant, onApplied, onDone, stayOpen, onBusyChange, onStagedChange, layout }: SessionSettingsProps) {
   const { host, token, catalog } = useShellData();
   const assistantControls = useMemo(() => (assistant ? assistantSettingsControls(assistant) : undefined), [assistant]);
-  // The restart question after a switch back that could not be picked in place, asked about the
-  // chosen model's label.
-  const restartConfirm = useConfirmation<string>();
+  // The restart question after a switch back that could not be picked in place.
+  const restartConfirm = useConfirmation<SwitchBackQuestion>();
+  const { ask } = restartConfirm;
+  const confirmRestart = useCallback(
+    (current: SessionRecord, chosenLabel: string) =>
+      ask(restartQuestion(current, humaniseBackend(current.backend, catalog), chosenLabel)),
+    [ask, catalog],
+  );
   const controller = useSessionSettings({
     host,
     token,
@@ -52,7 +57,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
     onAuthFailure: handleAuthFailure,
     isAssistant: Boolean(assistant),
     assistantControls,
-    confirmRestart: restartConfirm.ask,
+    confirmRestart,
   });
   const { loading, loadError, applying, dirty } = controller;
   useEffect(() => {
@@ -82,8 +87,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
       if (ok && !staysOpen) onDone();
     });
   };
-  const refused =
-    restartConfirm.question === null ? null : restartQuestion(humaniseBackend(session.backend, catalog), restartConfirm.question);
+  const refused = restartConfirm.question;
   return (
     <>
       {layout({

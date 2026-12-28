@@ -7,7 +7,13 @@ import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
 import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
-import { modelFallback, switchesBackInPlace } from "@waypoint/web-core/session/modelFallback";
+import {
+  modelFallback,
+  restartQuestion,
+  switchBackRestartCost,
+  switchesBackInPlace,
+  type SwitchBackQuestion,
+} from "@waypoint/web-core/session/modelFallback";
 import {
   currentPicks,
   nextModeId,
@@ -24,13 +30,14 @@ interface Options {
   token: string;
   session: SessionRecord | null;
   catalog: BackendCatalog;
+  agentName: string;
   onSession: (session: SessionRecord) => void;
   onError: (message: string) => void;
 }
 
 // The session's mode, model and effort as the composer changes them, and the
 // state of the popover and the interrupt question.
-export function useComposerTuning({ host, token, session, catalog, onSession, onError }: Options) {
+export function useComposerTuning({ host, token, session, catalog, agentName, onSession, onError }: Options) {
   // Opened by Shift+Tab, the popover leaves the focus in the field, which keeps
   // cycling.
   const [openedBy, setOpenedBy] = useState<"trigger" | "key" | null>(null);
@@ -49,12 +56,14 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
     });
   }, []);
   const fallback = modelFallback(session, catalog, models.modelOptions);
-  // The restart question after a switch back that could not be picked in place, asked about the
-  // chosen model's label.
-  const restartConfirm = useConfirmation<string>(!session?.fallback_model);
+  // The restart question after a switch back that could not be picked in place.
+  const restartConfirm = useConfirmation<SwitchBackQuestion>(!session?.fallback_model);
   const { ask } = restartConfirm;
   const chosenLabel = fallback?.chosenLabel ?? "";
-  const confirmRestart = useCallback(() => ask(chosenLabel), [ask, chosenLabel]);
+  const confirmRestart = useCallback(
+    (current: SessionRecord) => ask(restartQuestion(current, agentName, chosenLabel)),
+    [ask, agentName, chosenLabel],
+  );
   const actions = useSessionTuning({
     host,
     token,
@@ -91,6 +100,8 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
     fallback,
     options: tuningOptions(input),
     draft,
+    // What a restart to switch back does to the session now.
+    switchBackCost: session ? switchBackRestartCost(session) : null,
     busy: actions.busy,
     defaultEffort: models.defaultEffort,
     open: openedBy !== null,

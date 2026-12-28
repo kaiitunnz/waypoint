@@ -77,8 +77,9 @@ export function SessionSettingsModal({
 
   // Asked where a switch back turned out to need a restart.
   const confirmRestart = useCallback(
-    (chosenLabel: string) => window.confirm(restartQuestion(humaniseBackend(session.backend, catalog), chosenLabel).detail),
-    [session.backend, catalog],
+    (current: SessionRecord, chosenLabel: string) =>
+      window.confirm(restartQuestion(current, humaniseBackend(current.backend, catalog), chosenLabel).detail),
+    [catalog],
   );
 
   const controller = useSessionSettings({

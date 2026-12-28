@@ -690,17 +690,13 @@ def _filter_idle(
     return kept
 
 
-def _build_session_tree(
-    sessions: list[dict[str, Any]], root_id: str
-) -> dict[str, Any] | None:
-    """Nested spawn tree rooted at ``root_id``, or ``None`` if it isn't present.
+def _build_session_tree(sessions: list[dict[str, Any]], root_id: str) -> dict[str, Any]:
+    """Nested spawn tree of ``sessions`` rooted at ``root_id``, one of their ids.
 
     Cycle-safe via a visited set so a self-referential or looped
     ``spawner_session_id`` can't recurse forever.
     """
     by_id = {s["id"]: s for s in sessions}
-    if root_id not in by_id:
-        return None
     children_map: dict[str, list[dict[str, Any]]] = {}
     for session in sessions:
         parent = session.get("spawner_session_id")

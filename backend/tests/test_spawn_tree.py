@@ -71,12 +71,10 @@ def test_build_session_tree_nests_children() -> None:
         {"id": "c", "spawner_session_id": "root", "last_event_at": now},
     ]
     tree = _build_session_tree(sessions, "root")
-    assert tree is not None
     assert tree["id"] == "root"
     kids = {child["id"]: child for child in tree["children"]}
     assert set(kids) == {"a", "c"}
     assert [g["id"] for g in kids["a"]["children"]] == ["b"]
-    assert _build_session_tree(sessions, "nope") is None
 
 
 def test_build_session_tree_survives_a_cycle() -> None:
@@ -85,7 +83,6 @@ def test_build_session_tree_survives_a_cycle() -> None:
         {"id": "y", "spawner_session_id": "x"},
     ]
     tree = _build_session_tree(sessions, "x")
-    assert tree is not None
     # y is reached once; the loop back to x is cut by the visited set.
     assert [child["id"] for child in tree["children"]] == ["y"]
     assert tree["children"][0]["children"] == []

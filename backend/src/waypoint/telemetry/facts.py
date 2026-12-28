@@ -216,7 +216,8 @@ class LimitSnapshotFact(TelemetryFactBase):
     ``account_profile_label`` (or ``"Default"`` when the session has no
     ``account_profile_id``) — never the raw OAuth email/org — so it's FR-9-safe
     to show by default and is the primary, always-shown display name for an
-    account group.
+    account group. It is ``None`` when the profile is not verified to sign in as
+    the account.
     """
 
     kind: Literal[TelemetryFactKind.LIMIT_SNAPSHOT] = TelemetryFactKind.LIMIT_SNAPSHOT

@@ -28,6 +28,7 @@ import {
   BackendDescriptor,
   SessionStatus,
   SessionTransport,
+  UsageSourceFields,
 } from "@waypoint/web-core/types";
 
 type LoadState = "loading" | "ready" | "disabled" | "error";
@@ -166,24 +167,28 @@ export default function AssistantPage() {
         backend: Backend,
         transport: SessionTransport,
         accountProfileId: string | null,
+        usage?: UsageSourceFields,
       ) =>
         applyControl(() =>
           resetAssistant(host, token, {
             backend,
             transport,
             account_profile_id: accountProfileId,
+            ...usage,
           }),
         ),
       onAttachThread: (
         backend: Backend,
         threadId: string,
         accountProfileId: string | null,
+        usage?: UsageSourceFields,
       ) =>
         applyControl(() =>
           attachAssistant(host, token, {
             backend,
             thread_id: threadId,
             account_profile_id: accountProfileId,
+            ...usage,
           }),
         ),
       onClearContext: () => applyControl(() => resetAssistant(host, token, {})),

@@ -38,7 +38,8 @@ export function sessionBackendUnsupported(session: Pick<SessionRecord, "backend"
   return launchable.includes(session.backend) ? null : session.backend;
 }
 
-// Everything a preset fills except the variables, whose values stay on the server.
+// What a preset would fill, less the variables, whose values stay on the server, and the usage limit
+// source, which `applySessionSource` copies from the session.
 export function sourceSpec(session: LaunchSession): SessionPresetSpec {
   return {
     backend: session.backend,
@@ -47,9 +48,6 @@ export function sourceSpec(session: LaunchSession): SessionPresetSpec {
     effort: session.effort ?? null,
     permission_mode: session.permission_mode ?? null,
     account_profile_id: session.account_profile_id ?? null,
-    usage_limit_source: session.usage_limit_source ?? "plugin",
-    usage_provider_id: session.usage_provider_id ?? null,
-    usage_provider_account_key: session.usage_provider_account_key ?? null,
     args: [...session.args],
     config_overrides: [...session.config_overrides],
   };

@@ -29,7 +29,7 @@ from waypointctl.paths import (
     waypoint_pid_path,
     waypoint_socket_path,
 )
-from waypointctl.process import running_pid
+from waypointctl.process import remove_pid_file, running_pid
 from waypointctl.protocol import DaemonResult
 from waypointctl.skills import run_skills_helper
 from waypointctl.stack import WaypointStack
@@ -453,7 +453,7 @@ def daemon_stop(
     home = _ctx_home(ctx)
     if (pid := live_daemon_pid()) is None:
         typer.echo("waypointd not running")
-        waypoint_pid_path().unlink(missing_ok=True)
+        remove_pid_file(waypoint_pid_path())
         waypoint_socket_path().unlink(missing_ok=True)
         _warn_if_services_running()
         return

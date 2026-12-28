@@ -5,9 +5,16 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from waypoint.api import create_app
-from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
+from waypoint.schemas import (
+    AssistantSummary,
+    SessionRecord,
+    SessionSource,
+    SessionStatus,
+    UsageSelection,
+)
 from waypoint.settings import Settings
 
 
@@ -90,3 +97,52 @@ async def test_set_source_provider_not_enabled_returns_409(tmp_path: Path) -> No
             headers=_auth(token),
         )
     assert resp.status_code == 409
+
+
+@pytest.mark.parametrize(
+    "fields, usage",
+    [
+        ({}, None),
+        (
+            {
+                "usage_limit_source": "usage_provider",
+                "usage_provider_id": "lumid",
+                "usage_provider_account_key": "hmac:v1:abc",
+            },
+            UsageSelection("usage_provider", "lumid", "hmac:v1:abc"),
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "action, body",
+    [("reset", {}), ("attach", {"backend": "codex", "thread_id": "t1"})],
+)
+async def test_assistant_routes_pass_the_chosen_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    body: dict[str, str],
+    fields: dict[str, str],
+    usage: UsageSelection | None,
+) -> None:
+    app, token = _build(tmp_path)
+    seen: dict[str, Any] = {}
+
+    async def record(**kwargs: Any) -> AssistantSummary:
+        seen.update(kwargs)
+        return AssistantSummary(
+            session_id="assistant",
+            backend="codex",
+            transport="codex_app_server",
+            status=SessionStatus.RUNNING,
+        )
+
+    monkeypatch.setattr(app.state.context.runtime, f"{action}_assistant", record)
+    async with _client(app) as client:
+        resp = await client.post(
+            f"/api/assistant/{action}",
+            json={**body, **fields},
+            headers=_auth(token),
+        )
+    assert resp.status_code == 200
+    assert seen["usage"] == usage

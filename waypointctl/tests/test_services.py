@@ -8,6 +8,15 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from process_helpers import (
+    exit_without_reaping,
+    has_exited,
+    held_group,
+    identity_file,
+    linux_only,
+    record_reused_pid,
+    wait_until,
+)
 
 from waypointctl import services
 from waypointctl.config import StackConfig
@@ -635,3 +644,84 @@ def test_stop_keeps_the_files_of_a_frontend_started_meanwhile(
     assert read_pid_file(frontend.pid_path) == 1
     assert frontend.variant_path.read_text() == "v2\n"
     assert frontend.started_marker.exists()
+
+
+_SERVICES = ["backend", "frontend", "frontend-preview", "caffeinate"]
+
+
+def _service(
+    name: str, state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> services.ManagedService:
+    monkeypatch.setattr(services.platform, "system", lambda: "Darwin")
+    config = _build_config(
+        tmp_path, state_dir, backend_port=_free_port(), caffeinate=True
+    )
+    if name == "backend":
+        return services.BackendService(config)
+    if name == "caffeinate":
+        return services.CaffeinateService(config)
+    return _frontend(config, name=name, port=_free_port())
+
+
+@linux_only
+@pytest.mark.parametrize("name", _SERVICES)
+def test_a_service_whose_pid_another_process_holds_reads_as_stopped(
+    state_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    service = _service(name, state_dir, tmp_path, monkeypatch)
+    logs: list[str] = []
+
+    with held_group("sleeper") as group:
+        record_reused_pid(service.pid_path, group[0])
+        assert service.status().state == "stopped"
+        assert not service.pid_path.exists()
+        assert not identity_file(service.pid_path).exists()
+
+        record_reused_pid(service.pid_path, group[0])
+        assert service.stop(lambda _stream, line: logs.append(line)).ok
+
+        assert logs == [f"{name} already stopped"]
+        assert not any(has_exited(pid) for pid in group)
+    assert not service.pid_path.exists()
+
+
+@linux_only
+@pytest.mark.parametrize("name", _SERVICES)
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_service_starts_although_another_process_holds_its_pid(
+    state_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_runtime: list[dict[str, object]],
+    name: str,
+    restart: bool,
+) -> None:
+    service = _service(name, state_dir, tmp_path, monkeypatch)
+
+    with held_group("sleeper") as group:
+        record_reused_pid(service.pid_path, group[0])
+        if restart:
+            assert service.stop(lambda *_: None).ok
+        assert service.start(lambda *_: None).ok
+
+        assert not any(has_exited(pid) for pid in group)
+    assert len(fake_runtime) == 1
+    assert read_pid_file(service.pid_path) == os.getpid()
+
+
+@linux_only
+def test_stop_kills_the_group_an_exited_leader_left(
+    state_dir: Path, tmp_path: Path
+) -> None:
+    backend = services.BackendService(_build_config(tmp_path, state_dir))
+
+    with held_group("sleeper") as (leader, member):
+        write_pid_file(backend.pid_path, leader)
+        assert identity_file(backend.pid_path).exists()
+        exit_without_reaping(leader)
+
+        assert backend.stop(lambda *_: None).ok
+
+        assert wait_until(lambda: has_exited(member))
+    assert not backend.pid_path.exists()
+    assert not identity_file(backend.pid_path).exists()

@@ -8,6 +8,7 @@ and privacy (no raw text/paths ever land in a fact/tag column).
 
 import asyncio
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,10 @@ from waypoint.schemas import (
     TokenUsageRecord,
     UsageWindow,
 )
+from waypoint.settings import Settings
 from waypoint.storage import Storage
+from waypoint.telemetry import aggregate
+from waypoint.telemetry.facts import TelemetryFilter, TelemetryRange
 from waypoint.telemetry.ingest import TelemetryIngester
 
 
@@ -1148,6 +1152,107 @@ def test_rate_limit_usage_profile_label_defaults_for_no_profile_session(
     rows = [r for r in _facts(storage, "s1") if r["kind"] == "limit_snapshot"]
     assert len(rows) == 1
     assert rows[0]["profile_label"] == "Default"
+
+
+# Per backend: the account a config dir's saved login signs in as, and the notes
+# that name it in a reading.
+_SAVED_LOGINS = {
+    "claude_code": ("claude_code:Aurora Labs", ["org: Aurora Labs", "org tier: max"]),
+    "codex": ("codex:mira@example.test", ["mira@example.test"]),
+}
+
+
+def _limit_headings(
+    storage: Storage,
+    registry: BackendRegistry,
+    backend: str,
+    sessions: Sequence[tuple[str, str | None]],
+    shared_reading: bool = False,
+) -> list[str | None]:
+    """The limit headings after one reading of the saved login from each
+    ``(profile name, account the profile signs in as)`` session.
+
+    Sessions on one config dir are handed the same cached reading."""
+    ingester = TelemetryIngester(storage, registry)
+    now = datetime.now(UTC)
+    for index, (profile, signs_in_as) in enumerate(sessions):
+        session = _make_session(storage, f"s{index}").model_copy(
+            update={
+                "backend": backend,
+                "account_profile_id": profile,
+                "account_profile_label": profile,
+                "verified_account_key": signs_in_as,
+            }
+        )
+        ingester.derive_from_session_update(
+            session,
+            {
+                "rate_limit_usage": SessionRateLimitUsage(
+                    source=backend,
+                    updated_at=now - timedelta(minutes=0 if shared_reading else index),
+                    windows=[UsageWindow(id="w", label="Weekly", used_percent=74.0)],
+                    notes=_SAVED_LOGINS[backend][1],
+                )
+            },
+        )
+    ingester._drain_available()
+    limits = aggregate.build_health(
+        storage,
+        Settings(),
+        TelemetryRange(
+            start=now - timedelta(days=1), end=now + timedelta(hours=1), tz="UTC"
+        ),
+        TelemetryFilter(),
+    ).limits
+    headings = [view.profile_label for view in limits.current]
+    assert [series.profile_label for series in limits.series] == headings
+    return headings
+
+
+@pytest.mark.parametrize("backend", sorted(_SAVED_LOGINS))
+@pytest.mark.parametrize("token_first", [False, True])
+@pytest.mark.parametrize("shared_reading", [False, True])
+def test_limit_group_is_named_by_the_profile_that_signs_in_as_its_account(
+    tmp_path: Path,
+    registry: BackendRegistry,
+    backend: str,
+    token_first: bool,
+    shared_reading: bool,
+) -> None:
+    login = [("Personal", _SAVED_LOGINS[backend][0])] * 2
+    token = [("Lumid token", f"{backend}:token:lum.id:abc")] * 5
+
+    headings = _limit_headings(
+        Storage(tmp_path / "db.sqlite"),
+        registry,
+        backend,
+        token + login if token_first else login + token,
+        shared_reading,
+    )
+
+    assert headings == ["Personal"]
+
+
+@pytest.mark.parametrize("backend", sorted(_SAVED_LOGINS))
+@pytest.mark.parametrize(
+    "signs_in_as", ["token:lum.id:abc", None], ids=["token", "unverified"]
+)
+def test_limit_group_is_not_named_by_a_profile_not_known_to_sign_in_as_it(
+    tmp_path: Path,
+    registry: BackendRegistry,
+    backend: str,
+    signs_in_as: str | None,
+) -> None:
+    account = None if signs_in_as is None else f"{backend}:{signs_in_as}"
+
+    headings = _limit_headings(
+        Storage(tmp_path / "db.sqlite"),
+        registry,
+        backend,
+        [("Lumid token", account)],
+    )
+
+    assert headings == ["Default"]
 
 
 def test_rate_limit_usage_without_verified_account_derives_nothing(

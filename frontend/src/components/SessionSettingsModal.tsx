@@ -221,6 +221,7 @@ export function SessionSettingsModal({
     showEffort,
     showAccountProfile,
     usageSourceVisible,
+    launchFieldsShown,
     advancedVisible,
     effortOptions,
     accountProfiles,
@@ -604,7 +605,7 @@ export function SessionSettingsModal({
                           />
                         </section>
                       ) : null}
-                      {launchFieldsDisabledReason ? (
+                      {!launchFieldsShown ? null : launchFieldsDisabledReason ? (
                         <p className="settings-modal-note">
                           {launchFieldsDisabledReason}
                         </p>

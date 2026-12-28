@@ -153,7 +153,7 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
                   ) : null}
                 </>
               ) : null}
-              {c.launchFieldsDisabledReason ? (
+              {!gates.launchFieldsShown ? null : c.launchFieldsDisabledReason ? (
                 <p className={styles.note}>{c.launchFieldsDisabledReason}</p>
               ) : (
                 <>

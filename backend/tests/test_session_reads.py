@@ -51,7 +51,7 @@ SPAWNERS = {
     "orphan": "gone",
     "other": None,
 }
-# The order they list in: newest first, the later-created of a tied pair first.
+# The order they list in: newest first, the later-inserted of a tied pair first.
 ORDER = ["other", "orphan", "self", "y", "x", "c", "b", "a", "root"]
 TAGS = {"a": {"role": "qa"}, "b": {"role": "qa", "overflow": ""}, "c": {"role": "dev"}}
 # Floats whose text differs between encoders, and ones JSON has no literal for.

@@ -39,6 +39,7 @@ from waypoint.backends.claude_tty.plugin import (
     ClaudeTtyPluginConfig,
 )
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
+from waypoint.backends.events import IMPORTANT_VISIBILITY, VISIBILITY_METADATA_KEY
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import SessionCreateRequest, SessionStatus
 
@@ -123,10 +124,13 @@ async def test_a_pick_that_fails_is_noted_and_waits_longer(
 
     assert pane.sent == [b"/model ", ENTER, b"\x15"]
     assert _state(runtime)["attempts"] == 1
-    assert any(
-        "Could not switch this session back to Opus 5.6" in note
-        for note in notes_of(runtime)
-    )
+    [note] = [
+        event
+        for event in runtime.storage.list_events("s1")
+        if "Could not switch this session back to Opus 5.6" in event.text
+    ]
+    # The Summary view shows it.
+    assert note.metadata[VISIBILITY_METADATA_KEY] == IMPORTANT_VISIBILITY
     assert session_of(runtime).fallback_model == "claude-opus-5"
     restart.assert_not_awaited()
 

@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ValidationError
 
 from waypoint.backends.claude_code.model_fallback import model_label
+from waypoint.backends.events import mark_important
 from waypoint.schemas import SessionRecord, SessionStatus
 from waypoint.transports import RestartRequiredError
 
@@ -164,4 +165,5 @@ class AutoSwitchBack:
                 if failed.next_try_at
                 else "will try again after the next compaction."
             ),
+            metadata=mark_important({}),
         )

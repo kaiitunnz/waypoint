@@ -51,9 +51,11 @@ SPAWNERS = {
     "orphan": "gone",
     "other": None,
 }
+# The order they list in: newest first, the later-created of a tied pair first.
+ORDER = ["other", "orphan", "self", "y", "x", "c", "b", "a", "root"]
 TAGS = {"a": {"role": "qa"}, "b": {"role": "qa", "overflow": ""}, "c": {"role": "dev"}}
 # Floats whose text differs between encoders, and ones JSON has no literal for.
-PERCENTS = [3e-05, 1e-07, 1e22, math.inf, math.nan, 12.0, -0.0]
+PERCENTS = [3e-05, 1e-07, 1e22, 12.0, math.nan, math.inf, -0.0]
 # Two accounts, a reading that names none, and a session with no reading.
 NOTES = [["one@example.invalid", "plan: pro"], ["two@example.invalid"], [], None]
 
@@ -209,9 +211,8 @@ async def test_a_list_answers_like_a_plain_build_and_reads_only_its_rows(
 ) -> None:
     app = _app(tmp_path)
     storage = app.state.context.storage
-    expected = [
-        r.model_dump(mode="json") for r in storage.list_sessions() if r.id in listed
-    ]
+    records = {r.id: r for r in storage.list_sessions()}
+    expected = [records[i].model_dump(mode="json") for i in ORDER if i in listed]
     built: list[str] = []
     build = storage._session_from_row
 

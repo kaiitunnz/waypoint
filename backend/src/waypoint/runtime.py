@@ -921,9 +921,6 @@ class SessionRuntime:
         await self.ssh_master.disconnect_all(list(self.ssh_targets.values()))
         self.storage.close()
 
-    def list_sessions(self) -> list[SessionRecord]:
-        return self.storage.list_sessions()
-
     async def list_history(
         self,
         query: str = "",

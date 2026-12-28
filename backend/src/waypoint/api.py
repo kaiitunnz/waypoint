@@ -137,6 +137,7 @@ from waypoint.schemas import (
     TicketCreateRequest,
     TicketTransitionRequest,
     TicketUpdateRequest,
+    UsageDashboardResponse,
     UsageLimitSourceUpdateRequest,
     UsageProviderOption,
     WakeRegisterRequest,
@@ -162,7 +163,7 @@ from waypoint.telemetry.instance import insights as instance_insights
 from waypoint.telemetry.instance import service as instance_service
 from waypoint.telemetry.nl import NLInsight
 from waypoint.telemetry.query import parse_range_filter
-from waypoint.usage_dashboard import build_dashboard
+from waypoint.usage_dashboard import add_provider_usage, build_dashboard
 from waypoint.workspace_fs import (
     LocalWorkspaceFilesystem,
     RemoteWorkspaceFilesystem,
@@ -1392,14 +1393,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session = await context.runtime.set_usage_limit_source(session_id, body)
         return {"session": session.model_dump(mode="json")}
 
+    async def _session_usage() -> UsageDashboardResponse:
+        """The session accounts of the usage dashboard, built off the loop."""
+        # The read runs as the records are taken, so in the thread.
+        sessions = context.runtime.storage.read_sessions(with_usage_reading=True)
+        return await asyncio.to_thread(
+            build_dashboard, sessions, context.runtime.registry
+        )
+
     @app.get("/api/usage")
     async def get_usage_dashboard(
         _: Annotated[str, Depends(token_dependency())],
     ) -> Any:
-        dashboard = build_dashboard(
-            context.runtime.list_sessions(),
-            context.runtime.registry,
-            context.runtime.usage_providers,
+        dashboard = add_provider_usage(
+            await _session_usage(), context.runtime.usage_providers
         )
         return dashboard.model_dump(mode="json")
 
@@ -1412,9 +1419,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # one is enough to update the bucket's snapshot. Configured usage
         # providers refresh concurrently; a failure in one source class must
         # not fail the other.
-        dashboard = build_dashboard(
-            context.runtime.list_sessions(), context.runtime.registry
-        )
+        dashboard = await _session_usage()
         targets = [
             bucket.session_ids[0] for bucket in dashboard.buckets if bucket.session_ids
         ]
@@ -1425,10 +1430,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tasks.append(context.runtime.usage_providers.refresh_all(force=True))
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        refreshed = build_dashboard(
-            context.runtime.list_sessions(),
-            context.runtime.registry,
-            context.runtime.usage_providers,
+        refreshed = add_provider_usage(
+            await _session_usage(), context.runtime.usage_providers
         )
         return refreshed.model_dump(mode="json")
 

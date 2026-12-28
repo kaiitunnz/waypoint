@@ -8,6 +8,7 @@ each snapshot — that per-agent knowledge (Claude's org/tier, Codex's
 email/plan) lives on the plugin's ``rate_limit_account`` method, not here.
 """
 
+from collections.abc import Iterable
 from typing import Protocol
 
 from waypoint.schemas import (
@@ -118,7 +119,7 @@ def _humanise_backend(backend: str, registry: _PluginRegistry) -> str:
 
 
 def build_dashboard(
-    sessions: list[SessionRecord],
+    sessions: Iterable[SessionRecord],
     registry: _PluginRegistry,
     provider_service: _ProviderService | None = None,
 ) -> UsageDashboardResponse:
@@ -163,9 +164,16 @@ def build_dashboard(
         key=lambda bucket: (bucket.backend, -bucket.snapshot.updated_at.timestamp()),
     )
     ordered: list[UsageDashboardBucket] = list(session_ordered)
-    statuses: list[ProviderUsageStatus] = []
-    if provider_service is not None:
-        # Provider buckets sort after all session buckets.
-        ordered.extend(provider_service.dashboard_buckets())
-        statuses = provider_service.statuses()
-    return UsageDashboardResponse(buckets=ordered, providers=statuses)
+    return add_provider_usage(UsageDashboardResponse(buckets=ordered), provider_service)
+
+
+def add_provider_usage(
+    dashboard: UsageDashboardResponse, provider_service: _ProviderService | None
+) -> UsageDashboardResponse:
+    """``dashboard`` with each configured provider's accounts after its own."""
+    if provider_service is None:
+        return dashboard
+    return UsageDashboardResponse(
+        buckets=[*dashboard.buckets, *provider_service.dashboard_buckets()],
+        providers=provider_service.statuses(),
+    )

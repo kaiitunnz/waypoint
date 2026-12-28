@@ -19,6 +19,9 @@ from waypoint.context_watch.contracts import WatchConfig, WatchRecord
 from waypoint.schemas import (
     EventKind,
     EventRecord,
+    ProviderRateLimitUsage,
+    ProviderUsageDashboardBucket,
+    ProviderUsageStatus,
     SessionRateLimitUsage,
     SessionRecord,
     SessionSource,
@@ -29,6 +32,7 @@ from waypoint.schemas import (
 )
 from waypoint.settings import Settings
 from waypoint.storage import Storage
+from waypoint.usage_dashboard import build_dashboard
 
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
 LATER = BASE + timedelta(hours=1)
@@ -54,6 +58,8 @@ TAGS = {
 }
 # Floats whose text differs between encoders, and ones JSON has no literal for.
 PERCENTS = [3e-05, 1e-07, 1e22, math.inf, math.nan, 12.0, -0.0]
+# Two accounts, a reading that names none, and a session with no reading.
+NOTES = [["one@example.invalid", "plan: pro"], ["two@example.invalid"], [], None]
 
 
 def _record(session_id: str, **fields: Any) -> SessionRecord:
@@ -73,6 +79,51 @@ def _record(session_id: str, **fields: Any) -> SessionRecord:
     return SessionRecord(**(values | fields))
 
 
+def _reading(index: int) -> SessionRateLimitUsage | None:
+    notes = NOTES[index % len(NOTES)]
+    if notes is None:
+        return None
+    window = UsageWindow(
+        id="w", label="5h", used_percent=PERCENTS[index % len(PERCENTS)]
+    )
+    return SessionRateLimitUsage(
+        source="codex",
+        # Readings of one account tie, so the read order picks the freshest.
+        updated_at=BASE + timedelta(minutes=index % 2),
+        windows=[window],
+        notes=notes,
+    )
+
+
+class _Providers:
+    """One provider account, as the provider service publishes it."""
+
+    def dashboard_buckets(self) -> list[ProviderUsageDashboardBucket]:
+        return [
+            ProviderUsageDashboardBucket(
+                provider_id="lumid",
+                provider_type="lumid",
+                provider_label="Lumid",
+                account_key="digest",
+                account_label="made-up",
+                snapshot=ProviderRateLimitUsage(source_id="lumid", updated_at=BASE),
+            )
+        ]
+
+    def statuses(self) -> list[ProviderUsageStatus]:
+        return [
+            ProviderUsageStatus(
+                provider_id="lumid",
+                provider_type="lumid",
+                provider_label="Lumid",
+                enabled=True,
+            )
+        ]
+
+    async def refresh_all(self, *, force: bool) -> list[object]:
+        return []
+
+
 def _app(tmp_path: Path) -> FastAPI:
     app = create_app(Settings(data_dir=tmp_path / "data"))
     storage = app.state.context.storage
@@ -88,17 +139,7 @@ def _app(tmp_path: Path) -> FastAPI:
                 tags=TAGS.get(session_id, {}),
                 launch_env={"SECRET": "not-listed"},
                 transport_state={"ratio": 2.5e-05, "_sa_key": None},
-                rate_limit_usage=SessionRateLimitUsage(
-                    source="codex",
-                    updated_at=BASE,
-                    windows=[
-                        UsageWindow(
-                            id="w",
-                            label="5h",
-                            used_percent=PERCENTS[index % len(PERCENTS)],
-                        )
-                    ],
-                ),
+                rate_limit_usage=_reading(index),
             )
         )
     storage.record_token_usage(
@@ -357,3 +398,50 @@ async def test_a_write_is_in_the_next_list(
     assert after.content == await _as_fastapi_encodes(
         {"sessions": [r.model_dump(mode="json") for r in storage.list_sessions()]}
     )
+
+
+async def _no_probe(session_id: str) -> None:
+    return None
+
+
+@pytest.mark.parametrize(
+    ("method", "path"), [("GET", "/api/usage"), ("POST", "/api/usage/refresh")]
+)
+async def test_usage_is_what_a_plain_build_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, path: str
+) -> None:
+    app = _app(tmp_path)
+    runtime = app.state.context.runtime
+    providers = _Providers()
+    monkeypatch.setattr(runtime, "usage_providers", providers)
+    monkeypatch.setattr(runtime, "refresh_rate_limit_usage", _no_probe)
+    expected = build_dashboard(
+        runtime.storage.list_sessions(), runtime.registry, providers
+    )
+
+    with _client(app) as request:
+        response = await request(method, path)
+
+    assert [b.origin for b in expected.buckets][-2:] == ["session", "provider"]
+    assert response.content == await _as_fastapi_encodes(
+        expected.model_dump(mode="json")
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "path"), [("GET", "/api/usage"), ("POST", "/api/usage/refresh")]
+)
+async def test_usage_reads_the_sessions_with_a_reading_off_the_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str, path: str
+) -> None:
+    app = _app(tmp_path)
+    runtime = app.state.context.runtime
+    monkeypatch.setattr(runtime, "refresh_rate_limit_usage", _no_probe)
+    with_reading = [s for s in runtime.storage.list_sessions() if s.rate_limit_usage]
+    seen = _watch_building(runtime.storage, monkeypatch)
+
+    with _client(app) as request:
+        await request(method, path)
+
+    reads = 2 if method == "POST" else 1
+    assert seen == ["built"] * (reads * len(with_reading))

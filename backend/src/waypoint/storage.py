@@ -1014,7 +1014,10 @@ class Storage:
         return [self._session_from_row(row) for row in rows]
 
     def read_sessions(
-        self, spawned_by: str | None = None, recursive: bool = False
+        self,
+        spawned_by: str | None = None,
+        recursive: bool = False,
+        with_usage_reading: bool = False,
     ) -> Iterator[SessionRecord]:
         """Sessions in ``list_sessions`` order, without holding the storage lock.
 
@@ -1025,8 +1028,10 @@ class Storage:
 
         ``spawned_by`` keeps that session's children, or with ``recursive`` its
         whole spawn subtree, never the session itself.
+        ``with_usage_reading`` keeps the sessions that have a rate-limit reading.
         """
-        cte = where = ""
+        cte = ""
+        conditions: list[str] = []
         params: list[str] = []
         if spawned_by is not None and recursive:
             # UNION drops a session already found, which ends a spawn loop.
@@ -1037,11 +1042,14 @@ class Storage:
                 "ON child.spawner_session_id = subtree.id) "
             )
             # ``id IN``: joining from ``subtree`` scans the whole table.
-            where = "WHERE id IN (SELECT id FROM subtree) AND id != ?"
+            conditions.append("id IN (SELECT id FROM subtree) AND id != ?")
             params = [spawned_by, spawned_by]
         elif spawned_by is not None:
-            where = "WHERE spawner_session_id = ?"
+            conditions.append("spawner_session_id = ?")
             params = [spawned_by]
+        if with_usage_reading:
+            conditions.append("rate_limit_usage IS NOT NULL")
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         with self._reader() as reader:
             rows = reader.execute(
                 f"{cte}SELECT * FROM sessions {where} ORDER BY {_SESSION_ORDER}",

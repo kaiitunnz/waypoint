@@ -19,7 +19,7 @@ from waypoint.storage import Storage
 from waypoint.telemetry.aggregate import ALL_TIME_RANGE
 from waypoint.telemetry.facts import TelemetryFactKind, TelemetryFilter
 from waypoint.telemetry.ingest import TelemetryIngester
-from waypoint.usage_dashboard import build_dashboard
+from waypoint.usage_dashboard import add_provider_usage, build_dashboard
 from waypoint.usage_providers.service import UsageProviderService
 
 pytestmark = pytest.mark.asyncio
@@ -129,7 +129,9 @@ class _StubRegistry:
 
 async def test_dashboard_merges_session_and_provider_buckets() -> None:
     service = UsageProviderService([_FakeProvider()])
-    dashboard = build_dashboard(_session_bucket_source(), _StubRegistry(), service)
+    dashboard = add_provider_usage(
+        build_dashboard(_session_bucket_source(), _StubRegistry()), service
+    )
     origins = [b.origin for b in dashboard.buckets]
     assert "session" in origins
     assert "provider" in origins
@@ -187,7 +189,7 @@ async def test_provider_status_visible_without_bucket() -> None:
             return []
 
     service = UsageProviderService([_NoBucketProvider()])
-    dashboard = build_dashboard([], _StubRegistry(), service)
+    dashboard = add_provider_usage(build_dashboard([], _StubRegistry()), service)
     assert dashboard.buckets == []
     assert len(dashboard.providers) == 1  # health without an account
 

@@ -17,7 +17,6 @@ from waypoint.schemas import (
     SessionRateLimitUsage,
     SessionRecord,
     SessionUsageDashboardBucket,
-    UsageDashboardBucket,
     UsageDashboardResponse,
 )
 
@@ -119,9 +118,7 @@ def _humanise_backend(backend: str, registry: _PluginRegistry) -> str:
 
 
 def build_dashboard(
-    sessions: Iterable[SessionRecord],
-    registry: _PluginRegistry,
-    provider_service: _ProviderService | None = None,
+    sessions: Iterable[SessionRecord], registry: _PluginRegistry
 ) -> UsageDashboardResponse:
     # ``session_ids[0]`` is the session that produced the freshest snapshot
     # in the bucket — refresh paths target it so a stale/torn-down session
@@ -163,8 +160,7 @@ def build_dashboard(
         buckets.values(),
         key=lambda bucket: (bucket.backend, -bucket.snapshot.updated_at.timestamp()),
     )
-    ordered: list[UsageDashboardBucket] = list(session_ordered)
-    return add_provider_usage(UsageDashboardResponse(buckets=ordered), provider_service)
+    return UsageDashboardResponse(buckets=list(session_ordered))
 
 
 def add_provider_usage(

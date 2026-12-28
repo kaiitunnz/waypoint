@@ -216,7 +216,7 @@ def _session_list_response(
     value. They are joined as bytes: one non-ASCII title would widen the whole
     body as ``str``, and copying and encoding that holds the GIL.
     """
-    sessions = storage.read_sessions(spawned_by=spawned_by, recursive=recursive)
+    sessions = storage.iter_sessions(spawned_by=spawned_by, recursive=recursive)
     if tags:
         sessions = (s for s in sessions if session_matches_tag_filters(s.tags, tags))
     body = b",".join(_SESSION_JSON.dump_json(session) for session in sessions)
@@ -1402,8 +1402,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     async def _session_usage() -> UsageDashboardResponse:
         """The session accounts of the usage dashboard, built off the loop."""
-        # The read runs as the records are taken, so in the thread.
-        sessions = context.runtime.storage.read_sessions(with_usage_reading=True)
+        sessions = context.runtime.storage.iter_sessions(with_usage_reading=True)
         return await asyncio.to_thread(
             build_dashboard, sessions, context.runtime.registry
         )

@@ -4,6 +4,7 @@ import asyncio
 import math
 import sqlite3
 import threading
+import weakref
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
@@ -32,7 +33,7 @@ from waypoint.schemas import (
 )
 from waypoint.settings import Settings
 from waypoint.storage import Storage
-from waypoint.usage_dashboard import build_dashboard
+from waypoint.usage_dashboard import add_provider_usage, build_dashboard
 
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
 LATER = BASE + timedelta(hours=1)
@@ -153,27 +154,13 @@ def _app(tmp_path: Path) -> FastAPI:
     return app
 
 
-@contextmanager
-def _client(app: FastAPI) -> Iterator[Callable[..., Any]]:
-    """A request function that signs in to ``app``."""
+def _client(app: FastAPI) -> httpx.AsyncClient:
     token = app.state.context.tokens.issue().token
-
-    async def request(
-        method: str, path: str, params: dict[str, Any] | None = None
-    ) -> httpx.Response:
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            response = await client.request(
-                method,
-                path,
-                params=params,
-                headers={"Authorization": f"Bearer {token}"},
-            )
-        assert response.status_code == 200, response.text
-        return response
-
-    yield request
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {token}"},
+    )
 
 
 async def _as_fastapi_encodes(payload: Any) -> bytes:
@@ -232,8 +219,8 @@ async def test_the_list_is_what_a_plain_build_answers(
             r for r in records if key in r.tags and (not sep or r.tags[key] == value)
         ]
 
-    with _client(app) as request:
-        response = await request("GET", "/api/sessions", params)
+    async with _client(app) as client:
+        response = await client.get("/api/sessions", params=params)
 
     assert response.headers["content-type"] == "application/json"
     assert response.content == await _as_fastapi_encodes(
@@ -278,8 +265,8 @@ async def test_a_spawn_filter_reads_only_the_sessions_spawned(
 
     monkeypatch.setattr(storage, "_session_from_row", count)
 
-    with _client(app) as request:
-        response = await request("GET", "/api/sessions", params)
+    async with _client(app) as client:
+        response = await client.get("/api/sessions", params=params)
 
     assert {s["id"] for s in response.json()["sessions"]} == listed
     assert sorted(built) == sorted(listed if read is None else read)
@@ -300,19 +287,21 @@ def test_a_spawn_filter_searches_sessions_by_index(
             yield connection
 
     monkeypatch.setattr(storage, "_reader", traced)
-    list(storage.read_sessions(spawned_by="root", recursive=recursive))
+    list(storage.iter_sessions(spawned_by="root", recursive=recursive))
 
     plan = storage.connection.execute(f"EXPLAIN QUERY PLAN {statements[-1]}")
     scans = [row["detail"] for row in plan if row["detail"].startswith("SCAN")]
     assert set(scans) <= {"SCAN subtree"}
 
 
-def _watch_building(storage: Storage, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """What was wrong with where each record was built; empty when nothing."""
+def _watch_reading(storage: Storage, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """One ``built`` per record built, and whatever was wrong with where the
+    query ran or a record was built."""
     seen: list[str] = []
     build = storage._session_from_row
+    reader = storage._reader
 
-    def watched(row: sqlite3.Row) -> SessionRecord:
+    def check() -> None:
         try:
             asyncio.get_running_loop()
             seen.append("on the event loop")
@@ -330,10 +319,21 @@ def _watch_building(storage: Storage, monkeypatch: pytest.MonkeyPatch) -> list[s
         other.join()
         if not free:
             seen.append("holding the storage lock")
+
+    def watched_build(row: sqlite3.Row) -> SessionRecord:
+        check()
         seen.append("built")
         return build(row)
 
-    monkeypatch.setattr(storage, "_session_from_row", watched)
+    @contextmanager
+    def watched_reader() -> Iterator[sqlite3.Connection]:
+        with reader() as connection:
+            # Called as each statement runs.
+            connection.set_trace_callback(lambda _: check())
+            yield connection
+
+    monkeypatch.setattr(storage, "_session_from_row", watched_build)
+    monkeypatch.setattr(storage, "_reader", watched_reader)
     return seen
 
 
@@ -344,12 +344,43 @@ async def test_a_list_is_built_off_the_loop_and_without_the_storage_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, params: dict[str, Any]
 ) -> None:
     app = _app(tmp_path)
-    seen = _watch_building(app.state.context.storage, monkeypatch)
+    seen = _watch_reading(app.state.context.storage, monkeypatch)
 
-    with _client(app) as request:
-        await request("GET", "/api/sessions", params)
+    async with _client(app) as client:
+        await client.get("/api/sessions", params=params)
 
     assert set(seen) == {"built"}
+
+
+@pytest.mark.parametrize(
+    ("path", "params"),
+    [("/api/sessions", {}), ("/api/sessions", {"tag": "role"}), ("/api/usage", {})],
+)
+async def test_a_large_read_keeps_no_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    params: dict[str, Any],
+) -> None:
+    app = _app(tmp_path)
+    storage = app.state.context.storage
+    built: list[weakref.ref[SessionRecord]] = []
+    alive: list[int] = []
+    build = storage._session_from_row
+
+    def count_alive(row: sqlite3.Row) -> SessionRecord:
+        alive.append(sum(ref() is not None for ref in built))
+        record = build(row)
+        built.append(weakref.ref(record))
+        return record
+
+    monkeypatch.setattr(storage, "_session_from_row", count_alive)
+
+    async with _client(app) as client:
+        await client.get(path, params=params)
+
+    # At most the ones the loops over them still name.
+    assert len(built) > 4 and max(alive) <= 2
 
 
 def _write_from_another_process(storage: Storage) -> None:
@@ -389,10 +420,10 @@ async def test_a_write_is_in_the_next_list(
     app = _app(tmp_path)
     storage = app.state.context.storage
 
-    with _client(app) as request:
-        before = await request("GET", "/api/sessions")
+    async with _client(app) as client:
+        before = await client.get("/api/sessions")
         write(storage)
-        after = await request("GET", "/api/sessions")
+        after = await client.get("/api/sessions")
 
     assert after.content != before.content
     assert after.content == await _as_fastapi_encodes(
@@ -415,12 +446,13 @@ async def test_usage_is_what_a_plain_build_answers(
     providers = _Providers()
     monkeypatch.setattr(runtime, "usage_providers", providers)
     monkeypatch.setattr(runtime, "refresh_rate_limit_usage", _no_probe)
-    expected = build_dashboard(
-        runtime.storage.list_sessions(), runtime.registry, providers
+    sessions = runtime.storage.list_sessions()
+    expected = add_provider_usage(
+        build_dashboard(sessions, runtime.registry), providers
     )
 
-    with _client(app) as request:
-        response = await request(method, path)
+    async with _client(app) as client:
+        response = await client.request(method, path)
 
     assert [b.origin for b in expected.buckets][-2:] == ["session", "provider"]
     assert response.content == await _as_fastapi_encodes(
@@ -438,10 +470,10 @@ async def test_usage_reads_the_sessions_with_a_reading_off_the_loop(
     runtime = app.state.context.runtime
     monkeypatch.setattr(runtime, "refresh_rate_limit_usage", _no_probe)
     with_reading = [s for s in runtime.storage.list_sessions() if s.rate_limit_usage]
-    seen = _watch_building(runtime.storage, monkeypatch)
+    seen = _watch_reading(runtime.storage, monkeypatch)
 
-    with _client(app) as request:
-        await request(method, path)
+    async with _client(app) as client:
+        await client.request(method, path)
 
     reads = 2 if method == "POST" else 1
     assert seen == ["built"] * (reads * len(with_reading))

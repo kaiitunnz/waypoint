@@ -7,7 +7,8 @@ children).
 """
 
 import asyncio
-from datetime import UTC, datetime
+import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -132,6 +133,18 @@ def _session(storage: Storage, session_id: str = "sess", **overrides) -> Session
     record = _record(session_id, **overrides)
     storage.create_session(record)
     return record
+
+
+def _newest_first(storage: Storage, *session_ids: str) -> None:
+    """Sessions selecting the provider, listed in the given order."""
+    now = datetime.now(UTC) - timedelta(minutes=1)
+    for age, session_id in enumerate(session_ids):
+        _session(
+            storage,
+            session_id,
+            last_event_at=now - timedelta(minutes=age),
+            **_PROVIDER_FIELDS,
+        )
 
 
 async def test_set_source_to_provider_projects_cached_snapshot(tmp_path) -> None:
@@ -303,7 +316,9 @@ async def test_provider_poll_marks_unavailable_when_account_gone(tmp_path) -> No
     assert session.rate_limit_usage.source == "lumid"
 
 
-async def test_provider_poll_projects_every_session_that_selects_it(tmp_path) -> None:
+async def test_provider_poll_projects_every_session_that_selects_it(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     provider = _FakeProvider()
     runtime, storage = _make_runtime(tmp_path, provider)
     _session(storage, "idle", **_PROVIDER_FIELDS)
@@ -311,9 +326,18 @@ async def test_provider_poll_projects_every_session_that_selects_it(tmp_path) ->
     _session(storage, "gone", **_STALE_FIELDS)
     _session(storage, "other", **(_PROVIDER_FIELDS | {"usage_provider_id": "go"}))
     _session(storage, "plugin")
+    built: set[str] = set()
+    build = storage._session_from_row
+
+    def record_built(row: sqlite3.Row) -> SessionRecord:
+        built.add(row["id"])
+        return build(row)
+
+    monkeypatch.setattr(storage, "_session_from_row", record_built)
 
     await runtime.usage_providers.refresh_one("lumid", force=True)  # type: ignore[union-attr]
 
+    assert built == {"idle", "exited", "gone"}
     readings = {s.id: s.rate_limit_usage for s in storage.list_sessions()}
     for session_id in ("idle", "exited"):
         assert readings[session_id].windows[0].used_percent == 61.9  # type: ignore[union-attr]
@@ -327,26 +351,81 @@ async def test_provider_poll_lets_the_loop_run_between_sessions(
 ) -> None:
     provider = _FakeProvider()
     runtime, storage = _make_runtime(tmp_path, provider)
-    for session_id in ("first", "second"):
-        _session(storage, session_id, **_PROVIDER_FIELDS)
+    _newest_first(storage, "first", "switched", "deleted", "last")
     update = runtime.update_session_fields
     written: list[str] = []
 
-    def leave_the_provider() -> None:
-        [other] = {"first", "second"} - set(written)
-        storage.update_session(other, usage_limit_source="plugin")
+    def change_the_next_ones() -> None:
+        storage.update_session("switched", usage_limit_source="plugin")
+        storage.delete_session("deleted")
 
-    async def update_then_queue_a_switch(session_id: str, **fields: Any) -> Any:
+    async def update_then_queue_the_changes(session_id: str, **fields: Any) -> Any:
         written.append(session_id)
-        asyncio.get_running_loop().call_soon(leave_the_provider)
+        if session_id == "first":
+            asyncio.get_running_loop().call_soon(change_the_next_ones)
         return await update(session_id, **fields)
 
-    monkeypatch.setattr(runtime, "update_session_fields", update_then_queue_a_switch)
+    monkeypatch.setattr(runtime, "update_session_fields", update_then_queue_the_changes)
 
     await runtime.usage_providers.refresh_one("lumid", force=True)  # type: ignore[union-attr]
 
-    # The switch ran before the second session was read, so it kept its source.
-    assert len(written) == 1
+    # Both changes landed before their sessions were read.
+    assert written == ["first", "last"]
+
+
+async def test_provider_passes_apply_in_the_order_they_started(tmp_path) -> None:
+    provider = _FakeProvider()
+    runtime, storage = _make_runtime(tmp_path, provider)
+    _newest_first(storage, "s1", "s2", "s3")
+
+    def pass_at(used_percent: float) -> Any:
+        [bucket] = provider.buckets()
+        window = UsageWindow(id="5h", label="5h", used_percent=used_percent)
+        reading = bucket.snapshot.model_copy(update={"windows": [window]})
+        return runtime._project_provider_sessions(
+            "lumid",
+            [bucket.model_copy(update={"snapshot": reading})],
+            provider.status(),
+        )
+
+    older = asyncio.create_task(pass_at(10.0))
+    await asyncio.sleep(0)
+    # An event moves the last session first, so a newer pass reaches it early.
+    storage.update_session("s3", last_event_at=datetime.now(UTC))
+    await asyncio.gather(older, pass_at(90.0))
+
+    for session in storage.list_sessions():
+        assert session.rate_limit_usage is not None
+        assert session.rate_limit_usage.windows[0].used_percent == 90.0
+
+
+async def test_a_session_that_selects_a_provider_is_never_without_its_reading(
+    tmp_path,
+) -> None:
+    provider = _FakeProvider()
+    runtime, storage = _make_runtime(tmp_path, provider)
+    _newest_first(storage, "s1", "s2", "s3")
+    _session(storage, "switching", last_event_at=datetime(2000, 1, 1, tzinfo=UTC))
+    switch = asyncio.create_task(
+        runtime.set_usage_limit_source(
+            "switching",
+            UsageLimitSourceUpdateRequest(
+                usage_limit_source="usage_provider",
+                usage_provider_id="lumid",
+                usage_provider_account_key=_ACCOUNT_KEY,
+            ),
+        )
+    )
+    unread: list[str] = []
+
+    while not switch.done():
+        await asyncio.sleep(0)
+        session = runtime.get_session("switching")
+        if session.usage_provider_id == "lumid" and session.rate_limit_usage is None:
+            unread.append(session.id)
+
+    assert (await switch).rate_limit_usage is not None
+    assert unread == []
 
 
 async def test_reconcile_marks_unavailable_when_provider_removed(tmp_path) -> None:

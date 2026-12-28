@@ -119,8 +119,8 @@ _LIVE_SESSION_STATUSES = tuple(
 _HISTORY_PREDICATE = "status = 'exited' AND pinned_at IS NULL"
 _HISTORY_TABLE = "sessions INDEXED BY idx_sessions_history"
 
-# The order every session list is read in. ``rowid`` settles ties, so a filtered
-# list keeps the full list's order.
+# The order of ``list_sessions``, shared by the reads that return a part of it;
+# ``rowid`` settles ties.
 _SESSION_ORDER = "last_event_at DESC, created_at DESC, rowid DESC"
 
 # ``latest_todo_event_id`` of a session with no task list; NULL is a session not
@@ -411,9 +411,9 @@ class Storage:
         # that fsync otherwise serializes the whole asyncio loop.
         # synchronous NORMAL is safe under WAL (a crash can lose only the
         # last un-checkpointed commits, never corrupt the db). This single
-        # connection is serialized by ``_synchronized``, so WAL's
-        # concurrent-reader benefit doesn't apply today; busy_timeout is
-        # defensive in case that ever changes.
+        # connection is serialized by ``_synchronized``; a long read takes
+        # ``_reader``, which WAL lets run beside its writes. busy_timeout is
+        # defensive.
         self.connection.execute("PRAGMA journal_mode=WAL")
         self.connection.execute("PRAGMA synchronous=NORMAL")
         self.connection.execute("PRAGMA busy_timeout=5000")
@@ -1013,7 +1013,7 @@ class Storage:
         ).fetchall()
         return [self._session_from_row(row) for row in rows]
 
-    def read_sessions(
+    def iter_sessions(
         self,
         spawned_by: str | None = None,
         recursive: bool = False,

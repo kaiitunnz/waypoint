@@ -640,6 +640,11 @@ class SessionRuntime:
         self.held = HeldQueue(self)
         self.questions = PendingQuestionTracker(self)
         self.asks = PendingAskFeed(self)
+        # A provider's projection passes run one at a time, in the order they
+        # started, so an older reading never lands after a newer one.
+        self._projection_locks: defaultdict[str, asyncio.Lock] = defaultdict(
+            asyncio.Lock
+        )
         self.session_presence = SessionPresenceRegistry()
         self.notifications: NotificationService | None = (
             NotificationService(
@@ -2051,10 +2056,14 @@ class SessionRuntime:
         # stamp, in the same write, so it never shows as provider data.
         self.storage.update_session(session.id, **selection.stamp())
         if selection.provider_id is not None:
-            await self._project_cached_provider_usage(selection.provider_id)
+            await self._project_cached_provider_usage(selection.provider_id, session.id)
         return self.get_session(session.id)
 
-    async def _project_cached_provider_usage(self, provider_id: str) -> None:
+    async def _project_cached_provider_usage(
+        self, provider_id: str, session_id: str
+    ) -> None:
+        """Project the cached snapshot on the provider's sessions, ``session_id``,
+        which has just selected it, before the others."""
         if self.usage_providers is None:
             return
         provider_status = self.usage_providers.provider_status(provider_id)
@@ -2063,6 +2072,7 @@ class SessionRuntime:
                 provider_id,
                 self.usage_providers.provider_buckets(provider_id),
                 provider_status,
+                first=session_id,
             )
 
     @staticmethod
@@ -3576,7 +3586,7 @@ class SessionRuntime:
         self._publish_session_state(session_id)
         if selection.provider_id is not None:
             # Project the cached snapshot immediately (no upstream request).
-            await self._project_cached_provider_usage(selection.provider_id)
+            await self._project_cached_provider_usage(selection.provider_id, session_id)
         else:
             await self.refresh_rate_limit_usage(session_id)
         return self.get_session(session_id)
@@ -3586,30 +3596,47 @@ class SessionRuntime:
         provider_id: str,
         buckets: list[ProviderUsageSnapshot],
         provider_status: ProviderUsageStatus,
+        first: str | None = None,
     ) -> None:
         """Post-refresh observer: re-project every session selecting this
         provider/account from the provider's current snapshot. Marks a session
         stale/unavailable when its account is missing; never falls back to
         plugin data."""
         by_account = {snap.account_key: snap for snap in buckets}
-        # Most of a long history can select one provider, so the loop runs
-        # between sessions. Each is read just before it is written, which keeps a
-        # source switched or a session deleted meanwhile.
-        for session_id in self.storage.list_usage_provider_session_ids(provider_id):
-            await asyncio.sleep(0)
-            session = self.storage.get_session(session_id)
-            if (
-                session is None
-                or session.usage_limit_source != "usage_provider"
-                or session.usage_provider_id != provider_id
-            ):
-                continue
-            key = session.usage_provider_account_key
-            snapshot = by_account.get(key) if key else None
-            projection = self._build_provider_projection(
-                session, snapshot, provider_status
+        # Before anything yields, so ``first`` is never seen without a reading.
+        if first is not None:
+            await self._project_provider_session(
+                first, provider_id, by_account, provider_status
             )
-            await self.update_session_fields(session.id, rate_limit_usage=projection)
+        async with self._projection_locks[provider_id]:
+            # Most of a long history can select one provider, so the loop runs
+            # between sessions.
+            for session_id in self.storage.list_usage_provider_session_ids(provider_id):
+                await asyncio.sleep(0)
+                await self._project_provider_session(
+                    session_id, provider_id, by_account, provider_status
+                )
+
+    async def _project_provider_session(
+        self,
+        session_id: str,
+        provider_id: str,
+        by_account: Mapping[str, ProviderUsageSnapshot],
+        provider_status: ProviderUsageStatus,
+    ) -> None:
+        # Read just before it is written, which keeps a source switched or a
+        # session deleted meanwhile.
+        session = self.storage.get_session(session_id)
+        if (
+            session is None
+            or session.usage_limit_source != "usage_provider"
+            or session.usage_provider_id != provider_id
+        ):
+            return
+        key = session.usage_provider_account_key
+        snapshot = by_account.get(key) if key else None
+        projection = self._build_provider_projection(session, snapshot, provider_status)
+        await self.update_session_fields(session.id, rate_limit_usage=projection)
 
     def _build_provider_projection(
         self,
@@ -4328,7 +4355,9 @@ class SessionRuntime:
         # After the restore: publishing a row that reads EXITED drops a pane
         # session from the live list.
         if usage_fields and usage_selection.provider_id is not None:
-            await self._project_cached_provider_usage(usage_selection.provider_id)
+            await self._project_cached_provider_usage(
+                usage_selection.provider_id, session.id
+            )
         if isinstance(failure, HTTPException):
             raise failure
         refreshed = self.get_session(session.id)

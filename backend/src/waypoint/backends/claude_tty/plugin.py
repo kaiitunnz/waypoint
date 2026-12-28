@@ -1537,13 +1537,10 @@ class ClaudeTtyPlugin:
     ) -> bool:
         """Relaunch the pane with ``--resume <thread>`` and a rebuilt flag set.
 
-        A model, effort or permission-mode swap kills the pane and respawns
-        ``claude --resume <thread>`` with the merged flags; only a switch back
-        to the chosen model can be picked in place. The kwargs the caller
-        passes change; the
-        others keep the session's current value. Returns ``True`` when a
-        restart happened, ``False`` when the requested value was already
-        active (so ``set_effort`` knows not to announce a no-op swap).
+        Each setting the caller leaves out keeps the session's current value.
+        Returns ``True`` when a restart happened, ``False`` when the requested
+        value was already active (so ``set_effort`` knows not to announce a
+        no-op swap).
         """
         field = (
             "model"

@@ -131,8 +131,8 @@ export interface UseSessionSettingsParams {
   // Present only for the Personal Assistant; enables the replacement path.
   isAssistant?: boolean;
   assistantControls?: AssistantSettingsControls;
-  // Puts the restart question where a switch back turned out to need a restart. Without one, it is
-  // not restarted. Must be stable.
+  // Asks the person the restart question when a switch back turns out to need a restart. Without
+  // one, it is not restarted. Must be stable.
   confirmRestart?: (question: SwitchBackQuestion) => boolean | Promise<boolean>;
 }
 

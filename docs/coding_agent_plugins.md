@@ -1157,14 +1157,14 @@ the session.
 With `plugin_configs.claude_tty.auto_switch_back` on, a `claude_tty` session also
 switches back by itself. Claude is launched with `switchModelsOnFlag`, so it
 switches without asking, and a chosen version, such as `claude-sonnet-5-5`, is
-named with `ANTHROPIC_CUSTOM_MODEL_OPTION` so that the selector lists it.
+named with `ANTHROPIC_CUSTOM_MODEL_OPTION` so that the selector lists it. A
+session already running when the setting is turned on is launched with both at
+its next restart, and one with its own `--settings` keeps those instead.
 Waypoint switches back once the session is idle: 30 minutes after the first
-switch, then 1 and 2 hours. A compaction restarts the count and switches back at
-once a session still on the other model. From the fourth switch or failed try
-since a compaction, it waits for the next one. It never restarts a session. A
-session launched with its own `--settings` keeps those, and one already running
-when the setting is turned on gets `switchModelsOnFlag` and its version's row at
-its next restart.
+switch, then 1 and 2 hours. A compaction restarts the count, and a session still
+on the other model is then switched back at once. From the fourth switch or
+failed try since a compaction, it waits for the next one. It never restarts a
+session.
 
 `/clear` starts a new conversation in a new transcript, whose `derived-from`
 header record names the old thread with `via: "clear"`. After a `/clear` sent

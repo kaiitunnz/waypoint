@@ -4,7 +4,6 @@ import type { SwitchBackQuestion } from "@waypoint/web-core/session/modelFallbac
 
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
-// What a switch back asks, held until it is answered.
 export function SwitchBackDialog({ question, onAnswer }: { question: SwitchBackQuestion | null; onAnswer: (yes: boolean) => void }) {
   return (
     <ConfirmDialog

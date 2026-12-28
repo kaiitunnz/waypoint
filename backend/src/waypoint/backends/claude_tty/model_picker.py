@@ -54,14 +54,12 @@ class PickMarker(BaseModel):
     key until the transcript accounts for it."""
 
     # The names Claude may report for the model, case-folded; empty until the
-    # key that picks is sent.
+    # key that picks is sent, so no report before then is of this pick.
     names: list[str] = Field(default_factory=list)
-    # Whether the key that picks was sent, so a report of the pick may follow.
-    pressed: bool = False
 
     def reports(self, label: str) -> bool:
         """Whether a transcript's record of a pick of ``label`` is of this one."""
-        return self.pressed and label.strip().casefold() in self.names
+        return label.strip().casefold() in self.names
 
 
 def read_marker(state: Mapping[str, Any]) -> PickMarker | None:
@@ -182,7 +180,8 @@ def _holds_command(screen: str) -> bool:
 
 def _is_closable(screen: str) -> bool:
     """Whether Esc on ``screen`` only closes what a pick opened."""
-    # A selector a short pane cuts the title off reads as the effort popup.
+    # A short pane can cut off the selector's title, and the screen then reads
+    # as the effort popup.
     return pane_dialog.classify(screen) in (
         pane_dialog.PaneScreen.MODEL_SELECTOR,
         pane_dialog.PaneScreen.EFFORT_POPUP,

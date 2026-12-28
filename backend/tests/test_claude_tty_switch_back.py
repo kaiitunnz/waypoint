@@ -68,13 +68,12 @@ _KEPT = "Kept model as `Sonnet 5`"
 
 
 async def _mark_pick(
-    runtime: SessionRuntime,
-    names: tuple[str, ...] = ("opus 5.6",),
-    pressed: bool = True,
+    runtime: SessionRuntime, names: tuple[str, ...] = ("opus 5.6",)
 ) -> None:
-    """Leave the marker of a pick of Waypoint's on the session."""
+    """Leave the marker of a pick of Waypoint's on the session; without
+    ``names``, as before the key that picks."""
     await model_picker.store_marker(
-        runtime, "s1", model_picker.PickMarker(names=list(names), pressed=pressed)
+        runtime, "s1", model_picker.PickMarker(names=list(names))
     )
 
 
@@ -124,19 +123,13 @@ async def test_switching_back_keeps_the_chosen_model_id(
 
 
 @pytest.mark.parametrize(
-    "names, pressed",
-    [
-        (("opus 5.6",), True),
-        # The key that picks was never sent, so the report is not of this pick.
-        (("sonnet 5.6",), False),
-    ],
-    ids=["another-name", "not-pressed"],
+    "names", [("opus 5.6",), ()], ids=["another-name", "not-pressed"]
 )
 async def test_a_pick_by_hand_still_becomes_the_chosen_model(
-    names: tuple[str, ...], pressed: bool, tmp_path: Path
+    names: tuple[str, ...], tmp_path: Path
 ) -> None:
     runtime = _switched(tmp_path, "opus[1m]")
-    await _mark_pick(runtime, names, pressed)
+    await _mark_pick(runtime, names)
 
     await read_records(runtime, picked("Sonnet 5.6"))
 
@@ -300,7 +293,7 @@ async def test_boot_finishes_a_pick_the_last_backend_did_not(
     pressed: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime = _switched(tmp_path, "opus[1m]")
-    await _mark_pick(runtime, pressed=pressed)
+    await _mark_pick(runtime, ("opus 5.6",) if pressed else ())
     pane = attach(
         monkeypatch,
         runtime,
@@ -326,21 +319,21 @@ async def test_boot_finishes_a_pick_the_last_backend_did_not(
 
 
 @pytest.mark.parametrize(
-    "pressed, fallback",
+    "names, fallback",
     # A report on screen is not of a pick whose key was never sent, and a session
     # no longer switched has nothing to note.
-    [(False, "claude-opus-5"), (True, None)],
+    [((), "claude-opus-5"), (("opus 5.6",), None)],
     ids=["not-pressed", "already-back"],
 )
 async def test_boot_records_nothing_for_a_report_that_is_not_news(
-    pressed: bool,
+    names: tuple[str, ...],
     fallback: str | None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime = _switched(tmp_path)
     runtime.storage.update_session("s1", fallback_model=fallback)
-    await _mark_pick(runtime, pressed=pressed)
+    await _mark_pick(runtime, names)
     pane = attach(monkeypatch, runtime, FakePane(idle="model_picked_session_ansi"))
     transport = runtime.transport_for(session_of(runtime))
     assert isinstance(transport, ClaudeTtyTransport)
@@ -490,7 +483,7 @@ async def test_restoring_a_live_session_finishes_an_interrupted_pick(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime = _switched(tmp_path)
-    await _mark_pick(runtime, pressed=False)
+    await _mark_pick(runtime, ())
     pane = attach(monkeypatch, runtime, FakePane())
     pane.state = "selector"
     plugin = plugin_of(runtime)

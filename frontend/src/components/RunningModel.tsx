@@ -2,7 +2,6 @@
 
 import type { ModelFallback, SwitchBackQuestion } from "@waypoint/web-core/session/modelFallback";
 
-// Puts what a switch back asks to the human.
 export const confirmSwitchBack = (question: SwitchBackQuestion) => window.confirm(question.detail);
 
 interface RunningModelProps {

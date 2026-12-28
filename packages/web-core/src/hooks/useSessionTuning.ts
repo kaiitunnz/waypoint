@@ -32,8 +32,8 @@ export interface SessionTuningOptions {
   onAuthFailure: () => void;
   // Without one, only a `confirmed` change may interrupt a turn.
   confirmInterrupt?: (field: string) => boolean | Promise<boolean>;
-  // Puts the restart question where a switch back turned out to need a restart. Without one, it is
-  // not restarted.
+  // Asks the person the restart question when a switch back turns out to need a restart. Without
+  // one, it is not restarted.
   confirmRestart?: (question: SwitchBackQuestion) => boolean | Promise<boolean>;
 }
 

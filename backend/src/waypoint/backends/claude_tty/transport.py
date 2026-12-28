@@ -298,7 +298,7 @@ class ClaudeTtyTransport(TmuxTransport):
 
         async def on_press(names: list[str]) -> None:
             nonlocal pressed
-            marker = model_picker.PickMarker(names=names, pressed=True)
+            marker = model_picker.PickMarker(names=names)
             await model_picker.store_marker(self._runtime, session_id, marker)
             pressed = True
 
@@ -316,8 +316,8 @@ class ClaudeTtyTransport(TmuxTransport):
             closed = False
             with suppress(TmuxError):
                 closed = await model_picker.close(self.adapter, pane)
-            # Claude may yet record the outcome of a sent `s` or of a selector it
-            # closed; the tailer drops the marker as it reads either.
+            # A sent `s`, or a selector closed here, may still reach the
+            # transcript; the tailer drops the marker as it reads either.
             if not (closed or pressed):
                 await model_picker.store_marker(self._runtime, session_id, None)
         return picked
@@ -355,7 +355,7 @@ class ClaudeTtyTransport(TmuxTransport):
         pane = self._target(session)
         async with self._input_lock(session):
             with suppress(TmuxError):
-                if marker.pressed and pane_dialog.shows_session_pick(
+                if pane_dialog.shows_session_pick(
                     await self.adapter.capture_snapshot(pane), marker.names
                 ):
                     if session.model and session.fallback_model:

@@ -13,10 +13,10 @@ is given. A repeated `--arg` / `--config-override` replaces the whole list,
 
 A session whose `fallback_model` is set runs that model instead of its chosen one,
 as when Claude's safeguards switch it. Set the chosen `model` again to switch
-back: `--model <model>`. A Claude TTY session that is idle switches back without
-restarting, so no `--restart` is needed. Where that is not possible (a turn is
-running, the terminal holds a dialog or unsent text, or the model cannot be
-picked), the command exits `4`; `--restart` then allows the restart.
+back: `--model <model>`. An idle Claude TTY session switches back without
+restarting. Where it cannot (a turn is running, the terminal holds a dialog or
+unsent text, or the model cannot be picked), the command exits `4`, and
+`--restart` allows the restart.
 
 ## The restart-consent rule
 

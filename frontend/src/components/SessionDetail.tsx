@@ -2124,7 +2124,6 @@ interface ReplyComposerProps {
   onInterrupt: () => void | Promise<void>;
   onModeChange: (mode: string, confirmed?: boolean) => void | Promise<void>;
   onModelChange: (model: string, confirmed?: boolean) => void | Promise<void>;
-  // Picks the chosen model again in place.
   onSwitchBack: () => void | Promise<void>;
   onEffortChange: (effort: string, confirmed?: boolean) => void | Promise<void>;
   onRefresh: () => void;

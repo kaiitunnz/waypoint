@@ -131,7 +131,8 @@ plugin_configs:
     #     usage_provider: lumid                  # a usage_providers id: default usage source of new sessions (optional)
   # claude_tty:
   #   # Switch a session back by itself after Claude's safeguards switch its model,
-  #   # without restarting it. Claude then switches without asking first.
+  #   # without restarting it. With it on, Claude switches models without asking
+  #   # first.
   #   auto_switch_back: false
   opencode:
     # default_model_id: anthropic/claude-sonnet-4-6

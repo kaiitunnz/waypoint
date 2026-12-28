@@ -460,8 +460,8 @@ class TranscriptTailer:
         )
 
     async def _maybe_observe_model_choice(self, record: dict[str, Any]) -> None:
-        """Record a model switch Claude made by itself, or a model the human
-        picked in the pane."""
+        """Record a model switch Claude made by itself or a model picked in the
+        pane, and tell the switch-back timer about a switch or a compaction."""
         if (switch := read_model_switch(record)) is not None:
             await record_model_switch(self._runtime, self._session_id, switch)
             await self._forget_pick()
@@ -479,10 +479,8 @@ class TranscriptTailer:
             return
         # A pick ends the switch, the model Claude switched to included.
         updates: dict[str, Any] = {"fallback_model": None}
-        own = session.model is not None and model_picker.is_own_pick(
-            session.transport_state.get(model_picker.STATE_KEY), label
-        )
-        if own:
+        marker = model_picker.read_marker(session.transport_state)
+        if session.model is not None and marker is not None and marker.reports(label):
             # Waypoint's own switch back keeps the chosen id, which the name
             # Claude reports does not spell.
             self._last_observed_base = catalogue_model_id(session.model)
@@ -516,11 +514,7 @@ class TranscriptTailer:
             return
         await self._runtime.update_session_fields(
             self._session_id,
-            transport_state={
-                key: value
-                for key, value in session.transport_state.items()
-                if key != model_picker.STATE_KEY
-            },
+            transport_state=model_picker.without_marker(session.transport_state),
         )
 
     def _note_turn(self, record: dict[str, Any]) -> None:

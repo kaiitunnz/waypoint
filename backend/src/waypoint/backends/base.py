@@ -269,8 +269,9 @@ class InPlaceSwitchBack(Protocol):
     async def switch_back_in_place(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> SwitchBackOutcome:
-        """Run ``session.model`` again, keeping the process. The caller clears
-        the record's ``fallback_model`` on ``SWITCHED``."""
+        """Run ``session.model`` again, keeping the process. On ``SWITCHED`` the
+        implementation has recorded it: ``fallback_model`` cleared and the
+        transcript noted."""
         ...
 
 

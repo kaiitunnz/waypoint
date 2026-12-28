@@ -5013,7 +5013,8 @@ def test_sessions_settings_restart_allows_the_switch_back_to_restart(
     )
 
     assert result.exit_code == 0, result.output
-    assert state["model_body"] == {"model": "opus", "allow_restart": True}
+    # The server's default allows the restart.
+    assert state["model_body"] == {"model": "opus"}
 
 
 def test_sessions_settings_does_not_switch_back_over_a_running_turn(
@@ -5047,8 +5048,53 @@ def test_sessions_settings_another_restart_covers_the_switch_back(
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["plan"]["restart_count"] == 1
-    assert payload["applied"] == ["model", "effort"]
+    # Listed once the restart that switches back has been made.
+    assert payload["applied"] == ["effort", "model"]
     assert "model_body" not in state
+
+
+def test_sessions_settings_lists_no_model_where_the_covering_restart_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state: dict[str, Any] = {}
+    base = _switch_back_handler(state)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/sessions/s1/effort":
+            return httpx.Response(500, json={"detail": "no pane"})
+        return base(request)
+
+    result = _switch_back(
+        monkeypatch, handler, tmp_path, "--effort", "high", "--restart"
+    )
+
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["applied"] == []
+
+
+def test_sessions_settings_switches_back_beside_a_change_that_keeps_the_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state: dict[str, Any] = {}
+    base = _launch_capable_handler(
+        state,
+        backend="claude_code",
+        transport="claude_tty",
+        status="idle",
+        extra_caps={
+            "supports_set_model_with_restart": True,
+            "supports_switch_back_in_place": True,
+            # Effort applies to the running process.
+            "supports_set_effort_inline": True,
+        },
+        session_fields={"model": "opus", "fallback_model": "claude-opus-5"},
+    )
+
+    result = _switch_back(monkeypatch, base, tmp_path, "--effort", "high")
+
+    assert result.exit_code == 0, result.output
+    assert state["model_body"] == {"model": "opus", "allow_restart": False}
+    assert json.loads(result.stdout)["applied"] == ["model", "effort"]
 
 
 def test_sessions_settings_without_in_place_switch_back_needs_restart(

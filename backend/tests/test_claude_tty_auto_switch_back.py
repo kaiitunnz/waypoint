@@ -6,13 +6,29 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from claude_tty_model_pane import ENTER, ESC, UP, FakePane, attach
-from claude_tty_transcripts import FedSource, jsonl
+from claude_tty_model_pane import (
+    ENTER,
+    ESC,
+    UP,
+    FakePane,
+    attach,
+    notes_of,
+    plugin_of,
+    read_records,
+)
+from claude_tty_transcripts import FedSource
 from test_claude_model_fallback import make_runtime, picked, session_of, switched
+from test_claude_tty_controls import (
+    _follow,
+    _make_session,
+    _restart_runtime,
+    _stub_lifecycle,
+)
+from waypoint.backends.claude_tty import tailer as tailer_module
 from waypoint.backends.claude_tty.auto_switch_back import AutoSwitchBack
 from waypoint.backends.claude_tty.plugin import (
     ClaudeTtyPlugin,
@@ -20,7 +36,7 @@ from waypoint.backends.claude_tty.plugin import (
 )
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.runtime import SessionRuntime
-from waypoint.schemas import SessionStatus
+from waypoint.schemas import SessionCreateRequest, SessionStatus
 
 COMPACTED = {"type": "system", "subtype": "compact_boundary", "compactMetadata": {}}
 
@@ -46,32 +62,17 @@ def restart(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     return mock
 
 
-def _plugin(runtime: SessionRuntime) -> ClaudeTtyPlugin:
-    plugin = runtime.registry.get("claude_tty")
-    assert isinstance(plugin, ClaudeTtyPlugin)
-    return plugin
-
-
 async def _read(runtime: SessionRuntime, *records: dict[str, Any]) -> None:
-    source = FedSource()
-    tailer = TranscriptTailer(
-        session_id="s1", source=source, runtime=runtime, plugin=_plugin(runtime)
-    )
-    source.feed(jsonl(*records))
-    await tailer._drain()
+    await read_records(runtime, *records)
     await runtime.update_session_fields("s1", status=SessionStatus.IDLE)
 
 
 def _switch_back(runtime: SessionRuntime) -> AutoSwitchBack:
-    return AutoSwitchBack("s1", runtime, _plugin(runtime))
+    return AutoSwitchBack("s1", runtime, plugin_of(runtime))
 
 
 def _state(runtime: SessionRuntime) -> dict[str, Any]:
     return session_of(runtime).transport_state["auto_switch_back"]
-
-
-def _notes(runtime: SessionRuntime) -> list[str]:
-    return [event.text for event in runtime.storage.list_events("s1")]
 
 
 async def test_a_compaction_brings_the_chosen_model_back(
@@ -87,7 +88,7 @@ async def test_a_compaction_brings_the_chosen_model_back(
     assert pane.sent == [b"/model ", ENTER, UP, UP, UP, UP, b"s", ENTER]
     session = session_of(runtime)
     assert (session.model, session.fallback_model) == ("opus", None)
-    assert "Switched back to Opus 5.6" in _notes(runtime)
+    assert "Switched back to Opus 5.6" in notes_of(runtime)
     restart.assert_not_awaited()
 
 
@@ -120,7 +121,7 @@ async def test_a_pick_that_fails_is_noted_and_waits_longer(
     assert _state(runtime)["attempts"] == 1
     assert any(
         "Could not switch this session back to Opus 5.6" in note
-        for note in _notes(runtime)
+        for note in notes_of(runtime)
     )
     assert session_of(runtime).fallback_model == "claude-opus-5"
     restart.assert_not_awaited()
@@ -145,15 +146,19 @@ async def test_one_attempt_runs_at_a_time(
 ) -> None:
     runtime = make_runtime(tmp_path)
     await _read(runtime, switched(), COMPACTED)
-    pane = attach(
-        monkeypatch, runtime, FakePane(selector="model_picker_default", cursor=0)
-    )
+    # The selector never opens, so a second attempt would type again.
+    pane = attach(monkeypatch, runtime, FakePane(opens=False))
     switch_back = _switch_back(runtime)
 
     switch_back.poll()
     switch_back.poll()
-    running = _plugin(runtime)._switch_backs["s1"]
-    await running
+    await asyncio.gather(
+        *(
+            task
+            for task in asyncio.all_tasks()
+            if task.get_name().startswith("switch-back-")
+        )
+    )
 
     assert pane.sent.count(b"/model ") == 1
     assert ESC not in pane.sent
@@ -169,7 +174,7 @@ async def test_shutting_down_stops_a_running_attempt(
         started.set()
         await asyncio.Event().wait()
 
-    plugin = _plugin(runtime)
+    plugin = plugin_of(runtime)
     plugin.start_switch_back("s1", attempt)
     await started.wait()
     task = plugin._switch_backs["s1"]
@@ -177,6 +182,128 @@ async def test_shutting_down_stops_a_running_attempt(
     await plugin.shutdown(runtime)
 
     assert task.cancelled()
+
+
+async def test_the_waits_grow_until_only_a_compaction_brings_a_try(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    await _read(runtime, switched(), COMPACTED)
+    pane = attach(monkeypatch, runtime, FakePane())
+    switch_back = _switch_back(runtime)
+
+    for wait in (timedelta(minutes=30), timedelta(hours=1), timedelta(hours=2)):
+        await switch_back.note_switch()
+        due = datetime.fromisoformat(_state(runtime)["next_try_at"])
+        assert wait - timedelta(minutes=1) < due - datetime.now(UTC) <= wait
+    await switch_back.note_switch()
+
+    assert (_state(runtime)["attempts"], _state(runtime)["next_try_at"]) == (4, None)
+    await switch_back.attempt()
+    assert pane.sent == []
+
+    await switch_back.note_compaction()
+    await switch_back.attempt()
+    assert pane.sent[0] == b"/model "
+
+
+async def test_a_compaction_between_switches_starts_the_count_again(
+    tmp_path: Path,
+) -> None:
+    runtime = make_runtime(tmp_path)
+    await _read(runtime, switched())
+    runtime.storage.update_session("s1", fallback_model=None, resolved_model=None)
+
+    await _read(runtime, COMPACTED)
+    assert _state(runtime)["attempts"] == 0
+
+    await _read(runtime, switched())
+    assert _state(runtime)["attempts"] == 1
+
+
+async def test_another_chosen_model_starts_the_count_again(tmp_path: Path) -> None:
+    runtime = make_runtime(tmp_path)
+    await _read(runtime, switched(), switched())
+    assert _state(runtime)["attempts"] == 2
+
+    runtime.storage.update_session("s1", model="sonnet")
+    await _switch_back(runtime).note_switch()
+
+    assert _state(runtime)["attempts"] == 1
+
+
+async def test_the_tailer_switches_an_idle_session_back_by_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: AsyncMock
+) -> None:
+    runtime = make_runtime(tmp_path)
+    await _read(runtime, switched(), COMPACTED)
+    pane = attach(monkeypatch, runtime, FakePane())
+    monkeypatch.setattr(tailer_module, "_POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(tailer_module, "_DIALOG_POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(tailer_module, "_PANE_CHECK_INTERVAL", 3600.0)
+    tailer = TranscriptTailer(
+        session_id="s1",
+        source=FedSource(),
+        runtime=runtime,
+        plugin=plugin_of(runtime),
+    )
+
+    loop = asyncio.create_task(tailer._loop())
+    try:
+        async with asyncio.timeout(10):
+            while session_of(runtime).fallback_model is not None:
+                await asyncio.sleep(0.01)
+    finally:
+        loop.cancel()
+
+    assert b"s" in pane.sent
+    restart.assert_not_awaited()
+
+
+async def test_no_switch_back_starts_once_shutting_down(tmp_path: Path) -> None:
+    runtime = make_runtime(tmp_path)
+    plugin = plugin_of(runtime)
+    await plugin.shutdown(runtime)
+
+    plugin.start_switch_back("s1", AsyncMock())
+
+    assert "s1" not in plugin._switch_backs
+
+
+async def test_every_launch_carries_the_settings(tmp_path: Path) -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    session = _make_session(model="opus")
+    runtime, _ = _restart_runtime(session)
+    _follow(runtime, session)
+
+    def settings() -> Any:
+        args = runtime._command_for_backend.call_args.args[1]
+        return json.loads(args[args.index("--settings") + 1])
+
+    await plugin.create_session(
+        runtime,
+        SessionCreateRequest(backend="claude_code", cwd=str(tmp_path)),
+        session_id="new",
+        launch_target=None,
+        title="new",
+        raw_log=tmp_path / "raw.log",
+        structured_log=tmp_path / "events.jsonl",
+        git_meta=MagicMock(repo_name=None, branch=None),
+        permission_mode=None,
+        resolved_model="opus",
+        resolved_effort=None,
+    )
+    assert settings() == {"switchModelsOnFlag": True}
+
+    runtime._command_for_backend.reset_mock()
+    await plugin._restart_with_args(runtime, session, effort="high")
+    assert settings() == {"switchModelsOnFlag": True}
+
+    runtime._command_for_backend.reset_mock()
+    session.status = SessionStatus.EXITED
+    await plugin.restore_session(runtime, session)
+    assert settings() == {"switchModelsOnFlag": True}
 
 
 async def test_the_timer_off_types_nothing(
@@ -190,8 +317,8 @@ async def test_the_timer_off_types_nothing(
 
     _switch_back(runtime).poll()
 
-    assert "s1" not in _plugin(runtime)._switch_backs or (
-        _plugin(runtime)._switch_backs["s1"].done()
+    assert "s1" not in plugin_of(runtime)._switch_backs or (
+        plugin_of(runtime)._switch_backs["s1"].done()
     )
     assert pane.sent == []
 

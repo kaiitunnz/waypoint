@@ -156,11 +156,111 @@ async def test_a_pick_moves_down_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime = make_runtime(tmp_path)
-    pane = attach(monkeypatch, runtime, FakePane(cursor=1))
+    pane = attach(monkeypatch, runtime, FakePane(cursor=1, reports="Opus 5.5"))
 
-    await _pick(runtime, "claude-opus-5-5")
+    picked, _ = await _pick(runtime, "claude-opus-5-5")
 
-    assert pane.sent[2:6] == [DOWN, DOWN, DOWN, DOWN]
+    assert picked
+    assert pane.sent == [b"/model ", ENTER, DOWN, DOWN, DOWN, DOWN, b"s", ENTER]
+
+
+async def test_a_pick_walks_a_subscription_selector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    pane = attach(
+        monkeypatch,
+        runtime,
+        FakePane(
+            "model_picker_session",
+            cursor=4,
+            confirm=screen("model_switch_confirm"),
+            reports="Fable 5.2",
+        ),
+    )
+
+    picked, pressed = await _pick(runtime, "fable")
+
+    assert (picked, pressed) == (True, ["Fable 5.2"])
+    assert pane.sent == [b"/model ", ENTER, UP, UP, b"s", ENTER]
+
+
+async def test_a_confirmation_that_would_go_back_is_not_entered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    going_back = (
+        screen("model_switch_confirm")
+        .replace("\u276f 1.", "  1.")
+        .replace("  2. No", "\u276f 2. No")
+    )
+    pane = attach(monkeypatch, runtime, FakePane(confirm=going_back))
+
+    picked, _ = await _pick(runtime)
+
+    assert not picked
+    assert pane.sent[-1] == b"s"
+
+
+async def test_enter_waits_for_the_box_to_show_the_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    pane = attach(monkeypatch, runtime, FakePane(types=False))
+
+    picked, _ = await _pick(runtime)
+
+    assert not picked
+    assert pane.sent == [b"/model "]
+
+
+async def test_close_leaves_a_confirmation_and_its_selector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    pane = attach(monkeypatch, runtime, FakePane())
+    pane.state = "confirm"
+
+    closed = await model_picker.close(runtime.tmux, "%0")
+
+    assert (closed, pane.state) == (True, "idle")
+    assert pane.sent == [ESC, ESC]
+
+
+@pytest.mark.parametrize(
+    "stale, escapes", [(3, 1), (16, 4)], ids=["slow-redraw", "esc-lost"]
+)
+async def test_close_sends_an_unchanged_screen_one_esc_at_a_time(
+    stale: int, escapes: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    pane = attach(monkeypatch, runtime, FakePane())
+    selector = screen("model_picker_default")
+    shown = iter([selector] * stale)
+
+    async def capture(_target: str, _start_line: int = -200) -> str:
+        return next(shown, screen("ready"))
+
+    async def send(_target: str, data: bytes) -> None:
+        pane.sent.append(data)
+
+    monkeypatch.setattr(runtime.tmux, "capture_snapshot", capture)
+    monkeypatch.setattr(runtime.tmux, "send_bytes", send)
+
+    await model_picker.close(runtime.tmux, "%0")
+
+    assert pane.sent == [ESC] * escapes
+
+
+def test_an_approval_quoting_the_confirmation_is_not_one() -> None:
+    quoting = screen("approval_bash_2_1_345").replace(
+        "mkdir /tmp/probe/repo/probe_subdir",
+        "echo 'Switch model? enter to confirm'",
+    )
+
+    assert pane_dialog.classify(quoting) is pane_dialog.PaneScreen.APPROVAL
+    assert not pane_dialog.shows_switch_confirm(quoting)
+    assert pane_dialog.shows_switch_confirm(screen("model_switch_confirm"))
 
 
 async def test_a_model_the_selector_lacks_is_left_for_close(

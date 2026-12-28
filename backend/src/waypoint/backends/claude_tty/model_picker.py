@@ -7,10 +7,12 @@ the screen it lands on.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
+
+from pydantic import BaseModel, ValidationError
 
 from waypoint.backends.claude_code.models import (
     claude_alias_targets,
@@ -18,13 +20,13 @@ from waypoint.backends.claude_code.models import (
     claude_models_for_version,
     link_equivalent_ids,
 )
+from waypoint.backends.claude_code.pane_input import DELETE_ROW
 from waypoint.backends.claude_tty import pane_dialog
+from waypoint.backends.pane_text import strip_whitespace
 from waypoint.backends.tmux.adapter import TmuxAdapter
 from waypoint.schemas import find_model_option
 
-# The session's ``transport_state`` key held from the start of a pick until the
-# transcript accounts for it: the names Claude may report for the model, and
-# whether the key that picks was sent. It marks the pick as Waypoint's own.
+# The session's ``transport_state`` key of its ``PickMarker``.
 STATE_KEY = "model_pick"
 
 # The wait between reads of the pane.
@@ -33,15 +35,40 @@ POLL_SECONDS = 0.25
 _PASSES = 24
 # Rows the cursor may cross.
 _MAX_STEPS = 30
-# Rounds of closing what a pick left open, and the clean reads in a row that end
-# them: a selector may draw late.
+# Rounds of closing what a pick left open.
 _CLOSE_ROUNDS = 16
+# Reads in a row with nothing to close that end it: a selector may draw late.
 _CLEAN_READS = 4
+# Reads of a screen unchanged by an Esc before it is sent again.
+_ESC_READS = 4
 # The trailing space closes the command menu, so Enter runs the command typed.
 _COMMAND = b"/model "
 _UP, _DOWN, _ESC, _ENTER = b"\x1b[A", b"\x1b[B", b"\x1b", b"\r"
-# Deletes back to the start of the input row.
-_DELETE_ROW = b"\x15"
+
+
+class PickMarker(BaseModel):
+    """A pick of Waypoint's, held in ``transport_state`` from before its first
+    key until the transcript accounts for it."""
+
+    # The names Claude may report for the model, case-folded.
+    names: list[str]
+    # Whether the key that picks was sent, so a report of the pick may follow.
+    pressed: bool = False
+
+    def reports(self, label: str) -> bool:
+        """Whether a transcript's record of a pick of ``label`` is of this one."""
+        return self.pressed and label.strip().casefold() in self.names
+
+
+def read_marker(state: Mapping[str, Any]) -> PickMarker | None:
+    try:
+        return PickMarker.model_validate(state.get(STATE_KEY))
+    except ValidationError:
+        return None
+
+
+def without_marker(state: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in state.items() if key != STATE_KEY}
 
 
 @dataclass(frozen=True)
@@ -78,10 +105,6 @@ def model_target(model: str, cli_version: tuple[int, ...] | None) -> ModelTarget
     return ModelTarget(model, label, frozenset(names), family)
 
 
-def _compact(text: str) -> str:
-    return "".join(text.split()).casefold()
-
-
 def find_row(rows: list[pane_dialog.ModelRow], target: ModelTarget) -> int | None:
     """The row that runs ``target``, else None. The "Default" row is never it: it
     stands for whatever the default is."""
@@ -90,9 +113,9 @@ def find_row(rows: list[pane_dialog.ModelRow], target: ModelTarget) -> int | Non
         for index, row in enumerate(rows)
         if not row.name.casefold().startswith("default")
     ]
-    custom = _compact(f"Custom model ({target.model})")
+    custom = strip_whitespace(f"Custom model ({target.model})").casefold()
     for index, row in indexed:
-        if custom in _compact(row.description):
+        if custom in strip_whitespace(row.description).casefold():
             return index
     for index, row in indexed:
         if row.name.casefold() in target.names:
@@ -116,15 +139,6 @@ def pick_names(target: ModelTarget, row: pane_dialog.ModelRow | None) -> list[st
     if row is not None:
         names += [row.name, row.description.split("·")[0].strip()]
     return sorted({name.casefold() for name in names if name})
-
-
-def is_own_pick(state: Any, label: str) -> bool:
-    """Whether ``label``, from a transcript's record of a pick, is the one
-    ``state`` says Waypoint made."""
-    if not isinstance(state, dict) or not state.get("pressed"):
-        return False
-    names = state.get("names")
-    return isinstance(names, list) and label.strip().casefold() in names
 
 
 async def _wait_for(
@@ -153,6 +167,14 @@ def _cursor_left(screen: str, name: str) -> bool:
 def _holds_command(screen: str) -> bool:
     typed = pane_dialog.composer_input(screen)
     return typed is not None and typed.rows == ("/model",)
+
+
+def _is_closable(screen: str) -> bool:
+    """Whether Esc on ``screen`` only closes what a pick opened."""
+    return pane_dialog.classify(screen) in (
+        pane_dialog.PaneScreen.MODEL_SELECTOR,
+        pane_dialog.PaneScreen.EFFORT_POPUP,
+    ) or pane_dialog.shows_switch_confirm(screen)
 
 
 async def pick_for_session(
@@ -223,19 +245,21 @@ async def close(adapter: TmuxAdapter, pane: str) -> bool:
     reject a dialog or interrupt a turn. Returns whether it closed one, which
     Claude records in the transcript."""
     closed = False
-    clean = 0
+    clean = unchanged = 0
+    escaped: str | None = None
     for _ in range(_CLOSE_ROUNDS):
         screen = await adapter.capture_snapshot(pane)
-        if pane_dialog.classify(screen) in (
-            pane_dialog.PaneScreen.MODEL_SELECTOR,
-            pane_dialog.PaneScreen.EFFORT_POPUP,
-        ) or pane_dialog.shows_switch_confirm(screen):
+        if _is_closable(screen):
             clean = 0
-            closed = True
-            await adapter.send_bytes(pane, _ESC)
+            # A slow pane shows a closed screen a while longer, and a second Esc
+            # would land on what follows it.
+            unchanged = unchanged + 1 if screen == escaped else _ESC_READS
+            if unchanged >= _ESC_READS:
+                await adapter.send_bytes(pane, _ESC)
+                escaped, unchanged, closed = screen, 0, True
         elif _holds_command(screen):
             clean = 0
-            await adapter.send_bytes(pane, _DELETE_ROW)
+            await adapter.send_bytes(pane, DELETE_ROW)
         elif (clean := clean + 1) >= _CLEAN_READS:
             break
         await asyncio.sleep(POLL_SECONDS)

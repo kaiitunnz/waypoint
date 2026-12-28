@@ -689,8 +689,8 @@ _MODEL_PICK_RE = re.compile(r"<local-command-stdout>Set model to `([^`]+)`")
 
 
 def picked_model(record: dict[str, Any]) -> str | None:
-    """The name of the model a record shows the human picked with ``/model``,
-    else None."""
+    """The name of the model a record shows was picked with ``/model``, by the
+    human or by Waypoint's own switch back, else None."""
     if record.get("type") != "user" or _is_human_prompt(record):
         return None
     content = (record.get("message") or {}).get("content")

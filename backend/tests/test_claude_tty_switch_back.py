@@ -10,8 +10,16 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
-from claude_tty_model_pane import ENTER, ESC, FakePane, attach, screen
-from claude_tty_transcripts import FedSource, jsonl
+from claude_tty_model_pane import (
+    ENTER,
+    ESC,
+    FakePane,
+    attach,
+    notes_of,
+    plugin_of,
+    read_records,
+    screen,
+)
 from test_claude_model_fallback import (
     make_runtime,
     make_session,
@@ -23,7 +31,6 @@ from waypoint.api import create_app
 from waypoint.backends.base import InPlaceSwitchBack
 from waypoint.backends.claude_tty import model_picker, pane_dialog
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
-from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.backends.claude_tty.transport import ClaudeTtyTransport
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import SessionStatus
@@ -37,12 +44,6 @@ def _no_cli_probe(monkeypatch: pytest.MonkeyPatch) -> None:
         "waypoint.backends.claude_tty.plugin.detect_claude_cli_version",
         lambda *_args: None,
     )
-
-
-def _plugin(runtime: SessionRuntime) -> ClaudeTtyPlugin:
-    plugin = runtime.registry.get("claude_tty")
-    assert isinstance(plugin, ClaudeTtyPlugin)
-    return plugin
 
 
 def _switched(
@@ -79,19 +80,6 @@ def _model_command(outcome: str = _KEPT) -> list[dict[str, Any]]:
     ]
 
 
-def _notes(runtime: SessionRuntime) -> list[str]:
-    return [event.text for event in runtime.storage.list_events("s1")]
-
-
-async def _read(runtime: SessionRuntime, *records: dict[str, Any]) -> None:
-    source = FedSource()
-    tailer = TranscriptTailer(
-        session_id="s1", source=source, runtime=runtime, plugin=MagicMock()
-    )
-    source.feed(jsonl(*records))
-    await tailer._drain()
-
-
 @pytest.mark.parametrize(
     "model, reported",
     [
@@ -116,12 +104,12 @@ async def test_switching_back_keeps_the_chosen_model_id(
     restart.assert_not_awaited()
 
     # The transcript then records the pick by Claude's name for it.
-    await _read(runtime, picked(reported))
+    await read_records(runtime, picked(reported))
 
     session = session_of(runtime)
     assert (session.model, session.fallback_model) == (model, None)
     assert model_picker.STATE_KEY not in session.transport_state
-    assert any(note.startswith("Switched back to ") for note in _notes(runtime))
+    assert any(note.startswith("Switched back to ") for note in notes_of(runtime))
 
 
 @pytest.mark.parametrize(
@@ -145,7 +133,7 @@ async def test_a_pick_by_hand_still_becomes_the_chosen_model(
         },
     )
 
-    await _read(runtime, picked("Sonnet 5.6"))
+    await read_records(runtime, picked("Sonnet 5.6"))
 
     session = session_of(runtime)
     assert (session.model, session.fallback_model) == ("sonnet", None)
@@ -162,7 +150,7 @@ async def test_another_switch_forgets_an_unreported_pick(tmp_path: Path) -> None
         },
     )
 
-    await _read(runtime, switched())
+    await read_records(runtime, switched())
 
     assert model_picker.STATE_KEY not in session_of(runtime).transport_state
 
@@ -180,7 +168,7 @@ async def test_a_stopped_session_switches_back_in_place(
     restart.assert_not_awaited()
 
 
-@pytest.mark.parametrize("blocked", ["running", "draft", "approval", "dialog"])
+@pytest.mark.parametrize("blocked", ["running", "turn", "draft", "approval", "dialog"])
 async def test_nothing_is_typed_into_a_session_that_cannot_take_it(
     blocked: str,
     tmp_path: Path,
@@ -189,10 +177,15 @@ async def test_nothing_is_typed_into_a_session_that_cannot_take_it(
 ) -> None:
     status = SessionStatus.RUNNING if blocked == "running" else SessionStatus.IDLE
     runtime = _switched(tmp_path, status=status)
-    idle = {"draft": "model_command_typed_ansi", "dialog": "model_switch_popup"}
+    idle = {
+        "draft": "model_command_typed_ansi",
+        "dialog": "model_switch_popup",
+        # A turn the stored status has not caught up with.
+        "turn": "model_turn_running_ansi",
+    }
     pane = attach(monkeypatch, runtime, FakePane(idle=idle.get(blocked, "ready")))
     if blocked == "approval":
-        monkeypatch.setitem(_plugin(runtime)._pending_approvals, "s1", MagicMock())
+        monkeypatch.setitem(plugin_of(runtime)._pending_approvals, "s1", MagicMock())
 
     with pytest.raises(RestartRequiredError) as refused:
         await runtime.set_model("s1", "opus", allow_restart=False)
@@ -220,9 +213,9 @@ async def test_a_model_the_selector_lacks_closes_it_and_needs_a_restart(
     assert refused.value.attempted
     assert pane.sent == [b"/model ", ENTER, ESC]
     # Claude's account of the closed selector is left out of the transcript.
-    before = _notes(runtime)
-    await _read(runtime, *_model_command())
-    assert _notes(runtime) == before
+    before = notes_of(runtime)
+    await read_records(runtime, *_model_command())
+    assert notes_of(runtime) == before
     session = session_of(runtime)
     assert model_picker.STATE_KEY not in session.transport_state
     assert (session.model, session.fallback_model) == (
@@ -238,9 +231,9 @@ async def test_a_model_the_selector_lacks_closes_it_and_needs_a_restart(
 async def test_a_selector_closed_by_hand_is_still_noted(tmp_path: Path) -> None:
     runtime = _switched(tmp_path)
 
-    await _read(runtime, *_model_command())
+    await read_records(runtime, *_model_command())
 
-    assert _notes(runtime)[-1] == _KEPT
+    assert notes_of(runtime)[-1] == _KEPT
 
 
 async def test_a_refused_pick_says_why_and_leaves_no_mark(tmp_path: Path) -> None:
@@ -253,9 +246,9 @@ async def test_a_refused_pick_says_why_and_leaves_no_mark(tmp_path: Path) -> Non
         },
     )
 
-    await _read(runtime, *_model_command("Model switch was blocked by a hook"))
+    await read_records(runtime, *_model_command("Model switch was blocked by a hook"))
 
-    assert _notes(runtime) == ["Model switch was blocked by a hook"]
+    assert notes_of(runtime) == ["Model switch was blocked by a hook"]
     assert model_picker.STATE_KEY not in session_of(runtime).transport_state
 
 
@@ -286,7 +279,7 @@ async def test_two_switch_backs_pick_once(
     )
 
     assert pane.sent.count(b"/model ") == 1
-    assert sum(note.startswith("Switched back") for note in _notes(runtime)) == 1
+    assert sum(note.startswith("Switched back") for note in notes_of(runtime)) == 1
     restart.assert_not_awaited()
 
 
@@ -333,7 +326,7 @@ async def test_boot_finishes_a_pick_the_last_backend_did_not(
     if pressed:
         assert pane.sent == []
         assert session.fallback_model is None
-        assert _notes(runtime)[-1] == "Switched back to Opus 5.6"
+        assert notes_of(runtime)[-1] == "Switched back to Opus 5.6"
     else:
         assert pane.sent == [ESC]
         assert session.fallback_model == "claude-opus-5"
@@ -395,3 +388,78 @@ def test_the_recovered_screen_reports_the_pick() -> None:
     assert pane_dialog.shows_session_pick(shown, ["opus 5.6"])
     assert not pane_dialog.shows_session_pick(shown, ["sonnet 5.6"])
     assert not pane_dialog.shows_session_pick(screen("ready"), ["opus 5.6"])
+
+
+async def test_a_switch_back_allowed_to_restart_still_picks_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: AsyncMock
+) -> None:
+    runtime = _switched(tmp_path)
+    pane = attach(monkeypatch, runtime, FakePane())
+
+    # As `--restart`, an app after a yes, or an older app sends it.
+    await runtime.set_model("s1", "opus")
+
+    assert b"s" in pane.sent
+    assert session_of(runtime).fallback_model is None
+    restart.assert_not_awaited()
+
+
+async def test_a_send_waits_out_a_pick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: AsyncMock
+) -> None:
+    runtime = _switched(tmp_path)
+    pane = attach(monkeypatch, runtime, FakePane())
+    transport = runtime.transport_for(session_of(runtime))
+    asked: list[asyncio.Task[bool]] = []
+
+    async def send(target: str, data: bytes) -> None:
+        await pane.send(target, data)
+        if pane.state == "selector" and not asked:
+            asked.append(
+                asyncio.create_task(transport.input_blocked(session_of(runtime)))
+            )
+
+    monkeypatch.setattr(runtime.tmux, "send_bytes", send)
+
+    await runtime.set_model("s1", "opus", allow_restart=False)
+
+    # The selector on screen during the pick is Waypoint's own.
+    assert await asked[0] is False
+
+
+async def test_a_report_that_comes_late_keeps_the_chosen_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: AsyncMock
+) -> None:
+    runtime = _switched(tmp_path, "opus[1m]")
+    attach(monkeypatch, runtime, FakePane(reports="nothing yet"))
+    with pytest.raises(RestartRequiredError):
+        await runtime.set_model("s1", "opus[1m]", allow_restart=False)
+
+    await read_records(runtime, picked("Opus 5.6"))
+
+    session = session_of(runtime)
+    assert (session.model, session.fallback_model) == ("opus[1m]", None)
+
+
+async def test_restoring_a_live_session_finishes_an_interrupted_pick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _switched(tmp_path)
+    await runtime.update_session_fields(
+        "s1",
+        transport_state={
+            **session_of(runtime).transport_state,
+            model_picker.STATE_KEY: {"names": ["opus 5.6"], "pressed": False},
+        },
+    )
+    pane = attach(monkeypatch, runtime, FakePane())
+    pane.state = "selector"
+    plugin = plugin_of(runtime)
+    monkeypatch.setattr(plugin, "_start_tailer", MagicMock())
+    monkeypatch.setattr(plugin, "_spawn_rate_limit_watcher", MagicMock())
+    monkeypatch.setattr(plugin, "_restore_copy", AsyncMock(return_value=None))
+
+    await plugin.restore_session(runtime, session_of(runtime))
+
+    assert pane.sent == [ESC]
+    assert model_picker.STATE_KEY not in session_of(runtime).transport_state

@@ -2466,8 +2466,8 @@ class _SettingsPlan:
     usage: tuple[str, str | None, str | None] | None = None
     # The model op switches back without a restart where the server can.
     switches_back_in_place: bool = False
-    # Another restart in the plan switches back, so the model needs no op.
-    model_covered: bool = False
+    # The restart in the plan that switches back too, so the model needs no op.
+    model_covered_by: str | None = None
 
     def to_public(self) -> dict[str, Any]:
         return {
@@ -2714,9 +2714,14 @@ def _build_settings_plan(
         and bool(caps.get("supports_switch_back_in_place"))
     )
     # Any other restart relaunches with the chosen model, which switches back.
-    model_covered = in_place and (
-        restart_launch_changed or perm_changed or effort_changed
-    )
+    model_covered_by: str | None = None
+    if in_place:
+        if restart_launch_changed:
+            model_covered_by = "launch_settings"
+        elif perm_changed and caps.get("supports_set_permission_mode_with_restart"):
+            model_covered_by = "permission_mode"
+        elif effort_changed and caps.get("supports_set_effort_with_restart"):
+            model_covered_by = "effort"
     keeps_process = in_place and status in (
         SessionStatus.IDLE,
         SessionStatus.INTERRUPTED,
@@ -2726,7 +2731,7 @@ def _build_settings_plan(
     interrupts = bool(caps.get("settings_change_interrupts_turn"))
     if interrupts:
         tune_restarts = (
-            (1 if model_changed and not (model_covered or keeps_process) else 0)
+            (1 if model_changed and not (model_covered_by or keeps_process) else 0)
             + (1 if effort_changed else 0)
             + (1 if perm_changed else 0)
         )
@@ -2837,7 +2842,7 @@ def _build_settings_plan(
         effort=opts.effort if effort_changed else _UNSET,
         usage=usage,
         switches_back_in_place=in_place,
-        model_covered=model_covered,
+        model_covered_by=model_covered_by,
     )
 
 
@@ -2866,11 +2871,13 @@ def _execute_settings_plan(
             state["session"] = client.set_permission_mode(
                 session_id, plan.permission_mode
             )
-        elif op == "model" and not plan.model_covered:
+        elif op == "model":
+            if plan.model_covered_by is not None:
+                continue  # listed with the change that restarts
             state["session"] = client.set_model(
                 session_id,
                 plan.model,
-                allow_restart=restart if plan.switches_back_in_place else None,
+                allow_restart=restart or not plan.switches_back_in_place,
             )
         elif op == "effort":
             state["session"] = client.set_effort(session_id, plan.effort)
@@ -2883,6 +2890,8 @@ def _execute_settings_plan(
                 usage_provider_account_key=account_key,
             )
         applied.append(op)
+        if op == plan.model_covered_by:
+            applied.append("model")
 
 
 def _run_settings(
@@ -3085,8 +3094,10 @@ def sessions_settings(
 
     Builds the same capability-aware plan as the frontend editor. A plan that
     restarts or interrupts the session is refused unless ``--restart`` is given:
-    the command prints ``confirmation_required`` and exits 4 without mutating, so
-    an agent can route the restart decision through its own approval flow.
+    the command prints ``confirmation_required`` and exits 4, so an agent can
+    route the restart decision through its own approval flow. Nothing has
+    restarted then; a switch back refused after earlier changes lists them in
+    ``applied``.
     ``--dry-run`` prints the plan and never mutates. Env values are never echoed
     in the plan or applied output.
     """

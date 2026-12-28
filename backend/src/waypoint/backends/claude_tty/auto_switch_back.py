@@ -7,7 +7,7 @@ process and its background tasks keep running.
 
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ValidationError
@@ -33,17 +33,19 @@ class _State(BaseModel):
     model: str | None
     # Switches and failed tries since the last compaction.
     attempts: int = 0
-    # When the next try is due; None for at once.
+    # When the next try is due. None means at once, or, past the last wait, not
+    # before a compaction.
     next_try_at: datetime | None = None
 
-    def counted(self, now: datetime) -> "_State":
+    def counted(self, now: datetime) -> Self:
         """One more switch or failed try, with the wait it earns."""
         attempts = self.attempts + 1
         wait = _BACKOFF[attempts - 1] if attempts <= len(_BACKOFF) else None
-        return _State(
-            model=self.model,
-            attempts=attempts,
-            next_try_at=now + wait if wait else None,
+        return self.model_copy(
+            update={
+                "attempts": attempts,
+                "next_try_at": now + wait if wait else None,
+            }
         )
 
     def due(self, now: datetime) -> bool:
@@ -97,8 +99,12 @@ class AutoSwitchBack:
             await self._save(self._state(session).counted(datetime.now(UTC)))
 
     async def note_compaction(self) -> None:
-        """A compaction makes a switch back due at once."""
-        if (session := self._switched_session()) is not None:
+        """A compaction starts the count again, so a switch back is due at once,
+        whether or not the session is switched now."""
+        if not self._plugin.auto_switch_back_enabled(self._runtime):
+            return
+        session = self._runtime.storage.get_session(self._session_id)
+        if session is not None and _STATE_KEY in session.transport_state:
             await self._save(_State(model=session.model))
 
     def _due(self) -> SessionRecord | None:

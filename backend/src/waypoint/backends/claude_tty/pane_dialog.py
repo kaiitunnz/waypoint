@@ -1236,7 +1236,10 @@ def offers_session_only_pick(screen: str) -> bool:
 def shows_switch_confirm(screen: str) -> bool:
     """Whether the "Switch model?" confirmation of a ``/model`` pick is up."""
     lines = _active_region(_strip_ansi(screen).splitlines())
-    return _Folded.of(lines).has_all("Switch model?", _HINT_CONFIRM)
+    # Another dialog, such as an approval, may quote these words.
+    return classify(screen) is PaneScreen.OTHER and _Folded.of(lines).has_all(
+        "Switch model?", _HINT_CONFIRM
+    )
 
 
 def switch_confirm_highlights_yes(screen: str) -> bool:

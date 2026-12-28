@@ -284,6 +284,8 @@ class ClaudeTtyPlugin:
         self._tailers: dict[str, _TailerRun] = {}
         # Session id -> its automatic switch back, while one runs.
         self._switch_backs: dict[str, asyncio.Task[None]] = {}
+        # Set while the runtime shuts down, when no switch back may start.
+        self._stopping = False
         # Session id -> the text of a send whose submit was not confirmed there.
         self.unsubmitted: dict[str, str] = {}
         self._pending_approvals: dict[str, PendingTtyApproval] = {}
@@ -304,6 +306,8 @@ class ClaudeTtyPlugin:
     # ── Composed transport infrastructure (tmux pane wrapper) ────────────────
 
     def setup(self, runtime: "SessionRuntime") -> None:
+        # The plugin outlives a runtime that has shut down.
+        self._stopping = False
         config = self._config(runtime)
         self._context_window_resolver = make_context_window_resolver(
             config.models, config.extra_models
@@ -336,6 +340,7 @@ class ClaudeTtyPlugin:
         )
 
     async def shutdown(self, runtime: "SessionRuntime") -> None:
+        self._stopping = True
         for task in list(self._switch_backs.values()):
             await cancel_and_wait(task)
         self._switch_backs.clear()
@@ -644,7 +649,7 @@ class ClaudeTtyPlugin:
             or "claude",
             launch_target,
         )
-        return await self._pane_transport(runtime, session).switch_model_in_place(
+        return await self._pane_transport(runtime, session).switch_back_in_place(
             session, model_picker.model_target(session.model, version)
         )
 
@@ -654,7 +659,7 @@ class ClaudeTtyPlugin:
         """Run the session's automatic switch back beside its tailer, which goes
         on reading the transcript and so the session's status. One at a time."""
         running = self._switch_backs.get(session_id)
-        if running is None or running.done():
+        if not self._stopping and (running is None or running.done()):
             self._switch_backs[session_id] = asyncio.create_task(
                 attempt(), name=f"switch-back-{session_id}"
             )
@@ -1532,9 +1537,10 @@ class ClaudeTtyPlugin:
     ) -> bool:
         """Relaunch the pane with ``--resume <thread>`` and a rebuilt flag set.
 
-        Claude's TUI has no in-process knob for model/effort/permission mode,
-        so every swap kills the pane and respawns ``claude --resume <thread>``
-        with the merged flags. Only the kwargs the caller passes change; the
+        A model, effort or permission-mode swap kills the pane and respawns
+        ``claude --resume <thread>`` with the merged flags; only a switch back
+        to the chosen model can be picked in place. The kwargs the caller
+        passes change; the
         others keep the session's current value. Returns ``True`` when a
         restart happened, ``False`` when the requested value was already
         active (so ``set_effort`` knows not to announce a no-op swap).

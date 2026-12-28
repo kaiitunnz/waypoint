@@ -27,6 +27,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from pydantic import TypeAdapter
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.auth import TokenStore, require_token
@@ -187,6 +188,9 @@ def _file_matches(paths: list[str]) -> list[dict[str, str]]:
     return [{"path": path, "kind": "file"} for path in paths]
 
 
+_SESSION_JSON = TypeAdapter(SessionRecord)
+
+
 def session_matches_tag_filters(tags: dict[str, str], filters: list[str]) -> bool:
     """Whether ``tags`` satisfies every filter (AND semantics).
 
@@ -209,13 +213,16 @@ def _session_list_response(
     """``{"sessions": [...]}`` for the list filters. Call off the event loop.
 
     Records are encoded as they are read, each as FastAPI encodes a returned
-    value.
+    value. They are joined as bytes: one non-ASCII title would widen the whole
+    body as ``str``, and copying and encoding that holds the GIL.
     """
     sessions = storage.read_sessions(spawned_by=spawned_by, recursive=recursive)
     if tags:
         sessions = (s for s in sessions if session_matches_tag_filters(s.tags, tags))
-    body = ",".join(session.model_dump_json() for session in sessions)
-    return Response(f'{{"sessions":[{body}]}}', media_type="application/json")
+    body = b",".join(_SESSION_JSON.dump_json(session) for session in sessions)
+    return Response(
+        b"".join((b'{"sessions":[', body, b"]}")), media_type="application/json"
+    )
 
 
 def _backend_descriptors(

@@ -344,29 +344,10 @@ class UsageSelection(NamedTuple):
 
     @classmethod
     def of(
-        cls,
-        obj: "SessionRecord | SessionCreateRequest | ScheduleCreateRequest | ScheduledSessionRecord",
+        cls, obj: "SessionRecord | UsageLaunchFields | ScheduledSessionRecord"
     ) -> Self:
         return cls(
             obj.usage_limit_source,
-            obj.usage_provider_id,
-            obj.usage_provider_account_key,
-        )
-
-    @classmethod
-    def requested(
-        cls,
-        obj: "LaunchSettingsUpdateRequest | AssistantResetRequest | AssistantAttachRequest",
-    ) -> Self | None:
-        """The selection a change request names, or ``None`` where it names none."""
-        if (
-            obj.usage_limit_source is None
-            and obj.usage_provider_id is None
-            and obj.usage_provider_account_key is None
-        ):
-            return None
-        return cls(
-            obj.usage_limit_source or "plugin",
             obj.usage_provider_id,
             obj.usage_provider_account_key,
         )
@@ -375,8 +356,52 @@ class UsageSelection(NamedTuple):
         """The record and request fields that carry this selection."""
         return dict(zip(USAGE_SELECTION_FIELDS, self, strict=True))
 
+    def stamp(self) -> dict[str, Any]:
+        """The record write that moves a session onto this selection, dropping
+        the old source's reading."""
+        return {**self.as_fields(), "rate_limit_usage": None}
+
 
 PLUGIN_USAGE_SELECTION = UsageSelection("plugin", None, None)
+
+
+class UsageLaunchFields(BaseModel):
+    """Usage limit source fields of a launch or schedule request."""
+
+    # Rate-limit readout source (see SessionRecord).
+    usage_limit_source: UsageLimitSource = "plugin"
+    usage_provider_id: str | None = None
+    usage_provider_account_key: str | None = None
+
+    @property
+    def usage_choice(self) -> UsageSelection | None:
+        """The named source, or ``None`` where the request omits every field."""
+        if set(USAGE_SELECTION_FIELDS) & self.model_fields_set:
+            return UsageSelection.of(self)
+        return None
+
+
+class UsageChangeFields(BaseModel):
+    """Usage limit source fields of a request that changes a running setup."""
+
+    usage_limit_source: UsageLimitSource | None = None
+    usage_provider_id: str | None = None
+    usage_provider_account_key: str | None = None
+
+    @property
+    def usage_choice(self) -> UsageSelection | None:
+        """The named source, or ``None`` where every field is null."""
+        if (
+            self.usage_limit_source is None
+            and self.usage_provider_id is None
+            and self.usage_provider_account_key is None
+        ):
+            return None
+        return UsageSelection(
+            self.usage_limit_source or "plugin",
+            self.usage_provider_id,
+            self.usage_provider_account_key,
+        )
 
 
 class SessionRateLimitUsage(BaseModel):
@@ -837,7 +862,7 @@ class AssistantSummary(BaseModel):
     supports_reattach: bool = False
 
 
-class AssistantResetRequest(BaseModel):
+class AssistantResetRequest(UsageChangeFields):
     # Rebuild the assistant on a fresh thread. ``backend`` switches the coding
     # agent (``None`` keeps the current one); the rest seed the new thread,
     # where ``None`` means the backend's default. ``transport`` repins the
@@ -851,14 +876,9 @@ class AssistantResetRequest(BaseModel):
     model: str | None = None
     effort: str | None = None
     permission_mode: str | None = None
-    # A usage limit source chosen for the new thread. Without one it keeps the
-    # current source on the same agent account, else takes its profile's default.
-    usage_limit_source: UsageLimitSource | None = None
-    usage_provider_id: str | None = None
-    usage_provider_account_key: str | None = None
 
 
-class AssistantAttachRequest(BaseModel):
+class AssistantAttachRequest(UsageChangeFields):
     # Adopt an existing backend-native thread as the assistant. ``thread_id`` is
     # the value surfaced by GET /api/backends/{backend}/threads.
     backend: BackendId
@@ -866,10 +886,6 @@ class AssistantAttachRequest(BaseModel):
     launch_target_id: str | None = None
     # The profile that owns the thread being imported.
     account_profile_id: str | None = None
-    # A chosen usage limit source; without one the profile's default applies.
-    usage_limit_source: UsageLimitSource | None = None
-    usage_provider_id: str | None = None
-    usage_provider_account_key: str | None = None
 
 
 PresetName = Annotated[str, StringConstraints(min_length=1, strip_whitespace=True)]
@@ -1483,7 +1499,7 @@ class EventsPageResponse(BaseModel):
     pending_questions: PendingQuestionsSnapshot | None = None
 
 
-class SessionCreateRequest(BaseModel):
+class SessionCreateRequest(UsageLaunchFields):
     backend: BackendId
     cwd: str
     launch_target_id: str | None = None
@@ -1518,10 +1534,6 @@ class SessionCreateRequest(BaseModel):
     # profile owns its config-dir env key (it wins over any raw launch_env value
     # for that key). Unknown ids are rejected. Label is derived server-side.
     account_profile_id: str | None = None
-    # Rate-limit readout source (see SessionRecord).
-    usage_limit_source: UsageLimitSource = "plugin"
-    usage_provider_id: str | None = None
-    usage_provider_account_key: str | None = None
 
 
 class LaunchEnvInheritance(BaseModel):
@@ -1658,7 +1670,7 @@ class SessionEffortRequest(BaseModel):
     effort: str | None = None
 
 
-class LaunchSettingsUpdateRequest(BaseModel):
+class LaunchSettingsUpdateRequest(UsageChangeFields):
     """PATCH body for a session's restart-applied launch settings.
 
     Omitted ``args``/``config_overrides`` are left unchanged; when present they
@@ -1681,9 +1693,6 @@ class LaunchSettingsUpdateRequest(BaseModel):
     config_overrides: list[str] | None = None
     env_set: dict[str, str] = Field(default_factory=dict)
     env_unset: list[str] = Field(default_factory=list)
-    usage_limit_source: UsageLimitSource | None = None
-    usage_provider_id: str | None = None
-    usage_provider_account_key: str | None = None
     restart: bool = False
 
 
@@ -1927,12 +1936,22 @@ class ScheduledSessionRecord(BaseModel):
     usage_limit_source: UsageLimitSource = "plugin"
     usage_provider_id: str | None = None
     usage_provider_account_key: str | None = None
-    # Whether the source was chosen. A schedule that left it open launches on
-    # whatever its account profile defaults to when it fires.
+    # Tells a chosen plugin source from an open one, which takes the profile's
+    # default at fire time.
     usage_limit_source_explicit: bool = False
 
+    @property
+    def usage_choice(self) -> UsageSelection | None:
+        """The source to launch with, or ``None`` for the profile's default."""
+        if (
+            self.usage_limit_source_explicit
+            or self.usage_limit_source == "usage_provider"
+        ):
+            return UsageSelection.of(self)
+        return None
 
-class ScheduleCreateRequest(BaseModel):
+
+class ScheduleCreateRequest(UsageLaunchFields):
     backend: BackendId
     cwd: str
     launch_target_id: str | None = None
@@ -1964,10 +1983,6 @@ class ScheduleCreateRequest(BaseModel):
     use_default_preset: bool = False
     # Launch under a named account/config-dir profile (see SessionCreateRequest).
     account_profile_id: str | None = None
-    # Rate-limit readout source (see SessionCreateRequest).
-    usage_limit_source: UsageLimitSource = "plugin"
-    usage_provider_id: str | None = None
-    usage_provider_account_key: str | None = None
 
 
 class ScheduleLaunchRequest(ScheduleCreateRequest):

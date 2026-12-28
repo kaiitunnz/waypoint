@@ -111,7 +111,6 @@ from waypoint.scheduler import Scheduler
 from waypoint.schemas import (
     AWAITING_ANSWER_KEY,
     PLUGIN_USAGE_SELECTION,
-    USAGE_SELECTION_FIELDS,
     AccountProbeResult,
     AssistantSummary,
     AttachmentOrigin,
@@ -191,7 +190,7 @@ from waypoint.transports import (
     InputNotSubmittedError,
     TransportAdapter,
 )
-from waypoint.usage_providers import UsageProviderService
+from waypoint.usage_providers import UsageProviderService, profile_default
 from waypoint.usage_providers.registry import build_providers
 from waypoint.usage_providers.secrets import UsageProviderSecrets
 from waypoint.workspace_preview import read_text_prefix
@@ -1590,7 +1589,11 @@ class SessionRuntime:
                 )
             )
             if profile.usage_provider is not None:
-                checks.append(self._usage_provider_check(profile.usage_provider))
+                checks.append(
+                    profile_default.default_check(
+                        self.usage_providers, profile.usage_provider
+                    )
+                )
             reports.append(
                 ProfileDoctorReport(
                     backend=backend,
@@ -1601,35 +1604,6 @@ class SessionRuntime:
                 )
             )
         return reports
-
-    def _usage_provider_check(self, provider_id: str) -> ProfileCheck:
-        """Whether a profile's default usage source applies, and why not."""
-        name = "usage_provider"
-        if self.usage_providers is None or (
-            self.usage_providers.provider_status(provider_id) is None
-        ):
-            return ProfileCheck(
-                name=name,
-                ok=True,
-                detail=(
-                    f"usage provider {provider_id!r} is disabled, so new sessions "
-                    "use the agent's own readout"
-                ),
-            )
-        accounts = len(self.usage_providers.provider_buckets(provider_id))
-        if accounts == 1:
-            detail = f"new sessions read limits from {provider_id!r}"
-        elif accounts == 0:
-            detail = (
-                f"usage provider {provider_id!r} reports no account, so new "
-                "sessions use the agent's own readout until it does"
-            )
-        else:
-            detail = (
-                f"usage provider {provider_id!r} reports {accounts} accounts; the "
-                "default applies only when it reports exactly one"
-            )
-        return ProfileCheck(name=name, ok=accounts < 2, detail=detail)
 
     async def _remote_config_dir_check(
         self,
@@ -2046,7 +2020,6 @@ class SessionRuntime:
         account_profile_id: str | None,
         launch_target_id: str | None,
     ) -> str | None:
-        """The usage provider the account profile names, if any."""
         if account_profile_id is None:
             return None
         profile = resolve_account_profiles(
@@ -2060,47 +2033,11 @@ class SessionRuntime:
         account_profile_id: str | None,
         launch_target_id: str | None,
     ) -> UsageSelection | None:
-        """The usage source a new session on an account profile starts on.
-
-        ``None`` while the profile names no provider, or its provider is off or
-        does not report exactly one account.
-        """
-        provider_id = self._profile_usage_provider(
-            backend, account_profile_id, launch_target_id
+        """The usage source a new session on an account profile starts on."""
+        return profile_default.default_selection(
+            self.usage_providers,
+            self._profile_usage_provider(backend, account_profile_id, launch_target_id),
         )
-        if provider_id is None or self.usage_providers is None:
-            return None
-        accounts = self.usage_providers.provider_buckets(provider_id)
-        if len(accounts) != 1:
-            return None
-        return UsageSelection("usage_provider", provider_id, accounts[0].account_key)
-
-    def _usage_after_profile_switch(
-        self, session: SessionRecord, account_profile_id: str | None
-    ) -> UsageSelection:
-        """The source ``session`` ends on when it moves to ``account_profile_id``
-        and no source is chosen: the new profile's default, else the plugin
-        source if the session is still on the old one's, else its own."""
-        default = self._profile_usage_default(
-            session.backend, account_profile_id, session.launch_target_id
-        )
-        if default is not None:
-            return default
-        left = self._profile_usage_provider(
-            session.backend, session.account_profile_id, session.launch_target_id
-        )
-        # With several accounts no default applies, so one of them was chosen.
-        if (
-            left is not None
-            and session.usage_limit_source == "usage_provider"
-            and session.usage_provider_id == left
-            and (
-                self.usage_providers is None
-                or len(self.usage_providers.provider_buckets(left)) <= 1
-            )
-        ):
-            return PLUGIN_USAGE_SELECTION
-        return UsageSelection.of(session)
 
     async def _apply_usage_selection(
         self, session: SessionRecord, selection: UsageSelection
@@ -2115,13 +2052,7 @@ class SessionRuntime:
             return session
         # Clear any plugin-origin projection a launch-time probe wrote before the
         # stamp, in the same write, so it never shows as provider data.
-        self.storage.update_session(
-            session.id,
-            usage_limit_source=selection.source,
-            usage_provider_id=selection.provider_id,
-            usage_provider_account_key=selection.account_key,
-            rate_limit_usage=None,
-        )
+        self.storage.update_session(session.id, **selection.stamp())
         if selection.provider_id is not None:
             await self._project_cached_provider_usage(selection.provider_id)
         return self.get_session(session.id)
@@ -2165,8 +2096,8 @@ class SessionRuntime:
         child on the same agent account as its spawner inherits its selection,
         and any other launch takes its account profile's default.
         """
-        if set(USAGE_SELECTION_FIELDS) & request.model_fields_set:
-            return self.validate_usage_limit_selection(*UsageSelection.of(request))
+        if (choice := request.usage_choice) is not None:
+            return self.validate_usage_limit_selection(*choice)
         spawner = (
             self.storage.get_session(request.spawner_session_id)
             if request.spawner_session_id
@@ -2639,15 +2570,13 @@ class SessionRuntime:
             selected_profile_id = old.account_profile_id
         else:
             selected_profile_id = None
-        # A chosen source wins. The same agent account keeps the current one;
-        # another takes its profile's default.
-        usage_selection = usage
+        # None leaves the launch to apply the profile's default.
         if (
-            usage_selection is None
+            usage is None
             and old is not None
             and self._same_agent_account(old, chosen, None, selected_profile_id)
         ):
-            usage_selection = self._validate_inherited_usage_selection(
+            usage = self._validate_inherited_usage_selection(
                 old, "start a new thread from"
             )
         # Spawn the replacement before touching the current thread so a failed
@@ -2663,7 +2592,7 @@ class SessionRuntime:
                 permission_mode=permission_mode,
                 transport=transport,
                 account_profile_id=selected_profile_id,
-                usage_selection=usage_selection,
+                usage_selection=usage,
             )
         self.assistant_session_id = created.id
         await self._retire_previous_assistant(old, created.id)
@@ -2673,7 +2602,6 @@ class SessionRuntime:
         self,
         backend: str,
         body: dict[str, Any],
-        *,
         usage: UsageSelection | None = None,
     ) -> SessionRecord:
         """Import a backend-side thread as a session, honoring a pinned transport.
@@ -2752,6 +2680,8 @@ class SessionRuntime:
         self._ensure_profile_config_dir_ready(
             backend, runner.capabilities, launch_env, account_profile_id, launch_target
         )
+        if usage is not None:
+            usage = self.validate_usage_limit_selection(*usage)
         session = await driver.import_thread(self, request, agent=backend)
         # Persist the profile used for listing/import so a later
         # resume/delete/history-read uses the same state root.
@@ -2803,8 +2733,6 @@ class SessionRuntime:
             )
         old_id = self.assistant_session_id
         old = self.storage.get_session(old_id) if old_id is not None else None
-        if usage is not None:
-            usage = self.validate_usage_limit_selection(*usage)
         # Import before touching the current thread so a failed import (unknown
         # thread, already imported) leaves the live assistant intact. The
         # assistant always adopts a thread over the agent's native transport,
@@ -3023,9 +2951,7 @@ class SessionRuntime:
             effort=source.effort,
             permission_mode=source.permission_mode,
             account_profile_id=source.account_profile_id,
-            usage_limit_source=usage_selection.source,
-            usage_provider_id=usage_selection.provider_id,
-            usage_provider_account_key=usage_selection.account_key,
+            **usage_selection.as_fields(),
         )
         snapshot = CloneLaunchSnapshot(
             launch_env=dict(source.launch_env),
@@ -3651,13 +3577,8 @@ class SessionRuntime:
         )
         # Persist the selection and clear the prior projection in one write so
         # the UI never shows a stale prior-source snapshot as current.
-        self.storage.update_session(
-            session_id,
-            usage_limit_source=normalized_source,
-            usage_provider_id=provider_id,
-            usage_provider_account_key=account_key,
-            rate_limit_usage=None,
-        )
+        selection = UsageSelection(normalized_source, provider_id, account_key)
+        self.storage.update_session(session_id, **selection.stamp())
         self._publish_session_state(session_id)
         if normalized_source == "usage_provider" and provider_id is not None:
             # Project the cached snapshot immediately (no upstream request).
@@ -4058,12 +3979,11 @@ class SessionRuntime:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"{session.backend} does not support account-profile switching",
             )
-        # Checked before anything destructive, like the rest of the request.
-        requested = UsageSelection.requested(request)
+        # Validated before anything destructive.
         chosen_usage = (
             None
-            if requested is None
-            else self.validate_usage_limit_selection(*requested)
+            if (choice := request.usage_choice) is None
+            else self.validate_usage_limit_selection(*choice)
         )
 
         native_thread_id: str | None = None
@@ -4361,17 +4281,26 @@ class SessionRuntime:
             session.id, plugin.terminate_session(self, session)
         )
         await self._cancel_context_usage_source(session.id)
-        usage_selection = chosen_usage
-        if usage_selection is None and (profile_changing or clearing_profile):
-            usage_selection = self._usage_after_profile_switch(
-                session, selected_profile_id
+        current_usage = UsageSelection.of(session)
+        usage_selection = chosen_usage or (
+            profile_default.after_profile_switch(
+                self.usage_providers,
+                current_usage,
+                self._profile_usage_provider(
+                    session.backend,
+                    session.account_profile_id,
+                    session.launch_target_id,
+                ),
+                self._profile_usage_provider(
+                    session.backend, selected_profile_id, session.launch_target_id
+                ),
             )
-        # The old source's reading goes with it, in the same write.
-        usage_fields: dict[str, Any] = {}
-        if usage_selection is not None and usage_selection != UsageSelection.of(
-            session
-        ):
-            usage_fields = {**usage_selection.as_fields(), "rate_limit_usage": None}
+            if profile_changing or clearing_profile
+            else current_usage
+        )
+        usage_fields = (
+            usage_selection.stamp() if usage_selection != current_usage else {}
+        )
         self.storage.update_session(
             session.id,
             status=SessionStatus.EXITED,
@@ -4384,8 +4313,8 @@ class SessionRuntime:
             **verified_account_fields,
             **usage_fields,
         )
-        if usage_fields and usage_fields["usage_provider_id"] is not None:
-            await self._project_cached_provider_usage(usage_fields["usage_provider_id"])
+        if usage_fields and usage_selection.provider_id is not None:
+            await self._project_cached_provider_usage(usage_selection.provider_id)
         restored_session = self.get_session(session.id)
         target_plugin = self.registry.resolve(session.backend, target_transport)
         failure = await self.restores.run(

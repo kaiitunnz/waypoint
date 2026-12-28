@@ -1,7 +1,6 @@
 """An account profile's default usage source: launch precedence, schedules,
 profile switches, config validation and the doctor check."""
 
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +16,7 @@ from test_usage_limit_source import (
     _ACCOUNT_KEY,
     _CodexAdapter,
     _FakeProvider,
+    _seed_preset,
     _session,
 )
 from waypoint.backends.account_profiles import redacted_profile_metadata
@@ -28,17 +28,14 @@ from waypoint.presets import (
 )
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
+    PLUGIN_USAGE_SELECTION,
     AccountProbeResult,
-    AssistantAttachRequest,
-    AssistantResetRequest,
     LaunchSettingsUpdateRequest,
     ProviderUsageSnapshot,
     ScheduleCreateRequest,
     ScheduleLaunchRequest,
     SessionCreateRequest,
     SessionLaunchRequest,
-    SessionPresetRecord,
-    SessionPresetSpec,
     SessionRecord,
     SessionSource,
     SessionStatus,
@@ -51,7 +48,7 @@ from waypoint.usage_providers.service import UsageProviderService
 
 pytestmark = pytest.mark.asyncio
 
-PLUGIN = UsageSelection("plugin", None, None)
+PLUGIN = PLUGIN_USAGE_SELECTION
 LUMID = UsageSelection("usage_provider", "lumid", _ACCOUNT_KEY)
 OTHER = UsageSelection("usage_provider", "ocgo", _ACCOUNT_KEY)
 
@@ -81,9 +78,16 @@ def _profiles(tmp_path: Path, provider: str = "lumid") -> dict[str, Any]:
 # Disabled entries make the ids known to the config without building providers;
 # the tests install their own doubles.
 _PROVIDER_CONFIG = [
-    {"id": "lumid", "token_env": "PR743_TOKENS", "enabled": False},
-    {"id": "ocgo", "token_env": "PR743_TOKENS", "enabled": False},
+    {"id": "lumid", "token_env": "LUMID_TOKENS", "enabled": False},
+    {"id": "ocgo", "token_env": "LUMID_TOKENS", "enabled": False},
 ]
+
+
+def _set_accounts(runtime: SessionRuntime, *providers: _FakeProvider) -> None:
+    installed = providers or (_FakeProvider("lumid"), _FakeProvider("ocgo"))
+    runtime.usage_providers = UsageProviderService(
+        list(installed), observer=runtime._project_provider_sessions
+    )
 
 
 def _runtime(
@@ -100,10 +104,7 @@ def _runtime(
     )
     config.ensure_dirs()
     runtime = SessionRuntime(config, Storage(config.database_path))
-    installed = providers or (_FakeProvider("lumid"), _FakeProvider("ocgo"))
-    runtime.usage_providers = UsageProviderService(
-        list(installed), observer=runtime._project_provider_sessions
-    )
+    _set_accounts(runtime, *providers)
     runtime.registry.get("codex").adapter = _CodexAdapter()  # type: ignore[attr-defined]
     return runtime
 
@@ -129,27 +130,6 @@ async def _launch(runtime: SessionRuntime, **fields: Any) -> UsageSelection:
     return _selected(runtime, session)
 
 
-def _selection_fields(selection: UsageSelection) -> dict[str, Any]:
-    return {
-        "usage_limit_source": selection.source,
-        "usage_provider_id": selection.provider_id,
-        "usage_provider_account_key": selection.account_key,
-    }
-
-
-def _preset(storage: Storage, preset_id: str, **spec: Any) -> None:
-    now = datetime.now(UTC)
-    storage.create_session_preset(
-        SessionPresetRecord(
-            id=preset_id,
-            name=preset_id,
-            spec=SessionPresetSpec(**spec),
-            created_at=now,
-            updated_at=now,
-        )
-    )
-
-
 # ── launch precedence ────────────────────────────────────────────────────────
 
 
@@ -168,12 +148,12 @@ async def test_explicit_choice_beats_the_default(
     tmp_path: Path, choice: UsageSelection
 ) -> None:
     runtime = _runtime(tmp_path)
-    assert await _launch(runtime, **_selection_fields(choice)) == choice
+    assert await _launch(runtime, **choice.as_fields()) == choice
 
 
 async def test_preset_provider_beats_the_default(tmp_path: Path) -> None:
     runtime = _runtime(tmp_path)
-    _preset(runtime.storage, "p", **_selection_fields(OTHER))
+    _seed_preset(runtime.storage, "p", **OTHER.as_fields())
     resolved, _ = resolve_session_create_request(
         runtime.storage,
         SessionLaunchRequest(
@@ -185,7 +165,7 @@ async def test_preset_provider_beats_the_default(tmp_path: Path) -> None:
 
 async def test_preset_saved_with_agent_is_not_a_choice(tmp_path: Path) -> None:
     runtime = _runtime(tmp_path)
-    _preset(
+    _seed_preset(
         runtime.storage,
         "p",
         backend="codex",
@@ -202,7 +182,7 @@ async def test_explicit_agent_survives_a_provider_preset(tmp_path: Path) -> None
     # A form that applied a provider preset and was changed to Agent by hand
     # sends that Agent; the preset overlay must not bring the provider back.
     runtime = _runtime(tmp_path)
-    _preset(runtime.storage, "p", **_selection_fields(OTHER))
+    _seed_preset(runtime.storage, "p", **OTHER.as_fields())
     resolved, _ = resolve_session_create_request(
         runtime.storage,
         SessionLaunchRequest(
@@ -210,7 +190,7 @@ async def test_explicit_agent_survives_a_provider_preset(tmp_path: Path) -> None
             cwd="/tmp",
             account_profile_id="work",
             preset_id="p",
-            **_selection_fields(PLUGIN),
+            **PLUGIN.as_fields(),
         ),
     )
     session = await runtime.create_session(resolved)
@@ -226,7 +206,7 @@ async def test_spawner_source_beats_the_default(
         runtime.storage,
         "parent",
         account_profile_id="work",
-        **_selection_fields(inherited),
+        **inherited.as_fields(),
     )
     assert await _launch(runtime, spawner_session_id="parent") == inherited
 
@@ -235,7 +215,7 @@ async def test_child_on_another_account_takes_its_profile_default(
     tmp_path: Path,
 ) -> None:
     runtime = _runtime(tmp_path)
-    _session(runtime.storage, "parent", **_selection_fields(OTHER))
+    _session(runtime.storage, "parent", **OTHER.as_fields())
     assert await _launch(runtime, spawner_session_id="parent") == LUMID
 
 
@@ -332,18 +312,29 @@ async def test_new_copies_the_source_not_the_default(tmp_path: Path) -> None:
     assert _selected(runtime, child) == PLUGIN
 
 
-async def test_imported_thread_takes_the_default(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = _runtime(tmp_path)
-    plugin = runtime.registry.get("codex")
+def _fake_codex_import(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch
+) -> list[str]:
+    """Stand in for the codex thread import, recording the threads it takes."""
+    imported: list[str] = []
 
     async def fake_import(
         _rt: Any, request: CodexThreadImportRequest, **_: Any
     ) -> SessionRecord:
-        return _session(runtime.storage, "imported", transport="codex_app_server")
+        imported.append(request.thread_id)
+        return _session(
+            runtime.storage, request.thread_id, transport="codex_app_server"
+        )
 
-    monkeypatch.setattr(plugin, "import_thread", fake_import)
+    monkeypatch.setattr(runtime.registry.get("codex"), "import_thread", fake_import)
+    return imported
+
+
+async def test_imported_thread_takes_the_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _runtime(tmp_path)
+    _fake_codex_import(runtime, monkeypatch)
     session = await runtime.import_thread(
         "codex", {"thread_id": "t1", "account_profile_id": "work"}
     )
@@ -383,7 +374,7 @@ def _assistant_runtime(
         source=SessionSource.ASSISTANT,
         account_profile_id=profile,
         transport="codex_app_server",
-        **_selection_fields(start),
+        **start.as_fields(),
     )
     runtime.assistant_session_id = "live"
 
@@ -449,45 +440,28 @@ async def test_attached_thread_takes_the_default_or_the_choice(
     expected: UsageSelection,
 ) -> None:
     runtime = _assistant_runtime(tmp_path, monkeypatch, profile="home", start=PLUGIN)
-    plugin = runtime.registry.get("codex")
-
-    async def fake_import(
-        _rt: Any, request: CodexThreadImportRequest, **_: Any
-    ) -> SessionRecord:
-        return _session(runtime.storage, "adopted", transport="codex_app_server")
-
-    monkeypatch.setattr(plugin, "import_thread", fake_import)
+    _fake_codex_import(runtime, monkeypatch)
     await runtime.attach_assistant(
         backend="codex", thread_id="t1", account_profile_id="work", usage=choice
     )
     assert _assistant_source(runtime) == expected
 
 
-async def test_unavailable_assistant_source_names_its_settings(
+async def test_attaching_with_an_unavailable_choice_imports_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    runtime = _assistant_runtime(
-        tmp_path,
-        monkeypatch,
-        _FakeProvider("lumid", empty=True),
-        profile="work",
-        start=LUMID,
-    )
+    runtime = _assistant_runtime(tmp_path, monkeypatch, profile="home", start=PLUGIN)
+    imported = _fake_codex_import(runtime, monkeypatch)
     with pytest.raises(HTTPException) as exc_info:
-        await runtime.reset_assistant()
+        await runtime.attach_assistant(
+            backend="codex",
+            thread_id="t1",
+            account_profile_id="work",
+            usage=LUMID._replace(account_key="gone"),
+        )
     assert exc_info.value.status_code == 409
-    detail = str(exc_info.value.detail)
-    assert "the assistant" in detail and "the assistant's settings" in detail
-
-
-async def test_assistant_requests_name_their_source() -> None:
-    body = AssistantResetRequest(usage_limit_source="plugin")
-    assert UsageSelection.requested(body) == PLUGIN
-    assert UsageSelection.requested(AssistantResetRequest()) is None
-    attach = AssistantAttachRequest(
-        backend="codex", thread_id="t", **_selection_fields(OTHER)
-    )
-    assert UsageSelection.requested(attach) == OTHER
+    assert imported == []
+    assert runtime.assistant_session_id == "live"
 
 
 async def test_provider_accounts_load_before_boot_launches(
@@ -539,12 +513,6 @@ async def _fire(runtime: SessionRuntime, schedule_id: str) -> UsageSelection:
     return UsageSelection.of(runtime.get_session(session_id))
 
 
-def _set_accounts(runtime: SessionRuntime, *providers: _FakeProvider) -> None:
-    runtime.usage_providers = UsageProviderService(
-        list(providers), observer=runtime._project_provider_sessions
-    )
-
-
 async def test_schedule_fires_on_agent_when_the_provider_reports_nothing(
     tmp_path: Path,
 ) -> None:
@@ -569,14 +537,14 @@ async def test_schedule_keeps_an_explicit_choice(
 ) -> None:
     runtime = _runtime(tmp_path)
     schedule = runtime.scheduler.create_schedule(
-        _schedule_request(**_selection_fields(choice))
+        _schedule_request(**choice.as_fields())
     )
     assert await _fire(runtime, schedule.id) == choice
 
 
 async def test_schedule_keeps_a_preset_provider(tmp_path: Path) -> None:
     runtime = _runtime(tmp_path)
-    _preset(runtime.storage, "p", **_selection_fields(OTHER))
+    _seed_preset(runtime.storage, "p", **OTHER.as_fields())
     resolved, _ = resolve_schedule_create_request(
         runtime.storage,
         ScheduleLaunchRequest(
@@ -602,7 +570,7 @@ async def test_schedule_stored_before_the_flag(
 ) -> None:
     runtime = _runtime(tmp_path)
     schedule = runtime.scheduler.create_schedule(
-        _schedule_request(**_selection_fields(stored))
+        _schedule_request(**stored.as_fields())
     )
     runtime.storage.connection.execute(
         "UPDATE scheduled_sessions SET usage_limit_source_explicit = 0 WHERE id = ?",
@@ -615,9 +583,7 @@ async def test_schedule_with_an_unavailable_choice_still_fails(
     tmp_path: Path,
 ) -> None:
     runtime = _runtime(tmp_path)
-    schedule = runtime.scheduler.create_schedule(
-        _schedule_request(**_selection_fields(LUMID))
-    )
+    schedule = runtime.scheduler.create_schedule(_schedule_request(**LUMID.as_fields()))
     _set_accounts(runtime, _FakeProvider("lumid", empty=True))
     with pytest.raises(HTTPException) as exc_info:
         await _fire(runtime, schedule.id)
@@ -660,10 +626,7 @@ def _switch_runtime(
         usage_providers=_PROVIDER_CONFIG,
     )
     runtime = SessionRuntime(config, Storage(config.database_path))
-    installed = providers or (_FakeProvider("lumid"), _FakeProvider("ocgo"))
-    runtime.usage_providers = UsageProviderService(
-        list(installed), observer=runtime._project_provider_sessions
-    )
+    _set_accounts(runtime, *providers)
     _tmux_session(
         runtime,
         backend="claude_code",
@@ -671,7 +634,7 @@ def _switch_runtime(
         cwd="/repo/app",
         launch_env={"CLAUDE_CONFIG_DIR": str(tmp_path / "claude-current")},
         account_profile_id=start_profile,
-        **_selection_fields(start),
+        **start.as_fields(),
     )
     plugin = runtime.registry.plugin_for(runtime.get_session("s1"))
 
@@ -697,55 +660,51 @@ async def _switch(runtime: SessionRuntime, **fields: Any) -> UsageSelection:
     return UsageSelection.of(updated)
 
 
+_SILENT = (_FakeProvider("lumid", empty=True),)
+_SEVERAL = (_TwoAccounts("lumid"),)
+
+
 @pytest.mark.parametrize(
-    ("start_profile", "start", "update", "expected"),
+    ("providers", "start_profile", "start", "target", "chosen", "expected"),
     [
-        pytest.param("home", PLUGIN, "work", LUMID, id="onto-takes-default"),
-        pytest.param("home", OTHER, "work", LUMID, id="onto-replaces-a-provider"),
-        pytest.param(None, PLUGIN, "work", LUMID, id="onto-from-no-profile"),
-        pytest.param("work", LUMID, "home", PLUGIN, id="leaving-the-default"),
-        pytest.param("work", LUMID, None, PLUGIN, id="clearing-on-default"),
-        pytest.param("work", OTHER, "home", OTHER, id="leaving-another-source"),
-        pytest.param("work", PLUGIN, "home", PLUGIN, id="leaving-on-agent"),
+        pytest.param((), "home", PLUGIN, "work", None, LUMID, id="onto"),
+        pytest.param((), "home", OTHER, "work", None, LUMID, id="onto-from-provider"),
+        pytest.param((), None, PLUGIN, "work", None, LUMID, id="onto-from-no-profile"),
+        pytest.param((), "home", PLUGIN, "work", PLUGIN, PLUGIN, id="onto-keep-agent"),
+        pytest.param((), "home", PLUGIN, "work", OTHER, OTHER, id="onto-chosen"),
+        pytest.param(_SILENT, "home", PLUGIN, "work", None, PLUGIN, id="onto-silent"),
+        pytest.param((), "work", LUMID, "home", None, PLUGIN, id="leaving"),
+        pytest.param((), "work", LUMID, None, None, PLUGIN, id="clearing"),
+        pytest.param(_SILENT, "work", LUMID, "home", None, PLUGIN, id="leaving-silent"),
+        pytest.param(_SEVERAL, "work", LUMID, "home", None, LUMID, id="leaving-picked"),
+        pytest.param((), "work", OTHER, "home", None, OTHER, id="leaving-other"),
+        pytest.param((), "work", PLUGIN, "home", None, PLUGIN, id="leaving-on-agent"),
     ],
 )
 async def test_profile_switch_rule(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    providers: tuple[_FakeProvider, ...],
     start_profile: str | None,
     start: UsageSelection,
-    update: str | None,
+    target: str | None,
+    chosen: UsageSelection | None,
     expected: UsageSelection,
 ) -> None:
     runtime = _switch_runtime(
-        tmp_path, monkeypatch, start_profile=start_profile, start=start
+        tmp_path, monkeypatch, *providers, start_profile=start_profile, start=start
     )
-    assert await _switch(runtime, account_profile_id=update) == expected
+    assert (
+        await _switch(
+            runtime,
+            account_profile_id=target,
+            **(chosen.as_fields() if chosen else {}),
+        )
+        == expected
+    )
     if expected != start and expected.source == "usage_provider":
         usage = runtime.get_session("s1").rate_limit_usage
         assert usage is not None and usage.origin == "usage_provider"
-
-
-async def test_switching_onto_with_a_chosen_agent_keeps_agent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = _switch_runtime(tmp_path, monkeypatch, start_profile="home", start=PLUGIN)
-    chosen = await _switch(
-        runtime, account_profile_id="work", usage_limit_source="plugin"
-    )
-    assert chosen == PLUGIN
-
-
-async def test_switching_onto_with_a_chosen_provider_takes_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = _switch_runtime(tmp_path, monkeypatch, start_profile="home", start=PLUGIN)
-    chosen = await _switch(
-        runtime, account_profile_id="work", **_selection_fields(OTHER)
-    )
-    assert chosen == OTHER
-    usage = runtime.get_session("s1").rate_limit_usage
-    assert usage is not None and usage.origin == "usage_provider"
 
 
 async def test_switching_with_an_unavailable_choice_leaves_the_session(
@@ -762,45 +721,6 @@ async def test_switching_with_an_unavailable_choice_leaves_the_session(
         )
     assert exc_info.value.status_code == 409
     assert runtime.get_session("s1").account_profile_id == "home"
-
-
-async def test_leaving_while_the_provider_reports_nothing_returns_to_agent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = _switch_runtime(
-        tmp_path,
-        monkeypatch,
-        _FakeProvider("lumid", empty=True),
-        start_profile="work",
-        start=LUMID,
-    )
-    assert await _switch(runtime, account_profile_id="home") == PLUGIN
-
-
-async def test_leaving_keeps_an_account_picked_among_several(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = _switch_runtime(
-        tmp_path,
-        monkeypatch,
-        _TwoAccounts("lumid"),
-        start_profile="work",
-        start=LUMID,
-    )
-    assert await _switch(runtime, account_profile_id="home") == LUMID
-
-
-async def test_switching_onto_while_the_provider_reports_nothing_keeps_agent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = _switch_runtime(
-        tmp_path,
-        monkeypatch,
-        _FakeProvider("lumid", empty=True),
-        start_profile="home",
-        start=PLUGIN,
-    )
-    assert await _switch(runtime, account_profile_id="work") == PLUGIN
 
 
 # ── config mistakes are said ─────────────────────────────────────────────────
@@ -847,10 +767,6 @@ async def test_unknown_provider_in_a_target_override_is_a_config_error() -> None
     }
     with pytest.raises(ValueError, match="'work'.*'box'.*'nope'"):
         _settings_with("lumid", usage_providers=_PROVIDER_CONFIG, ssh_targets=[target])
-
-
-async def test_disabled_provider_is_allowed() -> None:
-    assert _settings_with("lumid", usage_providers=_PROVIDER_CONFIG)
 
 
 @pytest.mark.parametrize(

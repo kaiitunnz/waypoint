@@ -68,7 +68,7 @@ def resolve_account_profiles(
     """Global profiles for ``backend``, with target overrides merged in by id."""
     if not backend_hosts_account_profiles(settings, backend):
         return {}
-    profiles = account_profiles_of(settings.plugin_config(backend))
+    profiles = dict(account_profiles_of(settings.plugin_config(backend)))
     if launch_target is not None:
         overrides = account_profiles_of(launch_target.plugin_config(backend))
         for pid, override in overrides.items():

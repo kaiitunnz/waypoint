@@ -623,7 +623,7 @@ async def test_clear_context_keeps_provider_source(
     assert captured["usage_selection"] == ("usage_provider", "lumid", _ACCOUNT_KEY)
 
 
-async def test_assistant_backend_switch_resets_to_plugin_source(
+async def test_assistant_backend_switch_carries_no_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime, captured = _assistant_runtime(tmp_path, monkeypatch, _PROVIDER_FIELDS)
@@ -639,5 +639,6 @@ async def test_clear_context_with_stale_source_keeps_live_thread(
     with pytest.raises(HTTPException) as exc_info:
         await runtime.reset_assistant()
     assert exc_info.value.status_code == 409
+    assert "the assistant's settings" in str(exc_info.value.detail)
     assert captured == {}
     assert runtime.assistant_session_id == "assistant-live"

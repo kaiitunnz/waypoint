@@ -139,7 +139,6 @@ from waypoint.schemas import (
     TicketUpdateRequest,
     UsageLimitSourceUpdateRequest,
     UsageProviderOption,
-    UsageSelection,
     WakeRegisterRequest,
     WakeSubscriptionListResponse,
 )
@@ -429,7 +428,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             model=body.model,
             effort=body.effort,
             permission_mode=body.permission_mode,
-            usage=UsageSelection.requested(body),
+            usage=body.usage_choice,
         )
 
     @app.post("/api/assistant/attach", response_model=AssistantSummary)
@@ -444,7 +443,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             thread_id=body.thread_id,
             launch_target_id=body.launch_target_id,
             account_profile_id=body.account_profile_id,
-            usage=UsageSelection.requested(body),
+            usage=body.usage_choice,
         )
 
     @app.post("/api/assistant/terminate", response_model=AssistantSummary)

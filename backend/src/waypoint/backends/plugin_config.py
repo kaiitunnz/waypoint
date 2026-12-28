@@ -66,7 +66,7 @@ def account_profiles_of(config: BaseModel) -> dict[str, AccountProfileConfig]:
     """The account profiles of a global or launch-target plugin config."""
     # ``account_profiles`` lives only on the agent config subclasses; the
     # getattr default covers configs that don't host it.
-    return dict(getattr(config, "account_profiles", {}))
+    return getattr(config, "account_profiles", {})
 
 
 class PluginConfig(BaseModel):

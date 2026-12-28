@@ -19,7 +19,6 @@ from waypoint.recurrence import (
 )
 from waypoint.schemas import (
     PLUGIN_USAGE_SELECTION,
-    USAGE_SELECTION_FIELDS,
     HeldMessageOrigin,
     HeldMessageRecord,
     IdleMessageBatchMode,
@@ -38,7 +37,6 @@ from waypoint.schemas import (
     SessionRecord,
     SessionSource,
     SessionStatus,
-    UsageSelection,
 )
 from waypoint.transports import InputNotSubmittedError
 
@@ -236,11 +234,11 @@ class Scheduler:
         # Validate a chosen usage-limit source up-front; persist the normalized
         # triple so fire time can re-validate it. One left open is resolved when
         # the schedule fires.
-        usage_chosen = bool(set(USAGE_SELECTION_FIELDS) & request.model_fields_set)
-        usage_source, usage_provider_id, usage_account_key = (
-            self._runtime.validate_usage_limit_selection(*UsageSelection.of(request))
-            if usage_chosen
-            else PLUGIN_USAGE_SELECTION
+        choice = request.usage_choice
+        usage = (
+            PLUGIN_USAGE_SELECTION
+            if choice is None
+            else self._runtime.validate_usage_limit_selection(*choice)
         )
         cwd = request.cwd
         if launch_target is not None and not cwd:
@@ -272,10 +270,8 @@ class Scheduler:
             preset_name=preset_name,
             account_profile_id=request.account_profile_id,
             account_profile_label=account_profile_label,
-            usage_limit_source=usage_source,
-            usage_provider_id=usage_provider_id,
-            usage_provider_account_key=usage_account_key,
-            usage_limit_source_explicit=usage_chosen,
+            **usage.as_fields(),
+            usage_limit_source_explicit=choice is not None,
         )
         self._runtime.storage.create_schedule(record)
         self._wakeup.set()
@@ -922,20 +918,6 @@ class Scheduler:
         await fire(claimed, occurrence)
 
     async def _launch_session(self, schedule: ScheduledSessionRecord) -> str:
-        # A provider selection is always a choice; a plugin one only if recorded
-        # as such. Re-validate a chosen one at fire time so a provider/account
-        # that disappeared since scheduling fails this run with a safe reason
-        # rather than silently launching under the plugin source. Otherwise the
-        # request carries none, and the launch takes the profile's default.
-        usage_fields: dict[str, Any] = {}
-        if (
-            schedule.usage_limit_source_explicit
-            or schedule.usage_limit_source == "usage_provider"
-        ):
-            selection = self._runtime.validate_usage_limit_selection(
-                *UsageSelection.of(schedule)
-            )
-            usage_fields = selection.as_fields()
         session = await self._runtime.create_session(
             SessionCreateRequest(
                 backend=schedule.backend,
@@ -952,7 +934,7 @@ class Scheduler:
                 model=schedule.model,
                 effort=schedule.effort,
                 account_profile_id=schedule.account_profile_id,
-                **usage_fields,
+                **(choice.as_fields() if (choice := schedule.usage_choice) else {}),
             ),
             preset_id=schedule.preset_id,
             preset_name=schedule.preset_name,

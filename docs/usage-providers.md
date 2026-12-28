@@ -200,18 +200,18 @@ Schedule) and in the session settings modal: a provider with one account is a
 single option (`Lumid — user@example.com`), one with several reveals an account
 picker. The CLI takes `--usage-limit-source`, `--usage-provider`, and
 `--usage-provider-account` on `sessions start`, `schedule create`, and
-`presets create`/`update`; the API
-takes the same fields on create/schedule plus a dedicated non-restart
-`PATCH /api/sessions/{id}/usage-limit-source`, and `GET /api/usage-provider-options`
+`presets create`/`update`. The API takes the same fields on create, schedule,
+launch-settings and assistant reset/attach, plus a dedicated non-restart
+`PATCH /api/sessions/{id}/usage-limit-source`; `GET /api/usage-provider-options`
 (and launch bootstrap) list the current choices. Only opaque account keys and
 server-derived labels cross the wire.
 
 `/new`, fork, side-question fork, and clearing the assistant's context copy the
 source session's selection, and fail with the reason when it is unavailable. A
 spawned child that sets no source inherits its spawner's when both run on the
-same backend, launch target, and account profile. With no spawner to inherit
-from, or an unavailable spawner selection, it takes its profile's default. A
-preset carries only a provider selection.
+same backend, launch target, and account profile. Otherwise, or when the
+spawner's selection is unavailable, it takes its profile's default. A preset
+carries only a provider selection.
 
 Changing the source in settings never restarts or interrupts the agent.
 Switching to a provider projects that account's cached snapshot immediately;
@@ -231,22 +231,21 @@ An [account profile](account_profiles.md) can name a provider with
 account: from either launch form, the CLI or API, a schedule, thread import or
 the assistant. The default yields to a source you choose, to a preset's
 provider and, for a spawned child on the same account, to the spawner's source.
-A preset saved on the plugin source does not choose it.
 
 The default applies while the provider is enabled and reports exactly one
 account. Otherwise the session starts on the plugin source, and no launch fails
-for it; `waypoint accounts doctor` says why. A schedule resolves the default when
-it fires, and one saved on the plugin source without recording a choice takes it
-too. A profile that names a provider that is not configured stops the backend at
-startup.
+for it; `waypoint accounts doctor` says why. A schedule with no chosen source
+takes the default in force when it fires, and that includes a schedule an earlier
+release saved on the plugin source. A profile that names a provider that is not
+configured stops the backend at startup.
 
 Switching a session onto the profile takes the default, unless you choose a
-source in the same change (`--usage-limit-source` with `--account-profile` in
-`waypoint sessions settings`). Switching away returns the session to the plugin
+source in the same change. Switching away returns the session to the plugin
 source if it is still on the old profile's provider and that provider reports at
-most one account. Existing sessions keep their source.
+most one account. Adding `usage_provider` to a profile moves none of its existing
+sessions.
 
-The personal assistant's settings offer **Usage limits from** as other sessions
+The personal assistant's settings offer the usage limit source as other sessions'
 do. A new assistant thread on the same agent account keeps the current source;
 one on another agent or account profile, or an attached thread, takes its
 profile's default. A source chosen with the change applies to the new thread.

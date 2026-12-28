@@ -507,13 +507,9 @@ class TelemetryIngester:
             # duplicate history and falsely attribute one account observation to
             # each selected session. Only plugin-origin snapshots derive here.
             #
-            # Provider limits are account-scoped (FR-6). Without a resolvable
-            # account the snapshot can't be attributed to one, so skip it
-            # rather than mint a per-session pseudo-account that fragments
-            # the account-scoped limit view into one row per session. The
-            # account the snapshot names wins over the session's verified
-            # probe, so sessions that never ran one still surface (root cause
-            # of the "only Codex shows" bug).
+            # Provider limits are account-scoped (FR-6), so a snapshot with no
+            # resolvable account is skipped: a per-session pseudo-account would
+            # fragment the view.
             resolved = resolve_account(
                 rate_limit_usage,
                 registry=self._registry,

@@ -824,8 +824,7 @@ class LaunchTargetSummary(BaseModel):
         default_factory=dict
     )
     # Target-merged redacted account-profile metadata keyed by agent backend id.
-    # Only backends that host profiles (claude_code, codex) appear; each entry is
-    # {id, label, config_dir_key} — no paths, keys, or transcript policy.
+    # Only backends that host profiles (claude_code, codex) appear.
     account_profiles_by_backend: dict[BackendId, list[AccountProfileMeta]] = Field(
         default_factory=dict
     )

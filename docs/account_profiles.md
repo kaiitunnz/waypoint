@@ -57,7 +57,7 @@ Each profile accepts:
 | `transcript_policy` | no (default `require_existing`) | How the target profile gets to see the session's native thread on a switch. See below. |
 | `shared_transcript_dir` | only for `symlink_shared` | The shared transcript directory the target's store is symlinked to. |
 | `expected_account_key` | no | The account the profile is asserted to authenticate as (e.g. `claude_code:<org>`, `codex:<email>`). When set, a switch is rejected unless the target actually authenticates as this key; when unset, a switch that would resolve to the *current* account is rejected as a no-op. |
-| `usage_provider` | no | A [usage provider](usage-providers.md) id. New sessions on the profile start on that provider's account as their usage limit source; any source can still be chosen. See [Default source from an account profile](usage-providers.md#default-source-from-an-account-profile). |
+| `usage_provider` | no | A [usage provider](usage-providers.md) id: the default usage limit source of new sessions on the profile. See [Default source from an account profile](usage-providers.md#default-source-from-an-account-profile). |
 
 ### A profile's `config_dir` must be a set-up config home
 
@@ -133,8 +133,8 @@ copying keeps independent trees and duplicates only the switched thread.
 
 ## Using profiles from the CLI
 
-List the configured profiles (redacted — ids, labels, and the config-dir env key
-only), optionally scoped to a backend or launch target:
+List the configured profiles (redacted: no paths or keys), optionally scoped to
+a backend or launch target:
 
 ```bash
 waypoint accounts list
@@ -158,7 +158,8 @@ waypoint accounts probe claude_code work --show-key    # reveal account_key
 
 **`doctor`** runs a per-profile checklist — config dir exists, readiness
 (claude onboarding / codex `auth.json`), transcript-policy setup, expected-account
-match, and backend support — and **exits non-zero** if any check fails, so it is
+match, backend support, and the default usage provider (which fails while it
+reports several accounts) — and **exits non-zero** if any check fails, so it is
 scriptable in CI. It renders a table by default and structured JSON with `--json`;
 config-dir paths stay hidden unless `--show-paths`:
 
@@ -169,8 +170,8 @@ waypoint accounts doctor --json                # machine-readable report
 ```
 
 `waypoint doctor` (the top-level diagnostic) also appends a short per-profile
-summary from the same checklist, minus the live account probe — run
-`accounts doctor` for the account-match verification.
+summary from the same checklist, minus the live account probe and the usage
+provider check — run `accounts doctor` for those.
 
 **`setup-transcripts`** performs the guarded conversion a `symlink_shared`
 profile needs: it makes `<config_dir>/<native-store>` a symlink to the shared
@@ -276,7 +277,7 @@ waypoint sessions settings <session-id> --account-profile work --dry-run   # or 
   host profiles; the choice is carried into the session and into any preset you
   save from the form. An account whose profile names a
   [usage provider](usage-providers.md#default-source-from-an-account-profile)
-  fills it into **Usage limits from**, where you can pick another source.
+  fills in the usage limit source.
 - A launch that starts from an open session (**Same as this session**) takes its
   account; the profile's config-dir variable is not inherited (see
   [`launch_env_inheritance.md`](launch_env_inheritance.md)).

@@ -1931,9 +1931,10 @@ def sessions_start(
             "--usage-limit-source",
             help="Rate-limit readout source: 'plugin' (the agent resolver) or "
             "'usage_provider' (a configured provider account). Defaults to the "
-            "preset's, else the spawner's on the same backend, launch target, "
-            "and account profile, else 'plugin'. 'usage_provider' requires "
-            "--usage-provider and --usage-provider-account.",
+            "preset's provider, else the spawner's source on the same backend, "
+            "launch target, and account profile, else the account profile's "
+            "default, else 'plugin'. 'usage_provider' requires --usage-provider "
+            "and --usage-provider-account.",
         ),
     ] = None,
     usage_provider: _UsageProviderOption = None,
@@ -4978,9 +4979,10 @@ def schedule_create(
         str | None,
         typer.Option(
             "--usage-limit-source",
-            help="Rate-limit readout source: 'plugin' (default) or "
-            "'usage_provider' (requires --usage-provider and "
-            "--usage-provider-account).",
+            help="Rate-limit readout source: 'plugin' or 'usage_provider' "
+            "(requires --usage-provider and --usage-provider-account). Defaults "
+            "to the preset's provider, else the account profile's default when "
+            "the schedule fires, else 'plugin'.",
         ),
     ] = None,
     usage_provider: _UsageProviderOption = None,
@@ -6122,7 +6124,7 @@ def accounts_list(
         ),
     ] = None,
 ) -> None:
-    """List configured account/config profiles (redacted; ids, labels, config-dir keys).
+    """List configured account/config profiles, redacted: no paths or keys.
 
     Only agent backends that host profiles (claude_code, codex) appear. With a
     launch target the profiles are target-merged; without one they are the local

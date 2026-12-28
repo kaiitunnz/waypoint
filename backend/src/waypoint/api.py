@@ -251,10 +251,10 @@ def _backend_descriptors(
                 "label": plugin.label,
                 "badges": dict(caps.badges),
                 "default_launch_env": dict(settings.plugin_config(plugin.id).env),
-                # Redacted global account-profile metadata ({id, label,
-                # config_dir_key} only). Non-empty for agent backends that host
-                # profiles (claude_code, codex); empty otherwise. Target-merged
-                # profiles live on GET /api/me per launch target.
+                # Redacted global account-profile metadata. Non-empty for agent
+                # backends that host profiles (claude_code, codex); empty
+                # otherwise. Target-merged profiles live on GET /api/me per launch
+                # target.
                 "account_profiles": redacted_profile_metadata(settings, plugin.id),
                 # The flat ``capabilities`` object stays byte-identical for
                 # existing consumers; the split sub-objects are emitted

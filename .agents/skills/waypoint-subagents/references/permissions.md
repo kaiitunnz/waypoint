@@ -33,8 +33,9 @@ permissive than you, which is the safe baseline.
 
 The child also inherits your **usage limit source** (the rate-limit readout)
 when it shares your backend, launch target, and account profile. Otherwise, or
-when your provider is unavailable, it takes its account profile's default source.
-Pass `--usage-limit-source` to choose it explicitly.
+when your provider is unavailable, it takes its account profile's default source,
+or the plugin readout if there is none. Pass `--usage-limit-source` to choose it
+explicitly.
 
 ## Choosing a different mode
 

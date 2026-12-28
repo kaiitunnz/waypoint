@@ -24,10 +24,14 @@ from claude_tty_transcripts import FedSource
 from test_claude_model_fallback import make_runtime, picked, session_of, switched
 from test_claude_tty_controls import (
     _follow,
+    _launch_runtime,
     _make_session,
     _restart_runtime,
     _stub_lifecycle,
+    _thread_info,
 )
+from waypoint.backends.claude_code.schemas import ClaudeThreadImportRequest
+from waypoint.backends.claude_tty import plugin as plugin_module
 from waypoint.backends.claude_tty import tailer as tailer_module
 from waypoint.backends.claude_tty.auto_switch_back import AutoSwitchBack
 from waypoint.backends.claude_tty.plugin import (
@@ -270,15 +274,17 @@ async def test_no_switch_back_starts_once_shutting_down(tmp_path: Path) -> None:
     assert "s1" not in plugin._switch_backs
 
 
-async def test_every_launch_carries_the_settings(tmp_path: Path) -> None:
+async def test_every_launch_carries_the_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     plugin = ClaudeTtyPlugin()
     _stub_lifecycle(plugin)
     session = _make_session(model="opus")
     runtime, _ = _restart_runtime(session)
     _follow(runtime, session)
 
-    def settings() -> Any:
-        args = runtime._command_for_backend.call_args.args[1]
+    def settings(launched: MagicMock = runtime) -> Any:
+        args = launched._command_for_backend.call_args.args[1]
         return json.loads(args[args.index("--settings") + 1])
 
     await plugin.create_session(
@@ -304,6 +310,37 @@ async def test_every_launch_carries_the_settings(tmp_path: Path) -> None:
     session.status = SessionStatus.EXITED
     await plugin.restore_session(runtime, session)
     assert settings() == {"switchModelsOnFlag": True}
+
+    forking, _ = _launch_runtime()
+    await plugin.fork_session(
+        forking,
+        session,
+        new_session_id="fork-1",
+        title="forked",
+        raw_log=tmp_path / "raw.log",
+        structured_log=tmp_path / "events.jsonl",
+    )
+    assert settings(forking) == {"switchModelsOnFlag": True}
+
+    # A forked side question resumes its own thread.
+    aside, _ = _launch_runtime()
+    await plugin._launch_resumed_pane(
+        aside, session, _make_session(model="opus"), "thread-aside"
+    )
+    assert settings(aside) == {"switchModelsOnFlag": True}
+
+    info = _thread_info("imported")
+    info.cwd = str(tmp_path)
+    monkeypatch.setattr(
+        plugin_module, "find_local_claude_thread", lambda *_args, **_kwargs: info
+    )
+    importing, _ = _launch_runtime()
+    importing._generate_session_id.return_value = "imported-1"
+    importing._session_dir.return_value = tmp_path
+    importing.storage.list_sessions.return_value = []
+    importing.seed_thread_history = AsyncMock(return_value=0)
+    await plugin.import_thread(importing, ClaudeThreadImportRequest(thread_id="i"))
+    assert settings(importing) == {"switchModelsOnFlag": True}
 
 
 async def test_the_timer_off_types_nothing(

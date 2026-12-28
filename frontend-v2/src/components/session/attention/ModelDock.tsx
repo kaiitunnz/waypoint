@@ -45,7 +45,7 @@ export function ModelDock({ session, catalog, agentName, onSession }: ModelDockP
   // Asked before a switch back that restarts or cuts off a turn.
   const question = fallback ? switchBackQuestion(session, catalog, agentName, chosenLabel) : null;
   // The question before a switch back, or after one that could not be picked in place.
-  const { question: asked, ask, answer } = useConfirmation<SwitchBackQuestion>(!session.fallback_model);
+  const { question: asked, ask, answer } = useConfirmation<SwitchBackQuestion>();
   const confirmRestart = useCallback(() => ask(restartQuestion(agentName, chosenLabel)), [ask, agentName, chosenLabel]);
   const { busy, switchBack } = useSessionTuning({
     host,

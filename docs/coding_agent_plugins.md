@@ -1162,10 +1162,11 @@ named with `ANTHROPIC_CUSTOM_MODEL_OPTION` so that the selector lists it. A
 session already running when the setting is turned on is launched with both at
 its next restart, and one with its own `--settings` keeps those instead.
 Waypoint switches back once the session is idle: 30 minutes after the first
-switch, then 1 and 2 hours. A compaction restarts the count, and a session still
-on the other model is then switched back at once. From the fourth switch or
-failed try since a compaction, it waits for the next one. It never restarts a
-session.
+switch, then 1 and 2 hours. A session already on the other model when the setting
+is turned on is switched back once it is idle, without the wait. A compaction
+restarts the count, and a session still on the other model is then switched back
+at once. From the fourth switch or failed try since a compaction, it waits for
+the next one. It never restarts a session.
 
 `/clear` starts a new conversation in a new transcript, whose `derived-from`
 header record names the old thread with `via: "clear"`. After a `/clear` sent

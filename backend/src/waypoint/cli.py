@@ -692,17 +692,13 @@ def _filter_idle(
     return kept
 
 
-def _build_session_tree(
-    sessions: list[dict[str, Any]], root_id: str
-) -> dict[str, Any] | None:
-    """Nested spawn tree rooted at ``root_id``, or ``None`` if it isn't present.
+def _build_session_tree(sessions: list[dict[str, Any]], root_id: str) -> dict[str, Any]:
+    """Nested spawn tree of ``sessions`` rooted at ``root_id``, one of their ids.
 
     Cycle-safe via a visited set so a self-referential or looped
     ``spawner_session_id`` can't recurse forever.
     """
     by_id = {s["id"]: s for s in sessions}
-    if root_id not in by_id:
-        return None
     children_map: dict[str, list[dict[str, Any]]] = {}
     for session in sessions:
         parent = session.get("spawner_session_id")
@@ -1189,22 +1185,12 @@ async def _follow_events_fleet(
     try:
         with WaypointClient(settings) as client:
             extra_ids: list[str] = []
-            if spawned_by or mine:
-                sessions = await asyncio.to_thread(client.list_sessions)
-                if spawned_by:
-                    extra_ids += [
-                        s["id"]
-                        for s in sessions
-                        if s.get("spawner_session_id") == spawned_by
-                    ]
-                if mine:
-                    my_id = os.environ.get("WAYPOINT_SESSION_ID")
-                    if my_id:
-                        extra_ids += [
-                            s["id"]
-                            for s in sessions
-                            if s.get("spawner_session_id") == my_id
-                        ]
+            my_id = os.environ.get("WAYPOINT_SESSION_ID") if mine else None
+            for parent in filter(None, (spawned_by, my_id)):
+                children = await asyncio.to_thread(
+                    client.list_sessions, spawned_by=parent
+                )
+                extra_ids += [s["id"] for s in children]
 
             # Deduplicate while preserving order.
             seen: set[str] = set()
@@ -1443,11 +1429,12 @@ def sessions_tree(
     """Show the spawn subtree rooted at a session (reconstructed from the server)."""
 
     def _run(c: WaypointClient) -> dict[str, Any]:
-        tree = _build_session_tree(c.list_sessions(), session_id)
-        if tree is None:
+        root = c.find_session(session_id)
+        if root is None:
             typer.echo(f"error: no session with id '{session_id}'", err=True)
             raise typer.Exit(code=1)
-        return {"tree": tree}
+        spawned = c.list_sessions(spawned_by=session_id, recursive=True)
+        return {"tree": _build_session_tree([root, *spawned], session_id)}
 
     _emit(_settings_from_ctx(ctx), _run)
 

@@ -978,7 +978,8 @@ at turn time rather than the session's latest setting. That telemetry layer
 normalized event stream, token ledger, and rate-limit snapshots — the only
 per-plugin obligations are populating that model/effort on the record and
 implementing `rate_limit_account` (below) so provider limits attribute to an
-account. A new agent gets the dashboard for free.
+account. A new agent gets the dashboard for free. `rate_limit_account` can be
+called from any thread, so it must only read the snapshot.
 
 ### Context-window rebase (optional)
 

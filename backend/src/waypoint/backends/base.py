@@ -492,6 +492,7 @@ class BackendPlugin(Protocol):
     # rate limits to an account (Claude's org/tier, Codex's email/plan)
     # parse their own ``notes`` into ``(account_key, account_label)`` here;
     # plugins that omit it fall back to a session-scoped dashboard bucket.
+    # It can be called from any thread, so it must only read the snapshot.
     # Kept off the Protocol surface for the same predating-plugin reason.
     #
     # ``default_env: dict[str, str]`` is env the agent runs better with, layered

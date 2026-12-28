@@ -638,18 +638,20 @@ def test_sessions_list_idle_for_filters_client_side(
 def test_sessions_tree_renders_nested(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    asked: list[dict[str, str]] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/sessions" and request.method == "GET":
-            return httpx.Response(
-                200,
-                json={
-                    "sessions": [
-                        {"id": "root", "title": "R", "status": "idle"},
-                        {"id": "a", "spawner_session_id": "root"},
-                        {"id": "b", "spawner_session_id": "a"},
-                    ]
-                },
-            )
+            params = dict(request.url.params)
+            asked.append(params)
+            if params == {"id": "root"}:
+                rows = [{"id": "root", "title": "R", "status": "idle"}]
+            else:
+                rows = [
+                    {"id": "a", "spawner_session_id": "root"},
+                    {"id": "b", "spawner_session_id": "a"},
+                ]
+            return httpx.Response(200, json={"sessions": rows})
         return httpx.Response(404, json={"detail": f"unexpected {request.url.path}"})
 
     def fake_client(settings: Settings, **_: object) -> WaypointClient:
@@ -666,6 +668,7 @@ def test_sessions_tree_renders_nested(
     assert tree["id"] == "root"
     assert tree["children"][0]["id"] == "a"
     assert tree["children"][0]["children"][0]["id"] == "b"
+    assert asked == [{"id": "root"}, {"spawned_by": "root", "recursive": "true"}]
 
 
 def test_sessions_tree_unknown_id_errors(
@@ -673,6 +676,7 @@ def test_sessions_tree_unknown_id_errors(
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/sessions" and request.method == "GET":
+            assert dict(request.url.params) == {"id": "ghost"}
             return httpx.Response(200, json={"sessions": []})
         return httpx.Response(404, json={"detail": f"unexpected {request.url.path}"})
 
@@ -2116,8 +2120,8 @@ def test_events_follow_spawned_by_resolves_sessions(
         seen_ids.append(session_id)
         yield _session_state("exited")
 
-    def fake_list_sessions(self: WaypointClient) -> list[dict]:
-        return all_sessions
+    def fake_list_sessions(self: WaypointClient, spawned_by: str) -> list[dict]:
+        return [s for s in all_sessions if s["spawner_session_id"] == spawned_by]
 
     monkeypatch.setattr(WaypointClient, "stream_session_envelopes", stream)
     monkeypatch.setattr(WaypointClient, "list_sessions", fake_list_sessions)
@@ -2154,8 +2158,8 @@ def test_events_follow_mine_resolves_spawned_sessions(
         seen_ids.append(session_id)
         yield _session_state("exited")
 
-    def fake_list_sessions(self: WaypointClient) -> list[dict]:
-        return all_sessions
+    def fake_list_sessions(self: WaypointClient, spawned_by: str) -> list[dict]:
+        return [s for s in all_sessions if s["spawner_session_id"] == spawned_by]
 
     monkeypatch.setattr(WaypointClient, "stream_session_envelopes", stream)
     monkeypatch.setattr(WaypointClient, "list_sessions", fake_list_sessions)
@@ -2173,6 +2177,45 @@ def test_events_follow_mine_resolves_spawned_sessions(
     )
     assert result.exit_code == 0
     assert seen_ids == ["my-child"]
+
+
+def test_events_follow_takes_both_spawn_filters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WAYPOINT_TOKEN", "t")
+    monkeypatch.setenv("WAYPOINT_SESSION_ID", "me")
+
+    children = {"parent": ["p1", "both"], "me": ["both", "m1"]}
+    asked: list[str] = []
+    seen_ids: list[str] = []
+
+    async def stream(self: WaypointClient, session_id: str) -> AsyncIterator[dict]:
+        seen_ids.append(session_id)
+        yield _session_state("exited")
+
+    def fake_list_sessions(self: WaypointClient, spawned_by: str) -> list[dict]:
+        asked.append(spawned_by)
+        return [{"id": session_id} for session_id in children[spawned_by]]
+
+    monkeypatch.setattr(WaypointClient, "stream_session_envelopes", stream)
+    monkeypatch.setattr(WaypointClient, "list_sessions", fake_list_sessions)
+
+    result = runner.invoke(
+        app,
+        [
+            "--config",
+            str(_config(tmp_path)),
+            "sessions",
+            "events",
+            "--follow",
+            "--spawned-by",
+            "parent",
+            "--mine",
+        ],
+    )
+    assert result.exit_code == 0
+    assert asked == ["parent", "me"]
+    assert seen_ids == ["p1", "both", "m1"]
 
 
 # ── sessions send timeout semantics ──────────────────────────────────────────

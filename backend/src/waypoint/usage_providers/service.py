@@ -123,8 +123,9 @@ class UsageProviderService:
     async def _refresh_provider(
         self, provider: UsageProvider, *, force: bool
     ) -> ProviderRefreshResult:
-        # Coalesce concurrent callers (scheduled loop + manual API) onto one
-        # in-flight refresh rather than issuing a duplicate request.
+        # Concurrent callers (scheduled loop, manual API) share one in-flight
+        # refresh. The observer runs inside it, so one provider's observer passes
+        # never overlap.
         existing = self._inflight.get(provider.id)
         if existing is not None and not existing.done():
             return await existing

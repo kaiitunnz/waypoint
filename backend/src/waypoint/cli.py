@@ -1431,15 +1431,12 @@ def sessions_tree(
     """Show the spawn subtree rooted at a session (reconstructed from the server)."""
 
     def _run(c: WaypointClient) -> dict[str, Any]:
-        sessions: list[dict[str, Any]] = []
-        if (root := c.find_session(session_id)) is not None:
-            spawned = c.list_sessions(spawned_by=session_id, recursive=True)
-            sessions = [root, *spawned]
-        tree = _build_session_tree(sessions, session_id)
-        if tree is None:
+        root = c.find_session(session_id)
+        if root is None:
             typer.echo(f"error: no session with id '{session_id}'", err=True)
             raise typer.Exit(code=1)
-        return {"tree": tree}
+        spawned = c.list_sessions(spawned_by=session_id, recursive=True)
+        return {"tree": _build_session_tree([root, *spawned], session_id)}
 
     _emit(_settings_from_ctx(ctx), _run)
 

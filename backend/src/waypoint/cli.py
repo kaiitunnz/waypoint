@@ -1187,22 +1187,12 @@ async def _follow_events_fleet(
     try:
         with WaypointClient(settings) as client:
             extra_ids: list[str] = []
-            if spawned_by or mine:
-                sessions = await asyncio.to_thread(client.list_sessions)
-                if spawned_by:
-                    extra_ids += [
-                        s["id"]
-                        for s in sessions
-                        if s.get("spawner_session_id") == spawned_by
-                    ]
-                if mine:
-                    my_id = os.environ.get("WAYPOINT_SESSION_ID")
-                    if my_id:
-                        extra_ids += [
-                            s["id"]
-                            for s in sessions
-                            if s.get("spawner_session_id") == my_id
-                        ]
+            my_id = os.environ.get("WAYPOINT_SESSION_ID") if mine else None
+            for parent in filter(None, (spawned_by, my_id)):
+                children = await asyncio.to_thread(
+                    client.list_sessions, spawned_by=parent
+                )
+                extra_ids += [s["id"] for s in children]
 
             # Deduplicate while preserving order.
             seen: set[str] = set()
@@ -1441,7 +1431,11 @@ def sessions_tree(
     """Show the spawn subtree rooted at a session (reconstructed from the server)."""
 
     def _run(c: WaypointClient) -> dict[str, Any]:
-        tree = _build_session_tree(c.list_sessions(), session_id)
+        sessions: list[dict[str, Any]] = []
+        if (root := c.find_session(session_id)) is not None:
+            spawned = c.list_sessions(spawned_by=session_id, recursive=True)
+            sessions = [root, *spawned]
+        tree = _build_session_tree(sessions, session_id)
         if tree is None:
             typer.echo(f"error: no session with id '{session_id}'", err=True)
             raise typer.Exit(code=1)

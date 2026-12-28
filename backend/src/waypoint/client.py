@@ -227,6 +227,13 @@ class WaypointClient:
         ).json()["sessions"]
         return data
 
+    def find_session(self, session_id: str) -> dict[str, Any] | None:
+        """The session with this id, or ``None``; any typed text is safe to pass."""
+        sessions: list[dict[str, Any]] = self._request(
+            "GET", "/api/sessions", params={"id": session_id}
+        ).json()["sessions"]
+        return next((s for s in sessions if s["id"] == session_id), None)
+
     def set_session_tags(
         self,
         session_id: str,

@@ -280,22 +280,7 @@ class ClaudeTtyTransport(TmuxTransport):
                 return SwitchBackOutcome.NOT_READY
             if not await self._pick_model(session.id, pane, target):
                 return SwitchBackOutcome.FAILED
-            fresh = self._runtime.storage.get_session(session.id)
-            if fresh is not None and fresh.fallback_model is not None:
-                await self._runtime.update_session_fields(
-                    session.id, fallback_model=None, resolved_model=None
-                )
-            label = model_label(self._runtime, session.backend, target.model)
-            await self._runtime.record_system_event(
-                session.id,
-                f"Switched back to {label}",
-                metadata=mark_important(
-                    {
-                        "method": "model.switch_back",
-                        "current_model": catalogue_model_id(target.model),
-                    }
-                ),
-            )
+            await self._finish_switch_back(session.id, target.model)
             return SwitchBackOutcome.SWITCHED
 
     async def _pick_model(
@@ -333,6 +318,27 @@ class ClaudeTtyTransport(TmuxTransport):
                 await self._store_pick(session_id, None)
         return picked
 
+    async def _finish_switch_back(self, session_id: str, model: str) -> None:
+        """Record that the session runs ``model``, its chosen one, again."""
+        session = self._runtime.storage.get_session(session_id)
+        if session is None:
+            return
+        if session.fallback_model is not None:
+            await self._runtime.update_session_fields(
+                session_id, fallback_model=None, resolved_model=None
+            )
+        label = model_label(self._runtime, session.backend, model)
+        await self._runtime.record_system_event(
+            session_id,
+            f"Switched back to {label}",
+            metadata=mark_important(
+                {
+                    "method": "model.switch_back",
+                    "current_model": catalogue_model_id(model),
+                }
+            ),
+        )
+
     async def close_interrupted_pick(self, session_id: str) -> None:
         """At boot, finish what a pick this process did not: take the switch the
         pane already reports, else close what the pick left open."""
@@ -348,9 +354,8 @@ class ClaudeTtyTransport(TmuxTransport):
                 if state.get("pressed") and pane_dialog.shows_session_pick(
                     await self.adapter.capture_snapshot(pane), state.get("names", [])
                 ):
-                    await self._runtime.update_session_fields(
-                        session_id, fallback_model=None, resolved_model=None
-                    )
+                    if session.model and session.fallback_model:
+                        await self._finish_switch_back(session_id, session.model)
                 else:
                     await model_picker.close(self.adapter, pane)
             await self._store_pick(session_id, None)

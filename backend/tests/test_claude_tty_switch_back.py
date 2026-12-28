@@ -333,6 +333,7 @@ async def test_boot_finishes_a_pick_the_last_backend_did_not(
     if pressed:
         assert pane.sent == []
         assert session.fallback_model is None
+        assert _notes(runtime)[-1] == "Switched back to Opus 5.6"
     else:
         assert pane.sent == [ESC]
         assert session.fallback_model == "claude-opus-5"

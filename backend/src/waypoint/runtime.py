@@ -1554,7 +1554,8 @@ class SessionRuntime:
         Static checks (config dir, readiness, transcript setup, support) come
         from the shared server-free checklist; a live ``account_matches_expected``
         check is added when the profile declares an ``expected_account_key`` and
-        the target is probeable. A profile with any failing check reports
+        the target is probeable, and a ``usage_provider`` check when it names a
+        provider. A profile with any failing check reports
         ``ok=False`` so the CLI can exit non-zero. Account keys stay out of the
         check details unless ``show_key`` is set (phase-1 redaction rules).
         """
@@ -3568,22 +3569,19 @@ class SessionRuntime:
         plugin refresh). Never sets ``restart`` or touches the agent process.
         """
         self.get_session(session_id)  # 404 if unknown
-        normalized_source, provider_id, account_key = (
-            self.validate_usage_limit_selection(
-                request.usage_limit_source,
-                request.usage_provider_id,
-                request.usage_provider_account_key,
-            )
+        selection = self.validate_usage_limit_selection(
+            request.usage_limit_source,
+            request.usage_provider_id,
+            request.usage_provider_account_key,
         )
         # Persist the selection and clear the prior projection in one write so
         # the UI never shows a stale prior-source snapshot as current.
-        selection = UsageSelection(normalized_source, provider_id, account_key)
         self.storage.update_session(session_id, **selection.stamp())
         self._publish_session_state(session_id)
-        if normalized_source == "usage_provider" and provider_id is not None:
+        if selection.provider_id is not None:
             # Project the cached snapshot immediately (no upstream request).
-            await self._project_cached_provider_usage(provider_id)
-        elif normalized_source == "plugin":
+            await self._project_cached_provider_usage(selection.provider_id)
+        else:
             await self.refresh_rate_limit_usage(session_id)
         return self.get_session(session_id)
 

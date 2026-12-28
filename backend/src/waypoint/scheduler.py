@@ -234,10 +234,9 @@ class Scheduler:
         # Validate a chosen usage-limit source up-front; persist the normalized
         # triple so fire time can re-validate it. One left open is resolved when
         # the schedule fires.
-        choice = request.usage_choice
         usage = (
             PLUGIN_USAGE_SELECTION
-            if choice is None
+            if (choice := request.usage_choice) is None
             else self._runtime.validate_usage_limit_selection(*choice)
         )
         cwd = request.cwd

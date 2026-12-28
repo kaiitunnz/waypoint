@@ -279,9 +279,9 @@ def _overlay_preset(
                 merged[name] = dict(value)
     # The usage selection is a coupled triple: overlaying the provider fields
     # alone could pair an explicit "plugin" source with a preset's provider.
-    # A preset's "plugin" source is not carried: the launch sheet saves it on
-    # every preset, so carrying it would block spawner inheritance and the
-    # profile default.
+    # A preset's "plugin" source is not carried: the launch forms also save it
+    # where no source was chosen, so carrying it would block spawner inheritance
+    # and the profile default.
     if (
         "usage_limit_source" in req_fields
         and "usage_limit_source" not in explicit

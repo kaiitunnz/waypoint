@@ -461,8 +461,9 @@ class Settings(BaseModel):
         for where, configs in scopes:
             for backend, config in configs:
                 for profile_id, profile in account_profiles_of(config).items():
-                    provider_id = profile.usage_provider
-                    if provider_id is not None and provider_id not in known:
+                    if (
+                        provider_id := profile.usage_provider
+                    ) is not None and provider_id not in known:
                         raise ValueError(
                             f"{backend} account profile {profile_id!r}{where} names "
                             f"usage provider {provider_id!r}, which is not "

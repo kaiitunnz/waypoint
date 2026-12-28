@@ -6124,7 +6124,7 @@ def accounts_list(
         ),
     ] = None,
 ) -> None:
-    """List configured account/config profiles, redacted: no paths or keys.
+    """List configured account/config profiles, redacted: no paths or account keys.
 
     Only agent backends that host profiles (claude_code, codex) appear. With a
     launch target the profiles are target-merged; without one they are the local
@@ -6235,8 +6235,8 @@ def accounts_doctor(
     """Diagnose account profiles per backend; exits non-zero on any failing check.
 
     Runs a checklist (config dir, readiness, transcript setup, expected-account
-    match, support) for each profile. Human table by default; ``--json`` emits a
-    machine-readable report.
+    match, support, default usage provider) for each profile. Human table by
+    default; ``--json`` emits a machine-readable report.
     """
 
     def run(c: WaypointClient) -> list[dict[str, Any]]:

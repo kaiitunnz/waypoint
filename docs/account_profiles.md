@@ -133,8 +133,8 @@ copying keeps independent trees and duplicates only the switched thread.
 
 ## Using profiles from the CLI
 
-List the configured profiles (redacted: no paths or keys), optionally scoped to
-a backend or launch target:
+List the configured profiles (redacted: no paths or account keys), optionally
+scoped to a backend or launch target:
 
 ```bash
 waypoint accounts list

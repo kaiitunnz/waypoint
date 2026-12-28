@@ -63,8 +63,7 @@ def resolve_account(
     decide what that means for them (the dashboard buckets it per-session below,
     telemetry ingest skips it instead of minting a per-session pseudo-account).
     """
-    account = _snapshot_account(snapshot, registry)
-    if account is not None:
+    if (account := _snapshot_account(snapshot, registry)) is not None:
         return account
     if verified_account_key is not None:
         return verified_account_key, verified_account_label or verified_account_key

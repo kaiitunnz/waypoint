@@ -1165,6 +1165,16 @@ class Storage:
         return [row["id"] for row in rows]
 
     @_synchronized
+    def list_usage_provider_session_ids(self, provider_id: str) -> list[str]:
+        """Ids of the sessions that select the usage provider ``provider_id``."""
+        rows = self.connection.execute(
+            "SELECT id FROM sessions WHERE usage_limit_source = 'usage_provider' "
+            f"AND usage_provider_id = ? ORDER BY {_SESSION_ORDER}",
+            (provider_id,),
+        ).fetchall()
+        return [row["id"] for row in rows]
+
+    @_synchronized
     def get_sessions_by_ids(self, session_ids: Sequence[str]) -> list[SessionRecord]:
         """Fetch sessions by id in the requested order; unknown ids are skipped."""
         if not session_ids:

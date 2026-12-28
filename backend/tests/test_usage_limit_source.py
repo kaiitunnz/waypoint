@@ -6,6 +6,7 @@ inheritance by derived sessions (`/new`, fork, side-question fork, spawned
 children).
 """
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -300,6 +301,52 @@ async def test_provider_poll_marks_unavailable_when_account_gone(tmp_path) -> No
     assert session.rate_limit_usage.unavailable is True
     # Never substituted plugin data.
     assert session.rate_limit_usage.source == "lumid"
+
+
+async def test_provider_poll_projects_every_session_that_selects_it(tmp_path) -> None:
+    provider = _FakeProvider()
+    runtime, storage = _make_runtime(tmp_path, provider)
+    _session(storage, "idle", **_PROVIDER_FIELDS)
+    _session(storage, "exited", status=SessionStatus.EXITED, **_PROVIDER_FIELDS)
+    _session(storage, "gone", **_STALE_FIELDS)
+    _session(storage, "other", **(_PROVIDER_FIELDS | {"usage_provider_id": "go"}))
+    _session(storage, "plugin")
+
+    await runtime.usage_providers.refresh_one("lumid", force=True)  # type: ignore[union-attr]
+
+    readings = {s.id: s.rate_limit_usage for s in storage.list_sessions()}
+    for session_id in ("idle", "exited"):
+        assert readings[session_id].windows[0].used_percent == 61.9  # type: ignore[union-attr]
+    assert readings["gone"].unavailable is True  # type: ignore[union-attr]
+    assert readings["other"] is None
+    assert readings["plugin"] is None
+
+
+async def test_provider_poll_lets_the_loop_run_between_sessions(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = _FakeProvider()
+    runtime, storage = _make_runtime(tmp_path, provider)
+    for session_id in ("first", "second"):
+        _session(storage, session_id, **_PROVIDER_FIELDS)
+    update = runtime.update_session_fields
+    written: list[str] = []
+
+    def leave_the_provider() -> None:
+        [other] = {"first", "second"} - set(written)
+        storage.update_session(other, usage_limit_source="plugin")
+
+    async def update_then_queue_a_switch(session_id: str, **fields: Any) -> Any:
+        written.append(session_id)
+        asyncio.get_running_loop().call_soon(leave_the_provider)
+        return await update(session_id, **fields)
+
+    monkeypatch.setattr(runtime, "update_session_fields", update_then_queue_a_switch)
+
+    await runtime.usage_providers.refresh_one("lumid", force=True)  # type: ignore[union-attr]
+
+    # The switch ran before the second session was read, so it kept its source.
+    assert len(written) == 1
 
 
 async def test_reconcile_marks_unavailable_when_provider_removed(tmp_path) -> None:

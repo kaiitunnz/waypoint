@@ -3592,9 +3592,15 @@ class SessionRuntime:
         stale/unavailable when its account is missing; never falls back to
         plugin data."""
         by_account = {snap.account_key: snap for snap in buckets}
-        for session in self.storage.list_sessions():
+        # Most of a long history can select one provider, so the loop runs
+        # between sessions. Each is read just before it is written, which keeps a
+        # source switched or a session deleted meanwhile.
+        for session_id in self.storage.list_usage_provider_session_ids(provider_id):
+            await asyncio.sleep(0)
+            session = self.storage.get_session(session_id)
             if (
-                session.usage_limit_source != "usage_provider"
+                session is None
+                or session.usage_limit_source != "usage_provider"
                 or session.usage_provider_id != provider_id
             ):
                 continue

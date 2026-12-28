@@ -5049,6 +5049,22 @@ def test_sessions_settings_asks_when_the_switch_back_needs_a_restart(
     assert payload["applied"] == []
 
 
+def test_sessions_settings_another_conflict_is_not_a_consent_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = _switch_back_handler({})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/sessions/s1/model":
+            return httpx.Response(409, json={"detail": "session is not running"})
+        return base(request)
+
+    result = _switch_back(monkeypatch, handler, tmp_path)
+
+    assert result.exit_code == 1, result.output
+    assert "session is not running" in json.loads(result.stdout)["error"]
+
+
 def test_sessions_settings_restart_allows_the_switch_back_to_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

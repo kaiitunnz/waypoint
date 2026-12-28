@@ -103,10 +103,16 @@ def test_the_one_m_row_is_told_from_its_bare_one() -> None:
     assert _picked_name(shown, "claude-opus-4-6[1m]") == "Opus 4.6 (1M context)"
 
 
-def test_the_default_row_is_never_the_chosen_model() -> None:
-    shown = _selector("Default (recommended) ✔  Opus 5.6 · For complex work")
-
-    assert _picked_name(shown, "opus") is None
+@pytest.mark.parametrize(
+    "row, model",
+    [
+        ("Default (recommended) ✔  Opus 5.6 · For complex work", "opus"),
+        ("Default (recommended)    Custom model (claude-opus-5-6)", "claude-opus-5-6"),
+    ],
+    ids=["by-description", "naming-the-id"],
+)
+def test_the_default_row_is_never_the_chosen_model(row: str, model: str) -> None:
+    assert _picked_name(_selector(row), model) is None
 
 
 def test_rows_keep_their_wrapped_description_and_highlight() -> None:
@@ -297,6 +303,15 @@ def test_the_recovered_screen_reports_the_pick() -> None:
     assert pane_dialog.shows_session_pick(shown, ["opus 5.6"])
     assert not pane_dialog.shows_session_pick(shown, ["sonnet 5.6"])
     assert not pane_dialog.shows_session_pick(screen("ready"), ["opus 5.6"])
+
+
+def test_a_success_above_a_newer_model_command_is_not_this_picks() -> None:
+    lines = screen("model_picked_session_ansi").split("\n")
+    report = next(i for i, line in enumerate(lines) if "for this session only" in line)
+    newer = [lines[report - 1], "  ⎿  Kept model as Opus 5"]
+    shown = "\n".join(lines[: report + 1] + newer + lines[report + 1 :])
+
+    assert not pane_dialog.shows_session_pick(shown, ["opus 5.6"])
 
 
 def test_an_approval_quoting_the_confirmation_is_not_one() -> None:

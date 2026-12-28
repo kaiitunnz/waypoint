@@ -421,7 +421,7 @@ function LaunchSurface({
         spec={form.presetSpec()}
         catalog={catalog}
         profiles={form.caps.accountProfiles}
-        usageProviders={launch.usageProviderOptions}
+        usageProviders={form.usageProviderOptions}
       />
       {sshRetry && activeTarget ? (
         <SshConnectDialog

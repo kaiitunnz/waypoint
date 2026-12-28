@@ -31,17 +31,17 @@ import type {
 } from "../types";
 import {
   pickModel,
-  pickedUsageFields,
   settingsApplyDisabled,
   settingsChanged,
   stagedUsageSelection,
+  usageApplyFields,
   switchesBack,
   transportStaged,
   type ModelPick,
   type SettingsChanged,
 } from "../session/settingsChanged";
 import { settingsErrorMessage, shownApplyError } from "../session/settingsFields";
-import { usageSourceFields, type UsageLimitSourceValue } from "../usageLimitSource";
+import type { UsageLimitSourceValue } from "../usageLimitSource";
 
 // Editing model for an existing (redacted) env key. Its stored value is never
 // fetched or prefilled: the user may keep it, replace it (typing a new value),
@@ -638,6 +638,8 @@ export function useSessionSettings(
       warnings.push(
         "Switching account profile restarts the session under the new profile. For Codex, a thread with no persisted transcript starts fresh.",
       );
+      // The field sits under Advanced, so a change nobody picked is said here.
+      if (usageLimitSourceChanged && !usagePick) warnings.push("The usage limit source follows the new profile.");
     }
 
     let kind: SettingsPlanKind = "none";
@@ -655,6 +657,8 @@ export function useSessionSettings(
     profileChanged,
     session,
     dirty,
+    usageLimitSourceChanged,
+    usagePick,
   ]);
 
   const applyDisabled = settingsApplyDisabled({ loaded, loading, applying, dirty });
@@ -669,6 +673,11 @@ export function useSessionSettings(
     // Freeze the load token so a stray refresh mid-apply can't clobber results.
     const applyToken = ++loadToken.current;
     let anySucceeded = false;
+    const usage = usageApplyFields(usagePick, usageSelection, {
+      replacement: assistantReplacementStaged,
+      profileChanged,
+      usageChanged: usageLimitSourceChanged,
+    });
     try {
       // 1. Title first — a title failure stops before any process-changing work.
       if (titleChanged) {
@@ -691,13 +700,12 @@ export function useSessionSettings(
           throw new Error("assistant controls unavailable");
         }
         const targetBackend = assistantBackend ?? session.backend;
-        const usage = pickedUsageFields(usagePick);
         if (assistantThreadId) {
           await assistantControls.onAttachThread(
             targetBackend,
             assistantThreadId,
             accountProfileId,
-            usage,
+            usage.carried,
           );
         } else {
           const targetTransport = assistantTransport ?? session.transport;
@@ -705,7 +713,7 @@ export function useSessionSettings(
             targetBackend,
             targetTransport,
             accountProfileId,
-            usage,
+            usage.carried,
           );
         }
         return true;
@@ -714,12 +722,9 @@ export function useSessionSettings(
       // 3. The interface switch and all restart-scoped launch changes in one
       //    PATCH.
       if (restartLaunchChanged) {
-        const update: LaunchSettingsUpdate = { restart: true };
+        const update: LaunchSettingsUpdate = { restart: true, ...usage.carried };
         if (transportChanged && transportState) update.transport = transportState;
-        if (profileChanged) {
-          update.account_profile_id = accountProfileId;
-          Object.assign(update, pickedUsageFields(usagePick));
-        }
+        if (profileChanged) update.account_profile_id = accountProfileId;
         if (argsChanged) update.args = stagedArgs;
         if (configChanged) update.config_overrides = stagedConfig;
         if (Object.keys(envPatch.envSet).length > 0) {
@@ -765,9 +770,8 @@ export function useSessionSettings(
       // Usage-limit-source via its own non-restart endpoint. Kept last so an
       // earlier failure never leaves a source switch as the only applied change
       // without the user's other edits.
-      // A profile switch settles the source with it.
-      if (usageLimitSourceChanged && !(restartLaunchChanged && profileChanged)) {
-        const updated = await setUsageLimitSource(host, token, sessionId, usageSourceFields(usageSelection));
+      if (usage.separate) {
+        const updated = await setUsageLimitSource(host, token, sessionId, usage.separate);
         anySucceeded = true;
         setSession(updated);
         onApplied?.(updated);

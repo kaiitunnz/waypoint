@@ -97,9 +97,23 @@ export function stagedUsageSelection(
   return usageAfterProfileSwitch(current, find(opened), find(accountProfileId), options);
 }
 
-// A pick is sent even where it matches the session's own, or the server applies a default over it.
-export function pickedUsageFields(pick: UsageLimitSourceValue | null): UsageSourceFields {
-  return pick ? usageSourceFields(pick) : {};
+export interface UsageApplyFields {
+  // For the request that changes the account profile or replaces the assistant.
+  carried: UsageSourceFields;
+  // For the source's own request, when no such change is applying.
+  separate: Required<UsageSourceFields> | null;
+}
+
+export function usageApplyFields(
+  pick: UsageLimitSourceValue | null,
+  shown: UsageLimitSourceValue,
+  draft: { replacement: boolean; profileChanged: boolean; usageChanged: boolean },
+): UsageApplyFields {
+  if (draft.replacement || draft.profileChanged) {
+    // A pick is sent even where it matches the session's own, or the server applies a default over it.
+    return { carried: pick ? usageSourceFields(pick) : {}, separate: null };
+  }
+  return { carried: {}, separate: draft.usageChanged ? usageSourceFields(shown) : null };
 }
 
 const sameStringList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, index) => value === b[index]);

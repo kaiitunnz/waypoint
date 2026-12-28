@@ -5,12 +5,12 @@ import type { SessionLaunchSettings, SessionRecord } from "../types";
 import { PLUGIN_SELECTION, type UsageLimitSourceValue } from "../usageLimitSource";
 import {
   pickModel,
-  pickedUsageFields,
   settingsApplyDisabled,
   settingsChanged,
   stagedUsageSelection,
   switchesBack,
   transportStaged,
+  usageApplyFields,
   type SettingsDraft,
 } from "./settingsChanged";
 
@@ -190,22 +190,28 @@ describe("usage limit source across a profile switch", () => {
     expect(shown(on("work", LUMID_SELECTION), "home", null, ["me", "you"])).toEqual(LUMID_SELECTION);
   });
 
-  it("keeps a pick over the rule, and sends it with the switch even where it matches the session", () => {
+  it("keeps a pick over the rule", () => {
     expect(shown(on("home"), "work", PLUGIN_SELECTION)).toEqual(PLUGIN_SELECTION);
-    expect(pickedUsageFields(PLUGIN_SELECTION)).toEqual({
-      usage_limit_source: "plugin",
-      usage_provider_id: null,
-      usage_provider_account_key: null,
-    });
-    expect(pickedUsageFields(OCGO_SELECTION)).toEqual({
-      usage_limit_source: "usage_provider",
-      usage_provider_id: "ocgo",
-      usage_provider_account_key: "go",
-    });
   });
 
-  it("leaves the switch to the server without a pick", () => {
-    expect(pickedUsageFields(null)).toEqual({});
+  const unchanged = { replacement: false, profileChanged: false, usageChanged: false };
+  const AGENT_FIELDS = { usage_limit_source: "plugin", usage_provider_id: null, usage_provider_account_key: null };
+  const OCGO_FIELDS = { usage_limit_source: "usage_provider", usage_provider_id: "ocgo", usage_provider_account_key: "go" };
+
+  it.each([{ profileChanged: true }, { replacement: true }])("sends a pick inside the change for %j, even where it matches", (change) => {
+    const draft = { ...unchanged, ...change };
+    // Picking the session's own source leaves it unchanged, and it still has to be said.
+    expect(usageApplyFields(PLUGIN_SELECTION, PLUGIN_SELECTION, draft)).toEqual({ carried: AGENT_FIELDS, separate: null });
+    expect(usageApplyFields(OCGO_SELECTION, OCGO_SELECTION, { ...draft, usageChanged: true })).toEqual({ carried: OCGO_FIELDS, separate: null });
+  });
+
+  it.each([{ profileChanged: true }, { replacement: true }])("leaves the source to the server for %j without a pick", (change) => {
+    expect(usageApplyFields(null, LUMID_SELECTION, { ...unchanged, ...change, usageChanged: true })).toEqual({ carried: {}, separate: null });
+  });
+
+  it("sends a changed source on its own when neither applies", () => {
+    expect(usageApplyFields(OCGO_SELECTION, OCGO_SELECTION, { ...unchanged, usageChanged: true })).toEqual({ carried: {}, separate: OCGO_FIELDS });
+    expect(usageApplyFields(PLUGIN_SELECTION, PLUGIN_SELECTION, unchanged)).toEqual({ carried: {}, separate: null });
   });
 
   it("shows what a new assistant thread starts on while a replacement is staged", () => {

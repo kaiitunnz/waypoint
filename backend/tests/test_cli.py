@@ -3944,6 +3944,52 @@ def test_sessions_set_account_patches_launch_settings(
     assert json.loads(result.stdout)["session"]["account_profile_id"] == "work"
 
 
+@pytest.mark.parametrize(
+    "usage_flags",
+    [
+        ["--usage-limit-source", "plugin"],
+        [
+            "--usage-limit-source",
+            "usage_provider",
+            "--usage-provider",
+            "lumid",
+            "--usage-provider-account",
+            "acct",
+        ],
+    ],
+    ids=["agent-kept-on-purpose", "provider"],
+)
+def test_sessions_settings_sends_a_chosen_source_with_the_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, usage_flags: list[str]
+) -> None:
+    # The session already reads the agent's own numbers, so "plugin" matches it;
+    # sent apart or not at all, the new profile's default would replace it.
+    state: dict[str, Any] = {}
+    monkeypatch.setattr(
+        "waypoint.cli.WaypointClient",
+        _fake_client_factory(_launch_capable_handler(state)),
+    )
+    result = runner.invoke(
+        app,
+        [
+            "--config",
+            str(_config(tmp_path)),
+            "sessions",
+            "settings",
+            "s1",
+            "--account-profile",
+            "work",
+            *usage_flags,
+            "--restart",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    body = state["patch_body"]
+    assert body["account_profile_id"] == "work"
+    assert body["usage_limit_source"] == usage_flags[1]
+    assert "usage_body" not in state
+
+
 def test_sessions_set_account_without_restart_refuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

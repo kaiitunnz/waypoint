@@ -46,8 +46,8 @@ class AccountProfileConfig(BaseModel):
     transcript_policy: TranscriptPolicy = "require_existing"
     shared_transcript_dir: str | None = None
     expected_account_key: str | None = None
-    # The ``usage_providers`` id every session on this profile reads its rate
-    # limits from. The provider has to report exactly one account.
+    # The ``usage_providers`` id new sessions on this profile start on as their
+    # rate-limit source, while the provider reports exactly one account.
     usage_provider: str | None = None
 
     @model_validator(mode="after")
@@ -60,6 +60,13 @@ class AccountProfileConfig(BaseModel):
                 "transcript_policy 'symlink_shared' requires 'shared_transcript_dir'"
             )
         return self
+
+
+def account_profiles_of(config: BaseModel) -> dict[str, AccountProfileConfig]:
+    """The account profiles of a global or launch-target plugin config."""
+    # ``account_profiles`` lives only on the agent config subclasses; the
+    # getattr default covers configs that don't host it.
+    return dict(getattr(config, "account_profiles", {}))
 
 
 class PluginConfig(BaseModel):

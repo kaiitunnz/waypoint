@@ -343,12 +343,37 @@ class UsageSelection(NamedTuple):
     account_key: str | None
 
     @classmethod
-    def of(cls, obj: "SessionRecord | SessionCreateRequest") -> Self:
+    def of(
+        cls,
+        obj: "SessionRecord | SessionCreateRequest | ScheduleCreateRequest | ScheduledSessionRecord",
+    ) -> Self:
         return cls(
             obj.usage_limit_source,
             obj.usage_provider_id,
             obj.usage_provider_account_key,
         )
+
+    @classmethod
+    def requested(
+        cls,
+        obj: "LaunchSettingsUpdateRequest | AssistantResetRequest | AssistantAttachRequest",
+    ) -> Self | None:
+        """The selection a change request names, or ``None`` where it names none."""
+        if (
+            obj.usage_limit_source is None
+            and obj.usage_provider_id is None
+            and obj.usage_provider_account_key is None
+        ):
+            return None
+        return cls(
+            obj.usage_limit_source or "plugin",
+            obj.usage_provider_id,
+            obj.usage_provider_account_key,
+        )
+
+    def as_fields(self) -> dict[str, Any]:
+        """The record and request fields that carry this selection."""
+        return dict(zip(USAGE_SELECTION_FIELDS, self, strict=True))
 
 
 PLUGIN_USAGE_SELECTION = UsageSelection("plugin", None, None)
@@ -704,13 +729,15 @@ class LoginResponse(BaseModel):
 class AccountProfileMeta(BaseModel):
     """Public, redacted account-profile metadata.
 
-    Display id/label plus the config-dir env var key the profile maps to. Never
-    carries the config-dir path, expected account key, or transcript policy.
+    Display id/label, the config-dir env var key the profile maps to, and the
+    usage provider new sessions on it default to. Never carries the config-dir
+    path, expected account key, or transcript policy.
     """
 
     id: str
     label: str
     config_dir_key: str
+    usage_provider: str | None = None
 
 
 class AccountProbeResult(BaseModel):
@@ -824,6 +851,11 @@ class AssistantResetRequest(BaseModel):
     model: str | None = None
     effort: str | None = None
     permission_mode: str | None = None
+    # A usage limit source chosen for the new thread. Without one it keeps the
+    # current source on the same agent account, else takes its profile's default.
+    usage_limit_source: UsageLimitSource | None = None
+    usage_provider_id: str | None = None
+    usage_provider_account_key: str | None = None
 
 
 class AssistantAttachRequest(BaseModel):
@@ -834,6 +866,10 @@ class AssistantAttachRequest(BaseModel):
     launch_target_id: str | None = None
     # The profile that owns the thread being imported.
     account_profile_id: str | None = None
+    # A chosen usage limit source; without one the profile's default applies.
+    usage_limit_source: UsageLimitSource | None = None
+    usage_provider_id: str | None = None
+    usage_provider_account_key: str | None = None
 
 
 PresetName = Annotated[str, StringConstraints(min_length=1, strip_whitespace=True)]
@@ -1630,6 +1666,9 @@ class LaunchSettingsUpdateRequest(BaseModel):
     ``account_profile_id`` is set it owns the config-dir env key (any value for
     that key in ``env_set`` is dropped). ``restart`` must be true for a running
     session in phase 1.
+
+    The usage fields choose the usage limit source along with the change.
+    Without them a profile change takes the new profile's default.
     """
 
     # When set and different from the session's current transport, the session
@@ -1642,6 +1681,9 @@ class LaunchSettingsUpdateRequest(BaseModel):
     config_overrides: list[str] | None = None
     env_set: dict[str, str] = Field(default_factory=dict)
     env_unset: list[str] = Field(default_factory=list)
+    usage_limit_source: UsageLimitSource | None = None
+    usage_provider_id: str | None = None
+    usage_provider_account_key: str | None = None
     restart: bool = False
 
 
@@ -1885,6 +1927,9 @@ class ScheduledSessionRecord(BaseModel):
     usage_limit_source: UsageLimitSource = "plugin"
     usage_provider_id: str | None = None
     usage_provider_account_key: str | None = None
+    # Whether the source was chosen. A schedule that left it open launches on
+    # whatever its account profile defaults to when it fires.
+    usage_limit_source_explicit: bool = False
 
 
 class ScheduleCreateRequest(BaseModel):

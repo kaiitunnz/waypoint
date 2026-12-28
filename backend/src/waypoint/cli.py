@@ -2742,7 +2742,11 @@ def _build_settings_plan(
     # ── usage-limit source ──────────────────────────────────────────────────
     usage: tuple[str, str | None, str | None] | None = None
     usage_changed = False
-    if opts.usage_source is not None:
+    # A profile switch settles the source, so a chosen one travels with it, even
+    # one equal to the current: the server would otherwise apply the new
+    # profile's default.
+    usage_with_profile = profile_field_changed and opts.usage_source is not None
+    if opts.usage_source is not None and not usage_with_profile:
         candidate = (
             opts.usage_source,
             opts.usage_provider_id,
@@ -2763,6 +2767,12 @@ def _build_settings_plan(
             launch_update["transport"] = opts.transport
         if profile_field_changed:
             launch_update["account_profile_id"] = opts.account_profile_id
+        if usage_with_profile:
+            launch_update["usage_limit_source"] = opts.usage_source
+            launch_update["usage_provider_id"] = opts.usage_provider_id
+            launch_update["usage_provider_account_key"] = (
+                opts.usage_provider_account_key
+            )
         if args_changed:
             launch_update["args"] = opts.args
         if config_changed:

@@ -2888,10 +2888,10 @@ const ReplyComposer = memo(function ReplyComposer({
                   <span className="switch-thumb" />
                 </button>
               </div>
-              {tuning.hasPending ? (
+              {tuning.hasPending && session ? (
                 <div className="composer-tune-restart">
                   <p>
-                    Restart {switchBackCost && session ? agentLabel(session, catalog) : "Claude"} with{" "}
+                    Restart {agentLabel(session, catalog)} with{" "}
                     <strong>{restartLabel}</strong>?{" "}
                     {switchBackCost ??
                       "The current turn is interrupted and the session resumes with the new settings."}

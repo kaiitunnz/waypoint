@@ -547,6 +547,9 @@ class TelemetryIngester:
                         source=rate_limit_usage.source,
                         session_id=session.id,
                         occurred_at=rate_limit_usage.updated_at,
+                        # Sessions on one config dir share a reading, so a copy
+                        # that names the group replaces one that does not.
+                        revision=0 if profile_label is None else 1,
                         dims=dims,
                         account_key=account_key,
                         account_label=account_label,

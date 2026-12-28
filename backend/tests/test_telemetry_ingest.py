@@ -1192,9 +1192,12 @@ def _limit_headings(
     registry: BackendRegistry,
     backend: str,
     sessions: Sequence[tuple[str, str | None]],
+    shared_reading: bool = False,
 ) -> list[str | None]:
     """The limit headings after one reading of the saved login from each
-    ``(profile name, account the profile signs in as)`` session."""
+    ``(profile name, account the profile signs in as)`` session.
+
+    Sessions on one config dir are handed the same cached reading."""
     ingester = TelemetryIngester(storage, registry)
     now = datetime.now(UTC)
     for index, (profile, signs_in_as) in enumerate(sessions):
@@ -1211,7 +1214,7 @@ def _limit_headings(
             {
                 "rate_limit_usage": SessionRateLimitUsage(
                     source=backend,
-                    updated_at=now - timedelta(minutes=index),
+                    updated_at=now - timedelta(minutes=0 if shared_reading else index),
                     windows=[UsageWindow(id="w", label="Weekly", used_percent=74.0)],
                     notes=_SAVED_LOGINS[backend][1],
                 )
@@ -1233,8 +1236,13 @@ def _limit_headings(
 
 @pytest.mark.parametrize("backend", sorted(_SAVED_LOGINS))
 @pytest.mark.parametrize("token_first", [False, True])
+@pytest.mark.parametrize("shared_reading", [False, True])
 def test_limit_group_is_named_by_the_profile_that_signs_in_as_its_account(
-    tmp_path: Path, registry: BackendRegistry, backend: str, token_first: bool
+    tmp_path: Path,
+    registry: BackendRegistry,
+    backend: str,
+    token_first: bool,
+    shared_reading: bool,
 ) -> None:
     login = [("Personal", _SAVED_LOGINS[backend][0])] * 2
     token = [("Lumid token", f"{backend}:token:lum.id:abc")] * 5
@@ -1244,6 +1252,7 @@ def test_limit_group_is_named_by_the_profile_that_signs_in_as_its_account(
         registry,
         backend,
         token + login if token_first else login + token,
+        shared_reading,
     )
 
     assert headings == ["Personal"]

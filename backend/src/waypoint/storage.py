@@ -74,7 +74,6 @@ from waypoint.schemas import (
     TokenUsageRecord,
     WakeSubscription,
 )
-from waypoint.session_list_cache import SessionListCache, SessionListEntry
 from waypoint.telemetry.store import TelemetryStore
 from waypoint.usage_providers.store import UsageProviderStore
 
@@ -119,6 +118,10 @@ _LIVE_SESSION_STATUSES = tuple(
 # be spelled literally, not bound, for SQLite to match the index's WHERE clause.
 _HISTORY_PREDICATE = "status = 'exited' AND pinned_at IS NULL"
 _HISTORY_TABLE = "sessions INDEXED BY idx_sessions_history"
+
+# The order every session list is read in. ``rowid`` settles ties, so a filtered
+# list keeps the full list's order.
+_SESSION_ORDER = "last_event_at DESC, created_at DESC, rowid DESC"
 
 # ``latest_todo_event_id`` of a session with no task list; NULL is a session not
 # yet searched.
@@ -421,9 +424,6 @@ class Storage:
         self.context_watches = ContextWatchStore(self.connection, self._lock)
         self._session_write_listeners: list[SessionWriteListener] = []
         self._init_db()
-        self._session_list = SessionListCache(
-            self.connection, self.context_watches, self.get_sessions_by_ids
-        )
 
     def _init_db(self) -> None:
         self.connection.executescript("""
@@ -1009,14 +1009,46 @@ class Storage:
     @_synchronized
     def list_sessions(self) -> list[SessionRecord]:
         rows = self.connection.execute(
-            "SELECT * FROM sessions ORDER BY last_event_at DESC, created_at DESC"
+            f"SELECT * FROM sessions ORDER BY {_SESSION_ORDER}"
         ).fetchall()
         return [self._session_from_row(row) for row in rows]
 
-    @_synchronized
-    def list_session_entries(self) -> list[SessionListEntry]:
-        """``list_sessions`` as encoded JSON, re-encoding only changed sessions."""
-        return self._session_list.entries()
+    def read_sessions(
+        self, spawned_by: str | None = None, recursive: bool = False
+    ) -> Iterator[SessionRecord]:
+        """Sessions in ``list_sessions`` order, without holding the storage lock.
+
+        The read grows with history, so consume it in a worker thread: the query
+        runs when the first record is taken, and each record is built as it is
+        taken. A caller that keeps no record holds off a full garbage collection,
+        which would stall the event loop from any thread.
+
+        ``spawned_by`` keeps that session's children, or with ``recursive`` its
+        whole spawn subtree, never the session itself.
+        """
+        cte = where = ""
+        params: list[str] = []
+        if spawned_by is not None and recursive:
+            # UNION drops a session already found, which ends a spawn loop.
+            cte = (
+                "WITH RECURSIVE subtree(id) AS ("
+                "SELECT id FROM sessions WHERE spawner_session_id = ? "
+                "UNION SELECT child.id FROM subtree JOIN sessions AS child "
+                "ON child.spawner_session_id = subtree.id) "
+            )
+            # ``id IN``: joining from ``subtree`` scans the whole table.
+            where = "WHERE id IN (SELECT id FROM subtree) AND id != ?"
+            params = [spawned_by, spawned_by]
+        elif spawned_by is not None:
+            where = "WHERE spawner_session_id = ?"
+            params = [spawned_by]
+        with self._reader() as reader:
+            rows = reader.execute(
+                f"{cte}SELECT * FROM sessions {where} ORDER BY {_SESSION_ORDER}",
+                params,
+            ).fetchall()
+        for row in rows:
+            yield self._session_from_row(row)
 
     @_synchronized
     def list_live_sessions(self) -> list[SessionRecord]:
@@ -1076,6 +1108,18 @@ class Storage:
         )
         return [self._session_from_row(row) for row in rows], has_more, next_cursor
 
+    @contextmanager
+    def _reader(self) -> Iterator[sqlite3.Connection]:
+        """A private read-only connection, for a read too long to hold the lock.
+
+        WAL lets it read beside the shared connection's writes, and it sees every
+        write committed before its query.
+        """
+        uri = f"{self.database_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as reader:
+            reader.row_factory = sqlite3.Row
+            yield reader
+
     def history_search_rows(
         self, columns: Sequence[str], exclude_sources: Sequence[str] = ()
     ) -> list[dict[str, Any]]:
@@ -1083,8 +1127,7 @@ class Storage:
 
         Only plain columns are read so a search pass never decodes the JSON
         blobs or validates full records for rows that don't match. The scan
-        grows with history, so it reads on its own read-only connection (WAL
-        allows concurrent readers) instead of holding the shared lock.
+        grows with history, so it does not hold the shared lock.
         """
         with self._lock:
             known = self._session_columns()
@@ -1093,9 +1136,7 @@ class Storage:
             if required not in selected:
                 selected.append(required)
         where, params = _history_where(exclude_sources)
-        uri = f"{self.database_path.resolve().as_uri()}?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True)) as reader:
-            reader.row_factory = sqlite3.Row
+        with self._reader() as reader:
             rows = reader.execute(
                 f"SELECT {', '.join(selected)} FROM {_HISTORY_TABLE} WHERE {where} "
                 "ORDER BY last_event_at DESC, id DESC",

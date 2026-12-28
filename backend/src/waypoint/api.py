@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import mimetypes
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -142,7 +142,6 @@ from waypoint.schemas import (
     WakeRegisterRequest,
     WakeSubscriptionListResponse,
 )
-from waypoint.session_list_cache import SessionListEntry
 from waypoint.session_search import SearchBudgetExceeded
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import (
@@ -203,27 +202,19 @@ def session_matches_tag_filters(tags: dict[str, str], filters: list[str]) -> boo
     return True
 
 
-def _descendant_ids(
-    sessions: Sequence[SessionRecord] | Sequence[SessionListEntry], root_id: str
-) -> set[str]:
-    """Ids of every transitive descendant of ``root_id`` (excluding the root).
+def _session_list_response(
+    storage: Storage, spawned_by: str | None, recursive: bool, tags: list[str] | None
+) -> Response:
+    """``{"sessions": [...]}`` for the list filters. Call off the event loop.
 
-    Walks the ``spawner_session_id`` parent pointers with a visited set so a
-    cycle or an orphaned subtree can't loop forever.
+    Records are encoded as they are read, each as FastAPI encodes a returned
+    value.
     """
-    children: dict[str, list[str]] = {}
-    for session in sessions:
-        if session.spawner_session_id is not None:
-            children.setdefault(session.spawner_session_id, []).append(session.id)
-    found: set[str] = set()
-    queue = list(children.get(root_id, []))
-    while queue:
-        current = queue.pop()
-        if current in found or current == root_id:
-            continue
-        found.add(current)
-        queue.extend(children.get(current, []))
-    return found
+    sessions = storage.read_sessions(spawned_by=spawned_by, recursive=recursive)
+    if tags:
+        sessions = (s for s in sessions if session_matches_tag_filters(s.tags, tags))
+    body = ",".join(session.model_dump_json() for session in sessions)
+    return Response(f'{{"sessions":[{body}]}}', media_type="application/json")
 
 
 def _backend_descriptors(
@@ -518,17 +509,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if session_id:
             records = context.runtime.storage.get_sessions_by_ids(session_id)
             return {"sessions": [record.model_dump(mode="json") for record in records]}
-        entries = context.runtime.storage.list_session_entries()
-        if spawned_by is not None:
-            if recursive:
-                wanted = _descendant_ids(entries, spawned_by)
-                entries = [e for e in entries if e.id in wanted]
-            else:
-                entries = [e for e in entries if e.spawner_session_id == spawned_by]
-        if tag:
-            entries = [e for e in entries if session_matches_tag_filters(e.tags, tag)]
-        body = ",".join(entry.encoded for entry in entries)
-        return Response(f'{{"sessions":[{body}]}}', media_type="application/json")
+        return await asyncio.to_thread(
+            _session_list_response,
+            context.runtime.storage,
+            spawned_by,
+            recursive,
+            tag,
+        )
 
     # Literal path registered before ``/api/sessions/{session_id}``.
     @app.get("/api/sessions/history")

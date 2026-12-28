@@ -1,5 +1,5 @@
-"""Recursive spawn-tree and idle helpers: the API descendant walk and route,
-plus the CLI-side duration parser, idle filter, and tree builder."""
+"""Recursive spawn-tree and idle helpers: the recursive list route, plus the
+CLI-side duration parser, idle filter, and tree builder."""
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -9,7 +9,7 @@ import httpx
 import pytest
 import typer
 
-from waypoint.api import _descendant_ids, create_app
+from waypoint.api import create_app
 from waypoint.cli import _build_session_tree, _filter_idle, _parse_duration
 from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 from waypoint.settings import Settings
@@ -31,25 +31,6 @@ def _record(sid: str, parent: str | None) -> SessionRecord:
         structured_log_path="/tmp/events.jsonl",
         spawner_session_id=parent,
     )
-
-
-def test_descendant_ids_collects_transitively() -> None:
-    sessions = [
-        _record("root", None),
-        _record("a", "root"),
-        _record("b", "a"),
-        _record("c", "root"),
-        _record("unrelated", None),
-    ]
-    assert _descendant_ids(sessions, "root") == {"a", "b", "c"}
-    assert _descendant_ids(sessions, "a") == {"b"}
-    assert _descendant_ids(sessions, "leaf-missing") == set()
-
-
-def test_descendant_ids_survives_a_cycle() -> None:
-    # x -> y -> x is a pathological loop; the walk must terminate.
-    sessions = [_record("x", "y"), _record("y", "x")]
-    assert _descendant_ids(sessions, "x") == {"y"}
 
 
 def test_parse_duration_units() -> None:

@@ -22,9 +22,9 @@ from waypoint.backends.claude_tty import pane_dialog
 from waypoint.backends.tmux.adapter import TmuxAdapter
 from waypoint.schemas import find_model_option
 
-# The session's ``transport_state`` key held while Waypoint picks a model: the
-# names Claude may report for it, so the transcript's record of the pick is known
-# as Waypoint's own.
+# The session's ``transport_state`` key held from the start of a pick until the
+# transcript accounts for it: the names Claude may report for the model, and
+# whether the key that picks was sent. It marks the pick as Waypoint's own.
 STATE_KEY = "model_pick"
 
 # The wait between reads of the pane.
@@ -121,7 +121,9 @@ def pick_names(target: ModelTarget, row: pane_dialog.ModelRow | None) -> list[st
 def is_own_pick(state: Any, label: str) -> bool:
     """Whether ``label``, from a transcript's record of a pick, is the one
     ``state`` says Waypoint made."""
-    names = state.get("names") if isinstance(state, dict) else None
+    if not isinstance(state, dict) or not state.get("pressed"):
+        return False
+    names = state.get("names")
     return isinstance(names, list) and label.strip().casefold() in names
 
 
@@ -215,10 +217,12 @@ async def pick_for_session(
     return False
 
 
-async def close(adapter: TmuxAdapter, pane: str) -> None:
+async def close(adapter: TmuxAdapter, pane: str) -> bool:
     """Close the selector or confirmation a pick left open, and delete its command
     from the input box. Esc goes to those screens alone: on any other it would
-    reject a dialog or interrupt a turn."""
+    reject a dialog or interrupt a turn. Returns whether it closed one, which
+    Claude records in the transcript."""
+    closed = False
     clean = 0
     for _ in range(_CLOSE_ROUNDS):
         screen = await adapter.capture_snapshot(pane)
@@ -227,10 +231,12 @@ async def close(adapter: TmuxAdapter, pane: str) -> None:
             pane_dialog.PaneScreen.EFFORT_POPUP,
         ) or pane_dialog.shows_switch_confirm(screen):
             clean = 0
+            closed = True
             await adapter.send_bytes(pane, _ESC)
         elif _holds_command(screen):
             clean = 0
             await adapter.send_bytes(pane, _DELETE_ROW)
         elif (clean := clean + 1) >= _CLEAN_READS:
-            return
+            break
         await asyncio.sleep(POLL_SECONDS)
+    return closed

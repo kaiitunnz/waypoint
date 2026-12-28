@@ -63,6 +63,19 @@ def restart(monkeypatch: pytest.MonkeyPatch) -> Iterator[AsyncMock]:
     yield mock
 
 
+def _selector_closed() -> list[dict[str, Any]]:
+    """What Claude records when its ``/model`` selector closes without a pick."""
+    return [
+        {"type": "system", "subtype": "local_command", "content": content}
+        for content in (
+            "<command-name>/model</command-name>\n            "
+            "<command-message>model</command-message>\n            "
+            "<command-args></command-args>",
+            "<local-command-stdout>Kept model as `Sonnet 5`</local-command-stdout>",
+        )
+    ]
+
+
 def _notes(runtime: SessionRuntime) -> list[str]:
     return [event.text for event in runtime.storage.list_events("s1")]
 
@@ -108,15 +121,24 @@ async def test_switching_back_keeps_the_chosen_model_id(
     assert any(note.startswith("Switched back to ") for note in _notes(runtime))
 
 
+@pytest.mark.parametrize(
+    "marker",
+    [
+        {"names": ["opus 5.6"], "pressed": True},
+        # The key that picks was never sent, so the report is not of this pick.
+        {"names": ["sonnet 5.6"], "pressed": False},
+    ],
+    ids=["another-name", "not-pressed"],
+)
 async def test_a_pick_by_hand_still_becomes_the_chosen_model(
-    tmp_path: Path,
+    marker: dict[str, Any], tmp_path: Path
 ) -> None:
     runtime = _switched(tmp_path, "opus[1m]")
     await runtime.update_session_fields(
         "s1",
         transport_state={
             **session_of(runtime).transport_state,
-            model_picker.STATE_KEY: {"names": ["opus 5.6"], "pressed": True},
+            model_picker.STATE_KEY: marker,
         },
     )
 
@@ -194,6 +216,10 @@ async def test_a_model_the_selector_lacks_closes_it_and_needs_a_restart(
 
     assert refused.value.attempted
     assert pane.sent == [b"/model ", ENTER, ESC]
+    # Claude's account of the closed selector is left out of the transcript.
+    before = _notes(runtime)
+    await _read(runtime, *_selector_closed())
+    assert _notes(runtime) == before
     session = session_of(runtime)
     assert model_picker.STATE_KEY not in session.transport_state
     assert (session.model, session.fallback_model) == (
@@ -204,6 +230,29 @@ async def test_a_model_the_selector_lacks_closes_it_and_needs_a_restart(
 
     await runtime.set_model("s1", "claude-sonnet-5-5")
     restart.assert_awaited_once()
+
+
+async def test_a_selector_closed_by_hand_is_still_noted(tmp_path: Path) -> None:
+    runtime = _switched(tmp_path)
+
+    await _read(runtime, *_selector_closed())
+
+    assert _notes(runtime)[-1] == "Kept model as `Sonnet 5`"
+
+
+async def test_a_selector_that_never_opens_leaves_no_mark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: AsyncMock
+) -> None:
+    runtime = _switched(tmp_path)
+    pane = attach(monkeypatch, runtime, FakePane(opens=False))
+
+    with pytest.raises(RestartRequiredError) as refused:
+        await runtime.set_model("s1", "opus", allow_restart=False)
+
+    # Claude records nothing, so no later record would clear the mark.
+    assert refused.value.attempted
+    assert ESC not in pane.sent
+    assert model_picker.STATE_KEY not in session_of(runtime).transport_state
 
 
 async def test_two_switch_backs_pick_once(

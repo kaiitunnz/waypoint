@@ -40,6 +40,8 @@ from waypoint.backends.claude_tty.dialog_watch import DialogWatcher, pane_target
 from waypoint.backends.claude_tty.normalize import (
     SYNTHETIC_MODEL_ID,
     TranscriptNormalizer,
+    is_model_command_record,
+    is_model_kept_record,
     picked_model,
     typed_prompt,
 )
@@ -297,6 +299,8 @@ class TranscriptTailer:
                 await self._maybe_observe_model(record)
             if not quiet:
                 await self._maybe_observe_model_choice(record)
+                if await self._is_own_closed_selector(record):
+                    continue
             for ev in self._normalizer.process_record(record):
                 if ev.kind is EventKind.STATUS_UPDATE and ev.status is not None:
                     if not quiet:
@@ -488,6 +492,20 @@ class TranscriptTailer:
             updates["resolved_model"] = catalogue_model_id(model)
         await self._runtime.update_session_fields(self._session_id, **updates)
         await self._forget_pick()
+
+    async def _is_own_closed_selector(self, record: dict[str, Any]) -> bool:
+        """Whether ``record`` is Claude's account of a ``/model`` selector that
+        Waypoint opened and closed without a pick, which the transcript view
+        leaves out."""
+        if record.get("subtype") != "local_command":
+            return False
+        session = self._runtime.storage.get_session(self._session_id)
+        if session is None or model_picker.STATE_KEY not in session.transport_state:
+            return False
+        if is_model_kept_record(record):
+            await self._forget_pick()
+            return True
+        return is_model_command_record(record)
 
     async def _forget_pick(self) -> None:
         """Drop the names of a pick of Waypoint's once it has been reported, or

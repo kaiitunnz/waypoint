@@ -1126,8 +1126,9 @@ unchanged.
   lands on.
 - The row is found by Claude's own name for the model, or by its id in a "Custom
   model" row, never by a configured label. The "Default" row is never picked.
-- A pick that fails closes only the selector or confirmation it opened. A backend
-  restarted during a pick closes it as it restores the session.
+- A pick that fails closes only the selector or confirmation it opened, and
+  Claude's record of that is left out of the transcript view. A backend restarted
+  during a pick closes it as it restores the session.
 - The selector lists the aliases' models, and another one only while it runs.
 - `POST /api/sessions/{id}/model` with `"allow_restart": false` answers `409`
   `restart-required` where the change would restart the session: a turn is

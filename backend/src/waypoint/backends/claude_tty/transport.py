@@ -324,10 +324,12 @@ class ClaudeTtyTransport(TmuxTransport):
         except TmuxError:
             picked = False
         if not picked:
+            closed = False
             with suppress(TmuxError):
-                await model_picker.close(self.adapter, pane)
-            # A pick key that was sent may still be reported in the transcript.
-            if not pressed:
+                closed = await model_picker.close(self.adapter, pane)
+            # Claude may still report a sent pick key, and records a selector it
+            # closed; the tailer drops the marker as it reads either.
+            if not (closed or pressed):
                 await self._store_pick(session_id, None)
         return picked
 

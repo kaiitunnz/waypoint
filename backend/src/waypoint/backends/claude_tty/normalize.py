@@ -699,6 +699,24 @@ def picked_model(record: dict[str, Any]) -> str | None:
     return match[1]
 
 
+def is_model_command_record(record: dict[str, Any]) -> bool:
+    """Whether a record is the ``/model`` line Claude writes as its selector
+    closes without a pick."""
+    match record:
+        case {"type": "system", "subtype": "local_command", "content": str(content)}:
+            return _typed_command(content) == "/model"
+    return False
+
+
+def is_model_kept_record(record: dict[str, Any]) -> bool:
+    """Whether a record says the ``/model`` selector closed with the model
+    kept."""
+    match record:
+        case {"type": "system", "subtype": "local_command", "content": str(content)}:
+            return content.startswith("<local-command-stdout>Kept model as ")
+    return False
+
+
 def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:
     """The input line a transcript record shows the TUI took, else None.
 

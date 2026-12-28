@@ -170,9 +170,9 @@ async def test_a_model_the_selector_lacks_is_left_for_close(
     pane = attach(monkeypatch, runtime, FakePane("model_picker_default", cursor=0))
 
     picked, pressed = await _pick(runtime, "claude-sonnet-5-5")
-    await model_picker.close(runtime.tmux, "%0")
+    closed = await model_picker.close(runtime.tmux, "%0")
 
-    assert (picked, pressed) == (False, [])
+    assert (picked, pressed, closed) == (False, [], True)
     assert pane.sent == [b"/model ", ENTER, ESC]
     assert pane.state == "idle"
 
@@ -184,9 +184,9 @@ async def test_a_selector_that_never_opens_leaves_no_command(
     pane = attach(monkeypatch, runtime, FakePane(opens=False))
 
     picked, _ = await _pick(runtime)
-    await model_picker.close(runtime.tmux, "%0")
+    closed = await model_picker.close(runtime.tmux, "%0")
 
-    assert not picked
+    assert (picked, closed) == (False, False)
     assert pane.sent == [b"/model ", ENTER, b"\x15"]
     assert pane.state == "idle"
 

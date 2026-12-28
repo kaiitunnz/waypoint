@@ -63,15 +63,18 @@ def restart(monkeypatch: pytest.MonkeyPatch) -> Iterator[AsyncMock]:
     yield mock
 
 
-def _selector_closed() -> list[dict[str, Any]]:
-    """What Claude records when its ``/model`` selector closes without a pick."""
+_KEPT = "Kept model as `Sonnet 5`"
+
+
+def _model_command(outcome: str = _KEPT) -> list[dict[str, Any]]:
+    """What Claude records when ``/model`` ends without a pick."""
     return [
         {"type": "system", "subtype": "local_command", "content": content}
         for content in (
             "<command-name>/model</command-name>\n            "
             "<command-message>model</command-message>\n            "
             "<command-args></command-args>",
-            "<local-command-stdout>Kept model as `Sonnet 5`</local-command-stdout>",
+            f"<local-command-stdout>{outcome}</local-command-stdout>",
         )
     ]
 
@@ -218,7 +221,7 @@ async def test_a_model_the_selector_lacks_closes_it_and_needs_a_restart(
     assert pane.sent == [b"/model ", ENTER, ESC]
     # Claude's account of the closed selector is left out of the transcript.
     before = _notes(runtime)
-    await _read(runtime, *_selector_closed())
+    await _read(runtime, *_model_command())
     assert _notes(runtime) == before
     session = session_of(runtime)
     assert model_picker.STATE_KEY not in session.transport_state
@@ -235,9 +238,25 @@ async def test_a_model_the_selector_lacks_closes_it_and_needs_a_restart(
 async def test_a_selector_closed_by_hand_is_still_noted(tmp_path: Path) -> None:
     runtime = _switched(tmp_path)
 
-    await _read(runtime, *_selector_closed())
+    await _read(runtime, *_model_command())
 
-    assert _notes(runtime)[-1] == "Kept model as `Sonnet 5`"
+    assert _notes(runtime)[-1] == _KEPT
+
+
+async def test_a_refused_pick_says_why_and_leaves_no_mark(tmp_path: Path) -> None:
+    runtime = _switched(tmp_path)
+    await runtime.update_session_fields(
+        "s1",
+        transport_state={
+            **session_of(runtime).transport_state,
+            model_picker.STATE_KEY: {"names": ["opus 5.6"], "pressed": True},
+        },
+    )
+
+    await _read(runtime, *_model_command("Model switch was blocked by a hook"))
+
+    assert _notes(runtime) == ["Model switch was blocked by a hook"]
+    assert model_picker.STATE_KEY not in session_of(runtime).transport_state
 
 
 async def test_a_selector_that_never_opens_leaves_no_mark(

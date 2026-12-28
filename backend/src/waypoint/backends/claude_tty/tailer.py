@@ -299,7 +299,7 @@ class TranscriptTailer:
                 await self._maybe_observe_model(record)
             if not quiet:
                 await self._maybe_observe_model_choice(record)
-                if await self._is_own_closed_selector(record):
+                if await self._leaves_out_pick_record(record):
                     continue
             for ev in self._normalizer.process_record(record):
                 if ev.kind is EventKind.STATUS_UPDATE and ev.status is not None:
@@ -493,19 +493,20 @@ class TranscriptTailer:
         await self._runtime.update_session_fields(self._session_id, **updates)
         await self._forget_pick()
 
-    async def _is_own_closed_selector(self, record: dict[str, Any]) -> bool:
-        """Whether ``record`` is Claude's account of a ``/model`` selector that
-        Waypoint opened and closed without a pick, which the transcript view
-        leaves out."""
+    async def _leaves_out_pick_record(self, record: dict[str, Any]) -> bool:
+        """Read what Claude records when a pick of Waypoint's ends without one,
+        and say whether the transcript view leaves the record out. The command
+        line and "Kept model as" are Waypoint's own doing; anything else it
+        says, such as a hook's refusal, is worth reading."""
         if record.get("subtype") != "local_command":
             return False
         session = self._runtime.storage.get_session(self._session_id)
         if session is None or model_picker.STATE_KEY not in session.transport_state:
             return False
-        if is_model_kept_record(record):
-            await self._forget_pick()
+        if is_model_command_record(record):
             return True
-        return is_model_command_record(record)
+        await self._forget_pick()
+        return is_model_kept_record(record)
 
     async def _forget_pick(self) -> None:
         """Drop the names of a pick of Waypoint's once it has been reported, or

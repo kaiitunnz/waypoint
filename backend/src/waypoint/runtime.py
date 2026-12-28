@@ -615,9 +615,8 @@ class SessionRuntime:
         # Generic telemetry fact ingestion (CONTRACT.md §3). ``None`` when
         # telemetry is disabled; otherwise the runtime feeds it from its
         # event/session-update/token-ledger seams and owns its drain + prune.
-        # Constructed after ``self.registry`` so it can resolve a rate-limit
-        # snapshot's account via a plugin's ``rate_limit_account`` for
-        # sessions with no verified-account probe (CC, profile-less Codex).
+        # Constructed after ``self.registry`` so it can read a rate-limit
+        # snapshot's account through the plugin's ``rate_limit_account``.
         self.telemetry_ingester: TelemetryIngester | None = (
             TelemetryIngester(
                 storage, self.registry, on_persisted=self.mark_telemetry_dirty
@@ -4279,7 +4278,9 @@ class SessionRuntime:
             session.id, plugin.terminate_session(self, session)
         )
         await self._cancel_context_usage_source(session.id)
-        current_usage = UsageSelection.of(session)
+        # Read again: a source change takes no session lock, so one may have
+        # landed since the switch began.
+        current_usage = UsageSelection.of(self.get_session(session.id))
         usage_selection = chosen_usage or (
             profile_default.after_profile_switch(
                 self.usage_providers,
@@ -4311,8 +4312,6 @@ class SessionRuntime:
             **verified_account_fields,
             **usage_fields,
         )
-        if usage_fields and usage_selection.provider_id is not None:
-            await self._project_cached_provider_usage(usage_selection.provider_id)
         restored_session = self.get_session(session.id)
         target_plugin = self.registry.resolve(session.backend, target_transport)
         failure = await self.restores.run(
@@ -4323,6 +4322,10 @@ class SessionRuntime:
                 else target_plugin.restore_session
             ),
         )
+        # After the restore: publishing a row that reads EXITED drops a pane
+        # session from the live list.
+        if usage_fields and usage_selection.provider_id is not None:
+            await self._project_cached_provider_usage(usage_selection.provider_id)
         if isinstance(failure, HTTPException):
             raise failure
         refreshed = self.get_session(session.id)

@@ -1,6 +1,7 @@
 """An account profile's default usage source: launch precedence, schedules,
 profile switches, config validation and the doctor check."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,7 @@ from waypoint.schemas import (
     ScheduleLaunchRequest,
     SessionCreateRequest,
     SessionLaunchRequest,
+    SessionRateLimitUsage,
     SessionRecord,
     SessionSource,
     SessionStatus,
@@ -694,6 +696,13 @@ async def test_profile_switch_rule(
     runtime = _switch_runtime(
         tmp_path, monkeypatch, *providers, start_profile=start_profile, start=start
     )
+    reading = SessionRateLimitUsage(
+        origin=start.source,
+        source="claude_code",
+        updated_at=datetime.now(UTC),
+    )
+    runtime.storage.update_session("s1", rate_limit_usage=reading)
+
     assert (
         await _switch(
             runtime,
@@ -702,9 +711,47 @@ async def test_profile_switch_rule(
         )
         == expected
     )
-    if expected != start and expected.source == "usage_provider":
-        usage = runtime.get_session("s1").rate_limit_usage
+
+    usage = runtime.get_session("s1").rate_limit_usage
+    if expected == start:
+        assert usage == reading
+    elif expected.source == "usage_provider":
         assert usage is not None and usage.origin == "usage_provider"
+    else:
+        assert usage is None
+
+
+async def test_a_source_chosen_while_the_switch_runs_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _switch_runtime(tmp_path, monkeypatch, start_profile="work", start=LUMID)
+
+    async def probe(*_a: Any, **_k: Any) -> AccountProbeResult:
+        await runtime.set_usage_limit_source(
+            "s1", UsageLimitSourceUpdateRequest(**OTHER.as_fields())
+        )
+        return AccountProbeResult(account_key="claude:work@co", account_label="w")
+
+    monkeypatch.setattr("waypoint.runtime.probe_account", probe)
+
+    assert await _switch(runtime, account_profile_id="home") == OTHER
+
+
+async def test_switch_never_publishes_the_session_as_exited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _switch_runtime(tmp_path, monkeypatch, start_profile="home", start=PLUGIN)
+    published: list[SessionStatus] = []
+    monkeypatch.setattr(
+        runtime,
+        "_publish_session_state",
+        lambda session_id: published.append(runtime.get_session(session_id).status),
+    )
+
+    await _switch(runtime, account_profile_id="work")
+
+    assert published
+    assert SessionStatus.EXITED not in published
 
 
 async def test_switching_with_an_unavailable_choice_leaves_the_session(

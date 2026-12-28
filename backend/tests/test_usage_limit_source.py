@@ -441,6 +441,28 @@ async def test_fork_keeps_plugin_source(
 
 
 @pytest.mark.parametrize("kind", ["fork", "side_question"])
+async def test_fork_signs_in_as_its_sources_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    runtime, storage, _ = _fork_runtime(tmp_path, monkeypatch, {})
+    probed_at = datetime.now(UTC)
+    storage.update_session(
+        "src",
+        verified_account_key="codex:mira@example.test",
+        verified_account_label="mira@example.test",
+        verified_account_probed_at=probed_at,
+    )
+
+    child = await _fork(runtime, kind)
+
+    stored = storage.get_session(child.id)
+    assert stored is not None
+    assert stored.verified_account_key == "codex:mira@example.test"
+    assert stored.verified_account_label == "mira@example.test"
+    assert stored.verified_account_probed_at == probed_at
+
+
+@pytest.mark.parametrize("kind", ["fork", "side_question"])
 async def test_fork_with_stale_source_fails_before_spawning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
@@ -601,12 +623,13 @@ async def test_clear_context_keeps_provider_source(
     assert captured["usage_selection"] == ("usage_provider", "lumid", _ACCOUNT_KEY)
 
 
-async def test_assistant_backend_switch_resets_to_plugin_source(
+async def test_assistant_backend_switch_carries_no_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime, captured = _assistant_runtime(tmp_path, monkeypatch, _PROVIDER_FIELDS)
     await runtime.reset_assistant(backend="claude_code")
-    assert captured["usage_selection"] == ("plugin", None, None)
+    # Nothing carries over; the new thread takes its own profile's default.
+    assert captured["usage_selection"] is None
 
 
 async def test_clear_context_with_stale_source_keeps_live_thread(
@@ -616,5 +639,6 @@ async def test_clear_context_with_stale_source_keeps_live_thread(
     with pytest.raises(HTTPException) as exc_info:
         await runtime.reset_assistant()
     assert exc_info.value.status_code == 409
+    assert "the assistant's settings" in str(exc_info.value.detail)
     assert captured == {}
     assert runtime.assistant_session_id == "assistant-live"

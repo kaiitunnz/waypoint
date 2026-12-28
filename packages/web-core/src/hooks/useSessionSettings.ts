@@ -16,6 +16,7 @@ import {
 } from "../api";
 import type { BackendCatalog } from "../backends";
 import type {
+  AccountProfile,
   AssistantSettingsSource,
   Backend,
   BackendCapabilities,
@@ -26,22 +27,21 @@ import type {
   SessionTransport,
   TransportSettingsOption,
   UsageProviderOption,
+  UsageSourceFields,
 } from "../types";
 import {
   pickModel,
   settingsApplyDisabled,
   settingsChanged,
+  stagedUsageSelection,
+  usageApplyFields,
   switchesBack,
   transportStaged,
   type ModelPick,
   type SettingsChanged,
 } from "../session/settingsChanged";
 import { settingsErrorMessage, shownApplyError } from "../session/settingsFields";
-import {
-  PLUGIN_SELECTION,
-  selectionFromRecord,
-  type UsageLimitSourceValue,
-} from "../usageLimitSource";
+import type { UsageLimitSourceValue } from "../usageLimitSource";
 
 // Editing model for an existing (redacted) env key. Its stored value is never
 // fetched or prefilled: the user may keep it, replace it (typing a new value),
@@ -81,27 +81,31 @@ export interface SettingsPlan {
 // (the reset/attach lifecycle); the modal stages the target and the controller
 // dispatches it here.
 export interface AssistantSettingsControls {
+  accountProfilesFor: (backend: Backend) => AccountProfile[];
   onSwitchBackend: (
     backend: Backend,
     transport: string,
     accountProfileId: string | null,
+    usage: UsageSourceFields,
   ) => Promise<void>;
   onAttachThread: (
     backend: Backend,
     threadId: string,
     accountProfileId: string | null,
+    usage: UsageSourceFields,
   ) => Promise<void>;
 }
 
 export function assistantSettingsControls(
-  source: Pick<AssistantSettingsSource, "onSwitchBackend" | "onAttachThread">,
+  source: Pick<AssistantSettingsSource, "accountProfilesFor" | "onSwitchBackend" | "onAttachThread">,
 ): AssistantSettingsControls {
   return {
-    onSwitchBackend: async (backend, transport, accountProfileId) => {
-      await source.onSwitchBackend(backend, transport as SessionTransport, accountProfileId);
+    accountProfilesFor: source.accountProfilesFor,
+    onSwitchBackend: async (backend, transport, accountProfileId, usage) => {
+      await source.onSwitchBackend(backend, transport as SessionTransport, accountProfileId, usage);
     },
-    onAttachThread: async (backend, threadId, accountProfileId) => {
-      await source.onAttachThread(backend, threadId, accountProfileId);
+    onAttachThread: async (backend, threadId, accountProfileId, usage) => {
+      await source.onAttachThread(backend, threadId, accountProfileId, usage);
     },
   };
 }
@@ -248,8 +252,8 @@ export function useSessionSettings(
   const { model } = modelPick;
   const [effort, setEffort] = useState<string | null>(null);
   const [accountProfileId, setAccountProfileId] = useState<string | null>(null);
-  const [usageSelection, setUsageSelection] =
-    useState<UsageLimitSourceValue>(PLUGIN_SELECTION);
+  // The source picked in the field; without one it follows the session and a staged profile.
+  const [usagePick, setUsagePick] = useState<UsageLimitSourceValue | null>(null);
   const [usageProviderOptions, setUsageProviderOptions] = useState<
     UsageProviderOption[]
   >([]);
@@ -296,7 +300,7 @@ export function useSessionSettings(
       setModelPick({ model: record.model ?? null, repicked: false });
       setEffort(record.effort ?? null);
       setAccountProfileId(record.account_profile_id ?? null);
-      setUsageSelection(selectionFromRecord(record));
+      setUsagePick(null);
       setArgsText(argsToText(settings?.args ?? record.args ?? []));
       setConfigOverridesText(
         argsToText(settings?.config_overrides ?? record.config_overrides ?? []),
@@ -515,6 +519,21 @@ export function useSessionSettings(
     return { envSet, envUnset };
   }, [existingEnv, newEnv, hiddenEnvKeys]);
 
+  // The new thread's agent, which may not be the one whose launch settings are loaded.
+  const replacement =
+    assistantReplacementStaged && session
+      ? { backend: assistantBackend ?? session.backend, threadId: assistantThreadId || null }
+      : null;
+  const usageSelection = stagedUsageSelection(
+    session,
+    usagePick,
+    { accountProfileId, replacement },
+    (replacement && replacement.backend !== session?.backend
+      ? assistantControls?.accountProfilesFor(replacement.backend)
+      : launchSettings?.account_profiles) ?? [],
+    usageProviderOptions,
+  );
+
   // ── change detection ──────────────────────────────────────────────────────
   const stagedArgs = useMemo(() => textToArgs(argsText), [argsText]);
   const stagedConfig = useMemo(
@@ -619,6 +638,8 @@ export function useSessionSettings(
       warnings.push(
         "Switching account profile restarts the session under the new profile. For Codex, a thread with no persisted transcript starts fresh.",
       );
+      // The field sits under Advanced, so a change nobody picked is said here.
+      if (usageLimitSourceChanged && !usagePick) warnings.push("The usage limit source follows the new profile.");
     }
 
     let kind: SettingsPlanKind = "none";
@@ -636,6 +657,8 @@ export function useSessionSettings(
     profileChanged,
     session,
     dirty,
+    usageLimitSourceChanged,
+    usagePick,
   ]);
 
   const applyDisabled = settingsApplyDisabled({ loaded, loading, applying, dirty });
@@ -650,6 +673,11 @@ export function useSessionSettings(
     // Freeze the load token so a stray refresh mid-apply can't clobber results.
     const applyToken = ++loadToken.current;
     let anySucceeded = false;
+    const usage = usageApplyFields(usagePick, usageSelection, {
+      replacement: assistantReplacementStaged,
+      profileChanged,
+      usageChanged: usageLimitSourceChanged,
+    });
     try {
       // 1. Title first — a title failure stops before any process-changing work.
       if (titleChanged) {
@@ -677,6 +705,7 @@ export function useSessionSettings(
             targetBackend,
             assistantThreadId,
             accountProfileId,
+            usage.carried,
           );
         } else {
           const targetTransport = assistantTransport ?? session.transport;
@@ -684,6 +713,7 @@ export function useSessionSettings(
             targetBackend,
             targetTransport,
             accountProfileId,
+            usage.carried,
           );
         }
         return true;
@@ -692,7 +722,7 @@ export function useSessionSettings(
       // 3. The interface switch and all restart-scoped launch changes in one
       //    PATCH.
       if (restartLaunchChanged) {
-        const update: LaunchSettingsUpdate = { restart: true };
+        const update: LaunchSettingsUpdate = { restart: true, ...usage.carried };
         if (transportChanged && transportState) update.transport = transportState;
         if (profileChanged) update.account_profile_id = accountProfileId;
         if (argsChanged) update.args = stagedArgs;
@@ -740,12 +770,8 @@ export function useSessionSettings(
       // Usage-limit-source via its own non-restart endpoint. Kept last so an
       // earlier failure never leaves a source switch as the only applied change
       // without the user's other edits.
-      if (usageLimitSourceChanged) {
-        const updated = await setUsageLimitSource(host, token, sessionId, {
-          usage_limit_source: usageSelection.source,
-          usage_provider_id: usageSelection.providerId,
-          usage_provider_account_key: usageSelection.accountKey,
-        });
+      if (usage.separate) {
+        const updated = await setUsageLimitSource(host, token, sessionId, usage.separate);
         anySucceeded = true;
         setSession(updated);
         onApplied?.(updated);
@@ -796,6 +822,7 @@ export function useSessionSettings(
     effortChanged,
     effort,
     usageLimitSourceChanged,
+    usagePick,
     usageSelection,
     onApplied,
     onAuthFailure,
@@ -844,7 +871,7 @@ export function useSessionSettings(
     setModel,
     setEffort,
     setAccountProfileId,
-    setUsageSelection,
+    setUsageSelection: setUsagePick,
     setArgsText,
     setConfigOverridesText,
     setExistingEnvOp,

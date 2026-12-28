@@ -1,5 +1,20 @@
-import type { SessionLaunchSettings, SessionRecord } from "../types";
-import { sameSelection, selectionFromRecord, type UsageLimitSourceValue } from "../usageLimitSource";
+import type {
+  AccountProfile,
+  Backend,
+  SessionLaunchSettings,
+  SessionRecord,
+  UsageProviderOption,
+  UsageSourceFields,
+} from "../types";
+import {
+  PLUGIN_SELECTION,
+  profileUsageDefault,
+  sameSelection,
+  selectionFromRecord,
+  usageAfterProfileSwitch,
+  usageSourceFields,
+  type UsageLimitSourceValue,
+} from "../usageLimitSource";
 
 // Fields whose draft differs from the session's own.
 export interface SettingsChanged {
@@ -50,6 +65,55 @@ export interface SettingsDraft {
   config: string[];
   // The environment draft adds, replaces or removes a variable.
   env: boolean;
+}
+
+export interface UsageDraft {
+  // The account profile the change ends on.
+  accountProfileId: string | null;
+  // A staged assistant replacement: the agent of the new thread and the thread it adopts, if any.
+  replacement: { backend: Backend; threadId: string | null } | null;
+}
+
+// The source the "Usage limits from" field shows: the person's pick, else what applying the draft
+// gives, else the session's own. `profiles` are those of the agent the draft ends on.
+export function stagedUsageSelection(
+  session: SessionRecord | null,
+  pick: UsageLimitSourceValue | null,
+  { accountProfileId, replacement }: UsageDraft,
+  profiles: AccountProfile[],
+  options: UsageProviderOption[],
+): UsageLimitSourceValue {
+  if (pick) return pick;
+  if (!session) return PLUGIN_SELECTION;
+  const current = selectionFromRecord(session);
+  const opened = session.account_profile_id ?? null;
+  const find = (id: string | null) => profiles.find((profile) => profile.id === id);
+  if (replacement) {
+    // Mirrors the server's reset and attach rules.
+    const keeps = !replacement.threadId && replacement.backend === session.backend && accountProfileId === opened;
+    return keeps ? current : (profileUsageDefault(find(accountProfileId), options) ?? PLUGIN_SELECTION);
+  }
+  if (accountProfileId === opened) return current;
+  return usageAfterProfileSwitch(current, find(opened), find(accountProfileId), options);
+}
+
+export interface UsageApplyFields {
+  // For the request that changes the account profile or replaces the assistant.
+  carried: UsageSourceFields;
+  // For the source's own request, when no such change is applying.
+  separate: Required<UsageSourceFields> | null;
+}
+
+export function usageApplyFields(
+  pick: UsageLimitSourceValue | null,
+  shown: UsageLimitSourceValue,
+  draft: { replacement: boolean; profileChanged: boolean; usageChanged: boolean },
+): UsageApplyFields {
+  if (draft.replacement || draft.profileChanged) {
+    // A pick is sent even where it matches the session's own, or the server applies a default over it.
+    return { carried: pick ? usageSourceFields(pick) : {}, separate: null };
+  }
+  return { carried: {}, separate: draft.usageChanged ? usageSourceFields(shown) : null };
 }
 
 const sameStringList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, index) => value === b[index]);

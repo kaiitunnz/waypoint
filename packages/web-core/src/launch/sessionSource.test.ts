@@ -27,7 +27,7 @@ const session: LaunchSession = {
 };
 
 describe("sourceSpec", () => {
-  it("carries every launch field a preset carries, and no variables", () => {
+  it("carries the launch fields a preset carries, without variables or a usage source", () => {
     expect(sourceSpec(session)).toEqual({
       backend: "claude_code",
       transport: "claude_tty",
@@ -35,9 +35,6 @@ describe("sourceSpec", () => {
       effort: "high",
       permission_mode: "auto",
       account_profile_id: "work",
-      usage_limit_source: "usage_provider",
-      usage_provider_id: "lumid",
-      usage_provider_account_key: "me",
       args: ["--verbose"],
       config_overrides: ['a="b"'],
     });
@@ -50,9 +47,9 @@ describe("sourceSpec", () => {
     expect(spec.config_overrides).not.toBe(session.config_overrides);
   });
 
-  it("reads a session without a model, account or usage source as the defaults", () => {
-    const bare = { ...session, model: null, effort: undefined, permission_mode: undefined, account_profile_id: undefined, usage_limit_source: undefined };
-    expect(sourceSpec(bare)).toMatchObject({ model: null, effort: null, permission_mode: null, account_profile_id: null, usage_limit_source: "plugin" });
+  it("reads a session without a model or account as the defaults", () => {
+    const bare = { ...session, model: null, effort: undefined, permission_mode: undefined, account_profile_id: undefined };
+    expect(sourceSpec(bare)).toMatchObject({ model: null, effort: null, permission_mode: null, account_profile_id: null });
   });
 });
 

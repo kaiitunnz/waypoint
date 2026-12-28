@@ -1,4 +1,11 @@
-import type { SessionRecord, UsageLimitSource, UsageProviderAccountOption, UsageProviderOption } from "./types";
+import type {
+  AccountProfile,
+  SessionPresetSpec,
+  UsageLimitSource,
+  UsageProviderAccountOption,
+  UsageProviderOption,
+  UsageSourceFields,
+} from "./types";
 
 export interface UsageLimitSourceValue {
   source: UsageLimitSource;
@@ -12,7 +19,10 @@ export const PLUGIN_SELECTION: UsageLimitSourceValue = {
   accountKey: null,
 };
 
-export function selectionFromRecord(record: SessionRecord): UsageLimitSourceValue {
+// Reads a session record or a preset spec.
+export function selectionFromRecord(
+  record: Pick<SessionPresetSpec, "usage_limit_source" | "usage_provider_id" | "usage_provider_account_key">,
+): UsageLimitSourceValue {
   if (record.usage_limit_source === "usage_provider") {
     return {
       source: "usage_provider",
@@ -21,6 +31,14 @@ export function selectionFromRecord(record: SessionRecord): UsageLimitSourceValu
     };
   }
   return PLUGIN_SELECTION;
+}
+
+export function usageSourceFields(selection: UsageLimitSourceValue): Required<UsageSourceFields> {
+  return {
+    usage_limit_source: selection.source,
+    usage_provider_id: selection.providerId,
+    usage_provider_account_key: selection.accountKey,
+  };
 }
 
 export function sameSelection(
@@ -32,6 +50,35 @@ export function sameSelection(
     a.providerId === b.providerId &&
     a.accountKey === b.accountKey
   );
+}
+
+// The source a new session on the profile starts on: its usage provider's one account. Null while the
+// profile names no provider, or that provider is off or does not report exactly one account.
+export function profileUsageDefault(
+  profile: AccountProfile | null | undefined,
+  options: UsageProviderOption[],
+): UsageLimitSourceValue | null {
+  const provider = options.find((option) => option.id === profile?.usage_provider);
+  if (!provider || provider.accounts.length !== 1) return null;
+  return { source: "usage_provider", providerId: provider.id, accountKey: provider.accounts[0].account_key };
+}
+
+// The source a session ends on when its profile changes from `from` to `to` and none is picked: the
+// new profile's default, else the agent's own readout if the session is still on the old one's, else
+// its own. The server applies the same rule.
+export function usageAfterProfileSwitch(
+  current: UsageLimitSourceValue,
+  from: AccountProfile | null | undefined,
+  to: AccountProfile | null | undefined,
+  options: UsageProviderOption[],
+): UsageLimitSourceValue {
+  const next = profileUsageDefault(to, options);
+  if (next) return next;
+  const left = from?.usage_provider;
+  if (!left || current.source !== "usage_provider" || current.providerId !== left) return current;
+  // With several accounts no default applies, so one of them was picked.
+  const accounts = options.find((option) => option.id === left)?.accounts.length ?? 0;
+  return accounts > 1 ? current : PLUGIN_SELECTION;
 }
 
 const USAGE_PLUGIN_LABEL = "Agent plugin";

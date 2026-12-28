@@ -762,6 +762,11 @@ class Storage:
         )
         self._ensure_column("scheduled_sessions", "usage_provider_id", "TEXT")
         self._ensure_column("scheduled_sessions", "usage_provider_account_key", "TEXT")
+        self._ensure_column(
+            "scheduled_sessions",
+            "usage_limit_source_explicit",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
         # Recurrence (ticket 1076): additive, null means one-time.
         for _sched_table in ("scheduled_sessions", "scheduled_messages"):
             self._ensure_column(_sched_table, "cron", "TEXT")
@@ -3087,8 +3092,9 @@ class Storage:
                 created_at, status, session_id, failure_reason, preset_id, preset_name,
                 account_profile_id, account_profile_label,
                 cron, timezone, last_run_at, last_run_status, last_failure_reason,
-                usage_limit_source, usage_provider_id, usage_provider_account_key
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                usage_limit_source, usage_provider_id, usage_provider_account_key,
+                usage_limit_source_explicit
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 schedule.id,
@@ -3122,6 +3128,7 @@ class Storage:
                 schedule.usage_limit_source,
                 schedule.usage_provider_id,
                 schedule.usage_provider_account_key,
+                schedule.usage_limit_source_explicit,
             ),
         )
         self.connection.commit()

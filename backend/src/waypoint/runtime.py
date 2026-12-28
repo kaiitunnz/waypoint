@@ -111,7 +111,6 @@ from waypoint.scheduler import Scheduler
 from waypoint.schemas import (
     AWAITING_ANSWER_KEY,
     PLUGIN_USAGE_SELECTION,
-    USAGE_SELECTION_FIELDS,
     AccountProbeResult,
     AssistantSummary,
     AttachmentOrigin,
@@ -191,7 +190,7 @@ from waypoint.transports import (
     InputNotSubmittedError,
     TransportAdapter,
 )
-from waypoint.usage_providers import UsageProviderService
+from waypoint.usage_providers import UsageProviderService, profile_default
 from waypoint.usage_providers.registry import build_providers
 from waypoint.usage_providers.secrets import UsageProviderSecrets
 from waypoint.workspace_preview import read_text_prefix
@@ -616,9 +615,8 @@ class SessionRuntime:
         # Generic telemetry fact ingestion (CONTRACT.md §3). ``None`` when
         # telemetry is disabled; otherwise the runtime feeds it from its
         # event/session-update/token-ledger seams and owns its drain + prune.
-        # Constructed after ``self.registry`` so it can resolve a rate-limit
-        # snapshot's account via a plugin's ``rate_limit_account`` for
-        # sessions with no verified-account probe (CC, profile-less Codex).
+        # Constructed after ``self.registry`` so it can read a rate-limit
+        # snapshot's account through the plugin's ``rate_limit_account``.
         self.telemetry_ingester: TelemetryIngester | None = (
             TelemetryIngester(
                 storage, self.registry, on_persisted=self.mark_telemetry_dirty
@@ -767,6 +765,10 @@ class SessionRuntime:
         self._oneshot_sweep_task = asyncio.create_task(
             self._sweep_orphaned_oneshot_sessions(), name="oneshot-sweep"
         )
+        # Ahead of the assistant and the scheduler: a launch takes its account
+        # profile's usage source from the accounts the providers have loaded.
+        if self.usage_providers is not None:
+            await self.usage_providers.start()
         self.assistant_boot.start()
         for plugin in self.registry.all():
             # Optional lifecycle hook; not part of the BackendPlugin protocol.
@@ -779,8 +781,6 @@ class SessionRuntime:
         await self.scheduler.start()
         if self.notifications is not None:
             await self.notifications.start()
-        if self.usage_providers is not None:
-            await self.usage_providers.start()
         await self.context_watch.start()
         self.item_streams.attach(asyncio.get_running_loop())
         self._reconcile_provider_selections()
@@ -1470,6 +1470,19 @@ class SessionRuntime:
             verified_account_probed_at=probed_at,
         )
 
+    def _carry_verified_account(
+        self, source: SessionRecord, fork: SessionRecord
+    ) -> SessionRecord:
+        """A fork runs on its source's launch env, so it signs in as the same account."""
+        if source.verified_account_key is None:
+            return fork
+        return self.storage.update_session(
+            fork.id,
+            verified_account_key=source.verified_account_key,
+            verified_account_label=source.verified_account_label,
+            verified_account_probed_at=source.verified_account_probed_at,
+        )
+
     def _schedule_verified_account_probe(
         self,
         session_id: str,
@@ -1540,7 +1553,8 @@ class SessionRuntime:
         Static checks (config dir, readiness, transcript setup, support) come
         from the shared server-free checklist; a live ``account_matches_expected``
         check is added when the profile declares an ``expected_account_key`` and
-        the target is probeable. A profile with any failing check reports
+        the target is probeable, and a ``usage_provider`` check when it names a
+        provider. A profile with any failing check reports
         ``ok=False`` so the CLI can exit non-zero. Account keys stay out of the
         check details unless ``show_key`` is set (phase-1 redaction rules).
         """
@@ -1574,6 +1588,12 @@ class SessionRuntime:
                     show_key=show_key,
                 )
             )
+            if profile.usage_provider is not None:
+                checks.append(
+                    profile_default.default_check(
+                        self.usage_providers, profile.usage_provider
+                    )
+                )
             reports.append(
                 ProfileDoctorReport(
                     backend=backend,
@@ -1994,6 +2014,31 @@ class SessionRuntime:
         self._start_context_usage_source(session)
         return self._launched_read(session)
 
+    def _profile_usage_provider(
+        self,
+        backend: str,
+        account_profile_id: str | None,
+        launch_target_id: str | None,
+    ) -> str | None:
+        if account_profile_id is None:
+            return None
+        profile = resolve_account_profiles(
+            self.settings, backend, self._find_launch_target(launch_target_id)
+        ).get(account_profile_id)
+        return None if profile is None else profile.usage_provider
+
+    def _profile_usage_default(
+        self,
+        backend: str,
+        account_profile_id: str | None,
+        launch_target_id: str | None,
+    ) -> UsageSelection | None:
+        """The usage source a new session on an account profile starts on."""
+        return profile_default.default_selection(
+            self.usage_providers,
+            self._profile_usage_provider(backend, account_profile_id, launch_target_id),
+        )
+
     async def _apply_usage_selection(
         self, session: SessionRecord, selection: UsageSelection
     ) -> SessionRecord:
@@ -2007,13 +2052,7 @@ class SessionRuntime:
             return session
         # Clear any plugin-origin projection a launch-time probe wrote before the
         # stamp, in the same write, so it never shows as provider data.
-        self.storage.update_session(
-            session.id,
-            usage_limit_source=selection.source,
-            usage_provider_id=selection.provider_id,
-            usage_provider_account_key=selection.account_key,
-            rate_limit_usage=None,
-        )
+        self.storage.update_session(session.id, **selection.stamp())
         if selection.provider_id is not None:
             await self._project_cached_provider_usage(selection.provider_id)
         return self.get_session(session.id)
@@ -2054,31 +2093,37 @@ class SessionRuntime:
         """Resolve and validate the usage selection for a launch.
 
         An explicit selection (from the request or its preset) wins; otherwise a
-        child on the same agent account as its spawner inherits its selection.
+        child on the same agent account as its spawner inherits its selection,
+        and any other launch takes its account profile's default.
         """
+        if (choice := request.usage_choice) is not None:
+            return self.validate_usage_limit_selection(*choice)
         spawner = (
             self.storage.get_session(request.spawner_session_id)
             if request.spawner_session_id
-            and not set(USAGE_SELECTION_FIELDS) & request.model_fields_set
             else None
         )
-        if spawner is None or not self._same_agent_account(
+        if spawner is not None and self._same_agent_account(
             spawner,
             request.backend,
             request.launch_target_id,
             request.account_profile_id,
         ):
-            return self.validate_usage_limit_selection(*UsageSelection.of(request))
-        try:
-            return self.validate_usage_limit_selection(*UsageSelection.of(spawner))
-        except HTTPException as exc:
-            # Inheritance is implicit, so an unavailable selection must not fail
-            # an unattended spawn.
-            log.warning(
-                "spawned child not inheriting unavailable usage source",
-                extra={"spawner_session_id": spawner.id, "detail": exc.detail},
+            try:
+                return self.validate_usage_limit_selection(*UsageSelection.of(spawner))
+            except HTTPException as exc:
+                # Inheritance is implicit, so an unavailable selection must not
+                # fail an unattended spawn.
+                log.warning(
+                    "spawned child not inheriting unavailable usage source",
+                    extra={"spawner_session_id": spawner.id, "detail": exc.detail},
+                )
+        return (
+            self._profile_usage_default(
+                request.backend, request.account_profile_id, request.launch_target_id
             )
-            return PLUGIN_USAGE_SELECTION
+            or PLUGIN_USAGE_SELECTION
+        )
 
     def _validate_inherited_usage_selection(
         self, source: SessionRecord, action: str
@@ -2091,12 +2136,16 @@ class SessionRuntime:
         try:
             return self.validate_usage_limit_selection(*UsageSelection.of(source))
         except HTTPException as exc:
+            subject, settings = (
+                ("the assistant", "the assistant's settings")
+                if self.is_assistant_session(source)
+                else (f"session {source.id}", "the session settings")
+            )
             raise HTTPException(
                 status_code=exc.status_code,
                 detail=(
-                    f"cannot {action} session {source.id}: its usage limit "
-                    f"source is unavailable ({exc.detail}); change it in the "
-                    "session settings first"
+                    f"cannot {action} {subject}: its usage limit source is "
+                    f"unavailable ({exc.detail}); change it in {settings} first"
                 ),
             ) from exc
 
@@ -2204,7 +2253,7 @@ class SessionRuntime:
         permission_mode: str | None,
         transport: str | None,
         account_profile_id: str | None = None,
-        usage_selection: UsageSelection = PLUGIN_USAGE_SELECTION,
+        usage_selection: UsageSelection | None = None,
         launch_timeout: float | None = None,
     ) -> SessionRecord:
         plugin = self.registry.get(backend)
@@ -2223,9 +2272,7 @@ class SessionRuntime:
             permission_mode=validated_mode,
             transport=transport,
             account_profile_id=account_profile_id,
-            usage_limit_source=usage_selection.source,
-            usage_provider_id=usage_selection.provider_id,
-            usage_provider_account_key=usage_selection.account_key,
+            **(usage_selection.as_fields() if usage_selection else {}),
         )
         session = await self.create_session(request, launch_timeout=launch_timeout)
         return self.storage.update_session(
@@ -2477,6 +2524,7 @@ class SessionRuntime:
         model: str | None = None,
         effort: str | None = None,
         permission_mode: str | None = None,
+        usage: UsageSelection | None = None,
     ) -> AssistantSummary:
         """Rebuild the assistant on a fresh thread (clear context / switch backend).
 
@@ -2522,12 +2570,15 @@ class SessionRuntime:
             selected_profile_id = old.account_profile_id
         else:
             selected_profile_id = None
-        usage_selection = (
-            self._validate_inherited_usage_selection(old, "clear the context of")
-            if old is not None
+        # None leaves the launch to apply the profile's default.
+        if (
+            usage is None
+            and old is not None
             and self._same_agent_account(old, chosen, None, selected_profile_id)
-            else PLUGIN_USAGE_SELECTION
-        )
+        ):
+            usage = self._validate_inherited_usage_selection(
+                old, "start a new thread from"
+            )
         # Spawn the replacement before touching the current thread so a failed
         # launch (e.g. a misconfigured backend) leaves the live, pinned
         # assistant intact rather than orphaning the pointer at a stopped row.
@@ -2541,13 +2592,18 @@ class SessionRuntime:
                 permission_mode=permission_mode,
                 transport=transport,
                 account_profile_id=selected_profile_id,
-                usage_selection=usage_selection,
+                usage_selection=usage,
             )
         self.assistant_session_id = created.id
         await self._retire_previous_assistant(old, created.id)
         return self._require_assistant_summary()
 
-    async def import_thread(self, backend: str, body: dict[str, Any]) -> SessionRecord:
+    async def import_thread(
+        self,
+        backend: str,
+        body: dict[str, Any],
+        usage: UsageSelection | None = None,
+    ) -> SessionRecord:
         """Import a backend-side thread as a session, honoring a pinned transport.
 
         Mirrors ``create_session``: the agent id selects the importing plugin
@@ -2624,6 +2680,8 @@ class SessionRuntime:
         self._ensure_profile_config_dir_ready(
             backend, runner.capabilities, launch_env, account_profile_id, launch_target
         )
+        if usage is not None:
+            usage = self.validate_usage_limit_selection(*usage)
         session = await driver.import_thread(self, request, agent=backend)
         # Persist the profile used for listing/import so a later
         # resume/delete/history-read uses the same state root.
@@ -2642,6 +2700,11 @@ class SessionRuntime:
                 launch_target=launch_target,
                 cwd=session.cwd,
             )
+        usage = usage or self._profile_usage_default(
+            backend, account_profile_id, launch_target_id
+        )
+        if usage is not None:
+            session = await self._apply_usage_selection(session, usage)
         return self._launched_read(session)
 
     async def attach_assistant(
@@ -2651,6 +2714,7 @@ class SessionRuntime:
         thread_id: str,
         launch_target_id: str | None = None,
         account_profile_id: str | None = None,
+        usage: UsageSelection | None = None,
     ) -> AssistantSummary:
         """Adopt an existing backend-native thread as the assistant singleton.
 
@@ -2680,6 +2744,7 @@ class SessionRuntime:
                 "launch_target_id": launch_target_id,
                 "account_profile_id": account_profile_id,
             },
+            usage=usage,
         )
         adopted = self.storage.update_session(
             imported.id, source=SessionSource.ASSISTANT, pinned_at=datetime.now(UTC)
@@ -2776,6 +2841,7 @@ class SessionRuntime:
             raw_log=raw_log,
             structured_log=structured_log,
         )
+        new_session = self._carry_verified_account(session, new_session)
         new_session = await self._apply_usage_selection(new_session, usage_selection)
         new_session = self._launched_read(new_session)
         await self.broadcast_session_list()
@@ -2825,6 +2891,7 @@ class SessionRuntime:
             structured_log,
         )
         new_session = self._stamp_owner(new_session, overrides)
+        new_session = self._carry_verified_account(session, new_session)
         new_session = await self._apply_usage_selection(new_session, usage_selection)
         new_session = self._launched_read(new_session)
         self._warm_command_completions(new_session)
@@ -2884,9 +2951,7 @@ class SessionRuntime:
             effort=source.effort,
             permission_mode=source.permission_mode,
             account_profile_id=source.account_profile_id,
-            usage_limit_source=usage_selection.source,
-            usage_provider_id=usage_selection.provider_id,
-            usage_provider_account_key=usage_selection.account_key,
+            **usage_selection.as_fields(),
         )
         snapshot = CloneLaunchSnapshot(
             launch_env=dict(source.launch_env),
@@ -3503,27 +3568,19 @@ class SessionRuntime:
         plugin refresh). Never sets ``restart`` or touches the agent process.
         """
         self.get_session(session_id)  # 404 if unknown
-        normalized_source, provider_id, account_key = (
-            self.validate_usage_limit_selection(
-                request.usage_limit_source,
-                request.usage_provider_id,
-                request.usage_provider_account_key,
-            )
+        selection = self.validate_usage_limit_selection(
+            request.usage_limit_source,
+            request.usage_provider_id,
+            request.usage_provider_account_key,
         )
         # Persist the selection and clear the prior projection in one write so
         # the UI never shows a stale prior-source snapshot as current.
-        self.storage.update_session(
-            session_id,
-            usage_limit_source=normalized_source,
-            usage_provider_id=provider_id,
-            usage_provider_account_key=account_key,
-            rate_limit_usage=None,
-        )
+        self.storage.update_session(session_id, **selection.stamp())
         self._publish_session_state(session_id)
-        if normalized_source == "usage_provider" and provider_id is not None:
+        if selection.provider_id is not None:
             # Project the cached snapshot immediately (no upstream request).
-            await self._project_cached_provider_usage(provider_id)
-        elif normalized_source == "plugin":
+            await self._project_cached_provider_usage(selection.provider_id)
+        else:
             await self.refresh_rate_limit_usage(session_id)
         return self.get_session(session_id)
 
@@ -3919,6 +3976,12 @@ class SessionRuntime:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"{session.backend} does not support account-profile switching",
             )
+        # Validated before anything destructive.
+        chosen_usage = (
+            None
+            if (choice := request.usage_choice) is None
+            else self.validate_usage_limit_selection(*choice)
+        )
 
         native_thread_id: str | None = None
         if transport_changing:
@@ -4215,6 +4278,28 @@ class SessionRuntime:
             session.id, plugin.terminate_session(self, session)
         )
         await self._cancel_context_usage_source(session.id)
+        # Read again: a source change takes no session lock, so one may have
+        # landed since the switch began.
+        current_usage = UsageSelection.of(self.get_session(session.id))
+        usage_selection = chosen_usage or (
+            profile_default.after_profile_switch(
+                self.usage_providers,
+                current_usage,
+                self._profile_usage_provider(
+                    session.backend,
+                    session.account_profile_id,
+                    session.launch_target_id,
+                ),
+                self._profile_usage_provider(
+                    session.backend, selected_profile_id, session.launch_target_id
+                ),
+            )
+            if profile_changing or clearing_profile
+            else current_usage
+        )
+        usage_fields = (
+            usage_selection.stamp() if usage_selection != current_usage else {}
+        )
         self.storage.update_session(
             session.id,
             status=SessionStatus.EXITED,
@@ -4225,6 +4310,7 @@ class SessionRuntime:
             account_profile_label=new_profile_label,
             **transport_state_fields,
             **verified_account_fields,
+            **usage_fields,
         )
         restored_session = self.get_session(session.id)
         target_plugin = self.registry.resolve(session.backend, target_transport)
@@ -4236,6 +4322,10 @@ class SessionRuntime:
                 else target_plugin.restore_session
             ),
         )
+        # After the restore: publishing a row that reads EXITED drops a pane
+        # session from the live list.
+        if usage_fields and usage_selection.provider_id is not None:
+            await self._project_cached_provider_usage(usage_selection.provider_id)
         if isinstance(failure, HTTPException):
             raise failure
         refreshed = self.get_session(session.id)

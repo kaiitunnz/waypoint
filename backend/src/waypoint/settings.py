@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from waypoint.backends.plugin_config import PluginConfig
+from waypoint.backends.plugin_config import PluginConfig, account_profiles_of
 from waypoint.backends.registry import get_registry
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import BackendId, SessionTransportId
@@ -449,6 +449,26 @@ class Settings(BaseModel):
         enabled_ids = [p.id for p in self.usage_providers if p.enabled]
         if len(enabled_ids) != len(set(enabled_ids)):
             raise ValueError("usage provider ids must be unique")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_profile_usage_providers(self) -> "Settings":
+        known = {provider.id for provider in self.usage_providers}
+        scopes = [("", self.plugin_configs.items())] + [
+            (f" on launch target {target.id!r}", target.plugin_configs.items())
+            for target in self.ssh_targets
+        ]
+        for where, configs in scopes:
+            for backend, config in configs:
+                for profile_id, profile in account_profiles_of(config).items():
+                    if (
+                        provider_id := profile.usage_provider
+                    ) is not None and provider_id not in known:
+                        raise ValueError(
+                            f"{backend} account profile {profile_id!r}{where} names "
+                            f"usage provider {provider_id!r}, which is not "
+                            "configured under usage_providers"
+                        )
         return self
 
     @field_validator("plugin_configs", mode="before")

@@ -72,13 +72,11 @@ inspection is unaffected.
 The **Session settings** editor (opened from the composer overflow `+` menu)
 is the full editor for the assistant. It stages every safe change and applies
 them in one operation: title, tuning (model / effort / permission mode), account
-profile, and — for restart-capable agents — custom CLI args, config overrides,
-and launch-environment keys (add / replace / remove, values never shown).
-In-place changes restart-and-resume the same singleton; changing the agent,
-interface, or resuming a thread stages a replacement (the reset/attach
-lifecycle) and disables the advanced launch fields, since the replacement
-contract does not carry them. A single warning states the real restart /
-interrupt outcome before Apply.
+profile, and usage limit source. Changes that need a restart resume the same
+singleton; changing the agent, interface, or resuming a thread stages a
+replacement (the reset/attach lifecycle), which carries a chosen usage limit
+source. A single warning states the real restart / interrupt outcome before
+Apply.
 
 The **settings popover** (⚙, next to the composer) remains as a quick-tuning
 shortcut. Changing
@@ -106,7 +104,8 @@ The **overflow menu** (⋯) holds the standalone lifecycle actions, mirroring
 where ordinary sessions keep terminate/delete:
 
 - **Clear context** — start a fresh thread on the same agent and interface,
-  keeping the live model/effort/permission mode and account profile.
+  keeping the live model/effort/permission mode, account profile, and usage
+  limit source.
 - **Terminate / Reattach** — stop the thread (keeping it the pinned singleton)
   and later revive the same conversation. Reattach is offered only when the
   backend can resume after exit.

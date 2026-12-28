@@ -221,8 +221,18 @@ export interface AssistantSettingsSource {
   accountProfilesFor: (backend: Backend) => AccountProfile[];
   // Rebuild the assistant on the chosen agent and transport. Changing either
   // starts a fresh thread, since the transport is fixed at launch.
-  onSwitchBackend: (backend: Backend, transport: SessionTransport, accountProfileId: string | null) => Promise<void> | void;
-  onAttachThread: (backend: Backend, threadId: string, accountProfileId: string | null) => Promise<void> | void;
+  onSwitchBackend: (
+    backend: Backend,
+    transport: SessionTransport,
+    accountProfileId: string | null,
+    usage?: UsageSourceFields,
+  ) => Promise<void> | void;
+  onAttachThread: (
+    backend: Backend,
+    threadId: string,
+    accountProfileId: string | null,
+    usage?: UsageSourceFields,
+  ) => Promise<void> | void;
   // Lists importable threads for a backend; the caller surfaces discovery failures.
   listThreads: (backend: Backend, accountProfileId: string | null) => Promise<AssistantThreadOption[]>;
 }
@@ -327,12 +337,13 @@ export interface BackendPermissionMode {
 }
 
 // Redacted account/config-profile metadata. Never carries the config-dir path,
-// expected account key, or transcript policy — display id/label plus the
-// config-dir env key the profile maps to.
+// expected account key, or transcript policy.
 export interface AccountProfile {
   id: string;
   label: string;
   config_dir_key: string;
+  // The usage provider new sessions on the profile default to.
+  usage_provider?: string | null;
 }
 
 export interface BackendSlashCommand {
@@ -501,7 +512,7 @@ export interface AssistantSummary {
   supports_reattach: boolean;
 }
 
-export interface AssistantResetRequest {
+export interface AssistantResetRequest extends UsageSourceFields {
   backend?: Backend;
   transport?: SessionTransport | null;
   account_profile_id?: string | null;
@@ -510,7 +521,7 @@ export interface AssistantResetRequest {
   permission_mode?: string | null;
 }
 
-export interface AssistantAttachRequest {
+export interface AssistantAttachRequest extends UsageSourceFields {
   backend: Backend;
   thread_id: string;
   launch_target_id?: string | null;
@@ -644,9 +655,16 @@ export interface TransportSettingsOption {
   supports_config_overrides: boolean;
 }
 
-// PATCH body for the same endpoint; omitted fields are left unchanged. `restart`
-// must be true to switch a running session (phase 1).
-export interface LaunchSettingsUpdate {
+// A usage limit source named along with a change. Without one the server settles it.
+export interface UsageSourceFields {
+  usage_limit_source?: UsageLimitSource;
+  usage_provider_id?: string | null;
+  usage_provider_account_key?: string | null;
+}
+
+// PATCH body for the same endpoint. An omitted field is left unchanged, except that a profile change
+// can change the usage limit source. `restart` must be true to switch a running session (phase 1).
+export interface LaunchSettingsUpdate extends UsageSourceFields {
   // When set and different from the current transport, restart the session onto
   // the selected interface, keeping its native thread.
   transport?: SessionTransport;
@@ -840,14 +858,16 @@ export interface SessionCreateRequest {
   effort: string | null;
   permission_mode: string | null;
   account_profile_id: string | null;
-  usage_limit_source: UsageLimitSource;
-  usage_provider_id: string | null;
-  usage_provider_account_key: string | null;
+  // Omitted when none was chosen: the server applies the account profile's default.
+  usage_limit_source?: UsageLimitSource;
+  usage_provider_id?: string | null;
+  usage_provider_account_key?: string | null;
   args: string[];
   config_overrides: string[];
   launch_env: Record<string, string>;
   inherit_launch_env?: LaunchEnvInheritance;
-  // Provenance only: the fields are already resolved.
+  // Provenance. The server also fills from the preset what the request omits:
+  // tags, launch mode, and a usage limit source nobody chose.
   preset_id: string | null;
 }
 
@@ -876,8 +896,8 @@ export interface ScheduleCreateRequest {
   cron?: string | null;
   timezone?: string | null;
   start_at?: string | null;
-  // Provenance only — the frontend submits already-resolved fields; sending the
-  // selected preset id lets the server stamp it onto the scheduled record.
+  // Stamped onto the scheduled record. The server fills only what the request
+  // omits, which here is a usage limit source nobody chose.
   preset_id?: string | null;
   account_profile_id?: string | null;
   usage_limit_source?: UsageLimitSource;

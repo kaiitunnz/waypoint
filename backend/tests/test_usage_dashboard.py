@@ -194,11 +194,11 @@ def test_build_dashboard_skips_sessions_without_snapshot(
     assert dashboard.buckets == []
 
 
-def test_account_bucket_prefers_verified_key_over_derivation(
+def test_account_bucket_names_the_account_the_reading_comes_from(
     registry: BackendRegistry,
 ) -> None:
-    # Persisted verified_account_key (from a past probe) wins even though the
-    # snapshot's own notes would derive a different account.
+    # A profile with a static token signs in as the token but reads limits from
+    # the login saved in its config dir, so the numbers are that login's.
     snap = _snapshot(
         source="claude_code",
         notes=["CLI OAuth", "org: Acme", "org tier: enterprise"],
@@ -208,11 +208,60 @@ def test_account_bucket_prefers_verified_key_over_derivation(
         snap,
         session_id="s1",
         registry=registry,
-        verified_account_key="claude_code:Verified",
+        verified_account_key="claude_code:token:lum.id:abc",
+        verified_account_label="lum.id (auth token)",
+    )
+    assert key == "claude_code:Acme"
+    assert label == "Acme · enterprise"
+
+
+@pytest.mark.parametrize(
+    ("source", "notes", "account"),
+    [
+        ("claude_code", ["org: Acme", "org tier: max"], "claude_code:Acme"),
+        ("codex", ["mira@example.test", "plan: plus"], "codex:mira@example.test"),
+    ],
+    ids=["claude", "codex"],
+)
+def test_an_account_named_rightly_keeps_its_card_key(
+    registry: BackendRegistry, source: str, notes: list[str], account: str
+) -> None:
+    # A profile's probe derives its key from a reading the same way, so a
+    # session with and without one lands on the same card.
+    now = datetime.now(UTC)
+    snap = _snapshot(source=source, notes=notes, updated_at=now)
+    sessions = [
+        _session(sid="plain", backend=source, snapshot=snap),
+        _session(
+            sid="profiled",
+            backend=source,
+            snapshot=snap,
+            verified_account_key=account,
+            verified_account_label="as probed",
+        ),
+    ]
+    [bucket] = build_dashboard(sessions, registry).buckets
+    assert bucket.account_key == account
+    assert bucket.session_ids == ["plain", "profiled"]
+
+
+@pytest.mark.parametrize(
+    ("source", "notes"),
+    [("claude_code", ["CLI creds"]), ("codex", ["CLI status"])],
+    ids=["claude", "codex"],
+)
+def test_a_reading_that_names_no_account_takes_the_verified_one(
+    registry: BackendRegistry, source: str, notes: list[str]
+) -> None:
+    snap = _snapshot(source=source, notes=notes, updated_at=datetime.now(UTC))
+    key, label = account_bucket_for(
+        snap,
+        session_id="s1",
+        registry=registry,
+        verified_account_key=f"{source}:Verified",
         verified_account_label="Verified Org",
     )
-    assert key == "claude_code:Verified"
-    assert label == "Verified Org"
+    assert (key, label) == (f"{source}:Verified", "Verified Org")
 
 
 def test_account_bucket_verified_key_without_label_falls_back_to_key(
@@ -235,11 +284,7 @@ def test_build_dashboard_buckets_on_verified_account_key(
     registry: BackendRegistry,
 ) -> None:
     now = datetime.now(UTC)
-    snap = _snapshot(
-        source="claude_code",
-        notes=["org: Acme", "org tier: enterprise"],
-        updated_at=now,
-    )
+    snap = _snapshot(source="claude_code", notes=["CLI creds"], updated_at=now)
     sessions = [
         _session(
             sid="s1",

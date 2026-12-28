@@ -3,10 +3,11 @@
 import { useCallback, useRef, useState } from "react";
 
 import { permissionModesFor, type BackendCatalog } from "@waypoint/web-core/backends";
+import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
 import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
-import { modelFallback } from "@waypoint/web-core/session/modelFallback";
+import { modelFallback, switchesBackInPlace } from "@waypoint/web-core/session/modelFallback";
 import {
   currentPicks,
   nextModeId,
@@ -47,6 +48,8 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
       setInterrupt({ field, answer });
     });
   }, []);
+  // The restart question after a switch back that could not be picked in place.
+  const restartConfirm = useConfirmation();
   const actions = useSessionTuning({
     host,
     token,
@@ -56,6 +59,7 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
     onError,
     onAuthFailure: handleAuthFailure,
     confirmInterrupt,
+    confirmRestart: restartConfirm.ask,
   });
   const input: TuningInput = {
     modeOptions: session ? permissionModesFor(session.backend, catalog) : [],
@@ -65,15 +69,17 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
     defaultModelLabel: models.defaultModelLabel,
     currentModel: session?.model ?? null,
     fallbackModel: session?.fallback_model ?? null,
+    switchBackInPlace: switchesBackInPlace(session, catalog),
     currentEffort: session?.effort ?? null,
     permissionMode: session?.permission_mode ?? null,
   };
   const restart = restartFields(session, catalog);
-  const draft = useTuningDraft(input, restart, {
-    mode: actions.changeMode,
-    model: actions.changeModel,
-    effort: actions.changeEffort,
-  });
+  const draft = useTuningDraft(
+    input,
+    restart,
+    { mode: actions.changeMode, model: actions.changeModel, effort: actions.changeEffort },
+    () => actions.switchBack(),
+  );
 
   return {
     input,
@@ -99,6 +105,7 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
       return true;
     },
     announcement,
+    restartConfirm,
     interrupt,
     dismissInterrupt: () => {
       interrupt?.answer(false);

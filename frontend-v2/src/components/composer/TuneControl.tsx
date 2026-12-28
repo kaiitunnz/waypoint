@@ -3,6 +3,7 @@
 import { useId, type RefObject } from "react";
 
 import { effortLabel } from "@waypoint/web-core/modelDisplay";
+import { restartQuestion } from "@waypoint/web-core/session/modelFallback";
 import { interruptPrompt, pendingRestartLabel, tuningSummary } from "@waypoint/web-core/session/tuning";
 
 import { RunningModel } from "@/components/session/RunningModel";
@@ -29,7 +30,8 @@ interface TuneControlProps {
 export function TuneControl({ tuning, triggerRef, agentName, disabled, focus }: TuneControlProps) {
   const id = useId();
   const pointer = usePointerUI();
-  const { input, options, draft, busy, defaultEffort, open, interrupt, fallback } = tuning;
+  const { input, options, draft, busy, defaultEffort, open, interrupt, fallback, restartConfirm } = tuning;
+  const refused = restartConfirm.open && fallback ? restartQuestion(agentName, fallback.chosenLabel) : null;
   const { modeOptions, defaultModelLabel } = input;
   const summary = tuningSummary(input, options);
   const parts = summary.length > 0 ? summary : ["Settings"];
@@ -161,6 +163,15 @@ export function TuneControl({ tuning, triggerRef, agentName, disabled, focus }: 
         confirmLabel="Continue"
         onConfirm={() => interrupt?.answer(true)}
         onClose={tuning.dismissInterrupt}
+      />
+      <ConfirmDialog
+        open={refused !== null}
+        title={refused?.title ?? ""}
+        detail={refused?.detail ?? ""}
+        confirmLabel={refused?.confirmLabel ?? ""}
+        tone="primary"
+        onConfirm={() => restartConfirm.answer(true)}
+        onClose={() => restartConfirm.answer(false)}
       />
     </>
   );

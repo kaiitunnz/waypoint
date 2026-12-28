@@ -10,6 +10,7 @@ import {
   pendingRestartLabel,
   restartFields,
   stagePick,
+  switchesBackAtOnce,
   tuningDraft,
   tuningOptions,
   tuningSummary,
@@ -140,6 +141,24 @@ describe("tuningDraft", () => {
     expect(tuningDraft(unset, stagePick(unset, NO_STAGED_PICKS, "model", ""), restart).hasPending).toBe(true);
     // Once the session is back on the chosen model, the pick is no change.
     expect(tuningDraft(input({ currentModel: "opus" }), staged, restart).hasPending).toBe(false);
+  });
+
+  it("applies a switch back at once where the process can be kept", () => {
+    const value = input({ currentModel: "opus", fallbackModel: "claude-opus-5", switchBackInPlace: true });
+    expect(switchesBackAtOnce(value, NO_STAGED_PICKS, "opus")).toBe(true);
+    // Another staged restart covers the switch back, and so does a turn that needs one.
+    expect(switchesBackAtOnce(value, { ...NO_STAGED_PICKS, effort: "high" }, "opus")).toBe(false);
+    expect(switchesBackAtOnce({ ...value, switchBackInPlace: false }, NO_STAGED_PICKS, "opus")).toBe(false);
+    expect(switchesBackAtOnce(value, NO_STAGED_PICKS, "haiku")).toBe(false);
+  });
+
+  it("drops a switch back staged during a turn once it needs no restart", () => {
+    const staged = { ...NO_STAGED_PICKS, model: "opus" };
+    const during = input({ currentModel: "opus", fallbackModel: "claude-opus-5" });
+    expect(tuningDraft(during, staged, restart).hasPending).toBe(true);
+    const after = tuningDraft({ ...during, switchBackInPlace: true }, staged, restart);
+    expect(after.hasPending).toBe(false);
+    expect(after.shown.model).toBe("opus");
   });
 
   it("labels the staged changes", () => {

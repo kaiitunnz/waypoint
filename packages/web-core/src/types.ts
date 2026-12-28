@@ -408,6 +408,9 @@ export interface TransportCapabilities {
   terminal_key_injection: boolean;
   terminal_resizable: boolean;
   supports_shell_commands: boolean;
+  // The transport can switch back to the chosen model without restarting the agent; it may still
+  // refuse. Absent on a backend without the change.
+  supports_switch_back_in_place?: boolean;
   is_fallback_for_managed_launch: boolean;
 }
 
@@ -454,6 +457,7 @@ export interface BackendCapabilities {
   terminal_key_injection: boolean;
   terminal_resizable: boolean;
   supports_shell_commands: boolean;
+  supports_switch_back_in_place?: boolean;
   supports_thread_discovery: boolean;
   supports_thread_import: boolean;
   supports_thread_import_model: boolean;

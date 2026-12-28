@@ -19,7 +19,7 @@ import {
 import { trapTabFocus } from "@waypoint/web-core/keyboard";
 import { modelChoices } from "@waypoint/web-core/launch/models";
 import type { AssistantThreadOption, Backend, SessionRecord } from "@waypoint/web-core/types";
-import { modelFallback } from "@waypoint/web-core/session/modelFallback";
+import { modelFallback, restartQuestion } from "@waypoint/web-core/session/modelFallback";
 import { settingsFieldGates } from "@waypoint/web-core/session/settingsFields";
 import {
   assistantSettingsControls,
@@ -75,6 +75,12 @@ export function SessionSettingsModal({
     [isAssistant, assistant],
   );
 
+  // Asked where a switch back turned out to need a restart.
+  const confirmRestart = useCallback(
+    (chosenLabel: string) => window.confirm(restartQuestion(humaniseBackend(session.backend, catalog), chosenLabel).detail),
+    [session.backend, catalog],
+  );
+
   const controller = useSessionSettings({
     host,
     token,
@@ -85,6 +91,7 @@ export function SessionSettingsModal({
     onAuthFailure,
     isAssistant,
     assistantControls,
+    confirmRestart,
   });
 
   const {

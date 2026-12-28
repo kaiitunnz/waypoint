@@ -5,6 +5,7 @@ import { useState } from "react";
 import {
   NO_STAGED_PICKS,
   stagePick,
+  switchesBackAtOnce,
   tuningDraft,
   type RestartFields,
   type StagedPicks,
@@ -26,6 +27,8 @@ export function useTuningDraft(
   input: TuningInput,
   restart: RestartFields,
   changes: Record<TuningField, Change>,
+  // Picks the chosen model again in place.
+  switchBack: () => void | Promise<void>,
 ): TuningDraftControls {
   const [staged, setStaged] = useState<StagedPicks>(NO_STAGED_PICKS);
   const draft = tuningDraft(input, staged, restart);
@@ -35,6 +38,11 @@ export function useTuningDraft(
     select: (field, value) => {
       if (!restart[field]) {
         void changes[field](value);
+        return;
+      }
+      if (field === "model" && switchesBackAtOnce(input, draft.pending, value)) {
+        setStaged((picks) => ({ ...picks, model: null }));
+        void switchBack();
         return;
       }
       setStaged((picks) => stagePick(input, picks, field, value));

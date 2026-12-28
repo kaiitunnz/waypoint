@@ -3,9 +3,10 @@
 import { useCallback, useState } from "react";
 
 import type { BackendCatalog } from "@waypoint/web-core/backends";
+import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
-import { modelFallback, switchBackQuestion } from "@waypoint/web-core/session/modelFallback";
+import { modelFallback, restartQuestion, switchBackQuestion } from "@waypoint/web-core/session/modelFallback";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -35,7 +36,9 @@ export function ModelDock({ session, catalog, agentName, onSession }: ModelDockP
     },
     [toast],
   );
-  const { busy, changeModel } = useSessionTuning({
+  // Asked where the model could not be picked in place.
+  const refused = useConfirmation();
+  const { busy, switchBack } = useSessionTuning({
     host,
     token,
     session,
@@ -43,11 +46,12 @@ export function ModelDock({ session, catalog, agentName, onSession }: ModelDockP
     onSession,
     onError,
     onAuthFailure: handleAuthFailure,
+    confirmRestart: refused.ask,
   });
   const fallback = modelFallback(session, catalog, modelOptions);
   if (!fallback) return null;
   const question = switchBackQuestion(session, catalog, agentName, fallback.chosenLabel);
-  const switchBack = () => void changeModel(fallback.chosen, true);
+  const shown = asking ? question : refused.open ? restartQuestion(agentName, fallback.chosenLabel) : null;
 
   return (
     <>
@@ -57,16 +61,19 @@ export function ModelDock({ session, catalog, agentName, onSession }: ModelDockP
         action={busy.model ? "Switching…" : "Switch back"}
         ariaLabel={`Running ${fallback.runningLabel}. Switch back to ${fallback.chosenLabel}`}
         disabled={busy.model}
-        onToggle={question ? () => setAsking(true) : switchBack}
+        onToggle={question ? () => setAsking(true) : () => void switchBack()}
       />
       <ConfirmDialog
-        open={asking && question !== null}
-        title={question?.title ?? ""}
-        detail={question?.detail ?? ""}
-        confirmLabel={question?.confirmLabel ?? ""}
-        tone={question?.restarts ? "primary" : "danger"}
-        onConfirm={switchBack}
-        onClose={() => setAsking(false)}
+        open={shown !== null}
+        title={shown?.title ?? ""}
+        detail={shown?.detail ?? ""}
+        confirmLabel={shown?.confirmLabel ?? ""}
+        tone={shown?.restarts ? "primary" : "danger"}
+        onConfirm={() => (asking ? void switchBack(true) : refused.answer(true))}
+        onClose={() => {
+          setAsking(false);
+          refused.answer(false);
+        }}
       />
     </>
   );

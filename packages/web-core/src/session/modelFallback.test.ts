@@ -1,8 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "../api";
 import { buildCatalog } from "../backends";
 import type { BackendDescriptor, BackendModelOption, SessionRecord } from "../types";
-import { modelFallback, offersSwitchBack, switchBackQuestion } from "./modelFallback";
+import {
+  modelFallback,
+  offersInPlaceSwitchBack,
+  offersSwitchBack,
+  sendSwitchBack,
+  settingsSwitchBack,
+  switchBackQuestion,
+  switchesBackInPlace,
+} from "./modelFallback";
 
 const MODELS: BackendModelOption[] = [
   { id: "opus", label: "Opus 5.6", equivalent_ids: ["claude-opus-5-6"] },
@@ -33,6 +42,7 @@ const catalogOf = (transport: Record<string, boolean>, settings: Record<string, 
 
 const restarting = catalogOf({ supports_set_model_with_restart: true });
 const inline = catalogOf({ supports_set_model_inline: true }, { settings_change_interrupts_turn: true });
+const keeping = catalogOf({ supports_set_model_with_restart: true, supports_switch_back_in_place: true });
 
 describe("modelFallback", () => {
   it("names the chosen and the running model", () => {
@@ -81,5 +91,85 @@ describe("switchBackQuestion", () => {
       restarts: false,
     });
     expect(switchBackQuestion(session(), inline, "Claude Code", "Opus 5.6")).toBeNull();
+  });
+});
+
+describe("switching back in place", () => {
+  it("is offered where the transport says so", () => {
+    expect(offersInPlaceSwitchBack(session(), keeping)).toBe(true);
+    expect(offersInPlaceSwitchBack(session(), restarting)).toBe(false);
+    expect(offersInPlaceSwitchBack(null, keeping)).toBe(false);
+  });
+
+  it("keeps the process only between turns", () => {
+    for (const status of ["idle", "interrupted"] as const) {
+      expect(switchesBackInPlace(session({ status }), keeping)).toBe(true);
+    }
+    for (const status of ["running", "waiting_input", "starting", "error"] as const) {
+      expect(switchesBackInPlace(session({ status }), keeping)).toBe(false);
+    }
+  });
+
+  it("asks nothing between turns, and the restart question during one", () => {
+    expect(switchBackQuestion(session(), keeping, "Claude Code", "Opus 5.6")).toBeNull();
+    expect(switchBackQuestion(session({ status: "interrupted" }), keeping, "Claude Code", "Opus 5.6")).toBeNull();
+    expect(switchBackQuestion(session({ status: "running" }), keeping, "Claude Code", "Opus 5.6")).toMatchObject({ restarts: true });
+    // A backend without it still asks first.
+    expect(switchBackQuestion(session(), restarting, "Claude Code", "Opus 5.6")).toMatchObject({ restarts: true });
+  });
+});
+
+describe("sendSwitchBack", () => {
+  const record = session();
+  const refusal = () => new ApiError("restart-required", 409);
+
+  it("sends once where the backend switches back", async () => {
+    const send = vi.fn().mockResolvedValue(record);
+    const confirm = vi.fn(() => true);
+    await expect(sendSwitchBack(send, false, confirm)).resolves.toBe(record);
+    expect(send.mock.calls).toEqual([[false]]);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("asks before it restarts for a refused switch back", async () => {
+    const send = vi.fn().mockRejectedValueOnce(refusal()).mockResolvedValue(record);
+    await expect(sendSwitchBack(send, false, async () => true)).resolves.toBe(record);
+    expect(send.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it("restarts nothing when the person declines, or cannot be asked", async () => {
+    for (const confirm of [() => false, undefined]) {
+      const send = vi.fn().mockRejectedValue(refusal());
+      await expect(sendSwitchBack(send, false, confirm)).resolves.toBeNull();
+      expect(send.mock.calls).toEqual([[false]]);
+    }
+  });
+
+  it("passes on any other failure, another conflict included", async () => {
+    const busy = new ApiError("session is still being restored", 409);
+    const confirm = vi.fn(() => true);
+    await expect(sendSwitchBack(vi.fn().mockRejectedValue(busy), false, confirm)).rejects.toBe(busy);
+    await expect(sendSwitchBack(vi.fn().mockRejectedValue(refusal()), true, confirm)).rejects.toThrow("restart-required");
+    expect(confirm).not.toHaveBeenCalled();
+  });
+});
+
+describe("settingsSwitchBack", () => {
+  const draft = { switchBack: true, model: "opus", restarting: false };
+
+  it("keeps the process between turns and restarts during one", () => {
+    expect(settingsSwitchBack(session(), keeping, draft)).toBe("in-place");
+    expect(settingsSwitchBack(session({ status: "running" }), keeping, draft)).toBe("restart");
+  });
+
+  it("leaves another staged restart to switch back", () => {
+    expect(settingsSwitchBack(session(), keeping, { ...draft, restarting: true })).toBe("covered");
+  });
+
+  it("is an ordinary change for another model, and without the transport's support", () => {
+    expect(settingsSwitchBack(session(), keeping, { ...draft, model: "haiku" })).toBe("none");
+    expect(settingsSwitchBack(session(), keeping, { ...draft, switchBack: false })).toBe("none");
+    expect(settingsSwitchBack(session(), restarting, draft)).toBe("none");
+    expect(settingsSwitchBack(null, keeping, draft)).toBe("none");
   });
 });

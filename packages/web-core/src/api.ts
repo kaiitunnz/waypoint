@@ -989,11 +989,21 @@ export async function updateLaunchSettings(
   return body.session as SessionRecord;
 }
 
+// Detail token the backend returns (HTTP 409) when a change sent with `allowRestart: false` would
+// restart the session.
+export const RESTART_REQUIRED_DETAIL = "restart-required";
+
+export function isRestartRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.message === RESTART_REQUIRED_DETAIL;
+}
+
 export async function setSessionModel(
   host: string,
   token: string,
   sessionId: string,
   model: string | null,
+  // False has the backend refuse the change instead of restarting the session for it.
+  { allowRestart = true }: { allowRestart?: boolean } = {},
 ): Promise<SessionRecord> {
   const response = await fetch(`${host}/api/sessions/${sessionId}/model`, {
     method: "POST",
@@ -1001,7 +1011,7 @@ export async function setSessionModel(
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ model }),
+    body: JSON.stringify(allowRestart ? { model } : { model, allow_restart: false }),
   });
   await ensureOk(response, "failed to update model");
   const body = await response.json();

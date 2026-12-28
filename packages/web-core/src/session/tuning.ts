@@ -14,6 +14,8 @@ export interface TuningInput {
   currentModel: string | null;
   // The model the agent runs instead of `currentModel`, after switching by itself.
   fallbackModel: string | null;
+  // A switch back now keeps the agent's process, so it applies at once.
+  switchBackInPlace?: boolean;
   currentEffort: string | null;
   permissionMode: string | null;
 }
@@ -127,6 +129,18 @@ function repickApplies(input: TuningInput, field: TuningField): boolean {
   return field === "model" && input.fallbackModel !== null;
 }
 
+// Whether a pick of `value` switches back at once rather than waiting for a restart: the chosen
+// model while another runs, where the process can be kept and nothing else waits to restart it.
+export function switchesBackAtOnce(input: TuningInput, pending: StagedPicks, value: string): boolean {
+  return (
+    Boolean(input.switchBackInPlace) &&
+    input.fallbackModel !== null &&
+    value === currentPicks(input).model &&
+    pending.mode === null &&
+    pending.effort === null
+  );
+}
+
 // The staged picks after picking `value` for a field the session applies by restarting.
 export function stagePick(input: TuningInput, staged: StagedPicks, field: TuningField, value: string): StagedPicks {
   const unchanged = value === currentPicks(input)[field] && !repickApplies(input, field);
@@ -145,6 +159,8 @@ export function tuningDraft(input: TuningInput, staged: StagedPicks, restart: Re
     shown[field] = pick;
     if (pick !== current[field] || repickApplies(input, field)) pending[field] = pick;
   }
+  // A switch back staged during a turn needs no restart once it can be done in place.
+  if (pending.model !== null && switchesBackAtOnce(input, pending, pending.model)) pending.model = null;
   return { shown, pending, hasPending: Object.values(pending).some((value) => value !== null) };
 }
 

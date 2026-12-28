@@ -2,10 +2,14 @@
 
 import { useEffect, useMemo, type ReactNode } from "react";
 
+import { humaniseBackend } from "@waypoint/web-core/backends";
+import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
+import { modelFallback, restartQuestion } from "@waypoint/web-core/session/modelFallback";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { ActionChip } from "@/components/ui/ActionChip";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 
@@ -35,6 +39,8 @@ interface SessionSettingsProps {
 export function SessionSettings({ session, assistant, onApplied, onDone, stayOpen, onBusyChange, onStagedChange, layout }: SessionSettingsProps) {
   const { host, token, catalog } = useShellData();
   const assistantControls = useMemo(() => (assistant ? assistantSettingsControls(assistant) : undefined), [assistant]);
+  // The restart question after a switch back that could not be picked in place.
+  const restartConfirm = useConfirmation();
   const controller = useSessionSettings({
     host,
     token,
@@ -45,6 +51,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
     onAuthFailure: handleAuthFailure,
     isAssistant: Boolean(assistant),
     assistantControls,
+    confirmRestart: restartConfirm.ask,
   });
   const { loading, loadError, applying, dirty } = controller;
   useEffect(() => {
@@ -74,10 +81,25 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
       if (ok && !staysOpen) onDone();
     });
   };
-  return layout({
-    fields,
-    footer: <SettingsFooter controller={controller} onDone={onDone} onApply={apply} />,
-    busy: applying,
-    submit: controller.applyDisabled ? undefined : apply,
-  });
+  const chosen = restartConfirm.open ? modelFallback(session, catalog, controller.models)?.chosenLabel : undefined;
+  const refused = chosen ? restartQuestion(humaniseBackend(session.backend, catalog), chosen) : null;
+  return (
+    <>
+      {layout({
+        fields,
+        footer: <SettingsFooter controller={controller} onDone={onDone} onApply={apply} />,
+        busy: applying,
+        submit: controller.applyDisabled ? undefined : apply,
+      })}
+      <ConfirmDialog
+        open={refused !== null}
+        title={refused?.title ?? ""}
+        detail={refused?.detail ?? ""}
+        confirmLabel={refused?.confirmLabel ?? ""}
+        tone="primary"
+        onConfirm={() => restartConfirm.answer(true)}
+        onClose={() => restartConfirm.answer(false)}
+      />
+    </>
+  );
 }

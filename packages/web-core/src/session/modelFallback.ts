@@ -1,6 +1,8 @@
 // A session whose agent switched models by itself keeps the chosen one as its `model` and names the
-// one running as its `fallback_model`. Picking the chosen model again switches back.
+// one running as its `fallback_model`. Picking the chosen model again switches back, in the running
+// process where the transport can.
 
+import { isRestartRequired } from "../api";
 import type { BackendCatalog } from "../backends";
 import { findModelOption } from "../launch/models";
 import { formatResolvedModelLabel } from "../modelDisplay";
@@ -34,6 +36,39 @@ export function modelFallback(
   };
 }
 
+// Whether the transport can switch back without restarting the agent. A switch back then asks for
+// a restart only once the backend says it needs one.
+export function offersInPlaceSwitchBack(session: SessionRecord | null, catalog: BackendCatalog): boolean {
+  if (!session?.transport) return false;
+  return Boolean(catalog.capsFor(session.backend, session.transport)?.supports_switch_back_in_place);
+}
+
+// Whether no turn is running: idle, or stopped by the human.
+export function isBetweenTurns(session: SessionRecord): boolean {
+  return session.status === "idle" || session.status === "interrupted";
+}
+
+// Whether a switch back now keeps the process, so nothing is asked.
+export function switchesBackInPlace(session: SessionRecord | null, catalog: BackendCatalog): boolean {
+  return session !== null && offersInPlaceSwitchBack(session, catalog) && isBetweenTurns(session);
+}
+
+// Sends a switch back that may restart only once the person agreed: refused for needing a restart,
+// it asks and sends again. Null where they decline.
+export async function sendSwitchBack(
+  send: (allowRestart: boolean) => Promise<SessionRecord>,
+  restartAgreed: boolean,
+  confirmRestart: (() => boolean | Promise<boolean>) | undefined,
+): Promise<SessionRecord | null> {
+  try {
+    return await send(restartAgreed);
+  } catch (error) {
+    if (restartAgreed || !isRestartRequired(error)) throw error;
+    if (!(await confirmRestart?.())) return null;
+    return send(true);
+  }
+}
+
 // Whether the session can be switched back.
 export function offersSwitchBack(session: SessionRecord | null, catalog: BackendCatalog): boolean {
   if (!session?.fallback_model || isExitedSession(session)) return false;
@@ -49,22 +84,43 @@ export interface SwitchBackQuestion {
   restarts: boolean;
 }
 
+// How applying a settings draft switches back: "covered" where another restart in the same apply
+// does it, "in-place" where the process can be kept now, "restart" where it restarts, and "none" for
+// any other model change and where the transport cannot switch back in place.
+export type SwitchBackApply = "none" | "covered" | "in-place" | "restart";
+
+export function settingsSwitchBack(
+  session: SessionRecord | null,
+  catalog: BackendCatalog,
+  // `switchBack`: the pick was made while another model runs. `restarting`: another staged change
+  // restarts the session.
+  draft: { switchBack: boolean; model: string | null; restarting: boolean },
+): SwitchBackApply {
+  if (!session || !draft.switchBack || draft.model !== (session.model ?? null)) return "none";
+  if (!offersInPlaceSwitchBack(session, catalog)) return "none";
+  if (draft.restarting) return "covered";
+  return isBetweenTurns(session) ? "in-place" : "restart";
+}
+
+export function restartQuestion(agentName: string, chosenLabel: string): SwitchBackQuestion {
+  return {
+    title: `Switch back to ${chosenLabel}?`,
+    detail: `Restart ${agentName} with ${chosenLabel}? The current turn is interrupted and the session resumes with the new settings.`,
+    confirmLabel: "Apply restart",
+    restarts: true,
+  };
+}
+
 // What a switch back asks first, as a pick of a model does: the restart, or cutting off the
-// running turn. Null where a pick applies at once.
+// running turn. Null where it applies at once.
 export function switchBackQuestion(
   session: SessionRecord,
   catalog: BackendCatalog,
   agentName: string,
   chosenLabel: string,
 ): SwitchBackQuestion | null {
-  if (restartFields(session, catalog).model) {
-    return {
-      title: `Switch back to ${chosenLabel}?`,
-      detail: `Restart ${agentName} with ${chosenLabel}? The current turn is interrupted and the session resumes with the new settings.`,
-      confirmLabel: "Apply restart",
-      restarts: true,
-    };
-  }
+  if (switchesBackInPlace(session, catalog)) return null;
+  if (restartFields(session, catalog).model) return restartQuestion(agentName, chosenLabel);
   if (changeInterruptsTurn(session, catalog)) {
     return { title: "Interrupt the current turn?", detail: interruptPrompt("model"), confirmLabel: "Continue", restarts: false };
   }

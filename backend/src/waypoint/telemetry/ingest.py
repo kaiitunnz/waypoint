@@ -528,11 +528,15 @@ class TelemetryIngester:
             account_key = _pseudonymize_account_key(raw_account_key)
             # The user-chosen local profile name is FR-9-safe (never the raw
             # OAuth email/org) and is the primary, always-shown display label.
-            profile_label = (
-                session.account_profile_label
-                if session.account_profile_id and session.account_profile_label
-                else "Default"
-            )
+            # It names only the account its profile signs in as: a profile with
+            # a static token reads another account's saved login.
+            profile_label: str | None = "Default"
+            if session.account_profile_id and session.account_profile_label:
+                profile_label = (
+                    session.account_profile_label
+                    if session.verified_account_key == raw_account_key
+                    else None
+                )
             for window in rate_limit_usage.windows:
                 self._enqueue(
                     LimitSnapshotFact(

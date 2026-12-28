@@ -289,6 +289,17 @@ def _is_real_account(account_key: str) -> bool:
     return not account_key.startswith("session:")
 
 
+def _note_profile_label(
+    profile_labels: dict[tuple[str, str], list[str]],
+    account_group: tuple[str, str],
+    row: dict[str, Any],
+) -> None:
+    """Count the row's profile name toward its account group's heading, if it has one."""
+    labels = profile_labels.setdefault(account_group, [])
+    if row["profile_label"]:
+        labels.append(row["profile_label"])
+
+
 def _pick_profile_label(labels: list[str]) -> str:
     """The account group's display name: most common label wins, ties keep first-seen order.
 
@@ -320,9 +331,7 @@ def current_limit_snapshots(
         if not _is_real_account(row["account_key"]):
             continue
         account_group = (row["backend"], row["account_key"])
-        profile_labels.setdefault(account_group, []).append(
-            row["profile_label"] or "Default"
-        )
+        _note_profile_label(profile_labels, account_group, row)
         key = (*account_group, row["window_id"])
         existing = latest.get(key)
         if existing is None or row["occurred_at"] > existing["occurred_at"]:
@@ -813,9 +822,7 @@ def _limits_series(
         if not _is_real_account(row["account_key"]):
             continue
         account_group = (row["backend"], row["account_key"])
-        profile_labels.setdefault(account_group, []).append(
-            row["profile_label"] or "Default"
-        )
+        _note_profile_label(profile_labels, account_group, row)
         key = (*account_group, row["window_id"])
         groups.setdefault(key, []).append(row)
 

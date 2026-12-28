@@ -57,7 +57,7 @@ Each profile accepts:
 | `transcript_policy` | no (default `require_existing`) | How the target profile gets to see the session's native thread on a switch. See below. |
 | `shared_transcript_dir` | only for `symlink_shared` | The shared transcript directory the target's store is symlinked to. |
 | `expected_account_key` | no | The account the profile is asserted to authenticate as (e.g. `claude_code:<org>`, `codex:<email>`). When set, a switch is rejected unless the target actually authenticates as this key; when unset, a switch that would resolve to the *current* account is rejected as a no-op. |
-| `usage_provider` | no | A [usage provider](usage-providers.md) id. Every session on the profile reads its rate limits from that provider, and choosing another source for one is rejected. The provider has to report exactly one account. |
+| `usage_provider` | no | A [usage provider](usage-providers.md) id. New sessions on the profile start on that provider's account as their usage limit source; any source can still be chosen. See [Default source from an account profile](usage-providers.md#default-source-from-an-account-profile). |
 
 ### A profile's `config_dir` must be a set-up config home
 
@@ -274,7 +274,9 @@ waypoint sessions settings <session-id> --account-profile work --dry-run   # or 
 
 - The launch and schedule forms show an **Account** selector for backends that
   host profiles; the choice is carried into the session and into any preset you
-  save from the form.
+  save from the form. An account whose profile names a
+  [usage provider](usage-providers.md#default-source-from-an-account-profile)
+  fills it into **Usage limits from**, where you can pick another source.
 - A launch that starts from an open session (**Same as this session**) takes its
   account; the profile's config-dir variable is not inherited (see
   [`launch_env_inheritance.md`](launch_env_inheritance.md)).

@@ -406,6 +406,13 @@ async def test_a_session_that_selects_a_provider_is_never_without_its_reading(
     runtime, storage = _make_runtime(tmp_path, provider)
     _newest_first(storage, "s1", "s2", "s3")
     _session(storage, "switching", last_event_at=datetime(2000, 1, 1, tzinfo=UTC))
+    # A pass under way must not delay the switching session's reading.
+    running = asyncio.create_task(
+        runtime._project_provider_sessions(
+            "lumid", provider.buckets(), provider.status()
+        )
+    )
+    await asyncio.sleep(0)
     switch = asyncio.create_task(
         runtime.set_usage_limit_source(
             "switching",
@@ -425,6 +432,7 @@ async def test_a_session_that_selects_a_provider_is_never_without_its_reading(
             unread.append(session.id)
 
     assert (await switch).rate_limit_usage is not None
+    await running
     assert unread == []
 
 

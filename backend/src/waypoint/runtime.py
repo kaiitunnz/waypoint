@@ -641,7 +641,7 @@ class SessionRuntime:
         self.questions = PendingQuestionTracker(self)
         self.asks = PendingAskFeed(self)
         # A provider's projection passes run one at a time, in the order they
-        # started, so an older reading never lands after a newer one.
+        # started, so the newest reading is the one that stays.
         self._projection_locks: defaultdict[str, asyncio.Lock] = defaultdict(
             asyncio.Lock
         )

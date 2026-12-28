@@ -295,8 +295,8 @@ def test_a_spawn_filter_searches_sessions_by_index(
 
 
 def _watch_reading(storage: Storage, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """One ``built`` per record built, and whatever was wrong with where the
-    query ran or a record was built."""
+    """``queried`` per statement run and ``built`` per record built, and whatever
+    was wrong with where either happened."""
     seen: list[str] = []
     build = storage._session_from_row
     reader = storage._reader
@@ -325,11 +325,14 @@ def _watch_reading(storage: Storage, monkeypatch: pytest.MonkeyPatch) -> list[st
         seen.append("built")
         return build(row)
 
+    def watched_statement(statement: str) -> None:
+        check()
+        seen.append("queried")
+
     @contextmanager
     def watched_reader() -> Iterator[sqlite3.Connection]:
         with reader() as connection:
-            # Called as each statement runs.
-            connection.set_trace_callback(lambda _: check())
+            connection.set_trace_callback(watched_statement)
             yield connection
 
     monkeypatch.setattr(storage, "_session_from_row", watched_build)
@@ -349,7 +352,7 @@ async def test_a_list_is_built_off_the_loop_and_without_the_storage_lock(
     async with _client(app) as client:
         await client.get("/api/sessions", params=params)
 
-    assert set(seen) == {"built"}
+    assert set(seen) == {"queried", "built"}
 
 
 @pytest.mark.parametrize(
@@ -476,4 +479,5 @@ async def test_usage_reads_the_sessions_with_a_reading_off_the_loop(
         await client.request(method, path)
 
     reads = 2 if method == "POST" else 1
-    assert seen == ["built"] * (reads * len(with_reading))
+    assert set(seen) == {"queried", "built"}
+    assert seen.count("built") == reads * len(with_reading)

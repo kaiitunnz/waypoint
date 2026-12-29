@@ -1339,17 +1339,19 @@ request can ask for more anywhere but the `tool_input` keys
 
 ### Capture seams
 
-A normalizer can hand the runtime a file or a blob of text by tagging an
-adapter event with one of three transient metadata keys. `_emit_adapter_event`
-pops each one, runs its sink, and never persists the key itself.
+A normalizer can hand the runtime a file, a blob of text or a picture by tagging
+an adapter event with a transient metadata key. `_emit_adapter_event` pops each
+one, runs its sink, and never persists the key itself.
 
 | key | value | result |
 | --- | --- | --- |
 | `capture_host_files` | host paths | pinned attachments on `metadata.attachments` |
 | `capture_host_text` | host paths | content within `inline_capture_max_bytes` on `metadata.captured_text`; anything larger, binary, or unreadable becomes an attachment |
 | `capture_inline_blobs` | `{filename, text, mime}` or `{filename, base64, mime}` entries | pinned attachments, with their ids listed on `metadata.inline_attachment_ids` so a consumer can tell them from a separately captured report |
+| `capture_pictures` | [`InlinePicture`](../backend/src/waypoint/backends/pictures.py) entries a tool result held | [tool pictures](#tool-result-pictures-optional) on `metadata.attachments` |
+| `capture_host_pictures` | paths of pictures a tool opened | tool pictures, for files that read as a picture; a session on an SSH target is skipped |
 
-A fourth transient key, `capture_origin`, tags every attachment the sinks
+Another transient key, `capture_origin`, tags every file attachment the sinks
 create on that event with an `AttachmentOrigin` (`task_output` for
 task-notification reports); the session Files panel shows it as a label.
 
@@ -1409,6 +1411,55 @@ and resume. The server merges an item it saw begin, and leaves one whose events
 were stored just before its first observed event as pieces.
 `waypoint maintenance merge-streamed-events` merges those, and every item the
 server never saw finish, such as one cut off by a crash.
+
+### Tool result pictures (optional)
+
+The pictures a tool result holds reach a client as attachments of its event,
+never as bytes inside it. An agent whose results hold them in `metadata`
+implements `ResultPictures` from
+[`base.py`](../backend/src/waypoint/backends/base.py) on its agent plugin:
+
+```python
+def split_result_pictures(
+    self, text: str, metadata: Mapping[str, Any]
+) -> PictureSplit | None: ...
+```
+
+It returns the event without its pictures, and the pictures in order. One that
+stood among content blocks leaves a text block there naming its kind (marked
+`waypoint_picture`). It decodes nothing and leaves its input as it is. The
+runtime applies it to events whose metadata has a `payload`: new ones, imported
+history, and stored ones as `GET /events` serves them, so it must read every
+shape the agent has stored. A `tool_call` event that repeats its result's
+pictures loses them and gains no attachments. Call arguments are not split.
+
+A normalizer that has a picture in hand and keeps none of it in `metadata` tags
+the event with `capture_pictures` instead. Claude Code (also for sessions on the
+`claude_tty` agent id) and Codex implement the protocol. OpenCode tags its
+events, and implements the protocol for the tool parts OpenCode 1 stored. A file
+the agent only opens, such as Codex's viewed image, is read while the event is
+live, with `capture_host_pictures`.
+
+A tool picture is an attachment of its event with origin `tool_result`. It lives
+apart from the session's files: the Files panel and "delete all attachments"
+leave it alone, the orphan sweep never takes it, a fork copies it, and deleting
+the session removes it. Its id is a digest of its content. One over
+`max_upload_bytes`, one that is not valid base64, or one that cannot be written
+is taken out of the event and not stored.
+
+`AttachmentSpec` carries `width` and `height`, as displayed, for a PNG, JPEG,
+GIF, WebP or BMP picture. Both come from the file's header, so a picture cut
+short after its header still has them (a truncated WebP does not). A picture of
+more than 50 million pixels is never opened. A PNG, such as a long screenshot,
+has the size its header claims; another format has none, and a file of one that
+an agent only opens is not attached. Width and height are also null for any
+other file, an unreadable one, and an attachment stored without them.
+`GET /api/sessions/{id}/attachments/{aid}/thumbnail?size=256|640|1280&token=…`
+serves a WebP of the picture's first frame: the part whose width over height
+lies within 0.42 and 5, cut from the top left, its longest side at most `size`
+and never enlarged. It is written on first use and cached. A 404 means there is
+none to give (another format such as SVG, an unreadable file, 16-bit greyscale,
+or over 50 million pixels), and the original then stands in.
 
 ## Frontend catalog
 

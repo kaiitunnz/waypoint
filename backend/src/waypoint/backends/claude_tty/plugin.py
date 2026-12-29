@@ -28,7 +28,7 @@ import logging
 import posixpath
 import shutil
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -65,6 +65,7 @@ from waypoint.backends.claude_code.models import (
     make_context_window_resolver,
     resolve_import_model_id,
 )
+from waypoint.backends.claude_code.normalize import split_result_pictures
 from waypoint.backends.claude_code.plugin import (
     ClaudeCodePlugin,
     ClaudeCodePluginConfig,
@@ -115,6 +116,7 @@ from waypoint.backends.claude_tty.dialog_watch import (
 )
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.backends.completions import static_slash_completions
+from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.plugin import TmuxPlugin
@@ -465,6 +467,12 @@ class ClaudeTtyPlugin:
         return await self._claude.probe_account_rate_limit(
             runtime, launch_target, cwd=cwd, launch_env=launch_env, force=force
         )
+
+    def split_result_pictures(
+        self, text: str, metadata: Mapping[str, Any]
+    ) -> PictureSplit | None:
+        # Sessions stored under the legacy ``claude_tty`` agent id ask here.
+        return split_result_pictures(metadata)
 
     def validate_permission_mode(self, mode: str | None) -> str | None:
         if mode is None:
@@ -1355,7 +1363,7 @@ class ClaudeTtyPlugin:
         fields = await folder_fields(session, folder)
         # Claude writes a --fork-session transcript only after the first turn.
         # Copying it under the new thread id lets the resumed pane reopen the
-        # full history now, and clone_events seeds the event DB so the fork
+        # full history now, and clone_transcript seeds the event DB so the fork
         # renders on creation; the pane re-reads the copied file, so the tailer
         # starts at its end. Without a parent transcript to copy, fall back to
         # the native lazy fork.
@@ -1435,7 +1443,7 @@ class ClaudeTtyPlugin:
         )
         runtime.storage.create_session(new_session)
         if materialized:
-            runtime.storage.clone_events(session.id, new_session_id)
+            await runtime.clone_transcript(session.id, new_session_id)
         await note_removed_folder(runtime, new_session_id, session, folder)
         await runtime._record_system_event(
             new_session_id,

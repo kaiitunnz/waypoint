@@ -83,6 +83,8 @@ def test_entries_orders_newest_first_and_skips_non_sidecars(tmp_path: Path) -> N
     os.utime(session_dir / f"{new.id}.json", (2000, 2000))
     # A stray user-uploaded JSON blob must not be mistaken for a sidecar.
     (session_dir / "notes.json").write_text('{"hello": 1}', encoding="utf-8")
+    (session_dir / f"{'0' * 32}.json").write_text("[1]", encoding="utf-8")
+    (session_dir / f"{'1' * 32}.json").write_bytes(b"\xff\xfe")
 
     listed = store.entries("s")
     assert [spec.id for spec, _ in listed] == [new.id, old.id]

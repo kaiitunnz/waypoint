@@ -145,6 +145,8 @@ class AttachmentOrigin(StrEnum):
     # Text the runtime captured from a background task's notification: its
     # output file or a body too large to keep in the event.
     TASK_OUTPUT = "task_output"
+    # A picture a tool returned or opened. The Files list leaves these out.
+    TOOL_RESULT = "tool_result"
 
 
 class AttachmentSpec(BaseModel):
@@ -159,6 +161,11 @@ class AttachmentSpec(BaseModel):
     kind: AttachmentKind
     # ``None`` for a file the human uploaded or an agent sent.
     origin: AttachmentOrigin | None = None
+    # A picture's width in pixels as displayed, so after EXIF rotation. ``None``
+    # for anything else.
+    width: int | None = None
+    # Its height, likewise.
+    height: int | None = None
 
 
 class AttachmentPreviewResponse(BaseModel):

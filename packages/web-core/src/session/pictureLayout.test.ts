@@ -1,0 +1,179 @@
+import { describe, expect, it } from "vitest";
+
+import type { Size } from "../pictures";
+import type { AttachmentSpec } from "../types";
+import { pictureBox, pictureGrid, pictureRoom, splitPictures, thumbnailSize, type PicturePlace } from "./pictureLayout";
+
+const PLACES: PicturePlace[] = ["agent", "user", "tool"];
+const DEVICES = [true, false];
+const size = (width: number, height: number): Size => ({ width, height });
+
+// The picture as drawn, in CSS px.
+const drawn = (box: ReturnType<typeof pictureBox>) => size(box.width * box.image.width, box.height * box.image.height);
+
+describe("a picture's room", () => {
+  it("is the sheets' numbers", () => {
+    expect([pictureRoom("agent", true), pictureRoom("agent", false)]).toEqual([
+      { maxHeight: 340, gridSide: 114, share: 1 },
+      { maxHeight: 280, gridSide: 150, share: 1 },
+    ]);
+    expect([pictureRoom("user", true), pictureRoom("user", false)]).toEqual([
+      { maxHeight: 240, gridSide: 114, share: 0.85 },
+      { maxHeight: 240, gridSide: 150, share: 0.6 },
+    ]);
+    expect([pictureRoom("tool", true).maxHeight, pictureRoom("tool", false).maxHeight]).toEqual([120, 130]);
+  });
+});
+
+describe("a single picture's box", () => {
+  const shapes: [string, Size | null][] = [
+    ["1 by 10,000", size(1, 10_000)],
+    ["10,000 by 1", size(10_000, 1)],
+    ["16 by 16", size(16, 16)],
+    ["71 by 400", size(71, 400)],
+    ["400 by 71", size(400, 71)],
+    ["60 by 100", size(60, 100)],
+    ["1440 by 900", size(1440, 900)],
+    ["786 by 1704", size(786, 1704)],
+    ["1200 by 1200", size(1200, 1200)],
+    ["300 by 200", size(300, 200)],
+    ["no size", null],
+  ];
+
+  it.each(shapes)("holds its limits for %s, in every place and on both devices", (_name, natural) => {
+    for (const place of PLACES) {
+      for (const phone of DEVICES) {
+        const box = pictureBox(natural, place, phone);
+        const picture = drawn(box);
+        expect(box.height).toBeLessThanOrEqual(Math.max(pictureRoom(place, phone).maxHeight, 72) + 1e-9);
+        expect(box.width).toBeGreaterThanOrEqual(72 - 1e-9);
+        expect(box.height).toBeGreaterThanOrEqual(72 - 1e-9);
+        expect(box.image.width).toBeLessThanOrEqual(1 + 1e-9);
+        expect(box.image.height).toBeLessThanOrEqual(1 + 1e-9);
+        if (natural) {
+          // Never enlarged: what is drawn is no bigger than the picture's own pixels.
+          expect(picture.width).toBeLessThanOrEqual(natural.width + 1e-9);
+          expect(picture.height).toBeLessThanOrEqual(natural.height + 1e-9);
+          // Never stretched: the drawn ratio is the shown part's.
+          const shown = size(Math.min(natural.width, natural.height * 5), Math.min(natural.height, natural.width / 0.42));
+          expect(picture.width / picture.height).toBeCloseTo(shown.width / shown.height, 6);
+        }
+      }
+    }
+  });
+
+  it("is the largest that fits the height, keeping the ratio", () => {
+    expect(pictureBox(size(1440, 900), "agent", true)).toMatchObject({ width: 544, height: 340, cut: false });
+    expect(pictureBox(size(786, 1704), "agent", false).height).toBe(280);
+    expect(pictureBox(size(786, 1704), "agent", false).width).toBeCloseTo((786 / 1704) * 280, 6);
+  });
+
+  it("does not enlarge a picture smaller than its place", () => {
+    expect(pictureBox(size(300, 200), "agent", true)).toEqual({ width: 300, height: 200, image: size(1, 1), cut: false });
+  });
+
+  it("shows the start of a very tall or wide picture", () => {
+    const tall = pictureBox(size(800, 4800), "agent", true);
+    expect(tall.cut).toBe(true);
+    expect(tall.width).toBeCloseTo(340 * 0.42, 6);
+    expect(tall.height).toBeCloseTo(340, 6);
+    const wide = pictureBox(size(1200, 230), "agent", true);
+    expect(wide).toMatchObject({ width: 1150, height: 230, cut: true });
+    // At the bounds nothing is cut.
+    expect(pictureBox(size(42, 100), "agent", true).cut).toBe(false);
+    expect(pictureBox(size(500, 100), "agent", true).cut).toBe(false);
+  });
+
+  it("puts a picture smaller than 72 both ways at its own size in a 72 tile", () => {
+    const box = pictureBox(size(48, 40), "user", true);
+    expect(box).toMatchObject({ width: 72, height: 72, cut: false });
+    expect(drawn(box)).toEqual(size(48, 40));
+  });
+
+  it("raises a side under 72 without enlarging the picture", () => {
+    const sliver = pictureBox(size(71, 400), "agent", true);
+    expect(sliver.width).toBe(72);
+    expect(drawn(sliver).width).toBeCloseTo(71, 6);
+    const strip = pictureBox(size(400, 20), "agent", true);
+    expect(strip).toMatchObject({ width: 100, height: 72, cut: true });
+    expect(drawn(strip)).toEqual(size(100, 20));
+  });
+
+  it("gives an unknown size a square within its place", () => {
+    for (const phone of DEVICES) {
+      expect(pictureBox(null, "agent", phone)).toEqual({ width: 240, height: 240, image: size(1, 1), cut: false });
+      expect(pictureBox(null, "user", phone).height).toBe(240);
+      expect(pictureBox(null, "tool", phone).height).toBe(pictureRoom("tool", phone).maxHeight);
+    }
+  });
+});
+
+describe("a grid", () => {
+  it.each([
+    [2, 2, 2, 0],
+    [3, 3, 3, 0],
+    [4, 2, 4, 0],
+    [5, 3, 5, 0],
+    [6, 3, 6, 0],
+    [7, 3, 7, 0],
+    [8, 3, 8, 0],
+    [9, 3, 9, 0],
+    [10, 3, 9, 1],
+    [20, 3, 9, 11],
+  ])("stands %i pictures in %i columns, %i shown and %i more", (count, columns, shown, more) => {
+    for (const place of PLACES) {
+      for (const phone of DEVICES) {
+        const grid = pictureGrid(count, place, phone);
+        expect(grid).toMatchObject({ columns, shown, more, side: pictureRoom(place, phone).gridSide });
+        expect(grid.width).toBe(columns * grid.side + (columns - 1) * 6);
+      }
+    }
+  });
+
+  it("right-aligns the short last row of the human's grid only", () => {
+    expect(pictureGrid(5, "user", true).lastRow).toEqual({ index: 3, column: 2 });
+    expect(pictureGrid(7, "user", true).lastRow).toEqual({ index: 6, column: 3 });
+    expect(pictureGrid(8, "user", false).lastRow).toEqual({ index: 6, column: 2 });
+    expect(pictureGrid(6, "user", false).lastRow).toBeNull();
+    expect(pictureGrid(12, "user", false).lastRow).toBeNull();
+    expect(pictureGrid(5, "agent", true).lastRow).toBeNull();
+  });
+});
+
+describe("the thumbnail asked for", () => {
+  it("is the smallest that covers the box on the screen", () => {
+    expect(thumbnailSize(size(72, 72), size(48, 48), 3)).toBe(256);
+    expect(thumbnailSize(size(150, 150), size(900, 900), 1)).toBe(256);
+    expect(thumbnailSize(size(150, 150), size(900, 900), 2)).toBe(640);
+    expect(thumbnailSize(size(544, 340), size(1440, 900), 1)).toBe(640);
+    expect(thumbnailSize(size(349, 218), size(1440, 900), 3)).toBe(1280);
+  });
+
+  it("covers a square with the short side of a picture that is not square", () => {
+    // A phone screenshot in a 114 square at 3 device pixels: 342 px wide, so 742 px on its long side.
+    expect(thumbnailSize(size(114, 114), size(786, 1704), 3)).toBe(1280);
+    expect(thumbnailSize(size(114, 114), size(1704, 786), 2)).toBe(640);
+  });
+
+  it("measures a cut picture by the part its thumbnail holds", () => {
+    expect(thumbnailSize(size(143, 340), size(800, 4800), 2)).toBe(1280);
+    expect(thumbnailSize(size(143, 340), size(800, 4800), 1)).toBe(640);
+  });
+
+  it("takes an unknown picture to be 16 by 9", () => {
+    expect(thumbnailSize(size(240, 240), null, 1)).toBe(640);
+    expect(thumbnailSize(size(240, 240), null, 2)).toBe(1280);
+    expect(thumbnailSize(size(80, 80), null, 1)).toBe(256);
+  });
+
+  it("is at most the largest there is", () => {
+    expect(thumbnailSize(size(600, 600), size(100, 100), 4)).toBe(1280);
+  });
+});
+
+it("splits pictures from other files", () => {
+  const spec = (id: string, kind: AttachmentSpec["kind"]): AttachmentSpec => ({ id, filename: id, mime: "", size: 1, kind });
+  const { pictures, files } = splitPictures([spec("a", "image"), spec("b", "file"), spec("c", "image")]);
+  expect(pictures.map((item) => item.id)).toEqual(["a", "c"]);
+  expect(files.map((item) => item.id)).toEqual(["b"]);
+});

@@ -60,7 +60,8 @@ long as the services take to start.
 One start or restart runs at a time per state directory; a second is refused
 with a message saying what is running. `stop` is always taken. A stop that
 touches a service of the running operation cancels the whole operation: what you
-asked to stop is stopped, and the operation changes nothing further.
+asked to stop is stopped, and the operation changes nothing further. A `start`
+or `restart` still waiting for a cancelled one to end is cancelled by any stop.
 
 `status` shows what is running after the service lines, such as
 `operation: restart all: building frontend`, and why the last start or restart

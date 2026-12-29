@@ -507,6 +507,10 @@ def prepare(
                     f"{artifact.key} still out of date after {_ATTEMPTS} attempts; "
                     "the checkout may be changing"
                 )
+    # Packages that fail on this last look take the builds made on them along.
+    for build in builds:
+        if build.packages.key in failed:
+            failed.setdefault(build.key, failed[build.packages.key])
     return failed
 
 
@@ -520,7 +524,16 @@ def _recording(failed: dict[str, str], *artifacts: Artifact) -> Iterator[None]:
         yield
     except (OSError, ValueError) as exc:
         for artifact in artifacts:
-            failed.setdefault(artifact.key, f"cannot prepare {artifact.key}: {exc}")
+            message = f"cannot prepare {artifact.key}: {_reason(exc)}"
+            failed.setdefault(artifact.key, message)
+
+
+def _reason(error: Exception) -> str:
+    # A copy lists every file it could not take, and one says what is wrong.
+    if isinstance(error, shutil.Error) and isinstance(error.args[0], list):
+        (_, _, why), *others = error.args[0]
+        return f"{why} (and {len(others)} more)" if others else str(why)
+    return str(error)
 
 
 def swap(artifacts: Sequence[Artifact]) -> str | None:

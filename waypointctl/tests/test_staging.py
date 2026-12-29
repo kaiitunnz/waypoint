@@ -420,6 +420,29 @@ def test_a_checkout_that_keeps_changing_fails_the_restart(running: Checkout) -> 
     assert running.pids() == pids
 
 
+def test_a_build_goes_unused_with_packages_that_keep_changing(
+    running: Checkout,
+) -> None:
+    running.stack.stop(_quiet)
+    running.write("package-lock.json", "lock 2")
+    for app in _APPS:
+        running.write(f"{app}/src/page.ts", f"{app} 2\n")
+    # An input of the packages and of one app's build, not of the other's.
+    manifest = running.home / "frontend-v2" / "package.json"
+    running.stand_in(
+        "npm",
+        _NPM,
+        first='if [ "$1 $2" = "run build" ]; then\n'
+        f'  sleep 0.2; touch "{manifest}"\n'
+        "fi\n",
+    )
+
+    result = running.stack.start(_quiet)
+
+    assert result.ok is False and "still out of date" in result.message
+    assert running.read("frontend/.next/built") == "frontend 1\n"
+
+
 def test_a_build_starts_from_the_last_builds_state(running: Checkout) -> None:
     # What `next build` in the app's own folder would find there.
     state = (".tsbuildinfo", ".rscinfo", ".previewinfo")
@@ -460,16 +483,17 @@ def test_the_start_after_a_crash_in_the_swap_recovers(
         done.append(path)
         return rename(path, target)
 
+    crashed = False
     with monkeypatch.context() as patch:
         patch.setattr(Path, "rename", crashing)
         patch.setattr(staging, "discard", lambda _paths: None)
         try:
             running.stack.restart("all", _quiet)
         except _Crash:
-            pass
-        else:
-            # A swap with more renames than are tried fails here.
-            assert len(done) == 10 <= renames
+            crashed = True
+
+    # The swap renames ten times, so the last case finds nothing left to cut off.
+    assert crashed == (renames < 10)
 
     result = running.stack.start(_quiet)
 
@@ -747,12 +771,14 @@ def test_an_app_that_cannot_be_copied_leaves_the_others_to_start(
     running.stack.stop(_quiet)
     for app in _APPS:
         running.write(f"{app}/src/page.ts", f"{app} 2\n")
-    os.mkfifo(running.home / "frontend-v2" / "src" / "pipe")
+    for name in ("pipe", "other-pipe"):
+        os.mkfifo(running.home / "frontend-v2" / "src" / name)
 
     result = running.stack.start(_quiet)
 
     assert result.ok is False
-    assert "cannot prepare frontend-preview build" in result.message
+    assert "cannot prepare frontend-preview build: " in result.message
+    assert "is a named pipe (and 1 more)" in result.message
     assert running.healthy() == ["backend", "frontend"]
     assert running.read("frontend/.next/built") == "frontend 2\n"
 

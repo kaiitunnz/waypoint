@@ -130,6 +130,8 @@ class WaypointStack:
 
     def status(self, log: LogFn) -> ServiceResult:
         self._emit_status(log)
+        if record := operation.current_record():
+            log("stdout", f"operation: {record.describe()}")
         return ServiceResult(ok=True)
 
     def logs_argv(self, target: str) -> list[str]:
@@ -259,7 +261,8 @@ class WaypointStack:
                 starting.append(svc.name)
                 waits.append(_wait(svc, outcome, held.cancelled_by))
         if waits:
-            held.phase(f"waiting for {', '.join(starting)} to become healthy")
+            what = starting[0] if len(starting) == 1 else "the services"
+            held.phase(f"waiting for {what} to be healthy")
             results.extend(self._parallel(waits, log))
         self._emit_status(log)
 
@@ -365,8 +368,6 @@ class WaypointStack:
         cf_status = self.caffeinate.status()
         if cf_status.state == "running":
             log("stdout", _format_status(cf_status))
-        if record := operation.current_record():
-            log("stdout", f"operation: {record.describe()}")
 
     def _names(self, target: str) -> set[str]:
         return {svc.name for svc in self.select(target) or ()}

@@ -236,9 +236,12 @@ def test_a_restart_with_nothing_to_do_installs_and_builds_nothing(
     running: Checkout,
 ) -> None:
     before = running.pids()
+    logs: list[str] = []
 
-    assert running.stack.restart("all", _quiet).ok
+    assert running.stack.restart("all", lambda _stream, line: logs.append(line)).ok
 
+    # Its own status at the end names no operation: there is none left to follow.
+    assert not any(line.startswith("operation:") for line in logs)
     assert running.calls() == []
     assert running.pids()["backend"] != before["backend"]
 

@@ -6,6 +6,7 @@ import mimetypes
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 from collections.abc import Sequence
@@ -228,6 +229,8 @@ class AttachmentStore:
 
     def __init__(self, root: Path) -> None:
         self._root = root
+        # Held while an index file is read and rewritten, which threads do.
+        self._index_lock = threading.Lock()
 
     def _session_dir(self, session_id: str) -> Path:
         return self._root / _sanitize_component(session_id, fallback="session")
@@ -451,10 +454,9 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         if not session_dir.is_dir():
             return
-        remaining = self._read_id_index(session_dir, _PINNED_INDEX) - ids
-        (session_dir / _PINNED_INDEX).write_text(
-            json.dumps(sorted(remaining)), encoding="utf-8"
-        )
+        with self._index_lock:
+            remaining = self._read_id_index(session_dir, _PINNED_INDEX) - ids
+            self._write_id_index(session_dir, _PINNED_INDEX, remaining)
 
     def mark_inbox_references(
         self, session_id: str, item_id: str, attachment_ids: list[str]
@@ -552,12 +554,13 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         if not session_dir.is_dir():
             return
-        index = self._read_owner_refs(session_dir, index_name)
-        for aid in ids:
-            members = index.setdefault(aid, [])
-            if owner_id not in members:
-                members.append(owner_id)
-        self._write_owner_refs(session_dir, index_name, index)
+        with self._index_lock:
+            index = self._read_owner_refs(session_dir, index_name)
+            for aid in ids:
+                members = index.setdefault(aid, [])
+                if owner_id not in members:
+                    members.append(owner_id)
+            self._write_owner_refs(session_dir, index_name, index)
 
     def _release_owner_references(
         self, session_id: str, owner_id: str, attachment_ids: list[str], index_name: str
@@ -568,18 +571,19 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         if not session_dir.is_dir():
             return
-        index = self._read_owner_refs(session_dir, index_name)
-        changed = False
-        for aid in ids:
-            members = index.get(aid)
-            if members is None or owner_id not in members:
-                continue
-            members.remove(owner_id)
-            if not members:
-                del index[aid]
-            changed = True
-        if changed:
-            self._write_owner_refs(session_dir, index_name, index)
+        with self._index_lock:
+            index = self._read_owner_refs(session_dir, index_name)
+            changed = False
+            for aid in ids:
+                members = index.get(aid)
+                if members is None or owner_id not in members:
+                    continue
+                members.remove(owner_id)
+                if not members:
+                    del index[aid]
+                changed = True
+            if changed:
+                self._write_owner_refs(session_dir, index_name, index)
 
     def _owner_referenced_ids(self, session_id: str, index_name: str) -> set[str]:
         session_dir = self._session_dir(session_id)
@@ -600,21 +604,22 @@ class AttachmentStore:
         for session_dir in self._root.iterdir():
             if not session_dir.is_dir():
                 continue
-            index = self._read_owner_refs(session_dir, index_name)
-            changed = False
-            for aid in list(index):
-                members = index[aid]
-                kept = [oid for oid in members if oid in live_owner_ids]
-                if len(kept) == len(members):
-                    continue
-                removed += len(members) - len(kept)
-                changed = True
-                if kept:
-                    index[aid] = kept
-                else:
-                    del index[aid]
-            if changed:
-                self._write_owner_refs(session_dir, index_name, index)
+            with self._index_lock:
+                index = self._read_owner_refs(session_dir, index_name)
+                changed = False
+                for aid in list(index):
+                    members = index[aid]
+                    kept = [oid for oid in members if oid in live_owner_ids]
+                    if len(kept) == len(members):
+                        continue
+                    removed += len(members) - len(kept)
+                    changed = True
+                    if kept:
+                        index[aid] = kept
+                    else:
+                        del index[aid]
+                if changed:
+                    self._write_owner_refs(session_dir, index_name, index)
         return removed
 
     def _read_owner_refs(
@@ -635,8 +640,9 @@ class AttachmentStore:
     def _write_owner_refs(
         self, session_dir: Path, index_name: str, index: dict[str, list[str]]
     ) -> None:
-        (session_dir / index_name).write_text(
-            json.dumps(index, sort_keys=True), encoding="utf-8"
+        _write_atomic(
+            session_dir / index_name,
+            json.dumps(index, sort_keys=True).encode("utf-8"),
         )
 
     def sweep(self, session_id: str, ttl_seconds: float) -> int:
@@ -677,11 +683,15 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         if not session_dir.is_dir():
             return
-        current = self._read_id_index(session_dir, index_name)
-        current.update(ids)
-        (session_dir / index_name).write_text(
-            json.dumps(sorted(current)), encoding="utf-8"
-        )
+        with self._index_lock:
+            current = self._read_id_index(session_dir, index_name)
+            current.update(ids)
+            self._write_id_index(session_dir, index_name, current)
+
+    def _write_id_index(
+        self, session_dir: Path, index_name: str, ids: set[str]
+    ) -> None:
+        _write_atomic(session_dir / index_name, json.dumps(sorted(ids)).encode("utf-8"))
 
     def _read_id_index(self, session_dir: Path, index_name: str) -> set[str]:
         try:

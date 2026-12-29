@@ -19,6 +19,8 @@ from websockets.asyncio.client import connect as ws_connect
 from waypoint.settings import Settings
 
 CLI_TOKEN_FILENAME = "cli-token"
+# Long enough that a slow disk does not report a failure for a post that went
+# through.
 _POST_FILES_TIMEOUT_SECONDS = 300.0
 
 
@@ -521,8 +523,6 @@ class WaypointClient:
                     for path, handle in zip(paths, handles, strict=True)
                 ],
                 data={"caption": caption} if caption else None,
-                # Long enough that a slow disk does not report a failure for a
-                # post that went through.
                 timeout=_POST_FILES_TIMEOUT_SECONDS,
             ).json()
         finally:

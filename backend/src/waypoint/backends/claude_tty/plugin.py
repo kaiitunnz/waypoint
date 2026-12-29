@@ -757,8 +757,7 @@ class ClaudeTtyPlugin:
             replay_hops=earlier,
             quiet_history=copy.quiet_history if copy is not None else False,
         )
-        run = tailer.run() if after is None else _run_tailer_after(after, tailer)
-        self._tailers[session_id] = _TailerRun(tailer, asyncio.create_task(run))
+        self._tailers[session_id] = _TailerRun(tailer, _tailer_task(tailer, after))
 
     async def _cancel_tailer(self, session_id: str) -> None:
         # The pane goes with its tailer, and what was typed into it goes too.
@@ -2211,16 +2210,23 @@ class _TailerRun(NamedTuple):
     task: asyncio.Task[None]
 
 
+def _tailer_task(
+    tailer: TranscriptTailer, after: asyncio.Task[None] | None
+) -> asyncio.Task[None]:
+    """The task that runs ``tailer``, once ``after`` is done where given."""
+    run = tailer.run() if after is None else _run_tailer_after(after, tailer)
+    task = asyncio.create_task(run)
+    # However it ends, even before its first step, no read follows.
+    task.add_done_callback(lambda _: tailer.end_settling())
+    return task
+
+
 async def _run_tailer_after(
     previous: asyncio.Task[None], tailer: TranscriptTailer
 ) -> None:
     # ``wait`` neither raises the previous task's outcome nor swallows this
     # task's own cancellation.
-    try:
-        await asyncio.wait({previous})
-    except asyncio.CancelledError:
-        tailer.end_settling()
-        raise
+    await asyncio.wait({previous})
     await tailer.run()
 
 

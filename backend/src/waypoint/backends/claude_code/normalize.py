@@ -34,6 +34,7 @@ from waypoint.backends.task_notifications import (
     TaskNotification,
     task_notification_event,
 )
+from waypoint.posted_files import SENT_FILES_TOOL
 from waypoint.schemas import EventKind, SessionStatus
 
 
@@ -621,7 +622,7 @@ def task_result_metadata(tool_use_result: Any) -> dict[str, Any]:
 TASK_TOOL_NAMES = frozenset({"TaskCreate", "TaskUpdate", "TaskGet", "TaskList"})
 
 # Claude Code's tool for sending local files to the human.
-SEND_USER_FILE_TOOL = "SendUserFile"
+SEND_USER_FILE_TOOL = SENT_FILES_TOOL
 
 _VALID_TASK_STATUSES = frozenset({"pending", "in_progress", "completed"})
 

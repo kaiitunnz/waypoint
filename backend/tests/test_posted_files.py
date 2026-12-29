@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import threading
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -14,14 +16,18 @@ import pytest
 from typer.testing import CliRunner
 
 from claude_tty_transcripts import FedSource
+from cli_output import error_text
 from opencode_stubs import FakeOpenCode, driving
 from picture_files import picture
 from waypoint import runtime as runtime_module
 from waypoint.api import create_app
+from waypoint.attachments import AttachmentStore
+from waypoint.backends.claude_tty import tailer as tailer_module
 from waypoint.backends.claude_tty.byte_source import TranscriptRead
-from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin, _run_tailer_after
+from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin, _tailer_task
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.backends.opencode.adapter import OpenCodeAdapter, OpenCodeError
+from waypoint.backends.opencode.plugin import OpenCodePlugin
 from waypoint.cli import app as cli_app
 from waypoint.client import WaypointClient
 from waypoint.posted_files import MAX_CAPTION_CHARS, MAX_POSTED_FILES
@@ -331,7 +337,73 @@ async def test_a_session_that_does_not_exist_takes_nothing(tmp_path: Path) -> No
     response = await _post(app, token, ("a.txt", b"a"), session_id="nope")
 
     assert response.status_code == 404
+    assert response.json()["detail"] == "session not found"
     assert _files(runtime, "nope") == []
+
+
+async def test_a_session_deleted_during_a_post_keeps_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path)
+    save = runtime._save_posted_files
+
+    def save_then_delete(session_id: str, files: Any) -> Any:
+        specs = save(session_id, files)
+        runtime.storage.delete_session(session_id)
+        return specs
+
+    monkeypatch.setattr(runtime, "_save_posted_files", save_then_delete)
+
+    response = await _post(app, token, ("a.txt", b"a"))
+
+    assert response.status_code == 404
+    assert _events(runtime) == []
+    assert _files(runtime) == []
+
+
+@pytest.mark.parametrize(
+    ("pin", "pinned"),
+    [
+        (
+            lambda store, aid: store.mark_pinned("s1", [aid]),
+            lambda store: store.pinned_ids("s1"),
+        ),
+        (
+            lambda store, aid: store.mark_inbox_references("s1", "item", [aid]),
+            lambda store: store.inbox_referenced_ids("s1"),
+        ),
+    ],
+)
+def test_posts_saved_at_once_keep_each_others_pins(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pin: Any,
+    pinned: Any,
+) -> None:
+    store = AttachmentStore(tmp_path)
+    ids = [
+        store.save("s1", data=b"x", filename=f"{n}.txt", content_type=None).id
+        for n in range(8)
+    ]
+    # A slow read between reading an index and writing it, so writers overlap.
+    for name in ("_read_id_index", "_read_owner_refs"):
+        read = getattr(AttachmentStore, name)
+
+        def slow(self: AttachmentStore, *args: Any, _read: Any = read) -> Any:
+            found = _read(self, *args)
+            time.sleep(0.01)
+            return found
+
+        monkeypatch.setattr(AttachmentStore, name, slow)
+
+    threads = [threading.Thread(target=pin, args=(store, aid)) for aid in ids]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert pinned(store) == set(ids)
 
 
 async def test_a_terminal_only_session_is_told_apart(tmp_path: Path) -> None:
@@ -434,6 +506,10 @@ async def _wait_until_primed(tailer: TranscriptTailer) -> None:
             await asyncio.sleep(0)
 
 
+async def _finish(event: asyncio.Event) -> None:
+    await event.wait()
+
+
 def _commands(runtime: SessionRuntime) -> list[str]:
     return [
         (
@@ -452,7 +528,7 @@ async def test_a_post_waits_for_the_tty_transcript(tmp_path: Path) -> None:
     tailer = _tailer(runtime, source)
     tailers = _tailers(runtime)
     tailers["s1"] = MagicMock(tailer=tailer)
-    run = asyncio.create_task(tailer.run())
+    run = _tailer_task(tailer, None)
     try:
         await _wait_until_primed(tailer)
         # Written after the loop's last read, as the shell call that runs the
@@ -495,7 +571,7 @@ async def test_settling_during_a_read_waits_for_the_next_one(tmp_path: Path) -> 
     _tty_session(runtime, tmp_path)
     source = _SlowSource()
     tailer = _tailer(runtime, source)
-    run = asyncio.create_task(tailer.run())
+    run = _tailer_task(tailer, None)
     try:
         await _wait_until_primed(tailer)
         source.go.clear()
@@ -536,7 +612,7 @@ async def test_settle_returns_when_the_read_raises(tmp_path: Path) -> None:
     _tty_session(runtime, tmp_path)
     source = _FailingSource()
     tailer = _tailer(runtime, source)
-    run = asyncio.create_task(tailer.run())
+    run = _tailer_task(tailer, None)
     await _wait_until_primed(tailer)
 
     source.fail = True
@@ -547,12 +623,110 @@ async def test_settle_returns_when_the_read_raises(tmp_path: Path) -> None:
         await tailer.settle()
 
 
+class _UnforcedSource(FedSource):
+    """Once primed, a source that reads only when forced, as a remote one does
+    between its polls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.primed = False
+
+    def read_from(
+        self, offset: int, *, metadata_only: bool = False, force: bool = False
+    ) -> TranscriptRead:
+        if self.primed and not force:
+            return TranscriptRead(observed=False)
+        self.primed = True
+        return super().read_from(offset, metadata_only=metadata_only, force=force)
+
+
+async def test_settle_forces_a_read_past_a_sources_cadence(tmp_path: Path) -> None:
+    app, runtime, _ = _app(tmp_path)
+    _tty_session(runtime, tmp_path)
+    source = _UnforcedSource()
+    tailer = _tailer(runtime, source)
+    run = _tailer_task(tailer, None)
+    try:
+        await _wait_until_primed(tailer)
+        source.feed(_record("t1", "first"))
+        async with asyncio.timeout(5):
+            await tailer.settle()
+        assert _commands(runtime) == ["first"]
+    finally:
+        run.cancel()
+        await asyncio.wait({run})
+
+
+class _ChunkedSource(FedSource):
+    """A backlog handed over one chunk per read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.chunks: list[bytes] = []
+        self.size = 0
+
+    def read_from(
+        self, offset: int, *, metadata_only: bool = False, force: bool = False
+    ) -> TranscriptRead:
+        data = self.chunks.pop(0) if self.chunks and not metadata_only else b""
+        self.size += len(data)
+        return TranscriptRead(observed=True, data=data, size=self.size, identity=(1, 1))
+
+
+async def test_settle_waits_for_a_backlog_to_be_read_to_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, runtime, _ = _app(tmp_path)
+    _tty_session(runtime, tmp_path)
+    source = _ChunkedSource()
+    tailer = _tailer(runtime, source)
+    run = _tailer_task(tailer, None)
+    try:
+        await _wait_until_primed(tailer)
+        # Every read is now a full one, so more may wait.
+        monkeypatch.setattr(tailer_module, "READ_LIMIT", 1)
+        source.chunks = [_record("t1", "first"), _record("t2", "second")]
+        async with asyncio.timeout(5):
+            await tailer.settle()
+        assert _commands(runtime) == ["first", "second"]
+    finally:
+        run.cancel()
+        await asyncio.wait({run})
+
+
+async def test_a_caller_that_gave_up_does_not_stop_the_tailer(
+    tmp_path: Path,
+) -> None:
+    app, runtime, _ = _app(tmp_path)
+    _tty_session(runtime, tmp_path)
+    source = _SlowSource()
+    tailer = _tailer(runtime, source)
+    run = _tailer_task(tailer, None)
+    try:
+        await _wait_until_primed(tailer)
+        source.go.clear()
+        source.reading.clear()
+        async with asyncio.timeout(5):
+            await source.reading.wait()
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(tailer.settle(), 0.05)
+        source.go.set()
+        source.feed(_record("t1", "first"))
+        async with asyncio.timeout(5):
+            await tailer.settle()
+        assert _commands(runtime) == ["first"]
+        assert not run.done()
+    finally:
+        run.cancel()
+        await asyncio.wait({run})
+
+
 async def test_settle_returns_when_the_tailer_is_torn_down(tmp_path: Path) -> None:
     app, runtime, _ = _app(tmp_path)
     _tty_session(runtime, tmp_path)
     source = _SlowSource()
     tailer = _tailer(runtime, source)
-    run = asyncio.create_task(tailer.run())
+    run = _tailer_task(tailer, None)
     await _wait_until_primed(tailer)
     source.go.clear()
     source.reading.clear()
@@ -576,7 +750,7 @@ async def test_settling_before_the_first_read_waits_for_it(tmp_path: Path) -> No
     source.feed(_record("t1", "first"))
     tailer = _tailer(runtime, source)
     settled = asyncio.create_task(tailer.settle())
-    run = asyncio.create_task(tailer.run())
+    run = _tailer_task(tailer, None)
     try:
         async with asyncio.timeout(5):
             await settled
@@ -592,11 +766,11 @@ async def test_settling_a_tailer_that_follows_another_waits_for_both(
     app, runtime, _ = _app(tmp_path)
     _tty_session(runtime, tmp_path)
     old_done = asyncio.Event()
-    previous = asyncio.create_task(old_done.wait())
+    previous = asyncio.create_task(_finish(old_done))
     source = FedSource()
     source.feed(_record("t1", "first"))
     tailer = _tailer(runtime, source)
-    run = asyncio.create_task(_run_tailer_after(previous, tailer))  # type: ignore[arg-type]
+    run = _tailer_task(tailer, previous)
     settled = asyncio.create_task(tailer.settle())
     try:
         await asyncio.sleep(0.05)
@@ -615,9 +789,9 @@ async def test_settle_returns_when_a_tailer_is_cancelled_before_it_runs(
 ) -> None:
     app, runtime, _ = _app(tmp_path)
     _tty_session(runtime, tmp_path)
-    previous = asyncio.create_task(asyncio.Event().wait())
+    previous = asyncio.create_task(_finish(asyncio.Event()))
     tailer = _tailer(runtime, FedSource())
-    run = asyncio.create_task(_run_tailer_after(previous, tailer))  # type: ignore[arg-type]
+    run = _tailer_task(tailer, previous)
     settled = asyncio.create_task(tailer.settle())
     await asyncio.sleep(0)
 
@@ -655,9 +829,10 @@ async def test_a_shell_of_opencode_or_its_subagent_names_its_session(
 ) -> None:
     app, runtime, token = _app(tmp_path)
     plugin = runtime.registry.get("opencode")
+    assert isinstance(plugin, OpenCodePlugin)
     adapter = MagicMock()
     adapter.waypoint_session_id = {"ses_root": "s1", "ses_child": "s1"}.get
-    plugin._adapters[("key",)] = adapter  # type: ignore[attr-defined]
+    plugin._adapters[(None, "/w", (), ())] = adapter
     try:
         async with _client(app, token) as client:
             for native_id in ("ses_root", "ses_child"):
@@ -670,7 +845,7 @@ async def test_a_shell_of_opencode_or_its_subagent_names_its_session(
                 assert missing.status_code == 404
             catalog = await client.get("/api/backends")
     finally:
-        plugin._adapters.clear()  # type: ignore[attr-defined]
+        plugin._adapters.clear()
     names = {
         backend["id"]: backend["capabilities"]["shell_session_env_var"]
         for backend in catalog.json()["backends"]
@@ -844,7 +1019,7 @@ def test_cli_says_where_the_files_are_without_a_chat(
         env={"WAYPOINT_SESSION_ID": "s1"},
     )
 
-    assert "Files panel" in json.loads(result.stdout)["note"]
+    assert "Session files" in json.loads(result.stdout)["note"]
 
 
 @pytest.mark.parametrize("env", [{}, {"OPENCODE_SESSION_ID": "ses_elsewhere"}])
@@ -859,13 +1034,17 @@ def test_cli_outside_a_session_says_so_and_sends_nothing(
     result = _run_cli(tmp_path, monkeypatch, server, *two_files, env=env)
 
     assert result.exit_code == 1
-    assert "$WAYPOINT_SESSION_ID is not set" in result.output
+    assert "no Waypoint session found for this shell" in result.output
     assert server.posted_to() == []
 
 
 @pytest.mark.parametrize(
     ("bad", "says"),
-    [("missing.txt", "does not exist"), (".", "is a directory")],
+    [
+        ("missing.txt", "does not exist"),
+        (".", "is a directory"),
+        ("/dev/null", "is not a regular file"),
+    ],
 )
 def test_cli_refuses_the_whole_post_for_one_bad_path(
     tmp_path: Path,
@@ -886,5 +1065,5 @@ def test_cli_refuses_the_whole_post_for_one_bad_path(
     )
 
     assert result.exit_code == 2
-    assert says in " ".join(result.output.split())
+    assert says in error_text(result.output)
     assert server.requests == []

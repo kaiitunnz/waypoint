@@ -169,6 +169,7 @@ class AttachmentSpec(BaseModel):
 
 
 class PostedFilesResponse(BaseModel):
+    # The saved files, in the order posted.
     attachments: list[AttachmentSpec]
     # False for a session that shows a terminal and no chat: the files are only in
     # its Files panel.
@@ -176,6 +177,7 @@ class PostedFilesResponse(BaseModel):
 
 
 class ShellSessionResponse(BaseModel):
+    # The session the shell runs in.
     session_id: str
 
 

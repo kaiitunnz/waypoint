@@ -14,16 +14,21 @@ SENT_FILES_TOOL = "SendUserFile"
 # ``metadata["method"]`` of an event Waypoint records for a posted file. No tool
 # ran, so it is not counted as a tool call.
 POSTED_FILES_METHOD = "waypoint.posted_files"
+# The most files one post takes.
 MAX_POSTED_FILES = 20
+# The longest caption, in characters, one post takes.
 MAX_CAPTION_CHARS = 2000
 
 
 @dataclass(frozen=True)
 class PostedFile:
-    """One file of a post: its name, declared type and content."""
+    """One file of a post."""
 
+    # The name it was posted under, which is not a path on this host.
     filename: str
+    # The type the upload declared.
     content_type: str | None
+    # Its bytes, read once when the file is saved.
     content: IO[bytes]
 
 

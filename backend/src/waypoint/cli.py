@@ -2245,14 +2245,14 @@ def sessions_post_files(
     def _run(c: WaypointClient) -> dict[str, Any]:
         if (session_id := _calling_session(c)) is None:
             raise WaypointError(
-                "post-files runs inside a Waypoint session: $WAYPOINT_SESSION_ID "
-                "is not set"
+                "no Waypoint session found for this shell: post-files runs inside "
+                "a session's own shell"
             )
         result = c.post_files(session_id, files, caption)
         if not result["shown_in_chat"]:
             result["note"] = (
                 "This session shows a terminal and no chat: the files are in its "
-                "Files panel."
+                "Session files panel."
             )
         return result
 

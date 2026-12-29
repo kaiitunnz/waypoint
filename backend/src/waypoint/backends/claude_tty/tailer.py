@@ -145,6 +145,7 @@ class TranscriptTailer:
         self._stop_requested = False
         # Callers of ``settle``, released after the loop's next read to the end.
         self._settling: list[asyncio.Future[None]] = []
+        # Set once no read follows, so ``settle`` waits for none.
         self._finished = False
         self._copy_boundary = copy_boundary
         # The file size when the copy's boundary was last looked for and not found.
@@ -608,12 +609,6 @@ class TranscriptTailer:
         return not info.pane_dead
 
     async def run(self) -> None:
-        try:
-            await self._follow()
-        finally:
-            self.end_settling()
-
-    async def _follow(self) -> None:
         try:
             self.dialogs.adopt_open_cards()
             await self._replay_earlier_hops()

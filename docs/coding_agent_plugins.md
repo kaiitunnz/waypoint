@@ -157,6 +157,7 @@ Properties of the CLI/protocol itself, the same whichever transport drives it.
 | `supports_terminal_launch_model`, `supports_terminal_launch_effort` | `bool` | Whether `launch_flags` carry the model / the effort, so a terminal (tmux) launch honours the choice; the launch form hides the field when `False`. Default `True`. |
 | `cli_binary` | `str \| None` | Default CLI for local launches and tmux fallback; `None` opts out. Override via `plugin_configs.<id>.local_bin` (local) or `ssh_targets[*].plugin_configs.<id>.remote_bin` (per SSH target). |
 | `config_dir_env_var` | `str \| None` | The env var that scopes the agent's config/account state (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). Non-`None` lets the agent host named account profiles and support restart-and-resume account switching — see [`account_profiles.md`](account_profiles.md). |
+| `shell_session_env_var` | `str \| None` | For an agent whose sessions share one process: the env var its shell tool sets to the agent's own session id (`OPENCODE_SESSION_ID`). `post-files` reads it and asks `GET /api/backends/{id}/shell-sessions/{native_id}` for the Waypoint session, which the plugin answers through `ShellSessionLookup`. |
 | `target_aliases` | `tuple[str, ...]` | Substrings used to infer this agent from a tmux pane name. |
 | `badges` | `dict[str, str]` | UI palette: `{"glyph": "X", "color": "#34d399"}`. |
 
@@ -261,9 +262,10 @@ def transport_view(self, runtime: SessionRuntime) -> TransportAdapter:
 
 Returns the `TransportAdapter` (from `waypoint.transports.base`) that handles
 `send_input`, `interrupt`, `terminate`, `respond_to_approval`, and
-`terminal_snapshot`. Import the transport class lazily inside the method body
-— the obvious top-level import path triggers a circular import via the
-package's `__init__`.
+`terminal_snapshot`. A transport that tails a transcript also overrides
+`settle_transcript` (see [Sent files](#sent-files)). Import the transport class
+lazily inside the method body — the obvious top-level import path triggers a
+circular import via the package's `__init__`.
 
 `send_input(session, text, attachments=None)` takes an optional
 `list[ResolvedAttachment]` (a `waypoint.attachments.AttachmentSpec` paired
@@ -1040,6 +1042,9 @@ password Waypoint generates. A 1.x server is refused with an upgrade message.
   with a note when a session is launched with it.
 - The tmux transport passes `--standalone`, so the TUI's tools see the session's
   environment. A custom `--server` argument conflicts with it.
+- Sessions share a server, so its shells have no `WAYPOINT_SESSION_ID`.
+  `post-files` finds the Waypoint session from `OPENCODE_SESSION_ID`, in a
+  subagent's shell too.
 - A local server stops with the backend, including when the backend is killed
   without a clean shutdown (Linux). A server spawn gets the same by passing
   `die_with_parent()` from `waypoint.process_lifetime` as its `preexec_fn`.
@@ -1361,6 +1366,27 @@ they read no plugin id and no per-agent schema.
 
 The sinks also run on events an agent's history converter returns to
 `seed_thread_history`, so an imported event can carry the same keys.
+
+### Sent files
+
+The apps draw a `tool_call` event as sent files when its `tool_name` is
+`SendUserFile`: `metadata.payload.input` holds `files` and an optional
+`caption`, and `metadata.attachments` holds the files, pinned so the orphan
+sweep keeps them.
+
+Claude Code's `SendUserFile` call makes one through `capture_host_files`. Any
+agent makes one with `waypoint sessions post-files FILE... [--caption TEXT]`,
+run in its session's shell. `POST /api/sessions/{id}/posted-files` stores one
+event per post: at most 20 files, each within `max_upload_bytes`, and a caption
+of at most 2000 characters. A refused post stores nothing. The event's
+`metadata.method` is `waypoint.posted_files`: it carries no status and is not
+counted as a tool call. A terminal-only session has no chat, so its posted
+files show in the Files panel.
+
+Before storing the event, the runtime waits up to 2 s for the transport's
+`settle_transcript(session)`, in which a transport that tails a transcript
+(`claude_tty`) stores what the agent has recorded, so the shell call precedes
+the files. The event is stored either way.
 
 ### Visibility
 

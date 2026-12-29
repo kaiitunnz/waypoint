@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
-from typing import Any, TextIO, cast
+from typing import IO, Any, TextIO, cast
 
 from fastapi import HTTPException, status
 
@@ -68,6 +68,7 @@ from waypoint.backends.events import (
     USER_SHELL_SENDER_TITLE_KEY,
     USER_SHELL_SENT_KEY,
     USER_SHELL_UNSEEN_KEY,
+    posted_files_event,
 )
 from waypoint.backends.plugin_config import AccountProfileConfig
 from waypoint.backends.tmux.adapter import TmuxAdapter, TmuxError
@@ -204,6 +205,8 @@ from waypoint.workspace_preview import read_text_prefix
 TMUX_TRANSPORT_ID = "tmux"
 # Per-request HTTP timeout for usage-provider fetches (NFR2: bounded I/O).
 _USAGE_PROVIDER_HTTP_TIMEOUT = 15.0
+# How long an event Waypoint adds itself waits for the agent's transcript.
+_SETTLE_TRANSCRIPT_TIMEOUT_SECONDS = 2.0
 
 
 @dataclass(frozen=True)
@@ -216,6 +219,18 @@ class CloneLaunchSnapshot:
 
     launch_env: dict[str, str]
     account_profile_label: str | None
+
+
+@dataclass(frozen=True)
+class PostedFile:
+    """One file of a ``post-files`` command."""
+
+    # The name it was posted under, which is not a path on this host.
+    filename: str
+    # The type the upload declared.
+    content_type: str | None
+    # Its bytes.
+    content: IO[bytes]
 
 
 COMPLETION_REFRESH_INTERVAL_SECONDS = 30.0
@@ -6813,7 +6828,11 @@ class SessionRuntime:
         spec = self.attachments.save(
             session_id, data=data, filename=filename, content_type=mime, origin=origin
         )
-        self.attachments.mark_pinned(session_id, [spec.id])
+        try:
+            self.attachments.mark_pinned(session_id, [spec.id])
+        except BaseException:
+            self._delete_attachments(session_id, [spec])
+            raise
         return spec
 
     def _persist_host_files(
@@ -6912,6 +6931,73 @@ class SessionRuntime:
                 )
             )
         return out
+
+    async def post_files(
+        self, session_id: str, files: Sequence[PostedFile], caption: str | None
+    ) -> list[AttachmentSpec]:
+        """Keep ``files`` with the session and record them as sent files, in one
+        event at this point of its conversation. A file that cannot be saved
+        leaves the session as it was."""
+        session = self.get_session(session_id)
+        await self._settle_transcript(session)
+        specs = await asyncio.to_thread(self._save_posted_files, session_id, files)
+        item_id = f"posted-files-{uuid.uuid4().hex}"
+        try:
+            if self.storage.get_session(session_id) is None:
+                self.attachments.discard(session_id)
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="session not found"
+                )
+            text, metadata = posted_files_event(
+                item_id, [spec.filename for spec in specs], caption
+            )
+            append_attachments(metadata, specs)
+            await self._emit_adapter_event(
+                session_id, EventKind.TOOL_CALL, text, metadata, None
+            )
+        except BaseException:
+            # A stored event keeps its files, even where publishing it failed.
+            if not self.storage.events_by_metadata(session_id, "item_id", item_id):
+                self._delete_attachments(session_id, specs)
+            raise
+        return specs
+
+    async def _settle_transcript(self, session: SessionRecord) -> None:
+        """``TransportAdapter.settle_transcript``, bounded: the caller stores its
+        event either way."""
+        try:
+            await asyncio.wait_for(
+                self.transport_for(session).settle_transcript(session),
+                _SETTLE_TRANSCRIPT_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            log.warning("cannot settle the transcript of %s", session.id, exc_info=True)
+
+    def _save_posted_files(
+        self, session_id: str, files: Sequence[PostedFile]
+    ) -> list[AttachmentSpec]:
+        specs: list[AttachmentSpec] = []
+        try:
+            for file in files:
+                specs.append(
+                    self._save_pinned(
+                        session_id,
+                        data=file.content.read(),
+                        filename=file.filename,
+                        mime=file.content_type,
+                        origin=None,
+                    )
+                )
+        except BaseException:
+            self._delete_attachments(session_id, specs)
+            raise
+        return specs
+
+    def _delete_attachments(
+        self, session_id: str, specs: Sequence[AttachmentSpec]
+    ) -> None:
+        for spec in specs:
+            self.attachments.delete(session_id, spec.id)
 
     def handle_completion_source_init(
         self, session_id: str, payload: dict[str, Any]

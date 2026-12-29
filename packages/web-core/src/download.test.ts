@@ -54,7 +54,7 @@ const file = new File(["bytes"], "chart.png", { type: "image/png" });
 describe("saveFile", () => {
   it("reads a server file into a blob link, which saves it cross-origin", async () => {
     await saveFile({ url: "http://h/a", name: "chart.png", share: false });
-    expect(fetched).toHaveBeenCalledWith("http://h/a");
+    expect(fetched).toHaveBeenCalledWith("http://h/a", { signal: undefined });
     expect(links[0]).toMatchObject({ href: "blob:made", download: "chart.png", clicked: true });
   });
 
@@ -101,10 +101,15 @@ describe("saveFile", () => {
     expect(links[0].clicked).toBe(true);
   });
 
+  it("links the file on a browser without a share sheet", async () => {
+    await saveFile({ url: "http://h/a", name: "chart.png", file, share: true });
+    expect(links[0].clicked).toBe(true);
+  });
+
   it("reads a local file for the share", async () => {
     const sharing = share(async () => {});
     await saveFile({ url: "blob:local", name: "chart.png", share: true });
-    expect(fetched).toHaveBeenCalledWith("blob:local");
+    expect(fetched).toHaveBeenCalledWith("blob:local", { signal: undefined });
     expect(sharing).toHaveBeenCalledTimes(1);
   });
 });

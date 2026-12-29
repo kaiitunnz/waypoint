@@ -1,15 +1,15 @@
 // Saving a file the page shows: to the share sheet, where an iPhone offers "Save Image", else as a
 // download.
 
-export async function fetchFile(url: string, name: string): Promise<File> {
-  const response = await fetch(url);
+export async function fetchFile(url: string, name: string, signal?: AbortSignal): Promise<File> {
+  const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`failed to read the file (${response.status})`);
   const blob = await response.blob();
   return new File([blob], name, { type: blob.type });
 }
 
-export function canShareFiles(nav: Navigator = navigator): boolean {
-  return typeof nav.share === "function" && typeof nav.canShare === "function";
+export function canShareFiles(): boolean {
+  return typeof navigator.share === "function" && typeof navigator.canShare === "function";
 }
 
 interface SaveOptions {

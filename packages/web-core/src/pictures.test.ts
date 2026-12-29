@@ -139,7 +139,9 @@ describe("zoom", () => {
     // The content point under the finger before is under it after.
     const margin = (zoom: number) => Math.max(0, (phone.width - fit.width * zoom) / 2);
     expect((scroll.x + focal.x - margin(3)) / 3).toBeCloseTo((focal.x - margin(1)) / 1);
-    expect(scroll.y).toBeGreaterThanOrEqual(0);
+    // Down the page the fitted box is centred, and the zoomed one is taller than the stage.
+    const top = (phone.height - fit.height) / 2;
+    expect((scroll.y + focal.y) / 3).toBeCloseTo(focal.y - top);
   });
 
   it("does not scroll past the picture", () => {

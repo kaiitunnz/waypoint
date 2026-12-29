@@ -193,8 +193,9 @@ export function useAttachments({
             previewUrl: isImage
               ? attachmentUrl(host, token, sessionId, spec.id)
               : undefined,
+            // Large enough that a wide picture's cut still covers the tray's tile.
             thumbnailUrl: isImage
-              ? attachmentThumbnailUrl(host, token, sessionId, spec.id, 256)
+              ? attachmentThumbnailUrl(host, token, sessionId, spec.id, 640)
               : undefined,
           },
         ];

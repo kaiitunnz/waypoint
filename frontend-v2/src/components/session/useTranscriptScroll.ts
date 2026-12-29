@@ -121,7 +121,13 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     under.current = null;
     if (!before) return;
     setFollow(before.follow);
-    if (before.follow.following) return;
+    // Nothing reports the growth that happened while covered.
+    if (before.follow.following) {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    // A view that kept its height kept its place.
+    if (el.clientHeight <= before.height + 1) return;
     el.scrollTop = before.top;
     restore.current = before;
     const drop = () => {
@@ -206,6 +212,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   }, [remember]);
 
   const jumpToEnd = useCallback(() => {
+    restore.current = null;
     follow.current = { ...follow.current, hold: null };
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: reduced ? "auto" : "smooth" });
@@ -216,6 +223,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     (target: Element) => {
       const el = scroller.current;
       if (!el) return;
+      restore.current = null;
       setFollow({ following: false, hold: null });
       target.scrollIntoView({ block: "center" });
       setAway(fromEnd(el) > 1);

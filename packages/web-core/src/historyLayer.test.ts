@@ -110,5 +110,22 @@ describe("createHistoryLayer", () => {
     fake.settle();
     expect(fake.depth()).toBe(0);
     expect(fake.listening()).toBe(0);
+    const onBack = vi.fn();
+    layer.open(onBack);
+    expect(fake.depth()).toBe(1);
+    fake.back();
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays open while Back lands on its own entry", () => {
+    const fake = fakeWindow();
+    const onBack = vi.fn();
+    const layer = createHistoryLayer(fake.win);
+    layer.open(onBack);
+    fake.win.history.pushState({ route: 2 }, "");
+    fake.back();
+    expect(onBack).not.toHaveBeenCalled();
+    fake.back();
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });

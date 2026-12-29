@@ -101,6 +101,12 @@
   color: var(--viewer-text);
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .ring {
+    animation: none;
+  }
+}
+
 @media (hover: hover) and (pointer: fine) {
   .remove {
     top: 0;

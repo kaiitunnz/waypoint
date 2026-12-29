@@ -47,16 +47,23 @@ export function PictureViewerProvider({ children }: { children: ReactNode }) {
   const layer = useRef<HistoryLayer | null>(null);
   // An opening under way or showing: a second tap does nothing.
   const busy = useRef(false);
+  // URLs made for the viewer from the files it was given: a send can revoke the tray's under it.
+  const made = useRef<string[]>([]);
   const openings = useRef(0);
   const pathname = usePathname();
   const route = useRef(pathname);
   const { toast } = useToast();
 
   // Synchronous, so the focus goes back inside the tap that closed: iOS raises the keyboard only then.
+  const release = useCallback(() => {
+    for (const url of made.current) URL.revokeObjectURL(url);
+    made.current = [];
+  }, []);
   const dismiss = useCallback(() => {
     busy.current = false;
     flushSync(() => setShown(null));
-  }, []);
+    release();
+  }, [release]);
   const close = useCallback(() => {
     dismiss();
     layer.current?.close();
@@ -67,9 +74,10 @@ export function PictureViewerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     route.current = pathname;
     busy.current = false;
+    release();
     // The entry under it is no longer current, so this leaves history alone.
     layer.current?.close();
-  }, [pathname]);
+  }, [pathname, release]);
 
   const open = useCallback<Open>(
     (pictures, index) => {
@@ -84,8 +92,14 @@ export function PictureViewerProvider({ children }: { children: ReactNode }) {
           }
           layer.current ??= createHistoryLayer(window);
           layer.current.open(dismiss);
+          const owned = pictures.map((picture) => {
+            if (!picture.file) return picture;
+            const url = URL.createObjectURL(picture.file);
+            made.current.push(url);
+            return { ...picture, url, previewUrl: url };
+          });
           setViewer(() => loaded.PictureViewer);
-          setShown({ pictures, index, route: from, id: ++openings.current });
+          setShown({ pictures: owned, index, route: from, id: ++openings.current });
         },
         () => {
           busy.current = false;

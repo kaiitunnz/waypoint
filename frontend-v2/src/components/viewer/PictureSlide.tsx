@@ -37,7 +37,8 @@ function useSource(picture: Picture, read: boolean, onBytes: (key: string, file:
     if (!read) return;
     let made: string | null = null;
     let gone = false;
-    fetchFile(picture.url, picture.name).then(
+    const reading = new AbortController();
+    fetchFile(picture.url, picture.name, reading.signal).then(
       (file) => {
         if (gone) return;
         made = URL.createObjectURL(file);
@@ -51,6 +52,7 @@ function useSource(picture: Picture, read: boolean, onBytes: (key: string, file:
     );
     return () => {
       gone = true;
+      reading.abort();
       if (made) URL.revokeObjectURL(made);
       onBytes(picture.key, null);
     };
@@ -66,10 +68,9 @@ interface PictureSlideProps {
   read: boolean;
   onZoomed: (zoomed: boolean) => void;
   onBytes: (key: string, file: File | null) => void;
-  onMissing: (key: string) => void;
 }
 
-export function PictureSlide({ picture, active, read, onZoomed, onBytes, onMissing }: PictureSlideProps) {
+export function PictureSlide({ picture, active, read, onZoomed, onBytes }: PictureSlideProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<Size | null>(null);
   const [preview, setPreview] = useState<Size | null>(null);
@@ -273,10 +274,7 @@ export function PictureSlide({ picture, active, read, onZoomed, onBytes, onMissi
                 alt={picture.name}
                 draggable={false}
                 onLoad={(event) => setFull(sizeOf(event.currentTarget))}
-                onError={() => {
-                  setFailed(true);
-                  onMissing(picture.key);
-                }}
+                onError={() => setFailed(true)}
               />
             ) : null}
           </div>

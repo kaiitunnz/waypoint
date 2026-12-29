@@ -9,6 +9,7 @@ import { loadedIndexes, stepIndex, type Picture } from "@waypoint/web-core/pictu
 import { FileName } from "@/components/ui/FileName";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
+import { Cut } from "@/components/ui/Reveal";
 import { useToast } from "@/components/ui/Toast";
 import { useDialog } from "@/components/ui/useDialog";
 import { VisuallyHidden } from "@/components/ui/VisuallyHidden";
@@ -51,7 +52,6 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
   // A move of ours is still on its way: a scroll that rests elsewhere was cut short, not chosen.
   const moving = useRef(false);
   const [zoomed, setZoomed] = useState(false);
-  const [missing, setMissing] = useState<ReadonlySet<string>>(() => new Set());
   const bytes = useRef(new Map<string, File>());
   const saving = useRef(false);
   const [canShare] = useState(() => canShareFiles());
@@ -133,11 +133,10 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
     if (file) bytes.current.set(key, file);
     else bytes.current.delete(key);
   }, []);
-  const onMissing = useCallback((key: string) => setMissing((keys) => new Set(keys).add(key)), []);
 
-  const gone = missing.has(current.key);
+  // Offered for a picture that will not draw too: the browser may not decode a file it can save.
   const save = async () => {
-    if (saving.current || gone) return;
+    if (saving.current) return;
     saving.current = true;
     try {
       // Nothing is awaited before the share, which needs the tap.
@@ -178,14 +177,16 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
     >
       <div className={styles.bar}>
         <div className={styles.title}>
-          <FileName name={current.name} className={styles.name} />
+          <Cut text={current.name} className={styles.name}>
+            <FileName name={current.name} />
+          </Cut>
           {many ? (
             <span className={styles.place} aria-hidden="true">
               {place}
             </span>
           ) : null}
         </div>
-        <IconButton label="Download" className={styles.control} aria-disabled={gone || undefined} onClick={() => void save()}>
+        <IconButton label="Download" className={styles.control} onClick={() => void save()}>
           <Icon name="download" size={20} />
         </IconButton>
         <IconButton label="Close" className={styles.control} onClick={onClose}>
@@ -211,7 +212,6 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
                   read={!pointer && canShare && !picture.file && !picture.url.startsWith("blob:")}
                   onZoomed={setZoomed}
                   onBytes={onBytes}
-                  onMissing={onMissing}
                 />
               ) : null}
             </div>

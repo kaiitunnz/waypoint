@@ -40,8 +40,10 @@
   gap: 10px;
 }
 
-/* A message still sending keeps its distance from a picture of the human's above it. */
-.turns:has(> :last-child > [data-pictures="user"]:last-child) + [data-pending] {
+/* A message still sending under the human's own turn stands where it will once sent, where it or the
+   one above it holds a picture. */
+.turns:has(> [data-side="user"]:last-child > [data-pictures]:last-child) + [data-pending],
+.turns:has(> [data-side="user"]:last-child) + [data-pending]:has(> [data-pictures]:first-child) {
   margin-top: 12px;
 }
 

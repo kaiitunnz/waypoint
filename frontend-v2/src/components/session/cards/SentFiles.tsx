@@ -32,7 +32,7 @@ export function SentFiles({ event }: { event: EventRecord }) {
   if (images.length > 0) {
     const width = Math.max(picturesWidth(images, "agent", phone), LINE_WIDTH);
     return (
-      <div className={styles.post} data-pictures="agent">
+      <div className={styles.post} data-pictures>
         <VisuallyHidden>{sent}</VisuallyHidden>
         <Pictures specs={images} place="agent" caption={caption ?? undefined} />
         <Attachments specs={others} />

@@ -31,7 +31,3 @@
 .pendingTurn {
   margin-top: 10px;
 }
-
-.pendingTurn:has(> [data-pictures]:first-child) {
-  margin-top: 12px;
-}

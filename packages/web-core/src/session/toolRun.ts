@@ -455,7 +455,7 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
 
   // A subagent call's label is its description, which the heading already says.
   const echoesSummary = summary !== null && subject === null && preview === summary;
-  const unsaid = echoesSummary || (picturesOnly && shownPath === null);
+  const unsaid = echoesSummary || (picturesOnly && shownPath === null && subject === null);
 
   return {
     key: itemKey(child),
@@ -467,7 +467,7 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
     label: unsaid ? "" : (subject ?? (named && repeated ? "" : label)),
     todos,
     path: shownPath ? splitPath(shownPath) : null,
-    title: named ? tool : (filePath ?? preview),
+    title: named ? tool : (filePath ?? (picturesOnly ? badge.label : preview)),
     mono: filePath !== null || subject !== null,
     shell: command !== null && subject !== null,
     additions: stats ? stats.totalAdditions : null,

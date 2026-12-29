@@ -774,10 +774,21 @@ describe("describeCall pictures", () => {
     expect(only(call, functionCall)?.reply).toBeNull();
   });
 
-  it("does not label a result alone by its placeholders", () => {
+  it("labels a result alone by the text around its pictures", () => {
+    const read = ev(3, "tool_result", "Took the screenshot\n[image]", { item_id: "a", tool_name: "Read", payload: { content: [said, stand] } });
+    expect(only(read)?.label).toBe("Took the screenshot");
+  });
+
+  it("keeps the arguments of a result alone that held only pictures", () => {
+    const lone = codexItem("tool_result", "docs:shot", "mcpToolCall", { arguments: { url: "/home" }, result: { content: [stand] } }, "[image]");
+    expect(only(lone)?.label).toBe("url: /home");
+  });
+
+  it("does not label or title a result alone by its placeholders", () => {
     expect(only(claudeResult([stand], "[image]"))?.label).toBe("");
     const read = ev(3, "tool_result", "[image]", { item_id: "a", tool_name: "Read", payload: { content: [stand] } });
     expect(only(read)?.label).toBe("");
+    expect(only(read)?.title).toBe("Read");
   });
 
   it("names a read or viewed file, which names its picture", () => {

@@ -121,17 +121,17 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const height = messages.current?.offsetHeight ?? 0;
+    const messagesHeight = messages.current?.offsetHeight ?? 0;
     if (covered) {
       restore.current = null;
-      under.current = { follow: follow.current, top: el.scrollTop, gap: fromEnd(el), height: el.clientHeight, messages: height };
+      under.current = { follow: follow.current, top: el.scrollTop, gap: fromEnd(el), height: el.clientHeight, messages: messagesHeight };
       return;
     }
     const before = under.current;
     under.current = null;
     if (!before) return;
     setFollow(before.follow);
-    const move = uncovered(before, el.clientHeight, height);
+    const move = uncovered(before, el.clientHeight, messagesHeight);
     if (move === "leave") return;
     // Nothing else reports what arrived under the cover.
     if (move === "end") {

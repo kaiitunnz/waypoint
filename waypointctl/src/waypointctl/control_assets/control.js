@@ -261,7 +261,7 @@
       if (seq !== statusSeq) return;  // a newer poll superseded this one
       setBeat(true);
       renderServices(data.services || []);
-      handleOps(data.ops || [], data.operation, data.services || []);
+      handleOps(data.ops || [], data.operation);
       if (busy()) loadLog();          // watch the rebuild while an op runs
       initialized = true;
     } catch (e) { if (seq === statusSeq) setBeat(false); }
@@ -269,9 +269,9 @@
 
   function opLabel(op) { return op.action + " · " + op.target; }
 
-  function handleOps(list, operation, services) {
+  function handleOps(list, operation) {
     var next = {};
-    var now = operation && !operation.error ? operation : null;
+    var now = operation && !operation.ended ? operation : null;
     var ours = false;
     for (var i = 0; i < list.length; i++) {
       var op = list[i];
@@ -293,12 +293,12 @@
       }
     }
     running = next;
-    followElsewhere(operation, ours, services);
+    followElsewhere(operation, ours);
     applyBusy();
   }
 
-  function followElsewhere(operation, ours, services) {
-    var now = operation && !operation.error ? operation : null;
+  function followElsewhere(operation, ours) {
+    var now = operation && !operation.ended ? operation : null;
     if (ours) {
       if (elsewhere) clearOp(ELSEWHERE);
       elsewhere = null;
@@ -307,22 +307,12 @@
       showOp(ELSEWHERE, "running", opLabel(now), now.phase);
     } else if (elsewhere) {
       if (operation) {
-        showOp(ELSEWHERE, "failed", opLabel(elsewhere), operation.error);
-      } else if (allRunning(services, elsewhere.target)) {
-        showOp(ELSEWHERE, "ok", opLabel(elsewhere), "");
+        showOp(ELSEWHERE, operation.error ? "failed" : "ok", opLabel(elsewhere), operation.error || "");
       } else {
-        clearOp(ELSEWHERE);           // a full stop ended it: nothing to claim
+        clearOp(ELSEWHERE);           // a full stop ended it, or it never finished
       }
       elsewhere = null;
     }
-  }
-
-  function allRunning(services, target) {
-    return services.every(function (s) {
-      var covered = s.name !== "caffeinate" && (target === "all" || s.name === target ||
-        (target === "frontend" && s.name === "frontend-preview"));
-      return !covered || s.state === "running";
-    });
   }
 
   // ── operations ──

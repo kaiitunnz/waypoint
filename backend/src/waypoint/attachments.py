@@ -187,8 +187,9 @@ def append_attachments(
     if not specs:
         return
     # What an event already stores need not be a list of specs.
-    stored = metadata.get("attachments")
-    attachments = list(stored) if isinstance(stored, list) else []
+    attachments = (
+        list(stored) if isinstance(stored := metadata.get("attachments"), list) else []
+    )
     held = [entry.get("id") for entry in attachments if isinstance(entry, dict)]
     for spec in specs:
         if spec.id not in held:

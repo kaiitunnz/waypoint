@@ -5647,6 +5647,10 @@ class SessionRuntime:
                 "the session resumes without it.",
             )
             return 0
+        # The session can have been deleted while its files were saved.
+        if self.storage.get_session(session_id) is None:
+            self.attachments.discard(session_id)
+            return 0
         if not events:
             return 0
         persisted = self.storage.seed_events(session_id, events)

@@ -670,6 +670,28 @@ async def test_a_result_saved_after_its_session_was_deleted_is_dropped(
     assert not (runtime.settings.attachments_dir / "s1").exists()
 
 
+@pytest.mark.asyncio
+async def test_a_history_whose_session_is_deleted_as_it_imports_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+    save = runtime.tool_pictures.save
+
+    def deleting(session_id: str, pictures: list[InlinePicture]) -> Any:
+        runtime.storage.delete_session(session_id)
+        return save(session_id, pictures)
+
+    async def read() -> list[EventRecord]:
+        return convert_transcript_records("s1", [_user_record([_image_block(SHOT)])])
+
+    monkeypatch.setattr(runtime.tool_pictures, "save", deleting)
+
+    assert await runtime.seed_thread_history("s1", read, enabled=True) == 0
+    assert _stored(runtime) == []
+    assert not (runtime.settings.attachments_dir / "s1").exists()
+
+
 # ─── what a client gets ───
 
 

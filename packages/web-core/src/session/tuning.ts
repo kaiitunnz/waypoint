@@ -14,6 +14,8 @@ export interface TuningInput {
   currentModel: string | null;
   // The model the agent runs instead of `currentModel`, after switching by itself.
   fallbackModel: string | null;
+  // A switch back now keeps the agent's process, so it applies at once.
+  switchBackInPlace?: boolean;
   currentEffort: string | null;
   permissionMode: string | null;
 }
@@ -87,9 +89,14 @@ export function modelPickIsNoop(session: SessionRecord, model: string | null): b
   return model === (session.model ?? null) && !session.fallback_model;
 }
 
+// Whether a turn runs or waits on the person, which a restart would cut off.
+export function isTurnInFlight(session: SessionRecord): boolean {
+  return session.status === "running" || session.status === "waiting_input";
+}
+
 export function changeInterruptsTurn(session: SessionRecord, catalog: BackendCatalog): boolean {
   const interrupts = catalog.byId(session.backend)?.capabilities.settings_change_interrupts_turn;
-  return Boolean(interrupts) && (session.status === "running" || session.status === "waiting_input");
+  return Boolean(interrupts) && isTurnInFlight(session);
 }
 
 export function interruptPrompt(field: string): string {
@@ -127,6 +134,18 @@ function repickApplies(input: TuningInput, field: TuningField): boolean {
   return field === "model" && input.fallbackModel !== null;
 }
 
+// Whether a pick of `value` switches back at once: the chosen model while another runs, where the
+// process can be kept and no mode or effort pick is staged.
+export function switchesBackAtOnce(input: TuningInput, pending: StagedPicks, value: string): boolean {
+  return (
+    Boolean(input.switchBackInPlace) &&
+    input.fallbackModel !== null &&
+    value === currentPicks(input).model &&
+    pending.mode === null &&
+    pending.effort === null
+  );
+}
+
 // The staged picks after picking `value` for a field the session applies by restarting.
 export function stagePick(input: TuningInput, staged: StagedPicks, field: TuningField, value: string): StagedPicks {
   const unchanged = value === currentPicks(input)[field] && !repickApplies(input, field);
@@ -145,6 +164,8 @@ export function tuningDraft(input: TuningInput, staged: StagedPicks, restart: Re
     shown[field] = pick;
     if (pick !== current[field] || repickApplies(input, field)) pending[field] = pick;
   }
+  // A switch back staged during a turn needs no restart once it can be done in place.
+  if (pending.model !== null && switchesBackAtOnce(input, pending, pending.model)) pending.model = null;
   return { shown, pending, hasPending: Object.values(pending).some((value) => value !== null) };
 }
 

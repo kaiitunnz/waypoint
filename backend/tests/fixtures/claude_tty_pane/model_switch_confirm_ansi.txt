@@ -1,0 +1,50 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5 · API Usage Billing[39m  
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/probe/repo
+
+
+[48;5;236m❯[39m [38;5;231m/model[39m 
+[38;5;248m[49m  ⎿  [39mKept model as [38;5;153mOpus 5.6
+
+[38;5;248m[48;5;236m❯ [38;5;231mhello there[39m                                                                                                           
+
+[38;5;231m[49m●[39m reply 32 from claude-opus-5-6
+
+[38;5;248m✻[39m [38;5;248mCrunched for 0s · done 1:37 AM
+
+[48;5;236m❯ [38;5;231mplease FLAGME now[39m                                                                                                     
+
+[38;5;248m[49m∷[39m [3m[38;5;248mOpus 5.6's safeguards stopped the response above · continuing once with that noted
+
+[0m[38;5;220m●[39m [1m[38;5;220mOpus 5.6's safeguards flagged this message. Our intentionally broad safeguards allow us to deliver more capabilities 
+[0m  [1m[38;5;220mfaster, but can sometimes flag legitimate biology tasks. Switched to Opus 5. You can learn more: 
+[0m  [1m[38;5;220m]8;id=1e4hy6w;https://support.claude.com/en/articles/8106465\https://support.claude.com/en/articles/8106465]8;;\
+
+[0m  [1m[38;5;220mDetails: `[bio]`
+[0m[38;5;248m  ⎿  Tip: change model switching in /config
+
+[38;5;231m●[39m reply 36 from claude-opus-5
+
+[38;5;248m✻[39m [38;5;248mWorked for 0s · done 1:38 AM
+
+
+
+
+
+
+
+[39m              
+                                                                           
+                                                                           
+                                                                                          
+[38;5;220m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;220mSwitch model?[0m                                                                               
+  [38;5;248mYour next response will be slower and use more tokens[39m                                      
+                                                                                                                    
+  This conversation is cached for the current model. Switching to [1mOpus 5.6[0m means the full history gets re-read.     
+                                                                                                                        
+  [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes, switch to Opus 5.6
+[39m    [38;5;248m2. [39mNo, go back                                                                                                      
+                                                                                                                        
+  [38;5;248menter to confirm · esc to cancel[39m                                            

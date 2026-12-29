@@ -783,12 +783,20 @@ class WaypointClient:
         ).json()["session"]
         return data
 
-    def set_model(self, session_id: str, model: str | None) -> dict[str, Any]:
+    def set_model(
+        self,
+        session_id: str,
+        model: str | None,
+        *,
+        allow_restart: bool = True,
+    ) -> dict[str, Any]:
         # ``model: null`` clears an explicit override back to the launch default.
+        body: dict[str, Any] = {"model": model}
+        # A server that predates the field ignores it and restarts.
+        if not allow_restart:
+            body["allow_restart"] = False
         data: dict[str, Any] = self._request(
-            "POST",
-            f"/api/sessions/{session_id}/model",
-            json={"model": model},
+            "POST", f"/api/sessions/{session_id}/model", json=body
         ).json()["session"]
         return data
 

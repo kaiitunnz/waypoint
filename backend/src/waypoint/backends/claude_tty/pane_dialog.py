@@ -23,11 +23,11 @@ ignoring case: a footer lists them in no fixed order and a narrow pane drops som
 import hashlib
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from textwrap import dedent
-from typing import Any, Self
+from typing import Any, NamedTuple, Self
 
 from waypoint.backends.events import InteractionChoice
 from waypoint.backends.pane_text import (
@@ -72,6 +72,10 @@ _CHECKBOX_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?\d+\.\s+\[.\]")
 # The hint under the plan dialog's options, where they end.
 _PLAN_FOOTER = "to approve with this feedback"
 _MODEL_TITLE = "Select model"
+# The selector's hint for a pick that writes no setting.
+_HINT_SESSION_ONLY = "s to use this session only"
+# The line echoing a ``/model`` command above the composer.
+_MODEL_ECHO_RE = re.compile(r"^\s*❯\s*/model\s*$")
 _MODEL_MARKERS = (_MODEL_TITLE, _HINT_CANCEL)
 _EFFORT_MARKERS = ("Effort", _HINT_ADJUST, _HINT_CANCEL)
 # The first-run auto-mode consent modal. Its footer follows the highlighted row
@@ -1168,8 +1172,26 @@ def _read_tool_target(
     return None, text if heading is not None else None
 
 
+class ModelRow(NamedTuple):
+    """One row of the ``/model`` selector."""
+
+    # The name column, without the mark of the running model.
+    name: str
+    # The rest of the row, its wrapped lines joined.
+    description: str
+    # Whether the cursor is on it.
+    selected: bool
+
+
 def parse_model_selector(screen: str) -> list[DialogOption] | None:
     """Parse the ``/model`` selector's choices, or None if not on that screen."""
+    lines = _model_selector_lines(screen)
+    return None if lines is None else _parse_options(lines)
+
+
+def _model_selector_lines(screen: str) -> list[str] | None:
+    """The ``/model`` selector's lines from its title to its footer, or None if
+    not on that screen."""
     screen = _strip_ansi(screen)
     if classify(screen) is not PaneScreen.MODEL_SELECTOR:
         return None
@@ -1178,7 +1200,75 @@ def parse_model_selector(screen: str) -> list[DialogOption] | None:
     lines = _active_region(screen.splitlines())
     start = _last_index(lines, lambda line: _shows_any(line, _MODEL_TITLE)) or 0
     end = _first_index(lines, lambda line: _shows_any(line, _HINT_CANCEL), start)
-    return _parse_options(lines[start:end])
+    return lines[start:end]
+
+
+def parse_model_rows(screen: str) -> list[ModelRow] | None:
+    """The ``/model`` selector's rows, each split into its name and description,
+    or None if not on that screen."""
+    if (lines := _model_selector_lines(screen)) is None:
+        return None
+    rows: list[ModelRow] = []
+    # The column the last row's name starts in, while its description may go on.
+    column: int | None = None
+    for line in lines:
+        if match := _OPTION_RE.match(line):
+            name, *description = re.split(r"\s{2,}", match.group(3))
+            rows.append(
+                ModelRow(
+                    name=name.removesuffix("✔").strip(),
+                    description=" ".join(description),
+                    selected=match.group(1) is not None,
+                )
+            )
+            column = match.start(3)
+        elif column is not None and len(line) - len(line.lstrip()) > column:
+            wrapped = f"{rows[-1].description} {line.strip()}"
+            rows[-1] = rows[-1]._replace(description=wrapped)
+        else:
+            column = None
+    return rows
+
+
+def _region(screen: str) -> list[str]:
+    """The bottom-most dialog or composer block of ``screen``, unstyled."""
+    return _active_region(_strip_ansi(screen).splitlines())
+
+
+def offers_session_only_pick(screen: str) -> bool:
+    """Whether the ``/model`` selector can pick for this session alone."""
+    return _Folded.of(_region(screen)).has_all(_HINT_SESSION_ONLY)
+
+
+def shows_switch_confirm(screen: str) -> bool:
+    """Whether the "Switch model?" confirmation of a ``/model`` pick is up."""
+    # Another dialog, such as an approval, may quote these words.
+    return classify(screen) is PaneScreen.OTHER and _Folded.of(_region(screen)).has_all(
+        "Switch model?", _HINT_CONFIRM
+    )
+
+
+def switch_confirm_highlights_yes(screen: str) -> bool:
+    """Whether Enter on the "Switch model?" confirmation would switch."""
+    return any(
+        option.selected and option.label.startswith("Yes,")
+        for option in _parse_options(_region(screen))
+    )
+
+
+def shows_session_pick(screen: str, names: Iterable[str]) -> bool:
+    """Whether the last ``/model`` above the composer reports that one of
+    ``names`` was set for this session only."""
+    lines = _plain_lines(screen)
+    if (frame := _drawn_frame(lines)) is None:
+        return False
+    above = lines[: frame[0]]
+    if (asked := _last_index(above, _MODEL_ECHO_RE.match)) is None:
+        return False
+    report = _Folded.of(above[asked + 1 :])
+    return report.has_all("for this session only") and any(
+        report.has_all(f"Set model to {name}") for name in names
+    )
 
 
 @dataclass(frozen=True)

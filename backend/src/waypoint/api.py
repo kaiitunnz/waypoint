@@ -1947,7 +1947,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         body: SessionModelRequest,
         _: Annotated[str, Depends(token_dependency())],
     ) -> Any:
-        session = await context.runtime.set_model(session_id, body.model)
+        session = await context.runtime.set_model(
+            session_id, body.model, allow_restart=body.allow_restart
+        )
         return {"session": session.model_dump(mode="json")}
 
     @app.post("/api/sessions/{session_id}/effort")

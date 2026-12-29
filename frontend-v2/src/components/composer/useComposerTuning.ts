@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useState } from "react";
 
 import { permissionModesFor, type BackendCatalog } from "@waypoint/web-core/backends";
+import { useConfirmation } from "@waypoint/web-core/hooks/useConfirmation";
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
+import { useSwitchBackConfirmation } from "@waypoint/web-core/hooks/useSwitchBackConfirmation";
 import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
-import { modelFallback } from "@waypoint/web-core/session/modelFallback";
+import { modelFallback, switchesBackInPlace } from "@waypoint/web-core/session/modelFallback";
 import {
   currentPicks,
   nextModeId,
@@ -28,34 +30,30 @@ interface Options {
 }
 
 // The session's mode, model and effort as the composer changes them, and the
-// state of the popover and the interrupt question.
+// state of the popover and of the interrupt and restart questions.
 export function useComposerTuning({ host, token, session, catalog, onSession, onError }: Options) {
   // Opened by Shift+Tab, the popover leaves the focus in the field, which keeps
   // cycling.
   const [openedBy, setOpenedBy] = useState<"trigger" | "key" | null>(null);
-  // The setting waiting on a yes to cut off the running turn.
-  const [interrupt, setInterrupt] = useState<{ field: string; answer: (yes: boolean) => void } | null>(null);
-  const unanswered = useRef<((yes: boolean) => void) | null>(null);
+  // Asked about the setting whose change would cut off the running turn.
+  const interrupt = useConfirmation<string>();
   // The mode Shift+Tab last picked, in words for a screen reader.
   const [announcement, setAnnouncement] = useState("");
   const models = useSessionModels(host, token, session, handleAuthFailure);
-  const confirmInterrupt = useCallback((field: string) => {
-    // A newer question replaces an open one, which counts as declined.
-    unanswered.current?.(false);
-    return new Promise<boolean>((answer) => {
-      unanswered.current = answer;
-      setInterrupt({ field, answer });
-    });
-  }, []);
+  const fallback = modelFallback(session, catalog, models.modelOptions);
+  // The restart question after a switch back that could not be picked in place.
+  const restartConfirm = useSwitchBackConfirmation(session, catalog);
   const actions = useSessionTuning({
     host,
     token,
     session,
     catalog,
+    modelOptions: models.modelOptions,
     onSession,
     onError,
     onAuthFailure: handleAuthFailure,
-    confirmInterrupt,
+    confirmInterrupt: interrupt.ask,
+    confirmRestart: restartConfirm.ask,
   });
   const input: TuningInput = {
     modeOptions: session ? permissionModesFor(session.backend, catalog) : [],
@@ -65,21 +63,24 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
     defaultModelLabel: models.defaultModelLabel,
     currentModel: session?.model ?? null,
     fallbackModel: session?.fallback_model ?? null,
+    switchBackInPlace: switchesBackInPlace(session, catalog),
     currentEffort: session?.effort ?? null,
     permissionMode: session?.permission_mode ?? null,
   };
   const restart = restartFields(session, catalog);
-  const draft = useTuningDraft(input, restart, {
-    mode: actions.changeMode,
-    model: actions.changeModel,
-    effort: actions.changeEffort,
-  });
+  const draft = useTuningDraft(
+    input,
+    restart,
+    { mode: actions.changeMode, model: actions.changeModel, effort: actions.changeEffort },
+    () => actions.switchBack(),
+  );
 
   return {
     input,
-    fallback: modelFallback(session, catalog, models.modelOptions),
+    fallback,
     options: tuningOptions(input),
     draft,
+    session,
     busy: actions.busy,
     defaultEffort: models.defaultEffort,
     open: openedBy !== null,
@@ -99,11 +100,8 @@ export function useComposerTuning({ host, token, session, catalog, onSession, on
       return true;
     },
     announcement,
+    restartConfirm,
     interrupt,
-    dismissInterrupt: () => {
-      interrupt?.answer(false);
-      setInterrupt(null);
-    },
   };
 }
 

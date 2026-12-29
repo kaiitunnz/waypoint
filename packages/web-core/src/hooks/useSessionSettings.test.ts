@@ -1,8 +1,117 @@
-import { describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { assistantSettingsControls } from "./useSessionSettings";
+import { ApiError, fetchSession, setSessionModel } from "../api";
+import { claudeTtyCatalog, switchedSession } from "../test-helpers";
+import type { SessionRecord } from "../types";
+import { assistantSettingsControls, useSessionSettings, type SessionSettingsController } from "./useSessionSettings";
+
+vi.mock("../api", async (original) => ({
+  ...(await original<typeof import("../api")>()),
+  fetchSession: vi.fn(),
+  setSessionModel: vi.fn(),
+}));
+// The form counts a change only once it has loaded, by effects a static render does not run, so the
+// model reads as changed, and with it whatever a test stages.
+const staged = vi.hoisted(() => ({ transport: false, permission: false, effort: false }));
+vi.mock("../session/settingsChanged", async (original) => ({
+  ...(await original<typeof import("../session/settingsChanged")>()),
+  transportStaged: () => staged.transport,
+  settingsChanged: () => ({
+    title: false,
+    transport: staged.transport,
+    profile: false,
+    permission: staged.permission,
+    model: true,
+    effort: staged.effort,
+    usage: false,
+    args: false,
+    config: false,
+    env: false,
+  }),
+}));
 
 const accountProfilesFor = () => [];
+
+const switched = switchedSession();
+
+const interrupting = { supports_set_model_with_restart: true, settings_change_interrupts_turn: true };
+const keeping = claudeTtyCatalog({ ...interrupting, supports_switch_back_in_place: true });
+const restarting = claudeTtyCatalog(interrupting);
+
+// The form once the chosen model has been picked again.
+function pickedBack(session: SessionRecord, catalog = keeping) {
+  const confirmRestart = vi.fn(() => false);
+  const onApplied = vi.fn();
+  let controller: SessionSettingsController | null = null;
+  let picked = false;
+  function Probe() {
+    controller = useSessionSettings({ host: "h", token: "t", open: true, session, catalog, confirmRestart, onApplied });
+    if (!picked) {
+      picked = true;
+      controller.setModel("opus");
+    }
+    return null;
+  }
+  renderToStaticMarkup(createElement(Probe));
+  return { controller: controller as unknown as SessionSettingsController, confirmRestart, onApplied };
+}
+
+beforeEach(() => {
+  Object.assign(staged, { transport: false, permission: false, effort: false });
+});
+
+describe("a settings form's switch back", () => {
+  const during =
+    "Restart Claude Code with opus? The current turn is interrupted, its background tasks end, and the session resumes with the new settings.";
+
+  it("shows the restart question in place of the general warnings during a turn", () => {
+    const { controller } = pickedBack({ ...switched, status: "running" });
+    expect(controller.plan.warnings).toEqual([during]);
+  });
+
+  it("shows it between turns too where the transport cannot switch back in place", () => {
+    const { controller } = pickedBack(switched, restarting);
+    expect(controller.plan.warnings).toEqual([
+      "Restart Claude Code with opus? Its background tasks end, and the session resumes with the new settings.",
+    ]);
+  });
+
+  const keepingWith = (restarts: Record<string, boolean>) =>
+    claudeTtyCatalog({ ...interrupting, ...restarts, supports_switch_back_in_place: true });
+
+  it.each([
+    ["effort", keepingWith({ supports_set_effort_with_restart: true })],
+    ["permission", keepingWith({ supports_set_permission_mode_with_restart: true })],
+    ["transport", keepingWith({})],
+  ] as const)("leaves the switch back to the restart a staged %s change makes", (field, catalog) => {
+    staged[field] = true;
+    const { controller } = pickedBack({ ...switched, status: "running" }, catalog);
+    expect(controller.plan.restartCount).toBe(1);
+    expect(controller.plan.warnings).not.toContain(during);
+  });
+
+  it("words no restart question where the apply restarts twice", () => {
+    staged.effort = true;
+    const { controller } = pickedBack({ ...switched, status: "running" });
+    expect(controller.plan.warnings).toEqual([
+      "Applying these changes will restart the session 2 times and resume it.",
+      "The current turn will be interrupted.",
+    ]);
+  });
+
+  it("asks about the session as it stands once refused, not as the form opened", async () => {
+    vi.mocked(setSessionModel).mockRejectedValueOnce(new ApiError("restart-required", 409));
+    vi.mocked(fetchSession).mockResolvedValue({ ...switched, status: "running" });
+    const { controller, confirmRestart, onApplied } = pickedBack(switched);
+    expect(controller.plan.warnings).toEqual([]);
+    await expect(controller.apply()).resolves.toBe(false);
+    expect(onApplied.mock.calls).toEqual([[{ ...switched, status: "running" }]]);
+    expect(fetchSession).toHaveBeenCalledWith("h", "t", "s1");
+    expect(confirmRestart).toHaveBeenCalledWith(expect.objectContaining({ detail: during }));
+  });
+});
 
 describe("assistantSettingsControls", () => {
   it("passes a switch and an attach through to the assistant's lifecycle", async () => {

@@ -17,3 +17,5 @@ Recheck if messages arrive tagged or with stray ``[I``:
 from waypoint.backends.base import PaneTypingSpec
 
 CLAUDE_PANE_TYPING = PaneTypingSpec(max_event_units=760, event_separator=b"\x1b[I")
+# Ctrl+U, which deletes back to the start of a row, then the line break before it.
+DELETE_ROW = b"\x15"

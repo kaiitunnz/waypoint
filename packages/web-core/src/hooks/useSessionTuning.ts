@@ -2,26 +2,39 @@
 
 import { useCallback, useState } from "react";
 
-import { isAuthError, setSessionEffort, setSessionModel, setSessionPermissionMode } from "../api";
+import { fetchSession, isAuthError, setSessionEffort, setSessionModel, setSessionPermissionMode } from "../api";
 import type { BackendCatalog } from "../backends";
+import {
+  confirmAsItStands,
+  modelFallback,
+  offersInPlaceSwitchBack,
+  restartQuestion,
+  sendSwitchBack,
+  type SwitchBackQuestion,
+} from "../session/modelFallback";
 import { changeInterruptsTurn, modelPickIsNoop, type TuningField } from "../session/tuning";
-import type { SessionRecord } from "../types";
+import type { BackendModelOption, SessionRecord } from "../types";
 
 const FIELD_NAMES: Record<TuningField, string> = { mode: "permission mode", model: "model", effort: "effort" };
 
-// `onSession`, `onError`, `onAuthFailure` and `confirmInterrupt` must be stable:
+// `onSession`, `onError`, `onAuthFailure`, `confirmInterrupt` and `confirmRestart` must be stable:
 // the returned changes keep their identity until the session changes.
 export interface SessionTuningOptions {
   host: string;
   token: string;
   session: SessionRecord | null;
   catalog: BackendCatalog;
+  // Names the chosen model in the restart question.
+  modelOptions: readonly BackendModelOption[];
   onSession: (session: SessionRecord) => void;
   // Called with "" as a change starts, to clear the last failure.
   onError: (message: string) => void;
   onAuthFailure: () => void;
   // Without one, only a `confirmed` change may interrupt a turn.
   confirmInterrupt?: (field: string) => boolean | Promise<boolean>;
+  // Asks the person the restart question when a switch back turns out to need a restart. Without
+  // one, it is not restarted.
+  confirmRestart?: (question: SwitchBackQuestion) => boolean | Promise<boolean>;
 }
 
 export interface SessionTuningActions {
@@ -30,6 +43,9 @@ export interface SessionTuningActions {
   changeMode: (mode: string, confirmed?: boolean) => Promise<void>;
   changeModel: (model: string, confirmed?: boolean) => Promise<void>;
   changeEffort: (effort: string, confirmed?: boolean) => Promise<void>;
+  // Picks the chosen model again while the agent runs another. `restartAgreed` says the person
+  // already said yes to the restart or interrupt question.
+  switchBack: (restartAgreed?: boolean) => Promise<void>;
 }
 
 export function useSessionTuning({
@@ -37,10 +53,12 @@ export function useSessionTuning({
   token,
   session,
   catalog,
+  modelOptions,
   onSession,
   onError,
   onAuthFailure,
   confirmInterrupt,
+  confirmRestart,
 }: SessionTuningOptions): SessionTuningActions {
   const [busy, setBusy] = useState<Record<TuningField, boolean>>({ mode: false, model: false, effort: false });
 
@@ -49,7 +67,7 @@ export function useSessionTuning({
       field: TuningField,
       confirmed: boolean,
       current: SessionRecord,
-      request: () => Promise<SessionRecord>,
+      request: () => Promise<SessionRecord | null>,
       fallback: string,
     ) => {
       if (!confirmed && changeInterruptsTurn(current, catalog) && !(await confirmInterrupt?.(FIELD_NAMES[field]))) {
@@ -58,7 +76,8 @@ export function useSessionTuning({
       setBusy((value) => ({ ...value, [field]: true }));
       onError("");
       try {
-        onSession(await request());
+        const updated = await request();
+        if (updated) onSession(updated);
       } catch (error) {
         if (isAuthError(error)) {
           onAuthFailure();
@@ -116,5 +135,36 @@ export function useSessionTuning({
     [change, host, token, session],
   );
 
-  return { busy, changeMode, changeModel, changeEffort };
+  const switchBack = useCallback(
+    async (restartAgreed = false) => {
+      if (!session?.fallback_model || !session.model) return;
+      const chosen = session.model;
+      if (!offersInPlaceSwitchBack(session, catalog)) {
+        await changeModel(chosen, restartAgreed);
+        return;
+      }
+      const chosenLabel = modelFallback(session, catalog, modelOptions)?.chosenLabel ?? chosen;
+      await change(
+        "model",
+        true,
+        session,
+        () =>
+          sendSwitchBack(
+            (allowRestart) => setSessionModel(host, token, session.id, chosen, { allowRestart }),
+            restartAgreed,
+            confirmRestart &&
+              confirmAsItStands(
+                () => fetchSession(host, token, session.id),
+                onSession,
+                session,
+                (current) => confirmRestart(restartQuestion(current, catalog, chosenLabel)),
+              ),
+          ),
+        "failed to update model",
+      );
+    },
+    [catalog, change, changeModel, confirmRestart, host, modelOptions, onSession, session, token],
+  );
+
+  return { busy, changeMode, changeModel, changeEffort, switchBack };
 }

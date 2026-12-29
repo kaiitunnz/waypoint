@@ -137,6 +137,8 @@ class TransportCapabilities(_FrozenModel):
     # ``backends/base.py``): the ``!`` of the agent's own UI. The frontend offers
     # shell mode in the composer only where it is set.
     supports_shell_commands: bool = False
+    # The transport implements ``InPlaceSwitchBack`` (``backends/base.py``).
+    supports_switch_back_in_place: bool = False
     is_fallback_for_managed_launch: bool = False
 
 
@@ -184,8 +186,8 @@ class BackendCapabilities(_FrozenModel):
     supports_set_permission_mode_with_restart: bool = False
     # Applying a model/permission-mode/effort change relaunches the session
     # process, so doing it mid-turn interrupts the running turn. claude_tty
-    # is the only backend like this today — its TUI has no in-process knob,
-    # so every swap kills the pane and respawns ``--resume``. The frontend
+    # is the only backend like this today: every swap, except a switch back it
+    # picks in place, kills the pane and respawns ``--resume``. The frontend
     # reads this to warn before changing settings on a running session.
     settings_change_interrupts_turn: bool = False
     # The transport can apply restart-scoped launch-settings edits (env, args,
@@ -209,6 +211,8 @@ class BackendCapabilities(_FrozenModel):
     terminal_resizable: bool = False
     # Mirrors TransportCapabilities.
     supports_shell_commands: bool = False
+    # Mirrors TransportCapabilities.
+    supports_switch_back_in_place: bool = False
     supports_thread_discovery: bool = False
     supports_thread_import: bool = False
     # The agent consumes a durable model selection at thread import; drives the
@@ -329,6 +333,7 @@ class BackendCapabilities(_FrozenModel):
             terminal_key_injection=self.terminal_key_injection,
             terminal_resizable=self.terminal_resizable,
             supports_shell_commands=self.supports_shell_commands,
+            supports_switch_back_in_place=self.supports_switch_back_in_place,
             is_fallback_for_managed_launch=self.is_fallback_for_managed_launch,
         )
 

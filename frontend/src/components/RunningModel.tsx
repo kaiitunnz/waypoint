@@ -1,6 +1,8 @@
 "use client";
 
-import type { ModelFallback } from "@waypoint/web-core/session/modelFallback";
+import type { ModelFallback, SwitchBackQuestion } from "@waypoint/web-core/session/modelFallback";
+
+export const confirmSwitchBack = (question: SwitchBackQuestion) => window.confirm(question.detail);
 
 interface RunningModelProps {
   fallback: ModelFallback;

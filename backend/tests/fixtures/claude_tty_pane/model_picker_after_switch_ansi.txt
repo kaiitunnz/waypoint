@@ -1,0 +1,50 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5 · API Usage Billing[39m  
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/probe/repo
+
+
+[48;5;236m❯[39m [38;5;231m/model[39m 
+[38;5;248m[49m  ⎿  [39mKept model as [38;5;153mOpus 5.6
+
+[38;5;248m[48;5;236m❯ [38;5;231mhello there[39m                                                                                                           
+
+[38;5;231m[49m●[39m reply 32 from claude-opus-5-6
+
+[38;5;248m✻[39m [38;5;248mCrunched for 0s · done 1:37 AM
+
+[48;5;236m❯ [38;5;231mplease FLAGME now[39m                                                                                                     
+
+[38;5;248m[49m∷[39m [3m[38;5;248mOpus 5.6's safeguards stopped the response above · continuing once with that noted
+
+[0m[38;5;220m●[39m [1m[38;5;220mOpus 5.6's safeguards flagged this message. Our intentionally broad safeguards allow us to deliver more capabilities 
+[0m  [1m[38;5;220mfaster, but can sometimes flag legitimate biology tasks. Switched to Opus 5. You can learn more: 
+[0m  [1m[38;5;220m]8;id=1e4hy6w;https://support.claude.com/en/articles/8106465\https://support.claude.com/en/articles/8106465]8;;\
+
+[0m  [1m[38;5;220mDetails: `[bio]`
+[0m[38;5;248m  ⎿  Tip: change model switching in /config
+
+[38;5;231m●[39m reply 36 from claude-opus-5
+
+[38;5;248m✻[39m [38;5;248mWorked for 0s · done 1:38 AM
+
+
+
+
+
+
+[39m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  [1mSelect model
+[0m  [38;5;248mYour pick is the default for new sessions. For other models, use --model.
+[39m                                                                           
+    [38;5;248m1. [39mDefault (recommended)  [38;5;248mUse the default model (currently [38;5;174mOpus 5.6[38;5;248m) · $4/$20 per Mtok
+[39m    [38;5;248m2. [39mOpus                   [38;5;174mOpus 5.6[38;5;248m · For complex work and everyday tasks · $4/$20 per Mtok
+[39m    [38;5;248m3. [39mFable                  [38;5;248mFable 5.2 · For your toughest challenges · $8/$40 per Mtok[39m      
+    [38;5;248m4. [39mSonnet                 [38;5;248mSonnet 5.6 · Most efficient for simpler tasks · $2/$10 per Mtok
+[39m    [38;5;248m5. [39mHaiku                  [38;5;248mHaiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts 
+[39m                              [38;5;248mover 100k)[39m                                                                            
+  [38;5;153m❯[39m [38;5;248m6. [38;5;114mOpus 5[39m [38;5;114m✔[39m               [38;5;248mNewer version available · select Opus for [38;5;174mOpus 5.6[39m                                        
+
+  [38;5;174m●[38;5;248m High effort (default) ←/→ to adjust[39m                                                                                 
+                                                                                                                        
+  [38;5;248m↑/↓ to navigate · s to use this session only · enter to save · esc to cancel

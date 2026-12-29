@@ -48,6 +48,7 @@ from waypoint.item_streams import (
 )
 from waypoint.launch_env import validate_launch_env
 from waypoint.schemas import (
+    BETWEEN_TURNS,
     ContextWatchGrounding,
     ContextWatchParkLevel,
     ContextWatchPhase,
@@ -59,6 +60,7 @@ from waypoint.schemas import (
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import MergeStats, Storage
 from waypoint.telemetry.ingest import TelemetryIngester
+from waypoint.transports.base import RESTART_REQUIRED_DETAIL
 
 # Statuses that, by default, end a `sessions wait`: the session is idle,
 # blocked on the user, or finished. `starting`/`running`/`interrupted` are
@@ -2450,6 +2452,10 @@ class _SettingsPlan:
     model: Any = _UNSET
     effort: Any = _UNSET
     usage: tuple[str, str | None, str | None] | None = None
+    # The model op switches back without a restart where the server can.
+    switches_back_in_place: bool = False
+    # The restart in the plan that switches back too, so the model needs no op.
+    model_covered_by: str | None = None
 
     def to_public(self) -> dict[str, Any]:
         return {
@@ -2688,11 +2694,29 @@ def _build_settings_plan(
     )
     effort_changed = opts.effort is not _UNSET and opts.effort != session.get("effort")
 
+    # ── switching back without a restart ────────────────────────────────────
+    in_place = (
+        model_changed
+        and bool(session.get("fallback_model"))
+        and opts.model == session.get("model")
+        and bool(caps.get("supports_switch_back_in_place"))
+    )
+    # Any other restart relaunches with the chosen model, which switches back.
+    model_covered_by: str | None = None
+    if in_place:
+        if restart_launch_changed:
+            model_covered_by = "launch_settings"
+        elif perm_changed and caps.get("supports_set_permission_mode_with_restart"):
+            model_covered_by = "permission_mode"
+        elif effort_changed and caps.get("supports_set_effort_with_restart"):
+            model_covered_by = "effort"
+    keeps_process = in_place and status in BETWEEN_TURNS
+
     # ── restart-count formula ───────────────────────────────────────────────
     interrupts = bool(caps.get("settings_change_interrupts_turn"))
     if interrupts:
         tune_restarts = (
-            (1 if model_changed else 0)
+            (1 if model_changed and not (model_covered_by or keeps_process) else 0)
             + (1 if effort_changed else 0)
             + (1 if perm_changed else 0)
         )
@@ -2802,6 +2826,8 @@ def _build_settings_plan(
         model=opts.model if model_changed else _UNSET,
         effort=opts.effort if effort_changed else _UNSET,
         usage=usage,
+        switches_back_in_place=in_place,
+        model_covered_by=model_covered_by,
     )
 
 
@@ -2811,6 +2837,8 @@ def _execute_settings_plan(
     plan: _SettingsPlan,
     applied: list[str],
     state: dict[str, Any],
+    *,
+    restart: bool,
 ) -> None:
     """Run the plan in frontend order, recording progress into ``applied``.
 
@@ -2829,7 +2857,13 @@ def _execute_settings_plan(
                 session_id, plan.permission_mode
             )
         elif op == "model":
-            state["session"] = client.set_model(session_id, plan.model)
+            if plan.model_covered_by is not None:
+                continue  # listed with the change that restarts
+            state["session"] = client.set_model(
+                session_id,
+                plan.model,
+                allow_restart=restart or not plan.switches_back_in_place,
+            )
         elif op == "effort":
             state["session"] = client.set_effort(session_id, plan.effort)
         elif op == "usage_limit_source" and plan.usage is not None:
@@ -2841,6 +2875,25 @@ def _execute_settings_plan(
                 usage_provider_account_key=account_key,
             )
         applied.append(op)
+        if op == plan.model_covered_by:
+            applied.append("model")
+
+
+def _refuse_for_consent(plan: dict[str, Any], **progress: Any) -> typer.Exit:
+    """Print that ``plan`` needs ``--restart``, with any ``progress`` already
+    made, and return the exit to raise."""
+    typer.echo(
+        json.dumps(
+            {
+                "plan": plan,
+                "confirmation_required": True,
+                "remediation": "rerun with --restart",
+                **progress,
+            },
+            indent=2,
+        )
+    )
+    return typer.Exit(code=_SETTINGS_CONFIRM_EXIT)
 
 
 def _run_settings(
@@ -2875,23 +2928,29 @@ def _run_settings(
         if dry_run:
             return {"plan": plan.to_public(), "dry_run": True}
         if plan.requires_restart and not restart:
-            typer.echo(
-                json.dumps(
-                    {
-                        "plan": plan.to_public(),
-                        "confirmation_required": True,
-                        "remediation": "rerun with --restart",
-                    },
-                    indent=2,
-                )
-            )
-            raise typer.Exit(code=_SETTINGS_CONFIRM_EXIT)
+            raise _refuse_for_consent(plan.to_public())
 
         applied: list[str] = []
         state: dict[str, Any] = {"session": session}
         try:
-            _execute_settings_plan(client, session_id, plan, applied, state)
+            _execute_settings_plan(
+                client, session_id, plan, applied, state, restart=restart
+            )
         except WaypointError as exc:
+            if exc.status_code == 409 and RESTART_REQUIRED_DETAIL in str(exc):
+                # The switch back could not keep the process, so it takes the
+                # same consent as any restart.
+                refused = {
+                    **plan.to_public(),
+                    "restart_count": plan.restart_count + 1,
+                    "warnings": [
+                        *plan.warnings,
+                        "The session process will restart and resume.",
+                    ],
+                }
+                raise _refuse_for_consent(
+                    refused, session=state["session"], applied=applied
+                ) from exc
             typer.echo(
                 json.dumps(
                     {
@@ -3018,8 +3077,10 @@ def sessions_settings(
 
     Builds the same capability-aware plan as the frontend editor. A plan that
     restarts or interrupts the session is refused unless ``--restart`` is given:
-    the command prints ``confirmation_required`` and exits 4 without mutating, so
-    an agent can route the restart decision through its own approval flow.
+    the command prints ``confirmation_required`` and exits 4, so an agent can
+    route the restart decision through its own approval flow. Nothing has
+    restarted then; a switch back refused after earlier changes lists them in
+    ``applied``.
     ``--dry-run`` prints the plan and never mutates. Env values are never echoed
     in the plan or applied output.
     """

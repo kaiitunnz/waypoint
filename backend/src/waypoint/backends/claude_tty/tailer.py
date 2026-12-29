@@ -33,11 +33,15 @@ from waypoint.backends.claude_code.models import (
 from waypoint.backends.claude_code.session_folder import follow_relocation
 from waypoint.backends.claude_code.thread_copies import CopyWatch, LiveCopySource
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
+from waypoint.backends.claude_tty import model_picker
+from waypoint.backends.claude_tty.auto_switch_back import AutoSwitchBack
 from waypoint.backends.claude_tty.byte_source import READ_LIMIT, TailedTranscript
 from waypoint.backends.claude_tty.dialog_watch import DialogWatcher, pane_target
 from waypoint.backends.claude_tty.normalize import (
     SYNTHETIC_MODEL_ID,
     TranscriptNormalizer,
+    is_model_command_record,
+    is_model_kept_record,
     picked_model,
     typed_prompt,
 )
@@ -116,6 +120,7 @@ class TranscriptTailer:
         self._plugin = plugin
         self._context_window_resolver = context_window_resolver
         self.dialogs = DialogWatcher(session_id, runtime, plugin, source, calls)
+        self._switch_back = AutoSwitchBack(session_id, runtime, plugin)
         self._normalizer = TranscriptNormalizer(
             capture_enabled=runtime.settings.task_output_capture_enabled
         )
@@ -294,6 +299,8 @@ class TranscriptTailer:
                 await self._maybe_observe_model(record)
             if not quiet:
                 await self._maybe_observe_model_choice(record)
+                if await self._leaves_out_pick_record(record):
+                    continue
             for ev in self._normalizer.process_record(record):
                 if ev.kind is EventKind.STATUS_UPDATE and ev.status is not None:
                     if not quiet:
@@ -453,12 +460,17 @@ class TranscriptTailer:
         )
 
     async def _maybe_observe_model_choice(self, record: dict[str, Any]) -> None:
-        """Record a model switch Claude made by itself, or a model the human
-        picked in the pane."""
+        """Record a model switch Claude made by itself or a model picked in the
+        pane, and tell the switch-back timer about a switch or a compaction."""
         if (switch := read_model_switch(record)) is not None:
             await record_model_switch(self._runtime, self._session_id, switch)
+            await self._forget_pick()
+            await self._switch_back.note_switch()
             # The reply that follows announces nothing more.
             self._last_observed_base = switch.running
+            return
+        if record.get("subtype") == "compact_boundary":
+            await self._switch_back.note_compaction()
             return
         if (label := picked_model(record)) is None:
             return
@@ -467,10 +479,36 @@ class TranscriptTailer:
             return
         # A pick ends the switch, the model Claude switched to included.
         updates: dict[str, Any] = {"fallback_model": None}
-        if model := model_id_for_label(self._runtime, session.backend, label):
+        marker = model_picker.read_marker(session.transport_state)
+        if session.model is not None and marker is not None and marker.reports(label):
+            # Waypoint's own switch back keeps the chosen id, which the name
+            # Claude reports does not spell.
+            self._last_observed_base = catalogue_model_id(session.model)
+            updates["resolved_model"] = self._last_observed_base
+        elif model := model_id_for_label(self._runtime, session.backend, label):
             updates["model"] = model
             updates["resolved_model"] = catalogue_model_id(model)
         await self._runtime.update_session_fields(self._session_id, **updates)
+        await self._forget_pick()
+
+    async def _leaves_out_pick_record(self, record: dict[str, Any]) -> bool:
+        """Handle what Claude records when a pick of Waypoint's ends without one;
+        True leaves the record out of the transcript view. The ``/model`` line
+        and "Kept model as" come from Waypoint closing its selector; anything
+        else, such as a hook's refusal, shows."""
+        if record.get("subtype") != "local_command":
+            return False
+        session = self._runtime.storage.get_session(self._session_id)
+        if session is None or model_picker.STATE_KEY not in session.transport_state:
+            return False
+        if is_model_command_record(record):
+            return True
+        await self._forget_pick()
+        return is_model_kept_record(record)
+
+    async def _forget_pick(self) -> None:
+        """Drop the pick marker once the pick is reported or can no longer be."""
+        await model_picker.store_marker(self._runtime, self._session_id, None)
 
     def _note_turn(self, record: dict[str, Any]) -> None:
         """Keep the running turn's messages for a safeguard dialog over it."""
@@ -583,6 +621,7 @@ class TranscriptTailer:
                 if self._dialog_check_elapsed >= _DIALOG_POLL_INTERVAL:
                     self._dialog_check_elapsed = 0.0
                     await self.dialogs.poll()
+                    self._switch_back.poll()
 
             if session.status in (SessionStatus.EXITED, SessionStatus.ERROR):
                 # One final drain in case records landed between the status

@@ -15,6 +15,15 @@ import {
   updateLaunchSettings,
 } from "../api";
 import type { BackendCatalog } from "../backends";
+import {
+  confirmAsItStands,
+  modelFallback,
+  modelRestarts,
+  restartQuestion,
+  sendSettingsModel,
+  settingsSwitchBack,
+  type SwitchBackQuestion,
+} from "../session/modelFallback";
 import type {
   AccountProfile,
   AssistantSettingsSource,
@@ -41,6 +50,7 @@ import {
   type SettingsChanged,
 } from "../session/settingsChanged";
 import { settingsErrorMessage, shownApplyError } from "../session/settingsFields";
+import { isTurnInFlight } from "../session/tuning";
 import type { UsageLimitSourceValue } from "../usageLimitSource";
 
 // Editing model for an existing (redacted) env key. Its stored value is never
@@ -121,6 +131,9 @@ export interface UseSessionSettingsParams {
   // Present only for the Personal Assistant; enables the replacement path.
   isAssistant?: boolean;
   assistantControls?: AssistantSettingsControls;
+  // Asks the person the restart question when a switch back turns out to need a restart. Without
+  // one, it is not restarted. Must be stable.
+  confirmRestart?: (question: SwitchBackQuestion) => boolean | Promise<boolean>;
 }
 
 export interface SessionSettingsController {
@@ -226,6 +239,7 @@ export function useSessionSettings(
     onAuthFailure,
     isAssistant,
     assistantControls,
+    confirmRestart,
   } = params;
 
   const [loading, setLoading] = useState(false);
@@ -541,6 +555,8 @@ export function useSessionSettings(
     [configOverridesText],
   );
 
+  // The model was picked while the agent runs another.
+  const repicked = switchesBack(modelPick, fallbackModel);
   const changed = settingsChanged(session, launchSettings, {
     loaded,
     title,
@@ -548,7 +564,7 @@ export function useSessionSettings(
     transportSwitchAvailable,
     permissionMode,
     model,
-    switchBack: switchesBack(modelPick, fallbackModel),
+    switchBack: repicked,
     effort,
     accountProfileId,
     usageSelection,
@@ -576,6 +592,21 @@ export function useSessionSettings(
   // Any change carried by the single launch-settings PATCH (interface switch
   // plus batched restart-scoped edits).
   const restartLaunchChanged = launchChanged || transportChanged;
+
+  // The live record: whether a turn runs as the change is applied.
+  const live = candidate ?? session;
+  const switchBack = catalog
+    ? settingsSwitchBack(live, catalog, {
+        switchBack: repicked,
+        model,
+        restarting:
+          restartLaunchChanged ||
+          (permissionChanged && Boolean(caps?.supports_set_permission_mode_with_restart)) ||
+          (effortChanged && Boolean(caps?.supports_set_effort_with_restart)),
+      })
+    : "none";
+
+  const chosenLabel = (catalog && modelFallback(live, catalog, models)?.chosenLabel) || model || "";
 
   const dirty =
     titleChanged ||
@@ -605,7 +636,7 @@ export function useSessionSettings(
     let tuneRestarts = 0;
     if (interrupts) {
       tuneRestarts =
-        (modelChanged ? 1 : 0) +
+        (modelRestarts(modelChanged, switchBack) ? 1 : 0) +
         (effortChanged ? 1 : 0) +
         (permissionChanged ? 1 : 0);
     } else {
@@ -618,21 +649,27 @@ export function useSessionSettings(
       }
     }
     const restartCount = (restartLaunchChanged ? 1 : 0) + tuneRestarts;
-    const running =
-      session?.status === "running" || session?.status === "waiting_input";
-    const willInterruptTurn = restartCount > 0 && running;
+    const willInterruptTurn = restartCount > 0 && Boolean(live && isTurnInFlight(live));
+    const question =
+      switchBack === "restart" && restartCount === 1 && live && catalog
+        ? restartQuestion(live, catalog, chosenLabel).detail
+        : null;
 
-    if (transportChanged) {
-      warnings.push("The session will be restarted, keeping its conversation.");
-    } else if (restartCount > 1) {
-      warnings.push(
-        `Applying these changes will restart the session ${restartCount} times and resume it.`,
-      );
-    } else if (restartCount === 1) {
-      warnings.push("The session process will restart and resume.");
-    }
-    if (willInterruptTurn) {
-      warnings.push("The current turn will be interrupted.");
+    if (question) {
+      warnings.push(question);
+    } else {
+      if (transportChanged) {
+        warnings.push("The session will be restarted, keeping its conversation.");
+      } else if (restartCount > 1) {
+        warnings.push(
+          `Applying these changes will restart the session ${restartCount} times and resume it.`,
+        );
+      } else if (restartCount === 1) {
+        warnings.push("The session process will restart and resume.");
+      }
+      if (willInterruptTurn) {
+        warnings.push("The current turn will be interrupted.");
+      }
     }
     if (profileChanged) {
       warnings.push(
@@ -655,7 +692,10 @@ export function useSessionSettings(
     restartLaunchChanged,
     transportChanged,
     profileChanged,
-    session,
+    live,
+    switchBack,
+    catalog,
+    chosenLabel,
     dirty,
     usageLimitSourceChanged,
     usagePick,
@@ -755,11 +795,27 @@ export function useSessionSettings(
         setSession(updated);
         onApplied?.(updated);
       }
+      // A switch back the person declines to restart for stays staged.
+      let declined = false;
       if (modelChanged) {
-        const updated = await setSessionModel(host, token, sessionId, model);
-        anySucceeded = true;
-        setSession(updated);
-        onApplied?.(updated);
+        const sent = await sendSettingsModel(
+          switchBack,
+          (options) => setSessionModel(host, token, sessionId, model, options),
+          confirmRestart &&
+            catalog &&
+            confirmAsItStands(
+              () => fetchSession(host, token, sessionId),
+              (record) => onApplied?.(record),
+              live ?? session,
+              (current) => confirmRestart(restartQuestion(current, catalog, chosenLabel)),
+            ),
+        );
+        declined = sent.declined;
+        if (sent.updated) {
+          anySucceeded = true;
+          setSession(sent.updated);
+          onApplied?.(sent.updated);
+        }
       }
       if (effortChanged) {
         const updated = await setSessionEffort(host, token, sessionId, effort);
@@ -776,6 +832,7 @@ export function useSessionSettings(
         setSession(updated);
         onApplied?.(updated);
       }
+      if (declined) return false;
       if (options?.reload) await load({ quiet: true });
       return true;
     } catch (error) {
@@ -819,6 +876,11 @@ export function useSessionSettings(
     permissionMode,
     modelChanged,
     model,
+    switchBack,
+    confirmRestart,
+    catalog,
+    chosenLabel,
+    live,
     effortChanged,
     effort,
     usageLimitSourceChanged,

@@ -586,7 +586,6 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                       <AttentionStack
                         session={session}
                         catalog={catalog}
-                        agentName={agentName}
                         approvals={approvals}
                         plan={dockedPlan?.plan ?? null}
                         pendingQuestions={pendingQuestions}

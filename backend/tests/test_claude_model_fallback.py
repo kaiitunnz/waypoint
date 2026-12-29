@@ -225,13 +225,13 @@ def picked(label: str) -> dict[str, Any]:
 
 
 class Transcript:
-    def __init__(self, runtime: SessionRuntime) -> None:
+    def __init__(self, runtime: SessionRuntime, plugin: Any = None) -> None:
         self.source = FedSource()
         self.tailer = TranscriptTailer(
             session_id="s1",
             source=self.source,
             runtime=runtime,
-            plugin=MagicMock(),
+            plugin=plugin or MagicMock(),
         )
 
     async def read(self, *records: dict[str, Any]) -> None:
@@ -474,6 +474,10 @@ async def test_setting_a_model_ends_the_switch(
     runtime = make_runtime(tmp_path)
     await record_model_switch(runtime, "s1", SWITCH)
     monkeypatch.setattr(ClaudeTtyPlugin, "apply_model", AsyncMock())
+    monkeypatch.setattr(
+        "waypoint.backends.claude_tty.plugin.detect_claude_cli_version",
+        lambda *_args: None,
+    )
 
     await runtime.set_model("s1", "opus")
 

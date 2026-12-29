@@ -17,12 +17,14 @@ Thin subclass of ``TmuxTransport`` that overrides:
   plugin singleton (``ClaudeTtyPlugin``).
 - ``answer_model_dialog`` does the same for a safeguard dialog's card, and
   ``send_input`` first removes the text a stopped turn left in the composer.
+- ``switch_back_in_place`` picks the chosen model in the ``/model`` selector for
+  the session only, keeping the process.
 """
 
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
@@ -30,14 +32,22 @@ from fastapi import HTTPException, status
 
 from waypoint.attachments import ResolvedAttachment
 from waypoint.backends.approvals import is_approve_decision
-from waypoint.backends.base import PaneSubmitConfirming
-from waypoint.backends.claude_code.pane_input import CLAUDE_PANE_TYPING
-from waypoint.backends.claude_tty import model_dialog, pane_dialog
+from waypoint.backends.base import PaneSubmitConfirming, SwitchBackOutcome
+from waypoint.backends.claude_code.model_fallback import model_label
+from waypoint.backends.claude_code.models import catalogue_model_id
+from waypoint.backends.claude_code.pane_input import CLAUDE_PANE_TYPING, DELETE_ROW
+from waypoint.backends.claude_tty import model_dialog, model_picker, pane_dialog
 from waypoint.backends.claude_tty.dialog_watch import PendingTtyApproval
 from waypoint.backends.claude_tty.pane_polls import DEEP_CAPTURE_LINE
+from waypoint.backends.events import mark_important
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.transport import TmuxTransport
-from waypoint.schemas import EventRecord, SessionRecord, SessionStatus
+from waypoint.schemas import (
+    BETWEEN_TURNS,
+    EventRecord,
+    SessionRecord,
+    SessionStatus,
+)
 from waypoint.transports import (
     CompactionTransport,
     InputBlockedError,
@@ -74,8 +84,6 @@ _COMPOSER_WAIT_ATTEMPTS = 100
 _SUBMIT_ATTEMPTS = 30
 # The wait between those polls, and between rounds of deletes.
 _SUBMIT_POLL_SECONDS = 0.4
-# Ctrl+U, which deletes back to the start of a row, then the line break before it.
-_DELETE_ROW = b"\x15"
 # Deletes sent per round, which empties about 100 rows. Each is framed like a
 # typed piece, or the TUI reads the run of them as a paste.
 _CLEAR_BATCH = 200
@@ -252,6 +260,128 @@ class ClaudeTtyTransport(TmuxTransport):
         )
         return typed
 
+    async def switch_back_in_place(self, session: SessionRecord) -> SwitchBackOutcome:
+        """Pick the chosen model in the ``/model`` selector for this session
+        only, and clear the session's ``fallback_model``. Types nothing unless
+        the session is idle at an empty input box, and leaves no selector open."""
+        if session.model is None:
+            return SwitchBackOutcome.NOT_READY
+        version = await self._plugin.cli_version(self._runtime, session)
+        target = model_picker.model_target(session.model, version)
+        pane = self._target(session)
+        async with self._input_lock(session):
+            fresh = self._runtime.storage.get_session(session.id)
+            if fresh is None or fresh.model != target.model:
+                return SwitchBackOutcome.NOT_READY
+            if fresh.fallback_model is None:
+                # A pick ahead of this one in the lock switched back.
+                return SwitchBackOutcome.SWITCHED
+            try:
+                if not await self._ready_to_pick(fresh, pane):
+                    return SwitchBackOutcome.NOT_READY
+            except TmuxError:
+                return SwitchBackOutcome.NOT_READY
+            if not await self._pick_model(session.id, pane, target):
+                return SwitchBackOutcome.FAILED
+            await self._finish_switch_back(session.id, target.model)
+            return SwitchBackOutcome.SWITCHED
+
+    async def _pick_model(
+        self, session_id: str, pane: str, target: model_picker.ModelTarget
+    ) -> bool:
+        # Stored before the first key, so a restarted backend knows to close what
+        # the pick left open.
+        await model_picker.store_marker(
+            self._runtime, session_id, model_picker.PickMarker()
+        )
+        pressed = False
+
+        async def on_press(names: list[str]) -> None:
+            nonlocal pressed
+            marker = model_picker.PickMarker(names=names)
+            await model_picker.store_marker(self._runtime, session_id, marker)
+            pressed = True
+
+        try:
+            picked = await model_picker.pick_for_session(
+                self.adapter,
+                pane,
+                target,
+                still_idle=lambda: self._is_idle(session_id),
+                on_press=on_press,
+            )
+        except TmuxError:
+            picked = False
+        if not picked:
+            closed = False
+            with suppress(TmuxError):
+                closed = await model_picker.close(self.adapter, pane)
+            # A sent `s`, or a selector closed here, may still reach the
+            # transcript; the tailer drops the marker as it reads either.
+            if not (closed or pressed):
+                await model_picker.store_marker(self._runtime, session_id, None)
+        return picked
+
+    async def _finish_switch_back(self, session_id: str, model: str) -> None:
+        """Record that the session runs ``model``, its chosen one, again."""
+        session = self._runtime.storage.get_session(session_id)
+        if session is None:
+            return
+        if session.fallback_model is not None:
+            await self._runtime.update_session_fields(
+                session_id, fallback_model=None, resolved_model=None
+            )
+        label = model_label(self._runtime, session.backend, model)
+        await self._runtime.record_system_event(
+            session_id,
+            f"Switched back to {label}",
+            metadata=mark_important(
+                {
+                    "method": "model.switch_back",
+                    "current_model": catalogue_model_id(model),
+                }
+            ),
+        )
+
+    async def close_interrupted_pick(self, session_id: str) -> None:
+        """At boot, finish a pick an earlier process left: take the switch the
+        pane already reports, else close what it left open."""
+        session = self._runtime.storage.get_session(session_id)
+        if session is None:
+            return
+        marker = model_picker.read_marker(session.transport_state)
+        if marker is None:
+            return
+        pane = self._target(session)
+        async with self._input_lock(session):
+            with suppress(TmuxError):
+                if pane_dialog.shows_session_pick(
+                    await self.adapter.capture_snapshot(pane), marker.names
+                ):
+                    if session.model and session.fallback_model:
+                        await self._finish_switch_back(session_id, session.model)
+                else:
+                    await model_picker.close(self.adapter, pane)
+            await model_picker.store_marker(self._runtime, session_id, None)
+
+    def _is_idle(self, session_id: str) -> bool:
+        """Whether no turn is running: idle, or stopped by the human."""
+        session = self._runtime.storage.get_session(session_id)
+        return session is not None and session.status in BETWEEN_TURNS
+
+    async def _ready_to_pick(self, session: SessionRecord, pane: str) -> bool:
+        """Whether a command typed now would reach an idle Claude and nothing
+        else."""
+        if session.status not in BETWEEN_TURNS or self.has_pending_approval(session):
+            return False
+        snapshot = await self.adapter.capture_snapshot(pane)
+        typed = pane_dialog.composer_input(snapshot)
+        if typed is None or not typed.clear:
+            return False
+        return pane_dialog.shows_idle_composer(
+            snapshot
+        ) and not pane_dialog.shows_blocking_dialog(snapshot)
+
     async def answer_model_dialog(
         self,
         session: SessionRecord,
@@ -375,7 +505,7 @@ class ClaudeTtyTransport(TmuxTransport):
         self, target: str, confirmer: PaneSubmitConfirming
     ) -> _Clearing:
         """Delete what the composer holds."""
-        keys = (_DELETE_ROW + CLAUDE_PANE_TYPING.event_separator) * _CLEAR_BATCH
+        keys = (DELETE_ROW + CLAUDE_PANE_TYPING.event_separator) * _CLEAR_BATCH
         previous: pane_dialog.ComposerInput | None = None
         stalled = False
         for _ in range(_CLEAR_ROUNDS):
@@ -486,9 +616,11 @@ class ClaudeTtyTransport(TmuxTransport):
         return (pending.approval_id,) if pending is not None else ()
 
     async def input_blocked(self, session: SessionRecord) -> bool:
-        return self.has_pending_approval(session) or await super().input_blocked(
-            session
-        )
+        if self.has_pending_approval(session):
+            return True
+        # Under the lock, or a model pick's own selector reads as a blocking dialog.
+        async with self._input_lock(session):
+            return await super().input_blocked(session)
 
     async def ready_for_input(self, session: SessionRecord) -> bool:
         try:

@@ -12,6 +12,7 @@ from waypoint.transports.base import (
     InputNotSubmittedError,
     InputOccupiedError,
     Leftover,
+    RestartRequiredError,
     TransportAdapter,
 )
 
@@ -21,5 +22,6 @@ __all__ = [
     "InputNotSubmittedError",
     "InputOccupiedError",
     "Leftover",
+    "RestartRequiredError",
     "TransportAdapter",
 ]

@@ -23,11 +23,12 @@ Output is read by a transcript tailer over ``~/.claude/projects/<cwd>/
 """
 
 import asyncio
+import json
 import logging
 import posixpath
 import shutil
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -54,6 +55,7 @@ from waypoint.backends.claude_code.history import (
     read_local_claude_history,
     read_local_claude_token_usage_history,
 )
+from waypoint.backends.claude_code.model_fallback import model_label
 from waypoint.backends.claude_code.models import (
     CLAUDE_EFFORT_LEVELS,
     DEFAULT_CLAUDE_MODELS,
@@ -98,7 +100,8 @@ from waypoint.backends.claude_code.threads import (
     local_claude_thread_artifacts,
 )
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
-from waypoint.backends.claude_tty import model_dialog, pane_dialog
+from waypoint.backends.claude_code.version import detect_claude_cli_version
+from waypoint.backends.claude_tty import model_dialog, model_picker, pane_dialog
 from waypoint.backends.claude_tty.byte_source import (
     ClaudeTranscriptSource,
     LocalTranscriptByteSource,
@@ -183,6 +186,9 @@ class ClaudeTtyPluginConfig(PluginConfig):
     extra_models: list[BackendModelOption] = Field(default_factory=list)
     default_model_id: str | None = Field(default_factory=claude_default_model_id)
     default_effort: str | None = None
+    # After Claude's safeguards switch a session's model, switch it back through
+    # the ``/model`` selector when it is idle.
+    auto_switch_back: bool = False
 
     @model_validator(mode="after")
     def _warn_extra_model_overrides(self) -> Self:
@@ -262,6 +268,7 @@ class ClaudeTtyPlugin:
         terminal_key_injection=True,
         terminal_resizable=False,
         supports_shell_commands=True,
+        supports_switch_back_in_place=True,
         cli_binary="claude",
         target_aliases=("claude_tty",),
     )
@@ -274,6 +281,10 @@ class ClaudeTtyPlugin:
         self._claude = ClaudeCodePlugin()
         self._tmux = TmuxPlugin()
         self._tailers: dict[str, _TailerRun] = {}
+        # Session id -> its automatic switch back, while one runs.
+        self._switch_backs: dict[str, asyncio.Task[None]] = {}
+        # Set while the runtime shuts down, when no switch back may start.
+        self._stopping = False
         # Session id -> the text of a send whose submit was not confirmed there.
         self.unsubmitted: dict[str, str] = {}
         self._pending_approvals: dict[str, PendingTtyApproval] = {}
@@ -294,6 +305,8 @@ class ClaudeTtyPlugin:
     # ── Composed transport infrastructure (tmux pane wrapper) ────────────────
 
     def setup(self, runtime: "SessionRuntime") -> None:
+        # The plugin outlives a runtime that has shut down.
+        self._stopping = False
         config = self._config(runtime)
         self._context_window_resolver = make_context_window_resolver(
             config.models, config.extra_models
@@ -326,7 +339,10 @@ class ClaudeTtyPlugin:
         )
 
     async def shutdown(self, runtime: "SessionRuntime") -> None:
-        return None
+        self._stopping = True
+        for task in list(self._switch_backs.values()):
+            await cancel_and_wait(task)
+        self._switch_backs.clear()
 
     def create_context_usage_source(
         self, session: SessionRecord, runtime: "SessionRuntime"
@@ -613,6 +629,80 @@ class ClaudeTtyPlugin:
         return await self._claude.conversation_exists(
             thread_id, cwd, launch_target, config_dir
         )
+
+    def auto_switch_back_enabled(self, runtime: "SessionRuntime") -> bool:
+        return self._config(runtime).auto_switch_back
+
+    async def cli_version(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> tuple[int, ...] | None:
+        """The version of the ``claude`` the session runs, where it can be read."""
+        return await asyncio.to_thread(
+            detect_claude_cli_version,
+            self._config(runtime).local_bin
+            or self._claude.capabilities.cli_binary
+            or "claude",
+            runtime._find_launch_target(session.launch_target_id),
+        )
+
+    def start_switch_back(
+        self, session_id: str, attempt: Callable[[], Coroutine[Any, Any, None]]
+    ) -> None:
+        """Run the session's automatic switch back as its own task, so the
+        tailer keeps its status current meanwhile. One at a time."""
+        if not self._stopping and session_id not in self._switch_backs:
+            task = asyncio.create_task(attempt(), name=f"switch-back-{session_id}")
+            task.add_done_callback(lambda _: self._switch_backs.pop(session_id, None))
+            self._switch_backs[session_id] = task
+
+    def _pane_command(
+        self,
+        runtime: "SessionRuntime",
+        session_id: str,
+        launch_args: list[str],
+        launch_target: SshLaunchTargetConfig | None,
+        cwd: str,
+        launch_env: dict[str, str],
+    ) -> list[str]:
+        """The command the session's pane runs."""
+        return runtime._command_for_backend(
+            self.id,
+            self._with_switch_back_settings(runtime, launch_args, session_id),
+            launch_target,
+            cwd,
+            allocate_tty=True,
+            session_id=session_id,
+            launch_env=launch_env,
+        )
+
+    def _with_switch_back_settings(
+        self, runtime: "SessionRuntime", launch_args: list[str], session_id: str
+    ) -> list[str]:
+        """``launch_args`` with the settings ``auto_switch_back`` needs. The
+        stored launch args stay without them, so restarts do not pile them up."""
+        if not self.auto_switch_back_enabled(runtime):
+            return launch_args
+        if any(arg.split("=", 1)[0] == "--settings" for arg in launch_args):
+            log.warning(
+                "auto_switch_back leaves the session's own --settings in place",
+                extra={"session_id": session_id},
+            )
+            return launch_args
+        # Has Claude's safeguards switch models without stopping to ask.
+        settings: dict[str, Any] = {"switchModelsOnFlag": True}
+        model = next(
+            (v for flag, v in pairwise(launch_args) if flag == "--model"), None
+        )
+        # The ``/model`` selector always lists the aliases' models, and another
+        # one only while it runs, so name the chosen one as a row of its own.
+        if model is not None and model.startswith("claude-"):
+            settings["env"] = {
+                "ANTHROPIC_CUSTOM_MODEL_OPTION": model,
+                "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME": model_label(
+                    runtime, ClaudeCodePlugin.id, model
+                ),
+            }
+        return [*launch_args, "--settings", json.dumps(settings, separators=(",", ":"))]
 
     # ── Session lifecycle ────────────────────────────────────────────────────
 
@@ -980,14 +1070,13 @@ class ClaudeTtyPlugin:
             *request.args,
         ]
         try:
-            command = runtime._command_for_backend(
-                self.id,
+            command = self._pane_command(
+                runtime,
+                session_id,
                 launch_args,
                 launch_target,
                 request.cwd,
-                allocate_tty=True,
-                session_id=session_id,
-                launch_env=request.launch_env,
+                request.launch_env,
             )
         except HTTPException:
             raise
@@ -1066,6 +1155,9 @@ class ClaudeTtyPlugin:
         thread_id: str | None = state.get("thread_id")
 
         if session.status != SessionStatus.EXITED:
+            if model_picker.STATE_KEY in state:
+                transport = self._pane_transport(runtime, session)
+                await transport.close_interrupted_pick(session.id)
             # Boot-time restore: pane should still be running.  Start the
             # tailer at the current end of the transcript so we don't replay
             # records that are already in the event DB, unless the process has
@@ -1146,14 +1238,13 @@ class ClaudeTtyPlugin:
             launch_args = ["--session-id", new_thread_id, *control_flags, *base_args]
 
         try:
-            command = runtime._command_for_backend(
-                self.id,
+            command = self._pane_command(
+                runtime,
+                session.id,
                 launch_args,
                 launch_target,
                 session.cwd,
-                allocate_tty=True,
-                session_id=session.id,
-                launch_env=session.launch_env,
+                session.launch_env,
             )
         except HTTPException as exc:
             await runtime._record_system_event(
@@ -1284,14 +1375,13 @@ class ClaudeTtyPlugin:
                 *base_args,
             ]
         try:
-            command = runtime._command_for_backend(
-                self.id,
+            command = self._pane_command(
+                runtime,
+                new_session_id,
                 launch_args,
                 launch_target,
                 folder,
-                allocate_tty=True,
-                session_id=new_session_id,
-                launch_env=session.launch_env,
+                session.launch_env,
             )
         except HTTPException:
             raise
@@ -1455,12 +1545,9 @@ class ClaudeTtyPlugin:
     ) -> bool:
         """Relaunch the pane with ``--resume <thread>`` and a rebuilt flag set.
 
-        Claude's TUI has no in-process knob for model/effort/permission mode,
-        so every swap kills the pane and respawns ``claude --resume <thread>``
-        with the merged flags. Only the kwargs the caller passes change; the
-        others keep the session's current value. Returns ``True`` when a
-        restart happened, ``False`` when the requested value was already
-        active (so ``set_effort`` knows not to announce a no-op swap).
+        Each setting the caller leaves out keeps the session's current value.
+        Returns ``True`` when a restart happened, ``False`` when the requested
+        value was already active.
         """
         field = (
             "model"
@@ -1563,14 +1650,13 @@ class ClaudeTtyPlugin:
         # relaunch starts the (still-empty) conversation cleanly with the new flags.
         identity = ["--resume", thread_id] if resumed else ["--session-id", thread_id]
         launch_args = [*identity, *flag_pairs, *base_args]
-        command = runtime._command_for_backend(
-            self.id,
+        command = self._pane_command(
+            runtime,
+            session.id,
             launch_args,
             launch_target,
             session.cwd,
-            allocate_tty=True,
-            session_id=session.id,
-            launch_env=session.launch_env,
+            session.launch_env,
         )
         raw_log = Path(session.raw_log_path)
         with suppress(OSError):
@@ -1711,14 +1797,13 @@ class ClaudeTtyPlugin:
             *base_args,
         ]
         folder = await relaunch_folder(runtime, parent)
-        command = runtime._command_for_backend(
-            self.id,
+        command = self._pane_command(
+            runtime,
+            new_session.id,
             launch_args,
             launch_target,
             folder,
-            allocate_tty=True,
-            session_id=new_session.id,
-            launch_env=parent.launch_env,
+            parent.launch_env,
         )
         raw_log = Path(new_session.raw_log_path)
         raw_log.parent.mkdir(parents=True, exist_ok=True)
@@ -1993,14 +2078,8 @@ class ClaudeTtyPlugin:
         raw_log.parent.mkdir(parents=True, exist_ok=True)
         raw_log.touch(exist_ok=True)
         try:
-            command = runtime._command_for_backend(
-                self.id,
-                launch_args,
-                None,
-                cwd,
-                allocate_tty=True,
-                session_id=session_id,
-                launch_env=request.launch_env,
+            command = self._pane_command(
+                runtime, session_id, launch_args, None, cwd, request.launch_env
             )
         except HTTPException:
             raise

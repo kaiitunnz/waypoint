@@ -689,14 +689,32 @@ _MODEL_PICK_RE = re.compile(r"<local-command-stdout>Set model to `([^`]+)`")
 
 
 def picked_model(record: dict[str, Any]) -> str | None:
-    """The name of the model a record shows the human picked with ``/model``,
-    else None."""
+    """The name of the model a record shows was picked with ``/model``, by the
+    human or by Waypoint's own switch back, else None."""
     if record.get("type") != "user" or _is_human_prompt(record):
         return None
     content = (record.get("message") or {}).get("content")
     if not isinstance(content, str) or not (match := _MODEL_PICK_RE.match(content)):
         return None
     return match[1]
+
+
+def is_model_command_record(record: dict[str, Any]) -> bool:
+    """Whether a record is the ``/model`` line Claude writes as its selector
+    closes without a pick."""
+    match record:
+        case {"type": "system", "subtype": "local_command", "content": str(content)}:
+            return _typed_command(content) == "/model"
+    return False
+
+
+def is_model_kept_record(record: dict[str, Any]) -> bool:
+    """Whether a record says the ``/model`` selector closed with the model
+    kept."""
+    match record:
+        case {"type": "system", "subtype": "local_command", "content": str(content)}:
+            return content.startswith("<local-command-stdout>Kept model as ")
+    return False
 
 
 def typed_prompt(record: dict[str, Any]) -> TypedPrompt | None:

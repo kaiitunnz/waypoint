@@ -69,8 +69,14 @@ import { useWorkspaceOpenRequests } from "@waypoint/web-core/hooks/useWorkspaceO
 import { useSessionModels } from "@waypoint/web-core/hooks/useSessionModels";
 import { useSessionTuning } from "@waypoint/web-core/hooks/useSessionTuning";
 import { useTuningDraft } from "@waypoint/web-core/hooks/useTuningDraft";
-import { modelFallback, switchBackQuestion } from "@waypoint/web-core/session/modelFallback";
+import {
+  modelFallback,
+  stagedSwitchBackCost,
+  switchBackQuestion,
+  switchesBackInPlace,
+} from "@waypoint/web-core/session/modelFallback";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
+import { agentLabel } from "@waypoint/web-core/sessionPresentation";
 import { deliverInput, submitTerminalMessage, type TerminalSubmitResult } from "@waypoint/web-core/sessionDelivery";
 import { SEND_MODES, type SendMode } from "@waypoint/web-core/session/sendModes";
 import {
@@ -122,7 +128,7 @@ import { AccountProfilePicker } from "@/components/AccountProfilePicker";
 import { ScheduleMessageModal } from "@/components/ScheduleMessageModal";
 import { FocusPill } from "@/components/FocusPill";
 import { HeldMessagesDock } from "@/components/HeldMessagesDock";
-import { ModelDock, RunningModel } from "@/components/RunningModel";
+import { confirmSwitchBack, ModelDock, RunningModel } from "@/components/RunningModel";
 import { ScheduledMessagesDock } from "@/components/ScheduledMessagesDock";
 import { SessionFilesPanel } from "@/components/SessionFilesPanel";
 import { SessionSettingsModal } from "@/components/SessionSettingsModal";
@@ -433,28 +439,31 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
   // Backends that apply settings by relaunching the process (claude_tty)
   // interrupt the live turn, so confirm before changing one mid-turn.
   const confirmInterrupt = useCallback((field: string) => window.confirm(interruptPrompt(field)), []);
-  const {
-    busy: tuningBusy,
-    changeMode: handlePermissionModeChange,
-    changeModel: handleModelChange,
-    changeEffort: handleEffortChange,
-  } = useSessionTuning({
-    host,
-    token,
-    session,
-    catalog,
-    onSession: setSession,
-    onError: setError,
-    onAuthFailure: handleAuthFailure,
-    confirmInterrupt,
-  });
-  const { mode: modeBusy, model: modelBusy, effort: effortBusy } = tuningBusy;
   const { modelOptions, effortLevels, defaultModelId, defaultModelLabel, defaultEffort } = useSessionModels(
     host,
     token,
     session,
     handleAuthFailure,
   );
+  const {
+    busy: tuningBusy,
+    changeMode: handlePermissionModeChange,
+    changeModel: handleModelChange,
+    changeEffort: handleEffortChange,
+    switchBack: handleSwitchBack,
+  } = useSessionTuning({
+    host,
+    token,
+    session,
+    catalog,
+    modelOptions,
+    onSession: setSession,
+    onError: setError,
+    onAuthFailure: handleAuthFailure,
+    confirmInterrupt,
+    confirmRestart: confirmSwitchBack,
+  });
+  const { mode: modeBusy, model: modelBusy, effort: effortBusy } = tuningBusy;
 
   const flushPendingEvents = useCallback(() => {
     flushFrameRef.current = null;
@@ -1387,9 +1396,9 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
   const fallback = modelFallback(session, catalog, modelOptions);
   const switchBack = () => {
     if (!session || !fallback) return;
-    const question = switchBackQuestion(session, catalog, humaniseBackend(session.backend, catalog), fallback.chosenLabel);
-    if (question && !window.confirm(question.detail)) return;
-    void handleModelChange(fallback.chosen, true);
+    const question = switchBackQuestion(session, catalog, fallback.chosenLabel);
+    if (question && !confirmSwitchBack(question)) return;
+    void handleSwitchBack(question !== null);
   };
   const notices = (
     <>
@@ -2016,6 +2025,7 @@ export function SessionDetail({ host, token, sessionId, onAuthFailure, assistant
           onInterrupt={interruptSession}
           onModeChange={handlePermissionModeChange}
           onModelChange={handleModelChange}
+          onSwitchBack={handleSwitchBack}
           onEffortChange={handleEffortChange}
           onRefresh={refresh}
           onRateLimitRefresh={handleRateLimitRefresh}
@@ -2114,6 +2124,7 @@ interface ReplyComposerProps {
   onInterrupt: () => void | Promise<void>;
   onModeChange: (mode: string, confirmed?: boolean) => void | Promise<void>;
   onModelChange: (model: string, confirmed?: boolean) => void | Promise<void>;
+  onSwitchBack: () => void | Promise<void>;
   onEffortChange: (effort: string, confirmed?: boolean) => void | Promise<void>;
   onRefresh: () => void;
   onRateLimitRefresh: () => void | Promise<void>;
@@ -2178,6 +2189,7 @@ const ReplyComposer = memo(function ReplyComposer({
   onInterrupt,
   onModeChange,
   onModelChange,
+  onSwitchBack,
   onEffortChange,
   onRefresh,
   onRateLimitRefresh,
@@ -2505,6 +2517,7 @@ const ReplyComposer = memo(function ReplyComposer({
     defaultModelLabel,
     currentModel,
     fallbackModel: session?.fallback_model ?? null,
+    switchBackInPlace: switchesBackInPlace(session, catalog),
     currentEffort,
     permissionMode,
   };
@@ -2515,8 +2528,10 @@ const ReplyComposer = memo(function ReplyComposer({
     tuningInput,
     restart,
     { mode: onModeChange, model: onModelChange, effort: onEffortChange },
+    onSwitchBack,
   );
   const restartLabel = pendingRestartLabel(tuning, modeOptions, modelEntries);
+  const switchBackCost = stagedSwitchBackCost(session, tuning.pending);
   const restartBusy = modeBusy || modelBusy || effortBusy;
   const applyPendingRestart = async () => {
     setTuneOpen(false);
@@ -2873,12 +2888,13 @@ const ReplyComposer = memo(function ReplyComposer({
                   <span className="switch-thumb" />
                 </button>
               </div>
-              {tuning.hasPending ? (
+              {tuning.hasPending && session ? (
                 <div className="composer-tune-restart">
                   <p>
-                    Restart Claude with <strong>{restartLabel}</strong>?
-                    The current turn is interrupted and the session resumes with
-                    the new settings.
+                    Restart {agentLabel(session, catalog)} with{" "}
+                    <strong>{restartLabel}</strong>?{" "}
+                    {switchBackCost ??
+                      "The current turn is interrupted and the session resumes with the new settings."}
                   </p>
                   <button
                     type="button"

@@ -13,14 +13,17 @@ is given. A repeated `--arg` / `--config-override` replaces the whole list,
 
 A session whose `fallback_model` is set runs that model instead of its chosen one,
 as when Claude's safeguards switch it. Set the chosen `model` again to switch
-back: `--model <model>`.
+back: `--model <model>`. An idle Claude TTY session switches back without
+restarting. Where it cannot (a turn is running, the terminal holds a dialog or
+unsent text, or the model cannot be picked), the command exits `4`, and
+`--restart` allows the restart.
 
 ## The restart-consent rule
 
 Some changes apply live; others restart the agent process and resume it (an
-account-profile switch, a launch-settings edit, or any tuning on a Claude TTY
-session, which has no in-process knob). A restart interrupts a running turn. The
-command never asks interactively:
+account-profile switch, a launch-settings edit, or a tuning change on a Claude
+TTY session other than switching an idle one back). A restart interrupts a
+running turn. The command never asks interactively:
 
 - `--dry-run` prints the plan (`restart_count`, `will_interrupt_turn`,
   `warnings`) and exits `0` without mutating.
@@ -41,7 +44,7 @@ waypoint sessions settings sess-123 --model gpt-5.4 --restart   # apply once app
 | --- | --- |
 | `0` | Applied, or a successful `--dry-run`. |
 | `2` | Usage / preflight error (bad flag combo, unsupported setting, attached tmux). No mutation. |
-| `4` | Restart required but `--restart` was not given. No mutation. |
+| `4` | Restart required but `--restart` was not given. Nothing restarted; a switch back refused after earlier steps lists them in `applied`. |
 | `1` | An HTTP/runtime failure; earlier steps in a multi-step plan stay applied (no rollback), reported in `applied`. |
 
 Success emits `plan`, the final `session`, and the ordered `applied` names.

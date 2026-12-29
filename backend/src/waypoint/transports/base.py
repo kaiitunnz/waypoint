@@ -20,6 +20,22 @@ class InputBlockedError(HTTPException):
         )
 
 
+# Detail token of the 409 for a change that was asked not to restart the session
+# and needs to; a client asks the human before sending it again.
+RESTART_REQUIRED_DETAIL = "restart-required"
+
+
+class RestartRequiredError(HTTPException):
+    """A change that was asked not to restart the session needs to."""
+
+    def __init__(self, *, attempted: bool) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT, detail=RESTART_REQUIRED_DETAIL
+        )
+        # Whether an in-place change was tried and failed.
+        self.attempted = attempted
+
+
 class Leftover(Enum):
     """What a send that raised ``InputNotSubmittedError`` left of its message."""
 

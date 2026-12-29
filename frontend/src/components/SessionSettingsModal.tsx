@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { EnvVarRows } from "@/components/EnvVarRows";
-import { RunningModel } from "@/components/RunningModel";
+import { confirmSwitchBack, RunningModel } from "@/components/RunningModel";
 import { UsageLimitSourceField } from "@/components/UsageLimitSourceField";
 import type { AssistantControls } from "@/components/SessionDetail";
 import {
@@ -85,6 +85,7 @@ export function SessionSettingsModal({
     onAuthFailure,
     isAssistant,
     assistantControls,
+    confirmRestart: confirmSwitchBack,
   });
 
   const {

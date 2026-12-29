@@ -43,6 +43,7 @@ def _thumbnail(tmp_path: Path, data: bytes, size: int) -> Image.Image | None:
         return None
     with Image.open(target) as image:
         assert image.format == "WEBP"
+        assert getattr(image, "n_frames", 1) == 1
         return image.convert("RGBA")
 
 
@@ -69,7 +70,6 @@ def test_size_is_as_displayed_after_exif_rotation() -> None:
 
 
 def test_size_is_read_from_the_header_alone() -> None:
-    """A truncated, an animated and an enormous picture all have a size."""
     truncated = picture(300, 200)[:80]
     for data, size in (
         (truncated, (300, 200)),
@@ -127,7 +127,6 @@ def test_thumbnail_of_an_animation_is_its_first_frame(tmp_path: Path) -> None:
     thumbnail = _thumbnail(tmp_path, animated(40, 30), 256)
     assert thumbnail is not None
     assert _close(_pixel(thumbnail, 20, 15), RED)
-    assert not getattr(thumbnail, "is_animated", False)
 
 
 def test_thumbnail_keeps_transparency(tmp_path: Path) -> None:
@@ -140,8 +139,13 @@ def test_thumbnail_keeps_transparency(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "data",
-    [b"not a picture", SVG, picture(300, 200)[:80], huge_png(60_000, 60_000)],
-    ids=["broken", "svg", "truncated", "too-many-pixels"],
+    [
+        b"not a picture",
+        SVG,
+        picture(300, 200)[:80],
+        picture(9, 9, mode="I;16", color=(0,)),
+    ],
+    ids=["broken", "svg", "truncated", "16-bit"],
 )
 def test_no_thumbnail_for_what_cannot_be_decoded(tmp_path: Path, data: bytes) -> None:
     assert _thumbnail(tmp_path, data, 256) is None
@@ -180,13 +184,18 @@ def test_uploaded_and_sent_images_are_sized(tmp_path: Path) -> None:
 
 
 def test_a_tool_picture_is_stored_once_under_a_digest_of_its_content(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = AttachmentStore(tmp_path)
     encoded = b64(picture(30, 20))
 
+    def refuse(_data: bytes) -> None:
+        pytest.fail("decoded again")
+
     first = store.save_picture("s", encoded=encoded, mime="image/jpeg")
-    again = store.save_picture("s", encoded=encoded, mime="image/png")
+    with monkeypatch.context() as patch:
+        patch.setattr("waypoint.attachments.read_picture_info", refuse)
+        again = store.save_picture("s", encoded=encoded, mime="image/png")
 
     assert again == first
     assert first.origin == AttachmentOrigin.TOOL_RESULT
@@ -230,6 +239,21 @@ def test_text_that_is_not_base64_is_refused(tmp_path: Path) -> None:
         AttachmentStore(tmp_path).save_picture("s", encoded="~~~", mime="image/png")
 
 
+def test_a_picture_that_cannot_be_written_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_args: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr("waypoint.pictures.os.replace", full)
+    with pytest.raises(OSError):
+        AttachmentStore(tmp_path).save_picture(
+            "s", encoded=b64(picture(3, 3)), mime="image/png"
+        )
+
+    assert os.listdir(tmp_path / "s" / "_pictures") == []
+
+
 def test_tool_pictures_are_not_files_of_the_session(tmp_path: Path) -> None:
     store = AttachmentStore(tmp_path)
     shot = store.save_picture("s", encoded=b64(picture(3, 3)), mime="image/png")
@@ -248,6 +272,7 @@ def test_deleting_every_file_keeps_the_transcript_pictures(tmp_path: Path) -> No
     upload = store.save("s", data=b"x", filename="a.txt", content_type=None)
 
     store.discard_files("s")
+    store.discard_files("no-such-session")
 
     assert store.resolve("s", upload.id) is None
     assert store.resolve("s", shot.id) is not None
@@ -294,15 +319,17 @@ def test_copying_a_session_copies_its_files_under_the_same_ids(tmp_path: Path) -
     shot = store.save_picture("a", encoded=b64(picture(3, 3)), mime="image/png")
     sent = store.save("a", data=b"sent", filename="a.txt", content_type=None)
     store.mark_sent("a", [sent.id])
+    pinned = store.save("a", data=b"pinned", filename="b.txt", content_type=None)
+    store.mark_pinned("a", [pinned.id])
 
     store.copy_session("a", "b")
     store.discard("a")
 
-    for spec, data in ((shot, picture(3, 3)), (sent, b"sent")):
+    for spec, data in ((shot, picture(3, 3)), (sent, b"sent"), (pinned, b"pinned")):
         resolved = store.resolve("b", spec.id)
         assert resolved is not None
         assert resolved[1].read_bytes() == data
-    # The fork's own sweep still knows the file was sent.
+    # The fork's own sweep still knows which files to keep.
     assert store.sweep("b", ttl_seconds=-1) == 0
 
 

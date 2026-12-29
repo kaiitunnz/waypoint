@@ -26,8 +26,7 @@ def split_result_pictures(
     payload = metadata.get("payload")
     if not isinstance(payload, dict) or not isinstance(payload.get("item"), dict):
         return None
-    split = _split_item(extract_item(payload))
-    if split is None:
+    if (split := _split_item(extract_item(payload))) is None:
         return None
     item, pictures = split
     return PictureSplit(
@@ -68,21 +67,20 @@ def _split_field(
 def _split_mcp(
     item: dict[str, Any],
 ) -> tuple[dict[str, Any], list[InlinePicture]] | None:
-    result = item.get("result")
-    if not isinstance(result, dict):
+    if not isinstance(result := item.get("result"), dict):
         return None
     content = result.get("content")
     pictures: list[InlinePicture] = []
     if isinstance(content, list):
         content, pictures = split_blocks(content, _mcp_picture, "text")
     held = {picture.encoded for picture in pictures}
-    free: dict[str, Any] = {}
-    found = len(pictures)
-    for name in _FREE_RESULT_FIELDS:
-        if result.get(name) is not None:
-            free[name], repeated = _without(result[name], held, pictures)
-            found += repeated
-    if not found:
+    free = {
+        name: _without(result[name], held, pictures)
+        for name in _FREE_RESULT_FIELDS
+        if result.get(name) is not None
+    }
+    # Every replacement below comes from a picture in the list.
+    if not pictures:
         return None
     result = {**result, **free}
     if isinstance(content, list):
@@ -90,15 +88,13 @@ def _split_mcp(
     return {**item, "result": result}, pictures
 
 
-def _without(
-    value: Any, held: set[str], pictures: list[InlinePicture]
-) -> tuple[Any, int]:
-    """``value`` with every picture in it named instead, and how many there were.
-    A picture not ``held`` yet is added to ``pictures``."""
+def _without(value: Any, held: set[str], pictures: list[InlinePicture]) -> Any:
+    """``value`` with every picture in it replaced by ``[image]``. A picture not
+    ``held`` yet is added to ``pictures``."""
     picture = None
     if isinstance(value, str):
         if value in held:
-            return "[image]", 1
+            return "[image]"
         picture = data_url_picture(value)
         if picture and not picture.mime.startswith("image/"):
             picture = None
@@ -110,17 +106,12 @@ def _without(
         if picture.encoded not in held:
             held.add(picture.encoded)
             pictures.append(picture)
-        return "[image]", 1
+        return "[image]"
     if isinstance(value, dict):
-        entries = {key: _without(item, held, pictures) for key, item in value.items()}
-        return (
-            {key: item for key, (item, _) in entries.items()},
-            sum(count for _, count in entries.values()),
-        )
+        return {key: _without(item, held, pictures) for key, item in value.items()}
     if isinstance(value, list):
-        items = [_without(item, held, pictures) for item in value]
-        return [item for item, _ in items], sum(count for _, count in items)
-    return value, 0
+        return [_without(item, held, pictures) for item in value]
+    return value
 
 
 def _mcp_picture(block: dict[str, Any]) -> InlinePicture | None:

@@ -29,7 +29,7 @@ class InlinePicture:
 
 @dataclass(frozen=True)
 class PictureSplit:
-    """A tool result's event with its pictures taken out."""
+    """An event with its pictures taken out."""
 
     # The event's text, without any picture's bytes.
     text: str
@@ -63,12 +63,13 @@ def split_blocks(
 
 
 def data_url_picture(url: Any, filename: str | None = None) -> InlinePicture | None:
-    """The picture a ``data:`` URL holds, under the URL's type."""
+    """What a base64 ``data:`` URL, or a percent-encoded image one, holds under
+    the URL's type. It need not be an image."""
     if not isinstance(url, str) or not url.startswith("data:"):
         return None
-    header, separator, data = url.partition(",")
+    header, _, data = url.partition(",")
     mime, *parameters = header.removeprefix("data:").split(";")
-    if not separator or not data:
+    if not data:
         return None
     if "base64" not in parameters:
         # A percent-encoded picture, as an SVG may be written.

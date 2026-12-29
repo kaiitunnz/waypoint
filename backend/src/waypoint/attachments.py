@@ -8,13 +8,20 @@ import re
 import shutil
 import time
 import uuid
+from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
-from waypoint.pictures import THUMBNAIL_SIZES, read_picture_info, write_thumbnail
+from waypoint.pictures import (
+    THUMBNAIL_SIZES,
+    read_picture_info,
+    replacing,
+    write_thumbnail,
+)
 from waypoint.schemas import AttachmentKind, AttachmentOrigin, AttachmentSpec
 
 log = logging.getLogger(__name__)
@@ -151,21 +158,43 @@ def _write_unique(session_dir: Path, name: str, data: bytes) -> str:
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
-    partial = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
-    partial.write_bytes(data)
-    os.replace(partial, path)
+    with replacing(path) as partial:
+        partial.write_bytes(data)
 
 
-def _within(stored_name: str) -> bool:
-    """Whether a sidecar's file stays inside its session folder. An upload named
-    like a sidecar can claim anything."""
-    path = Path(stored_name)
-    return not path.is_absolute() and ".." not in path.parts
+def _stored_name(sidecar: Any) -> str | None:
+    """The file a parsed sidecar names, if it stays inside the session folder. An
+    upload named like a sidecar can claim anything."""
+    if not isinstance(sidecar, dict):
+        return None
+    if not isinstance(name := sidecar.get("stored_name"), str):
+        return None
+    path = Path(name)
+    return None if path.is_absolute() or ".." in path.parts else name
 
 
-def _sidecars(session_dir: Path, attachment_id: str) -> tuple[Path, Path]:
+def _find_sidecar(session_dir: Path, attachment_id: str) -> Path | None:
     name = f"{attachment_id}.json"
-    return session_dir / name, session_dir / _PICTURES_DIR / name
+    for folder in (session_dir, session_dir / _PICTURES_DIR):
+        if (sidecar := folder / name).is_file():
+            return sidecar
+    return None
+
+
+def append_attachments(
+    metadata: dict[str, Any], specs: Sequence[AttachmentSpec]
+) -> None:
+    """Add ``specs`` to a copy of the event's attachments, each id once."""
+    if not specs:
+        return
+    attachments = list(metadata.get("attachments", []))
+    # A stored entry need not be a spec.
+    held = {attachment.get("id") for attachment in attachments}
+    for spec in specs:
+        if spec.id not in held:
+            held.add(spec.id)
+            attachments.append(spec.model_dump(mode="json"))
+    metadata["attachments"] = attachments
 
 
 def _thumbnail_path(session_dir: Path, attachment_id: str, size: int) -> Path:
@@ -188,9 +217,9 @@ class AttachmentStore:
     Layout: ``<root>/<session_id>/<name>`` for the blob — the sanitized
     original filename, de-duplicated with `` (1)``, `` (2)`` … so the path
     handed to path-based agents stays legible — plus a ``<id>.json`` sidecar
-    holding the :class:`AttachmentSpec` and that stored name. The id is a
-    server-generated uuid and the only key the client ever sends back, so a
-    hostile client cannot point resolution at an arbitrary path.
+    holding the :class:`AttachmentSpec` and that stored name. The id is
+    server-generated and the only key the client ever sends back, so a hostile
+    client cannot point resolution at an arbitrary path.
 
     A picture a tool result held lives under ``_pictures/`` in the same way, with
     a digest of its content as its id. Thumbnails are cached under ``_thumbs/``.
@@ -245,16 +274,17 @@ class AttachmentStore:
         mime: str,
         filename: str | None = None,
     ) -> AttachmentSpec:
-        """Store a picture a tool result held, given as base64, unless it is stored
-        already. The id is a digest of ``encoded``, so it never names other bytes
-        and storing the picture again costs one hash.
+        """Store a picture a tool returned or opened, given as base64. The id is a
+        digest of ``encoded``, so it never names other bytes, and a picture stored
+        already is neither decoded nor written again.
 
         Raises ``ValueError`` for text that is not base64.
         """
         digest = hashlib.sha256(encoded.encode("utf-8", "surrogatepass"))
         attachment_id = digest.hexdigest()[:32]
         if resolved := self.resolve(session_id, attachment_id):
-            return resolved[0]
+            spec, _ = resolved
+            return spec
         data = base64.b64decode("".join(encoded.split()), validate=True)
         info = read_picture_info(data)
         if info is not None:
@@ -294,18 +324,14 @@ class AttachmentStore:
         if not _ATTACHMENT_ID.fullmatch(attachment_id):
             return None
         session_dir = self._session_dir(session_id)
-        for sidecar in _sidecars(session_dir, attachment_id):
-            if not sidecar.is_file():
-                continue
-            raw = json.loads(sidecar.read_text(encoding="utf-8"))
-            stored_name = raw.pop("stored_name", None)
-            if not isinstance(stored_name, str) or not _within(stored_name):
-                return None
-            blob = session_dir / stored_name
-            if not blob.is_file():
-                return None
-            return AttachmentSpec.model_validate(raw), blob
-        return None
+        if (sidecar := _find_sidecar(session_dir, attachment_id)) is None:
+            return None
+        raw = json.loads(sidecar.read_text(encoding="utf-8"))
+        if (stored_name := _stored_name(raw)) is None:
+            return None
+        if not (blob := session_dir / stored_name).is_file():
+            return None
+        return AttachmentSpec.model_validate(raw), blob
 
     def cached_thumbnail(
         self, session_id: str, attachment_id: str, size: int
@@ -320,8 +346,10 @@ class AttachmentStore:
         there is none to give. Blocking, and decodes the picture."""
         if cached := self.cached_thumbnail(session_id, attachment_id, size):
             return cached
-        resolved = self.resolve(session_id, attachment_id)
-        if resolved is None or resolved[0].kind != AttachmentKind.IMAGE:
+        if (resolved := self.resolve(session_id, attachment_id)) is None:
+            return None
+        spec, source = resolved
+        if spec.kind != AttachmentKind.IMAGE:
             return None
         target = _thumbnail_path(self._session_dir(session_id), attachment_id, size)
         try:
@@ -329,7 +357,7 @@ class AttachmentStore:
         except OSError:
             log.warning("no thumbnail folder for %s", session_id, exc_info=True)
             return None
-        return target if write_thumbnail(resolved[1], target, size) else None
+        return target if write_thumbnail(source, target, size) else None
 
     def copy_session(self, source_session_id: str, target_session_id: str) -> None:
         """Copy every attachment of one session into another under the same ids, so
@@ -345,8 +373,7 @@ class AttachmentStore:
                 continue
             try:
                 raw = json.loads(sidecar.read_text(encoding="utf-8"))
-                stored_name = raw.get("stored_name") if isinstance(raw, dict) else None
-                if not isinstance(stored_name, str) or not _within(stored_name):
+                if (stored_name := _stored_name(raw)) is None:
                     continue
                 copy = target / stored_name
                 copy.parent.mkdir(parents=True, exist_ok=True)
@@ -390,19 +417,13 @@ class AttachmentStore:
         if not _ATTACHMENT_ID.fullmatch(attachment_id):
             return False
         session_dir = self._session_dir(session_id)
-        sidecar = next(
-            (path for path in _sidecars(session_dir, attachment_id) if path.is_file()),
-            None,
-        )
-        if sidecar is None:
+        if (sidecar := _find_sidecar(session_dir, attachment_id)) is None:
             return False
         try:
-            stored_name = json.loads(sidecar.read_text(encoding="utf-8")).get(
-                "stored_name"
-            )
-        except (OSError, json.JSONDecodeError):
-            stored_name = None
-        if isinstance(stored_name, str) and _within(stored_name):
+            raw = json.loads(sidecar.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = None
+        if stored_name := _stored_name(raw):
             (session_dir / stored_name).unlink(missing_ok=True)
         sidecar.unlink(missing_ok=True)
         for size in THUMBNAIL_SIZES:
@@ -673,17 +694,15 @@ class AttachmentStore:
     def discard_files(self, session_id: str) -> None:
         """Remove every file of the session, keeping the pictures its transcript
         shows. Best-effort; never raises."""
-        session_dir = self._session_dir(session_id)
-        if not session_dir.is_dir():
-            return
-        for child in session_dir.iterdir():
-            if child.name == _PICTURES_DIR:
-                continue
-            if child.is_dir():
-                shutil.rmtree(child, ignore_errors=True)
-            else:
-                with suppress(OSError):
-                    child.unlink()
+        with suppress(OSError):
+            for child in self._session_dir(session_id).iterdir():
+                if child.name == _PICTURES_DIR:
+                    continue
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    with suppress(OSError):
+                        child.unlink()
 
     def discard(self, session_id: str) -> None:
         """Remove a session's attachment dir. Best-effort; never raises."""

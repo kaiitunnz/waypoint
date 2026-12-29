@@ -421,7 +421,7 @@ def _content_text(content: Any) -> str:
 
 
 def _content_pictures(content: Any) -> list[InlinePicture]:
-    """The pictures among a tool's content blocks, which the runtime saves."""
+    """The pictures among a tool's content blocks."""
     return [
         picture
         for block in (content if isinstance(content, list) else ())
@@ -441,14 +441,11 @@ def split_result_pictures(
     """OpenCode 1 stored its tool part whole, files and their data URLs included,
     and listed the same files as the event's attachments. Take the pictures out of
     both."""
-    payload = metadata.get("payload")
-    if not isinstance(payload, dict):
+    if not isinstance(payload := metadata.get("payload"), dict):
         return None
-    state = payload.get("state")
-    if not isinstance(state, dict):
+    if not isinstance(state := payload.get("state"), dict):
         return None
-    files = state.get("attachments")
-    if not isinstance(files, list):
+    if not isinstance(files := state.get("attachments"), list):
         return None
     pictures = [picture for file in files if (picture := _stored_picture(file))]
     if not pictures:

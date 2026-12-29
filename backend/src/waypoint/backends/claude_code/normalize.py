@@ -553,10 +553,11 @@ def stringify_tool_result(content: Any) -> str:
 def split_result_pictures(metadata: Mapping[str, Any]) -> PictureSplit | None:
     """Take the base64 images out of the ``tool_result`` block kept in
     ``metadata["payload"]``, and render the result's text without them."""
-    payload = metadata.get("payload")
-    if not isinstance(payload, dict) or not isinstance(payload.get("content"), list):
+    if not isinstance(payload := metadata.get("payload"), dict):
         return None
-    content, pictures = split_blocks(payload["content"], _image_picture, "text")
+    if not isinstance(blocks := payload.get("content"), list):
+        return None
+    content, pictures = split_blocks(blocks, _image_picture, "text")
     if not pictures:
         return None
     return PictureSplit(

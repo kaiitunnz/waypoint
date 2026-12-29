@@ -9,14 +9,15 @@ import logging
 import math
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +33,7 @@ MAX_DECODE_PIXELS = 50_000_000
 # ``write_thumbnail`` decodes, under ``MAX_DECODE_PIXELS``.
 Image.MAX_IMAGE_PIXELS = None
 
+# The only decoders untrusted bytes reach.
 _OPEN_FORMATS = ("PNG", "JPEG", "GIF", "WEBP", "BMP")
 _FORMATS = {
     "PNG": ("image/png", "png"),
@@ -77,14 +79,23 @@ async def run_picture_work[T](work: Callable[..., T], *args: Any) -> T:
     return await asyncio.get_running_loop().run_in_executor(_DECODERS, work, *args)
 
 
-def read_picture_info(source: bytes | Path) -> PictureInfo | None:
+@contextmanager
+def replacing(path: Path) -> Iterator[Path]:
+    """A new file to write in place of ``path``, moved there when the block ends.
+    A block that fails leaves nothing behind."""
+    partial = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        yield partial
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def read_picture_info(data: bytes) -> PictureInfo | None:
     """The format and displayed size of a picture, from its header alone. None for
     anything that is not one of the formats Waypoint reads."""
     try:
-        with Image.open(
-            BytesIO(source) if isinstance(source, bytes) else source,
-            formats=_OPEN_FORMATS,
-        ) as image:
+        with Image.open(BytesIO(data), formats=_OPEN_FORMATS) as image:
             width, height = image.size
             if _orientation(image) in _SIDEWAYS:
                 width, height = height, width
@@ -98,7 +109,6 @@ def write_thumbnail(source: Path, target: Path, size: int) -> bool:
     """Write the shown part of ``source``'s first frame to ``target`` as WebP, its
     longest side at most ``size`` and never enlarged. False when there is no
     thumbnail to give."""
-    partial = target.with_name(f"{target.name}.{uuid.uuid4().hex}.tmp")
     try:
         with Image.open(source, formats=_OPEN_FORMATS) as image:
             width, height = image.size
@@ -115,17 +125,19 @@ def write_thumbnail(source: Path, target: Path, size: int) -> bool:
             return False
         picture = picture.crop((0, 0, *_shown_part(*picture.size)))
         picture.thumbnail((size, size), Image.Resampling.LANCZOS)
-        picture.save(
-            partial,
-            "WEBP",
-            quality=_THUMBNAIL_QUALITY,
-            icc_profile=picture.info.get("icc_profile"),
-        )
-        os.replace(partial, target)
+        with replacing(target) as partial:
+            picture.save(
+                partial,
+                "WEBP",
+                quality=_THUMBNAIL_QUALITY,
+                icc_profile=picture.info.get("icc_profile"),
+            )
         return True
+    except UnidentifiedImageError:
+        # An SVG, say, is stored as an image and has no thumbnail.
+        return False
     except Exception:  # Pillow raises many types on a bad file
         log.warning("no thumbnail for %s", source, exc_info=True)
-        partial.unlink(missing_ok=True)
         return False
 
 

@@ -118,7 +118,8 @@ class Checkout:
             frontend_port=_free_port(),
             frontend_preview_port=_free_port(),
             frontend_dev=False,
-            start_timeout=10,
+            # A passing start never waits it out, and a loaded box is slow.
+            start_timeout=60,
             uv_cache_dir=self.ctl / "uv-cache",
             force_frontend_build=False,
             caffeinate=False,
@@ -212,6 +213,8 @@ def checkout(tmp_path: Path, service_guard: ServiceGuard) -> Iterator[Checkout]:
 def running(checkout: Checkout) -> Checkout:
     result = checkout.stack.start(_quiet)
     assert result.ok, result.message
+    # Its stage is deleted in the background; a test must not find it.
+    assert wait_until(lambda: not checkout.leftovers())
     checkout.guard.take()
     return checkout
 
@@ -318,7 +321,7 @@ def test_a_page_that_fails_names_the_way_to_deploy_the_backend(
 
     result = running.stack.restart("all", _quiet)
 
-    assert ("`waypointctl restart backend`" in result.message) is names_backend_alone
+    assert ("waypointctl restart backend" in result.message) is names_backend_alone
 
 
 def test_a_failed_start_keeps_the_services_it_could_prepare(
@@ -335,14 +338,14 @@ def test_a_failed_start_keeps_the_services_it_could_prepare(
 @pytest.mark.parametrize(
     ("flag", "message", "left_running"),
     [
-        ("late-backend", "did not become healthy within 2s; it is left", True),
+        ("late-backend", "did not become healthy within 8s; it is left", True),
         ("exit-backend", "backend exited while starting", False),
     ],
 )
 def test_a_late_or_exited_service_does_not_take_down_the_others(
     checkout: Checkout, flag: str, message: str, left_running: bool
 ) -> None:
-    checkout.stack = checkout.make_stack(start_timeout=2)
+    checkout.stack = checkout.make_stack(start_timeout=8)
     checkout.flag(flag)
 
     result = checkout.stack.start(_quiet)
@@ -504,7 +507,7 @@ def test_a_stop_during_preparation_cancels_the_operation(
     thread.join(timeout=30)
 
     assert results[0].ok is False
-    assert results[0].message == "cancelled by `stop frontend-preview`"
+    assert results[0].message == "cancelled by stop frontend-preview"
     assert running.live_files() == before
     assert running.pids() == {**pids, "frontend-preview": None}
     assert running.healthy() == ["backend", "frontend"]

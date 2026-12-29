@@ -1,6 +1,5 @@
 import asyncio
 import json
-import re
 import sqlite3
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -13,6 +12,7 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
+from cli_output import error_text
 from waypoint.cli import (
     _backend_choices,
     _database_write_locked,
@@ -36,19 +36,6 @@ from waypoint.storage import Storage
 from waypoint.telemetry.ingest import TelemetryIngester
 
 runner = CliRunner()
-
-
-def _error_text(output: str) -> str:
-    """CliRunner output with ANSI, Rich panel borders, and wrapping removed.
-
-    Rich wraps a BadParameter panel at the detected terminal width, so a message
-    can span box lines at a narrow width (CI) but not a wide one (local shell).
-    Stripping the borders and collapsing whitespace makes a substring assertion
-    independent of the render width.
-    """
-    text = re.sub(r"\x1b\[[0-9;]*m", "", output)
-    text = re.sub(r"[│╭╮╰╯─]", " ", text)
-    return re.sub(r"\s+", " ", text)
 
 
 def _config(tmp_path: Path) -> Path:
@@ -297,7 +284,7 @@ def test_schedule_message_idle_batch_requires_when_idle(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code != 0
-    assert "--idle-batch requires --when-idle" in _error_text(result.output)
+    assert "--idle-batch requires --when-idle" in error_text(result.output)
 
 
 def test_schedule_message_when_idle_rejects_timing(tmp_path: Path) -> None:
@@ -317,7 +304,7 @@ def test_schedule_message_when_idle_rejects_timing(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code != 0
-    assert "--when-idle cannot be combined with --delay-seconds" in _error_text(
+    assert "--when-idle cannot be combined with --delay-seconds" in error_text(
         result.output
     )
 
@@ -339,7 +326,7 @@ def test_schedule_message_when_idle_rejects_bad_batch(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code != 0
-    assert "with-previous" in _error_text(result.output)
+    assert "with-previous" in error_text(result.output)
 
 
 def test_schedule_message_when_idle_sends_idle_body(
@@ -3117,7 +3104,7 @@ def test_set_permission_mode_rejects_unknown_mode_locally(
         ["--config", str(_config(tmp_path)), "sessions", "mode", "s1", "bogus"],
     )
     assert result.exit_code != 0
-    assert "unknown permission mode" in _error_text(result.output)
+    assert "unknown permission mode" in error_text(result.output)
     # Validation is local — the server is never asked to set a bad mode.
     assert posted == []
 
@@ -3142,7 +3129,7 @@ def test_set_permission_mode_rejects_unsupported_backend(
         ],
     )
     assert result.exit_code != 0
-    assert "does not support" in _error_text(result.output)
+    assert "does not support" in error_text(result.output)
     assert posted == []
 
 
@@ -4087,7 +4074,7 @@ def _settings_invoke(tmp_path: Path, *args: str) -> Any:
 def test_sessions_settings_requires_a_mutation_option(tmp_path: Path) -> None:
     result = _settings_invoke(tmp_path)
     assert result.exit_code == 2
-    assert "no settings to change" in _error_text(result.output)
+    assert "no settings to change" in error_text(result.output)
 
 
 @pytest.mark.parametrize(
@@ -4231,13 +4218,13 @@ def test_sessions_settings_rejects_transport_with_tuning(
         tmp_path, "--transport", "tmux", "--model", "m", "--restart"
     )
     assert result.exit_code == 2
-    assert "cannot combine --transport" in _error_text(result.output)
+    assert "cannot combine --transport" in error_text(result.output)
 
 
 def test_sessions_settings_rejects_contradictory_model_flags(tmp_path: Path) -> None:
     result = _settings_invoke(tmp_path, "--model", "m", "--clear-model")
     assert result.exit_code == 2
-    assert "only one of" in _error_text(result.output)
+    assert "only one of" in error_text(result.output)
 
 
 def test_sessions_settings_inline_model_change_no_restart(
@@ -4339,7 +4326,7 @@ def test_sessions_settings_rejects_attached_tmux_launch_edit(
     monkeypatch.setattr("waypoint.cli.WaypointClient", _fake_client_factory(attached))
     result = _settings_invoke(tmp_path, "--arg", "--foo", "--restart")
     assert result.exit_code == 2
-    assert "attached tmux" in _error_text(result.output)
+    assert "attached tmux" in error_text(result.output)
 
 
 def test_sessions_settings_rejects_assistant(
@@ -4369,7 +4356,7 @@ def test_sessions_settings_rejects_assistant(
     monkeypatch.setattr("waypoint.cli.WaypointClient", _fake_client_factory(handler))
     result = _settings_invoke(tmp_path, "--title", "x")
     assert result.exit_code == 2
-    assert "personal assistant" in _error_text(result.output)
+    assert "personal assistant" in error_text(result.output)
 
 
 def test_sessions_launch_settings_emits_get(

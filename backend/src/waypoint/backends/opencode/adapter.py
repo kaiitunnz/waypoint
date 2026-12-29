@@ -42,6 +42,7 @@ from waypoint.backends.opencode.probe import (
 from waypoint.backends.opencode.remote import build_remote_serve_args
 from waypoint.backends.opencode.server_auth import ServerAuth
 from waypoint.backends.opencode.sessions import Permission, SessionState, ToolCall
+from waypoint.launch_env import SESSION_ID_ENV_KEY
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.process_lifetime import die_with_parent
 from waypoint.questions import QuestionDecline, QuestionLiveness
@@ -244,6 +245,9 @@ class OpenCodeAdapter:
 
         log.info("starting local opencode server on %s:%d", self._host, self._port)
         auth = ServerAuth.generate()
+        env = {**os.environ, **self._launch_env, **auth.server_env()}
+        # The server is shared, so no one session's id is right for its shells.
+        env.pop(SESSION_ID_ENV_KEY, None)
         # Port 0 lets the kernel pick; the bound port is read from the
         # "listening on" line, and a failed bind surfaces as the child exiting.
         self._server_process = await asyncio.create_subprocess_exec(
@@ -259,7 +263,7 @@ class OpenCodeAdapter:
             # parent-death signal stops it when the backend dies uncleanly.
             preexec_fn=die_with_parent(),
             cwd=cwd,
-            env={**os.environ, **self._launch_env, **auth.server_env()},
+            env=env,
         )
 
         bound_port = await self._read_local_listening_port()
@@ -1378,6 +1382,11 @@ class OpenCodeAdapter:
 
     def _location(self) -> dict[str, str]:
         return {"location[directory]": self._directory} if self._directory else {}
+
+    def waypoint_session_id(self, opencode_session_id: str) -> str | None:
+        """The session ``opencode_session_id`` runs in, as itself or as one of
+        its subagents."""
+        return self._routes.get(opencode_session_id)
 
     def _register_session(self, state: SessionState) -> None:
         self._sessions[state.session_id] = state

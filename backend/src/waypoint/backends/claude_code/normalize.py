@@ -620,9 +620,6 @@ def task_result_metadata(tool_use_result: Any) -> dict[str, Any]:
 
 TASK_TOOL_NAMES = frozenset({"TaskCreate", "TaskUpdate", "TaskGet", "TaskList"})
 
-# Claude Code's tool for sending local files to the human.
-SEND_USER_FILE_TOOL = "SendUserFile"
-
 _VALID_TASK_STATUSES = frozenset({"pending", "in_progress", "completed"})
 
 

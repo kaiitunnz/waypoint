@@ -29,7 +29,6 @@ from waypoint.backends.claude_code.models import (
     claude_model_family,
 )
 from waypoint.backends.claude_code.normalize import (
-    SEND_USER_FILE_TOOL,
     TASK_TOOL_NAMES,
     TaskListTracker,
     call_summary,
@@ -68,6 +67,7 @@ from waypoint.backends.diff_preview import (
 )
 from waypoint.backends.events import (
     INTERACTION_METADATA_KEY,
+    SENT_FILES_TOOL,
     InteractionChoice,
     InteractionEnvelope,
     question_interaction,
@@ -1944,7 +1944,7 @@ class ClaudeCliAdapter:
                         tool_call_metadata[INTERACTION_METADATA_KEY] = (
                             question.to_metadata()
                         )
-                elif tool_name == SEND_USER_FILE_TOOL:
+                elif tool_name == SENT_FILES_TOOL:
                     # Tag the files for the runtime capture sink; suppress the ack
                     # result so the card stands alone.
                     files = sent_user_file_paths(block.get("input") or {})

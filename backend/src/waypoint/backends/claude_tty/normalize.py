@@ -49,7 +49,6 @@ from datetime import datetime
 from typing import Any
 
 from waypoint.backends.claude_code.normalize import (
-    SEND_USER_FILE_TOOL,
     TASK_TOOL_NAMES,
     TaskListTracker,
     build_peer_message_metadata,
@@ -86,7 +85,7 @@ from waypoint.backends.diff_preview import (
     build_preview,
     files_from_claude_tool_result,
 )
-from waypoint.backends.events import set_summary
+from waypoint.backends.events import SENT_FILES_TOOL, set_summary
 from waypoint.backends.pane_text import compact_as_typed, strip_whitespace
 from waypoint.schemas import EventKind, SessionStatus
 
@@ -318,7 +317,7 @@ class TranscriptNormalizer:
                         if tool_use_id:
                             self._suppressed_result_tool_use_ids.add(tool_use_id)
                     continue
-                if tool_name == SEND_USER_FILE_TOOL:
+                if tool_name == SENT_FILES_TOOL:
                     # Tag the files for the runtime capture sink; suppress the ack
                     # result and skip pending registration (like AskUserQuestion).
                     files = sent_user_file_paths(block.get("input") or {})

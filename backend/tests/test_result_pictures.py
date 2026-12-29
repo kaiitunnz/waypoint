@@ -624,6 +624,28 @@ async def test_a_stored_old_picture_is_served_as_an_attachment(
 
 
 @pytest.mark.asyncio
+async def test_a_stored_task_list_is_served_without_picture_bytes(
+    tmp_path: Path,
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path)
+    _append(
+        runtime,
+        EventKind.TOOL_RESULT,
+        "old",
+        {"payload": _tool_result([_image_block(SHOT)]), "tool_name": "TodoWrite"},
+    )
+
+    async with _client(app) as client:
+        response = await client.get(
+            "/api/sessions/s1/events", headers={"Authorization": f"Bearer {token}"}
+        )
+
+    assert response.json()["latest_todo"] is not None
+    assert b64(SHOT) not in response.text
+
+
+@pytest.mark.asyncio
 async def test_a_fork_keeps_its_pictures_and_files_after_the_source_goes(
     tmp_path: Path,
 ) -> None:
@@ -674,7 +696,7 @@ async def test_a_fork_whose_files_cannot_be_copied_still_has_its_transcript(
     _old_event(runtime, [{"type": "text", "text": "kept"}], "src")
 
     def fail(*_args: object) -> None:
-        raise OSError("disk")
+        raise RuntimeError("disk")
 
     monkeypatch.setattr(runtime.attachments, "copy_session", fail)
     await runtime.clone_transcript("src", "fork")
@@ -739,7 +761,6 @@ async def test_stored_opencode_1_rows_are_served_without_picture_bytes(
         "type": "file",
         "url": "data:application/pdf;base64,JVBERi0=",
         "filename": "a.pdf",
-        "id": "prt_2",
     }
     part = {
         "type": "tool",

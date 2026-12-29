@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { attachmentUrl, deleteAttachment, uploadAttachment } from "../api";
+import { attachmentThumbnailUrl, attachmentUrl, deleteAttachment, uploadAttachment } from "../api";
 import type { AttachmentSpec } from "../types";
 
 export interface PendingAttachment {
@@ -12,6 +12,10 @@ export interface PendingAttachment {
   isImage: boolean;
   status: "uploading" | "done" | "error";
   previewUrl?: string;
+  // A stored picture's small version, which may not exist.
+  thumbnailUrl?: string;
+  // The file picked here, held until it is sent or removed.
+  file?: File;
   spec?: AttachmentSpec;
   error?: string;
   // True when this is a reference to a file the session already stores (added
@@ -146,6 +150,7 @@ export function useAttachments({
           isImage,
           status: "uploading",
           previewUrl,
+          file,
         };
       });
       setItems((prev) => [...prev, ...pending]);
@@ -187,6 +192,9 @@ export function useAttachments({
             referenced: true,
             previewUrl: isImage
               ? attachmentUrl(host, token, sessionId, spec.id)
+              : undefined,
+            thumbnailUrl: isImage
+              ? attachmentThumbnailUrl(host, token, sessionId, spec.id, 256)
               : undefined,
           },
         ];

@@ -1435,7 +1435,7 @@ class ClaudeTtyPlugin:
         )
         runtime.storage.create_session(new_session)
         if materialized:
-            runtime.storage.clone_events(session.id, new_session_id)
+            await runtime.clone_transcript(session.id, new_session_id)
         await note_removed_folder(runtime, new_session_id, session, folder)
         await runtime._record_system_event(
             new_session_id,

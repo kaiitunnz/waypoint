@@ -99,9 +99,6 @@ class _Storage:
     def restore_status(self, session: SessionRecord) -> None:
         self.update_session(session.id, status=session.status)
 
-    def clone_events(self, _source_id: str, _target_id: str) -> None:
-        return None
-
     def list_approval_events(self, _session_id: str) -> list[EventRecord]:
         return self.approval_events
 
@@ -121,6 +118,7 @@ def _runtime(*sessions: SessionRecord, **extra: Any) -> Any:
         _record_system_event=AsyncMock(),
         _record_user_event=AsyncMock(),
         _emit_adapter_event=AsyncMock(),
+        clone_transcript=AsyncMock(),
         get_session=lambda session_id: storage.sessions[session_id],
         broadcast_session_list=AsyncMock(),
         questions=MagicMock(reconcile=AsyncMock()),

@@ -1,0 +1,737 @@
+"""No event a client gets holds a picture's bytes: each agent's tool results, on
+every path that produces or serves them."""
+
+import asyncio
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+
+import httpx
+import pytest
+from openai_codex.generated.v2_all import Turn
+
+from picture_files import SVG, b64, picture, rotated
+from waypoint.api import create_app
+from waypoint.backends.claude_code.adapter import (
+    ClaudeCliAdapter,
+    ClaudeSessionState,
+)
+from waypoint.backends.claude_code.history import convert_transcript_records
+from waypoint.backends.claude_code.normalize import split_result_pictures
+from waypoint.backends.claude_tty.normalize import TranscriptNormalizer
+from waypoint.backends.codex.adapter import (
+    CodexAppServerAdapter,
+    CodexSessionState,
+)
+from waypoint.backends.codex.history import turns_to_events
+from waypoint.backends.codex.pictures import split_result_pictures as split_codex
+from waypoint.backends.opencode import normalize as opencode
+from waypoint.backends.pictures import data_url_picture
+from waypoint.runtime import SessionRuntime
+from waypoint.schemas import (
+    EventKind,
+    EventRecord,
+    SessionRecord,
+    SessionSource,
+    SessionStatus,
+)
+from waypoint.settings import Settings
+
+SHOT = picture(1200, 800)
+OTHER = picture(40, 30, "JPEG")
+DATA_URL = f"data:image/png;base64,{b64(SHOT)}"
+
+
+def _image_block(data: bytes, mime: str = "image/png") -> dict[str, Any]:
+    return {
+        "type": "image",
+        "source": {"type": "base64", "media_type": mime, "data": b64(data)},
+    }
+
+
+MIXED = [
+    {"type": "text", "text": "before"},
+    _image_block(SHOT),
+    {"type": "text", "text": "between"},
+    _image_block(OTHER, "image/jpeg"),
+    {"type": "text", "text": "after"},
+]
+MIXED_TEXT = "before\n[image]\nbetween\n[image]\nafter"
+
+
+def _tool_result(content: list[Any], tool_use_id: str = "toolu_1") -> dict[str, Any]:
+    return {"type": "tool_result", "tool_use_id": tool_use_id, "content": content}
+
+
+def _user_record(content: list[Any]) -> dict[str, Any]:
+    return {
+        "type": "user",
+        "uuid": "u1",
+        "timestamp": "2026-12-01T00:00:00.000Z",
+        "message": {"role": "user", "content": [_tool_result(content)]},
+    }
+
+
+def _app(tmp_path: Path) -> tuple[Any, SessionRuntime, str]:
+    app = create_app(Settings(data_dir=tmp_path / "data"))
+    context = app.state.context
+    return app, context.runtime, context.tokens.issue().token
+
+
+def _session(
+    runtime: SessionRuntime,
+    tmp_path: Path,
+    session_id: str = "s1",
+    backend: str = "claude_code",
+    **fields: Any,
+) -> str:
+    now = datetime.now(UTC)
+    runtime.storage.create_session(
+        SessionRecord(
+            id=session_id,
+            backend=backend,
+            source=SessionSource.MANAGED,
+            title="t",
+            cwd=str(tmp_path),
+            status=SessionStatus.IDLE,
+            created_at=now,
+            updated_at=now,
+            last_event_at=now,
+            raw_log_path=str(tmp_path / f"{session_id}.log"),
+            structured_log_path=str(tmp_path / f"{session_id}.jsonl"),
+            **fields,
+        )
+    )
+    return session_id
+
+
+def _client(app: Any) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    )
+
+
+def _stored(runtime: SessionRuntime, session_id: str = "s1") -> list[EventRecord]:
+    return runtime.storage.list_events(session_id)
+
+
+def _assert_clean(events: list[EventRecord], *data: bytes) -> None:
+    dumped = json.dumps([event.model_dump(mode="json") for event in events])
+    for blob in data or (SHOT, OTHER):
+        assert b64(blob) not in dumped
+
+
+def _assert_pictures(
+    runtime: SessionRuntime, session_id: str, event: EventRecord, *sizes: Any
+) -> None:
+    specs = event.metadata["attachments"]
+    assert [(spec["width"], spec["height"]) for spec in specs] == list(sizes)
+    assert {spec["origin"] for spec in specs} == {"tool_result"}
+    for spec in specs:
+        assert runtime.attachments.resolve(session_id, spec["id"]) is not None
+    assert runtime.attachments.entries(session_id) == []
+
+
+# ─── what each agent's results hold ───
+
+
+def test_claude_images_give_way_to_placeholders_in_order() -> None:
+    block = _tool_result(MIXED)
+    split = split_result_pictures({"payload": block, "item_id": "toolu_1"})
+
+    assert split is not None
+    assert split.text == MIXED_TEXT
+    assert [p.mime for p in split.pictures] == ["image/png", "image/jpeg"]
+    assert [p.encoded for p in split.pictures] == [b64(SHOT), b64(OTHER)]
+    assert split.metadata["item_id"] == "toolu_1"
+    assert [
+        c.get("waypoint_picture", False) for c in split.metadata["payload"]["content"]
+    ] == [
+        False,
+        True,
+        False,
+        True,
+        False,
+    ]
+    # The event it read is left as it was.
+    assert block["content"][1]["source"]["data"] == b64(SHOT)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "a string result",
+        [{"type": "text", "text": "plain"}],
+        [{"type": "image", "source": {"type": "url", "url": "https://x/y.png"}}],
+        [{"type": "tool_reference", "tool_name": "x"}],
+    ],
+)
+def test_claude_results_without_picture_bytes_are_left_alone(content: Any) -> None:
+    assert split_result_pictures({"payload": {"content": content}}) is None
+
+
+def _codex(item: dict[str, Any]) -> Any:
+    return split_codex("text", {"payload": {"item": item}})
+
+
+def test_codex_mcp_images_resources_and_repeats_are_taken_out() -> None:
+    item = {
+        "type": "mcpToolCall",
+        "result": {
+            "content": [
+                {"type": "text", "text": "shot"},
+                {"type": "image", "data": b64(SHOT), "mimeType": "image/png"},
+                {
+                    "type": "resource",
+                    "resource": {"blob": b64(OTHER), "mimeType": "image/jpeg"},
+                },
+            ],
+            "structuredContent": {
+                "result": [{"type": "image", "data": b64(SHOT)}],
+                "url": DATA_URL,
+                "raw": b64(OTHER),
+                "kept": "value",
+            },
+            "_meta": {"preview": f"data:image/png;base64,{b64(picture(2, 2))}"},
+        },
+    }
+    split = _codex(item)
+
+    dumped = json.dumps(split.metadata)
+    for blob in (SHOT, OTHER, picture(2, 2)):
+        assert b64(blob) not in dumped
+    assert [p.encoded for p in split.pictures] == [
+        b64(SHOT),
+        b64(OTHER),
+        b64(picture(2, 2)),
+    ]
+    result = split.metadata["payload"]["item"]["result"]
+    assert result["structuredContent"]["kept"] == "value"
+    assert result["content"][1]["text"] == "[image]"
+    assert split.text == "text"
+
+
+def test_codex_dynamic_function_and_stored_generated_images() -> None:
+    dynamic = _codex(
+        {
+            "type": "dynamicToolCall",
+            "contentItems": [
+                {"type": "inputText", "text": "one"},
+                {"type": "inputImage", "imageUrl": DATA_URL},
+                {"type": "inputImage", "imageUrl": "https://x/y.png"},
+            ],
+        }
+    )
+    assert [p.encoded for p in dynamic.pictures] == [b64(SHOT)]
+    assert dynamic.metadata["payload"]["item"]["contentItems"][1]["text"] == (
+        "[inputImage]"
+    )
+
+    function = _codex(
+        {
+            "type": "functionCallOutput",
+            "output": [{"type": "input_image", "image_url": DATA_URL}],
+        }
+    )
+    assert b64(SHOT) not in json.dumps(function.metadata)
+
+    generated = _codex({"type": "imageGeneration", "result": b64(SHOT)})
+    assert generated.metadata["payload"]["item"]["result"] == ""
+    assert [p.encoded for p in generated.pictures] == [b64(SHOT)]
+    assert _codex({"type": "imageGeneration", "result": ""}) is None
+    assert _codex({"type": "commandExecution", "aggregatedOutput": "x"}) is None
+
+
+def test_a_percent_encoded_svg_data_url_is_a_picture() -> None:
+    found = data_url_picture("data:image/svg+xml,%3Csvg%2F%3E")
+    assert found is not None
+    assert (found.encoded, found.mime) == (b64(b"<svg/>"), "image/svg+xml")
+    assert data_url_picture("data:text/plain,hello") is None
+
+
+def test_opencode_file_images_go_to_the_capture_sink() -> None:
+    _, text, metadata = opencode.tool_result(
+        "c1",
+        "read",
+        {},
+        content=[
+            {"type": "text", "text": "Read it"},
+            {"type": "file", "uri": DATA_URL, "mime": "image/png", "name": "a.png"},
+            {"type": "file", "uri": "data:application/pdf;base64,AAAA", "mime": "x"},
+        ],
+    )
+    assert text == "Result for read:\nRead it"
+    assert [(p.encoded, p.filename) for p in metadata["capture_pictures"]] == [
+        (b64(SHOT), "a.png")
+    ]
+
+
+# ─── live, imported and stored events ───
+
+
+@pytest.mark.asyncio
+async def test_claude_structured_results_keep_no_picture_bytes(tmp_path: Path) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+    adapter = ClaudeCliAdapter(emit_event=runtime._emit_adapter_event)
+    state = ClaudeSessionState(
+        session_id="s1",
+        cwd=str(tmp_path),
+        process=MagicMock(),
+        claude_session_id="c",
+        stdout_task=MagicMock(),
+        stderr_task=MagicMock(),
+        wait_task=MagicMock(),
+    )
+
+    await adapter._handle_user(state, {"message": {"content": [_tool_result(MIXED)]}})
+
+    (event,) = _stored(runtime)
+    _assert_clean([event])
+    assert event.text == MIXED_TEXT
+    _assert_pictures(runtime, "s1", event, (1200, 800), (40, 30))
+
+
+@pytest.mark.asyncio
+async def test_claude_tty_results_keep_no_picture_bytes(tmp_path: Path) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path, transport="claude_tty")
+
+    for normalized in TranscriptNormalizer().process_record(_user_record(MIXED)):
+        await runtime._emit_adapter_event(
+            "s1",
+            normalized.kind,
+            normalized.text,
+            normalized.metadata,
+            normalized.status,
+        )
+
+    (event,) = _stored(runtime)
+    _assert_clean([event])
+    assert event.text == MIXED_TEXT
+    _assert_pictures(runtime, "s1", event, (1200, 800), (40, 30))
+
+
+@pytest.mark.asyncio
+async def test_an_imported_claude_transcript_keeps_no_picture_bytes(
+    tmp_path: Path,
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+
+    async def read() -> list[EventRecord]:
+        return convert_transcript_records("s1", [_user_record(MIXED)])
+
+    await runtime.seed_thread_history("s1", read, enabled=True)
+
+    events = _stored(runtime)
+    _assert_clean(events)
+    (result,) = [e for e in events if e.kind == EventKind.TOOL_RESULT]
+    assert result.text == MIXED_TEXT
+    _assert_pictures(runtime, "s1", result, (1200, 800), (40, 30))
+
+
+@pytest.mark.asyncio
+async def test_the_same_picture_twice_is_attached_once(tmp_path: Path) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+    content = [_image_block(SHOT), _image_block(SHOT)]
+
+    await runtime._emit_adapter_event(
+        "s1",
+        EventKind.TOOL_RESULT,
+        "old",
+        {"payload": _tool_result(content)},
+        None,
+    )
+
+    (event,) = _stored(runtime)
+    assert event.text == "[image]\n[image]"
+    _assert_pictures(runtime, "s1", event, (1200, 800))
+
+
+@pytest.mark.asyncio
+async def test_a_picture_that_cannot_be_kept_leaves_its_event(tmp_path: Path) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+    runtime.settings.max_upload_bytes = 1024
+    runtime.settings.inline_capture_max_bytes = 16
+    content = [
+        {"type": "image", "source": {"type": "base64", "data": "~~~"}},
+        _image_block(SHOT),
+        {"type": "text", "text": "still here"},
+    ]
+
+    await runtime._emit_adapter_event(
+        "s1", EventKind.TOOL_RESULT, "old", {"payload": _tool_result(content)}, None
+    )
+
+    (event,) = _stored(runtime)
+    assert event.text == "[image]\n[image]\nstill here"
+    assert "attachments" not in event.metadata
+    _assert_clean([event])
+
+
+def _mcp_item(data: bytes) -> dict[str, Any]:
+    return {
+        "type": "mcpToolCall",
+        "id": "item-1",
+        "server": "browser",
+        "tool": "screenshot",
+        "status": "completed",
+        "arguments": {},
+        "result": {
+            "content": [{"type": "image", "data": b64(data), "mimeType": "image/png"}]
+        },
+    }
+
+
+def _codex_adapter(runtime: SessionRuntime) -> tuple[Any, CodexSessionState]:
+    adapter = CodexAppServerAdapter(
+        runtime._emit_adapter_event, client_factory=lambda *_: MagicMock()
+    )
+    state = CodexSessionState(
+        session_id="s1",
+        cwd="/tmp",
+        client=MagicMock(),
+        request_lock=asyncio.Lock(),
+        thread_id="thread-1",
+    )
+    return adapter, state
+
+
+@pytest.mark.asyncio
+async def test_codex_live_results_keep_no_picture_bytes(tmp_path: Path) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path, backend="codex")
+    adapter, state = _codex_adapter(runtime)
+
+    await adapter._emit_notification(
+        state, "item/completed", {"item": _mcp_item(SHOT)}, settle=False
+    )
+
+    (event,) = _stored(runtime)
+    _assert_clean([event])
+    _assert_pictures(runtime, "s1", event, (1200, 800))
+
+
+@pytest.mark.asyncio
+async def test_an_imported_codex_call_and_result_keep_no_picture_bytes(
+    tmp_path: Path,
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path, backend="codex")
+    turn = Turn.model_validate(
+        {
+            "id": "t1",
+            "status": "completed",
+            "startedAt": 1,
+            "completedAt": 2,
+            "items": [_mcp_item(SHOT)],
+        }
+    )
+
+    async def read() -> list[EventRecord]:
+        return turns_to_events([turn], "s1")
+
+    await runtime.seed_thread_history("s1", read, enabled=True)
+
+    call, result = _stored(runtime)
+    assert (call.kind, result.kind) == (EventKind.TOOL_CALL, EventKind.TOOL_RESULT)
+    _assert_clean([call, result])
+    assert "attachments" not in call.metadata
+    _assert_pictures(runtime, "s1", result, (1200, 800))
+
+
+@pytest.mark.asyncio
+async def test_codex_view_image_keeps_the_file_the_agent_saw(tmp_path: Path) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path, backend="codex")
+    (tmp_path / "shot.png").write_bytes(SHOT)
+    (tmp_path / "notes.png").write_text("not a picture")
+    adapter, state = _codex_adapter(runtime)
+
+    for path in ("shot.png", "notes.png", "gone.png"):
+        await adapter._emit_notification(
+            state,
+            "item/completed",
+            {"item": {"type": "imageView", "id": path, "path": path}},
+            settle=False,
+        )
+
+    seen, not_a_picture, gone = _stored(runtime)
+    _assert_pictures(runtime, "s1", seen, (1200, 800))
+    assert seen.metadata["attachments"][0]["filename"] == "shot.png"
+    assert "attachments" not in not_a_picture.metadata
+    assert "attachments" not in gone.metadata
+    assert "capture_host_pictures" not in seen.metadata
+
+
+@pytest.mark.asyncio
+async def test_codex_view_image_of_a_remote_session_reads_nothing_here(
+    tmp_path: Path,
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path, backend="codex", launch_target_id="far")
+    (tmp_path / "shot.png").write_bytes(SHOT)
+    adapter, state = _codex_adapter(runtime)
+
+    await adapter._emit_notification(
+        state,
+        "item/completed",
+        {"item": {"type": "imageView", "id": "i", "path": str(tmp_path / "shot.png")}},
+        settle=False,
+    )
+
+    (event,) = _stored(runtime)
+    assert "attachments" not in event.metadata
+
+
+@pytest.mark.asyncio
+async def test_an_opencode_picture_is_attached(tmp_path: Path) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path, backend="opencode")
+    kind, text, metadata = opencode.tool_result(
+        "c1", "read", {}, content=[{"type": "file", "uri": DATA_URL}]
+    )
+
+    await runtime._emit_adapter_event("s1", kind, text, metadata, None)
+
+    (event,) = _stored(runtime)
+    _assert_clean([event])
+    _assert_pictures(runtime, "s1", event, (1200, 800))
+
+
+# ─── what a client gets ───
+
+
+def _old_event(
+    runtime: SessionRuntime, content: list[Any], session_id: str = "s1"
+) -> EventRecord:
+    """A result stored before pictures left events: the image is in its text and
+    its payload."""
+    block = _tool_result(content)
+    return runtime.storage.append_event(
+        EventRecord(
+            session_id=session_id,
+            ts=datetime.now(UTC),
+            kind=EventKind.TOOL_RESULT,
+            text="\n".join(json.dumps(entry) for entry in content),
+            metadata={"payload": block, "item_id": "toolu_1"},
+            sequence=runtime.storage.next_sequence(session_id),
+        )
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query", ["", "?cursor=0"])
+async def test_a_stored_old_picture_is_served_as_an_attachment(
+    tmp_path: Path, query: str
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path)
+    _old_event(runtime, MIXED)
+    row = _stored(runtime)[0]
+
+    async with _client(app) as client:
+        response = await client.get(
+            f"/api/sessions/s1/events{query}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert response.status_code == 200
+    for blob in (SHOT, OTHER):
+        assert b64(blob) not in response.text
+    (served,) = [EventRecord.model_validate(e) for e in response.json()["events"]]
+    assert served.text == MIXED_TEXT
+    _assert_pictures(runtime, "s1", served, (1200, 800), (40, 30))
+    # The stored row is not rewritten.
+    assert _stored(runtime)[0] == row
+
+
+@pytest.mark.asyncio
+async def test_a_fork_keeps_its_pictures_and_files_after_the_source_goes(
+    tmp_path: Path,
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path, "src")
+    _session(runtime, tmp_path, "fork")
+    upload = runtime.attachments.save(
+        "src", data=OTHER, filename="photo.jpg", content_type="image/jpeg"
+    )
+    runtime.attachments.mark_sent("src", [upload.id])
+    await runtime._record_user_event("src", "look", True, attachments=[upload])
+    await runtime._emit_adapter_event(
+        "src",
+        EventKind.TOOL_RESULT,
+        "new",
+        {"payload": _tool_result([_image_block(SHOT)])},
+        None,
+    )
+    _old_event(runtime, [_image_block(picture(50, 50))], "src")
+
+    await runtime.clone_transcript("src", "fork")
+    await runtime.delete("src", force=True)
+
+    headers = {"Authorization": f"Bearer {token}"}
+    async with _client(app) as client:
+        events = (await client.get("/api/sessions/fork/events", headers=headers)).json()
+        ids = [
+            spec["id"]
+            for event in events["events"]
+            for spec in event["metadata"].get("attachments", [])
+        ]
+        assert len(ids) == 3
+        for attachment_id in ids:
+            url = f"/api/sessions/fork/attachments/{attachment_id}"
+            assert (await client.get(f"{url}?token={token}")).status_code == 200
+            thumbnail = await client.get(f"{url}/thumbnail?size=256&token={token}")
+            assert thumbnail.status_code == 200
+    assert not (runtime.settings.attachments_dir / "src").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_fork_whose_files_cannot_be_copied_still_has_its_transcript(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path, "src")
+    _session(runtime, tmp_path, "fork")
+    _old_event(runtime, [{"type": "text", "text": "kept"}], "src")
+
+    def fail(*_args: object) -> None:
+        raise OSError("disk")
+
+    monkeypatch.setattr(runtime.attachments, "copy_session", fail)
+    await runtime.clone_transcript("src", "fork")
+
+    assert len(_stored(runtime, "fork")) == 1
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_session_takes_its_pictures(tmp_path: Path) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+    await runtime._emit_adapter_event(
+        "s1",
+        EventKind.TOOL_RESULT,
+        "new",
+        {"payload": _tool_result([_image_block(SHOT)])},
+        None,
+    )
+
+    await runtime.delete("s1", force=True)
+
+    assert not (runtime.settings.attachments_dir / "s1").exists()
+
+
+# ─── the endpoints ───
+
+
+@pytest.mark.asyncio
+async def test_thumbnails_are_served_cached_and_only_with_a_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path)
+    shot = runtime.attachments.save_picture("s1", encoded=b64(SHOT), mime="image/png")
+    url = f"/api/sessions/s1/attachments/{shot.id}/thumbnail"
+    written: list[int] = []
+    original = runtime.attachments.thumbnail
+
+    def counting(*args: Any) -> Any:
+        written.append(1)
+        return original(*args)
+
+    monkeypatch.setattr(runtime.attachments, "thumbnail", counting)
+
+    async with _client(app) as client:
+        responses = await asyncio.gather(
+            *[client.get(f"{url}?size=640&token={token}") for _ in range(4)]
+        )
+        again = await client.get(f"{url}?size=640&token={token}")
+        no_token = await client.get(f"{url}?size=640")
+        bad_token = await client.get(f"{url}?size=640&token=nope")
+        bad_size = await client.get(f"{url}?size=300&token={token}")
+
+    assert {response.status_code for response in responses} == {200}
+    assert len(written) == 1
+    assert again.headers["content-type"] == "image/webp"
+    assert "immutable" in again.headers["cache-control"]
+    assert again.headers["x-content-type-options"] == "nosniff"
+    assert (no_token.status_code, bad_token.status_code) == (401, 401)
+    assert bad_size.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_no_thumbnail_is_a_404(tmp_path: Path) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path)
+    ids = [
+        runtime.attachments.save_picture("s1", encoded=b64(data), mime=mime).id
+        for data, mime in ((SVG, "image/svg+xml"), (b"broken", "image/png"))
+    ]
+    ids.append("0" * 32)
+
+    async with _client(app) as client:
+        for attachment_id in ids:
+            response = await client.get(
+                f"/api/sessions/s1/attachments/{attachment_id}/thumbnail"
+                f"?size=256&token={token}"
+            )
+            assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_originals_are_served_with_the_right_headers(tmp_path: Path) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path)
+    save = runtime.attachments.save_picture
+    shot = save("s1", encoded=b64(SHOT), mime="image/png")
+    svg = save("s1", encoded=b64(SVG), mime="image/svg+xml")
+    page = runtime.attachments.save(
+        "s1", data=b"<script>", filename="mock.html", content_type="text/html"
+    )
+
+    async with _client(app) as client:
+        headers = [
+            (
+                await client.get(f"/api/sessions/s1/attachments/{a.id}?token={token}")
+            ).headers
+            for a in (shot, svg, page)
+        ]
+
+    png, vector, html = headers
+    assert "immutable" in png["cache-control"] and "content-security-policy" not in png
+    assert vector["content-security-policy"] == "sandbox"
+    # A page an agent sends runs its scripts.
+    assert "content-security-policy" not in html and "cache-control" not in html
+    assert {h["x-content-type-options"] for h in headers} == {"nosniff"}
+
+
+@pytest.mark.asyncio
+async def test_an_upload_is_sized_and_the_files_list_leaves_out_pictures(
+    tmp_path: Path,
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path)
+    runtime.attachments.save_picture("s1", encoded=b64(SHOT), mime="image/png")
+    headers = {"Authorization": f"Bearer {token}"}
+    url = "/api/sessions/s1/attachments"
+
+    async with _client(app) as client:
+        uploaded = await client.post(
+            url,
+            headers=headers,
+            files={"file": ("a.jpg", rotated(40, 20, 6), "image/jpeg")},
+        )
+        listed = await client.get(url, headers=headers)
+        cleared = await client.delete(url, headers=headers)
+
+    assert (uploaded.json()["width"], uploaded.json()["height"]) == (20, 40)
+    assert [a["id"] for a in listed.json()] == [uploaded.json()["id"]]
+    assert cleared.status_code == 204
+    assert runtime.attachments.resolve("s1", uploaded.json()["id"]) is None
+    assert (runtime.settings.attachments_dir / "s1" / "_pictures").is_dir()

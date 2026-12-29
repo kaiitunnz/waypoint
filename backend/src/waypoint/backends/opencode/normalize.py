@@ -29,6 +29,7 @@ from waypoint.backends.events import (
 )
 from waypoint.backends.opencode.forms import Form
 from waypoint.backends.opencode.sessions import Permission
+from waypoint.backends.pictures import InlinePicture, data_url_picture
 from waypoint.questions import ASK_QUESTION_CLOSED, QuestionCloseReason
 from waypoint.schemas import EventKind, SessionStatus
 
@@ -124,6 +125,7 @@ def tool_result(
         text = f"Error: {message or 'Unknown error'}"
     else:
         text = f"Result for {shown}:\n{_content_text(content)}"
+    pictures = _content_pictures(content)
     return (
         EventKind.TOOL_RESULT,
         text,
@@ -137,6 +139,7 @@ def tool_result(
             "tool_input": _tool_input(name, raw_input),
             "is_error": failed,
             **({} if failed else _diff_metadata("applied", files)),
+            **({"capture_pictures": pictures} if pictures else {}),
         },
     )
 
@@ -415,6 +418,21 @@ def _content_text(content: Any) -> str:
             text += "\n"
         text += str(block.get("text") or "")
     return text
+
+
+def _content_pictures(content: Any) -> list[InlinePicture]:
+    """The pictures among a tool's content blocks, which the runtime saves."""
+    pictures: list[InlinePicture] = []
+    for block in content if isinstance(content, list) else ():
+        if not isinstance(block, dict) or block.get("type") != "file":
+            continue
+        name = block.get("name")
+        picture = data_url_picture(
+            block.get("uri"), name if isinstance(name, str) else None
+        )
+        if picture and picture.mime.startswith("image/"):
+            pictures.append(picture)
+    return pictures
 
 
 def _diff_metadata(phase: DiffPhase, files: Any) -> dict[str, Any]:

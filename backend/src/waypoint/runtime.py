@@ -54,6 +54,7 @@ from waypoint.backends.base import (
     DefaultConfigDirProviding,
     FreshThreadRestarting,
     InPlaceSwitchBack,
+    ResultPictures,
     ShellCommands,
     ShellOutputUnavailable,
     SwitchBackOutcome,
@@ -68,6 +69,7 @@ from waypoint.backends.events import (
     USER_SHELL_SENT_KEY,
     USER_SHELL_UNSEEN_KEY,
 )
+from waypoint.backends.pictures import InlinePicture, PictureSplit
 from waypoint.backends.plugin_config import AccountProfileConfig
 from waypoint.backends.tmux.adapter import TmuxAdapter, TmuxError
 from waypoint.backends.tmux.normalize import (
@@ -106,6 +108,7 @@ from waypoint.notifications import (
 from waypoint.pending_asks import PendingAskFeed
 from waypoint.pending_questions import PendingQuestionTracker
 from waypoint.perf import debug_timer
+from waypoint.pictures import read_picture_info, run_picture_work
 from waypoint.plugin_availability import PluginAvailability
 from waypoint.presets import PresetManager
 from waypoint.restores import RestoreCoordinator
@@ -481,11 +484,16 @@ def _capture_origin(raw: Any) -> AttachmentOrigin | None:
 def _append_attachments(
     metadata: dict[str, Any], specs: Sequence[AttachmentSpec]
 ) -> None:
+    """Add ``specs`` to the event's attachments, each id once, in a list of its own."""
     if not specs:
         return
-    metadata.setdefault("attachments", []).extend(
-        spec.model_dump(mode="json") for spec in specs
-    )
+    attachments = list(metadata.get("attachments", []))
+    held = {attachment["id"] for attachment in attachments}
+    for spec in specs:
+        if spec.id not in held:
+            held.add(spec.id)
+            attachments.append(spec.model_dump(mode="json"))
+    metadata["attachments"] = attachments
 
 
 def _encode_history_cursor(key: tuple[str, str]) -> str:
@@ -549,6 +557,9 @@ class SessionRuntime:
         # switch is a terminate→restore sequence that must not interleave with
         # another switch/reattach/terminate on the same session).
         self._session_locks: dict[str, asyncio.Lock] = {}
+        # Each session's agent, where its tool results can hold pictures.
+        self._result_pictures: dict[str, ResultPictures | None] = {}
+        self._thumbnail_jobs: dict[tuple[str, str, int], asyncio.Task[Path | None]] = {}
         # Resolved remote ``$HOME`` (or ``~user``) per (target id, tilde prefix),
         # so ``_apply_account_profile_env`` can expand a ``~``-relative remote
         # config_dir without an SSH round-trip on its own (synchronous) path.
@@ -4478,6 +4489,7 @@ class SessionRuntime:
         # Drop the per-session lock along with the record so the registry
         # doesn't grow unbounded over a long-lived server's session churn.
         self._session_locks.pop(session_id, None)
+        self._result_pictures.pop(session_id, None)
         self.session_presence.drop_session(session_id)
         self.context_watch.forget(session_id)
         if session.worktree_path is not None:
@@ -5635,9 +5647,14 @@ class SessionRuntime:
         if not enabled:
             return 0
         try:
-            events = await reader()
-            for event in events:
-                await self._run_capture_sinks(session_id, event.metadata)
+            events: list[EventRecord] = []
+            for event in await reader():
+                metadata = dict(event.metadata)
+                text = self._take_pictures(session_id, event.kind, event.text, metadata)
+                await self._run_capture_sinks(session_id, metadata)
+                events.append(
+                    event.model_copy(update={"text": text, "metadata": metadata})
+                )
         except Exception:
             log.exception("failed to import thread history for %s", session_id)
             await self._record_system_event(
@@ -6551,6 +6568,7 @@ class SessionRuntime:
         status: SessionStatus | None,
     ) -> None:
         """``status=None`` keeps the session's status as stored at insert time."""
+        text = self._take_pictures(session_id, kind, text, metadata)
         await self._run_capture_sinks(session_id, metadata)
         status, awaiting = self.questions.settle_idle(
             session_id, status, metadata.get("tool_use_id")
@@ -6601,10 +6619,202 @@ class SessionRuntime:
             ("capture_host_files", self._capture_host_files),
             ("capture_host_text", self._capture_host_text),
             ("capture_inline_blobs", self._capture_inline_blobs),
+            ("capture_pictures", self._capture_pictures),
+            ("capture_host_pictures", self._capture_host_pictures),
         ):
             raw = metadata.pop(key, None)
             if isinstance(raw, list) and raw:
                 await sink(session_id, raw, metadata, origin)
+
+    def _split_pictures(
+        self, session_id: str, text: str, metadata: dict[str, Any]
+    ) -> PictureSplit | None:
+        """An event with the pictures its agent's tool results hold taken out."""
+        if "payload" not in metadata:
+            return None
+        if session_id not in self._result_pictures:
+            session = self.storage.get_session(session_id)
+            if session is None:
+                return None
+            try:
+                agent = self.registry.get(session.backend)
+            except KeyError:
+                return None
+            self._result_pictures[session_id] = (
+                agent if isinstance(agent, ResultPictures) else None
+            )
+        reader = self._result_pictures[session_id]
+        if reader is None:
+            return None
+        try:
+            return reader.split_result_pictures(text, metadata)
+        except Exception:
+            # The event is worth more than its pictures.
+            log.warning("cannot read an event of %s", session_id, exc_info=True)
+            return None
+
+    def _take_pictures(
+        self,
+        session_id: str,
+        kind: EventKind,
+        text: str,
+        metadata: dict[str, Any],
+    ) -> str:
+        """Take the pictures out of a new event, leaving a result's for the capture
+        sinks, and return its text."""
+        split = self._split_pictures(session_id, text, metadata)
+        if split is None:
+            return text
+        metadata.update(split.metadata)
+        # A call that repeats its result's pictures only loses them.
+        if kind != EventKind.TOOL_CALL:
+            metadata["capture_pictures"] = split.pictures
+        return split.text
+
+    async def events_for_client(
+        self, session_id: str, events: list[EventRecord]
+    ) -> list[EventRecord]:
+        """Stored ``events`` as a client gets them. The pictures an older one holds
+        are saved as its attachments and left out of it; the row stays as it is."""
+        splits = {
+            index: split
+            for index, event in enumerate(events)
+            if (split := self._split_pictures(session_id, event.text, event.metadata))
+        }
+        if not splits:
+            return events
+
+        def persist() -> dict[int, list[AttachmentSpec]]:
+            return {
+                index: self._persist_pictures(session_id, split.pictures)
+                for index, split in splits.items()
+                if events[index].kind != EventKind.TOOL_CALL
+            }
+
+        specs = await asyncio.to_thread(persist)
+        # A delete that ran meanwhile must not leave what was just written.
+        if self.storage.get_session(session_id) is None:
+            self.attachments.discard(session_id)
+        served = list(events)
+        for index, split in splits.items():
+            metadata = dict(split.metadata)
+            _append_attachments(metadata, specs.get(index, []))
+            served[index] = events[index].model_copy(
+                update={"text": split.text, "metadata": metadata}
+            )
+        return served
+
+    async def clone_transcript(
+        self, source_session_id: str, target_session_id: str
+    ) -> None:
+        """Give a fork its source's events and the files they name. A fork whose
+        files cannot all be copied still has its transcript."""
+        # The rows first: a file is saved before the event naming it is stored, so
+        # the copy that follows misses none of theirs.
+        self.storage.clone_events(source_session_id, target_session_id)
+        try:
+            await asyncio.to_thread(
+                self.attachments.copy_session, source_session_id, target_session_id
+            )
+        except OSError:
+            log.warning(
+                "cannot copy the attachments of %s to %s",
+                source_session_id,
+                target_session_id,
+                exc_info=True,
+            )
+
+    async def attachment_thumbnail(
+        self, session_id: str, attachment_id: str, size: int
+    ) -> Path | None:
+        """An image attachment's thumbnail. Requests for one being written share
+        the work."""
+        if cached := self.attachments.cached_thumbnail(session_id, attachment_id, size):
+            return cached
+        key = (session_id, attachment_id, size)
+        job = self._thumbnail_jobs.get(key)
+        if job is None:
+            job = asyncio.create_task(
+                run_picture_work(
+                    self.attachments.thumbnail, session_id, attachment_id, size
+                )
+            )
+            self._thumbnail_jobs[key] = job
+            job.add_done_callback(lambda _: self._thumbnail_jobs.pop(key, None))
+        return await asyncio.shield(job)
+
+    async def _capture_pictures(
+        self,
+        session_id: str,
+        pictures: list[Any],
+        metadata: dict[str, Any],
+        origin: AttachmentOrigin | None,
+    ) -> None:
+        """Save the pictures a tool result held as attachments of its event."""
+        specs = await asyncio.to_thread(self._persist_pictures, session_id, pictures)
+        _append_attachments(metadata, specs)
+
+    async def _capture_host_pictures(
+        self,
+        session_id: str,
+        paths: list[Any],
+        metadata: dict[str, Any],
+        origin: AttachmentOrigin | None,
+    ) -> None:
+        """Save the picture files a tool opened, kept like those a result holds."""
+        session = self.storage.get_session(session_id)
+        # A remote session's paths are not this host's.
+        if session is None or session.launch_target_id is not None:
+            return
+        specs = await asyncio.to_thread(
+            self._persist_host_pictures,
+            session_id,
+            self._session_base(session_id),
+            paths,
+        )
+        _append_attachments(metadata, specs)
+
+    def _persist_host_pictures(
+        self, session_id: str, base: str | None, raw_paths: list[Any]
+    ) -> list[AttachmentSpec]:
+        pictures: list[InlinePicture] = []
+        for path in self._iter_host_paths(base, raw_paths, tag="capture_host_pictures"):
+            try:
+                data = path.read_bytes()
+            except OSError:
+                log.warning("cannot read %s", path, exc_info=True)
+                continue
+            if info := read_picture_info(data):
+                encoded = base64.b64encode(data).decode("ascii")
+                pictures.append(InlinePicture(encoded, info.mime, path.name))
+        return self._persist_pictures(session_id, pictures)
+
+    def _persist_pictures(
+        self, session_id: str, pictures: list[Any]
+    ) -> list[AttachmentSpec]:
+        """Save each picture, skipping one that is too large or does not decode.
+        Blocking; run off the event loop."""
+        max_bytes = self.settings.max_upload_bytes
+        out: list[AttachmentSpec] = []
+        for picture in pictures:
+            if not isinstance(picture, InlinePicture):
+                continue
+            # Four characters of base64 hold three bytes.
+            if len(picture.encoded) // 4 * 3 > max_bytes:
+                log.warning("a picture of %s exceeds %d bytes", session_id, max_bytes)
+                continue
+            try:
+                out.append(
+                    self.attachments.save_picture(
+                        session_id,
+                        encoded=picture.encoded,
+                        mime=picture.mime,
+                        filename=picture.filename,
+                    )
+                )
+            except (OSError, ValueError):
+                log.warning("cannot keep a picture of %s", session_id, exc_info=True)
+        return out
 
     async def _capture_host_files(
         self,

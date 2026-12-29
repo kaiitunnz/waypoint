@@ -1242,6 +1242,15 @@ class CodexAppServerAdapter:
             apply_async_question(metadata, item)
         metadata.update(rendered.metadata)
         item_id = metadata.get("item_id")
+        # A viewed image is only a path on the item. Read it while it is what
+        # the agent saw; an import or an older event does not.
+        if (
+            method == "item/completed"
+            and isinstance(item, dict)
+            and item.get("type") == "imageView"
+            and isinstance(item.get("path"), str)
+        ):
+            metadata["capture_host_pictures"] = [item["path"]]
         self._mark_user_shell(state, method, item, item_id, metadata)
         if kind == EventKind.TOOL_RESULT and method in TOOL_RESULT_DELTA_METHODS:
             if isinstance(item_id, str):

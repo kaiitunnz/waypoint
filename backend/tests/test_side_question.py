@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 import waypoint.backends.claude_code.side_question as sq_module
+from waypoint.attachments import AttachmentStore
 from waypoint.backends.claude_code.plugin import ClaudeCodePlugin
 from waypoint.backends.claude_code.side_question import (
     MAX_ATTEMPTS,
@@ -58,8 +59,11 @@ class _FakeBroadcast:
 class _FakeRuntime:
     """Minimal SessionRuntime stub: real Storage, fake broadcast."""
 
+    clone_transcript = SessionRuntime.clone_transcript
+
     def __init__(self, storage: Storage) -> None:
         self.storage = storage
+        self.attachments = AttachmentStore(storage.database_path.parent / "blobs")
         self.broadcast = _FakeBroadcast()
         self._launch_targets: dict[str, Any] = {}
         # (session_id, kind, text) for events emitted via the runtime hooks.

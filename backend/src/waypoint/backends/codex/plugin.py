@@ -57,6 +57,7 @@ from waypoint.backends.codex.permission_modes import (
     CODEX_PLAN_MODE,
     codex_turn_params_for,
 )
+from waypoint.backends.codex.pictures import split_result_pictures
 from waypoint.backends.codex.questions import build_reply
 from waypoint.backends.codex.rate_limits import (
     codex_auth_present,
@@ -75,6 +76,7 @@ from waypoint.backends.codex.subagents import (
 )
 from waypoint.backends.codex.transport import input_http_error
 from waypoint.backends.completions import static_slash_completions
+from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import (
     AccountProfileConfig,
     PluginConfig,
@@ -903,6 +905,11 @@ class CodexPlugin(DefaultLaunchContract):
     def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark:
         return stream_mark(metadata)
 
+    def split_result_pictures(
+        self, text: str, metadata: Mapping[str, Any]
+    ) -> PictureSplit | None:
+        return split_result_pictures(text, metadata)
+
     async def maybe_handle_input(
         self,
         runtime: "SessionRuntime",
@@ -1135,7 +1142,7 @@ class CodexPlugin(DefaultLaunchContract):
             account_profile_label=session.account_profile_label,
         )
         runtime.storage.create_session(new_session)
-        runtime.storage.clone_events(session.id, new_session_id)
+        await runtime.clone_transcript(session.id, new_session_id)
         await self._register_rate_limit_probe(
             runtime,
             new_session_id,

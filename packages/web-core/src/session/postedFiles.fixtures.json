@@ -1,0 +1,46 @@
+{
+  "id": 7,
+  "session_id": "s1",
+  "ts": "2026-12-29T12:00:00Z",
+  "kind": "tool_call",
+  "sequence": 7,
+  "text": "SendUserFile\n{\n  \"files\": [\n    \"chart.png\",\n    \"report.pdf\"\n  ],\n  \"caption\": \"After the fix\"\n}",
+  "metadata": {
+    "method": "waypoint.posted_files",
+    "item_id": "posted-files-0",
+    "tool_use_id": "posted-files-0",
+    "tool_name": "SendUserFile",
+    "payload": {
+      "type": "tool_use",
+      "id": "posted-files-0",
+      "name": "SendUserFile",
+      "input": {
+        "files": ["chart.png", "report.pdf"],
+        "caption": "After the fix"
+      }
+    },
+    "attachments": [
+      {
+        "id": "attachment-0",
+        "filename": "chart.png",
+        "mime": "image/png",
+        "size": 0,
+        "kind": "image",
+        "origin": null,
+        "width": 40,
+        "height": 30
+      },
+      {
+        "id": "attachment-1",
+        "filename": "report.pdf",
+        "mime": "application/pdf",
+        "size": 0,
+        "kind": "file",
+        "origin": null,
+        "width": null,
+        "height": null
+      }
+    ],
+    "version": 1
+  }
+}

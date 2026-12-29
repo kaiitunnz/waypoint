@@ -38,6 +38,7 @@ from waypoint.backends.account_profiles import (
 )
 from waypoint.backends.base import (
     PaneTypedInput,
+    ShellSessionLookup,
     TerminalAppearance,
     TerminalAppearanceResolving,
 )
@@ -73,7 +74,7 @@ from waypoint.recurrence import (
     next_occurrences,
     resolve_recurrence_base,
 )
-from waypoint.runtime import SessionRuntime
+from waypoint.runtime import PostedFile, SessionRuntime
 from waypoint.schemas import (
     AccountProbeResult,
     AssistantAttachRequest,
@@ -108,6 +109,7 @@ from waypoint.schemas import (
     ManagerTicketSortDirection,
     ManagerTicketState,
     MeResponse,
+    PostedFilesResponse,
     ProfileDoctorReport,
     ScheduledMessageCreateRequest,
     ScheduleLaunchRequest,
@@ -137,6 +139,7 @@ from waypoint.schemas import (
     SessionTagsUpdateRequest,
     SessionTitleRequest,
     ShellInputRequest,
+    ShellSessionResponse,
     TaskDockDismissRequest,
     TicketCreateRequest,
     TicketTransitionRequest,
@@ -188,6 +191,10 @@ log = logging.getLogger("waypoint.api")
 
 # A picture at an attachment URL never changes: its id is new, or a digest of it.
 _IMMUTABLE = "private, max-age=31536000, immutable"
+# The most files one ``post-files`` command takes.
+MAX_POSTED_FILES = 20
+# The longest caption, in characters, one ``post-files`` command takes.
+MAX_CAPTION_CHARS = 2000
 
 
 def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
@@ -483,6 +490,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "backends": _backend_descriptors(context.runtime.registry, context.settings)
         }
+
+    @app.get("/api/backends/{backend}/shell-sessions/{native_id}")
+    async def shell_session(
+        backend: str,
+        native_id: str,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> ShellSessionResponse:
+        registry = context.runtime.registry
+        plugin = registry.get(backend) if registry.has_backend(backend) else None
+        session_id = (
+            plugin.session_for_shell(native_id)
+            if isinstance(plugin, ShellSessionLookup)
+            else None
+        )
+        if session_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="no session runs that shell",
+            )
+        return ShellSessionResponse(session_id=session_id)
 
     @app.get("/api/notifications/status", response_model=NotificationStatus)
     async def notifications_status(
@@ -863,6 +890,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if pin:
             context.runtime.attachments.mark_pinned(session_id, [spec.id])
         return spec.model_dump(mode="json")
+
+    @app.post("/api/sessions/{session_id}/posted-files")
+    async def post_files(
+        session_id: str,
+        _: Annotated[str, Depends(token_dependency())],
+        files: Annotated[list[UploadFile], File()],
+        caption: Annotated[str, Form()] = "",
+    ) -> PostedFilesResponse:
+        # Every check comes before anything is stored.
+        session = context.runtime.get_session(session_id)
+        if len(files) > MAX_POSTED_FILES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"at most {MAX_POSTED_FILES} files in one post",
+            )
+        caption = caption.strip()
+        if len(caption) > MAX_CAPTION_CHARS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"the caption is over {MAX_CAPTION_CHARS} characters",
+            )
+        max_bytes = context.settings.max_upload_bytes
+        for file in files:
+            if (file.size or 0) > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail=f"{file.filename} exceeds {max_bytes} byte limit",
+                )
+        specs = await context.runtime.post_files(
+            session_id,
+            [
+                PostedFile(file.filename or "file", file.content_type, file.file)
+                for file in files
+            ],
+            caption or None,
+        )
+        capabilities = context.runtime.registry.capabilities_for(session)
+        return PostedFilesResponse(
+            attachments=specs, shown_in_chat=not capabilities.live_terminal
+        )
 
     @app.get("/api/sessions/{session_id}/attachments")
     async def list_attachments(

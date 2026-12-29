@@ -233,6 +233,7 @@ class OpenCodePlugin(DefaultLaunchContract):
         slash_commands=OPENCODE_SLASH_COMMANDS,
         badges={"glyph": "O", "color": "#cbd5e1"},
         cli_binary="opencode",
+        shell_session_env_var="OPENCODE_SESSION_ID",
         target_aliases=("opencode",),
     )
 
@@ -719,6 +720,12 @@ class OpenCodePlugin(DefaultLaunchContract):
         existing = self._reconnect_tasks.get(key)
         if existing is not None and not existing.done():
             existing.cancel()
+
+    def session_for_shell(self, native_id: str) -> str | None:
+        for adapter in self._adapters.values():
+            if (session_id := adapter.waypoint_session_id(native_id)) is not None:
+                return session_id
+        return None
 
     def native_thread_id(self, session: SessionRecord) -> str | None:
         # OpenCode keys its native conversation id as ``opencode_session_id``.

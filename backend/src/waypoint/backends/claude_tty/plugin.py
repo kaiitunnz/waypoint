@@ -982,6 +982,14 @@ class ClaudeTtyPlugin:
                 return thread, copy if copy and thread == copy.thread else None
         return None, None
 
+    async def settle_transcript(self, session_id: str) -> None:
+        if run := self._tailers.get(session_id):
+            # A caller gives up by cancelling, which ``wait`` does not pass on to
+            # the tailer's task.
+            await asyncio.wait(
+                [run.tailer.next_read(), run.task], return_when=asyncio.FIRST_COMPLETED
+            )
+
     def expected_interrupt(self, session_id: str) -> ExpectedInterrupt | None:
         run = self._tailers.get(session_id)
         return run.tailer.expected_interrupt if run else None

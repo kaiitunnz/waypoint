@@ -347,6 +347,17 @@ class ResultPictures(Protocol):
 
 
 @runtime_checkable
+class ShellSessionLookup(Protocol):
+    """An agent whose sessions share one process, so their shells name the
+    agent's own session id (``shell_session_env_var``) and not Waypoint's."""
+
+    def session_for_shell(self, native_id: str) -> str | None:
+        """The session of a shell that names ``native_id``, a subagent's shell
+        counting as its session's, or ``None``."""
+        ...
+
+
+@runtime_checkable
 class DefaultConfigDirProviding(Protocol):
     """An agent that knows its local config directory when no env override exists."""
 

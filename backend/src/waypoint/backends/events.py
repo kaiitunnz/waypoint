@@ -1,3 +1,4 @@
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -228,3 +229,31 @@ def user_shell_result(
     if duration_ms is not None:
         metadata["duration_ms"] = duration_ms
     return output, metadata
+
+
+# Claude Code's ``SendUserFile``, the tool name the apps draw as sent files.
+SENT_FILES_TOOL = "SendUserFile"
+# ``metadata["method"]`` of the event for one ``post-files`` command. No tool ran,
+# so it is not counted as a tool call.
+POSTED_FILES_METHOD = "waypoint.posted_files"
+
+
+def posted_files_event(
+    item_id: str, filenames: list[str], caption: str | None
+) -> tuple[str, dict[str, Any]]:
+    """The text and metadata of the event for one post of ``filenames``."""
+    tool_input: dict[str, Any] = {"files": filenames}
+    if caption:
+        tool_input["caption"] = caption
+    return f"{SENT_FILES_TOOL}\n{json.dumps(tool_input, indent=2)}", {
+        "method": POSTED_FILES_METHOD,
+        "item_id": item_id,
+        "tool_use_id": item_id,
+        "tool_name": SENT_FILES_TOOL,
+        "payload": {
+            "type": "tool_use",
+            "id": item_id,
+            "name": SENT_FILES_TOOL,
+            "input": tool_input,
+        },
+    }

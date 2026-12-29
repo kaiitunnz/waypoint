@@ -124,6 +124,12 @@ class TransportAdapter(ABC):
         transport overrides this; the pending-asks feed lists only these."""
         return ()
 
+    async def settle_transcript(self, session: SessionRecord) -> None:
+        """Store what the agent has recorded so far, ahead of an event Waypoint
+        adds itself. A transport that tails a transcript overrides this. The
+        caller cancels it if it takes too long."""
+        return None
+
     async def input_blocked(self, session: SessionRecord) -> bool:
         """Whether a dialog on the session would capture sent input."""
         return False

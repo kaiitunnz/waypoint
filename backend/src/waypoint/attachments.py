@@ -6,6 +6,7 @@ import mimetypes
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 from collections.abc import Sequence
@@ -141,18 +142,26 @@ def _write_unique(session_dir: Path, name: str, data: bytes) -> str:
     """Write ``data`` under ``name`` in ``session_dir``, suffixing `` (1)``,
     `` (2)`` … on collision, and return the stored filename. Uses exclusive
     create so two concurrent uploads of the same name never clobber each other.
+    A write that fails leaves no file.
     """
     stem, suffix = Path(name).stem, Path(name).suffix
     candidate = name
     counter = 1
     while True:
+        path = session_dir / candidate
         try:
-            with (session_dir / candidate).open("xb") as handle:
-                handle.write(data)
-            return candidate
+            handle = path.open("xb")
         except FileExistsError:
             candidate = f"{stem} ({counter}){suffix}"
             counter += 1
+            continue
+        try:
+            with handle:
+                handle.write(data)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return candidate
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
@@ -228,6 +237,8 @@ class AttachmentStore:
 
     def __init__(self, root: Path) -> None:
         self._root = root
+        # Serialises each id index's read and rewrite across threads.
+        self._index_lock = threading.Lock()
 
     def _session_dir(self, session_id: str) -> Path:
         return self._root / _sanitize_component(session_id, fallback="session")
@@ -247,24 +258,30 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         session_dir.mkdir(parents=True, exist_ok=True)
         stored_name = _write_unique(session_dir, clean_name, data)
-        kind = _kind_for(mime)
-        info = read_picture_info(data) if kind == AttachmentKind.IMAGE else None
-        spec = AttachmentSpec(
-            id=attachment_id,
-            # The de-duplicated on-disk name, so the filename shown/downloaded
-            # matches the stored blob and colliding uploads never share a name.
-            filename=stored_name,
-            mime=mime,
-            size=len(data),
-            kind=kind,
-            origin=origin,
-            width=info.width if info else None,
-            height=info.height if info else None,
-        )
-        sidecar = {**spec.model_dump(mode="json"), "stored_name": stored_name}
-        (session_dir / f"{attachment_id}.json").write_text(
-            json.dumps(sidecar), encoding="utf-8"
-        )
+        try:
+            kind = _kind_for(mime)
+            info = read_picture_info(data) if kind == AttachmentKind.IMAGE else None
+            spec = AttachmentSpec(
+                id=attachment_id,
+                # The de-duplicated on-disk name, so the filename shown/downloaded
+                # matches the stored blob and colliding uploads never share a name.
+                filename=stored_name,
+                mime=mime,
+                size=len(data),
+                kind=kind,
+                origin=origin,
+                width=info.width if info else None,
+                height=info.height if info else None,
+            )
+            sidecar = {**spec.model_dump(mode="json"), "stored_name": stored_name}
+            _write_atomic(
+                session_dir / f"{attachment_id}.json",
+                json.dumps(sidecar).encode("utf-8"),
+            )
+        except BaseException:
+            # Without its sidecar the blob is not listed and no sweep takes it.
+            (session_dir / stored_name).unlink(missing_ok=True)
+            raise
         return spec
 
     def save_picture(
@@ -451,10 +468,9 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         if not session_dir.is_dir():
             return
-        remaining = self._read_id_index(session_dir, _PINNED_INDEX) - ids
-        (session_dir / _PINNED_INDEX).write_text(
-            json.dumps(sorted(remaining)), encoding="utf-8"
-        )
+        with self._index_lock:
+            remaining = self._read_id_index(session_dir, _PINNED_INDEX) - ids
+            self._write_id_index(session_dir, _PINNED_INDEX, remaining)
 
     def mark_inbox_references(
         self, session_id: str, item_id: str, attachment_ids: list[str]
@@ -635,8 +651,9 @@ class AttachmentStore:
     def _write_owner_refs(
         self, session_dir: Path, index_name: str, index: dict[str, list[str]]
     ) -> None:
-        (session_dir / index_name).write_text(
-            json.dumps(index, sort_keys=True), encoding="utf-8"
+        _write_atomic(
+            session_dir / index_name,
+            json.dumps(index, sort_keys=True).encode("utf-8"),
         )
 
     def sweep(self, session_id: str, ttl_seconds: float) -> int:
@@ -677,11 +694,15 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         if not session_dir.is_dir():
             return
-        current = self._read_id_index(session_dir, index_name)
-        current.update(ids)
-        (session_dir / index_name).write_text(
-            json.dumps(sorted(current)), encoding="utf-8"
-        )
+        with self._index_lock:
+            current = self._read_id_index(session_dir, index_name)
+            current.update(ids)
+            self._write_id_index(session_dir, index_name, current)
+
+    def _write_id_index(
+        self, session_dir: Path, index_name: str, ids: set[str]
+    ) -> None:
+        _write_atomic(session_dir / index_name, json.dumps(sorted(ids)).encode("utf-8"))
 
     def _read_id_index(self, session_dir: Path, index_name: str) -> set[str]:
         try:

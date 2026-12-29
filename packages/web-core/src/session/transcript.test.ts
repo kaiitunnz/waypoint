@@ -141,6 +141,16 @@ describe("buildTranscriptItems", () => {
     ]);
   });
 
+  it("pairs a result with its call across a sent-files card", () => {
+    const items = buildTranscriptItems([call(1, "a"), call(2, "f", "SendUserFile"), result(3, "a")]);
+    expect(shape(items)).toEqual([{ tool_run: ["pair:a"] }, "pair:f"]);
+    const [run] = items;
+    if (run.kind !== "tool_run") throw new Error("expected a run");
+    const [step] = run.items;
+    if (step.kind !== "pair") throw new Error("expected a pair");
+    expect(step.pair.result?.sequence).toBe(3);
+  });
+
   it("normalises tool name aliases before deciding a card is standalone", () => {
     const items = buildTranscriptItems([call(1, "q", "default_api:askuserquestion")]);
     expect(shape(items)).toEqual(["pair:q"]);

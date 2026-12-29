@@ -299,7 +299,7 @@ export interface SessionRecord {
 
 export type AttachmentKind = "image" | "file";
 
-export type AttachmentOrigin = "task_output";
+export type AttachmentOrigin = "task_output" | "tool_result";
 
 export interface AttachmentSpec {
   id: string;

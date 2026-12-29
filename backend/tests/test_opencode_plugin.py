@@ -99,9 +99,6 @@ class _Storage:
     def restore_status(self, session: SessionRecord) -> None:
         self.update_session(session.id, status=session.status)
 
-    def clone_events(self, _source_id: str, _target_id: str) -> None:
-        return None
-
     def list_approval_events(self, _session_id: str) -> list[EventRecord]:
         return self.approval_events
 
@@ -121,6 +118,7 @@ def _runtime(*sessions: SessionRecord, **extra: Any) -> Any:
         _record_system_event=AsyncMock(),
         _record_user_event=AsyncMock(),
         _emit_adapter_event=AsyncMock(),
+        clone_transcript=AsyncMock(),
         get_session=lambda session_id: storage.sessions[session_id],
         broadcast_session_list=AsyncMock(),
         questions=MagicMock(reconcile=AsyncMock()),
@@ -1014,8 +1012,9 @@ async def test_fork_writes_the_modes_rules_and_keeps_plan_state(
     build = AsyncMock(return_value=adapter)
     cast(Any, plugin)._get_or_create_adapter = build
 
+    runtime = _runtime(session)
     forked = await plugin.fork_session(
-        _runtime(session),
+        runtime,
         session,
         new_session_id="forked",
         title="Forked",
@@ -1023,6 +1022,7 @@ async def test_fork_writes_the_modes_rules_and_keeps_plan_state(
         structured_log=tmp_path / "events.jsonl",
     )
 
+    runtime.clone_transcript.assert_awaited_once_with(session.id, "forked")
     adapter.fork_session.assert_awaited_once_with("forked", "ses_parent", ASK)
     adapter.set_pre_plan_mode.assert_called_once_with("forked", "allow")
     assert forked.transport_state == {

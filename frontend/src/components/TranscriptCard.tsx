@@ -12,7 +12,7 @@ import {
   humaniseBackend,
   type BackendCatalog,
 } from "@waypoint/web-core/backends";
-import { attachmentSpecsFor } from "@waypoint/web-core/attachments";
+import { attachmentSpecsFor, splitToolPictures } from "@waypoint/web-core/attachments";
 import { useReportPreview } from "@waypoint/web-core/hooks/useReportPreview";
 import { BackendModelOption, EventRecord, SessionTransport } from "@waypoint/web-core/types";
 import {
@@ -578,6 +578,7 @@ function ToolDisclosure({
       [event],
       event.kind === "tool_result" ? "applied" : "proposed",
     );
+  const { files, pictures } = splitToolPictures(attachmentSpecsFor(event));
   return (
     <details className={`panel transcript codex ${event.kind} tool-disclosure`}>
       <summary className="transcript-summary">
@@ -590,13 +591,14 @@ function ToolDisclosure({
           <span className="role-time">{formatEventTime(event.ts)}</span>
         </div>
         {preview ? <p className="transcript-preview">{preview}</p> : null}
-        <MessageAttachments specs={attachmentSpecsFor(event)} />
+        <MessageAttachments specs={files} />
       </summary>
       {diffPreview ? (
         <DiffPreview preview={diffPreview} onOpenWorkspaceFile={onOpenWorkspaceFile} />
       ) : (
         <pre className={bodyClassName}>{event.text}</pre>
       )}
+      <MessageAttachments specs={pictures} />
     </details>
   );
 }
@@ -630,6 +632,7 @@ function ToolPairCard({
     (call ? previewForToolEvent(call, tool.label) : null) ||
     (result ? previewForToolEvent(result, tool.label) : null) ||
     "tool call";
+  const { files, pictures } = splitToolPictures(toolPairAttachments(pair));
   return (
     <details className="panel transcript codex tool_pair tool-disclosure">
       <summary className="transcript-summary">
@@ -642,7 +645,7 @@ function ToolPairCard({
           <span className="role-time">{formatEventTime(pair.ts)}</span>
         </div>
         {summary ? <p className="transcript-preview">{summary}</p> : null}
-        <MessageAttachments specs={toolPairAttachments(pair)} />
+        <MessageAttachments specs={files} />
       </summary>
       <div className="tool-pair-body">
         {diffPreview ? (
@@ -667,6 +670,7 @@ function ToolPairCard({
             )}
           </>
         )}
+        <MessageAttachments specs={pictures} />
       </div>
     </details>
   );

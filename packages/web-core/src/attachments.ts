@@ -6,6 +6,14 @@ export function attachmentSpecsFor(event: EventRecord): AttachmentSpec[] {
   return Array.isArray(raw) ? (raw as AttachmentSpec[]) : [];
 }
 
+// An event's attachments: the files it names, and the pictures its tool results held.
+export function splitToolPictures(specs: AttachmentSpec[]): { files: AttachmentSpec[]; pictures: AttachmentSpec[] } {
+  return {
+    files: specs.filter((spec) => spec.origin !== "tool_result"),
+    pictures: specs.filter((spec) => spec.origin === "tool_result"),
+  };
+}
+
 // Human-readable byte size, e.g. "812 B", "2.4 MB".
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

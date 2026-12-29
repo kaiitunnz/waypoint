@@ -7,12 +7,12 @@
   var statusSeq = 0;          // drops stale/overlapping poll responses
 
   // The server's `ops` are the single source of truth for what is running and
-  // for results; the client never invents them. Keyed by lane
-  // ("backend" / "frontend" / "all"): backend and frontend are independent, so
-  // each gets its own toast and seen-timestamp; "all" (and redeploy) holds both.
-  //   running  — lanes the latest poll reports running
-  //   pending  — lanes we just fired, awaiting the server's reflection; this
-  //              alone disables buttons so a second click can't race a poll
+  // for results; the client never invents them. Each key gets its own toast and
+  // seen-timestamp.
+  //   running  — keys the latest poll reports running
+  //   pending  — starts and restarts we just fired, awaiting the server's
+  //              reflection; this alone disables buttons so a second click
+  //              can't race a poll
   //   seenTs   — last terminal ts already surfaced, so a stale result on the
   //              daemon at load (or one already shown) never re-pops
   var running = {};
@@ -81,40 +81,27 @@
     $("beatTxt").textContent = live ? "live" : "offline";
   }
 
-  // ── busy lanes (a lane is busy if fired-but-unconfirmed or server-running) ──
+  // ── busy (fired-but-unconfirmed or server-running) ──
   function active(key) { return !!pending[key] || !!running[key]; }
   function anyActive() {
     for (var k in pending) if (pending[k]) return true;
     for (var k in running) if (running[k]) return true;
     return false;
   }
-  // The preview shares the frontend lane server-side, so an op on either
-  // frontend service holds both cards.
-  function laneOf(key) { return key === "frontend-preview" ? "frontend" : key; }
-  function laneActive(lane) {
-    if (active("all")) return true;
-    var keys = Object.keys(pending).concat(Object.keys(running));
-    for (var i = 0; i < keys.length; i++) {
-      if (active(keys[i]) && laneOf(keys[i]) === lane) return true;
-    }
-    return false;
-  }
-  function laneBusy(target) {
-    return target === "all" ? anyActive() : laneActive(laneOf(target));
-  }
+  // One start or restart runs at a time, while a stop is always taken.
   function applyBusy() {
+    var busy = anyActive();
     for (var name in cards) {
       var c = cards[name];
       if (!c.toggle) continue;
-      var d = laneActive(laneOf(name));
-      c.toggle.disabled = d; c.restart.disabled = d;
+      c.restart.disabled = busy;
+      c.toggle.disabled = busy && c.toggle.getAttribute("data-act") !== "stop";
     }
     var rb = document.querySelectorAll(".redeploy button");
-    var anyB = anyActive();           // redeploy needs both lanes free
-    for (var i = 0; i < rb.length; i++) rb[i].disabled = anyB;
+    for (var i = 0; i < rb.length; i++) rb[i].disabled = busy;
   }
 
-  // ── operation toasts (one per lane, running -> ok/failed in place) ──
+  // ── operation toasts (one per key, running -> ok/failed in place) ──
   function showOp(key, kind, label, msg) {
     if (opTimers[key]) { clearTimeout(opTimers[key]); delete opTimers[key]; }
     var el = opEls[key];
@@ -158,7 +145,7 @@
   }
 
   // A one-off toast for a client-side request error (network / 5xx) — same
-  // component, but not tied to a lane's op lifecycle.
+  // component, but not tied to an op's lifecycle.
   function errorToast(label, msg) {
     var el = document.createElement("div");
     el.className = "toast err";
@@ -282,7 +269,7 @@
       var op = list[i];
       if (op.state === "running") {
         next[op.key] = true;
-        delete pending[op.key];       // the server now owns this lane's state
+        delete pending[op.key];       // the server now owns this key's state
         showOp(op.key, "running", opLabel(op), "");
       } else if (!initialized) {
         seenTs[op.key] = op.ts;       // suppress whatever was sitting there at load
@@ -298,16 +285,17 @@
 
   // ── operations ──
   async function doAction(action, target) {
-    if (laneBusy(target)) return;
+    if (action !== "stop" && anyActive()) return;
     if (target === "backend" || target === "all") {
       if (!confirm(action + " " + target + "? This interrupts running sessions."))
         return;
     }
-    fire("/api/action", { action: action, target: target }, target);
+    fire("/api/action", { action: action, target: target },
+         action === "stop" ? null : target);
   }
 
   async function redeploy(channel) {
-    if (anyActive()) return;          // redeploy needs both lanes
+    if (anyActive()) return;
     var what = channel === "current"
       ? "Restart the whole stack from the current checkout?"
       : "Redeploy " + channel + ": pull and restart the whole stack?";
@@ -315,11 +303,11 @@
     fire("/api/redeploy", { channel: channel }, "all");
   }
 
-  // Fire only touches `pending` (to disable the lane immediately) and re-syncs;
+  // Fire only touches `pending` (to disable buttons immediately) and re-syncs;
   // the toast and running state come solely from the poll, so a rejected or
   // failed request can never corrupt a genuinely running op.
   async function fire(path, payload, key) {
-    pending[key] = true; applyBusy();
+    if (key) { pending[key] = true; applyBusy(); }
     try {
       var res = await api(path, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -327,10 +315,9 @@
       });
       if (res.status !== 202) {
         delete pending[key]; applyBusy();
-        if (res.status !== 409) {     // 409 just means a lane is busy; the poll shows it
-          var data = await res.json().catch(function () { return {}; });
-          errorToast("request failed", data.error || ("HTTP " + res.status));
-        }
+        // A 409 names what runs, which a command line may have started.
+        var data = await res.json().catch(function () { return {}; });
+        errorToast("request failed", data.error || ("HTTP " + res.status));
       }
       refreshStatus();
     } catch (e) { delete pending[key]; applyBusy(); }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { FOLLOWING, moved, scrolled, sent, settled, toggled, type Follow } from "@waypoint/web-core/session/follow";
+import { arrivedUnder, coveredTop, FOLLOWING, moved, regained, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "@waypoint/web-core/session/follow";
 import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 
 // How many turns in view are remembered, so one that is replaced or hidden leaves another to hold by.
@@ -10,22 +10,12 @@ const ANCHORS = 6;
 
 const fromEnd = (el: Element) => el.scrollHeight - el.clientHeight - el.scrollTop;
 
-// How long after a cover lifts its scroll position is put back as the view takes its height again.
+// How long after a cover lifts the saved place is reapplied while the view regains its height.
 const RESTORE_MS = 1500;
 
-// Where a view sat: its offset from the top and from the end, and the heights of it and its messages.
-interface Place {
-  follow: Follow;
-  top: number;
-  gap: number;
-  height: number;
-  messages: number;
-}
-
-// A followed view goes back as far from the end as it was, a held one to the same offset.
-function putBack(el: Element, place: Place) {
-  el.scrollTop = place.follow.following ? el.scrollHeight - el.clientHeight - place.gap : place.top;
-}
+const putBack = (el: Element, view: CoveredView) => {
+  el.scrollTop = coveredTop(view, el.scrollHeight, el.clientHeight);
+};
 
 interface ScrollOptions {
   // Something full-screen lies over the transcript. The keyboard it dismisses grows the view, which
@@ -53,11 +43,10 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   const firstKey = useRef<string | null>(null);
   const jumped = useRef(jumps);
   const [away, setAway] = useState(false);
-  const coveredRef = useRef(covered);
-  // Where the view sat when it was covered.
-  const under = useRef<Place | null>(null);
-  // That place, until the view has its height back.
-  const restore = useRef<Place | null>(null);
+  // The view as it was covered, while it is.
+  const under = useRef<CoveredView | null>(null);
+  // That view, once uncovered, until it has its height back.
+  const restore = useRef<CoveredView | null>(null);
 
   const setFollow = useCallback(
     (next: Follow) => {
@@ -93,7 +82,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
 
   const onScroll = useCallback(() => {
     const el = scroller.current;
-    if (!el || coveredRef.current || restore.current) return;
+    if (!el || under.current || restore.current) return;
     const next = scrolled(follow.current, el.scrollTop, fromEnd(el));
     if (next !== follow.current) {
       setFollow(next);
@@ -123,37 +112,37 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     [remember, setFollow],
   );
 
+  const endRestore = useCallback((el: Element) => {
+    restore.current = null;
+    setAway(!follow.current.following && fromEnd(el) > 1);
+  }, []);
+
   // Layout effects run before the cover takes the focus, so this reads the view as it was.
   useLayoutEffect(() => {
     const el = scroller.current;
-    coveredRef.current = covered;
     if (!el) return;
+    const height = messages.current?.offsetHeight ?? 0;
     if (covered) {
       restore.current = null;
-      under.current = { follow: follow.current, top: el.scrollTop, gap: fromEnd(el), height: el.clientHeight, messages: messages.current?.offsetHeight ?? 0 };
+      under.current = { follow: follow.current, top: el.scrollTop, gap: fromEnd(el), height: el.clientHeight, messages: height };
       return;
     }
     const before = under.current;
     under.current = null;
     if (!before) return;
     setFollow(before.follow);
-    const changed = messages.current?.offsetHeight !== before.messages;
-    const grown = el.clientHeight > before.height + 1;
-    // A followed view goes to what arrived under the cover, which nothing else reports.
-    if (changed && before.follow.following) {
+    const move = uncovered(before, el.clientHeight, height);
+    if (move === "leave") return;
+    // Nothing else reports what arrived under the cover.
+    if (move === "end") {
       el.scrollTop = el.scrollHeight;
       return;
     }
-    // Over changed messages, a held view that kept its height is where its turns hold it.
-    if (changed && !grown) return;
     // The view may have been resized or clamped under the cover.
     putBack(el, before);
-    if (!grown) return;
+    if (move === "back") return;
     restore.current = before;
-    const drop = () => {
-      restore.current = null;
-      setAway(!follow.current.following && fromEnd(el) > 1);
-    };
+    const drop = () => endRestore(el);
     const timer = window.setTimeout(drop, RESTORE_MS);
     // A scroll of the person's own takes over.
     el.addEventListener("touchstart", drop, { passive: true });
@@ -164,7 +153,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       el.removeEventListener("wheel", drop);
       restore.current = null;
     };
-  }, [covered, setFollow]);
+  }, [covered, setFollow, endRestore]);
 
   // New content: follow the end, else keep the turn in view where it was.
   useLayoutEffect(() => {
@@ -174,7 +163,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       jumped.current = jumps;
       setFollow(FOLLOWING);
       setAway(false);
-      // A place held under a cover, or still being restored, goes with it.
+      // A jump overrides the place saved under a cover or still being restored.
       restore.current = null;
       if (under.current) under.current = { ...under.current, follow: FOLLOWING, gap: 0 };
     }
@@ -212,14 +201,13 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     const node = content.current;
     if (!el || !node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (coveredRef.current) return;
+      if (under.current) return;
       const back = restore.current;
-      if (back && !(back.follow.following && messages.current?.offsetHeight !== back.messages)) {
+      if (back && !arrivedUnder(back, messages.current?.offsetHeight ?? 0)) {
         putBack(el, back);
         // The keyboard is back, or never left.
-        if (el.clientHeight <= back.height + 1) {
-          restore.current = null;
-          setAway(!follow.current.following && fromEnd(el) > 1);
+        if (regained(back, el.clientHeight)) {
+          endRestore(el);
           remember();
         }
         return;
@@ -233,7 +221,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     observer.observe(node);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [remember]);
+  }, [remember, endRestore]);
 
   const jumpToEnd = useCallback(() => {
     restore.current = null;

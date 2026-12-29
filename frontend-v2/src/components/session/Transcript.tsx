@@ -65,6 +65,7 @@ export function Transcript({
   const {
     scroller,
     content,
+    messages,
     log,
     away,
     onScroll,
@@ -113,7 +114,7 @@ export function Transcript({
       <div ref={scroller} className={styles.scroller} onScroll={onScroll} onClickCapture={onFold}>
         <div ref={content} className={styles.col}>
           <TranscriptHoldProvider value={hold}>
-            <div className={styles.messages}>
+            <div ref={messages} className={styles.messages}>
               {hasOlder ? (
                 <div className={styles.older}>
                   <ActionChip icon="chevron-up" onClick={loadOlder} aria-disabled={loadingOlder}>

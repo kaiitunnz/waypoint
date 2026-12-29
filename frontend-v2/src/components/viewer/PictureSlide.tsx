@@ -84,9 +84,9 @@ export function PictureSlide({ picture, active, read, onZoomed, onBytes }: Pictu
 
   const natural = sizeForFit(pictureSize(picture), full, preview);
   const box = natural && stage ? fitPicture(natural, stage, stage.beside) : null;
-  const latest = useRef({ natural, box, stage });
+  const latest = useRef({ natural, box });
   useLayoutEffect(() => {
-    latest.current = { natural, box, stage };
+    latest.current = { natural, box };
   });
 
   useLayoutEffect(() => {
@@ -116,11 +116,13 @@ export function PictureSlide({ picture, active, read, onZoomed, onBytes }: Pictu
   const zoomTo = useCallback(
     (next: number, focal: Point) => {
       const element = scroller.current;
-      const { natural: size, box: fit, stage: room } = latest.current;
-      if (!element || !size || !fit || !room) return;
+      const { natural: size, box: fit } = latest.current;
+      if (!element || !size || !fit) return;
       const to = clampZoom(next, maxZoom(size, fit));
       const from = zoomRef.current;
       if (to === from) return;
+      // Where the picture is seen: the room beside any scrollbars.
+      const room = { width: element.clientWidth, height: element.clientHeight };
       const scroll = zoomScroll({ fit, stage: room, from, to, scroll: { x: element.scrollLeft, y: element.scrollTop }, focal });
       zoomRef.current = to;
       // The box is drawn at its new size before the scroll is set within it.
@@ -208,13 +210,19 @@ export function PictureSlide({ picture, active, read, onZoomed, onBytes }: Pictu
     state.touch = event.pointerType === "touch";
     state.dragged = false;
     state.from = null;
-    if (state.touch || event.button !== 0 || zoomRef.current === 1) return;
+    // A press on the scroller itself is on its scrollbar, which scrolls by itself.
+    if (state.touch || event.button !== 0 || zoomRef.current === 1 || event.target === event.currentTarget) return;
     const element = event.currentTarget;
     state.from = { x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop };
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const state = mouse.current;
     if (!state.from) return;
+    // The button came up where the picture could not hear it.
+    if (!(event.buttons & 1)) {
+      state.from = null;
+      return;
+    }
     const dx = event.clientX - state.from.x;
     const dy = event.clientY - state.from.y;
     // Captured once it is a drag, not before: a capture takes the click from the picture.

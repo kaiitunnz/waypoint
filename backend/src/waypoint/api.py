@@ -195,8 +195,7 @@ def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
     if spec.kind == AttachmentKind.IMAGE:
         headers["Cache-Control"] = _IMMUTABLE
     if spec.mime.partition(";")[0].strip().lower() == "image/svg+xml":
-        # An SVG opened as a page must not run on this origin, whose URL carries
-        # the token.
+        # An SVG opened as a page can run scripts, and its URL carries the token.
         headers["Content-Security-Policy"] = "sandbox"
     return headers
 
@@ -2649,7 +2648,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if cursor is not None:
             events = [
                 event.model_dump(mode="json")
-                for event in await context.runtime.events_for_client(
+                for event in await context.runtime.tool_pictures.serve(
                     session_id, context.runtime.session_events(session_id, cursor)
                 )
             ]
@@ -2665,11 +2664,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             message_limit=effective_limit,
             before_sequence=before_sequence,
         )
-        page.events = await context.runtime.events_for_client(session_id, page.events)
-        if page.latest_todo is not None:
-            (page.latest_todo,) = await context.runtime.events_for_client(
-                session_id, [page.latest_todo]
-            )
+        page = await context.runtime.tool_pictures.serve_page(session_id, page)
         return page.model_dump(mode="json")
 
     @app.get("/api/pending-asks")

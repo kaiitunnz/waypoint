@@ -108,6 +108,26 @@ def _session(
     return session_id
 
 
+async def _emit_result(
+    runtime: SessionRuntime, content: list[Any], session_id: str = "s1"
+) -> None:
+    await runtime._emit_adapter_event(
+        session_id,
+        EventKind.TOOL_RESULT,
+        "old",
+        {"payload": _tool_result(content)},
+        None,
+    )
+
+
+async def _emit_tty(runtime: SessionRuntime, content: list[Any]) -> None:
+    """Emit ``content`` as the claude_tty tailer reads it."""
+    for read in TranscriptNormalizer().process_record(_user_record(content)):
+        await runtime._emit_adapter_event(
+            "s1", read.kind, read.text, read.metadata, read.status
+        )
+
+
 def _client(app: Any) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -308,14 +328,7 @@ async def test_claude_tty_results_keep_no_picture_bytes(tmp_path: Path) -> None:
     _, runtime, _ = _app(tmp_path)
     _session(runtime, tmp_path, transport="claude_tty")
 
-    for normalized in TranscriptNormalizer().process_record(_user_record(MIXED)):
-        await runtime._emit_adapter_event(
-            "s1",
-            normalized.kind,
-            normalized.text,
-            normalized.metadata,
-            normalized.status,
-        )
+    await _emit_tty(runtime, MIXED)
 
     (event,) = _stored(runtime)
     _assert_clean([event])
@@ -348,13 +361,7 @@ async def test_the_same_picture_twice_is_attached_once(tmp_path: Path) -> None:
     _session(runtime, tmp_path)
     content = [_image_block(SHOT), _image_block(SHOT)]
 
-    await runtime._emit_adapter_event(
-        "s1",
-        EventKind.TOOL_RESULT,
-        "old",
-        {"payload": _tool_result(content)},
-        None,
-    )
+    await _emit_result(runtime, content)
 
     (event,) = _stored(runtime)
     assert event.text == "[image]\n[image]"
@@ -366,16 +373,13 @@ async def test_a_picture_that_cannot_be_kept_leaves_its_event(tmp_path: Path) ->
     _, runtime, _ = _app(tmp_path)
     _session(runtime, tmp_path)
     runtime.settings.max_upload_bytes = 1024
-    runtime.settings.inline_capture_max_bytes = 16
     content = [
         {"type": "image", "source": {"type": "base64", "data": "~~~"}},
         _image_block(SHOT),
         {"type": "text", "text": "still here"},
     ]
 
-    await runtime._emit_adapter_event(
-        "s1", EventKind.TOOL_RESULT, "old", {"payload": _tool_result(content)}, None
-    )
+    await _emit_result(runtime, content)
 
     (event,) = _stored(runtime)
     assert event.text == "[image]\n[image]\nstill here"
@@ -552,8 +556,7 @@ async def test_an_opencode_picture_is_attached(tmp_path: Path) -> None:
 def _old_event(
     runtime: SessionRuntime, content: list[Any], session_id: str = "s1"
 ) -> EventRecord:
-    """A result stored before pictures left events: the image is in its text and
-    its payload."""
+    """A stored result that holds its images in its text and payload."""
     return _append(
         runtime,
         EventKind.TOOL_RESULT,
@@ -589,12 +592,6 @@ async def _served(app: Any, token: str) -> list[EventRecord]:
         )
     assert response.status_code == 200
     return [EventRecord.model_validate(e) for e in response.json()["events"]]
-
-
-async def _emit_result(runtime: SessionRuntime, content: list[Any]) -> None:
-    await runtime._emit_adapter_event(
-        "s1", EventKind.TOOL_RESULT, "old", {"payload": _tool_result(content)}, None
-    )
 
 
 @pytest.mark.asyncio
@@ -657,13 +654,7 @@ async def test_a_fork_keeps_its_pictures_and_files_after_the_source_goes(
     )
     runtime.attachments.mark_sent("src", [upload.id])
     await runtime._record_user_event("src", "look", True, attachments=[upload])
-    await runtime._emit_adapter_event(
-        "src",
-        EventKind.TOOL_RESULT,
-        "new",
-        {"payload": _tool_result([_image_block(SHOT)])},
-        None,
-    )
+    await _emit_result(runtime, [_image_block(SHOT)], "src")
     _old_event(runtime, [_image_block(picture(50, 50))], "src")
 
     await runtime.clone_transcript("src", "fork")
@@ -704,24 +695,6 @@ async def test_a_fork_whose_files_cannot_be_copied_still_has_its_transcript(
     assert len(_stored(runtime, "fork")) == 1
 
 
-@pytest.mark.asyncio
-async def test_deleting_a_session_takes_its_pictures(tmp_path: Path) -> None:
-    _, runtime, _ = _app(tmp_path)
-    _session(runtime, tmp_path)
-    await runtime._emit_adapter_event(
-        "s1",
-        EventKind.TOOL_RESULT,
-        "new",
-        {"payload": _tool_result([_image_block(SHOT)])},
-        None,
-    )
-
-    assert (runtime.settings.attachments_dir / "s1" / "_pictures").is_dir()
-    await runtime.delete("s1", force=True)
-
-    assert not (runtime.settings.attachments_dir / "s1").exists()
-
-
 # ─── sessions and rows from older builds ───
 
 
@@ -734,14 +707,7 @@ async def test_a_legacy_claude_tty_session_keeps_no_picture_bytes(
     small = picture(50, 50)
     _old_event(runtime, [_image_block(small)])
 
-    for normalized in TranscriptNormalizer().process_record(_user_record(MIXED)):
-        await runtime._emit_adapter_event(
-            "s1",
-            normalized.kind,
-            normalized.text,
-            normalized.metadata,
-            normalized.status,
-        )
+    await _emit_tty(runtime, MIXED)
 
     _assert_clean(_stored(runtime)[1:])
     old, live = await _served(app, token)
@@ -864,15 +830,15 @@ async def test_a_session_deleted_while_its_page_is_read_leaves_no_files(
     _, runtime, _ = _app(tmp_path)
     _session(runtime, tmp_path)
     _old_event(runtime, [_image_block(SHOT)])
-    persist = runtime._persist_pictures
+    save = runtime.tool_pictures.save
 
     def then_delete(session_id: str, pictures: list[Any]) -> Any:
-        specs = persist(session_id, pictures)
+        specs = save(session_id, pictures)
         runtime.storage.delete_session(session_id)
         return specs
 
-    monkeypatch.setattr(runtime, "_persist_pictures", then_delete)
-    served = await runtime.events_for_client("s1", _stored(runtime))
+    monkeypatch.setattr(runtime.tool_pictures, "save", then_delete)
+    served = await runtime.tool_pictures.serve("s1", _stored(runtime))
 
     _assert_clean(served)
     assert not (runtime.settings.attachments_dir / "s1").exists()

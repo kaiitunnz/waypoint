@@ -504,7 +504,6 @@ async def test_fork_aside_drops_record_and_brings_up_new_session(
     # bring_up received the new record and the fork thread id.
     assert bring_up_calls == [("new-sess", "fork-uuid-xyz")]
 
-    # The promoted session has its source's files.
     assert runtime.attachments.resolve("new-sess", attached.id) is not None
 
     # The promoted session inherits the source's private launch env.
@@ -567,7 +566,6 @@ async def test_fork_aside_rolls_back_when_bring_up_fails(
 
     # The half-created target is deleted, not left behind as an ERROR row.
     assert runtime.storage.get_session("new-sess") is None
-    # So are the files copied for it, and the source keeps its own.
     assert runtime.attachments.resolve("new-sess", attached.id) is None
     assert runtime.attachments.resolve(session.id, attached.id) is not None
 

@@ -94,9 +94,9 @@ export function PictureSlide({ ref, picture, active, read, onZoomed, onBytes }: 
       ref={scroller}
       className={cx(styles.scroller, box?.tall && styles.tall, zoomed && styles.zoomed)}
       data-scroller=""
-      // The viewer's keys scroll it. Left to itself, Chromium makes it a tab stop only while it
-      // scrolls, and the focus on it goes to the body once it stops.
-      tabIndex={-1}
+      // A tab stop while it scrolls, so it can be paged. It stays focusable once it stops, or a focus
+      // on it would go to the body.
+      tabIndex={zoomed || box?.tall ? 0 : -1}
       {...handlers}
     >
       {failed ? (

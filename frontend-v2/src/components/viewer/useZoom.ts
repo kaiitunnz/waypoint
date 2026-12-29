@@ -155,12 +155,17 @@ export function useZoom({ natural, box, stage, active, onZoomed }: ZoomOptions) 
     mouse.current.from = null;
   };
   const handlers = {
+    // A click leaves the focus where it is, so the keys that follow draw no ring round the picture.
+    // A press on the scroller itself is on its scrollbar, which keeps its own.
+    onMouseDown: (event: MouseEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget) event.preventDefault();
+    },
     onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
       const state = mouse.current;
       state.touch = event.pointerType === "touch";
       state.dragged = false;
       state.from = null;
-      // A press on the scroller itself is on its scrollbar, which scrolls by itself.
+      // A press on the scrollbar scrolls by itself.
       if (state.touch || event.button !== 0 || zoomRef.current === 1 || event.target === event.currentTarget) return;
       const element = event.currentTarget;
       state.from = { x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop };

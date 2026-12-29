@@ -307,7 +307,7 @@ def _fill_disk_while_writing(monkeypatch: pytest.MonkeyPatch, name: str) -> None
     monkeypatch.setattr(Path, "open", open_)
 
 
-@pytest.mark.parametrize("step", ["write", "sidecar", "pin", "event"])
+@pytest.mark.parametrize("step", ["write", "sidecar", "pin", "session", "event"])
 async def test_a_post_that_fails_leaves_no_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
@@ -330,6 +330,17 @@ async def test_a_post_that_fails_leaves_no_file(
             monkeypatch.setattr(
                 runtime.attachments, "mark_pinned", MagicMock(side_effect=[None, full])
             )
+        case "session":
+            save = runtime._save_posted_files
+
+            def save_then_fail(session_id: str, files: Any) -> Any:
+                specs = save(session_id, files)
+                monkeypatch.setattr(
+                    runtime.storage, "get_session", MagicMock(side_effect=full)
+                )
+                return specs
+
+            monkeypatch.setattr(runtime, "_save_posted_files", save_then_fail)
         case "event":
             monkeypatch.setattr(
                 runtime.storage, "append_event", MagicMock(side_effect=full)

@@ -6941,17 +6941,17 @@ class SessionRuntime:
         session = self.get_session(session_id)
         await self._settle_transcript(session)
         specs = await asyncio.to_thread(self._save_posted_files, session_id, files)
-        if self.storage.get_session(session_id) is None:
-            self.attachments.discard(session_id)
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="session not found"
-            )
         item_id = f"posted-files-{uuid.uuid4().hex}"
-        text, metadata = posted_files_event(
-            item_id, [spec.filename for spec in specs], caption
-        )
-        append_attachments(metadata, specs)
         try:
+            if self.storage.get_session(session_id) is None:
+                self.attachments.discard(session_id)
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="session not found"
+                )
+            text, metadata = posted_files_event(
+                item_id, [spec.filename for spec in specs], caption
+            )
+            append_attachments(metadata, specs)
             await self._emit_adapter_event(
                 session_id, EventKind.TOOL_CALL, text, metadata, None
             )

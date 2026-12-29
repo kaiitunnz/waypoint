@@ -21,6 +21,10 @@
   var initialized = false;
   var opEls = {};
   var opTimers = {};
+  // A running start or restart this page did not ask for: a command line's or an
+  // agent's, known only from the status `operation`.
+  var elsewhere = null;
+  var ELSEWHERE = "elsewhere";
 
   function authHeaders(extra) {
     var h = extra || {};
@@ -67,7 +71,7 @@
   }
 
   function enterConsole() {
-    running = {}; pending = {}; seenTs = {}; initialized = false;
+    running = {}; pending = {}; seenTs = {}; initialized = false; elsewhere = null;
     for (var k in opEls) clearOp(k);
     $("login").classList.add("hidden");
     $("console").classList.remove("hidden");
@@ -88,17 +92,18 @@
     for (var k in running) if (running[k]) return true;
     return false;
   }
+  function busy() { return anyActive() || !!elsewhere; }
   // One start or restart runs at a time, while a stop is always taken.
   function applyBusy() {
-    var busy = anyActive();
+    var taken = busy();
     for (var name in cards) {
       var c = cards[name];
       if (!c.toggle) continue;
-      c.restart.disabled = busy;
-      c.toggle.disabled = busy && c.toggle.getAttribute("data-act") !== "stop";
+      c.restart.disabled = taken;
+      c.toggle.disabled = taken && c.toggle.getAttribute("data-act") !== "stop";
     }
     var rb = document.querySelectorAll(".redeploy button");
-    for (var i = 0; i < rb.length; i++) rb[i].disabled = busy;
+    for (var i = 0; i < rb.length; i++) rb[i].disabled = taken;
   }
 
   // ── operation toasts (one per key, running -> ok/failed in place) ──
@@ -122,8 +127,9 @@
     el.classList.add(run ? "run" : kind === "ok" ? "ok" : "err");
     el.querySelector(".ttitle").textContent = label;
     var m = el.querySelector(".tmsg");
-    m.textContent = msg || "";
-    m.style.display = msg ? "" : "none";
+    // A running toast given a message keeps its line while that is empty.
+    m.textContent = msg || (run && msg !== undefined ? "\u00a0" : "");
+    m.style.display = m.textContent ? "" : "none";
     el.querySelector(".x").style.display = run ? "none" : "";
 
     var oldBar = el.querySelector(".tbar");
@@ -255,22 +261,29 @@
       if (seq !== statusSeq) return;  // a newer poll superseded this one
       setBeat(true);
       renderServices(data.services || []);
-      handleOps(data.ops || []);
-      if (anyActive()) loadLog();     // watch the rebuild while an op runs
+      handleOps(data.ops || [], data.operation, data.services || []);
+      if (busy()) loadLog();          // watch the rebuild while an op runs
       initialized = true;
     } catch (e) { if (seq === statusSeq) setBeat(false); }
   }
 
   function opLabel(op) { return op.action + " · " + op.target; }
 
-  function handleOps(list) {
+  function handleOps(list, operation, services) {
     var next = {};
+    var now = operation && !operation.error ? operation : null;
+    var ours = false;
     for (var i = 0; i < list.length; i++) {
       var op = list[i];
       if (op.state === "running") {
         next[op.key] = true;
         delete pending[op.key];       // the server now owns this key's state
-        showOp(op.key, "running", opLabel(op), "");
+        if (op.action === "stop") {
+          showOp(op.key, "running", opLabel(op));
+        } else {
+          ours = true;
+          showOp(op.key, "running", opLabel(op), now ? now.phase : "");
+        }
       } else if (!initialized) {
         seenTs[op.key] = op.ts;       // suppress whatever was sitting there at load
       } else if (op.ts !== seenTs[op.key]) {
@@ -280,12 +293,41 @@
       }
     }
     running = next;
+    followElsewhere(operation, ours, services);
     applyBusy();
+  }
+
+  function followElsewhere(operation, ours, services) {
+    var now = operation && !operation.error ? operation : null;
+    if (ours) {
+      if (elsewhere) clearOp(ELSEWHERE);
+      elsewhere = null;
+    } else if (now) {
+      elsewhere = now;
+      showOp(ELSEWHERE, "running", opLabel(now), now.phase);
+    } else if (elsewhere) {
+      if (operation) {
+        showOp(ELSEWHERE, "failed", opLabel(elsewhere), operation.error);
+      } else if (allRunning(services, elsewhere.target)) {
+        showOp(ELSEWHERE, "ok", opLabel(elsewhere), "");
+      } else {
+        clearOp(ELSEWHERE);           // a full stop ended it: nothing to claim
+      }
+      elsewhere = null;
+    }
+  }
+
+  function allRunning(services, target) {
+    return services.every(function (s) {
+      var covered = s.name !== "caffeinate" && (target === "all" || s.name === target ||
+        (target === "frontend" && s.name === "frontend-preview"));
+      return !covered || s.state === "running";
+    });
   }
 
   // ── operations ──
   async function doAction(action, target) {
-    if (action !== "stop" && anyActive()) return;
+    if (action !== "stop" && busy()) return;
     if (target === "backend" || target === "all") {
       if (!confirm(action + " " + target + "? This interrupts running sessions."))
         return;
@@ -295,7 +337,7 @@
   }
 
   async function redeploy(channel) {
-    if (anyActive()) return;
+    if (busy()) return;
     var what = channel === "current"
       ? "Restart the whole stack from the current checkout?"
       : "Redeploy " + channel + ": pull and restart the whole stack?";
@@ -317,7 +359,8 @@
         delete pending[key]; applyBusy();
         // A 409 names what runs, which a command line may have started.
         var data = await res.json().catch(function () { return {}; });
-        errorToast("request failed", data.error || ("HTTP " + res.status));
+        errorToast(res.status === 409 ? "not started" : "request failed",
+                   data.error || ("HTTP " + res.status));
       }
       refreshStatus();
     } catch (e) { delete pending[key]; applyBusy(); }

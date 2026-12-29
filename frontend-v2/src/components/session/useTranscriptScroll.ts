@@ -38,10 +38,10 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   const jumped = useRef(jumps);
   const [away, setAway] = useState(false);
   const coveredRef = useRef(covered);
-  // Where the view sat when it was covered.
-  const under = useRef<{ follow: Follow; top: number; height: number } | null>(null);
+  // Where the view sat when it was covered, and how tall the view and its content were.
+  const under = useRef<{ follow: Follow; top: number; height: number; content: number } | null>(null);
   // That place, until the view has its height back.
-  const restore = useRef<{ top: number; height: number } | null>(null);
+  const restore = useRef<{ top: number; height: number; content: number } | null>(null);
 
   const setFollow = useCallback(
     (next: Follow) => {
@@ -114,15 +114,15 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     if (!el) return;
     if (covered) {
       restore.current = null;
-      under.current = { follow: follow.current, top: el.scrollTop, height: el.clientHeight };
+      under.current = { follow: follow.current, top: el.scrollTop, height: el.clientHeight, content: content.current?.offsetHeight ?? 0 };
       return;
     }
     const before = under.current;
     under.current = null;
     if (!before) return;
     setFollow(before.follow);
-    // Nothing reports the growth that happened while covered.
-    if (before.follow.following) {
+    // A followed view goes to what arrived under the cover, which nothing else reports.
+    if (before.follow.following && content.current?.offsetHeight !== before.content) {
       el.scrollTop = el.scrollHeight;
       return;
     }
@@ -132,7 +132,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     restore.current = before;
     const drop = () => {
       restore.current = null;
-      setAway(fromEnd(el) > 1);
+      setAway(!follow.current.following && fromEnd(el) > 1);
     };
     const timer = window.setTimeout(drop, RESTORE_MS);
     // A scroll of the person's own takes over.
@@ -191,16 +191,17 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     const observer = new ResizeObserver(() => {
       if (coveredRef.current) return;
       const back = restore.current;
-      if (back) {
+      if (back && !(follow.current.following && node.offsetHeight !== back.content)) {
         el.scrollTop = back.top;
         // The keyboard is back, or never left.
         if (el.clientHeight <= back.height + 1) {
           restore.current = null;
-          setAway(fromEnd(el) > 1);
+          setAway(!follow.current.following && fromEnd(el) > 1);
           remember();
         }
         return;
       }
+      restore.current = null;
       if (follow.current.following) el.scrollTop = el.scrollHeight;
       // Held short of the end, content arriving below raises "Jump to latest".
       else if (follow.current.hold) setAway(fromEnd(el) > 1);

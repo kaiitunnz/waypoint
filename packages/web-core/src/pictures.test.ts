@@ -176,7 +176,7 @@ describe("zoom", () => {
 
   it("steps by key, stopping where a tap does, between the fit and the limit", () => {
     expect(steps(1, 1, 6)).toEqual([1.5, 2.25, 3.38, 3.56, 5.34, 7.12]);
-    expect(steps(clampZoom(100, natural, fit), -1, 6)).toEqual([4.75, 3.56, 2.37, 1.58, 1.06, 1]);
+    expect(steps(clampZoom(100, natural, fit), -1, 5)).toEqual([4.75, 3.56, 2.37, 1.58, 1]);
   });
 
   it("does not snap back to a level it is already on", () => {

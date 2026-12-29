@@ -16,8 +16,6 @@ const BOX_MIN = 44;
 const GRID_SHOWN = 9;
 // The side of the square a picture of unknown size stands in, where its place allows.
 const UNKNOWN_SIDE = 240;
-// What a picture of unknown size is taken to be when its thumbnail is chosen.
-const UNKNOWN_RATIO = 16 / 9;
 const THUMBNAIL_SIZES: readonly ThumbnailSize[] = [256, 640, 1280];
 
 export interface PictureRoom {
@@ -113,10 +111,11 @@ export function pictureGrid(count: number, place: PicturePlace, phone: boolean):
 }
 
 // The smallest thumbnail that stays sharp where it covers `cover` (CSS px) on a screen of `density`
-// device pixels to one. A thumbnail keeps its picture's shown ratio and its longest side.
+// device pixels to one. A thumbnail has its picture's shown ratio, and the size asked for is its
+// longest side. A picture of unknown size may be as wide as a thumbnail shows.
 export function thumbnailSize(cover: Size, natural: Size | null, density: number): ThumbnailSize {
   const part = natural ? shownPart(natural) : null;
-  const ratio = part ? part.width / part.height : UNKNOWN_RATIO;
+  const ratio = part ? part.width / part.height : WIDE_RATIO;
   const longest = density * Math.max(cover.width * Math.max(1, 1 / ratio), cover.height * Math.max(1, ratio));
   // Rounding must not take a box that a thumbnail just covers to the next one.
   return THUMBNAIL_SIZES.find((size) => size >= longest - 0.5) ?? 1280;

@@ -179,10 +179,11 @@ describe("the thumbnail asked for", () => {
     expect(thumbnailSize(size(143, 340), size(800, 4800), 1)).toBe(640);
   });
 
-  it("takes an unknown picture to be 16 by 9", () => {
-    expect(thumbnailSize(size(240, 240), null, 1)).toBe(640);
-    expect(thumbnailSize(size(240, 240), null, 2)).toBe(1280);
-    expect(thumbnailSize(size(80, 80), null, 1)).toBe(256);
+  it("covers a square even where an unknown picture is as wide as a thumbnail shows", () => {
+    expect(thumbnailSize(size(240, 240), null, 1)).toBe(1280);
+    expect(thumbnailSize(size(114, 114), null, 1)).toBe(640);
+    expect(thumbnailSize(size(80, 80), null, 1)).toBe(640);
+    expect(thumbnailSize(size(72, 72), null, 1)).toBe(640);
   });
 
   it("is at most the largest there is", () => {

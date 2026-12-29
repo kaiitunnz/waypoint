@@ -1425,9 +1425,9 @@ def split_result_pictures(
 ) -> PictureSplit | None: ...
 ```
 
-It returns the event with each picture replaced, where it stood, by a text block
-naming its kind (marked `waypoint_picture`), and the pictures in order. It
-decodes nothing and leaves its input as it is. The runtime applies it to events
+It returns the event without its pictures, and the pictures in order. One that
+stood among content blocks leaves a text block there naming its kind (marked
+`waypoint_picture`). It decodes nothing and leaves its input as it is. The runtime applies it to events
 whose metadata has a `payload`: new ones, imported history, and stored ones as
 `GET /events` serves them, so it reads every shape the agent has stored. A
 `tool_call` event that repeats its result's pictures loses them and gains no

@@ -1,6 +1,6 @@
 // The logic of the picture viewer and the message box's picture tiles.
 
-import { attachmentThumbnailUrl, attachmentUrl } from "./api";
+import { attachmentThumbnailUrl, attachmentUrl, type ThumbnailSize } from "./api";
 import type { PendingAttachment } from "./hooks/useAttachments";
 import type { AttachmentSpec } from "./types";
 
@@ -23,6 +23,9 @@ export interface Picture {
   file?: File;
 }
 
+// The strip cuts a square out of the thumbnail's short side, which at 256 is too small for a wide one.
+const stripSize = ({ width, height }: AttachmentSpec): ThumbnailSize => (width && height && width > 2 * height ? 640 : 256);
+
 export function attachmentPictures(
   specs: readonly AttachmentSpec[],
   host: string,
@@ -35,7 +38,7 @@ export function attachmentPictures(
       key: spec.id,
       name: spec.filename,
       url: attachmentUrl(host, token, sessionId, spec.id),
-      thumbnailUrl: attachmentThumbnailUrl(host, token, sessionId, spec.id, 256),
+      thumbnailUrl: attachmentThumbnailUrl(host, token, sessionId, spec.id, stripSize(spec)),
       width: spec.width,
       height: spec.height,
     }));

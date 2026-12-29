@@ -37,6 +37,13 @@ describe("attachmentPictures", () => {
     expect(pictures[0].url).toBe("http://h/api/sessions/s1/attachments/a?token=t%20k");
     expect(pictures[0].thumbnailUrl).toBe("http://h/api/sessions/s1/attachments/a/thumbnail?size=256&token=t%20k");
   });
+
+  it("asks a larger thumbnail of a wide picture, whose short side the strip cuts its square from", () => {
+    const sized = (width: number, height: number) => attachmentPictures([{ ...specs[0], width, height }], "http://h", "t", "s1")[0].thumbnailUrl;
+    expect(sized(2400, 240)).toContain("size=640&");
+    expect(sized(1400, 800)).toContain("size=256&");
+    expect(sized(800, 4800)).toContain("size=256&");
+  });
 });
 
 describe("pendingPictures", () => {

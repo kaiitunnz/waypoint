@@ -45,9 +45,13 @@ come up.
   and `backend/.venv-next-*/`. A package update needs disk room for a second
   `node_modules` and backend environment while it runs. Replaced folders are
   deleted in the background once the services are up.
-- A failed preparation changes nothing: the running version stays up, the
-  command says what failed, and it exits 1. `restart backend` deploys the
-  backend alone when only a page does not build.
+- A rebuilt backend environment holds the locked packages only. A linked one is
+  replaced where the link points. One that is a mount point, or a folder that is
+  not a virtual environment, is left to `uv run`, which syncs it as the backend
+  starts, within the health deadline.
+- A failed preparation is reported and exits 1. `restart` then changes nothing
+  and the running version stays up; `restart backend` deploys the backend alone
+  when only a page does not build. `start` starts whatever it could prepare.
 - A checkout that changes while it is being prepared is prepared again.
 - A service that is late or fails to start is reported (exit 1) and the others
   stay up. A late one is left starting. `WAYPOINT_STACK_START_TIMEOUT` covers
@@ -130,8 +134,6 @@ check. `status` shows which app each service is running (`variant=v1|v2`).
   `frontend-preview` targets only the preview, and `all` includes it.
 - Each app keeps its own build cache under its `.next/`, reused until its inputs
   or `WAYPOINT_STACK_BACKEND_PORT` change.
-- A preview that does not build fails a restart that includes it, like any
-  other page.
 - Both apps share one `node_modules`, so a command that would reinstall
   dependencies under a running frontend is refused; use `restart frontend`.
 
@@ -266,7 +268,7 @@ pass it as `Authorization: Bearer <token>` on the rest.
 | `GET /` | — | The console page. |
 | `GET /health` | — | Liveness of the control plane itself. |
 | `POST /api/login` | password | `{password}` → `{token, expires_in}`. |
-| `GET /api/status` | token | → service status + in-flight/last `ops` per target. |
+| `GET /api/status` | token | → service status, in-flight/last `ops` per target, and `operation`. |
 | `GET /api/logs?target=&n=` | token | `target` = `backend`\|`frontend`\|`frontend-preview`, `n` lines → `{lines}`. |
 | `POST /api/action` | token | `{action: start\|stop\|restart, target: backend\|frontend\|frontend-preview\|all}` → `202`; async. |
 | `POST /api/redeploy` | token | `{channel: stable\|nightly\|current}` → `202`; async. |
@@ -280,10 +282,13 @@ curl -s "$host/api/action" -H "Authorization: Bearer $token" \
 ```
 
 Mutating calls return `202` and run in the background; poll `GET /api/status`
-and read the matching entry in `ops` for the outcome; `operation` holds what a
-start or restart is doing, whichever way it was asked for. A start, restart or
-redeploy during another gets `409` with what is running; `stop` is always
-accepted.
+and read the matching entry in `ops` for the outcome. A `stop` sent while its
+target has a running entry is listed as `stop-<target>`. `operation` holds what
+the running start or restart is doing, whichever way it was asked for, or how
+the last one ended: `ended` is true once it has, and `error` says why one
+failed. It is null before the first, after a full `stop`, and when one never
+finished. A start, restart or redeploy during another gets `409` with what is
+running; `stop` is always accepted.
 
 ## Logs
 

@@ -218,6 +218,11 @@
   overflow-wrap: anywhere;
 }
 
+/* It spans the window, where a ring outside it would be cut off. */
+.caption:focus-visible {
+  outline-offset: -2px;
+}
+
 .strip {
   flex: none;
   overflow-x: auto;

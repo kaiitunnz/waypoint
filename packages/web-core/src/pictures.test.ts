@@ -13,6 +13,7 @@ import {
   pictureSize,
   sitsAtBound,
   sizeForFit,
+  stepZoom,
   tapZoom,
   tileFit,
   zoomScroll,
@@ -165,6 +166,23 @@ describe("zoom", () => {
   it("taps to the picture's own pixels, at least twice", () => {
     expect(tapZoom(natural, fit)).toBeCloseTo(1400 / 393);
     expect(tapZoom({ width: 48, height: 48 }, { width: 48, height: 48 })).toBe(2);
+  });
+
+  const steps = (from: number, direction: 1 | -1, count: number) => {
+    const levels = [from];
+    while (levels.length <= count) levels.push(stepZoom(levels[levels.length - 1], direction, natural, fit));
+    return levels.slice(1).map((level) => Math.round(level * 100) / 100);
+  };
+
+  it("steps by key, stopping where a tap does, between the fit and the limit", () => {
+    expect(steps(1, 1, 6)).toEqual([1.5, 2.25, 3.38, 3.56, 5.34, 7.12]);
+    expect(steps(clampZoom(100, natural, fit), -1, 6)).toEqual([4.75, 3.56, 2.37, 1.58, 1.06, 1]);
+  });
+
+  it("does not snap back to a level it is already on", () => {
+    const click = tapZoom(natural, fit);
+    expect(stepZoom(click - 0.001, 1, natural, fit)).toBeCloseTo(click * 1.5, 1);
+    expect(stepZoom(1.004, -1, natural, fit)).toBe(1);
   });
 
   it("keeps the point under the finger where it is", () => {

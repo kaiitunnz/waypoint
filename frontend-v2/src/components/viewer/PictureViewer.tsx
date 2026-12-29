@@ -16,7 +16,7 @@ import { VisuallyHidden } from "@/components/ui/VisuallyHidden";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 
-import { PictureSlide } from "./PictureSlide";
+import { PictureSlide, type SlideHandle } from "./PictureSlide";
 import { TileImage } from "./TileImage";
 import { useSwipeDismiss } from "./useSwipeDismiss";
 import styles from "./PictureViewer.module.css";
@@ -31,6 +31,20 @@ export interface PictureViewerProps {
 const SETTLE_MS = 100;
 // What an arrow key scrolls a tall or zoomed picture by.
 const SCROLL_STEP = 80;
+const ARROWS = new Map([
+  ["ArrowLeft", [-1, 0]],
+  ["ArrowRight", [1, 0]],
+  ["ArrowUp", [0, -1]],
+  ["ArrowDown", [0, 1]],
+]);
+const ZOOM_KEYS = new Map<string, 1 | -1 | 0>([
+  ["+", 1],
+  ["=", 1],
+  ["-", -1],
+  ["0", 0],
+]);
+// What scrolls a long caption that has the focus.
+const CAPTION_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End"]);
 // The drag over which the backdrop would fade from opaque to clear; it stops at 30% opaque.
 const FADE_DISTANCE = 500;
 
@@ -43,6 +57,8 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
   const stage = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
+  const caption = useRef<HTMLParagraphElement>(null);
+  const shownSlide = useRef<SlideHandle>(null);
   const count = pictures.length;
   const [index, setIndex] = useState(() => clampIndex(start, count));
   // The picture a move goes to, ahead of the scroll that shows it.
@@ -51,12 +67,15 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
   const moving = useRef(false);
   const [zoomed, setZoomed] = useState(false);
   const bytes = useRef(new Map<string, File>());
-  const saving = useRef(false);
+  // The pictures whose download is under way.
+  const saving = useRef(new Set<string>());
   const current = pictures[index];
   useDialog(true, onClose, panel);
 
   const slide = () => track.current?.querySelector<HTMLElement>("[data-current] [data-scroller]") ?? null;
   const show = (at: number) => {
+    // The slide left behind turns inert, which would drop a focus it holds to the body.
+    if (slide()?.contains(document.activeElement)) panel.current?.focus({ preventScroll: true });
     target.current = at;
     setIndex(at);
     setZoomed(false);
@@ -113,6 +132,18 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
     row.scrollTo({ left: tile.offsetLeft - (row.clientWidth - tile.offsetWidth) / 2 });
   }, [index]);
 
+  // Only a caption that overflows is a tab stop.
+  const [longCaption, setLongCaption] = useState(false);
+  useLayoutEffect(() => {
+    const element = caption.current;
+    if (!element) return;
+    const measure = () => setLongCaption(element.scrollHeight > element.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [current.caption]);
+
   // iOS zooms the page by its own gesture events whatever `touch-action` says.
   useEffect(() => {
     const element = panel.current;
@@ -131,26 +162,30 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
 
   // Offered for a picture that will not draw too: the browser may not decode a file it can save.
   const save = async () => {
-    if (saving.current) return;
-    saving.current = true;
+    const { key } = current;
+    if (saving.current.has(key)) return;
+    saving.current.add(key);
     try {
       // Nothing is awaited before the share, which needs the tap.
-      await saveFile({ url: current.url, name: current.name, file: current.file ?? bytes.current.get(current.key), share: !pointer });
+      await saveFile({ url: current.url, name: current.name, file: current.file ?? bytes.current.get(key), share: !pointer });
     } catch {
       toast({ message: "Couldn't download the picture", tone: "error" });
     } finally {
-      saving.current = false;
+      saving.current.delete(key);
     }
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.key === "ArrowLeft") step(-1);
-    else if (event.key === "ArrowRight") step(1);
+    if (event.target === caption.current && CAPTION_KEYS.has(event.key)) return;
+    const arrow = ARROWS.get(event.key);
+    const zoomKey = ZOOM_KEYS.get(event.key);
+    if (zoomKey !== undefined) shownSlide.current?.zoomByKey(zoomKey);
+    // All four arrows pan a zoomed picture; otherwise the sideways ones move between pictures.
+    else if (arrow && (zoomed || arrow[0] === 0)) slide()?.scrollBy({ left: arrow[0] * SCROLL_STEP, top: arrow[1] * SCROLL_STEP });
+    else if (arrow) step(arrow[0]);
     else if (event.key === "Home") go(0, false);
     else if (event.key === "End") go(count - 1, false);
-    else if (event.key === "ArrowUp") slide()?.scrollBy({ top: -SCROLL_STEP });
-    else if (event.key === "ArrowDown") slide()?.scrollBy({ top: SCROLL_STEP });
     else return;
     event.preventDefault();
   };
@@ -202,6 +237,7 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
             <div key={picture.key} className={styles.slide} data-current={at === index || undefined} inert={at !== index}>
               {loaded.includes(at) ? (
                 <PictureSlide
+                  ref={at === index ? shownSlide : undefined}
                   picture={picture}
                   active={at === index}
                   read={!pointer && !picture.file && canShareFiles()}
@@ -224,7 +260,11 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
         ) : null}
       </div>
 
-      {current.caption ? <p className={styles.caption}>{current.caption}</p> : null}
+      {current.caption ? (
+        <p ref={caption} className={styles.caption} tabIndex={longCaption ? 0 : undefined}>
+          {current.caption}
+        </p>
+      ) : null}
       {many ? (
         <div ref={strip} className={styles.strip}>
           <div className={styles.stripRow}>

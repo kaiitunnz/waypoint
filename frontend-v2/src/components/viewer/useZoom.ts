@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
 
-import { clampZoom, isDoubleTap, tapZoom, zoomScroll, type Point, type Size, type Tap } from "@waypoint/web-core/pictures";
+import { clampZoom, isDoubleTap, stepZoom, tapZoom, zoomScroll, type Point, type Size, type Tap } from "@waypoint/web-core/pictures";
 
 // Pixels a finger or pointer may wander and still be a press.
 const PRESS_SLOP = 10;
@@ -19,7 +19,7 @@ interface ZoomOptions {
   onZoomed: (zoomed: boolean) => void;
 }
 
-// A slide's zoom, by a click or by a double tap and pinch. A mouse drags a zoomed picture; the browser
+// A slide's zoom, by a key, a click, or a double tap and pinch. A mouse drags a zoomed picture; the browser
 // pans it under a finger (see `touch-action`). `scroller` goes on the element that scrolls it.
 export function useZoom({ natural, box, stage, active, onZoomed }: ZoomOptions) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -35,13 +35,14 @@ export function useZoom({ natural, box, stage, active, onZoomed }: ZoomOptions) 
     setZoom(1);
     scroller.current?.scrollTo(0, 0);
   }, []);
-  // A turned screen or a slide left behind starts again from the fit.
+  // A turned screen, a slide left behind or a picture that fails starts again from the fit.
+  const zoomable = box !== null;
   useEffect(() => {
     if (zoomRef.current !== 1) {
       rest();
       onZoomed(false);
     }
-  }, [active, stage?.width, stage?.height, rest, onZoomed]);
+  }, [active, zoomable, stage?.width, stage?.height, rest, onZoomed]);
 
   // `at` is a point of the window, which stays over the same part of the picture.
   const zoomTo = useCallback(
@@ -75,6 +76,19 @@ export function useZoom({ natural, box, stage, active, onZoomed }: ZoomOptions) 
     (at: Point) => {
       const { natural: size, box: fit } = latest.current;
       if (size && fit) zoomTo(zoomRef.current > 1 ? 1 : tapZoom(size, fit), at);
+    },
+    [zoomTo],
+  );
+
+  // A key's step in (1) or out (-1), or back to the fit (0), about the middle of what is seen.
+  const zoomByKey = useCallback(
+    (direction: 1 | -1 | 0) => {
+      const element = scroller.current;
+      const { natural: size, box: fit } = latest.current;
+      if (!element || !size || !fit) return;
+      const rect = element.getBoundingClientRect();
+      const middle = { x: rect.left + element.clientWidth / 2, y: rect.top + element.clientHeight / 2 };
+      zoomTo(direction === 0 ? 1 : stepZoom(zoomRef.current, direction, size, fit), middle);
     },
     [zoomTo],
   );
@@ -179,5 +193,5 @@ export function useZoom({ natural, box, stage, active, onZoomed }: ZoomOptions) 
     },
   };
 
-  return { scroller, zoom, handlers };
+  return { scroller, zoom, zoomByKey, handlers };
 }

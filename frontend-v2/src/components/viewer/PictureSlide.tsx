@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useState, type Ref } from "react";
 
 import { fetchFile } from "@waypoint/web-core/download";
 import { fitPicture, pictureSize, sizeForFit, type Picture, type Size } from "@waypoint/web-core/pictures";
@@ -45,7 +45,13 @@ function useSource(picture: Picture, read: boolean, onBytes: (key: string, file:
   return read ? source : picture.url;
 }
 
+// What the viewer's keys do to the slide on screen.
+export interface SlideHandle {
+  zoomByKey: (direction: 1 | -1 | 0) => void;
+}
+
 interface PictureSlideProps {
+  ref?: Ref<SlideHandle>;
   picture: Picture;
   // The slide on screen: the only one that zooms.
   active: boolean;
@@ -55,7 +61,7 @@ interface PictureSlideProps {
   onBytes: (key: string, file: File | null) => void;
 }
 
-export function PictureSlide({ picture, active, read, onZoomed, onBytes }: PictureSlideProps) {
+export function PictureSlide({ ref, picture, active, read, onZoomed, onBytes }: PictureSlideProps) {
   const [stage, setStage] = useState<(Size & { beside: number }) | null>(null);
   const [preview, setPreview] = useState<Size | null>(null);
   const [full, setFull] = useState<Size | null>(null);
@@ -65,8 +71,10 @@ export function PictureSlide({ picture, active, read, onZoomed, onBytes }: Pictu
   const previewSrc = picture.previewUrl ?? picture.thumbnailUrl;
 
   const natural = sizeForFit(pictureSize(picture), full, preview);
-  const box = natural && stage ? fitPicture(natural, stage, stage.beside) : null;
-  const { scroller, zoom, handlers } = useZoom({ natural, box, stage, active, onZoomed });
+  // A picture that will not load has no box, so nothing on it zooms.
+  const box = !failed && natural && stage ? fitPicture(natural, stage, stage.beside) : null;
+  const { scroller, zoom, zoomByKey, handlers } = useZoom({ natural, box, stage, active, onZoomed });
+  useImperativeHandle(ref, () => ({ zoomByKey }), [zoomByKey]);
 
   useLayoutEffect(() => {
     const element = scroller.current;

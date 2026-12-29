@@ -124,6 +124,19 @@ export function tapZoom(natural: Size, fit: Size): number {
   return Math.max(2, natural.width / fit.width);
 }
 
+const ZOOM_STEP = 1.5;
+// Zoom levels closer than this are one.
+const SAME_ZOOM = 0.01;
+
+// Where a zoom key takes the zoom: a step in (1) or out (-1), stopping where a click does.
+export function stepZoom(zoom: number, direction: 1 | -1, natural: Size, fit: Size): number {
+  const next = clampZoom(zoom * ZOOM_STEP ** direction, natural, fit);
+  if (next - 1 < SAME_ZOOM) return 1;
+  const click = tapZoom(natural, fit);
+  const passes = Math.abs(zoom - click) >= SAME_ZOOM && (zoom - click) * (next - click) < 0;
+  return passes || Math.abs(next - click) < SAME_ZOOM ? click : next;
+}
+
 export interface Point {
   x: number;
   y: number;

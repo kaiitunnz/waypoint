@@ -17,10 +17,12 @@ import {
   filledText,
   isAgentToolName,
   isFileEditToolName,
+  openedPathForEvent,
   previewForToolEvent,
   resultContentForEvent,
   subagentDescription,
   subagentRequestForEvent,
+  textAroundPictures,
   toolBadgeFor,
   toolInputForEvent,
   toolNameParts,
@@ -245,6 +247,8 @@ export interface CallView {
   reply: CallReply | null;
   diff: EventDiffPreview | null;
   attachments: AttachmentSpec[];
+  // The base name of the file a read or image view opened, which names the picture it returned.
+  openedFile: string | null;
 }
 
 // The output without the blank lines around it and with `\n` line ends.
@@ -419,11 +423,13 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
   // Another tool's `prompt` or `agent` argument is not a request to a subagent.
   const request = category === "agent" || delegation ? subagentRequestForEvent(event) : null;
   const outcome = outcomeOf(call, result, tool, child.kind === "pair" ? child.pair.report : undefined, Boolean(request?.prompt));
+  // A result alone is labelled by its text, which for one with pictures is what stands around them.
+  const around = !call && result ? textAroundPictures(result) : null;
   // A launch acknowledgement says nothing about a call that is not loaded.
   const preview =
     !call && result?.metadata?.result_deferred === true
       ? (outcome.summary ?? "Background task")
-      : previewForToolEvent(event, badge.label);
+      : previewForToolEvent(around === null ? event : { ...event, text: around }, badge.label);
   const todos = tool === "TodoWrite" ? ([result, call].map((e) => (e ? readTodoEntries(e) : null)).find((entries) => entries !== null) ?? null) : null;
   const progress = todos ? summarizeTodos(todos) : null;
   const label = todos
@@ -433,6 +439,7 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
     : (shownPath ?? relativizeInText(preview, cwd));
   const stats = diff && isFileEditToolName(tool) ? diff : null;
 
+  const opened = category === "read" || tool === "ViewImage" ? openedPathForEvent(event) : null;
   const description = category === "agent" ? filledText(subagentDescription(event)) : null;
 
   // A result alone, such as a spawned subagent's notice, is labelled by its text.
@@ -473,5 +480,6 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
       ...(child.kind === "pair" ? toolPairAttachments(child.pair) : attachmentSpecsFor(child.event)),
       ...outcome.attachments,
     ],
+    openedFile: opened === null ? null : splitPath(opened).base || null,
   };
 }

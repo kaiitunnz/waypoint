@@ -157,22 +157,52 @@ export function subagentRequestForEvent(event: EventRecord): { prompt: string | 
 
 const carriesBytes = (block: Record<string, unknown>) => "source" in block || "data" in block || "imageUrl" in block;
 
-// Null leaves the event's own text to show. Media reads as its kind, which keeps its bytes
-// out of the transcript.
-export function resultContentForEvent(event: EventRecord): string | null {
-  const items = startedItem(event)?.contentItems;
-  const content = Array.isArray(items) ? items : asRecord(event.metadata?.payload)?.content;
-  if (!Array.isArray(content)) return null;
-  const blocks = content.flatMap((value) => {
+const blockText = (block: Record<string, unknown>): string =>
+  carriesBytes(block) ? `[${block.type}]` : (filledText(block.text) ?? JSON.stringify(block));
+
+const blocksOf = (content: unknown[]) =>
+  content.flatMap((value) => {
     const block = asRecord(value);
     return block ? [block] : [];
   });
+
+// A block the backend left where it took a picture out of a result (`backends/pictures.py`).
+const standsForPicture = (block: Record<string, unknown>) => block.waypoint_picture === true;
+
+// The text of a result its pictures were taken from, without what stands where they were; null where
+// none was taken. Each agent keeps a result's blocks in its own place.
+export function textAroundPictures(event: EventRecord): string | null {
+  const item = startedItem(event);
+  const lists = [asRecord(event.metadata?.payload)?.content, asRecord(item?.result)?.content, item?.output, item?.contentItems];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    const blocks = blocksOf(list);
+    if (!blocks.some(standsForPicture)) continue;
+    return blocks
+      .filter((block) => !standsForPicture(block))
+      .map((block) => (typeof block.text === "string" ? block.text : blockText(block)))
+      .join("\n");
+  }
+  return null;
+}
+
+// Null leaves the event's own text to show. Media reads as its kind, which keeps its bytes
+// out of the transcript.
+export function resultContentForEvent(event: EventRecord): string | null {
+  const around = textAroundPictures(event);
+  if (around !== null) return around;
+  const items = startedItem(event)?.contentItems;
+  const content = Array.isArray(items) ? items : asRecord(event.metadata?.payload)?.content;
+  if (!Array.isArray(content)) return null;
+  const blocks = blocksOf(content);
   if (!Array.isArray(items) && !blocks.some(carriesBytes)) return null;
-  return (
-    blocks
-      .map((block) => (carriesBytes(block) ? `[${block.type}]` : (filledText(block.text) ?? JSON.stringify(block))))
-      .join("\n") || null
-  );
+  return blocks.map(blockText).join("\n") || null;
+}
+
+// The file an image viewer call names on its item (Codex), or a read call in its input.
+export function openedPathForEvent(event: EventRecord): string | null {
+  const viewed = startedItem(event)?.path;
+  return toolFilePath(toolInputForEvent(event)) ?? (typeof viewed === "string" && viewed ? viewed : null);
 }
 
 // `/bin/bash -lc "npm run lint"` reads as `npm run lint`.

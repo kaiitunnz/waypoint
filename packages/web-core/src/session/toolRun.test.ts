@@ -749,3 +749,40 @@ describe("a run's glyph families", () => {
     expect(describeCall(web)?.family).toBe("read");
   });
 });
+
+describe("describeCall pictures", () => {
+  const stand = { type: "text", text: "[image]", waypoint_picture: true };
+  const said = { type: "text", text: "Took the screenshot" };
+  const claudeResult = (content: unknown[], text: string) =>
+    ev(3, "tool_result", text, { item_id: "a", tool_name: "mcp__shot__take", payload: { type: "tool_result", content } });
+
+  it("has no output where a result held only pictures, and keeps the text it returned", () => {
+    const call = claudeCall("mcp__shot__take", {});
+    expect(only(call, claudeResult([stand, stand], "[image]\n[image]"))?.reply).toBeNull();
+    expect(only(call, claudeResult([said, stand], "Took the screenshot\n[image]"))?.reply).toEqual(output("Took the screenshot"));
+  });
+
+  it("finds the placeholders wherever Codex keeps a result's blocks", () => {
+    const call = codexItem("tool_call", "docs:shot", "mcpToolCall", { arguments: {} }, "MCP docs:shot");
+    const mcp = codexItem("tool_result", "docs:shot", "mcpToolCall", { result: { content: [said, stand] } }, "Took the screenshot\n[image]");
+    expect(only(call, mcp)?.reply).toEqual(output("Took the screenshot"));
+    const inputText = { type: "inputText", text: "[inputImage]", waypoint_picture: true };
+    const dynamic = codexItem("tool_result", "docs:shot", "dynamicToolCall", { contentItems: [inputText] }, "docs:shot");
+    expect(only(call, dynamic)?.reply).toBeNull();
+    const inputImage = { type: "input_text", text: "[input_image]", waypoint_picture: true };
+    const functionCall = codexItem("tool_result", "docs:shot", "functionCallOutput", { output: [inputImage] }, "[input_image]");
+    expect(only(call, functionCall)?.reply).toBeNull();
+  });
+
+  it("does not label a result alone by its placeholders", () => {
+    expect(only(claudeResult([stand], "[image]"))?.label).toBe("");
+  });
+
+  it("names a read or viewed file, which names its picture", () => {
+    expect(only(claudeCall("Read", { file_path: "/work/shots/a.png" }))?.openedFile).toBe("a.png");
+    expect(only(codexItem("tool_call", "ViewImage", "imageView", { path: "/a/shot.png" }, "/a/shot.png"))?.openedFile).toBe("shot.png");
+    expect(only(openCode("tool_call", "Read", { file_path: "/a/open.png" }, "Read({})"))?.openedFile).toBe("open.png");
+    // A path that is only an argument of another tool names no picture.
+    expect(only(claudeCall("mcp__shot__take", { path: "/tmp" }))?.openedFile).toBeNull();
+  });
+});

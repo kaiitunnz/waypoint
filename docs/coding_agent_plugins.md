@@ -1414,8 +1414,9 @@ server never saw finish, such as one cut off by a crash.
 
 ### Tool result pictures (optional)
 
-No event a client gets holds a picture's bytes. An agent whose tool results can
-hold them in `metadata` implements `ResultPictures` from
+The pictures a tool result holds reach a client as attachments of its event,
+never as bytes inside it. An agent whose results hold them in `metadata`
+implements `ResultPictures` from
 [`base.py`](../backend/src/waypoint/backends/base.py) on its agent plugin:
 
 ```python
@@ -1426,28 +1427,37 @@ def split_result_pictures(
 
 It returns the event with each picture replaced, where it stood, by a text block
 naming its kind (marked `waypoint_picture`), and the pictures in order. It
-decodes nothing and leaves its input as it is. The runtime applies it to new
-events, imported history, and stored events as `GET /events` serves them, so it
-reads every shape the agent has ever stored. A normalizer that has a picture in
-hand and keeps none of it in `metadata` tags the event with `capture_pictures`
-instead. Claude Code and Codex implement the protocol; OpenCode tags its events.
-A file the agent only opens, such as Codex's viewed image, is read while the
-event is live, with `capture_host_pictures`.
+decodes nothing and leaves its input as it is. The runtime applies it to events
+whose metadata has a `payload`: new ones, imported history, and stored ones as
+`GET /events` serves them, so it reads every shape the agent has stored. A
+`tool_call` event that repeats its result's pictures loses them and gains no
+attachments. Call arguments are not split.
 
-A tool picture is an attachment of its event with origin `tool_result`, `width`
-and `height`. It lives apart from the session's files: the Files panel and
-"delete all attachments" leave it alone, the orphan sweep never takes it, a fork
-copies it, and deleting the session removes it. Its id is a digest of its
-content.
+A normalizer that has a picture in hand and keeps none of it in `metadata` tags
+the event with `capture_pictures` instead. Claude Code (also for sessions on the
+`claude_tty` agent id) and Codex implement the protocol. OpenCode tags its
+events, and implements the protocol for the tool parts OpenCode 1 stored. A file
+the agent only opens, such as Codex's viewed image, is read while the event is
+live, with `capture_host_pictures`.
 
-`AttachmentSpec` carries `width` and `height` for every picture Waypoint reads
-(PNG, JPEG, GIF, WebP and BMP), measured from the header as displayed.
+A tool picture is an attachment of its event with origin `tool_result`. It lives
+apart from the session's files: the Files panel and "delete all attachments"
+leave it alone, the orphan sweep never takes it, a fork copies it, and deleting
+the session removes it. Its id is a digest of its content. One over
+`max_upload_bytes`, one that is not valid base64, or one that cannot be written
+is taken out of the event and not stored.
+
+`AttachmentSpec` carries `width` and `height`, as displayed, for a PNG, JPEG,
+GIF, WebP or BMP picture. They are read from the file without decoding it, so a
+picture too large to decode has them, as has a truncated one unless it is a
+WebP. They are null where there is no size to give: any other file, one that
+cannot be read, or an attachment stored without one.
 `GET /api/sessions/{id}/attachments/{aid}/thumbnail?size=256|640|1280&token=…`
 serves a WebP of the picture's first frame: the part whose width over height
 lies within 0.42 and 5, cut from the top left, its longest side at most `size`
 and never enlarged. It is written on first use and cached. A 404 means there is
-none to give (not a picture, unreadable, or over 50 million pixels), and the
-original then stands in.
+none to give (not a picture, unreadable, 16-bit greyscale, or over 50 million
+pixels), and the original then stands in.
 
 ## Frontend catalog
 

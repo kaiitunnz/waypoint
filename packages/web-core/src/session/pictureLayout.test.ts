@@ -46,9 +46,9 @@ describe("a single picture's box", () => {
         const box = pictureBox(natural, place, phone);
         const picture = drawn(box);
         expect(box.height).toBeLessThanOrEqual(Math.max(pictureRoom(place, phone).maxHeight, 72) + 1e-9);
-        expect(box.width).toBeGreaterThanOrEqual(72 - 1e-9);
         expect(box.width).toBeLessThanOrEqual(Math.max(pictureRoom(place, phone).maxWidth, 72) + 1e-9);
-        expect(box.height).toBeGreaterThanOrEqual(72 - 1e-9);
+        expect(box.width).toBeGreaterThanOrEqual(44 - 1e-9);
+        expect(box.height).toBeGreaterThanOrEqual(44 - 1e-9);
         expect(box.image.width).toBeLessThanOrEqual(1 + 1e-9);
         expect(box.image.height).toBeLessThanOrEqual(1 + 1e-9);
         if (natural) {
@@ -99,13 +99,22 @@ describe("a single picture's box", () => {
     expect(drawn(box)).toEqual(size(48, 40));
   });
 
-  it("raises a side under 72 without enlarging the picture", () => {
-    const sliver = pictureBox(size(71, 400), "agent", true);
-    expect(sliver.width).toBe(72);
-    expect(drawn(sliver).width).toBeCloseTo(71, 6);
+  it("keeps a phone screenshot's own shape under a tool line", () => {
+    const box = pictureBox(size(786, 1704), "tool", true);
+    expect(box.width).toBeCloseTo((786 / 1704) * 120, 6);
+    expect(box.image).toEqual(size(1, 1));
+  });
+
+  it("raises a side under 44 without enlarging the picture", () => {
     const strip = pictureBox(size(400, 20), "agent", true);
-    expect(strip).toMatchObject({ width: 100, height: 72, cut: true });
+    expect(strip).toMatchObject({ width: 100, height: 44, cut: true });
     expect(drawn(strip)).toEqual(size(100, 20));
+  });
+
+  it("stands what would show smaller than 72 both ways on a 72 tile", () => {
+    for (const natural of [size(1, 10_000), size(10_000, 1), size(16, 400)]) {
+      expect(pictureBox(natural, "agent", true)).toMatchObject({ width: 72, height: 72, cut: true });
+    }
   });
 
   it("gives an unknown size a square within its place", () => {

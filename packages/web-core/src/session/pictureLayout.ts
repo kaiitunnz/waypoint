@@ -8,9 +8,11 @@ import { TALL_RATIO, WIDE_RATIO, type Size } from "../pictures";
 export type PicturePlace = "agent" | "user" | "tool";
 
 export const PICTURE_GAP = 6;
-// A picture smaller than this both ways keeps its size in the middle of a tile of this side, and no
-// picture's box is narrower or lower.
-export const PICTURE_MIN = 72;
+// A picture smaller than this both ways keeps its size in the middle of a tile of this side, as does
+// one whose shown part is drawn that small.
+export const PICTURE_TILE = 72;
+// No box is narrower or lower: a touch target.
+const BOX_MIN = 44;
 const GRID_SHOWN = 9;
 // The side of the square a picture of unknown size stands in, where its place allows.
 const UNKNOWN_SIDE = 240;
@@ -63,15 +65,16 @@ export function pictureBox(natural: Size | null, place: PicturePlace, phone: boo
     const side = Math.min(UNKNOWN_SIDE, maxHeight);
     return { width: side, height: side, image: whole, cut: false };
   }
-  if (natural.width < PICTURE_MIN && natural.height < PICTURE_MIN) {
-    const image = { width: natural.width / PICTURE_MIN, height: natural.height / PICTURE_MIN };
-    return { width: PICTURE_MIN, height: PICTURE_MIN, image, cut: false };
+  if (natural.width < PICTURE_TILE && natural.height < PICTURE_TILE) {
+    const image = { width: natural.width / PICTURE_TILE, height: natural.height / PICTURE_TILE };
+    return { width: PICTURE_TILE, height: PICTURE_TILE, image, cut: false };
   }
   const part = shownPart(natural);
   const scale = Math.min(1, maxHeight / part.height, maxWidth / part.width);
   const drawn = { width: part.width * scale, height: part.height * scale };
-  const width = Math.max(drawn.width, PICTURE_MIN);
-  const height = Math.max(drawn.height, PICTURE_MIN);
+  const floor = drawn.width < PICTURE_TILE && drawn.height < PICTURE_TILE ? PICTURE_TILE : BOX_MIN;
+  const width = Math.max(drawn.width, floor);
+  const height = Math.max(drawn.height, floor);
   return {
     width,
     height,

@@ -14,7 +14,7 @@ from urllib.parse import unquote_to_bytes
 PICTURE_PLACEHOLDER_KEY = "waypoint_picture"
 
 # The picture a content block holds, if it is one.
-type PictureReader = Callable[[dict[str, Any]], "InlinePicture | None"]
+type PictureReader = Callable[[dict[str, Any]], InlinePicture | None]
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ class InlinePicture:
     encoded: str
     # What the agent said it is; the content decides.
     mime: str
+    # The file's name, where the agent gave one.
     filename: str | None = None
 
 
@@ -30,8 +31,11 @@ class InlinePicture:
 class PictureSplit:
     """A tool result's event with its pictures taken out."""
 
+    # The event's text, without any picture's bytes.
     text: str
+    # The event's metadata, likewise; it replaces the event's.
     metadata: dict[str, Any]
+    # What was taken out, in order.
     pictures: list[InlinePicture]
 
 

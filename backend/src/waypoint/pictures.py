@@ -62,7 +62,9 @@ _DECODERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pictures")
 
 @dataclass(frozen=True)
 class PictureInfo:
+    # The type the content is, whatever it was labelled.
     mime: str
+    # The file extension of that type, without the dot.
     extension: str
     # Pixels across as displayed, so after EXIF rotation.
     width: int
@@ -88,7 +90,7 @@ def read_picture_info(source: bytes | Path) -> PictureInfo | None:
                 width, height = height, width
             mime, extension = _FORMATS[image.format or ""]
             return PictureInfo(mime, extension, width, height)
-    except Exception:  # noqa: BLE001 - Pillow raises many types on a bad file
+    except Exception:  # Pillow raises many types on a bad file
         return None
 
 
@@ -121,7 +123,7 @@ def write_thumbnail(source: Path, target: Path, size: int) -> bool:
         )
         os.replace(partial, target)
         return True
-    except Exception:  # noqa: BLE001 - Pillow raises many types on a bad file
+    except Exception:  # Pillow raises many types on a bad file
         log.warning("no thumbnail for %s", source, exc_info=True)
         partial.unlink(missing_ok=True)
         return False
@@ -137,7 +139,7 @@ def _orientation(image: Image.Image) -> int:
     try:
         exif.load(raw)
         value = exif.get(_EXIF_ORIENTATION, 1)
-    except Exception:  # noqa: BLE001 - Pillow raises many types on a bad block
+    except Exception:  # Pillow raises many types on a bad block
         return 1
     return value if isinstance(value, int) else 1
 

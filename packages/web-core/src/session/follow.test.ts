@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { arrivedUnder, coveredTop, FOLLOW_PX, FOLLOWING, moved, regained, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "./follow";
+import { arrivedUnder, FOLLOW_PX, FOLLOWING, moved, regained, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "./follow";
 
 const away: Follow = { following: false, hold: null };
 // Toggled by a person who was at the end, or who was not.
@@ -56,7 +56,7 @@ describe("scrolled", () => {
 
 describe("a covered view", () => {
   // 140px above the end of 2000px of messages, 600px tall with the keyboard up.
-  const followed: CoveredView = { follow: FOLLOWING, top: 1260, gap: 140, height: 600, messages: 2000 };
+  const followed: CoveredView = { follow: FOLLOWING, gap: 140, height: 600, messages: 2000 };
   const held: CoveredView = { ...followed, follow: away };
 
   it("goes to the end when messages arrived and it follows them", () => {
@@ -77,11 +77,5 @@ describe("a covered view", () => {
 
   it("is left where its turns keep it when held and messages changed", () => {
     expect(uncovered(held, 600, 2100)).toBe("leave");
-  });
-
-  it("keeps its distance from the end when followed, and its offset when held", () => {
-    expect(coveredTop(followed, 2000, 600)).toBe(1260);
-    expect(coveredTop(followed, 2000, 340)).toBe(1520);
-    expect(coveredTop(held, 2000, 340)).toBe(1260);
   });
 });

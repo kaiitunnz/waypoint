@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { arrivedUnder, coveredTop, FOLLOWING, moved, regained, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "@waypoint/web-core/session/follow";
+import { arrivedUnder, FOLLOWING, moved, regained, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "@waypoint/web-core/session/follow";
 import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 
 // How many turns in view are remembered, so one that is replaced or hidden leaves another to hold by.
@@ -30,9 +30,10 @@ function holdBy(el: Element, anchors: Anchor[]): boolean {
 
 type SavedView = CoveredView & { anchors: Anchor[] };
 
-// A held view goes back by its turns, as older ones may have landed above them.
+// A held view goes back by its turns, as older ones may have landed above them. One that follows, or
+// whose turns were all replaced, keeps its distance from the end, which a page above leaves alone.
 const putBack = (el: Element, view: SavedView) => {
-  if (view.follow.following || !holdBy(el, view.anchors)) el.scrollTop = coveredTop(view, el.scrollHeight, el.clientHeight);
+  if (view.follow.following || !holdBy(el, view.anchors)) el.scrollTop = el.scrollHeight - el.clientHeight - view.gap;
 };
 
 interface ScrollOptions {
@@ -144,7 +145,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       restore.current = null;
       remember();
       const anchors = placed.current?.anchors ?? [];
-      under.current = { follow: follow.current, top: el.scrollTop, gap: fromEnd(el), height: el.clientHeight, messages: messagesHeight, anchors };
+      under.current = { follow: follow.current, gap: fromEnd(el), height: el.clientHeight, messages: messagesHeight, anchors };
       return;
     }
     const before = under.current;

@@ -41,7 +41,6 @@ export function sent(state: Follow): Follow {
 // The view as something full-screen covered it.
 export interface CoveredView {
   follow: Follow;
-  top: number;
   // The distance from the end.
   gap: number;
   height: number;
@@ -66,10 +65,4 @@ export function uncovered(view: CoveredView, height: number, messages: number): 
   if (!regained(view, height)) return "hold";
   // Over changed messages, a held view is where its turns keep it.
   return messages === view.messages ? "back" : "leave";
-}
-
-// The offset that puts the view back. A followed view may rest short of the end, so it keeps its
-// distance from it.
-export function coveredTop(view: CoveredView, scrollHeight: number, clientHeight: number): number {
-  return view.follow.following ? scrollHeight - clientHeight - view.gap : view.top;
 }

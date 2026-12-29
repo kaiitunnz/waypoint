@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from waypointctl import commands
 from waypointctl.config import StackConfig
 from waypointctl.control import ControlServer
 from waypointctl.services import ServiceResult, ServiceStatus
@@ -323,6 +324,20 @@ def test_a_stop_is_taken_while_an_operation_runs(
     assert body["operation"]["action"] == "restart"
     held.finish()
     _, body = _request(port, "/api/status", token=token)
+    assert body["operation"] is None
+
+
+def test_status_never_reports_an_operation_that_ended_while_it_probed(
+    control: tuple[ControlServer, int, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, port, password = control
+    token = _login(port, password)
+    held = server.stack.begin("restart", "all")
+    # The operation ends while the services are being probed.
+    monkeypatch.setattr(commands, "status_payload", lambda _stack: held.finish() or [])
+
+    _, body = _request(port, "/api/status", token=token)
+
     assert body["operation"] is None
 
 

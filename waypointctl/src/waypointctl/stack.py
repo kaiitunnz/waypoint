@@ -248,9 +248,10 @@ class WaypointStack:
                 ):
                     self.caffeinate.start(log)
         except staging.Cancelled:
-            message = f"cancelled by `{held.cancelled_by()}`"
-            log("stderr", message)
-            return ServiceResult(ok=False, message=message)
+            # The caller reports the result's message.
+            return ServiceResult(
+                ok=False, message=f"cancelled by `{held.cancelled_by()}`"
+            )
 
         waits: list[Callable[[LogFn], ServiceResult]] = []
         starting: list[str] = []

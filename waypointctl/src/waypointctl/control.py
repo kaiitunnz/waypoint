@@ -281,12 +281,16 @@ class ControlHandler(BaseHTTPRequestHandler):
     def _handle_status(self) -> None:
         if not self._authorized():
             return
+        services = commands.status_payload(self.control.stack)
+        ops = self.control.ops_snapshot()
+        # Read last, after the slow health probes: an op listed as finished has
+        # released the operation by then, so the two never disagree.
         record = operation.current_record()
         self._send_json(
             HTTPStatus.OK,
             {
-                "services": commands.status_payload(self.control.stack),
-                "ops": self.control.ops_snapshot(),
+                "services": services,
+                "ops": ops,
                 "operation": record._asdict() if record else None,
             },
         )

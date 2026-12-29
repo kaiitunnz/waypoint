@@ -25,9 +25,13 @@ changes, follow `restart-safety.md`.
 switches. A code change takes about a minute before the switch, a package update
 several minutes. A failed preparation leaves the old version running.
 
+Without `waypointd`, `restart` runs in the foreground until it is done, which
+can take minutes: give it a long timeout or run it in the background.
+
 With `waypointd`, `restart` returns as soon as it is taken, while the old
-services still read healthy. Wait for the `operation:` line to go away or to say
-`failed`, then read the health:
+services still read healthy. A refused one (exit 1) was not taken, so there is
+nothing to wait for. Otherwise wait for the `operation:` line to go away or to
+say `failed`, then read the health:
 
 ```bash
 for _ in $(seq 1 300); do

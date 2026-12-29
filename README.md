@@ -177,8 +177,9 @@ waypointctl daemon start            # opt in to the long-lived waypointd supervi
 
 What it does:
 
+- installs the backend's and the frontends' packages and builds the pages, where needed, before it stops or starts anything
 - starts `uv run waypoint serve` in `backend/` (in its own process group)
-- installs dependencies at the workspace root if needed, then builds (if needed) and runs `npm run start` for the selected frontend app (`frontend/` or `frontend-v2/`) and the preview app when configured
+- runs `npm run start` for the selected frontend app (`frontend/` or `frontend-v2/`) and the preview app when configured
 - waits for backend `http://127.0.0.1:8787/health` and each frontend's root URL
   before reporting success
 - stores PID files, logs, and default backend/uv-cache directories under

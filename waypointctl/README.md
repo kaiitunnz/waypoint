@@ -45,9 +45,9 @@ long as the services take to start.
   `node_modules` and backend environment while it runs. Replaced folders are
   deleted in the background once the services are up.
 - A rebuilt backend environment holds the locked packages only. A linked one is
-  replaced where the link points. One that is a mount point, or a folder that is
-  not a virtual environment, is left to `uv run`, which syncs it as the backend
-  starts, within the health deadline.
+  replaced where the link points. A mount point, a folder that is not a virtual
+  environment, or one in a folder that cannot be written is left to `uv run`,
+  which syncs it as the backend starts, within the health deadline.
 - A failed preparation is reported and exits 1. `restart` then changes nothing
   and the running version stays up; `restart backend` deploys the backend alone
   when only a page does not build. `start` starts whatever it could prepare.

@@ -173,8 +173,15 @@ def test_a_picture_without_thumbnails_is_refused_quietly(
         gif_claiming(20_000, 20_000, disposal=3, transparent=True),
         gif_claiming(8, 20_000),
         webp_claiming(16_000),
+        gif_claiming(7_072, 7_072),
     ],
-    ids=["gif-cleared", "gif-restored", "gif-frame-past-screen", "webp-canvas"],
+    ids=[
+        "gif-cleared",
+        "gif-restored",
+        "gif-frame-past-screen",
+        "webp-canvas",
+        "just-over",
+    ],
 )
 def test_a_picture_claiming_too_many_pixels_is_never_opened(
     tmp_path: Path, data: bytes
@@ -188,15 +195,11 @@ def test_a_picture_claiming_too_many_pixels_is_never_opened(
     assert Image.core.get_stats()["allocated_blocks"] == 0
 
 
-@pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")
-def test_no_thumbnail_past_the_pixel_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Pillow refuses past twice its limit, here 400 pixels.
-    monkeypatch.setattr("PIL.Image.MAX_IMAGE_PIXELS", 200)
-    assert _thumbnail(tmp_path, picture(20, 20), 256) is not None
-    (tmp_path / "thumb.webp").unlink()
-    assert _thumbnail(tmp_path, picture(21, 20), 256) is None
+# 7,071 pixels a side is just under 50 million, and 7,072 just over.
+def test_a_picture_just_under_the_pixel_limit_is_opened() -> None:
+    info = read_picture_info(gif_claiming(7_071, 7_071, disposal=1))
+    assert info is not None
+    assert (info.width, info.height) == (7_071, 7_071)
 
 
 def test_a_broken_exif_block_costs_only_the_orientation(tmp_path: Path) -> None:

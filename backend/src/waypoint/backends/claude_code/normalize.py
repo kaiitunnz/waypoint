@@ -571,7 +571,7 @@ def _image_picture(block: dict[str, Any]) -> InlinePicture | None:
     if block.get("type") != "image" or not isinstance(source, dict):
         return None
     data = source.get("data")
-    if source.get("type") != "base64" or not isinstance(data, str):
+    if source.get("type") != "base64" or not isinstance(data, str) or not data:
         return None
     return InlinePicture(data, str(source.get("media_type") or ""))
 

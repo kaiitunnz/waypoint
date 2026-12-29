@@ -6,7 +6,7 @@ path adds the session status.
 
 import json
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -29,7 +29,7 @@ from waypoint.backends.events import (
 )
 from waypoint.backends.opencode.forms import Form
 from waypoint.backends.opencode.sessions import Permission
-from waypoint.backends.pictures import InlinePicture, data_url_picture
+from waypoint.backends.pictures import InlinePicture, PictureSplit, data_url_picture
 from waypoint.questions import ASK_QUESTION_CLOSED, QuestionCloseReason
 from waypoint.schemas import EventKind, SessionStatus
 
@@ -422,17 +422,57 @@ def _content_text(content: Any) -> str:
 
 def _content_pictures(content: Any) -> list[InlinePicture]:
     """The pictures among a tool's content blocks, which the runtime saves."""
-    pictures: list[InlinePicture] = []
-    for block in content if isinstance(content, list) else ():
-        if not isinstance(block, dict) or block.get("type") != "file":
-            continue
-        name = block.get("name")
-        picture = data_url_picture(
-            block.get("uri"), name if isinstance(name, str) else None
-        )
-        if picture and picture.mime.startswith("image/"):
-            pictures.append(picture)
-    return pictures
+    return [
+        picture
+        for block in (content if isinstance(content, list) else ())
+        if isinstance(block, dict) and block.get("type") == "file"
+        if (picture := _image_file(block.get("uri"), block.get("name")))
+    ]
+
+
+def _image_file(url: Any, name: Any) -> InlinePicture | None:
+    picture = data_url_picture(url, name if isinstance(name, str) else None)
+    return picture if picture and picture.mime.startswith("image/") else None
+
+
+def split_result_pictures(
+    text: str, metadata: Mapping[str, Any]
+) -> PictureSplit | None:
+    """OpenCode 1 stored its tool part whole, files and their data URLs included,
+    and listed the same files as the event's attachments. Take the pictures out of
+    both."""
+    payload = metadata.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    state = payload.get("state")
+    if not isinstance(state, dict):
+        return None
+    files = state.get("attachments")
+    if not isinstance(files, list):
+        return None
+    pictures = [picture for file in files if (picture := _stored_picture(file))]
+    if not pictures:
+        return None
+    split = {
+        **metadata,
+        "payload": {
+            **payload,
+            "state": {**state, "attachments": _without_pictures(files)},
+        },
+    }
+    if isinstance(listed := metadata.get("attachments"), list):
+        split["attachments"] = _without_pictures(listed)
+    return PictureSplit(text, split, pictures)
+
+
+def _stored_picture(file: Any) -> InlinePicture | None:
+    if not isinstance(file, dict):
+        return None
+    return _image_file(file.get("url"), file.get("filename"))
+
+
+def _without_pictures(files: list[Any]) -> list[Any]:
+    return [file for file in files if _stored_picture(file) is None]
 
 
 def _diff_metadata(phase: DiffPhase, files: Any) -> dict[str, Any]:

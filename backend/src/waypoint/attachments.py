@@ -42,6 +42,7 @@ _HELD_REFS_INDEX = "_held_refs.json"
 # The pictures tool results held. No uploaded name starts with ``_``, and the
 # listing and the sweep read the session folder alone, so neither sees them.
 _PICTURES_DIR = "_pictures"
+# Thumbnails, written on first use.
 _THUMBNAILS_DIR = "_thumbs"
 # Image types a tool may declare for bytes Waypoint cannot read, with their
 # extensions; anything else is stored as bytes of no type.
@@ -344,14 +345,14 @@ class AttachmentStore:
                 continue
             try:
                 raw = json.loads(sidecar.read_text(encoding="utf-8"))
-                stored_name = raw.get("stored_name")
+                stored_name = raw.get("stored_name") if isinstance(raw, dict) else None
                 if not isinstance(stored_name, str) or not _within(stored_name):
                     continue
                 copy = target / stored_name
                 copy.parent.mkdir(parents=True, exist_ok=True)
                 _link_or_copy(source / stored_name, copy)
                 shutil.copy2(sidecar, target / sidecar.relative_to(source))
-            except (OSError, json.JSONDecodeError):
+            except (OSError, ValueError):
                 log.warning("cannot copy attachment %s", sidecar, exc_info=True)
         for index_name in (_SENT_INDEX, _PINNED_INDEX):
             self._add_to_index(

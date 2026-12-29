@@ -331,13 +331,18 @@ class StreamedItems(Protocol):
 @runtime_checkable
 class ResultPictures(Protocol):
     """An agent whose tool results can hold pictures in their events (see
-    ``waypoint.backends.pictures``)."""
+    ``waypoint.backends.pictures``).
+
+    The runtime asks about each event whose metadata has a ``payload``, live,
+    imported or stored. The split's metadata replaces the event's, and its
+    pictures become the event's attachments unless it is a ``tool_call``, which
+    only loses them."""
 
     def split_result_pictures(
         self, text: str, metadata: Mapping[str, Any]
     ) -> PictureSplit | None:
-        """Take the pictures out of an event, live or stored; ``None`` when it
-        holds none. It decodes nothing and leaves its input as it is."""
+        """Take the pictures out of an event; ``None`` when it holds none. It
+        decodes nothing and leaves its input as it is."""
         ...
 
 
@@ -708,7 +713,8 @@ class BackendPlugin(Protocol):
         raw_log: Path,
         structured_log: Path,
     ) -> SessionRecord:
-        """Fork an existing session into a new branch."""
+        """Fork an existing session into a new branch. Copy its transcript with
+        ``runtime.clone_transcript``, which brings the files the events name."""
         ...
 
     async def maybe_handle_input(

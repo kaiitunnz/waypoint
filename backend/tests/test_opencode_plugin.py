@@ -1012,8 +1012,9 @@ async def test_fork_writes_the_modes_rules_and_keeps_plan_state(
     build = AsyncMock(return_value=adapter)
     cast(Any, plugin)._get_or_create_adapter = build
 
+    runtime = _runtime(session)
     forked = await plugin.fork_session(
-        _runtime(session),
+        runtime,
         session,
         new_session_id="forked",
         title="Forked",
@@ -1021,6 +1022,7 @@ async def test_fork_writes_the_modes_rules_and_keeps_plan_state(
         structured_log=tmp_path / "events.jsonl",
     )
 
+    runtime.clone_transcript.assert_awaited_once_with(session.id, "forked")
     adapter.fork_session.assert_awaited_once_with("forked", "ses_parent", ASK)
     adapter.set_pre_plan_mode.assert_called_once_with("forked", "allow")
     assert forked.transport_state == {

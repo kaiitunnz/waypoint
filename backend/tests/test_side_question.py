@@ -468,6 +468,9 @@ async def test_fork_aside_drops_record_and_brings_up_new_session(
         created_at=datetime.now(UTC),
     )
     _write_side_questions(runtime, session.id, [sq])
+    attached = runtime.attachments.save(
+        session.id, data=b"x", filename="a.txt", content_type=None
+    )
 
     session_dir = tmp_path / "new-sess"
     session_dir.mkdir()
@@ -500,6 +503,9 @@ async def test_fork_aside_drops_record_and_brings_up_new_session(
 
     # bring_up received the new record and the fork thread id.
     assert bring_up_calls == [("new-sess", "fork-uuid-xyz")]
+
+    # The promoted session has its source's files.
+    assert runtime.attachments.resolve("new-sess", attached.id) is not None
 
     # The promoted session inherits the source's private launch env.
     assert new_sess.launch_env == {
@@ -536,6 +542,9 @@ async def test_fork_aside_rolls_back_when_bring_up_fails(
         created_at=datetime.now(UTC),
     )
     _write_side_questions(runtime, session.id, [sq])
+    attached = runtime.attachments.save(
+        session.id, data=b"x", filename="a.txt", content_type=None
+    )
     session_dir = tmp_path / "new"
     session_dir.mkdir()
 
@@ -558,6 +567,9 @@ async def test_fork_aside_rolls_back_when_bring_up_fails(
 
     # The half-created target is deleted, not left behind as an ERROR row.
     assert runtime.storage.get_session("new-sess") is None
+    # So are the files copied for it, and the source keeps its own.
+    assert runtime.attachments.resolve("new-sess", attached.id) is None
+    assert runtime.attachments.resolve(session.id, attached.id) is not None
 
     # The source aside is restored so the card returns and can be retried.
     fresh = runtime.storage.get_session(session.id)

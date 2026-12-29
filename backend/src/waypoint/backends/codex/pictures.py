@@ -6,6 +6,7 @@ from typing import Any
 from waypoint.backends.codex.normalize import extract_item
 from waypoint.backends.pictures import (
     InlinePicture,
+    PictureReader,
     PictureSplit,
     data_url_picture,
     split_blocks,
@@ -53,7 +54,7 @@ def _split_item(
 
 
 def _split_field(
-    holder: dict[str, Any], key: str, picture_of: Any, text_type: str
+    holder: dict[str, Any], key: str, picture_of: PictureReader, text_type: str
 ) -> tuple[dict[str, Any], list[InlinePicture]] | None:
     blocks = holder.get(key)
     if not isinstance(blocks, list):
@@ -132,7 +133,7 @@ def _mcp_picture(block: dict[str, Any]) -> InlinePicture | None:
                 return None
         case _:
             return None
-    if not isinstance(data, str):
+    if not isinstance(data, str) or not data:
         return None
     return InlinePicture(data, mime if isinstance(mime, str) else "")
 

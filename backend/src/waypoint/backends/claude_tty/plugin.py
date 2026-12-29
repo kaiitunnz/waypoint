@@ -28,7 +28,7 @@ import logging
 import posixpath
 import shutil
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -65,6 +65,7 @@ from waypoint.backends.claude_code.models import (
     make_context_window_resolver,
     resolve_import_model_id,
 )
+from waypoint.backends.claude_code.normalize import split_result_pictures
 from waypoint.backends.claude_code.plugin import (
     ClaudeCodePlugin,
     ClaudeCodePluginConfig,
@@ -115,6 +116,7 @@ from waypoint.backends.claude_tty.dialog_watch import (
 )
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.backends.completions import static_slash_completions
+from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.plugin import TmuxPlugin
@@ -465,6 +467,12 @@ class ClaudeTtyPlugin:
         return await self._claude.probe_account_rate_limit(
             runtime, launch_target, cwd=cwd, launch_env=launch_env, force=force
         )
+
+    def split_result_pictures(
+        self, text: str, metadata: Mapping[str, Any]
+    ) -> PictureSplit | None:
+        # Sessions stored under the legacy ``claude_tty`` agent id ask here.
+        return split_result_pictures(metadata)
 
     def validate_permission_mode(self, mode: str | None) -> str | None:
         if mode is None:

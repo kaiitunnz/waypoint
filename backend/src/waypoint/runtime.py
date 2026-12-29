@@ -488,12 +488,19 @@ def _append_attachments(
     if not specs:
         return
     attachments = list(metadata.get("attachments", []))
-    held = {attachment["id"] for attachment in attachments}
+    # An entry an older build stored need not be a spec.
+    held = {attachment.get("id") for attachment in attachments}
     for spec in specs:
         if spec.id not in held:
             held.add(spec.id)
             attachments.append(spec.model_dump(mode="json"))
     metadata["attachments"] = attachments
+
+
+def _keeps_pictures(kind: EventKind) -> bool:
+    """Whether an event's pictures become its attachments: a call that repeats its
+    result's pictures only loses them."""
+    return kind != EventKind.TOOL_CALL
 
 
 def _encode_history_cursor(key: tuple[str, str]) -> str:
@@ -559,6 +566,7 @@ class SessionRuntime:
         self._session_locks: dict[str, asyncio.Lock] = {}
         # Each session's agent, where its tool results can hold pictures.
         self._result_pictures: dict[str, ResultPictures | None] = {}
+        # Thumbnails being written, which later requests for one of them await.
         self._thumbnail_jobs: dict[tuple[str, str, int], asyncio.Task[Path | None]] = {}
         # Resolved remote ``$HOME`` (or ``~user``) per (target id, tilde prefix),
         # so ``_apply_account_profile_env`` can expand a ``~``-relative remote
@@ -6665,9 +6673,9 @@ class SessionRuntime:
         split = self._split_pictures(session_id, text, metadata)
         if split is None:
             return text
+        metadata.clear()
         metadata.update(split.metadata)
-        # A call that repeats its result's pictures only loses them.
-        if kind != EventKind.TOOL_CALL:
+        if _keeps_pictures(kind):
             metadata["capture_pictures"] = split.pictures
         return split.text
 
@@ -6688,7 +6696,7 @@ class SessionRuntime:
             return {
                 index: self._persist_pictures(session_id, split.pictures)
                 for index, split in splits.items()
-                if events[index].kind != EventKind.TOOL_CALL
+                if _keeps_pictures(events[index].kind)
             }
 
         specs = await asyncio.to_thread(persist)
@@ -6697,10 +6705,9 @@ class SessionRuntime:
             self.attachments.discard(session_id)
         served = list(events)
         for index, split in splits.items():
-            metadata = dict(split.metadata)
-            _append_attachments(metadata, specs.get(index, []))
+            _append_attachments(split.metadata, specs.get(index, []))
             served[index] = events[index].model_copy(
-                update={"text": split.text, "metadata": metadata}
+                update={"text": split.text, "metadata": split.metadata}
             )
         return served
 
@@ -6716,7 +6723,7 @@ class SessionRuntime:
             await asyncio.to_thread(
                 self.attachments.copy_session, source_session_id, target_session_id
             )
-        except OSError:
+        except Exception:
             log.warning(
                 "cannot copy the attachments of %s to %s",
                 source_session_id,

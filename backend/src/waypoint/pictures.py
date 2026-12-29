@@ -21,8 +21,9 @@ from PIL import Image
 log = logging.getLogger(__name__)
 
 THUMBNAIL_SIZES = (256, 640, 1280)
-# Width over height of the part of a picture its thumbnail shows, from the top left.
+# The narrowest width over height a thumbnail shows; a taller picture is cut.
 MIN_ASPECT = 0.42
+# The widest width over height a thumbnail shows; a wider picture is cut.
 MAX_ASPECT = 5.0
 # A picture with more pixels than this is never decoded.
 MAX_DECODE_PIXELS = 50_000_000
@@ -63,8 +64,9 @@ _DECODERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pictures")
 class PictureInfo:
     mime: str
     extension: str
-    # As displayed, so after EXIF rotation.
+    # Pixels across as displayed, so after EXIF rotation.
     width: int
+    # Pixels down as displayed.
     height: int
 
 
@@ -132,8 +134,11 @@ def _orientation(image: Image.Image) -> int:
     if not raw:
         return 1
     exif = Image.Exif()
-    exif.load(raw)
-    value = exif.get(_EXIF_ORIENTATION, 1)
+    try:
+        exif.load(raw)
+        value = exif.get(_EXIF_ORIENTATION, 1)
+    except Exception:  # noqa: BLE001 - Pillow raises many types on a bad block
+        return 1
     return value if isinstance(value, int) else 1
 
 

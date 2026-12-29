@@ -161,9 +161,10 @@ class AttachmentSpec(BaseModel):
     kind: AttachmentKind
     # ``None`` for a file the human uploaded or an agent sent.
     origin: AttachmentOrigin | None = None
-    # A picture's size in pixels as displayed, so after EXIF rotation. ``None``
+    # A picture's width in pixels as displayed, so after EXIF rotation. ``None``
     # for anything else.
     width: int | None = None
+    # Its height, likewise.
     height: int | None = None
 
 

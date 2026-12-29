@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -28,8 +29,10 @@ from waypoint.backends.opencode.normalize import (
     APPROVAL_DECISIONS,
     STATUS_NOTES,
     historical_events_from_messages,
+    split_result_pictures,
 )
 from waypoint.backends.opencode.pane import composer_ready, composer_submitted
+from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
 from waypoint.git_meta import GitMeta
 from waypoint.launch_env import LaunchEnv
@@ -754,6 +757,11 @@ class OpenCodePlugin(DefaultLaunchContract):
 
     def register_routes(self, app: FastAPI, context: Any) -> None:
         pass
+
+    def split_result_pictures(
+        self, text: str, metadata: Mapping[str, Any]
+    ) -> PictureSplit | None:
+        return split_result_pictures(text, metadata)
 
     def validate_permission_mode(self, mode: str | None) -> str | None:
         if mode is None or mode == "":

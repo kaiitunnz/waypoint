@@ -2666,6 +2666,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             before_sequence=before_sequence,
         )
         page.events = await context.runtime.events_for_client(session_id, page.events)
+        if page.latest_todo is not None:
+            (page.latest_todo,) = await context.runtime.events_for_client(
+                session_id, [page.latest_todo]
+            )
         return page.model_dump(mode="json")
 
     @app.get("/api/pending-asks")

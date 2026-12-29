@@ -13,6 +13,9 @@ from urllib.parse import unquote_to_bytes
 # Marks the text block that stands where a picture was.
 PICTURE_PLACEHOLDER_KEY = "waypoint_picture"
 
+# The picture a content block holds, if it is one.
+type PictureReader = Callable[[dict[str, Any]], "InlinePicture | None"]
+
 
 @dataclass(frozen=True)
 class InlinePicture:
@@ -33,9 +36,7 @@ class PictureSplit:
 
 
 def split_blocks(
-    blocks: list[Any],
-    picture_of: Callable[[dict[str, Any]], InlinePicture | None],
-    text_type: str,
+    blocks: list[Any], picture_of: PictureReader, text_type: str
 ) -> tuple[list[Any], list[InlinePicture]]:
     """``blocks`` with each picture replaced, where it stood, by a ``text_type``
     block that names its kind, and the pictures in order."""
@@ -63,7 +64,7 @@ def data_url_picture(url: Any, filename: str | None = None) -> InlinePicture | N
         return None
     header, separator, data = url.partition(",")
     mime, *parameters = header.removeprefix("data:").split(";")
-    if not separator:
+    if not separator or not data:
         return None
     if "base64" not in parameters:
         # A percent-encoded picture, as an SVG may be written.

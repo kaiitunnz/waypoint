@@ -1,8 +1,6 @@
 import os
 import socket
-import subprocess
 import threading
-import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -110,7 +108,7 @@ def test_backend_start_refuses_when_port_in_use(
     config = _build_config(tmp_path, state_dir, backend_port=port)
     backend = services.BackendService(config)
     logs: list[tuple[str, str]] = []
-    result = backend.start(lambda s, line: logs.append((s, line)))
+    result = _start(backend, lambda s, line: logs.append((s, line)))
     assert result.ok is False
     assert "already in use" in result.message
 
@@ -128,7 +126,7 @@ def test_backend_start_running_already(
     pid_path.write_text(f"{os.getpid()}\n")
 
     logs: list[tuple[str, str]] = []
-    result = backend.start(lambda s, line: logs.append((s, line)))
+    result = _start(backend, lambda s, line: logs.append((s, line)))
     assert result.ok is True
     assert any("already running" in line for _, line in logs)
 
@@ -183,16 +181,23 @@ def _frontend(
     name: str = "frontend",
     variant: FrontendVariant = "v1",
     port: int | None = None,
-    optional: bool = False,
 ) -> services.FrontendService:
-    return services.FrontendService(
-        config, name=name, variant=variant, port=port, optional=optional
-    )
+    return services.FrontendService(config, name=name, variant=variant, port=port)
+
+
+def _start(
+    service: services.ManagedService, log: services.LogFn = lambda *_: None
+) -> services.ServiceResult:
+    """Launch ``service`` and wait for it, as the stack does."""
+    outcome = service.launch(log)
+    if isinstance(outcome, services.ServiceResult):
+        return outcome
+    return service.wait_ready(log, outcome)
 
 
 @pytest.fixture
 def fake_runtime(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
-    """Stub out npm, the spawned server and its health probe."""
+    """Stub out the spawned server, its health probe and the install check."""
     spawned: list[dict[str, object]] = []
 
     def fake_spawn(argv, *, cwd, env, log_path):  # type: ignore[no-untyped-def]
@@ -203,7 +208,6 @@ def fake_runtime(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
     monkeypatch.setattr(services, "wait_for_http", lambda *_a, **_kw: True)
     monkeypatch.setattr(services, "http_ok", lambda *_a, **_kw: True)
     monkeypatch.setattr(services.frontend_install, "needs_install", lambda _home: False)
-    monkeypatch.setattr(services.frontend_build, "is_fresh", lambda *_a, **_kw: True)
     return spawned
 
 
@@ -221,7 +225,7 @@ def test_frontend_serves_its_variant_from_the_app_dir(
     port = _free_port()
     frontend = _frontend(config, variant=variant, port=port)
 
-    result = frontend.start(lambda *_: None)
+    result = _start(frontend)
 
     assert result.ok is True
     (call,) = fake_runtime
@@ -241,7 +245,7 @@ def test_frontend_dev_mode_runs_dev_in_the_app_dir(
     config = _build_config(tmp_path, state_dir, frontend_dev=True)
     frontend = _frontend(config, variant="v2", port=_free_port())
 
-    assert frontend.start(lambda *_: None).ok is True
+    assert _start(frontend).ok is True
 
     (call,) = fake_runtime
     assert call["argv"] == ["npm", "run", "dev", "--", "--hostname", "127.0.0.1"]
@@ -265,159 +269,11 @@ def test_frontend_binds_the_configured_host(
     frontend = _frontend(config, name=name, port=port)
     logs: list[str] = []
 
-    assert frontend.start(lambda _stream, line: logs.append(line)).ok is True
+    assert _start(frontend, lambda _stream, line: logs.append(line)).ok is True
 
     (call,) = fake_runtime
     assert call["argv"] == ["npm", "run", script, "--", "--hostname", "127.0.0.2"]
     assert any(line.endswith(f"on 127.0.0.2:{port}") for line in logs)
-
-
-def test_frontend_builds_in_the_app_dir_and_records_it(
-    monkeypatch: pytest.MonkeyPatch,
-    state_dir: Path,
-    tmp_path: Path,
-    fake_runtime: list[dict[str, object]],
-) -> None:
-    config = _build_config(tmp_path, state_dir, backend_port=8797)
-    monkeypatch.setattr(services.frontend_build, "is_fresh", lambda *_a, **_kw: False)
-    builds: list[object] = []
-
-    real_run = subprocess.run
-
-    def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
-        if cmd[0] != "npm":
-            return real_run(cmd, **kwargs)
-        builds.append((cmd, kwargs["cwd"]))
-        (kwargs["cwd"] / ".next").mkdir(parents=True, exist_ok=True)
-        return subprocess.CompletedProcess(cmd, 0)
-
-    monkeypatch.setattr(services.subprocess, "run", fake_run)
-    frontend = _frontend(config, variant="v2", port=_free_port())
-
-    assert frontend.start(lambda *_: None).ok is True
-
-    assert builds == [(["npm", "run", "build"], config.home / "frontend-v2")]
-    marker = config.home / "frontend-v2" / ".next" / "BUILD_BACKEND_PORT"
-    assert marker.read_text().strip() == "8797"
-    assert not (config.home / "frontend" / ".next").exists()
-
-
-def test_frontend_installs_at_the_workspace_root(
-    monkeypatch: pytest.MonkeyPatch,
-    state_dir: Path,
-    tmp_path: Path,
-    fake_runtime: list[dict[str, object]],
-) -> None:
-    config = _build_config(tmp_path, state_dir)
-    monkeypatch.setattr(services.frontend_install, "needs_install", lambda _home: True)
-    installs: list[Path] = []
-
-    def fake_install(home, log_path, env):  # type: ignore[no-untyped-def]
-        installs.append(home)
-        return 0
-
-    monkeypatch.setattr(services.frontend_install, "run_install", fake_install)
-
-    assert _frontend(config, port=_free_port()).start(lambda *_: None).ok is True
-    assert installs == [config.home]
-
-
-def test_frontend_install_failure_fails_the_start(
-    monkeypatch: pytest.MonkeyPatch,
-    state_dir: Path,
-    tmp_path: Path,
-    fake_runtime: list[dict[str, object]],
-) -> None:
-    config = _build_config(tmp_path, state_dir)
-    monkeypatch.setattr(services.frontend_install, "needs_install", lambda _home: True)
-    monkeypatch.setattr(services.frontend_install, "run_install", lambda *_a: 3)
-
-    logs: list[tuple[str, str]] = []
-
-    result = _frontend(config, port=_free_port()).start(
-        lambda stream, line: logs.append((stream, line))
-    )
-
-    assert result.ok is False
-    assert "exited with 3" in result.message
-    assert ("stderr", "frontend dependency install failed") in logs
-    assert fake_runtime == []
-
-
-def test_frontend_build_failure_fails_the_start_and_records_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-    state_dir: Path,
-    tmp_path: Path,
-    fake_runtime: list[dict[str, object]],
-) -> None:
-    config = _build_config(tmp_path, state_dir, backend_port=8797)
-    monkeypatch.setattr(services.frontend_build, "is_fresh", lambda *_a, **_kw: False)
-    real_run = subprocess.run
-
-    def fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
-        if cmd[0] != "npm":
-            return real_run(cmd, **kwargs)
-        (kwargs["cwd"] / ".next").mkdir(parents=True, exist_ok=True)
-        return subprocess.CompletedProcess(cmd, 5)
-
-    monkeypatch.setattr(services.subprocess, "run", fake_run)
-    logs: list[tuple[str, str]] = []
-
-    result = _frontend(config, variant="v2", port=_free_port()).start(
-        lambda stream, line: logs.append((stream, line))
-    )
-
-    assert result.ok is False
-    assert "build exited with 5" in result.message
-    assert ("stderr", "frontend build failed") in logs
-    assert fake_runtime == []
-    marker = config.home / "frontend-v2" / ".next" / "BUILD_BACKEND_PORT"
-    assert not marker.exists()
-
-
-def test_concurrent_frontend_starts_install_once(
-    monkeypatch: pytest.MonkeyPatch,
-    state_dir: Path,
-    tmp_path: Path,
-    fake_runtime: list[dict[str, object]],
-) -> None:
-    config = _build_config(tmp_path, state_dir)
-    installed = threading.Event()
-    installs: list[str] = []
-
-    def fake_needs_install(_home: Path) -> bool:
-        return not installed.is_set()
-
-    def fake_install(home, log_path, env):  # type: ignore[no-untyped-def]
-        installs.append("npm ci")
-        time.sleep(0.2)
-        installed.set()
-        return 0
-
-    monkeypatch.setattr(services.frontend_install, "needs_install", fake_needs_install)
-    monkeypatch.setattr(services.frontend_install, "run_install", fake_install)
-    primary = _frontend(config, port=_free_port())
-    preview = _frontend(
-        config,
-        name="frontend-preview",
-        variant="v2",
-        port=_free_port(),
-        optional=True,
-    )
-    results: list[services.ServiceResult] = []
-    threads = [
-        threading.Thread(
-            target=lambda svc=svc: results.append(svc.start(lambda *_: None))
-        )
-        for svc in (primary, preview)
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=10)
-
-    assert installs == ["npm ci"]
-    assert [r.ok for r in results] == [True, True]
 
 
 def test_frontend_services_keep_separate_state_files(
@@ -426,11 +282,11 @@ def test_frontend_services_keep_separate_state_files(
     config = _build_config(tmp_path, state_dir)
     primary = _frontend(config, port=_free_port())
     preview = _frontend(
-        config, name="frontend-preview", variant="v2", port=_free_port(), optional=True
+        config, name="frontend-preview", variant="v2", port=_free_port()
     )
 
-    assert primary.start(lambda *_: None).ok is True
-    assert preview.start(lambda *_: None).ok is True
+    assert _start(primary).ok is True
+    assert _start(preview).ok is True
 
     assert primary.pid_path.name == "frontend.pid"
     assert preview.pid_path.name == "frontend-preview.pid"
@@ -444,7 +300,7 @@ def test_status_reports_the_running_variant_not_the_configured_one(
 ) -> None:
     config = _build_config(tmp_path, state_dir)
     started_as_v1 = _frontend(config, variant="v1", port=_free_port())
-    started_as_v1.start(lambda *_: None)
+    _start(started_as_v1)
 
     reconfigured = _frontend(config, variant="v2", port=started_as_v1.port)
 
@@ -456,7 +312,7 @@ def test_status_variant_is_absent_for_an_unrecorded_process(
 ) -> None:
     config = _build_config(tmp_path, state_dir)
     frontend = _frontend(config, port=_free_port())
-    frontend.start(lambda *_: None)
+    _start(frontend)
     frontend.variant_path.unlink()
 
     status = frontend.status()
@@ -468,7 +324,7 @@ def test_status_variant_is_absent_for_a_blank_record(
 ) -> None:
     config = _build_config(tmp_path, state_dir)
     frontend = _frontend(config, port=_free_port())
-    frontend.start(lambda *_: None)
+    _start(frontend)
     frontend.variant_path.write_text("\n")
 
     assert frontend.status().variant is None
@@ -483,7 +339,7 @@ def test_stop_clears_the_recorded_variant(
     monkeypatch.setattr(services, "terminate_group", lambda _pid: None)
     config = _build_config(tmp_path, state_dir)
     frontend = _frontend(config, port=_free_port())
-    frontend.start(lambda *_: None)
+    _start(frontend)
     assert frontend.variant_path.exists()
 
     assert frontend.stop(lambda *_: None).ok is True
@@ -499,7 +355,7 @@ def test_unconfigured_preview_is_a_noop(
     preview = _frontend(config, name="frontend-preview", variant="v2", port=None)
 
     assert preview.configured is False
-    assert preview.start(lambda *_: None).ok is True
+    assert _start(preview).ok is True
     assert fake_runtime == []
     assert preview.status().state == "stopped"
 
@@ -530,10 +386,9 @@ def test_frontend_start_refuses_when_its_port_is_in_use(
         name="frontend-preview",
         variant="v2",
         port=http_server.server_address[1],
-        optional=True,
     )
 
-    result = preview.start(lambda *_: None)
+    result = _start(preview)
 
     assert result.ok is False
     assert "frontend-preview port" in result.message
@@ -547,35 +402,6 @@ def _mark_running(name: str, variant: str | None) -> None:
         services.variant_file_for(name).write_text(f"{variant}\n")
 
 
-@pytest.mark.parametrize(
-    ("name", "sibling"),
-    [("frontend-preview", "frontend"), ("frontend", "frontend-preview")],
-)
-def test_install_is_refused_under_a_running_sibling(
-    monkeypatch: pytest.MonkeyPatch,
-    state_dir: Path,
-    tmp_path: Path,
-    fake_runtime: list[dict[str, object]],
-    name: str,
-    sibling: str,
-) -> None:
-    config = _build_config(tmp_path, state_dir)
-    monkeypatch.setattr(services.frontend_install, "needs_install", lambda _home: True)
-    installs: list[object] = []
-    monkeypatch.setattr(
-        services.frontend_install, "run_install", lambda *a: installs.append(a) or 0
-    )
-    _mark_running(sibling, "v1")
-    frontend = _frontend(config, name=name, variant="v2", port=_free_port())
-
-    result = frontend.start(lambda *_: None)
-
-    assert result.ok is False
-    assert f"while {sibling} is running" in result.message
-    assert "waypointctl restart frontend" in result.message
-    assert installs == [] and fake_runtime == []
-
-
 def test_conflict_previews_the_start_guard_without_starting(
     monkeypatch: pytest.MonkeyPatch,
     state_dir: Path,
@@ -584,7 +410,7 @@ def test_conflict_previews_the_start_guard_without_starting(
 ) -> None:
     config = _build_config(tmp_path, state_dir)
     preview = _frontend(
-        config, name="frontend-preview", variant="v2", port=_free_port(), optional=True
+        config, name="frontend-preview", variant="v2", port=_free_port()
     )
     assert preview.conflict() is None
 
@@ -595,33 +421,26 @@ def test_conflict_previews_the_start_guard_without_starting(
     assert fake_runtime == []
 
 
-def test_start_beside_a_sibling_serving_a_different_app_is_fine(
-    state_dir: Path, tmp_path: Path, fake_runtime: list[dict[str, object]]
+@pytest.mark.parametrize(
+    ("variant", "conflict"), [("v2", None), ("v1", "already serving v1")]
+)
+def test_conflict_with_a_sibling_depends_on_the_app_it_serves(
+    state_dir: Path,
+    tmp_path: Path,
+    fake_runtime: list[dict[str, object]],
+    variant: FrontendVariant,
+    conflict: str | None,
 ) -> None:
     config = _build_config(tmp_path, state_dir)
     _mark_running("frontend", "v1")
     preview = _frontend(
-        config, name="frontend-preview", variant="v2", port=_free_port(), optional=True
+        config, name="frontend-preview", variant=variant, port=_free_port()
     )
 
-    assert preview.start(lambda *_: None).ok is True
-    assert len(fake_runtime) == 1
-
-
-def test_start_is_refused_when_the_sibling_already_serves_that_app(
-    state_dir: Path, tmp_path: Path, fake_runtime: list[dict[str, object]]
-) -> None:
-    config = _build_config(tmp_path, state_dir)
-    _mark_running("frontend", "v1")
-    preview = _frontend(
-        config, name="frontend-preview", variant="v1", port=_free_port(), optional=True
-    )
-
-    result = preview.start(lambda *_: None)
-
-    assert result.ok is False
-    assert "already serving v1" in result.message
-    assert fake_runtime == []
+    if conflict is None:
+        assert preview.conflict() is None
+    else:
+        assert conflict in (preview.conflict() or "")
 
 
 def test_stop_keeps_the_files_of_a_frontend_started_meanwhile(
@@ -635,7 +454,6 @@ def test_stop_keeps_the_files_of_a_frontend_started_meanwhile(
 
     def start_another(_pid: int) -> None:
         write_pid_file(frontend.pid_path, 1)
-        frontend.started_marker.write_text("")
 
     monkeypatch.setattr(services, "terminate_group", start_another)
 
@@ -643,7 +461,6 @@ def test_stop_keeps_the_files_of_a_frontend_started_meanwhile(
 
     assert read_pid_file(frontend.pid_path) == 1
     assert frontend.variant_path.read_text() == "v2\n"
-    assert frontend.started_marker.exists()
 
 
 _SERVICES = ["backend", "frontend", "frontend-preview", "caffeinate"]
@@ -702,7 +519,11 @@ def test_a_service_starts_although_another_process_holds_its_pid(
         record_reused_pid(service.pid_path, group[0])
         if restart:
             assert service.stop(lambda *_: None).ok
-        assert service.start(lambda *_: None).ok
+        if name == "caffeinate":
+            assert isinstance(service, services.CaffeinateService)
+            assert service.start(lambda *_: None).ok
+        else:
+            assert _start(service).ok
 
         assert not any(has_exited(pid) for pid in group)
     assert len(fake_runtime) == 1

@@ -23,6 +23,8 @@ def service_guard(
     """No test reaches the developer's stack, and every bind host is loopback."""
     for name in _waypoint_variables():
         monkeypatch.delenv(name)
+    # It would point a test's checkout at the developer's backend environment.
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
     root = tmp_path_factory.mktemp("isolation")
     (root / "home").mkdir()
     (root / "checkout").mkdir()

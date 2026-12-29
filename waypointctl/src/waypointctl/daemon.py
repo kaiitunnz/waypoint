@@ -13,6 +13,7 @@ from typing import cast
 from waypointctl import commands
 from waypointctl.config import apply_dotenv, load_stack_config
 from waypointctl.control import ControlServer
+from waypointctl.operation import OperationBusy
 from waypointctl.paths import (
     resolve_waypoint_home,
     state_log_dir,
@@ -148,28 +149,33 @@ class WaypointDaemonHandler(socketserver.StreamRequestHandler):
         request: DaemonRequest,
     ) -> None:
         command = request.command
+        target = request.args[0] if request.args else "all"
 
         def file_log(stream: str, line: str) -> None:
             tag = "stderr" if stream == "stderr" else "stdout"
             print(f"[{command}] {tag}: {line}", flush=True)
 
-        if command in DEFERRED_COMMANDS:
-            target = request.args[0] if request.args else "all"
-            # Rejections must precede the ack: afterwards the caller is gone.
-            if message := stack.check_target(target, command):
-                self._send_result(DaemonResult(ok=False, returncode=1, error=message))
+        # Rejections must precede the ack: afterwards the caller is gone.
+        if message := stack.check_target(target, command):
+            self._send_result(DaemonResult(ok=False, returncode=1, error=message))
+            return
+        # So must the lock or the claim, which keep the order commands arrived in.
+        claim = held = None
+        if command == "stop":
+            claim = stack.claim_stop(target)
+        else:
+            try:
+                held = stack.begin(command, target)
+            except OperationBusy as exc:
+                self._send_result(DaemonResult(ok=False, returncode=1, error=str(exc)))
                 return
 
-            def worker() -> None:
-                commands.run_action(stack, command, target, file_log)
-
-        else:
-            self._send_result(
-                DaemonResult(
-                    ok=False, returncode=2, error=f"unknown command: {command}"
-                )
+        def worker() -> None:
+            result = commands.run_action(
+                stack, command, target, file_log, held=held, claim=claim
             )
-            return
+            if not result.ok:
+                file_log("stderr", result.message)
 
         self._send_result(DaemonResult(ok=True, returncode=0))
         # Flush + close the response side so the caller's connection is fully
@@ -225,6 +231,8 @@ def serve(home: Path) -> None:
     try:
         shutdown_event.wait()
     finally:
+        # Ends a preparation in progress, leaving the running services as they are.
+        server.stack.cancel.set()
         if control_server is not None:
             control_server.shutdown()
         server.shutdown()
@@ -234,6 +242,9 @@ def serve(home: Path) -> None:
         if control_server is not None:
             control_server.server_close()
         server.join_workers(timeout=WORKER_SHUTDOWN_GRACE_SECONDS)
+        # A start or `--wait` restart runs on its connection's thread instead.
+        if server.stack.busy.acquire(timeout=WORKER_SHUTDOWN_GRACE_SECONDS):
+            server.stack.busy.release()
         server.server_close()
         socket_path.unlink(missing_ok=True)
         remove_pid_file(pid_path)

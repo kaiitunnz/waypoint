@@ -26,7 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import parse_qs, urlsplit
 
-from waypointctl import commands
+from waypointctl import commands, operation
+from waypointctl.operation import Operation, OperationBusy
 from waypointctl.services import ServiceResult
 from waypointctl.stack import WaypointStack
 from waypointctl.update import run as run_update
@@ -58,12 +59,6 @@ class ControlServer(ThreadingHTTPServer):
         self._lock = threading.Lock()
         self._tokens: dict[str, float] = {}
         self._login_failures: list[float] = []
-        # Per-service lanes so frontend and backend can run at once; an "all"
-        # op (or a redeploy) holds both. status/logs stay lock-free.
-        self._lane_locks = {
-            "backend": threading.Lock(),
-            "frontend": threading.Lock(),
-        }
         self._ops_lock = threading.Lock()
         self._op_threads: list[threading.Thread] = []
         self.ops: dict[str, dict[str, object]] = {}
@@ -117,34 +112,47 @@ class ControlServer(ThreadingHTTPServer):
         self._login_failures = [t for t in self._login_failures if t >= cutoff]
 
     # ── operations ────────────────────────────────────────────────────
-    def _lanes_for(self, key: str) -> tuple[str, ...]:
-        if key == "all":
-            return ("backend", "frontend")
-        # The preview serializes with the frontend ops that also cover it.
-        return ("frontend",) if key == "frontend-preview" else (key,)
+    def start_op(self, action: str, target: str) -> None:
+        """Run a start, stop or restart on a worker thread.
 
-    def start_op(
+        Raises `OperationBusy` for a start or restart while another runs; a stop
+        is always taken.
+        """
+        if action == "stop":
+            claim = self.stack.claim_stop(target)
+            with self._ops_lock:
+                held_by_another = self.ops.get(target, {}).get("state") == "running"
+            # A key of its own then leaves the record of what it cuts into.
+            self._spawn(
+                f"stop-{target}" if held_by_another else target,
+                action,
+                target,
+                lambda log: commands.run_action(
+                    self.stack, action, target, log, claim=claim
+                ),
+            )
+            return
+        held = self.stack.begin(action, target)
+        self._spawn(
+            target,
+            action,
+            target,
+            lambda log: commands.run_action(self.stack, action, target, log, held=held),
+        )
+
+    def start_redeploy(self, channel: str) -> None:
+        held = self.stack.begin("redeploy", "all")
+        self._spawn(
+            "all", "redeploy", channel, lambda log: self._redeploy(channel, log, held)
+        )
+
+    def _spawn(
         self,
         key: str,
         action: str,
         target: str,
         run: Callable[[commands.LogFn], ServiceResult],
-    ) -> bool:
-        """Kick off a mutating op on a worker thread, keyed by service lane.
-
-        Returns False if a conflicting op already holds a lane this key needs.
-        `backend` and `frontend` are independent lanes; `all` (and redeploy)
-        holds both, so it can't overlap either.
-        """
-        lanes = self._lanes_for(key)
-        acquired: list[str] = []
-        for lane in lanes:
-            if self._lane_locks[lane].acquire(blocking=False):
-                acquired.append(lane)
-            else:
-                for held in acquired:
-                    self._lane_locks[held].release()
-                return False
+    ) -> None:
         self._set_op(key, action, target, "running", "")
 
         def worker() -> None:
@@ -157,32 +165,31 @@ class ControlServer(ThreadingHTTPServer):
             except Exception as exc:  # noqa: BLE001
                 message = str(exc)
             finally:
-                # Record the terminal state before releasing the lanes, so a
-                # waiting op can't acquire one and flip the record to "running"
-                # only to have this worker clobber it with the finished result.
                 self._set_op(key, action, target, state, message)
                 print(f"[control] {action} {target} -> {state}", flush=True)
-                for lane in acquired:
-                    self._lane_locks[lane].release()
 
         thread = threading.Thread(target=worker, name=f"control-{key}", daemon=True)
         with self._ops_lock:
             self._op_threads = [t for t in self._op_threads if t.is_alive()]
             self._op_threads.append(thread)
         thread.start()
-        return True
 
-    def redeploy(self, channel: str, log: commands.LogFn) -> ServiceResult:
+    def _redeploy(
+        self, channel: str, log: commands.LogFn, held: Operation
+    ) -> ServiceResult:
         # `current` redeploys the checked-out tree as-is — the only channel that
         # works on an unmanaged/dirty repo. `stable`/`nightly` git-update first;
         # an unmanaged or dirty tree surfaces git's own refusal and the stack is
         # left untouched (no restart on a failed update).
         if channel != "current":
+            held.phase(f"updating the checkout to {channel}")
             try:
                 run_update(self.stack.config.home, nightly=channel == "nightly")
             except Exception as exc:  # noqa: BLE001
-                return ServiceResult(ok=False, message=f"update failed: {exc}")
-        return commands.run_action(self.stack, "restart", "all", log)
+                message = f"update failed: {exc}"
+                held.finish(message)
+                return ServiceResult(ok=False, message=message)
+        return commands.run_action(self.stack, "restart", "all", log, held=held)
 
     def join_op(self, timeout: float | None = None) -> None:
         with self._ops_lock:
@@ -274,11 +281,13 @@ class ControlHandler(BaseHTTPRequestHandler):
     def _handle_status(self) -> None:
         if not self._authorized():
             return
+        record = operation.current_record()
         self._send_json(
             HTTPStatus.OK,
             {
                 "services": commands.status_payload(self.control.stack),
                 "ops": self.control.ops_snapshot(),
+                "operation": record._asdict() if record else None,
             },
         )
 
@@ -327,13 +336,12 @@ class ControlHandler(BaseHTTPRequestHandler):
         if message := stack.check_target(target, action):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": message})
             return
-        started = self.control.start_op(
-            target,
-            action,
-            target,
-            lambda log: commands.run_action(stack, action, target, log),
-        )
-        self._respond_started(started, action, target)
+        try:
+            self.control.start_op(action, target)
+        except OperationBusy as exc:
+            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+            return
+        self._respond_started(action, target)
 
     def _handle_redeploy(self) -> None:
         if not self._authorized():
@@ -349,21 +357,14 @@ class ControlHandler(BaseHTTPRequestHandler):
                 {"error": f"channel must be one of {', '.join(REDEPLOY_CHANNELS)}"},
             )
             return
-        started = self.control.start_op(
-            "all",
-            "redeploy",
-            channel,
-            lambda log: self.control.redeploy(channel, log),
-        )
-        self._respond_started(started, "redeploy", channel)
-
-    def _respond_started(self, started: bool, action: str, target: str) -> None:
-        if not started:
-            self._send_json(
-                HTTPStatus.CONFLICT,
-                {"error": "a conflicting operation is already running"},
-            )
+        try:
+            self.control.start_redeploy(channel)
+        except OperationBusy as exc:
+            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
             return
+        self._respond_started("redeploy", channel)
+
+    def _respond_started(self, action: str, target: str) -> None:
         self._send_json(
             HTTPStatus.ACCEPTED, {"accepted": True, "action": action, "target": target}
         )

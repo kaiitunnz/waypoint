@@ -1,13 +1,6 @@
-import shutil
-import subprocess
-import threading
-from collections.abc import Mapping
 from pathlib import Path
 
 from waypointctl.workspace import APP_DIRS, ROOT_LOCKFILE, WORKSPACE_MANIFESTS
-
-# Frontend services start in parallel but share one root node_modules.
-install_lock = threading.Lock()
 
 
 def needs_install(home: Path) -> bool:
@@ -22,33 +15,22 @@ def needs_install(home: Path) -> bool:
     if _legacy_node_modules(home):
         return True
 
-    marker_mtime = install_marker.stat().st_mtime
+    return manifests_newer(home, install_marker.stat().st_mtime)
+
+
+def manifests_newer(home: Path, mtime: float) -> bool:
     for name in (ROOT_LOCKFILE, *WORKSPACE_MANIFESTS):
         path = home / name
         try:
-            if path.stat().st_mtime > marker_mtime:
+            if path.stat().st_mtime > mtime:
                 return True
         except FileNotFoundError:
             continue
     return False
 
 
-def run_install(home: Path, log_path: Path, env: Mapping[str, str]) -> int:
-    for legacy in _legacy_node_modules(home):
-        shutil.rmtree(legacy, ignore_errors=True)
-
-    command = ["npm", "ci"] if (home / ROOT_LOCKFILE).exists() else ["npm", "install"]
-    with log_path.open("a", encoding="utf-8") as log_file:
-        proc = subprocess.run(
-            command,
-            cwd=home,
-            env=dict(env),
-            stdin=subprocess.DEVNULL,
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            check=False,
-        )
-    return proc.returncode
+def install_command(root: Path) -> list[str]:
+    return ["npm", "ci"] if (root / ROOT_LOCKFILE).exists() else ["npm", "install"]
 
 
 def _legacy_node_modules(home: Path) -> list[Path]:

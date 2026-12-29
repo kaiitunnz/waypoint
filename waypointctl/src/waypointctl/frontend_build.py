@@ -24,12 +24,18 @@ def _next_dir(home: Path, variant: FrontendVariant) -> Path:
 
 
 def is_fresh(
-    home: Path, variant: FrontendVariant, *, backend_port: int, force: bool = False
+    home: Path,
+    variant: FrontendVariant,
+    *,
+    backend_port: int,
+    force: bool = False,
+    next_dir: Path | None = None,
 ) -> bool:
+    """Whether the build in ``next_dir`` (the app's own by default) is current."""
     if force:
         return False
 
-    next_dir = _next_dir(home, variant)
+    next_dir = next_dir or _next_dir(home, variant)
     marker = next_dir / "BUILD_ID"
     if not marker.exists():
         return False
@@ -43,7 +49,7 @@ def is_fresh(
 
     ref_file = next_dir / "BUILD_REF"
     if ref_file.exists():
-        current_ref = _current_git_head(home)
+        current_ref = current_git_head(home)
         last_ref = _read_ref(ref_file)
         if current_ref and last_ref and current_ref != last_ref:
             changes = _git_diff_inputs(home, variant, last_ref, current_ref)
@@ -51,27 +57,20 @@ def is_fresh(
                 return False
             if changes:
                 return False
-            record_build_ref(home, variant)
+            record_build_ref(next_dir, current_ref)
 
     return not _has_newer_input(home, variant, marker)
 
 
-def record_build(home: Path, variant: FrontendVariant, *, backend_port: int) -> None:
-    record_build_ref(home, variant)
-    port_marker = _next_dir(home, variant) / "BUILD_BACKEND_PORT"
-    if not port_marker.parent.exists():
-        return
-    port_marker.write_text(f"{backend_port}\n", encoding="utf-8")
+def record_build(next_dir: Path, *, backend_port: int, head: str | None) -> None:
+    """Record what the build in ``next_dir`` was made from."""
+    if head:
+        record_build_ref(next_dir, head)
+    (next_dir / "BUILD_BACKEND_PORT").write_text(f"{backend_port}\n", encoding="utf-8")
 
 
-def record_build_ref(home: Path, variant: FrontendVariant) -> None:
-    head = _current_git_head(home)
-    if not head:
-        return
-    ref_file = _next_dir(home, variant) / "BUILD_REF"
-    if not ref_file.parent.exists():
-        return
-    ref_file.write_text(f"{head}\n", encoding="utf-8")
+def record_build_ref(next_dir: Path, head: str) -> None:
+    (next_dir / "BUILD_REF").write_text(f"{head}\n", encoding="utf-8")
 
 
 def _read_ref(path: Path) -> str | None:
@@ -81,7 +80,7 @@ def _read_ref(path: Path) -> str | None:
         return None
 
 
-def _current_git_head(home: Path) -> str | None:
+def current_git_head(home: Path) -> str | None:
     try:
         result = subprocess.run(
             ["git", "-C", str(home), "rev-parse", "HEAD"],

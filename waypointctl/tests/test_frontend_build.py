@@ -9,7 +9,6 @@ from waypointctl.frontend_build import (
     build_inputs,
     is_fresh,
     record_build,
-    record_build_ref,
 )
 from waypointctl.workspace import APP_DIRS, FrontendVariant
 
@@ -285,15 +284,22 @@ def test_record_build_writes_port_marker_and_ref(
     _init_git(tmp_path)
     _next_dir(tmp_path, variant).mkdir()
 
-    record_build(tmp_path, variant, backend_port=8797)
+    record_build(
+        _next_dir(tmp_path, variant), backend_port=8797, head=_current_head(tmp_path)
+    )
 
     next_dir = _next_dir(tmp_path, variant)
     assert (next_dir / "BUILD_BACKEND_PORT").read_text().strip() == "8797"
     assert (next_dir / "BUILD_REF").read_text().strip() == _current_head(tmp_path)
 
 
-def test_record_build_ref_no_op_without_next_dir(tmp_path: Path) -> None:
+def test_is_fresh_judges_a_build_outside_the_app(tmp_path: Path) -> None:
     _make_repo(tmp_path)
-    _init_git(tmp_path)
-    record_build_ref(tmp_path, "v2")
-    assert not (_next_dir(tmp_path, "v2") / "BUILD_REF").exists()
+    _age_inputs(tmp_path)
+    staged = tmp_path / "stage" / ".next"
+    staged.mkdir(parents=True)
+    (staged / "BUILD_ID").write_text("build")
+    record_build(staged, backend_port=DEFAULT_BACKEND_PORT, head=None)
+
+    assert is_fresh(tmp_path, "v1", backend_port=DEFAULT_BACKEND_PORT, next_dir=staged)
+    assert _fresh(tmp_path, "v1") is False

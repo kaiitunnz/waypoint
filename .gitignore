@@ -7,6 +7,9 @@ backend/*.local.yaml
 __pycache__/
 .pytest_cache/
 .venv/
+.venv-next-*/
+.venv-old-*/
+.waypoint-stage-*/
 *.egg-info/
 .next/
 node_modules/

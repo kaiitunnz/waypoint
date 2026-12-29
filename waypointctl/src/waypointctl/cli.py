@@ -1,9 +1,11 @@
+import contextlib
 import importlib.metadata
 import json
 import os
 import signal
 import subprocess
 import time
+from collections.abc import Iterator
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import Annotated, Any, Protocol, cast, runtime_checkable
@@ -566,7 +568,8 @@ def _run_in_process(home: Path, command: str, args: list[str]) -> None:
 
     if command in commands.ACTIONS:
         target = args[0] if args else "all"
-        result = commands.run_action(stack, command, target, log)
+        with _interruptible():
+            result = commands.run_action(stack, command, target, log)
     elif command == "status":
         result = stack.status(log)
     else:
@@ -577,6 +580,28 @@ def _run_in_process(home: Path, command: str, args: list[str]) -> None:
         if result.message:
             typer.echo(result.message, err=True)
         raise typer.Exit(code=1)
+
+
+@contextlib.contextmanager
+def _interruptible() -> Iterator[None]:
+    """Make a termination unwind like Ctrl+C, so what is being prepared ends too."""
+
+    def interrupt(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    # Only over the default action: `nohup` has SIGHUP ignored.
+    replaced = [
+        signum
+        for signum in (signal.SIGTERM, signal.SIGHUP)
+        if signal.getsignal(signum) == signal.SIG_DFL
+    ]
+    for signum in replaced:
+        signal.signal(signum, interrupt)
+    try:
+        yield
+    finally:
+        for signum in replaced:
+            signal.signal(signum, signal.SIG_DFL)
 
 
 def _run_tailscale_command(ctx: typer.Context, command: str, profile: str) -> None:

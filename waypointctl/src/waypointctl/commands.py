@@ -7,7 +7,9 @@ core.
 """
 
 from collections.abc import Callable
+from typing import IO
 
+from waypointctl.operation import Operation
 from waypointctl.paths import log_file_for
 from waypointctl.services import ManagedService, ServiceResult
 from waypointctl.stack import WaypointStack
@@ -22,14 +24,21 @@ _TAIL_BYTES = 256 * 1024
 
 
 def run_action(
-    stack: WaypointStack, action: str, target: str, log: LogFn
+    stack: WaypointStack,
+    action: str,
+    target: str,
+    log: LogFn,
+    *,
+    held: Operation | None = None,
+    claim: IO[str] | None = None,
 ) -> ServiceResult:
+    """Run ``action``; a front door that answers first passes what it has taken."""
     if action == "start":
-        return stack.start(log, target)
+        return stack.start(log, target, held)
     if action == "stop":
-        return stack.stop(log, target)
+        return stack.stop(log, target, claim)
     if action == "restart":
-        return stack.restart(target, log)
+        return stack.restart(target, log, held)
     return ServiceResult(ok=False, message=f"unknown action: {action}")
 
 

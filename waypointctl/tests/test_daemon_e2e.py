@@ -140,12 +140,15 @@ def test_daemon_restart_returns_result_before_doing_work(
     state_dir: Path, service_guard: ServiceGuard, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = _make_home(state_dir)
-    # The backend's `uv` is held until released, so its start cannot end before the
-    # checks below short of timing out. It also ends with the state folder, so a
+    (home / "backend" / ".venv").mkdir()
+    (home / "backend" / ".venv" / "pyvenv.cfg").write_text("")
+    # The backend's `uv run` is held until released, so its start cannot end before
+    # the checks below short of timing out. It also ends with the state folder, so a
     # failed test leaves nothing behind.
     release = state_dir / "release"
     service_guard.stand_in(
         "uv",
+        '[ "$1" = run ] || exit 0\n'
         f'while [ -d "{state_dir}" ] && [ ! -e "{release}" ]; do sleep 0.05; done',
     )
     # Longer than a loaded runner takes to get through the checks below.
@@ -165,7 +168,10 @@ def test_daemon_restart_returns_result_before_doing_work(
     finally:
         release.touch()
         _terminate(proc)
-    assert service_guard.take() == ["uv run waypoint serve"]
+    assert service_guard.take() == [
+        "uv sync --check --inexact",
+        "uv run waypoint serve",
+    ]
 
 
 def test_daemon_rejects_request_for_different_home(state_dir: Path) -> None:

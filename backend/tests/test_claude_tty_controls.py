@@ -710,6 +710,7 @@ def _launch_runtime() -> tuple[MagicMock, dict[str, SessionRecord]]:
     runtime._find_launch_target.return_value = None
     runtime._command_for_backend.return_value = ["claude"]
     runtime._record_system_event = AsyncMock()
+    runtime.clone_transcript = AsyncMock()
     created: dict[str, SessionRecord] = {}
 
     def _store(record: SessionRecord) -> None:
@@ -847,7 +848,7 @@ async def test_fork_session_materializes_transcript_and_seeds_events(
     assert dst_path.exists()
     assert dst_path.read_text() == src_path.read_text()
     # A materialized fork resumes the copy and tails from its end; the seeded
-    # history reaches the DB through clone_events, not the tailer.
+    # history reaches the DB through clone_transcript, not the tailer.
     built_args = runtime._command_for_backend.call_args.args[1]
     assert built_args == [
         "--resume",
@@ -858,7 +859,7 @@ async def test_fork_session_materializes_transcript_and_seeds_events(
         "high",
     ]
     assert captured["start_at_end"] is True
-    runtime.storage.clone_events.assert_called_once_with("src", "fork-1")
+    runtime.clone_transcript.assert_awaited_once_with("src", "fork-1")
 
 
 @pytest.mark.asyncio
@@ -900,7 +901,7 @@ async def test_fork_session_falls_back_to_native_fork_without_transcript() -> No
     ]
     assert forked.transport_state["pre_plan_mode"] == "auto"
     assert captured["start_at_end"] is False
-    runtime.storage.clone_events.assert_not_called()
+    runtime.clone_transcript.assert_not_awaited()
 
 
 # ── list_threads dedup ────────────────────────────────────────────────────────

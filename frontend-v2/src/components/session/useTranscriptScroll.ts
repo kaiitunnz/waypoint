@@ -10,7 +10,13 @@ const ANCHORS = 6;
 
 const fromEnd = (el: Element) => el.scrollHeight - el.clientHeight - el.scrollTop;
 
+// How long after a cover lifts its scroll position is put back as the view takes its height again.
+const RESTORE_MS = 1500;
+
 interface ScrollOptions {
+  // Something full-screen lies over the transcript. The keyboard it dismisses grows the view, which
+  // scrolls on its own and must not move what is followed or where the view sits.
+  covered: boolean;
   // A change sends the view back to the end, following.
   jumps: number;
   // Told when the view starts or stops following the end. Must be stable.
@@ -19,7 +25,7 @@ interface ScrollOptions {
 
 // The transcript's scrolling: it follows the end while you are there, keeps its place
 // when content lands above or a fold is toggled, and says when you are away from the end.
-export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: number, { jumps, onFollow }: ScrollOptions) {
+export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: number, { covered, jumps, onFollow }: ScrollOptions) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -31,6 +37,11 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   const firstKey = useRef<string | null>(null);
   const jumped = useRef(jumps);
   const [away, setAway] = useState(false);
+  const coveredRef = useRef(covered);
+  // Where the view sat when it was covered.
+  const under = useRef<{ follow: Follow; top: number; height: number } | null>(null);
+  // That place, until the view has its height back.
+  const restore = useRef<{ top: number; height: number } | null>(null);
 
   const setFollow = useCallback(
     (next: Follow) => {
@@ -66,7 +77,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
 
   const onScroll = useCallback(() => {
     const el = scroller.current;
-    if (!el) return;
+    if (!el || coveredRef.current || restore.current) return;
     const next = scrolled(follow.current, el.scrollTop, fromEnd(el));
     if (next !== follow.current) {
       setFollow(next);
@@ -95,6 +106,39 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     },
     [remember, setFollow],
   );
+
+  // Layout effects run before the cover takes the focus, so this reads the view as it was.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    coveredRef.current = covered;
+    if (!el) return;
+    if (covered) {
+      restore.current = null;
+      under.current = { follow: follow.current, top: el.scrollTop, height: el.clientHeight };
+      return;
+    }
+    const before = under.current;
+    under.current = null;
+    if (!before) return;
+    setFollow(before.follow);
+    if (before.follow.following) return;
+    el.scrollTop = before.top;
+    restore.current = before;
+    const drop = () => {
+      restore.current = null;
+      setAway(fromEnd(el) > 1);
+    };
+    const timer = window.setTimeout(drop, RESTORE_MS);
+    // A scroll of the person's own takes over.
+    el.addEventListener("touchstart", drop, { passive: true });
+    el.addEventListener("wheel", drop, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      el.removeEventListener("touchstart", drop);
+      el.removeEventListener("wheel", drop);
+      restore.current = null;
+    };
+  }, [covered, setFollow]);
 
   // New content: follow the end, else keep the turn in view where it was.
   useLayoutEffect(() => {
@@ -139,6 +183,18 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     const node = content.current;
     if (!el || !node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      if (coveredRef.current) return;
+      const back = restore.current;
+      if (back) {
+        el.scrollTop = back.top;
+        // The keyboard is back, or never left.
+        if (el.clientHeight <= back.height + 1) {
+          restore.current = null;
+          setAway(fromEnd(el) > 1);
+          remember();
+        }
+        return;
+      }
       if (follow.current.following) el.scrollTop = el.scrollHeight;
       // Held short of the end, content arriving below raises "Jump to latest".
       else if (follow.current.hold) setAway(fromEnd(el) > 1);

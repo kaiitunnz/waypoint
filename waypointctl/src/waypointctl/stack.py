@@ -250,7 +250,7 @@ class WaypointStack:
         except staging.Cancelled:
             # The caller reports the result's message.
             return ServiceResult(
-                ok=False, message=f"cancelled by `{held.cancelled_by()}`"
+                ok=False, message=f"cancelled by {held.cancelled_by()}"
             )
 
         waits: list[Callable[[LogFn], ServiceResult]] = []
@@ -270,7 +270,7 @@ class WaypointStack:
         failed = [ServiceResult(ok=False, message=m) for m in failures.values()]
         outcome = _aggregate([*dict.fromkeys(failed), *results])
         if not outcome.ok and (reason := held.cancelled_by()):
-            return ServiceResult(ok=False, message=f"cancelled by `{reason}`")
+            return ServiceResult(ok=False, message=f"cancelled by {reason}")
         return outcome
 
     def _preflight(
@@ -350,7 +350,7 @@ class WaypointStack:
             and len(services) > 1
             and staging.BackendPackages.key not in unmade
         ):
-            message += "; `waypointctl restart backend` deploys the backend alone"
+            message += "; waypointctl restart backend deploys the backend alone"
         return ServiceResult(ok=False, message=message)
 
     def _launch(

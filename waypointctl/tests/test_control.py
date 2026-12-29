@@ -333,8 +333,12 @@ def test_status_never_reports_an_operation_that_ended_while_it_probed(
     server, port, password = control
     token = _login(port, password)
     held = server.stack.begin("restart", "all")
-    # The operation ends while the services are being probed.
-    monkeypatch.setattr(commands, "status_payload", lambda _stack: held.finish() or [])
+
+    def finish_while_probing(_stack: object) -> list[object]:
+        held.finish()
+        return []
+
+    monkeypatch.setattr(commands, "status_payload", finish_while_probing)
 
     _, body = _request(port, "/api/status", token=token)
 

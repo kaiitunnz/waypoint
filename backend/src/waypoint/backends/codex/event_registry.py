@@ -786,6 +786,7 @@ NOTIFICATIONS: dict[str, NotificationSpec] = {
         "Response to a request Waypoint does not make"
     ),
     "command/exec/outputDelta": Ignored("Response to a request Waypoint does not make"),
+    "thread/sample/textDelta": Ignored("Response to a request Waypoint does not make"),
     "process/outputDelta": Ignored("Response to a request Waypoint does not make"),
     "process/exited": Ignored("Response to a request Waypoint does not make"),
     "thread/realtime/started": Ignored("Realtime voice is not a Waypoint surface"),

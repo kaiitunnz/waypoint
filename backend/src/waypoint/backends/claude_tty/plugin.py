@@ -1363,7 +1363,7 @@ class ClaudeTtyPlugin:
         fields = await folder_fields(session, folder)
         # Claude writes a --fork-session transcript only after the first turn.
         # Copying it under the new thread id lets the resumed pane reopen the
-        # full history now, and clone_events seeds the event DB so the fork
+        # full history now, and clone_transcript seeds the event DB so the fork
         # renders on creation; the pane re-reads the copied file, so the tailer
         # starts at its end. Without a parent transcript to copy, fall back to
         # the native lazy fork.

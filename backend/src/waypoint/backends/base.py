@@ -714,7 +714,7 @@ class BackendPlugin(Protocol):
         structured_log: Path,
     ) -> SessionRecord:
         """Fork an existing session into a new branch. Copy its transcript with
-        ``runtime.clone_transcript``, which brings the files the events name."""
+        ``runtime.clone_transcript``, which also copies its attachments."""
         ...
 
     async def maybe_handle_input(

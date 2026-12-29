@@ -1242,8 +1242,8 @@ class CodexAppServerAdapter:
             apply_async_question(metadata, item)
         metadata.update(rendered.metadata)
         item_id = metadata.get("item_id")
-        # A viewed image is only a path on the item. Read it while it is what
-        # the agent saw; an import or an older event does not.
+        # A viewed image is only a path on the item: read the file as the view
+        # completes, while it still holds what the agent saw.
         if (
             method == "item/completed"
             and isinstance(item, dict)

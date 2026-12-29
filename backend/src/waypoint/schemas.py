@@ -145,7 +145,7 @@ class AttachmentOrigin(StrEnum):
     # Text the runtime captured from a background task's notification: its
     # output file or a body too large to keep in the event.
     TASK_OUTPUT = "task_output"
-    # A picture a tool's result held. The Files list leaves these out.
+    # A picture a tool returned or opened. The Files list leaves these out.
     TOOL_RESULT = "tool_result"
 
 

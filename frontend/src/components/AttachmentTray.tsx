@@ -102,11 +102,9 @@ export function useAttachmentContext(): AttachmentContextValue | null {
   return useContext(AttachmentContext);
 }
 
-// One compact card for a sent message's attachment — a small thumbnail
-// (images) or file glyph plus name and size. The thumbnail is `preview` where
-// there is one, falling back to the file itself; a blob since deleted via the
-// files manager 404s, so the card then shows the file glyph instead of a broken
-// image. Tapping opens the full file in a new tab.
+// A compact card for one attachment: a thumbnail or file glyph, name and size.
+// The thumbnail falls back from `preview` to the file, then to the glyph: a file
+// deleted in the files manager 404s.
 function MessageAttachmentCard({
   spec,
   url,

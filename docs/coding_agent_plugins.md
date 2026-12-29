@@ -1427,11 +1427,11 @@ def split_result_pictures(
 
 It returns the event without its pictures, and the pictures in order. One that
 stood among content blocks leaves a text block there naming its kind (marked
-`waypoint_picture`). It decodes nothing and leaves its input as it is. The runtime applies it to events
-whose metadata has a `payload`: new ones, imported history, and stored ones as
-`GET /events` serves them, so it reads every shape the agent has stored. A
-`tool_call` event that repeats its result's pictures loses them and gains no
-attachments. Call arguments are not split.
+`waypoint_picture`). It decodes nothing and leaves its input as it is. The
+runtime applies it to events whose metadata has a `payload`: new ones, imported
+history, and stored ones as `GET /events` serves them, so it must read every
+shape the agent has stored. A `tool_call` event that repeats its result's
+pictures loses them and gains no attachments. Call arguments are not split.
 
 A normalizer that has a picture in hand and keeps none of it in `metadata` tags
 the event with `capture_pictures` instead. Claude Code (also for sessions on the
@@ -1448,16 +1448,16 @@ the session removes it. Its id is a digest of its content. One over
 is taken out of the event and not stored.
 
 `AttachmentSpec` carries `width` and `height`, as displayed, for a PNG, JPEG,
-GIF, WebP or BMP picture. They are read from the file without decoding it, so a
-picture too large to decode has them, as has a truncated one unless it is a
-WebP. They are null where there is no size to give: any other file, one that
-cannot be read, or an attachment stored without one.
+GIF, WebP or BMP picture. Both come from the file's header, so a picture over
+the pixel limit, or cut short after its header, still has them (a truncated WebP
+does not). They are null for any other file, an unreadable one, and an
+attachment stored without them.
 `GET /api/sessions/{id}/attachments/{aid}/thumbnail?size=256|640|1280&token=…`
 serves a WebP of the picture's first frame: the part whose width over height
 lies within 0.42 and 5, cut from the top left, its longest side at most `size`
 and never enlarged. It is written on first use and cached. A 404 means there is
-none to give (not a picture, unreadable, 16-bit greyscale, or over 50 million
-pixels), and the original then stands in.
+none to give (another format such as SVG, an unreadable file, 16-bit greyscale,
+or over 50 million pixels), and the original then stands in.
 
 ## Frontend catalog
 

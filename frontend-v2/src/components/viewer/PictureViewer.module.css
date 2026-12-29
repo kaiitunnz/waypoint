@@ -85,6 +85,8 @@
   height: 100%;
   overflow: hidden;
   touch-action: pan-x;
+  /* A click focuses it, and it is no tab stop to mark. */
+  outline: none;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;

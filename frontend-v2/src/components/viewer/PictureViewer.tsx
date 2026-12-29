@@ -228,6 +228,8 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
         <div
           ref={track}
           className={cx(styles.track, zoomed && styles.locked)}
+          // Not a tab stop, which Chromium would make it: the arrows move it.
+          tabIndex={-1}
           onScroll={onScroll}
           onPointerDown={takeOver}
           onTouchStart={takeOver}

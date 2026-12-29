@@ -6828,7 +6828,11 @@ class SessionRuntime:
         spec = self.attachments.save(
             session_id, data=data, filename=filename, content_type=mime, origin=origin
         )
-        self.attachments.mark_pinned(session_id, [spec.id])
+        try:
+            self.attachments.mark_pinned(session_id, [spec.id])
+        except BaseException:
+            self._delete_attachments(session_id, [spec])
+            raise
         return spec
 
     def _persist_host_files(
@@ -6942,15 +6946,20 @@ class SessionRuntime:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="session not found"
             )
+        item_id = f"posted-files-{uuid.uuid4().hex}"
         text, metadata = posted_files_event(
-            f"posted-files-{uuid.uuid4().hex}",
-            [spec.filename for spec in specs],
-            caption,
+            item_id, [spec.filename for spec in specs], caption
         )
         append_attachments(metadata, specs)
-        await self._emit_adapter_event(
-            session_id, EventKind.TOOL_CALL, text, metadata, None
-        )
+        try:
+            await self._emit_adapter_event(
+                session_id, EventKind.TOOL_CALL, text, metadata, None
+            )
+        except BaseException:
+            # A stored event keeps its files, even where publishing it failed.
+            if not self.storage.events_by_metadata(session_id, "item_id", item_id):
+                self._delete_attachments(session_id, specs)
+            raise
         return specs
 
     async def _settle_transcript(self, session: SessionRecord) -> None:
@@ -6980,10 +6989,15 @@ class SessionRuntime:
                     )
                 )
         except BaseException:
-            for spec in specs:
-                self.attachments.delete(session_id, spec.id)
+            self._delete_attachments(session_id, specs)
             raise
         return specs
+
+    def _delete_attachments(
+        self, session_id: str, specs: Sequence[AttachmentSpec]
+    ) -> None:
+        for spec in specs:
+            self.attachments.delete(session_id, spec.id)
 
     def handle_completion_source_init(
         self, session_id: str, payload: dict[str, Any]

@@ -142,18 +142,26 @@ def _write_unique(session_dir: Path, name: str, data: bytes) -> str:
     """Write ``data`` under ``name`` in ``session_dir``, suffixing `` (1)``,
     `` (2)`` … on collision, and return the stored filename. Uses exclusive
     create so two concurrent uploads of the same name never clobber each other.
+    A write that fails leaves no file.
     """
     stem, suffix = Path(name).stem, Path(name).suffix
     candidate = name
     counter = 1
     while True:
+        path = session_dir / candidate
         try:
-            with (session_dir / candidate).open("xb") as handle:
-                handle.write(data)
-            return candidate
+            handle = path.open("xb")
         except FileExistsError:
             candidate = f"{stem} ({counter}){suffix}"
             counter += 1
+            continue
+        try:
+            with handle:
+                handle.write(data)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return candidate
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
@@ -250,24 +258,30 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         session_dir.mkdir(parents=True, exist_ok=True)
         stored_name = _write_unique(session_dir, clean_name, data)
-        kind = _kind_for(mime)
-        info = read_picture_info(data) if kind == AttachmentKind.IMAGE else None
-        spec = AttachmentSpec(
-            id=attachment_id,
-            # The de-duplicated on-disk name, so the filename shown/downloaded
-            # matches the stored blob and colliding uploads never share a name.
-            filename=stored_name,
-            mime=mime,
-            size=len(data),
-            kind=kind,
-            origin=origin,
-            width=info.width if info else None,
-            height=info.height if info else None,
-        )
-        sidecar = {**spec.model_dump(mode="json"), "stored_name": stored_name}
-        (session_dir / f"{attachment_id}.json").write_text(
-            json.dumps(sidecar), encoding="utf-8"
-        )
+        try:
+            kind = _kind_for(mime)
+            info = read_picture_info(data) if kind == AttachmentKind.IMAGE else None
+            spec = AttachmentSpec(
+                id=attachment_id,
+                # The de-duplicated on-disk name, so the filename shown/downloaded
+                # matches the stored blob and colliding uploads never share a name.
+                filename=stored_name,
+                mime=mime,
+                size=len(data),
+                kind=kind,
+                origin=origin,
+                width=info.width if info else None,
+                height=info.height if info else None,
+            )
+            sidecar = {**spec.model_dump(mode="json"), "stored_name": stored_name}
+            _write_atomic(
+                session_dir / f"{attachment_id}.json",
+                json.dumps(sidecar).encode("utf-8"),
+            )
+        except BaseException:
+            # Without its sidecar the blob is not listed and no sweep takes it.
+            (session_dir / stored_name).unlink(missing_ok=True)
+            raise
         return spec
 
     def save_picture(

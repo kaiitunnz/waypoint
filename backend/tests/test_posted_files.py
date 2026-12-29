@@ -1,6 +1,7 @@
 """Files an agent posts into its conversation (``waypoint sessions post-files``)."""
 
 import asyncio
+import errno
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from typer.testing import CliRunner
 from claude_tty_transcripts import FedSource, jsonl, use
 from cli_output import error_text
 from picture_files import picture
+from waypoint import attachments as attachments_module
 from waypoint import runtime as runtime_module
 from waypoint.api import MAX_CAPTION_CHARS, MAX_POSTED_FILES, create_app
 from waypoint.backends.claude_tty import tailer as tailer_module
@@ -279,25 +281,82 @@ async def test_the_most_files_and_longest_caption_are_accepted(tmp_path: Path) -
     assert len(response.json()["attachments"]) == MAX_POSTED_FILES
 
 
-async def test_a_file_that_cannot_be_saved_takes_the_others_with_it(
+def _stored(runtime: SessionRuntime) -> list[str]:
+    """Every file kept for ``s1`` but the indexes, listed or not."""
+    folder = runtime.attachments._session_dir("s1")
+    return sorted(
+        path.name for path in folder.iterdir() if not path.name.startswith("_")
+    )
+
+
+def _fill_disk_while_writing(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    opened = Path.open
+
+    def open_(path: Path, *args: Any, **kwargs: Any) -> Any:
+        handle = opened(path, *args, **kwargs)
+        if path.name == name and args == ("xb",):
+            write = handle.write
+
+            def partly(data: bytes) -> None:
+                write(data[:1])
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            handle.write = partly
+        return handle
+
+    monkeypatch.setattr(Path, "open", open_)
+
+
+@pytest.mark.parametrize("step", ["write", "sidecar", "pin", "event"])
+async def test_a_post_that_fails_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path)
+    full = OSError(errno.ENOSPC, "No space left on device")
+    match step:
+        case "write":
+            _fill_disk_while_writing(monkeypatch, "b.txt")
+        case "sidecar":
+            replace = attachments_module._write_atomic
+
+            def fail_on_b(path: Path, data: bytes) -> None:
+                if b'"b.txt"' in data:
+                    raise full
+                replace(path, data)
+
+            monkeypatch.setattr(attachments_module, "_write_atomic", fail_on_b)
+        case "pin":
+            monkeypatch.setattr(
+                runtime.attachments, "mark_pinned", MagicMock(side_effect=[None, full])
+            )
+        case "event":
+            monkeypatch.setattr(
+                runtime.storage, "append_event", MagicMock(side_effect=full)
+            )
+
+    with pytest.raises(OSError):
+        await _post(app, token, ("a.txt", b"a"), ("b.txt", b"bb"))
+
+    assert _events(runtime) == []
+    assert _stored(runtime) == []
+
+
+async def test_a_stored_post_keeps_its_files_when_publishing_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, runtime, token = _app(tmp_path)
     _session(runtime, tmp_path)
-    save = runtime.attachments.save
+    monkeypatch.setattr(
+        runtime, "_publish_event", AsyncMock(side_effect=RuntimeError("no socket"))
+    )
 
-    def failing(session_id: str, **kwargs: Any) -> Any:
-        if kwargs["filename"] == "b.txt":
-            raise OSError("disk full")
-        return save(session_id, **kwargs)
+    with pytest.raises(RuntimeError):
+        await _post(app, token, ("a.txt", b"a"))
 
-    monkeypatch.setattr(runtime.attachments, "save", failing)
-
-    with pytest.raises(OSError):
-        await _post(app, token, ("a.txt", b"a"), ("b.txt", b"b"))
-
-    assert _events(runtime) == []
-    assert _files(runtime) == []
+    (event,) = _events(runtime)
+    (spec,) = event.metadata["attachments"]
+    assert runtime.attachments.resolve("s1", spec["id"]) is not None
 
 
 async def test_a_session_that_does_not_exist_takes_nothing(tmp_path: Path) -> None:

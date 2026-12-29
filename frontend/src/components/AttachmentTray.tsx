@@ -2,7 +2,7 @@
 
 import { createContext, type MouseEvent, useContext, useState } from "react";
 
-import { attachmentUrl } from "@waypoint/web-core/api";
+import { attachmentThumbnailUrl, attachmentUrl } from "@waypoint/web-core/api";
 import { filesSummary, formatFileSize, typeTag } from "@waypoint/web-core/attachments";
 import type { PendingAttachment } from "@waypoint/web-core/hooks/useAttachments";
 import type { AttachmentSpec } from "@waypoint/web-core/types";
@@ -103,17 +103,21 @@ export function useAttachmentContext(): AttachmentContextValue | null {
 }
 
 // One compact card for a sent message's attachment — a small thumbnail
-// (images) or file glyph plus name and size. A thumbnail whose blob was since
-// deleted via the files manager 404s, so it falls back to the file glyph
-// instead of a broken image. Tapping opens the full file in a new tab.
+// (images) or file glyph plus name and size. The thumbnail is `preview` where
+// there is one, falling back to the file itself; a blob since deleted via the
+// files manager 404s, so the card then shows the file glyph instead of a broken
+// image. Tapping opens the full file in a new tab.
 function MessageAttachmentCard({
   spec,
   url,
+  preview,
 }: {
   spec: AttachmentSpec;
   url: string;
+  preview?: string;
 }) {
-  const [imageBroken, setImageBroken] = useState(false);
+  const sources = preview ? [preview, url] : [url];
+  const [failed, setFailed] = useState(0);
   return (
     <a
       href={url}
@@ -122,15 +126,15 @@ function MessageAttachmentCard({
       className="message-attachment-file"
       title={spec.filename}
     >
-      {spec.kind === "image" && !imageBroken ? (
+      {spec.kind === "image" && failed < sources.length ? (
         // Token-query serve URL — next/image can't optimize it.
         // eslint-disable-next-line @next/next/no-img-element
         <img
           className="message-attachment-thumb"
-          src={url}
+          src={sources[failed]}
           alt={spec.filename}
           loading="lazy"
-          onError={() => setImageBroken(true)}
+          onError={() => setFailed(failed + 1)}
         />
       ) : (
         <span className="attachment-tile" aria-hidden="true">
@@ -156,6 +160,12 @@ export function MessageAttachments({ specs }: { specs: AttachmentSpec[] }) {
           key={spec.id}
           spec={spec}
           url={attachmentUrl(ctx.host, ctx.token, ctx.sessionId, spec.id)}
+          preview={
+            // A screenshot the agent opened is far larger than this card shows.
+            spec.origin === "tool_result"
+              ? attachmentThumbnailUrl(ctx.host, ctx.token, ctx.sessionId, spec.id, 256)
+              : undefined
+          }
         />
       ))}
     </div>

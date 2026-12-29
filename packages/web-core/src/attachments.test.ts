@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { attachmentSpecsFor, filesSummary, formatFileSize, typeTag } from "./attachments";
+import { attachmentSpecsFor, filesSummary, formatFileSize, splitToolPictures, typeTag } from "./attachments";
 import { ev } from "./test-helpers";
 
 describe("attachmentSpecsFor", () => {
@@ -9,6 +9,23 @@ describe("attachmentSpecsFor", () => {
     expect(attachmentSpecsFor(ev(1, "user_input", "", { attachments: specs }))).toEqual(specs);
     expect(attachmentSpecsFor(ev(2, "user_input", "", { attachments: "nope" }))).toEqual([]);
     expect(attachmentSpecsFor(ev(3, "user_input"))).toEqual([]);
+  });
+});
+
+describe("splitToolPictures", () => {
+  it("parts the pictures tool results held from the files an event names, in order", () => {
+    const spec = (id: string, origin?: "task_output" | "tool_result") => ({
+      id,
+      filename: `${id}.png`,
+      mime: "image/png",
+      size: 1,
+      kind: "image" as const,
+      origin,
+    });
+    const specs = [spec("a", "tool_result"), spec("b"), spec("c", "task_output"), spec("d", "tool_result")];
+    const { files, pictures } = splitToolPictures(specs);
+    expect(files.map((file) => file.id)).toEqual(["b", "c"]);
+    expect(pictures.map((picture) => picture.id)).toEqual(["a", "d"]);
   });
 });
 

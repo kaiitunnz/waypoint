@@ -2175,6 +2175,18 @@ export function attachmentUrl(
   return `${host}/api/sessions/${sessionId}/attachments/${attachmentId}?token=${encodeURIComponent(token)}`;
 }
 
+// A small preview of an image attachment. It 404s where the server has none to
+// give, and the original then stands in.
+export function attachmentThumbnailUrl(
+  host: string,
+  token: string,
+  sessionId: string,
+  attachmentId: string,
+  size: 256 | 640 | 1280,
+): string {
+  return `${host}/api/sessions/${sessionId}/attachments/${attachmentId}/thumbnail?size=${size}&token=${encodeURIComponent(token)}`;
+}
+
 export interface AttachmentPreview {
   filename: string;
   mime: string;

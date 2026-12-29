@@ -306,10 +306,10 @@
       elsewhere = now;
       showOp(ELSEWHERE, "running", opLabel(now), now.phase);
     } else if (elsewhere) {
-      if (operation) {
+      if (operation && opLabel(operation) === opLabel(elsewhere)) {
         showOp(ELSEWHERE, operation.error ? "failed" : "ok", opLabel(elsewhere), operation.error || "");
       } else {
-        clearOp(ELSEWHERE);           // a full stop ended it, or it never finished
+        clearOp(ELSEWHERE);           // no word of how it ended: claim nothing
       }
       elsewhere = null;
     }

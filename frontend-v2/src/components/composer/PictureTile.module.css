@@ -6,16 +6,11 @@
   height: 72px;
   border-radius: var(--r);
   background: var(--fill-quiet);
-  outline: 1px solid var(--line-strong);
-  outline-offset: -1px;
-}
-
-.failed {
-  outline: 1.5px solid var(--error);
 }
 
 /* One cell of the tile's size: a tall picture must not stretch it. */
 .open {
+  position: relative;
   display: grid;
   grid-template: 100% / 100%;
   place-items: center;
@@ -29,6 +24,21 @@
   -webkit-touch-callout: none;
 }
 
+/* The tile's edge is drawn over the picture: a dimmed one has a layer of its own, which would paint over
+   an outline. */
+.open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.failed .open::after {
+  border: 2px solid var(--error);
+}
+
 .image {
   grid-area: 1 / 1;
   display: block;
@@ -40,30 +50,31 @@
   opacity: 0.5;
 }
 
-/* Positioned, so they paint over the dimmed picture, which has a layer of its own. */
+/* On a dark disc, like the ×, so they read over any picture in both themes. Positioned, so they paint
+   over the dimmed picture. */
 .ring,
 .retry {
   position: relative;
   grid-area: 1 / 1;
-}
-
-.ring {
-  width: 28px;
-  height: 28px;
-  border: 2.5px solid var(--fill-raised);
-  border-top-color: var(--text-strong);
-  border-radius: var(--r-pill);
-  animation: turn 0.8s linear infinite;
-}
-
-/* On a dark disc, like the ×, so it reads over any picture. */
-.retry {
   display: grid;
   place-items: center;
   width: 34px;
   height: 34px;
   border-radius: var(--r-pill);
   background: color-mix(in srgb, var(--viewer-bg) 82%, transparent);
+}
+
+.ring::after {
+  content: "";
+  width: 20px;
+  height: 20px;
+  border: 2.5px solid var(--viewer-line);
+  border-top-color: var(--viewer-text);
+  border-radius: var(--r-pill);
+  animation: turn 0.8s linear infinite;
+}
+
+.retry {
   color: var(--viewer-error);
 }
 
@@ -102,7 +113,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ring {
+  .ring::after {
     animation: none;
   }
 }

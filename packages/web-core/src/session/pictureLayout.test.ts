@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Size } from "../pictures";
-import { pictureBox, pictureGrid, pictureRoom, picturesWidth, thumbnailSize, type PicturePlace } from "./pictureLayout";
+import { pictureBox, pictureGrid, pictureRoom, picturesWidth, thumbnailSize, wholeThumbnailSize, type PicturePlace } from "./pictureLayout";
 
 const PLACES: PicturePlace[] = ["agent", "user", "tool"];
 const DEVICES = [true, false];
@@ -196,6 +196,13 @@ describe("the thumbnail asked for", () => {
     expect(thumbnailSize(size(114, 114), null, 1)).toBe(640);
     expect(thumbnailSize(size(80, 80), null, 1)).toBe(640);
     expect(thumbnailSize(size(72, 72), null, 1)).toBe(640);
+  });
+
+  it("asks only for the square's own pixels for a picture shown whole in it", () => {
+    expect(wholeThumbnailSize(240, 1)).toBe(256);
+    expect(wholeThumbnailSize(240, 2)).toBe(640);
+    expect(wholeThumbnailSize(240, 3)).toBe(1280);
+    expect(wholeThumbnailSize(120, 2)).toBe(256);
   });
 
   it("is at most the largest there is", () => {

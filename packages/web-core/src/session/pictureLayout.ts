@@ -14,7 +14,8 @@ const PICTURE_TILE = 72;
 // No box is narrower or lower: a touch target.
 const BOX_MIN = 44;
 const GRID_SHOWN = 9;
-// The side of the square a picture of unknown size stands in, where its place allows.
+// The side of the square a picture of unknown size stands in, where its place allows. Alone it shows
+// whole there; in a grid its square is cut like its neighbours'.
 const UNKNOWN_SIDE = 240;
 const THUMBNAIL_SIZES: readonly ThumbnailSize[] = [256, 640, 1280];
 
@@ -121,7 +122,16 @@ export function picturesWidth(pictures: readonly { width?: number | null; height
 export function thumbnailSize(cover: Size, natural: Size | null, density: number): ThumbnailSize {
   const part = natural ? shownPart(natural) : null;
   const ratio = part ? part.width / part.height : WIDE_RATIO;
-  const longest = density * Math.max(cover.width * Math.max(1, 1 / ratio), cover.height * Math.max(1, ratio));
-  // Rounding must not take a box that a thumbnail just covers to the next one.
+  return smallestThumbnail(density * Math.max(cover.width * Math.max(1, 1 / ratio), cover.height * Math.max(1, ratio)));
+}
+
+// The smallest thumbnail that stays sharp drawn whole in a square of `side` CSS px, whatever its shape:
+// its longest side is the one the square holds.
+export function wholeThumbnailSize(side: number, density: number): ThumbnailSize {
+  return smallestThumbnail(density * side);
+}
+
+// Rounding must not take a picture that a thumbnail just covers to the next one.
+function smallestThumbnail(longest: number): ThumbnailSize {
   return THUMBNAIL_SIZES.find((size) => size >= longest - 0.5) ?? 1280;
 }

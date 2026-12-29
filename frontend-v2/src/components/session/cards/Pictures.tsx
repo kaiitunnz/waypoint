@@ -5,7 +5,7 @@ import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { attachmentThumbnailUrl, attachmentUrl, type ThumbnailSize } from "@waypoint/web-core/api";
 import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 import { attachmentPictures, pictureSize, tileFit, type Size } from "@waypoint/web-core/pictures";
-import { PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, thumbnailSize, type PicturePlace } from "@waypoint/web-core/session/pictureLayout";
+import { PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, thumbnailSize, wholeThumbnailSize, type PicturePlace } from "@waypoint/web-core/session/pictureLayout";
 import { ownSize, previewRound, type PreviewRound } from "@waypoint/web-core/session/picturePreview";
 import type { AttachmentSpec } from "@waypoint/web-core/types";
 
@@ -29,6 +29,8 @@ interface PreviewProps {
   image?: Size;
   // The largest side of a square, which holds a picture smaller than it at its own size.
   side?: number;
+  // All of the picture in its box, in the middle and never enlarged.
+  whole?: boolean;
   // The URL on screen, or null where there is none.
   onShown: (url: string | null) => void;
 }
@@ -43,7 +45,7 @@ function placed(image: Size): CSSProperties {
 }
 
 // A picture's image in its place: the thumbnail, else the original, else the missing mark.
-function Preview({ thumbnail, size, original, natural, image, side, onShown }: PreviewProps) {
+function Preview({ thumbnail, size, original, natural, image, side, whole, onShown }: PreviewProps) {
   const { socketOpens = 0 } = useSessionContext();
   const sources = [thumbnail, original];
   const [round, setRound] = useState<PreviewRound>({ since: socketOpens, failed: 0 });
@@ -70,7 +72,7 @@ function Preview({ thumbnail, size, original, natural, image, side, onShown }: P
       {/* A token-query URL: next/image cannot optimise it. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        className={styles.image}
+        className={cx(styles.image, whole && styles.whole)}
         src={src}
         alt=""
         loading="lazy"
@@ -116,7 +118,9 @@ interface PictureLinkProps {
 function PictureLink({ spec, index, name, className, style, cover, image, square, more = 0, onView, onShown, children }: PictureLinkProps) {
   const { host, token, sessionId } = useSessionContext();
   const natural = pictureSize(spec);
-  const size = thumbnailSize(cover, natural, screenDensity());
+  // With no size to shape its box, a picture alone would lose what a cut to the square left out.
+  const whole = natural === null && square === undefined;
+  const size = whole ? wholeThumbnailSize(cover.width, screenDensity()) : thumbnailSize(cover, natural, screenDensity());
   const original = attachmentUrl(host, token, sessionId, spec.id);
   return (
     <a
@@ -141,8 +145,8 @@ function PictureLink({ spec, index, name, className, style, cover, image, square
         original={original}
         natural={natural}
         image={image}
-        // A picture of unknown size may be smaller than its box, as in a square.
-        side={square ?? (natural ? undefined : cover.width)}
+        side={square}
+        whole={whole}
         onShown={(url) => onShown(spec.id, url)}
       />
       {children}

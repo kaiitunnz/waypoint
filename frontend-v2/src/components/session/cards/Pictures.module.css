@@ -54,6 +54,11 @@
   object-position: left top;
 }
 
+.image.whole {
+  object-fit: scale-down;
+  object-position: center;
+}
+
 /* The mark of a picture still loading, or one that will not. */
 .state {
   position: absolute;

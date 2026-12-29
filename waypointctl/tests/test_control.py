@@ -294,6 +294,31 @@ def test_a_start_or_restart_during_another_is_refused_with_what_runs(
     assert server.ops_snapshot() == []
 
 
+def test_a_redeploy_that_may_be_stuck_is_refused_with_the_way_out(
+    control: tuple[ControlServer, int, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, port, password = control
+    token = _login(port, password)
+    release = threading.Event()
+    monkeypatch.setattr(
+        "waypointctl.control.run_update", lambda *_args, **_kwargs: release.wait(10)
+    )
+    _request(port, "/api/redeploy", "POST", token=token, body={"channel": "stable"})
+
+    status, body = _request(
+        port,
+        "/api/action",
+        "POST",
+        token=token,
+        body={"action": "restart", "target": "all"},
+    )
+    release.set()
+    server.join_op(timeout=10)
+
+    assert status == 409
+    assert "run waypointctl daemon restart if it is stuck" in body["error"]
+
+
 def test_a_stop_is_taken_while_an_operation_runs(
     control: tuple[ControlServer, int, str],
 ) -> None:

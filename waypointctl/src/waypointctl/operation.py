@@ -6,6 +6,7 @@ lock: it cancels the running operation, which checks before it stops or starts
 anything.
 """
 
+import contextlib
 import fcntl
 import json
 import os
@@ -52,7 +53,7 @@ class OperationRecord(NamedTuple):
 
 
 class OperationBusy(RuntimeError):
-    """Another start or restart holds the operation lock."""
+    """A start or restart cannot run: another one does, or a stop cancelled it."""
 
 
 def hold_services() -> IO[str]:
@@ -67,7 +68,9 @@ def hold_services() -> IO[str]:
 
 def request_cancel(reason: str) -> None:
     """Cancel the running operation. Call with the services lock held."""
-    _cancel_path().write_text(reason, encoding="utf-8")
+    # The stop goes on where this cannot be written, and an empty file cancels too.
+    with contextlib.suppress(OSError):
+        _cancel_path().write_text(reason, encoding="utf-8")
 
 
 def current_record() -> OperationRecord | None:
@@ -97,55 +100,81 @@ class Operation:
     @classmethod
     def begin(cls, action: str, target: str, cancel: Event) -> Self:
         deadline = time.monotonic() + _CANCELLED_WAIT_SECONDS
+        # When the holder this waits for was cancelled.
+        waited_for: int | None = None
         while True:
             with hold_services():
+                cancelled = _cancelled_at()
+                if waited_for is not None and cancelled not in (None, waited_for):
+                    # A stop given during the wait is a stop of this operation too.
+                    raise OperationBusy(f"cancelled by {_cancel_reason()}")
                 lock = _open_lock("operation.lock")
                 if _acquire(lock):
                     # A stop from before this operation is not a stop of it.
                     _cancel_path().unlink(missing_ok=True)
-                    operation = cls(lock, action, target, cancel)
-                    operation.phase("checking what changed")
-                    return operation
+                    first = OperationRecord(action, target, "checking what changed")
+                    try:
+                        _write_record(first)
+                    except OSError:
+                        lock.close()
+                        raise
+                    return cls(lock, action, target, cancel)
                 lock.close()
                 # Only a cancelled holder is waited for.
-                if not _cancel_path().exists() or time.monotonic() >= deadline:
+                if cancelled is None or time.monotonic() >= deadline:
                     raise OperationBusy(_busy_message())
+                if waited_for is None:
+                    waited_for = cancelled
             # Without the services lock, which the holder may need in order to end.
             time.sleep(_CANCELLED_POLL_SECONDS)
 
     def phase(self, text: str) -> None:
-        _write_record(OperationRecord(self.action, self.target, text))
+        # Only `status` reads it, so a write that fails does not stop the operation.
+        with contextlib.suppress(OSError):
+            _write_record(OperationRecord(self.action, self.target, text))
 
     def cancelled_by(self) -> str | None:
         """What asked this operation to end early, if anything did."""
         if self._cancel.is_set():
             return "waypointd shutting down"
-        try:
-            return _cancel_path().read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return None
+        return _cancel_reason()
 
     def finish(self, error: str | None = None) -> None:
         """Record how the operation ended, ``error`` if it failed, and let go."""
-        # A full stop clears the record, so the operation it cut into leaves none.
-        if self.cancelled_by() == "stop all":
-            _record_path().unlink(missing_ok=True)
-        else:
-            reason = None if error is None else (error.splitlines() or ["failed"])[0]
-            _write_record(
-                OperationRecord(self.action, self.target, "", reason, ended=True)
-            )
-        self._lock.close()
+        try:
+            # What cannot be written does not change how the operation ended.
+            with contextlib.suppress(OSError):
+                # A full stop clears the record: the operation it cut leaves none.
+                if self.cancelled_by() == "stop all":
+                    _record_path().unlink(missing_ok=True)
+                else:
+                    reason = None
+                    if error is not None:
+                        reason = (error.splitlines() or ["failed"])[0]
+                    _write_record(
+                        OperationRecord(
+                            self.action, self.target, "", reason, ended=True
+                        )
+                    )
+        finally:
+            self._lock.close()
 
 
 def _busy_message() -> str:
     record = _read_record()
-    running = (
-        f"{record.action} {record.target} is already running ({record.phase})"
-        if record is not None and not record.ended
-        else "another start or restart is already running"
+    if record is None or record.ended:
+        return (
+            "another start or restart is already running; "
+            "try again when it has finished"
+        )
+    message = (
+        f"{record.action} {record.target} is already running ({record.phase}); "
+        "try again when it has finished"
     )
-    return f"{running}; try again when it has finished"
+    # A redeploy can hang in git or uv, which a stop does not end.
+    if record.action == "redeploy":
+        message += ", or run waypointctl daemon restart if it is stuck"
+    return message
 
 
 def _record_path() -> Path:
@@ -154,6 +183,23 @@ def _record_path() -> Path:
 
 def _cancel_path() -> Path:
     return state_run_dir() / "operation.cancel"
+
+
+def _cancel_reason() -> str | None:
+    """What the cancel file asks, None where there is none."""
+    try:
+        # One the disk had no room to fill still cancels.
+        return _cancel_path().read_text(encoding="utf-8") or "stop"
+    except FileNotFoundError:
+        return None
+
+
+def _cancelled_at() -> int | None:
+    """When the cancel file was last written, None where there is none."""
+    try:
+        return _cancel_path().stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
 
 
 def _open_lock(name: str) -> IO[str]:

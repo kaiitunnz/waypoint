@@ -4,6 +4,7 @@ The stand-in `uv` and `npm` install and build for real into whatever folder they
 are pointed at, and serve HTTP, so the stack runs its own processes end to end.
 """
 
+import errno
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -396,6 +398,75 @@ def test_packages_that_change_during_a_build_are_installed_again(
     assert calls == ["npm run build", "npm ci", "npm run build", "npm run build"]
 
 
+def test_an_interrupt_as_the_builds_start_ends_them(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running.update()
+    running.flag("hold-npm-build-frontend")
+
+    class Interrupted(ThreadPoolExecutor):
+        def submit[**P, T](
+            self, fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+        ) -> Future[T]:
+            super().submit(fn, *args, **kwargs)
+            running.reached("npm run build")
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(staging, "ThreadPoolExecutor", Interrupted)
+    started = time.monotonic()
+
+    with pytest.raises(KeyboardInterrupt):
+        running.stack.restart("all", _quiet)
+
+    # Far short of the hold, which the build would otherwise be left to.
+    assert time.monotonic() - started < 15
+
+
+def _delete_as_it_is_copied(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Delete any ``gone.ts`` between the listing of its folder and its copy."""
+    ignore_patterns = shutil.ignore_patterns
+
+    def patterns(*names: str) -> Callable[[str, list[str]], set[str]]:
+        ignore = ignore_patterns(*names)
+
+        def ignoring(folder: str, entries: list[str]) -> set[str]:
+            if "gone.ts" in entries:
+                (Path(folder) / "gone.ts").unlink(missing_ok=True)
+            return ignore(folder, entries)
+
+        return ignoring
+
+    monkeypatch.setattr(shutil, "ignore_patterns", patterns)
+
+
+@pytest.mark.parametrize("packages_changed", [True, False])
+def test_a_file_that_goes_away_while_copied_is_prepared_again(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch, packages_changed: bool
+) -> None:
+    if packages_changed:
+        running.update()
+    running.write("frontend/src/page.ts", "frontend 2\n")
+    running.write("frontend/src/gone.ts", "gone")
+    _delete_as_it_is_copied(monkeypatch)
+
+    result = running.stack.restart("all", _quiet)
+
+    assert result.ok, result.message
+    assert running.read("frontend/.next/built") == "frontend 2\n"
+
+
+def test_a_file_that_goes_away_on_the_last_attempt_fails_the_restart(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running.write("frontend/src/gone.ts", "gone")
+    _delete_as_it_is_copied(monkeypatch)
+    monkeypatch.setattr(staging, "_ATTEMPTS", 1)
+
+    result = running.stack.restart("all", _quiet)
+
+    assert result.ok is False and "No such file or directory" in result.message
+
+
 def test_a_checkout_that_keeps_changing_fails_the_restart(running: Checkout) -> None:
     pids = running.pids()
     running.write("frontend/src/page.ts", "frontend 2\n")
@@ -498,9 +569,12 @@ def test_the_start_after_a_crash_in_the_swap_recovers(
     assert running.swept()
 
 
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
 def test_an_interrupt_during_the_swap_is_held_until_it_is_done(
-    running: Checkout, monkeypatch: pytest.MonkeyPatch
+    running: Checkout, monkeypatch: pytest.MonkeyPatch, signum: int
 ) -> None:
+    if signum != signal.SIGINT and signal.getsignal(signum) != signal.SIG_DFL:
+        pytest.skip("the signal does not have its default action here")
     running.update()
     rename = Path.rename
     sent: list[bool] = []
@@ -508,12 +582,13 @@ def test_an_interrupt_during_the_swap_is_held_until_it_is_done(
     def interrupted(path: Path, target: Path) -> Path:
         if path.name == ".venv" and not sent:
             sent.append(True)
-            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signum)
         return rename(path, target)
 
     monkeypatch.setattr(Path, "rename", interrupted)
 
-    with pytest.raises(KeyboardInterrupt):
+    # As a command does, which makes a termination unwind like Ctrl+C.
+    with cli._interruptible(), pytest.raises(KeyboardInterrupt):
         running.stack.restart("all", _quiet)
 
     assert running.read("backend/.venv/synced") == "lock 2"
@@ -540,6 +615,118 @@ def test_a_rename_that_fails_puts_the_old_version_back(
     assert result.ok is False and "device is busy" in result.message
     assert running.live_files() == before
     assert len(running.healthy()) == 3
+
+
+@pytest.mark.parametrize("live", ["backend/.venv", "frontend/.next"])
+def test_a_folder_made_in_a_live_ones_place_gives_way_to_the_old_one(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch, live: str
+) -> None:
+    before = running.live_files()
+    running.update()
+    rename = Path.rename
+    folder = running.home / live
+    made: list[bool] = []
+
+    # As a `uv run` does between the two renames of a swap.
+    def recreating(path: Path, target: Path) -> Path:
+        moved = rename(path, target)
+        if path == folder and not made:
+            made.append(True)
+            (folder / "other").mkdir(parents=True)
+        return moved
+
+    monkeypatch.setattr(Path, "rename", recreating)
+
+    result = running.stack.restart("all", _quiet)
+
+    assert result.ok is False and "could not swap in the new version" in result.message
+    assert running.live_files() == before
+    assert len(running.healthy()) == 3
+    assert running.swept()
+
+
+def test_an_old_folder_that_cannot_be_put_back_is_never_deleted(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running.update()
+    rename = Path.rename
+
+    # Neither the new environment nor the old one can take the live place.
+    def stuck(path: Path, target: Path) -> Path:
+        if Path(target).name == ".venv":
+            raise OSError("device is busy")
+        return rename(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", stuck)
+        result = running.stack.restart("all", _quiet)
+
+    assert result.ok is False and "is kept in" in result.message
+    assert len(running.healthy()) == 3
+    kept = list((running.home / "backend").glob(".venv-old-*-kept/env/synced"))
+    assert [path.read_text() for path in kept] == ["lock 1"]
+    # Nor by a later operation, which sweeps what earlier ones left.
+    assert running.stack.restart("all", _quiet).ok
+    assert wait_until(
+        lambda: all(p.name.endswith("-kept") for p in running.leftovers()),
+        timeout=_DELETE_TIMEOUT,
+    )
+    assert kept[0].exists()
+
+
+def _full_disk(*_args: object, **_kwargs: object) -> None:
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_a_record_that_cannot_be_written_stops_nothing(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running.update()
+    write = operation._write_record
+
+    # The disk fills once the operation has begun.
+    def failing(record: operation.OperationRecord) -> None:
+        if record.phase != "checking what changed":
+            _full_disk()
+        write(record)
+
+    monkeypatch.setattr(operation, "_write_record", failing)
+
+    result = running.stack.restart("all", _quiet)
+
+    assert result.ok, result.message
+    assert len(running.healthy()) == 3
+    # Unlocked and never ended, as far as the record can tell.
+    assert operation.current_record() is None
+
+
+def test_a_stop_that_cannot_write_its_reason_still_cancels(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running.update()
+    running.flag("hold-npm-ci")
+    thread, results = running.in_thread(lambda: running.stack.restart("all", _quiet))
+    running.reached("npm ci")
+    write_text = Path.write_text
+
+    def failing(path: Path, data: str, encoding: str | None = None) -> int:
+        if path.name == "operation.cancel":
+            path.touch()
+            _full_disk()
+        return write_text(path, data, encoding=encoding)
+
+    monkeypatch.setattr(Path, "write_text", failing)
+
+    # A raised error would hold the services lock until its traceback is gone.
+    try:
+        stopped = running.stack.stop(_quiet).ok
+    except OSError:
+        stopped = False
+    assert stopped
+    thread.join(timeout=30)
+
+    assert results[0].message == "cancelled by stop"
+    assert not any(running.pids().values()), running.pids()
 
 
 @pytest.mark.parametrize("held", ["uv-sync", "npm-ci", "npm-build-frontend"])
@@ -604,6 +791,43 @@ def test_a_start_follows_a_stop_that_cancelled_a_restart(running: Checkout) -> N
 
     assert result.ok, result.message
     thread.join(timeout=30)
+
+
+def test_a_stop_given_while_a_start_waits_stops_that_start_too(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An install that takes a while to end, so the restart is slow to let go.
+    running.stand_in(
+        "npm",
+        _NPM,
+        first='if [ "$1" = ci ]; then\n'
+        "  trap 'touch \"$ctl/ending\"; sleep 3; exit 1' TERM\n"
+        '  while [ -e "$ctl/slow" ]; do sleep 0.05; done\n'
+        "fi\n",
+    )
+    running.update()
+    running.flag("slow")
+    restart, _ = running.in_thread(lambda: running.stack.restart("all", _quiet))
+    running.reached("npm ci")
+    running.stack.stop(_quiet)
+    assert wait_until((running.ctl / "ending").exists, timeout=15)
+    looked = threading.Event()
+    cancelled_at = operation._cancelled_at
+
+    def looking() -> int | None:
+        looked.set()
+        return cancelled_at()
+
+    monkeypatch.setattr(operation, "_cancelled_at", looking)
+    start, results = running.in_thread(lambda: running.stack.start(_quiet))
+    assert looked.wait(10)
+
+    running.stack.stop(_quiet)
+    start.join(timeout=30)
+    restart.join(timeout=30)
+
+    assert results[0].message == "cancelled by stop all"
+    assert not any(running.pids().values()), running.pids()
 
 
 def test_a_second_operation_is_refused_with_what_is_running(
@@ -777,7 +1001,50 @@ def test_a_folder_that_is_not_a_venv_is_never_replaced(
     assert result.ok, result.message
     assert (folder / "keep").read_text() == "mine"
     assert running.calls("uv venv", "uv sync") == []
-    assert any("not a venv in a folder of its own" in line for line in lines)
+    assert any("not a venv that can be swapped out" in line for line in lines)
+
+
+def test_a_mounted_env_is_never_replaced(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = running.home / "backend" / ".venv"
+    is_mount = Path.is_mount
+    monkeypatch.setattr(Path, "is_mount", lambda path: path == env or is_mount(path))
+    running.update()
+
+    result = running.stack.restart("backend", _quiet)
+
+    assert result.ok, result.message
+    assert (env / "synced").read_text() == "lock 1"
+    assert running.calls("uv venv", "uv sync --compile") == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+def test_an_env_in_a_folder_that_cannot_be_written_is_left_to_uv(
+    running: Checkout, tmp_path: Path
+) -> None:
+    parent = tmp_path / "opt"
+    env = parent / "venv"
+    env.mkdir(parents=True)
+    (env / "pyvenv.cfg").touch()
+    running.stack.stop(_quiet)
+    running.stack = running.make_stack(
+        child_env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(env)}
+    )
+    running.guard.take()
+    lines: list[str] = []
+    parent.chmod(0o555)
+
+    try:
+        result = running.stack.start(
+            lambda _stream, line: lines.append(line), "backend"
+        )
+    finally:
+        parent.chmod(0o755)
+
+    assert result.ok, result.message
+    assert running.calls("uv venv", "uv sync") == []
+    assert any("not a venv that can be swapped out" in line for line in lines)
 
 
 def test_a_linked_env_is_replaced_where_it_points(

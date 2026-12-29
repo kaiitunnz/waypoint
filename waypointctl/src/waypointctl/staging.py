@@ -6,6 +6,8 @@ their place. A folder left by an operation that did not finish is never reused.
 """
 
 import contextlib
+import errno
+import functools
 import json
 import os
 import re
@@ -70,6 +72,10 @@ class Cancelled(Exception):
     """The operation was asked to end while it prepared."""
 
 
+class _CheckoutChanged(OSError):
+    """A file went away while it was copied."""
+
+
 class Runner:
     """Runs preparation commands, ending them when the operation is cancelled."""
 
@@ -126,6 +132,8 @@ class Stage:
         self.root: Path | None = None
         self._roots: list[Path] = []
         self._replaced = 0
+        # Folders a failed swap needs left alone.
+        self._kept: set[Path] = set()
 
     def new_root(self) -> Path:
         root = self.home / f"{STAGE_PREFIX}{self.token}-{len(self._roots)}"
@@ -142,8 +150,24 @@ class Stage:
         return self.root / "old" / str(self._replaced)
 
     def folders(self) -> list[Path]:
-        """Every folder this operation may have made."""
-        return [*self._roots, self.env_next, self.env_old]
+        """Every folder this operation may have made and is to delete."""
+        folders = [*self._roots, self.env_next, self.env_old]
+        return [folder for folder in folders if folder not in self._kept]
+
+    def keep(self, stranded: Sequence[Path]) -> list[Path]:
+        """Spare the folders holding ``stranded`` from every sweep; returns them."""
+        holders = {f for p in stranded for f in self.folders() if p.is_relative_to(f)}
+        self._kept |= holders
+        kept = []
+        for folder in holders:
+            # A name no later sweep takes for a stage.
+            renamed = folder.with_name(f"{folder.name}-kept")
+            try:
+                folder.rename(renamed)
+            except OSError:
+                renamed = folder
+            kept.append(renamed)
+        return kept
 
 
 def backend_env_dir(config: StackConfig) -> Path:
@@ -243,7 +267,10 @@ class BackendPackages(Install):
         Anything else is left where it is for `uv run` to sync.
         """
         env = self.stage.env
-        if env.is_mount():
+        # A swap renames folders beside it.
+        if env.is_mount() or (
+            env.parent.is_dir() and not os.access(env.parent, os.W_OK)
+        ):
             return False
         return not env.exists() or (env / "pyvenv.cfg").is_file()
 
@@ -251,7 +278,7 @@ class BackendPackages(Install):
         if self.replaceable:
             return "backend dependencies up to date"
         return (
-            f"{self.stage.env} is not a venv in a folder of its own; "
+            f"{self.stage.env} is not a venv that can be swapped out; "
             "`uv run` syncs it as the backend starts"
         )
 
@@ -285,7 +312,7 @@ class BackendPackages(Install):
     def swaps(self) -> list[Swap]:
         if not self.stage.env_next.exists():
             return []
-        return [Swap(self.stage.env, self.stage.env_next, self.stage.env_old)]
+        return [Swap(self.stage.env, self.stage.env_next, self.stage.env_old / "env")]
 
     def _uv(
         self, runner: Runner, args: list[str], env: Path, output: Path | None = None
@@ -469,10 +496,11 @@ def prepare(
     failed: dict[str, str] = {}
     for attempt in range(_ATTEMPTS):
         prepared = False
+        again = attempt < _ATTEMPTS - 1
         for install in installs:
             if install.key in failed:
                 continue
-            with _recording(failed, install):
+            with _recording(failed, install, again=again):
                 if not install.is_stale(runner):
                     if attempt == 0:
                         log("stdout", install.skip_message())
@@ -496,8 +524,8 @@ def prepare(
         if stale:
             prepared = True
             report(f"building {', '.join(build.name for build in stale)}")
-            with _recording(failed, *stale):
-                failed.update(_build(stale, runner, log))
+            with _recording(failed, *stale, again=again):
+                failed.update(_build(stale, runner, log, again=again))
 
         if not prepared:
             return failed
@@ -527,14 +555,19 @@ def fail_builds_of_failed_packages(
 
 
 @contextlib.contextmanager
-def _recording(failed: dict[str, str], *artifacts: Artifact) -> Iterator[None]:
+def _recording(
+    failed: dict[str, str], *artifacts: Artifact, again: bool = False
+) -> Iterator[None]:
     """Record an error raised while making ``artifacts`` as why each failed.
 
-    A missing tool, or a file gone mid-copy, then fails only what needed it.
+    A missing tool then fails only what needed it. With ``again``, a file that
+    went away mid-copy records nothing, and the next pass prepares them afresh.
     """
     try:
         yield
     except (OSError, ValueError) as exc:
+        if again and isinstance(exc, _CheckoutChanged):
+            return
         for artifact in artifacts:
             message = f"cannot prepare {artifact.key}: {_reason(exc)}"
             failed.setdefault(artifact.key, message)
@@ -550,28 +583,51 @@ def _reason(error: Exception) -> str:
 
 def swap(artifacts: Sequence[Artifact]) -> str | None:
     """Put the prepared folders in place; returns why they were put back."""
-    done: list[tuple[Path, Path]] = []
+    # Takes each rename back, returning the old folder where it cannot.
+    undo: list[Callable[[], Path | None]] = []
     try:
         for artifact in artifacts:
             for live, staged, old in artifact.swaps():
                 if live.exists() or live.is_symlink():
                     old.parent.mkdir(exist_ok=True)
                     live.rename(old)
-                    done.append((old, live))
+                    undo.append(functools.partial(_restore, old, live))
                 if staged is not None and staged.exists():
                     staged.rename(live)
-                    done.append((live, staged))
+                    undo.append(functools.partial(_withdraw, live, staged))
     except BaseException as exc:
-        # The folders this would otherwise leave half swapped are deleted next.
-        for source, target in reversed(done):
-            source.rename(target)
+        stranded = [path for step in reversed(undo) if (path := step()) is not None]
+        kept = artifacts[0].stage.keep(stranded) if stranded else []
         if not isinstance(exc, OSError):
             raise
-        return f"could not swap in the new version: {exc}"
+        message = f"could not swap in the new version: {exc}"
+        if kept:
+            where = ", ".join(map(str, kept))
+            message += f"; what could not be put back is kept in {where}"
+        return message
     return None
 
 
-def _build(builds: list[AppBuild], runner: Runner, log: LogFn) -> dict[str, str]:
+def _withdraw(live: Path, staged: Path) -> None:
+    # Where this fails, putting the old folder back moves the new one aside.
+    with contextlib.suppress(OSError):
+        live.rename(staged)
+
+
+def _restore(old: Path, live: Path) -> Path | None:
+    try:
+        # Another process, such as a `uv run`, can have made a folder here since.
+        if os.path.lexists(live):
+            live.rename(old.with_name(f"{old.name}-displaced"))
+        old.rename(live)
+    except OSError:
+        return old
+    return None
+
+
+def _build(
+    builds: list[AppBuild], runner: Runner, log: LogFn, *, again: bool
+) -> dict[str, str]:
     stage = builds[0].stage
     home = stage.home
     packages = builds[0].packages
@@ -584,7 +640,7 @@ def _build(builds: list[AppBuild], runner: Runner, log: LogFn) -> dict[str, str]
     # An app that cannot be copied leaves the other to be built.
     copied: list[AppBuild] = []
     for build in builds:
-        with _recording(failed, build):
+        with _recording(failed, build, again=again):
             _copy_workspace(home, root, [build.app_dir])
             _copy_build_state(home / build.app_dir, root / build.app_dir)
             copied.append(build)
@@ -592,11 +648,11 @@ def _build(builds: list[AppBuild], runner: Runner, log: LogFn) -> dict[str, str]
         _link_live_packages(home, root, [*shared, *(b.app_dir for b in copied)])
 
     with ThreadPoolExecutor(max_workers=len(builds)) as pool:
-        futures = [
-            pool.submit(build.build, runner, log, stamp=stamp, head=head)
-            for build in copied
-        ]
         try:
+            futures = [
+                pool.submit(build.build, runner, log, stamp=stamp, head=head)
+                for build in copied
+            ]
             for build, future in zip(copied, futures, strict=True):
                 with _recording(failed, build):
                     if error := future.result():
@@ -616,6 +672,22 @@ def _stamp(root: Path) -> float:
     return path.stat().st_mtime
 
 
+@contextlib.contextmanager
+def _copying() -> Iterator[None]:
+    """Raise `_CheckoutChanged` where a file to copy went away."""
+    try:
+        yield
+    except FileNotFoundError as exc:
+        raise _CheckoutChanged(str(exc)) from exc
+    except shutil.Error as exc:
+        # One entry for each file it could not copy.
+        gone = f"[Errno {errno.ENOENT}]"
+        if not all(why.startswith(gone) for _, _, why in exc.args[0]):
+            raise
+        raise _CheckoutChanged(_reason(exc)) from exc
+
+
+@_copying()
 def _copy_workspace(home: Path, root: Path, names: Sequence[str]) -> None:
     for name in _ROOT_FILES:
         if (home / name).is_file():
@@ -639,6 +711,7 @@ def _copy_workspace(home: Path, root: Path, names: Sequence[str]) -> None:
         )
 
 
+@_copying()
 def _copy_build_state(app: Path, staged: Path) -> None:
     for name in _BUILD_STATE:
         source = app / ".next" / "cache" / name
@@ -648,6 +721,7 @@ def _copy_build_state(app: Path, staged: Path) -> None:
             shutil.copy2(source, target / name)
 
 
+@_copying()
 def _link_live_packages(home: Path, root: Path, names: Sequence[str]) -> None:
     """Resolve the staged copy's imports with the checkout's installed packages.
 

@@ -1,9 +1,11 @@
+import contextlib
 import os
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -11,11 +13,17 @@ from pathlib import Path
 import pytest
 from process_helpers import identity_file, wait_until
 from service_guard import ServiceGuard
+from test_staging import _NPM, Checkout
 from typer.testing import CliRunner
 
 from waypointctl import operation
 from waypointctl.cli import app
-from waypointctl.client import DaemonClient, daemon_available, live_daemon_pid
+from waypointctl.client import (
+    DaemonClient,
+    DaemonUnavailableError,
+    daemon_available,
+    live_daemon_pid,
+)
 from waypointctl.paths import pid_file_for, waypoint_pid_path, waypoint_socket_path
 from waypointctl.process import is_pid_running, read_pid_file, running_pid
 
@@ -135,6 +143,41 @@ def test_daemon_stop_waits_when_wait_flag_set(state_dir: Path) -> None:
         assert "stopped" in text or "stopping" in text.lower() or logs
     finally:
         _terminate(proc)
+
+
+def test_daemon_stop_waits_for_a_start_on_its_connections_thread(
+    state_dir: Path, tmp_path: Path, service_guard: ServiceGuard
+) -> None:
+    checkout = Checkout(tmp_path, service_guard)
+    # An install that takes a moment to end once it is told to.
+    checkout.stand_in("npm", _NPM, first="trap 'sleep 1; exit 1' TERM\n")
+    hold = checkout.flag("hold-npm-ci")
+    proc = _spawn_daemon(checkout.home)
+    client = DaemonClient(checkout.home)
+
+    def start() -> None:
+        # The daemon may exit before the result reaches this caller.
+        with contextlib.suppress(DaemonUnavailableError):
+            client.request("start", ["all"], log=lambda *_: None)
+
+    try:
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        threading.Thread(target=start, daemon=True).start()
+        assert wait_until(
+            lambda: any(c.startswith("npm ci") for c in service_guard.calls()),
+            timeout=30,
+        ), service_guard.calls()
+
+        os.kill(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=30)
+    finally:
+        hold.unlink(missing_ok=True)
+        _terminate(proc)
+
+    record = operation.current_record()
+    assert record is not None and record.ended
+    assert record.error == "cancelled by waypointd shutting down"
+    service_guard.take()
 
 
 def test_daemon_restart_returns_result_before_doing_work(

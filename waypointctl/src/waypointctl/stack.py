@@ -164,16 +164,18 @@ class WaypointStack:
             except OperationBusy as exc:
                 return ServiceResult(ok=False, message=str(exc))
         failure: str | None = "interrupted"
-        try:
-            with self.busy, staging.open_stage(self.config) as stage:
-                result = self._run(held, stage, target, log, restart=restart)
-            failure = None if result.ok else result.message
-            return result
-        except Exception as exc:
-            failure = str(exc) or type(exc).__name__
-            raise
-        finally:
-            held.finish(failure)
+        # A daemon that is shutting down waits for `busy`, and so for the record.
+        with self.busy:
+            try:
+                with staging.open_stage(self.config) as stage:
+                    result = self._run(held, stage, target, log, restart=restart)
+                failure = None if result.ok else result.message
+                return result
+            except Exception as exc:
+                failure = str(exc) or type(exc).__name__
+                raise
+            finally:
+                held.finish(failure)
 
     def _run(
         self,

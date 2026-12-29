@@ -23,8 +23,9 @@ export interface Picture {
   file?: File;
 }
 
-// The strip cuts a square out of the thumbnail's short side, which at 256 is too small for a wide one.
-const stripSize = ({ width, height }: AttachmentSpec): ThumbnailSize => (width && height && width > 2 * height ? 640 : 256);
+// The strip cuts a square out of the thumbnail's short side. At 256 that is too small for a wide
+// picture, which one of unknown size may be.
+const stripSize = ({ width, height }: AttachmentSpec): ThumbnailSize => (width && height && width <= 2 * height ? 256 : 640);
 
 export function attachmentPictures(
   specs: readonly AttachmentSpec[],

@@ -66,8 +66,16 @@ def hold_services() -> IO[str]:
     return handle
 
 
+def cancel_requested() -> bool:
+    """Whether a stop has cancelled an operation since the last one began."""
+    return _cancel_path().exists()
+
+
 def request_cancel(reason: str) -> None:
     """Cancel the running operation. Call with the services lock held."""
+    # A full stop stays one, so the operation it cut still leaves no record.
+    if _cancel_reason() == "stop all":
+        reason = "stop all"
     # The stop goes on where this cannot be written, and an empty file cancels too.
     with contextlib.suppress(OSError):
         _cancel_path().write_text(reason, encoding="utf-8")
@@ -129,7 +137,8 @@ class Operation:
             time.sleep(_CANCELLED_POLL_SECONDS)
 
     def phase(self, text: str) -> None:
-        # Only `status` reads it, so a write that fails does not stop the operation.
+        # A write that fails leaves an older phase; `begin` wrote the target a stop
+        # needs.
         with contextlib.suppress(OSError):
             _write_record(OperationRecord(self.action, self.target, text))
 
@@ -141,23 +150,18 @@ class Operation:
 
     def finish(self, error: str | None = None) -> None:
         """Record how the operation ended, ``error`` if it failed, and let go."""
-        try:
-            # What cannot be written does not change how the operation ended.
-            with contextlib.suppress(OSError):
-                # A full stop clears the record: the operation it cut leaves none.
-                if self.cancelled_by() == "stop all":
-                    _record_path().unlink(missing_ok=True)
-                else:
-                    reason = None
-                    if error is not None:
-                        reason = (error.splitlines() or ["failed"])[0]
-                    _write_record(
-                        OperationRecord(
-                            self.action, self.target, "", reason, ended=True
-                        )
-                    )
-        finally:
-            self._lock.close()
+        # What cannot be written does not change how the operation ended.
+        with self._lock, contextlib.suppress(OSError):
+            # A full stop clears the record, so the operation it cut leaves none.
+            if self.cancelled_by() == "stop all":
+                _record_path().unlink(missing_ok=True)
+            else:
+                reason = (
+                    None if error is None else (error.splitlines() or ["failed"])[0]
+                )
+                _write_record(
+                    OperationRecord(self.action, self.target, "", reason, ended=True)
+                )
 
 
 def _busy_message() -> str:

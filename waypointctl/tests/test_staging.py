@@ -443,10 +443,32 @@ def _delete_as_it_is_copied(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_file_that_goes_away_while_copied_is_prepared_again(
     running: Checkout, monkeypatch: pytest.MonkeyPatch, packages_changed: bool
 ) -> None:
+    # A build that needs the checkout's own packages, as a new dependency does.
+    running.stand_in(
+        "npm",
+        _NPM,
+        first='if [ "$1" = run ]; then\n'
+        "  nm=../node_modules/installed; [ -e $nm ] || nm=../../node_modules/installed\n"
+        '  cmp -s "$nm" ../package-lock.json || { echo stale packages; exit 3; }\n'
+        "fi\n",
+    )
     if packages_changed:
         running.update()
     running.write("frontend/src/page.ts", "frontend 2\n")
     running.write("frontend/src/gone.ts", "gone")
+    _delete_as_it_is_copied(monkeypatch)
+
+    result = running.stack.restart("all", _quiet)
+
+    assert result.ok, result.message
+    assert running.read("frontend/.next/built") == "frontend 2\n"
+
+
+def test_a_file_that_goes_away_from_a_shared_workspace_is_prepared_again(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running.write("frontend/src/page.ts", "frontend 2\n")
+    running.write("packages/web-core/src/gone.ts", "gone")
     _delete_as_it_is_copied(monkeypatch)
 
     result = running.stack.restart("all", _quiet)
@@ -589,6 +611,8 @@ def test_an_interrupt_during_the_swap_is_held_until_it_is_done(
 
     # As a command does, which makes a termination unwind like Ctrl+C.
     with cli._interruptible(), pytest.raises(KeyboardInterrupt):
+        # Left at its default, the signal would end the test run.
+        assert signum == signal.SIGINT or signal.getsignal(signum) != signal.SIG_DFL
         running.stack.restart("all", _quiet)
 
     assert running.read("backend/.venv/synced") == "lock 2"
@@ -674,6 +698,28 @@ def test_an_old_folder_that_cannot_be_put_back_is_never_deleted(
     assert kept[0].exists()
 
 
+def test_a_new_folder_that_cannot_be_taken_back_does_not_stop_the_rest(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running.update()
+    rename = Path.rename
+
+    # The frontend's build fails to swap, and then the new environment to leave.
+    def stuck(path: Path, target: Path) -> Path:
+        staged_build = path.name == ".next" and ".waypoint-stage-" in str(path)
+        if staged_build or Path(target).name.startswith(".venv-next-"):
+            raise OSError("device is busy")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", stuck)
+
+    result = running.stack.restart("all", _quiet)
+
+    assert result.ok is False and "device is busy" in result.message
+    assert running.read("backend/.venv/synced") == "lock 1"
+    assert len(running.healthy()) == 3
+
+
 def _full_disk(*_args: object, **_kwargs: object) -> None:
     raise OSError(errno.ENOSPC, "No space left on device")
 
@@ -698,6 +744,21 @@ def test_a_record_that_cannot_be_written_stops_nothing(
     assert len(running.healthy()) == 3
     # Unlocked and never ended, as far as the record can tell.
     assert operation.current_record() is None
+
+
+def test_an_operation_that_cannot_record_itself_does_not_begin(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pids = running.pids()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(operation, "_write_record", _full_disk)
+        with pytest.raises(OSError):
+            running.stack.restart("all", _quiet)
+
+    assert running.pids() == pids
+    # Nor does it keep the lock.
+    assert running.stack.restart("all", _quiet).ok
 
 
 def test_a_stop_that_cannot_write_its_reason_still_cancels(
@@ -793,23 +854,24 @@ def test_a_start_follows_a_stop_that_cancelled_a_restart(running: Checkout) -> N
     thread.join(timeout=30)
 
 
+@pytest.mark.parametrize(
+    ("restarted", "stopped"), [("all", "all"), ("frontend", "backend")]
+)
 def test_a_stop_given_while_a_start_waits_stops_that_start_too(
-    running: Checkout, monkeypatch: pytest.MonkeyPatch
+    running: Checkout,
+    monkeypatch: pytest.MonkeyPatch,
+    restarted: str,
+    stopped: str,
 ) -> None:
     # An install that takes a while to end, so the restart is slow to let go.
     running.stand_in(
-        "npm",
-        _NPM,
-        first='if [ "$1" = ci ]; then\n'
-        "  trap 'touch \"$ctl/ending\"; sleep 3; exit 1' TERM\n"
-        '  while [ -e "$ctl/slow" ]; do sleep 0.05; done\n'
-        "fi\n",
+        "npm", _NPM, first="trap 'touch \"$ctl/ending\"; sleep 3; exit 1' TERM\n"
     )
     running.update()
-    running.flag("slow")
-    restart, _ = running.in_thread(lambda: running.stack.restart("all", _quiet))
+    running.flag("hold-npm-ci")
+    restart, _ = running.in_thread(lambda: running.stack.restart(restarted, _quiet))
     running.reached("npm ci")
-    running.stack.stop(_quiet)
+    running.stack.stop(_quiet, restarted)
     assert wait_until((running.ctl / "ending").exists, timeout=15)
     looked = threading.Event()
     cancelled_at = operation._cancelled_at
@@ -822,11 +884,11 @@ def test_a_stop_given_while_a_start_waits_stops_that_start_too(
     start, results = running.in_thread(lambda: running.stack.start(_quiet))
     assert looked.wait(10)
 
-    running.stack.stop(_quiet)
+    running.stack.stop(_quiet, stopped)
     start.join(timeout=30)
     restart.join(timeout=30)
 
-    assert results[0].message == "cancelled by stop all"
+    assert results[0].message == f"cancelled by stop {stopped}"
     assert not any(running.pids().values()), running.pids()
 
 

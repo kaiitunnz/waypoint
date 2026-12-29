@@ -94,11 +94,13 @@ class WaypointStack:
         """
         claim = operation.hold_services()
         record = operation.current_record()
-        if (
+        cuts_in = (
             record is not None
             and not record.ended
-            and self._names(record.target) & self._names(target)
-        ):
+            and bool(self._names(record.target) & self._names(target))
+        )
+        # A start waiting for a cancelled operation is to hear of this stop too.
+        if cuts_in or operation.cancel_requested():
             operation.request_cancel(f"stop {target or 'all'}")
         if target in {"all", ""}:
             operation.clear_ended()

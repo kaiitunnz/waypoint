@@ -212,7 +212,7 @@
 
   // Whether a running start or restart acts on a service, so a stop cancels it.
   function covers(operation, name) {
-    if (!operation || operation.ended || name === "caffeinate") return false;
+    if (!operation || operation.ended) return false;
     var target = operation.target;
     return target === "all" || target === name ||
       (target === "frontend" && name === "frontend-preview");

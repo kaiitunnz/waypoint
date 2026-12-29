@@ -262,7 +262,8 @@ class BackendPackages(Install):
 
     @property
     def replaceable(self) -> bool:
-        """Whether the live env is a venv in a folder of its own, or not there.
+        """Whether the live env can be swapped out: a venv or not there yet, not a
+        mount, in a folder that can be written.
 
         Anything else is left where it is for `uv run` to sync.
         """
@@ -517,6 +518,10 @@ def prepare(
             if build.key in failed:
                 continue
             with _recording(failed, build):
+                # An install that lost a file, or is behind again, comes first.
+                if build.packages.is_stale(runner):
+                    prepared = True
+                    continue
                 if build.is_stale(runner):
                     stale.append(build)
                 elif attempt == 0:

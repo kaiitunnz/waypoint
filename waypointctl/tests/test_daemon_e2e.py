@@ -170,11 +170,13 @@ def test_daemon_stop_waits_for_a_start_on_its_connections_thread(
 
         os.kill(proc.pid, signal.SIGTERM)
         proc.wait(timeout=30)
+        record = operation.current_record()
     finally:
         hold.unlink(missing_ok=True)
         _terminate(proc)
+        # A daemon that carried on would leave the services running.
+        checkout.stack.stop(lambda *_: None)
 
-    record = operation.current_record()
     assert record is not None and record.ended
     assert record.error == "cancelled by waypointd shutting down"
     service_guard.take()

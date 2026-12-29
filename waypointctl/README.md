@@ -43,7 +43,9 @@ long as the services take to start.
 - Preparation uses `.waypoint-stage-*/` in the checkout and
   `backend/.venv-next-*/`. A package update needs disk room for a second
   `node_modules` and backend environment while it runs. Replaced folders are
-  deleted in the background once the services are up.
+  deleted in the background once the services are up. One that a failed switch
+  cannot put back stays in a `*-kept` folder, named in the error, until you
+  delete it.
 - A rebuilt backend environment holds the locked packages only. A linked one is
   replaced where the link points. A mount point, a folder that is not a virtual
   environment, or one in a folder that cannot be written is left to `uv run`,

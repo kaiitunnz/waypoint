@@ -14,8 +14,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
-
 from waypoint.pictures import (
     THUMBNAIL_SIZES,
     read_picture_info,
@@ -184,7 +182,8 @@ def _find_sidecar(session_dir: Path, attachment_id: str) -> Path | None:
 def append_attachments(
     metadata: dict[str, Any], specs: Sequence[AttachmentSpec]
 ) -> None:
-    """Add ``specs`` to a copy of the event's attachments, each id once."""
+    """Add ``specs`` to ``metadata["attachments"]``, each id once, leaving the
+    list it held unchanged."""
     if not specs:
         return
     attachments = list(metadata.get("attachments", []))
@@ -286,8 +285,7 @@ class AttachmentStore:
             spec, _ = resolved
             return spec
         data = base64.b64decode("".join(encoded.split()), validate=True)
-        info = read_picture_info(data)
-        if info is not None:
+        if (info := read_picture_info(data)) is not None:
             mime, extension = info.mime, info.extension
         else:
             mime = mime.partition(";")[0].strip().lower()
@@ -402,10 +400,9 @@ class AttachmentStore:
                 continue
             try:
                 raw = json.loads(sidecar.read_text(encoding="utf-8"))
-                raw.pop("stored_name", None)
                 spec = AttachmentSpec.model_validate(raw)
                 mtime = sidecar.stat().st_mtime
-            except (OSError, json.JSONDecodeError, ValidationError):
+            except (OSError, ValueError):
                 continue
             out.append((spec, mtime))
         out.sort(key=lambda item: item[1], reverse=True)

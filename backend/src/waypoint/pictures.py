@@ -144,8 +144,7 @@ def write_thumbnail(source: Path, target: Path, size: int) -> bool:
 def _orientation(image: Image.Image) -> int:
     # ``getexif`` decodes a whole PNG to look past its pixel data, so read the
     # block the header gave.
-    raw = image.info.get("exif")
-    if not raw:
+    if not (raw := image.info.get("exif")):
         return 1
     exif = Image.Exif()
     try:

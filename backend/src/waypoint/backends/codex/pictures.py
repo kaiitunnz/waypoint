@@ -23,8 +23,9 @@ def split_result_pictures(
 ) -> PictureSplit | None:
     """Take the pictures out of the item kept in ``metadata["payload"]``. The
     event's text only ever names them."""
-    payload = metadata.get("payload")
-    if not isinstance(payload, dict) or not isinstance(payload.get("item"), dict):
+    if not isinstance(payload := metadata.get("payload"), dict):
+        return None
+    if not isinstance(payload.get("item"), dict):
         return None
     if (split := _split_item(extract_item(payload))) is None:
         return None
@@ -46,8 +47,9 @@ def _split_item(
             return _split_field(item, "output", _function_picture, "input_text")
         case "imageGeneration":
             # Events stored with the generated image still on the item.
-            result = item.get("result")
-            if isinstance(result, str) and result.startswith(_BASE64_SIGNATURES):
+            if isinstance(result := item.get("result"), str) and result.startswith(
+                _BASE64_SIGNATURES
+            ):
                 return {**item, "result": ""}, [InlinePicture(result, "image/png")]
     return None
 
@@ -55,8 +57,7 @@ def _split_item(
 def _split_field(
     holder: dict[str, Any], key: str, picture_of: PictureReader, text_type: str
 ) -> tuple[dict[str, Any], list[InlinePicture]] | None:
-    blocks = holder.get(key)
-    if not isinstance(blocks, list):
+    if not isinstance(blocks := holder.get(key), list):
         return None
     kept, pictures = split_blocks(blocks, picture_of, text_type)
     if not pictures:
@@ -79,7 +80,7 @@ def _split_mcp(
         for name in _FREE_RESULT_FIELDS
         if result.get(name) is not None
     }
-    # Every replacement below comes from a picture in the list.
+    # Nothing was replaced unless a picture was found.
     if not pictures:
         return None
     result = {**result, **free}

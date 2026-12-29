@@ -152,6 +152,13 @@ def test_no_thumbnail_for_what_cannot_be_decoded(tmp_path: Path, data: bytes) ->
     assert os.listdir(tmp_path) == ["source"]
 
 
+def test_a_format_without_thumbnails_is_refused_quietly(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert _thumbnail(tmp_path, SVG, 256) is None
+    assert not caplog.records
+
+
 def test_no_thumbnail_past_the_pixel_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

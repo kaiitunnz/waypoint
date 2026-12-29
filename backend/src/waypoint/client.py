@@ -9,6 +9,7 @@ login (caching the result to the token file).
 import json
 import os
 from collections.abc import AsyncIterator, Mapping
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Self
 from urllib.parse import quote
@@ -41,6 +42,8 @@ _UNSET: Any = _Unset()
 _SEND_TIMEOUT_SECONDS = 120.0
 # A compaction command sends up to two messages and one alert in the request.
 _COMPACT_TIMEOUT_SECONDS = 3 * _SEND_TIMEOUT_SECONDS + 30
+# A slow disk must not report a failure for a post that goes through.
+_POST_FILES_TIMEOUT_SECONDS = 300.0
 
 
 class WaypointError(RuntimeError):
@@ -503,6 +506,36 @@ class WaypointClient:
             "POST", f"/api/backends/{backend}/sessions/import", json=body
         ).json()["session"]
         return data
+
+    def post_files(
+        self, session_id: str, paths: list[Path], caption: str | None
+    ) -> dict[str, Any]:
+        """Post ``paths`` into the session's conversation, in this order."""
+        with ExitStack() as opened:
+            data: dict[str, Any] = self._request(
+                "POST",
+                f"/api/sessions/{session_id}/posted-files",
+                files=[
+                    ("files", (path.name, opened.enter_context(path.open("rb"))))
+                    for path in paths
+                ],
+                data={"caption": caption} if caption else None,
+                timeout=_POST_FILES_TIMEOUT_SECONDS,
+            ).json()
+        return data
+
+    def shell_session(self, backend: str, native_id: str) -> str | None:
+        """The session of an agent's shell that names ``native_id``, or ``None``."""
+        try:
+            data: dict[str, Any] = self._request(
+                "GET",
+                f"/api/backends/{backend}/shell-sessions/{quote(native_id, safe='')}",
+            ).json()
+        except WaypointError as exc:
+            if exc.status_code == httpx.codes.NOT_FOUND:
+                return None
+            raise
+        return str(data["session_id"])
 
     def upload_attachment(
         self, session_id: str, path: Path, *, pin: bool = False

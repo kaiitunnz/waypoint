@@ -615,6 +615,9 @@ class ClaudeTtyTransport(TmuxTransport):
         pending = self._plugin._pending_approvals.get(session.id)
         return (pending.approval_id,) if pending is not None else ()
 
+    async def settle_transcript(self, session: SessionRecord) -> None:
+        await self._plugin.settle_transcript(session.id)
+
     async def input_blocked(self, session: SessionRecord) -> bool:
         if self.has_pending_approval(session):
             return True

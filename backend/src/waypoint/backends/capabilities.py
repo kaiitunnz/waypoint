@@ -73,6 +73,9 @@ class AgentCapabilities(_FrozenModel):
     # the config-dir root (e.g. ``projects`` for Claude, ``sessions`` for
     # Codex). ``None`` when the agent exposes no resumable native store.
     native_thread_store: str | None = None
+    # The env var this agent's shell tool sets to the agent's own session id,
+    # for an agent whose sessions share one process.
+    shell_session_env_var: str | None = None
 
 
 class TransportCapabilities(_FrozenModel):
@@ -257,6 +260,8 @@ class BackendCapabilities(_FrozenModel):
     # Label for where this agent keeps its resumable native thread under the
     # config-dir root (projects for Claude, sessions for Codex); None if absent.
     native_thread_store: str | None = None
+    # Mirrors AgentCapabilities.
+    shell_session_env_var: str | None = None
     # Substrings (case-insensitive) used to infer a backend from a tmux
     # target name when the user attaches to an existing pane without
     # specifying which CLI is running there.
@@ -308,6 +313,7 @@ class BackendCapabilities(_FrozenModel):
             badges=self.badges,
             config_dir_env_var=self.config_dir_env_var,
             native_thread_store=self.native_thread_store,
+            shell_session_env_var=self.shell_session_env_var,
         )
 
     def transport_capabilities(self) -> TransportCapabilities:

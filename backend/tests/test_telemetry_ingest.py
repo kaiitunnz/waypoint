@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from waypoint.backends import BackendRegistry, get_registry, reset_registry_for_tests
+from waypoint.backends.events import posted_files_event
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -319,6 +320,28 @@ def test_a_command_the_human_ran_is_not_an_agent_tool_call(tmp_path: Path) -> No
                 sequence=sequence,
             ),
         )
+    ingester._drain_available()
+
+    assert [r for r in _facts(storage, "s1") if r["kind"] == "tool_call"] == []
+
+
+def test_posted_files_are_not_a_tool_call(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "db.sqlite")
+    session = _make_session(storage, "s1")
+    ingester = TelemetryIngester(storage)
+    text, metadata = posted_files_event("post-1", ["a.txt"], None)
+
+    ingester.derive_from_event(
+        session,
+        EventRecord(
+            session_id="s1",
+            ts=datetime.now(UTC),
+            kind=EventKind.TOOL_CALL,
+            text=text,
+            metadata=metadata,
+            sequence=1,
+        ),
+    )
     ingester._drain_available()
 
     assert [r for r in _facts(storage, "s1") if r["kind"] == "tool_call"] == []

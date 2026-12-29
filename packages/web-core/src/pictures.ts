@@ -1,15 +1,17 @@
 // The logic of the picture viewer and the message box's picture tiles.
 
 import { attachmentThumbnailUrl, attachmentUrl } from "./api";
+import type { PendingAttachment } from "./hooks/useAttachments";
 import type { AttachmentSpec } from "./types";
 
 export interface Picture {
-  // Stable while the list is shown: an attachment id, or a tray item's local id.
+  // Stable while the list is shown.
   key: string;
   name: string;
   // The original.
   url: string;
-  // A small image for the strip. Absent, or answering 404, it is the original.
+  // A small version: the strip's image, and the preview where there is no `previewUrl`. Absent or 404,
+  // the original stands in.
   thumbnailUrl?: string;
   // What the caller already shows, drawn while the original loads.
   previewUrl?: string;
@@ -21,7 +23,6 @@ export interface Picture {
   file?: File;
 }
 
-// The picture attachments of a list, in order.
 export function attachmentPictures(
   specs: readonly AttachmentSpec[],
   host: string,
@@ -40,8 +41,28 @@ export function attachmentPictures(
     }));
 }
 
-export function stepIndex(index: number, count: number, delta: number): number {
-  return Math.min(Math.max(index + delta, 0), Math.max(count - 1, 0));
+// The message box's pictures, uploaded or not.
+export function pendingPictures(items: readonly PendingAttachment[]): Picture[] {
+  return items.flatMap((item) =>
+    item.isImage && item.previewUrl
+      ? [
+          {
+            key: item.localId,
+            name: item.name,
+            url: item.previewUrl,
+            previewUrl: item.previewUrl,
+            thumbnailUrl: item.thumbnailUrl,
+            width: item.spec?.width,
+            height: item.spec?.height,
+            file: item.file,
+          },
+        ]
+      : [],
+  );
+}
+
+export function clampIndex(index: number, count: number): number {
+  return Math.min(Math.max(index, 0), Math.max(count - 1, 0));
 }
 
 // The slides that hold an image: the one shown, then its neighbours.
@@ -71,7 +92,7 @@ export function sitsAtBound({ width, height }: Size): boolean {
 }
 
 // The size a picture's box is worked out from: what the caller knows, else the loaded original, else
-// the preview. A preview that may be a cut says nothing about the whole.
+// the preview. A preview at a thumbnail's bound may be a cut, which says nothing about the whole picture.
 export function sizeForFit(known: Size | null, full: Size | null, preview: Size | null): Size | null {
   return known ?? full ?? (preview && !sitsAtBound(preview) ? preview : null);
 }
@@ -83,7 +104,7 @@ export interface Fit extends Size {
 
 // The box of a picture on the stage before any zoom: never past its own pixels. A very tall one scrolls,
 // so it takes `beside`, the width its scrollbar leaves.
-export function fitPicture(natural: Size, stage: Size, beside: number = stage.width): Fit {
+export function fitPicture(natural: Size, stage: Size, beside: number): Fit {
   const ratio = natural.width / natural.height;
   if (ratio < TALL_RATIO && natural.height > stage.height) {
     const width = Math.min(natural.width, beside);
@@ -94,17 +115,13 @@ export function fitPicture(natural: Size, stage: Size, beside: number = stage.wi
 }
 
 // Zoom is a multiple of the fitted box; it reaches at least twice the picture's own pixels.
-export function maxZoom(natural: Size, fit: Size): number {
-  return Math.max(4, (2 * natural.width) / fit.width);
-}
-
-export function clampZoom(zoom: number, max: number): number {
-  return Math.min(Math.max(zoom, 1), max);
+export function clampZoom(zoom: number, natural: Size, fit: Size): number {
+  return Math.min(Math.max(zoom, 1), Math.max(4, (2 * natural.width) / fit.width));
 }
 
 // Where a double tap or a click takes the zoom: to the picture's own pixels, at least twice.
 export function tapZoom(natural: Size, fit: Size): number {
-  return clampZoom(Math.max(2, natural.width / fit.width), maxZoom(natural, fit));
+  return Math.max(2, natural.width / fit.width);
 }
 
 export interface Point {

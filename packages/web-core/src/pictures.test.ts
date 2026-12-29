@@ -2,21 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import {
   attachmentPictures,
+  clampIndex,
   clampZoom,
   dismisses,
   fitPicture,
   isDismissDrag,
   isDoubleTap,
   loadedIndexes,
-  maxZoom,
+  pendingPictures,
   pictureSize,
   sitsAtBound,
   sizeForFit,
-  stepIndex,
   tapZoom,
   tileFit,
   zoomScroll,
 } from "./pictures";
+import type { PendingAttachment } from "./hooks/useAttachments";
 import type { AttachmentSpec } from "./types";
 
 const phone = { width: 393, height: 640 };
@@ -37,13 +38,37 @@ describe("attachmentPictures", () => {
   });
 });
 
+describe("pendingPictures", () => {
+  const file = new File(["x"], "a.png", { type: "image/png" });
+  const items: PendingAttachment[] = [
+    { localId: "1", name: "a.png", size: 1, isImage: true, status: "uploading", previewUrl: "blob:a", file },
+    { localId: "2", name: "b.pdf", size: 1, isImage: false, status: "done" },
+    {
+      localId: "3",
+      name: "c.png",
+      size: 1,
+      isImage: true,
+      status: "done",
+      previewUrl: "http://h/c",
+      thumbnailUrl: "http://h/c/t",
+      spec: { id: "c", filename: "c.png", mime: "image/png", size: 1, kind: "image", width: 8, height: 4 },
+    },
+  ];
+
+  it("keeps the pictures, uploaded or not, under their local ids", () => {
+    const pictures = pendingPictures(items);
+    expect(pictures.map((picture) => picture.key)).toEqual(["1", "3"]);
+    expect(pictures[0]).toMatchObject({ url: "blob:a", previewUrl: "blob:a", file });
+    expect(pictures[1]).toMatchObject({ url: "http://h/c", thumbnailUrl: "http://h/c/t", width: 8, height: 4 });
+  });
+});
+
 describe("moving", () => {
-  it("steps within the list and never wraps", () => {
-    expect(stepIndex(0, 3, -1)).toBe(0);
-    expect(stepIndex(0, 3, 1)).toBe(1);
-    expect(stepIndex(2, 3, 1)).toBe(2);
-    expect(stepIndex(1, 3, 10)).toBe(2);
-    expect(stepIndex(0, 0, 1)).toBe(0);
+  it("keeps to the list and never wraps", () => {
+    expect(clampIndex(-1, 3)).toBe(0);
+    expect(clampIndex(1, 3)).toBe(1);
+    expect(clampIndex(3, 3)).toBe(2);
+    expect(clampIndex(1, 0)).toBe(0);
   });
 
   it("loads the shown picture and its neighbours only", () => {
@@ -54,18 +79,21 @@ describe("moving", () => {
   });
 });
 
+// As on a client whose scrollbars take no room.
+const fitted = (natural: { width: number; height: number }) => fitPicture(natural, phone, phone.width);
+
 describe("fitPicture", () => {
   it("never enlarges past the picture's own pixels", () => {
-    expect(fitPicture({ width: 48, height: 48 }, phone)).toEqual({ width: 48, height: 48, tall: false });
+    expect(fitted({ width: 48, height: 48 })).toEqual({ width: 48, height: 48, tall: false });
   });
 
   it("contains a picture in the stage", () => {
-    expect(fitPicture({ width: 1400, height: 800 }, phone)).toMatchObject({ width: 393, tall: false });
-    expect(fitPicture({ width: 780, height: 1688 }, phone).height).toBe(640);
+    expect(fitted({ width: 1400, height: 800 })).toMatchObject({ width: 393, tall: false });
+    expect(fitted({ width: 780, height: 1688 }).height).toBe(640);
   });
 
-  it("centres a very wide one by containing it", () => {
-    const fit = fitPicture({ width: 2400, height: 240 }, phone);
+  it("contains a very wide one", () => {
+    const fit = fitted({ width: 2400, height: 240 });
     expect(fit.tall).toBe(false);
     expect(fit.width).toBe(393);
     expect(fit.height).toBeCloseTo(39.3);
@@ -77,16 +105,16 @@ describe("fitPicture", () => {
   });
 
   it("fills the width with a very tall one, which scrolls", () => {
-    const fit = fitPicture({ width: 800, height: 4800 }, phone);
+    const fit = fitted({ width: 800, height: 4800 });
     expect(fit).toEqual({ width: 393, height: 2358, tall: true });
   });
 
   it("does not fill the width past a tall picture's own width", () => {
-    expect(fitPicture({ width: 300, height: 2000 }, { width: 1200, height: 700 })).toMatchObject({ width: 300, tall: true });
+    expect(fitPicture({ width: 300, height: 2000 }, { width: 1200, height: 700 }, 1200)).toMatchObject({ width: 300, tall: true });
   });
 
   it("leaves a tall picture whole while it fits the height", () => {
-    expect(fitPicture({ width: 20, height: 400 }, phone)).toEqual({ width: 20, height: 400, tall: false });
+    expect(fitted({ width: 20, height: 400 })).toEqual({ width: 20, height: 400, tall: false });
   });
 });
 
@@ -124,13 +152,14 @@ describe("sizes to fit from", () => {
 
 describe("zoom", () => {
   const natural = { width: 1400, height: 800 };
-  const fit = fitPicture(natural, phone);
+  const fit = fitted(natural);
 
   it("is bounded by the fitted box below and twice the picture's pixels above", () => {
-    expect(maxZoom(natural, fit)).toBeCloseTo((2 * 1400) / 393);
-    expect(clampZoom(0.5, maxZoom(natural, fit))).toBe(1);
-    expect(clampZoom(100, maxZoom(natural, fit))).toBe(maxZoom(natural, fit));
-    expect(maxZoom({ width: 48, height: 48 }, { width: 48, height: 48 })).toBe(4);
+    expect(clampZoom(0.5, natural, fit)).toBe(1);
+    expect(clampZoom(2, natural, fit)).toBe(2);
+    expect(clampZoom(100, natural, fit)).toBeCloseTo((2 * 1400) / 393);
+    const tiny = { width: 48, height: 48 };
+    expect(clampZoom(100, tiny, tiny)).toBe(4);
   });
 
   it("taps to the picture's own pixels, at least twice", () => {
@@ -147,6 +176,11 @@ describe("zoom", () => {
     // Down the page the fitted box is centred, and the zoomed one is taller than the stage.
     const top = (phone.height - fit.height) / 2;
     expect((scroll.y + focal.y) / 3).toBeCloseTo(focal.y - top);
+  });
+
+  it("zooms about the same point of a panned picture", () => {
+    const scroll = zoomScroll({ fit, stage: phone, from: 2, to: 3, scroll: { x: 100, y: 0 }, focal: { x: 100, y: 320 } });
+    expect(scroll.x).toBeCloseTo(200);
   });
 
   it("does not scroll past the picture", () => {

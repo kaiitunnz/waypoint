@@ -2177,8 +2177,8 @@ export function attachmentUrl(
 
 export type ThumbnailSize = 256 | 640 | 1280;
 
-// A picture's small version: its shown part (ratio kept within 0.42 and 5, cut from the top left), its
-// longest side at most `size`. A 404 means there is none, and the original stands in.
+// A picture's thumbnail: cut from its top left to a ratio within 0.42 and 5, its longest side at most
+// `size`. A 404 means there is none, and the original stands in.
 export function attachmentThumbnailUrl(
   host: string,
   token: string,

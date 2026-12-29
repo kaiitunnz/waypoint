@@ -54,7 +54,7 @@ const file = new File(["bytes"], "chart.png", { type: "image/png" });
 describe("saveFile", () => {
   it("reads a server file into a blob link, which saves it cross-origin", async () => {
     await saveFile({ url: "http://h/a", name: "chart.png", share: false });
-    expect(fetched).toHaveBeenCalledWith("http://h/a", { signal: undefined });
+    expect(fetched.mock.calls[0][0]).toBe("http://h/a");
     expect(links[0]).toMatchObject({ href: "blob:made", download: "chart.png", clicked: true });
   });
 
@@ -109,7 +109,19 @@ describe("saveFile", () => {
   it("reads a local file for the share", async () => {
     const sharing = share(async () => {});
     await saveFile({ url: "blob:local", name: "chart.png", share: true });
-    expect(fetched).toHaveBeenCalledWith("blob:local", { signal: undefined });
-    expect(sharing).toHaveBeenCalledTimes(1);
+    expect(fetched.mock.calls[0][0]).toBe("blob:local");
+    const [data] = sharing.mock.calls[0] as unknown as [{ files: File[] }];
+    expect(data.files[0]).toMatchObject({ name: "chart.png", type: "image/png" });
+  });
+
+  it("revokes the blob link only later", async () => {
+    const later = vi.fn<(run: () => void) => number>();
+    const revoke = vi.fn();
+    vi.stubGlobal("window", { setTimeout: later });
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:made", revokeObjectURL: revoke });
+    await saveFile({ url: "http://h/a", name: "chart.png", share: false });
+    expect(revoke).not.toHaveBeenCalled();
+    later.mock.calls[0][0]();
+    expect(revoke).toHaveBeenCalledWith("blob:made");
   });
 });

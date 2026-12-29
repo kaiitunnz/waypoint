@@ -308,8 +308,8 @@ export interface AttachmentSpec {
   size: number;
   kind: AttachmentKind;
   origin?: AttachmentOrigin | null;
-  // A picture's pixels as displayed; absent for another file, one the server could not read and one
-  // stored without them.
+  // A picture's pixels as displayed; absent for other files, unreadable pictures and files stored
+  // without them.
   width?: number | null;
   height?: number | null;
 }

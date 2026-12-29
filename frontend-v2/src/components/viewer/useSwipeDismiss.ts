@@ -4,8 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 
 import { dismisses, isDismissDrag } from "@waypoint/web-core/pictures";
 
-// A touch swipe down on the element closes: `blocked` says when the drag is the picture's own (zoomed,
-// or a tall one not at its top). Returns how far the element is dragged.
+// A touch swipe down on the element dismisses, unless `blocked()` as it starts. Returns how far the
+// element is dragged.
 export function useSwipeDismiss(target: RefObject<HTMLElement | null>, blocked: () => boolean, onDismiss: () => void): number {
   const [drag, setDrag] = useState(0);
   const latest = useRef({ blocked, onDismiss });

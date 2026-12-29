@@ -24,37 +24,31 @@ export function createHistoryLayer(win: HistoryWindow): HistoryLayer {
   let layer: { id: string; onBack: () => void } | null = null;
   // Our own `back()` has not landed yet.
   let popping = false;
-  let listening = false;
   let serial = 0;
 
   const entryId = () => (win.history.state as Record<string, unknown> | null)?.[KEY];
   const push = () => {
     if (layer) win.history.pushState({ ...(win.history.state as object | null), [KEY]: layer.id }, "");
   };
-  const listen = (on: boolean) => {
-    if (on === listening) return;
-    listening = on;
-    if (on) win.addEventListener("popstate", onPop);
-    else win.removeEventListener("popstate", onPop);
-  };
+  const unlisten = () => win.removeEventListener("popstate", onPop);
   function onPop() {
     if (popping) {
       popping = false;
       push();
-      listen(layer !== null);
+      if (!layer) unlisten();
       return;
     }
     if (!layer || entryId() === layer.id) return;
     const { onBack } = layer;
     layer = null;
-    listen(false);
+    unlisten();
     onBack();
   }
 
   return {
     open(onBack) {
       layer = { id: `${Date.now()}-${++serial}`, onBack };
-      listen(true);
+      win.addEventListener("popstate", onPop);
       // An entry pushed before our own `back()` lands would be popped by it.
       if (!popping) push();
     },
@@ -66,7 +60,7 @@ export function createHistoryLayer(win: HistoryWindow): HistoryLayer {
         popping = true;
         win.history.back();
       } else if (!popping) {
-        listen(false);
+        unlisten();
       }
     },
   };

@@ -1,7 +1,5 @@
 "use client";
 
-import { useMemo } from "react";
-
 import { attachmentUrl } from "@waypoint/web-core/api";
 import { formatFileSize } from "@waypoint/web-core/attachments";
 import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
@@ -15,7 +13,6 @@ import { pictureTriggerProps, useOpenPictures } from "@/components/viewer/Pictur
 import { useSessionContext } from "../SessionContext";
 import styles from "./Attachments.module.css";
 
-// A picture opens the viewer on a plain click; any other click, and any other file, follows the link.
 function AttachmentCard({ spec, url, onView }: { spec: AttachmentSpec; url: string; onView?: () => void }) {
   return (
     <a
@@ -44,29 +41,26 @@ function AttachmentCard({ spec, url, onView }: { spec: AttachmentSpec; url: stri
   );
 }
 
-// `caption` is what the files were sent with; the viewer shows it under each of them.
+// `caption` is the text the files were sent with.
 export function Attachments({ specs, caption }: { specs: AttachmentSpec[]; caption?: string }) {
   const { host, token, sessionId } = useSessionContext();
   const open = useOpenPictures();
-  const pictures = useMemo(
-    // The card shows the original, which the viewer draws at once.
-    () => attachmentPictures(specs, host, token, sessionId).map((picture) => ({ ...picture, previewUrl: picture.url, caption })),
-    [specs, host, token, sessionId, caption],
-  );
   if (specs.length === 0) return null;
+  const view = (id: string) => {
+    // The card shows the original, which the viewer draws at once.
+    const pictures = attachmentPictures(specs, host, token, sessionId).map((picture) => ({ ...picture, previewUrl: picture.url, caption }));
+    open(pictures, pictures.findIndex((picture) => picture.key === id));
+  };
   return (
     <div className={styles.list}>
-      {specs.map((spec) => {
-        const at = pictures.findIndex((picture) => picture.key === spec.id);
-        return (
-          <AttachmentCard
-            key={spec.id}
-            spec={spec}
-            url={attachmentUrl(host, token, sessionId, spec.id)}
-            onView={at < 0 ? undefined : () => open(pictures, at)}
-          />
-        );
-      })}
+      {specs.map((spec) => (
+        <AttachmentCard
+          key={spec.id}
+          spec={spec}
+          url={attachmentUrl(host, token, sessionId, spec.id)}
+          onView={spec.kind === "image" ? () => view(spec.id) : undefined}
+        />
+      ))}
     </div>
   );
 }

@@ -9,7 +9,7 @@ import type { SessionStatus } from "@waypoint/web-core/types";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Icon } from "@/components/ui/Icon";
-import { usePicturesOpen } from "@/components/viewer/PictureViewerProvider";
+import { useViewerOpen } from "@/components/viewer/PictureViewerProvider";
 
 import { EmptyTranscript } from "./EmptyTranscript";
 import { PendingTurn } from "./PendingTurn";
@@ -61,7 +61,7 @@ export function Transcript({
   reveal,
   onRevealed,
 }: TranscriptProps) {
-  const covered = usePicturesOpen();
+  const covered = useViewerOpen();
   const {
     scroller,
     content,

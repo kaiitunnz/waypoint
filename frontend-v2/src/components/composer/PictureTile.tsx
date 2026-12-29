@@ -23,8 +23,6 @@ interface PictureTileProps {
   locked: boolean;
 }
 
-// One picture in the message box. A tap views it, or retries an upload that failed; its name, and why
-// it failed, show on hover and on a long press.
 export function PictureTile({ item, onView, onRemove, onRetry, locked }: PictureTileProps) {
   const failed = item.status === "error";
   const uploading = item.status === "uploading";

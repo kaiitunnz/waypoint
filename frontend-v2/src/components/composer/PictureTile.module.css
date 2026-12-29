@@ -1,4 +1,3 @@
-/* A constant square for every shape of picture. */
 .tile {
   position: relative;
   flex: none;
@@ -50,8 +49,7 @@
   opacity: 0.5;
 }
 
-/* On a dark disc, like the ×, so they read over any picture in both themes. Positioned, so they paint
-   over the dimmed picture. */
+/* Positioned to paint over the dimmed picture. */
 .ring,
 .retry {
   position: relative;
@@ -84,7 +82,7 @@
   }
 }
 
-/* A 44px target at the corner, clear of the tile's centre, around a small mark. */
+/* The target stays clear of the tile's centre, which views the picture. */
 .remove {
   position: absolute;
   top: -9px;
@@ -98,7 +96,6 @@
   cursor: default;
 }
 
-/* Over a picture, so dark in both themes. */
 .cross {
   position: absolute;
   top: 13px;

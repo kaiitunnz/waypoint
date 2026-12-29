@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from "react-dom";
 
 import { canShareFiles, saveFile } from "@waypoint/web-core/download";
-import { loadedIndexes, stepIndex, type Picture } from "@waypoint/web-core/pictures";
+import { clampIndex, loadedIndexes, type Picture } from "@waypoint/web-core/pictures";
 
 import { FileName } from "@/components/ui/FileName";
 import { Icon } from "@/components/ui/Icon";
@@ -23,7 +23,6 @@ import styles from "./PictureViewer.module.css";
 
 export interface PictureViewerProps {
   pictures: Picture[];
-  // The picture it opens at.
   start: number;
   onClose: () => void;
 }
@@ -32,12 +31,11 @@ export interface PictureViewerProps {
 const SETTLE_MS = 100;
 // What an arrow key scrolls a tall or zoomed picture by.
 const SCROLL_STEP = 80;
-// A drag this far fades the page behind all the way it goes.
+// The drag over which the backdrop would fade from opaque to clear; it stops at 30% opaque.
 const FADE_DISTANCE = 500;
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-// The full-screen picture viewer: one list of pictures, one shown at a time.
 export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) {
   const pointer = usePointerUI();
   const { toast } = useToast();
@@ -46,7 +44,7 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
   const track = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const count = pictures.length;
-  const [index, setIndex] = useState(() => stepIndex(0, count, start));
+  const [index, setIndex] = useState(() => clampIndex(start, count));
   // The picture a move goes to, ahead of the scroll that shows it.
   const target = useRef(index);
   // A move of ours is still on its way: a scroll that rests elsewhere was cut short, not chosen.
@@ -54,7 +52,6 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
   const [zoomed, setZoomed] = useState(false);
   const bytes = useRef(new Map<string, File>());
   const saving = useRef(false);
-  const [canShare] = useState(() => canShareFiles());
   const current = pictures[index];
   useDialog(true, onClose, panel);
 
@@ -71,9 +68,8 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
     show(at);
     element.scrollTo({ left: at * element.clientWidth, behavior: smooth && !reducedMotion() ? "smooth" : "auto" });
   };
-  const step = (delta: number) => go(stepIndex(target.current, count, delta), true);
+  const step = (delta: number) => go(clampIndex(target.current + delta, count), true);
 
-  // Placed before the first paint, and again when the screen turns.
   useLayoutEffect(() => {
     const element = track.current;
     if (!element) return;
@@ -98,7 +94,7 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
     settling.current = window.setTimeout(() => {
       const element = track.current;
       if (!element || element.clientWidth === 0) return;
-      const at = stepIndex(0, count, Math.round(element.scrollLeft / element.clientWidth));
+      const at = clampIndex(Math.round(element.scrollLeft / element.clientWidth), count);
       if (at === target.current) moving.current = false;
       // Scroll snap can end a smooth scroll early when a slide mounts.
       else if (moving.current) element.scrollTo({ left: target.current * element.clientWidth });
@@ -110,7 +106,6 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
     moving.current = false;
   };
 
-  // The current strip tile stays in view.
   useEffect(() => {
     const row = strip.current;
     const tile = row?.querySelector<HTMLElement>("[aria-current]");
@@ -209,7 +204,7 @@ export function PictureViewer({ pictures, start, onClose }: PictureViewerProps) 
                 <PictureSlide
                   picture={picture}
                   active={at === index}
-                  read={!pointer && canShare && !picture.file && !picture.url.startsWith("blob:")}
+                  read={!pointer && !picture.file && canShareFiles()}
                   onZoomed={setZoomed}
                   onBytes={onBytes}
                 />

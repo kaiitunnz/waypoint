@@ -1,6 +1,6 @@
 import { filesSummary, formatFileSize, typeTag } from "@waypoint/web-core/attachments";
 import type { PendingAttachment } from "@waypoint/web-core/hooks/useAttachments";
-import type { Picture } from "@waypoint/web-core/pictures";
+import { pendingPictures } from "@waypoint/web-core/pictures";
 
 import { Button } from "@/components/ui/Button";
 import { FileName } from "@/components/ui/FileName";
@@ -23,30 +23,10 @@ interface AttachmentTrayProps {
   locked: boolean;
 }
 
-// What the viewer shows of the tray: every picture in it, sent or not.
-function trayPictures(items: PendingAttachment[]): Picture[] {
-  return items.flatMap((item) =>
-    item.isImage && item.previewUrl
-      ? [
-          {
-            key: item.localId,
-            name: item.name,
-            url: item.previewUrl,
-            previewUrl: item.previewUrl,
-            thumbnailUrl: item.thumbnailUrl,
-            width: item.spec?.width,
-            height: item.spec?.height,
-            file: item.file,
-          },
-        ]
-      : [],
-  );
-}
-
 export function AttachmentTray({ items, onRemove, onRetry, onClear, locked }: AttachmentTrayProps) {
   const open = useOpenPictures();
   const view = (localId: string) => {
-    const pictures = trayPictures(items);
+    const pictures = pendingPictures(items);
     open(pictures, pictures.findIndex((picture) => picture.key === localId));
   };
   return (

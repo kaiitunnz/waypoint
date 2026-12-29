@@ -14,22 +14,20 @@ import type { PictureViewerProps } from "./PictureViewer";
 type Open = (pictures: Picture[], index: number) => void;
 
 interface Shown {
+  Viewer: ComponentType<PictureViewerProps>;
   pictures: Picture[];
   index: number;
   // The route it opened over.
   route: string;
-  // One per opening, so a viewer opened again starts over.
-  id: number;
 }
 
 const OpenContext = createContext<Open>(() => {});
 const IsOpenContext = createContext(false);
 
 export const useOpenPictures = () => useContext(OpenContext);
-// Whether the viewer covers the page.
-export const usePicturesOpen = () => useContext(IsOpenContext);
+export const useViewerOpen = () => useContext(IsOpenContext);
 
-// The viewer's code is fetched when it is first wanted, not with the page.
+// The viewer's code is fetched on first use.
 const loadViewer = () => import("./PictureViewer");
 
 // For an element that opens the viewer: a press leaves the focus, and so the on-screen keyboard, where
@@ -43,13 +41,11 @@ export const pictureTriggerProps = {
 
 export function PictureViewerProvider({ children }: { children: ReactNode }) {
   const [shown, setShown] = useState<Shown | null>(null);
-  const [Viewer, setViewer] = useState<ComponentType<PictureViewerProps> | null>(null);
   const layer = useRef<HistoryLayer | null>(null);
   // An opening under way or showing: a second tap does nothing.
   const busy = useRef(false);
   // URLs made for the viewer from the files it was given: a send can revoke the tray's under it.
   const made = useRef<string[]>([]);
-  const openings = useRef(0);
   const pathname = usePathname();
   const route = useRef(pathname);
   const { toast } = useToast();
@@ -75,7 +71,7 @@ export function PictureViewerProvider({ children }: { children: ReactNode }) {
     route.current = pathname;
     busy.current = false;
     release();
-    // The entry under it is no longer current, so this leaves history alone.
+    // The current entry is the new route's, so this leaves history alone.
     layer.current?.close();
   }, [pathname, release]);
 
@@ -98,8 +94,7 @@ export function PictureViewerProvider({ children }: { children: ReactNode }) {
             made.current.push(url);
             return { ...picture, url, previewUrl: url };
           });
-          setViewer(() => loaded.PictureViewer);
-          setShown({ pictures: owned, index, route: from, id: ++openings.current });
+          setShown({ Viewer: loaded.PictureViewer, pictures: owned, index, route: from });
         },
         () => {
           busy.current = false;
@@ -114,7 +109,7 @@ export function PictureViewerProvider({ children }: { children: ReactNode }) {
     <OpenContext.Provider value={open}>
       <IsOpenContext.Provider value={shown !== null}>
         {children}
-        {shown && Viewer ? <Viewer key={shown.id} pictures={shown.pictures} start={shown.index} onClose={close} /> : null}
+        {shown ? <shown.Viewer pictures={shown.pictures} start={shown.index} onClose={close} /> : null}
       </IsOpenContext.Provider>
     </OpenContext.Provider>
   );

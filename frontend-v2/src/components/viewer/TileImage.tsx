@@ -10,14 +10,12 @@ interface TileImageProps {
   fallback?: string;
   // The picture's size, where known, until the image has loaded.
   known?: { width?: number | null; height?: number | null };
-  // The tile's side in CSS pixels.
   side: number;
   // Stands for a picture that will not load.
   missing?: ReactNode;
   className?: string;
 }
 
-// A picture on a square tile: cut from its start, and never enlarged past its own pixels.
 export function TileImage({ src, fallback, known, side, missing, className }: TileImageProps) {
   // Both are kept by URL, so a new `src` starts again.
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());

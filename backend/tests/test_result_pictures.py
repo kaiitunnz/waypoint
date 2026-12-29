@@ -2,6 +2,7 @@
 every path that produces or serves them."""
 
 import asyncio
+import errno
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -244,6 +245,14 @@ def test_codex_dynamic_function_and_stored_generated_images() -> None:
     assert _codex({"type": "commandExecution", "aggregatedOutput": "x"}) is None
 
 
+def test_empty_base64_is_no_picture() -> None:
+    assert split_result_pictures({"payload": {"content": [_image_block(b"")]}}) is None
+    assert data_url_picture("data:image/png;base64,") is None
+    empty = {"type": "image", "data": "", "mimeType": "image/png"}
+    result = {"content": [empty], "structuredContent": {"note": ""}}
+    assert _codex({"type": "mcpToolCall", "result": result}) is None
+
+
 def test_a_percent_encoded_svg_data_url_is_a_picture() -> None:
     found = data_url_picture("data:image/svg+xml,%3Csvg%2F%3E")
     assert found is not None
@@ -470,6 +479,39 @@ async def test_codex_view_image_keeps_the_file_the_agent_saw(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
+async def test_a_viewed_image_is_read_only_as_it_completes_live(
+    tmp_path: Path,
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path, backend="codex")
+    (tmp_path / "shot.png").write_bytes(SHOT)
+    item = {"type": "imageView", "id": "i1", "path": str(tmp_path / "shot.png")}
+    adapter, state = _codex_adapter(runtime)
+    turn = Turn.model_validate(
+        {
+            "id": "t1",
+            "status": "completed",
+            "startedAt": 1,
+            "completedAt": 2,
+            "items": [item],
+        }
+    )
+
+    async def read() -> list[EventRecord]:
+        return turns_to_events([turn], "s1")
+
+    await adapter._emit_notification(
+        state, "item/started", {"item": item}, settle=False
+    )
+    await runtime.seed_thread_history("s1", read, enabled=True)
+
+    events = _stored(runtime)
+    assert EventKind.TOOL_RESULT in [event.kind for event in events]
+    assert not any("attachments" in event.metadata for event in events)
+    assert not (runtime.settings.attachments_dir / "s1").exists()
+
+
+@pytest.mark.asyncio
 async def test_codex_view_image_of_a_remote_session_reads_nothing_here(
     tmp_path: Path,
 ) -> None:
@@ -512,16 +554,46 @@ def _old_event(
 ) -> EventRecord:
     """A result stored before pictures left events: the image is in its text and
     its payload."""
-    block = _tool_result(content)
+    return _append(
+        runtime,
+        EventKind.TOOL_RESULT,
+        "\n".join(json.dumps(entry) for entry in content),
+        {"payload": _tool_result(content), "item_id": "toolu_1"},
+        session_id,
+    )
+
+
+def _append(
+    runtime: SessionRuntime,
+    kind: EventKind,
+    text: str,
+    metadata: dict[str, Any],
+    session_id: str = "s1",
+) -> EventRecord:
     return runtime.storage.append_event(
         EventRecord(
             session_id=session_id,
             ts=datetime.now(UTC),
-            kind=EventKind.TOOL_RESULT,
-            text="\n".join(json.dumps(entry) for entry in content),
-            metadata={"payload": block, "item_id": "toolu_1"},
+            kind=kind,
+            text=text,
+            metadata=metadata,
             sequence=runtime.storage.next_sequence(session_id),
         )
+    )
+
+
+async def _served(app: Any, token: str) -> list[EventRecord]:
+    async with _client(app) as client:
+        response = await client.get(
+            "/api/sessions/s1/events", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert response.status_code == 200
+    return [EventRecord.model_validate(e) for e in response.json()["events"]]
+
+
+async def _emit_result(runtime: SessionRuntime, content: list[Any]) -> None:
+    await runtime._emit_adapter_event(
+        "s1", EventKind.TOOL_RESULT, "old", {"payload": _tool_result(content)}, None
     )
 
 
@@ -622,8 +694,166 @@ async def test_deleting_a_session_takes_its_pictures(tmp_path: Path) -> None:
         None,
     )
 
+    assert (runtime.settings.attachments_dir / "s1" / "_pictures").is_dir()
     await runtime.delete("s1", force=True)
 
+    assert not (runtime.settings.attachments_dir / "s1").exists()
+
+
+# ─── sessions and rows from older builds ───
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_claude_tty_session_keeps_no_picture_bytes(
+    tmp_path: Path,
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path, backend="claude_tty", transport="claude_tty")
+    small = picture(50, 50)
+    _old_event(runtime, [_image_block(small)])
+
+    for normalized in TranscriptNormalizer().process_record(_user_record(MIXED)):
+        await runtime._emit_adapter_event(
+            "s1",
+            normalized.kind,
+            normalized.text,
+            normalized.metadata,
+            normalized.status,
+        )
+
+    _assert_clean(_stored(runtime)[1:])
+    old, live = await _served(app, token)
+    _assert_clean([old, live], SHOT, OTHER, small)
+    _assert_pictures(runtime, "s1", old, (50, 50))
+    _assert_pictures(runtime, "s1", live, (1200, 800), (40, 30))
+
+
+@pytest.mark.asyncio
+async def test_stored_opencode_1_rows_are_served_without_picture_bytes(
+    tmp_path: Path,
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path, backend="opencode")
+    shot = {"type": "file", "url": DATA_URL, "filename": "a.png", "id": "prt_1"}
+    pdf = {
+        "type": "file",
+        "url": "data:application/pdf;base64,JVBERi0=",
+        "filename": "a.pdf",
+        "id": "prt_2",
+    }
+    part = {
+        "type": "tool",
+        "tool": "read",
+        "callID": "call_1",
+        "state": {
+            "status": "completed",
+            "input": {"filePath": "a.png"},
+            "output": "Image read successfully",
+            "attachments": [shot, pdf],
+        },
+    }
+    _append(runtime, EventKind.TOOL_CALL, "read({})", {"payload": part})
+    _append(
+        runtime,
+        EventKind.TOOL_RESULT,
+        "Result for read:\nImage read successfully",
+        {"payload": part, "attachments": [shot, pdf]},
+    )
+
+    call, result = await _served(app, token)
+
+    _assert_clean([call, result])
+    assert call.metadata["payload"]["state"]["attachments"] == [pdf]
+    assert "attachments" not in call.metadata
+    assert result.metadata["payload"]["state"]["attachments"] == [pdf]
+    kept, spec = result.metadata["attachments"]
+    assert kept == pdf
+    assert (spec["origin"], spec["filename"]) == ("tool_result", "a.png")
+    assert (spec["width"], spec["height"]) == (1200, 800)
+
+
+@pytest.mark.asyncio
+async def test_a_stored_codex_call_loses_its_pictures_and_gains_none(
+    tmp_path: Path,
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path, backend="codex")
+    _append(
+        runtime,
+        EventKind.TOOL_CALL,
+        "browser.screenshot",
+        {"payload": {"item": _mcp_item(SHOT)}},
+    )
+
+    (served,) = await _served(app, token)
+
+    _assert_clean([served])
+    assert "attachments" not in served.metadata
+    assert not (runtime.settings.attachments_dir / "s1").exists()
+
+
+# ─── when keeping a picture goes wrong ───
+
+
+@pytest.mark.asyncio
+async def test_a_picture_the_disk_refuses_leaves_its_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+
+    def full(*_args: object, **_kwargs: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(runtime.attachments, "save_picture", full)
+    await _emit_result(
+        runtime, [_image_block(SHOT), {"type": "text", "text": "still here"}]
+    )
+
+    (event,) = _stored(runtime)
+    assert event.text == "[image]\nstill here"
+    assert "attachments" not in event.metadata
+    _assert_clean([event])
+
+
+@pytest.mark.asyncio
+async def test_an_event_its_agent_cannot_read_is_kept_as_it_came(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+
+    def broken(*_args: object) -> None:
+        raise KeyError("shape")
+
+    monkeypatch.setattr(
+        runtime.registry.get("claude_code"), "split_result_pictures", broken
+    )
+    content = [{"type": "text", "text": "x"}]
+    await _emit_result(runtime, content)
+
+    (event,) = _stored(runtime)
+    assert (event.text, event.metadata["payload"]["content"]) == ("old", content)
+
+
+@pytest.mark.asyncio
+async def test_a_session_deleted_while_its_page_is_read_leaves_no_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+    _old_event(runtime, [_image_block(SHOT)])
+    persist = runtime._persist_pictures
+
+    def then_delete(session_id: str, pictures: list[Any]) -> Any:
+        specs = persist(session_id, pictures)
+        runtime.storage.delete_session(session_id)
+        return specs
+
+    monkeypatch.setattr(runtime, "_persist_pictures", then_delete)
+    served = await runtime.events_for_client("s1", _stored(runtime))
+
+    _assert_clean(served)
     assert not (runtime.settings.attachments_dir / "s1").exists()
 
 

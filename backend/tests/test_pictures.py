@@ -1,6 +1,7 @@
 """Sizing and thumbnails of untrusted pictures, and where the store keeps the
 pictures that tool results held."""
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -145,6 +146,25 @@ def test_thumbnail_keeps_transparency(tmp_path: Path) -> None:
 def test_no_thumbnail_for_what_cannot_be_decoded(tmp_path: Path, data: bytes) -> None:
     assert _thumbnail(tmp_path, data, 256) is None
     assert os.listdir(tmp_path) == ["source"]
+
+
+def test_no_thumbnail_past_the_pixel_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("waypoint.pictures.MAX_DECODE_PIXELS", 400)
+    assert _thumbnail(tmp_path, picture(20, 20), 256) is not None
+    (tmp_path / "thumb.webp").unlink()
+    assert _thumbnail(tmp_path, picture(21, 20), 256) is None
+
+
+def test_a_broken_exif_block_costs_only_the_orientation(tmp_path: Path) -> None:
+    data = picture(40, 20, "JPEG", exif=b"Exif\x00\x00garbage-not-tiff")
+    info = read_picture_info(data)
+    assert info is not None
+    assert (info.width, info.height) == (40, 20)
+    thumbnail = _thumbnail(tmp_path, data, 256)
+    assert thumbnail is not None
+    assert thumbnail.size == (40, 20)
 
 
 def test_uploaded_and_sent_images_are_sized(tmp_path: Path) -> None:
@@ -306,6 +326,39 @@ def test_a_file_that_cannot_be_copied_is_left_out(
     assert store.resolve("b", kept.id) is not None
 
 
+def test_a_file_system_without_hard_links_gets_a_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = AttachmentStore(tmp_path)
+    spec = store.save("a", data=b"data", filename="a.txt", content_type=None)
+
+    def refuse(*_args: object) -> None:
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr("waypoint.attachments.os.link", refuse)
+    store.copy_session("a", "b")
+    store.discard("a")
+
+    resolved = store.resolve("b", spec.id)
+    assert resolved is not None
+    assert resolved[1].read_bytes() == b"data"
+
+
+@pytest.mark.parametrize("data", [b"[1, 2]", b"\xff\xfe\x00"], ids=["list", "bytes"])
+def test_an_upload_named_like_a_sidecar_does_not_stop_a_copy(
+    tmp_path: Path, data: bytes
+) -> None:
+    store = AttachmentStore(tmp_path)
+    store.save("a", data=data, filename=f"{'0' * 32}.json", content_type=None)
+    kept = store.save("a", data=b"kept", filename="kept.txt", content_type=None)
+    shot = store.save_picture("a", encoded=b64(picture(3, 3)), mime="image/png")
+
+    store.copy_session("a", "b")
+
+    assert store.resolve("b", kept.id) is not None
+    assert store.resolve("b", shot.id) is not None
+
+
 def test_a_forged_sidecar_cannot_reach_outside_the_session(tmp_path: Path) -> None:
     store = AttachmentStore(tmp_path / "attachments")
     (tmp_path / "secret").write_text("secret")
@@ -327,5 +380,6 @@ def test_a_forged_sidecar_cannot_reach_outside_the_session(tmp_path: Path) -> No
 
     assert store.resolve("a", forged) is None
     store.copy_session("a", "b")
-    assert not (tmp_path / "attachments" / "secret").exists()
     assert store.resolve("b", forged) is None
+    assert store.delete("a", forged) is True
+    assert (tmp_path / "secret").read_text() == "secret"

@@ -21,10 +21,10 @@ waypoint sessions upload <session-id> <file> [<file> ...]
 ```
 
 For files that need no place in a conversation, or that belong in another
-session's Files panel. `$WAYPOINT_SESSION_ID` is your own id (an OpenCode shell
-has none; use `post-files` there). An upload nothing keeps is swept once older
-than `WAYPOINT_ATTACHMENT_ORPHAN_TTL_SECONDS` (default **24h**): pass `--pin` to
-keep it.
+session's Files panel. `$WAYPOINT_SESSION_ID` is your own id (the shell of an
+OpenCode chat session has none; use `post-files` there). An upload nothing keeps
+is swept once older than `WAYPOINT_ATTACHMENT_ORPHAN_TTL_SECONDS` (default
+**24h**): pass `--pin` to keep it.
 
 A file in a session's working directory needs neither: the human can open that
 session's file explorer. A file anywhere else is invisible until you post or

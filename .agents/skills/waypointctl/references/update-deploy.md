@@ -16,8 +16,8 @@ remote tip), and reinstalls `waypointctl` via `uv tool install --reinstall --for
 **not** touch the running stack — apply the new code yourself with
 `waypointctl restart` (or `restart backend` / `restart frontend`), getting the
 user's permission and following `restart-safety.md` for backend or full-stack
-restarts. The frontend rebuilds automatically on the next restart because the
-checked-out ref changed.
+restarts. The restart installs the packages and builds the pages that changed
+while the old version keeps serving, then switches.
 
 ## Manual flow (when you need step-by-step control)
 
@@ -34,13 +34,8 @@ If the tree is dirty or not on `main`, stop and tell the user. Otherwise:
 git -C "$WAYPOINT_HOME" pull --ff-only origin main
 ```
 
-If backend dependencies changed:
-
-```bash
-cd "$WAYPOINT_HOME/backend" && uv sync
-```
-
-If `waypointctl/` changed, reinstall from source:
+The restart installs changed backend and frontend packages itself. If
+`waypointctl/` changed, reinstall from source:
 
 ```bash
 uv tool install "$WAYPOINT_HOME/waypointctl" --reinstall

@@ -1,9 +1,10 @@
 # Showing files to the human
 
 A file in a session's working directory is already in that session's file
-explorer; post it when the human should see it in the chat. A file anywhere else
-is invisible until you post or upload it. Posted and uploaded files go when the
-session is **deleted or reaped**, so commit what must outlive it.
+explorer; post it when the human should see it in the chat. For one in another
+session's directory, such as a child's, also say which session to open. A file
+anywhere else is invisible until you post or upload it. Posted and uploaded files
+go when the session is **deleted or reaped**, so commit what must outlive it.
 
 ## In the chat: `sessions post-files`
 

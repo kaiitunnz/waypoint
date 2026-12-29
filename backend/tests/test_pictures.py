@@ -196,6 +196,7 @@ def test_a_picture_claiming_too_many_pixels_is_never_opened(
 
 
 # 7,071 pixels a side is just under 50 million, and 7,072 just over.
+@pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")
 def test_a_picture_just_under_the_pixel_limit_is_opened() -> None:
     info = read_picture_info(gif_claiming(7_071, 7_071, disposal=1))
     assert info is not None

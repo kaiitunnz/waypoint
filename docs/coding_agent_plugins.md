@@ -1453,7 +1453,9 @@ def split_result_pictures(
 
 It returns the event without its pictures, and the pictures in order. One that
 stood among content blocks leaves a text block there naming its kind (marked
-`waypoint_picture`). It decodes nothing and leaves its input as it is. The
+`waypoint_picture`), which the v2 transcript leaves out of the call's output; it
+looks for one in `payload.content` and in a Codex item's `result.content`,
+`output` and `contentItems`. It decodes nothing and leaves its input as it is. The
 runtime applies it to events whose metadata has a `payload`: new ones, imported
 history, and stored ones as `GET /events` serves them, so it must read every
 shape the agent has stored. A `tool_call` event that repeats its result's

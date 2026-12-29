@@ -210,7 +210,15 @@
     return bits.join("  ·  ");
   }
 
-  function renderServices(list) {
+  // Whether a running start or restart acts on a service, so a stop cancels it.
+  function covers(operation, name) {
+    if (!operation || operation.ended || name === "caffeinate") return false;
+    var target = operation.target;
+    return target === "all" || target === name ||
+      (target === "frontend" && name === "frontend-preview");
+  }
+
+  function renderServices(list, operation) {
     var present = {};
     for (var i = 0; i < list.length; i++) {
       var s = list[i];
@@ -220,7 +228,7 @@
       card.el.setAttribute("data-led", ledFor(s));
       card.sub.textContent = subFor(s);
       if (card.toggle) {
-        var act = s.state === "running" ? "stop" : "start";
+        var act = s.state === "running" || covers(operation, s.name) ? "stop" : "start";
         card.toggle.setAttribute("data-act", act);
         card.toggle.textContent = act;
       }
@@ -255,7 +263,7 @@
       var data = await res.json();
       if (seq !== statusSeq) return;  // a newer poll superseded this one
       setBeat(true);
-      renderServices(data.services || []);
+      renderServices(data.services || [], data.operation);
       handleOps(data.ops || [], data.operation);
       if (busy()) loadLog();          // watch the rebuild while an op runs
       initialized = true;
@@ -295,7 +303,7 @@
   function followElsewhere(operation, ours) {
     var now = operation && !operation.ended ? operation : null;
     if (ours) {
-      if (elsewhere) clearOp(ELSEWHERE);
+      clearOp(ELSEWHERE);
       elsewhere = null;
     } else if (now) {
       elsewhere = now;
@@ -307,6 +315,9 @@
         clearOp(ELSEWHERE);           // no word of how it ended: claim nothing
       }
       elsewhere = null;
+    } else if (!initialized && operation && operation.error) {
+      // It failed while no page was watching.
+      showOp(ELSEWHERE, "failed", opLabel(operation), operation.error);
     }
   }
 

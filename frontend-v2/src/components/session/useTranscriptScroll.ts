@@ -174,6 +174,9 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       jumped.current = jumps;
       setFollow(FOLLOWING);
       setAway(false);
+      // A place held under a cover, or still being restored, goes with it.
+      restore.current = null;
+      if (under.current) under.current = { ...under.current, follow: FOLLOWING, gap: 0 };
     }
     const head = turns[0]?.key ?? null;
     const before = placed.current;

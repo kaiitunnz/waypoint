@@ -6,6 +6,7 @@ are pointed at, and serve HTTP, so the stack runs its own processes end to end.
 
 import json
 import os
+import shutil
 import signal
 import socket
 import sys
@@ -675,3 +676,46 @@ def test_a_crashed_operation_is_not_reported(running: Checkout) -> None:
 
     assert operation.current_record() is None
     assert not any(line.startswith("operation:") for line in _lines(running.stack))
+
+
+def test_the_deleter_gets_past_files_another_deleter_took(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The sweep of the next operation can meet a deleter still at work.
+    folders = [tmp_path / "old-env", tmp_path / "old-stage"]
+    for folder in folders:
+        (folder / "lib").mkdir(parents=True)
+        (folder / "lib" / "module").write_text("")
+        (folder / ".gitignore").write_text("*\n")
+        (folder / "pyvenv.cfg").write_text("")
+    scandir = os.scandir
+
+    def taken_after_listing(path: str | int = ".") -> object:
+        if not isinstance(path, str):
+            return scandir(path)
+        entries = list(scandir(path))
+        for entry in entries:
+            if entry.name == "pyvenv.cfg":
+                os.unlink(entry.path)
+        return entries
+
+    monkeypatch.setattr(os, "scandir", taken_after_listing)
+    monkeypatch.setattr(sys, "argv", ["-c", *map(str, folders)])
+
+    exec(staging._DELETE_SCRIPT, {})
+
+    assert not any(folder.exists() for folder in folders)
+
+
+def test_a_folder_that_cannot_be_emptied_stays_ignored_by_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "old-env"
+    (folder / "lib").mkdir(parents=True)
+    (folder / ".gitignore").write_text("*\n")
+    monkeypatch.setattr(shutil, "rmtree", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(sys, "argv", ["-c", str(folder)])
+
+    exec(staging._DELETE_SCRIPT, {})
+
+    assert (folder / ".gitignore").exists()

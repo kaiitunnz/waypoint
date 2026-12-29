@@ -35,21 +35,26 @@ _ROOT_FILES = ("package.json", ROOT_LOCKFILE, ".npmrc")
 # A checkout that changes while it is being prepared is prepared again.
 _ATTEMPTS = 3
 _POLL_SECONDS = 0.2
-# The folder's own `.gitignore` goes last, so git never sees it half deleted.
+# Two of these can meet on one folder, so what is already gone is not an error.
+# The folder's own `.gitignore` goes last, and only once the rest has, so git
+# never sees a folder that is half deleted.
 _DELETE_SCRIPT = """\
-import os, shutil, sys
+import contextlib, os, shutil, sys
 for path in sys.argv[1:]:
-    if os.path.islink(path):
-        os.unlink(path)
-        continue
-    for entry in list(os.scandir(path)) if os.path.isdir(path) else []:
-        if entry.name == ".gitignore":
+    with contextlib.suppress(OSError):
+        if os.path.islink(path):
+            os.unlink(path)
             continue
-        if entry.is_dir(follow_symlinks=False):
-            shutil.rmtree(entry.path, ignore_errors=True)
-        else:
-            os.unlink(entry.path)
-    shutil.rmtree(path, ignore_errors=True)
+        for entry in list(os.scandir(path)):
+            if entry.name == ".gitignore":
+                continue
+            with contextlib.suppress(OSError):
+                if entry.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.path, ignore_errors=True)
+                else:
+                    os.unlink(entry.path)
+        if os.listdir(path) in ([], [".gitignore"]):
+            shutil.rmtree(path, ignore_errors=True)
 """
 
 

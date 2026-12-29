@@ -126,8 +126,8 @@ class TransportAdapter(ABC):
 
     async def settle_transcript(self, session: SessionRecord) -> None:
         """Store what the agent has recorded so far, ahead of an event Waypoint
-        adds itself. A transport that reads a transcript after the fact overrides
-        this. The caller cancels it if it takes too long."""
+        adds itself. A transport that tails a transcript overrides this. The
+        caller cancels it if it takes too long."""
         return None
 
     async def input_blocked(self, session: SessionRecord) -> bool:

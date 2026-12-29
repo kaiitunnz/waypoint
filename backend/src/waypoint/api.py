@@ -64,7 +64,6 @@ from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY
 from waypoint.launch_env_inheritance import inherited_launch_env
 from waypoint.notifications.contracts import NotificationStatus
 from waypoint.pictures import THUMBNAIL_SIZES
-from waypoint.posted_files import MAX_CAPTION_CHARS, MAX_POSTED_FILES, PostedFile
 from waypoint.presets import (
     redact_preset,
     resolve_schedule_create_request,
@@ -75,7 +74,7 @@ from waypoint.recurrence import (
     next_occurrences,
     resolve_recurrence_base,
 )
-from waypoint.runtime import SessionRuntime
+from waypoint.runtime import PostedFile, SessionRuntime
 from waypoint.schemas import (
     AccountProbeResult,
     AssistantAttachRequest,
@@ -192,6 +191,10 @@ log = logging.getLogger("waypoint.api")
 
 # A picture at an attachment URL never changes: its id is new, or a digest of it.
 _IMMUTABLE = "private, max-age=31536000, immutable"
+# The most files one ``post-files`` command takes.
+MAX_POSTED_FILES = 20
+# The longest caption, in characters, one ``post-files`` command takes.
+MAX_CAPTION_CHARS = 2000
 
 
 def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
@@ -895,8 +898,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         files: Annotated[list[UploadFile], File()],
         caption: Annotated[str, Form()] = "",
     ) -> PostedFilesResponse:
-        # Every check comes before anything is stored, so a refused post leaves
-        # the session as it was.
+        # Every check comes before anything is stored.
         session = context.runtime.get_session(session_id)
         if len(files) > MAX_POSTED_FILES:
             raise HTTPException(

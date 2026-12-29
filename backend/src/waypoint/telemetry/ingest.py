@@ -24,8 +24,11 @@ from typing import Any
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.approvals import is_approve_decision
-from waypoint.backends.events import USER_SHELL_SENT_KEY, USER_SHELL_TOOL
-from waypoint.posted_files import POSTED_FILES_METHOD
+from waypoint.backends.events import (
+    POSTED_FILES_METHOD,
+    USER_SHELL_SENT_KEY,
+    USER_SHELL_TOOL,
+)
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -294,11 +297,10 @@ class TelemetryIngester:
         if (
             event.metadata.get(USER_SHELL_SENT_KEY)
             or event.metadata.get("tool_name") == USER_SHELL_TOOL
+            or event.metadata.get("method") == POSTED_FILES_METHOD
         ):
-            # A human's command is neither a user turn nor an agent tool call.
-            pass
-        elif event.metadata.get("method") == POSTED_FILES_METHOD:
-            # Waypoint's own record of posted files: no tool ran.
+            # A human's command is neither a user turn nor an agent tool call,
+            # and no tool ran for posted files.
             pass
         elif event.kind == EventKind.USER_INPUT:
             self._enqueue(

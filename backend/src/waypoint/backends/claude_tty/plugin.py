@@ -757,7 +757,8 @@ class ClaudeTtyPlugin:
             replay_hops=earlier,
             quiet_history=copy.quiet_history if copy is not None else False,
         )
-        self._tailers[session_id] = _TailerRun(tailer, _tailer_task(tailer, after))
+        run = tailer.run() if after is None else _run_tailer_after(after, tailer)
+        self._tailers[session_id] = _TailerRun(tailer, asyncio.create_task(run))
 
     async def _cancel_tailer(self, session_id: str) -> None:
         # The pane goes with its tailer, and what was typed into it goes too.
@@ -983,7 +984,11 @@ class ClaudeTtyPlugin:
 
     async def settle_transcript(self, session_id: str) -> None:
         if run := self._tailers.get(session_id):
-            await run.tailer.settle()
+            # A caller gives up by cancelling, which ``wait`` does not pass on to
+            # the tailer's task.
+            await asyncio.wait(
+                [run.tailer.next_read(), run.task], return_when=asyncio.FIRST_COMPLETED
+            )
 
     def expected_interrupt(self, session_id: str) -> ExpectedInterrupt | None:
         run = self._tailers.get(session_id)
@@ -2208,17 +2213,6 @@ def _carried_state(
 class _TailerRun(NamedTuple):
     tailer: TranscriptTailer
     task: asyncio.Task[None]
-
-
-def _tailer_task(
-    tailer: TranscriptTailer, after: asyncio.Task[None] | None
-) -> asyncio.Task[None]:
-    """The task that runs ``tailer``, once ``after`` is done where given."""
-    run = tailer.run() if after is None else _run_tailer_after(after, tailer)
-    task = asyncio.create_task(run)
-    # However it ends, even before its first step, no read follows.
-    task.add_done_callback(lambda _: tailer.end_settling())
-    return task
 
 
 async def _run_tailer_after(

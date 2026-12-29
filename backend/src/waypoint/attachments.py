@@ -229,7 +229,7 @@ class AttachmentStore:
 
     def __init__(self, root: Path) -> None:
         self._root = root
-        # Held while an index file is read and rewritten, which threads do.
+        # Serialises each id index's read and rewrite across threads.
         self._index_lock = threading.Lock()
 
     def _session_dir(self, session_id: str) -> Path:
@@ -554,13 +554,12 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         if not session_dir.is_dir():
             return
-        with self._index_lock:
-            index = self._read_owner_refs(session_dir, index_name)
-            for aid in ids:
-                members = index.setdefault(aid, [])
-                if owner_id not in members:
-                    members.append(owner_id)
-            self._write_owner_refs(session_dir, index_name, index)
+        index = self._read_owner_refs(session_dir, index_name)
+        for aid in ids:
+            members = index.setdefault(aid, [])
+            if owner_id not in members:
+                members.append(owner_id)
+        self._write_owner_refs(session_dir, index_name, index)
 
     def _release_owner_references(
         self, session_id: str, owner_id: str, attachment_ids: list[str], index_name: str
@@ -571,19 +570,18 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         if not session_dir.is_dir():
             return
-        with self._index_lock:
-            index = self._read_owner_refs(session_dir, index_name)
-            changed = False
-            for aid in ids:
-                members = index.get(aid)
-                if members is None or owner_id not in members:
-                    continue
-                members.remove(owner_id)
-                if not members:
-                    del index[aid]
-                changed = True
-            if changed:
-                self._write_owner_refs(session_dir, index_name, index)
+        index = self._read_owner_refs(session_dir, index_name)
+        changed = False
+        for aid in ids:
+            members = index.get(aid)
+            if members is None or owner_id not in members:
+                continue
+            members.remove(owner_id)
+            if not members:
+                del index[aid]
+            changed = True
+        if changed:
+            self._write_owner_refs(session_dir, index_name, index)
 
     def _owner_referenced_ids(self, session_id: str, index_name: str) -> set[str]:
         session_dir = self._session_dir(session_id)
@@ -604,22 +602,21 @@ class AttachmentStore:
         for session_dir in self._root.iterdir():
             if not session_dir.is_dir():
                 continue
-            with self._index_lock:
-                index = self._read_owner_refs(session_dir, index_name)
-                changed = False
-                for aid in list(index):
-                    members = index[aid]
-                    kept = [oid for oid in members if oid in live_owner_ids]
-                    if len(kept) == len(members):
-                        continue
-                    removed += len(members) - len(kept)
-                    changed = True
-                    if kept:
-                        index[aid] = kept
-                    else:
-                        del index[aid]
-                if changed:
-                    self._write_owner_refs(session_dir, index_name, index)
+            index = self._read_owner_refs(session_dir, index_name)
+            changed = False
+            for aid in list(index):
+                members = index[aid]
+                kept = [oid for oid in members if oid in live_owner_ids]
+                if len(kept) == len(members):
+                    continue
+                removed += len(members) - len(kept)
+                changed = True
+                if kept:
+                    index[aid] = kept
+                else:
+                    del index[aid]
+            if changed:
+                self._write_owner_refs(session_dir, index_name, index)
         return removed
 
     def _read_owner_refs(

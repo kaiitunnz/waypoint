@@ -9,8 +9,9 @@ login (caching the result to the token file).
 import json
 import os
 from collections.abc import AsyncIterator, Mapping
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Any, BinaryIO, Self
+from typing import Any, Self
 from urllib.parse import quote
 
 import httpx
@@ -19,9 +20,6 @@ from websockets.asyncio.client import connect as ws_connect
 from waypoint.settings import Settings
 
 CLI_TOKEN_FILENAME = "cli-token"
-# Long enough that a slow disk does not report a failure for a post that went
-# through.
-_POST_FILES_TIMEOUT_SECONDS = 300.0
 
 
 class _Unset:
@@ -44,6 +42,8 @@ _UNSET: Any = _Unset()
 _SEND_TIMEOUT_SECONDS = 120.0
 # A compaction command sends up to two messages and one alert in the request.
 _COMPACT_TIMEOUT_SECONDS = 3 * _SEND_TIMEOUT_SECONDS + 30
+# A slow disk must not report a failure for a post that goes through.
+_POST_FILES_TIMEOUT_SECONDS = 300.0
 
 
 class WaypointError(RuntimeError):
@@ -511,23 +511,17 @@ class WaypointClient:
         self, session_id: str, paths: list[Path], caption: str | None
     ) -> dict[str, Any]:
         """Post ``paths`` into the session's conversation, in this order."""
-        handles: list[BinaryIO] = []
-        try:
-            for path in paths:
-                handles.append(path.open("rb"))
+        with ExitStack() as opened:
             data: dict[str, Any] = self._request(
                 "POST",
                 f"/api/sessions/{session_id}/posted-files",
                 files=[
-                    ("files", (path.name, handle))
-                    for path, handle in zip(paths, handles, strict=True)
+                    ("files", (path.name, opened.enter_context(path.open("rb"))))
+                    for path in paths
                 ],
                 data={"caption": caption} if caption else None,
                 timeout=_POST_FILES_TIMEOUT_SECONDS,
             ).json()
-        finally:
-            for handle in handles:
-                handle.close()
         return data
 
     def shell_session(self, backend: str, native_id: str) -> str | None:

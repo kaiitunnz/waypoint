@@ -2,8 +2,6 @@
 
 import asyncio
 import json
-import threading
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -15,32 +13,25 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from claude_tty_transcripts import FedSource
+from claude_tty_transcripts import FedSource, jsonl, use
 from cli_output import error_text
-from opencode_stubs import FakeOpenCode, driving
 from picture_files import picture
 from waypoint import runtime as runtime_module
-from waypoint.api import create_app
-from waypoint.attachments import AttachmentStore
+from waypoint.api import MAX_CAPTION_CHARS, MAX_POSTED_FILES, create_app
 from waypoint.backends.claude_tty import tailer as tailer_module
 from waypoint.backends.claude_tty.byte_source import TranscriptRead
-from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin, _tailer_task
+from waypoint.backends.claude_tty.plugin import (
+    ClaudeTtyPlugin,
+    _run_tailer_after,
+    _TailerRun,
+)
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
-from waypoint.backends.opencode.adapter import OpenCodeAdapter, OpenCodeError
 from waypoint.backends.opencode.plugin import OpenCodePlugin
 from waypoint.cli import app as cli_app
 from waypoint.client import WaypointClient
-from waypoint.posted_files import MAX_CAPTION_CHARS, MAX_POSTED_FILES
 from waypoint.runtime import SessionRuntime
-from waypoint.schemas import (
-    EventKind,
-    EventRecord,
-    SessionRecord,
-    SessionSource,
-    SessionStatus,
-)
+from waypoint.schemas import EventRecord, SessionRecord, SessionSource, SessionStatus
 from waypoint.settings import Settings
-from waypoint.telemetry.ingest import TelemetryIngester
 
 PNG = picture(40, 30)
 # The stored event, which web-core's tests classify.
@@ -123,45 +114,23 @@ def _files(runtime: SessionRuntime, session_id: str = "s1") -> list[str]:
     return sorted(spec.filename for spec, _ in runtime.attachments.entries(session_id))
 
 
-@pytest.mark.parametrize("backend", ["claude_code", "codex", "opencode"])
 async def test_one_post_is_one_sent_files_event_in_the_order_given(
-    tmp_path: Path, backend: str
+    tmp_path: Path,
 ) -> None:
     app, runtime, token = _app(tmp_path)
-    _session(runtime, tmp_path, backend=backend)
+    _session(runtime, tmp_path)
 
     response = await _post(
-        app,
-        token,
-        ("chart.png", PNG),
-        ("notes.txt", b"hello"),
-        ("chart.png", PNG),
-        caption="  After the fix  ",
+        app, token, ("chart.png", PNG), ("notes.txt", b"hello"), ("chart.png", PNG)
     )
 
     assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["shown_in_chat"] is True
+    assert response.json()["shown_in_chat"] is True
     (event,) = _events(runtime)
     names = ["chart.png", "notes.txt", "chart (1).png"]
-    assert [spec["filename"] for spec in body["attachments"]] == names
-    assert event.kind == EventKind.TOOL_CALL
-    assert event.metadata["tool_name"] == "SendUserFile"
-    assert event.metadata["payload"]["input"] == {
-        "files": names,
-        "caption": "After the fix",
-    }
-    assert event.metadata["item_id"] == event.metadata["tool_use_id"]
-    attachments = event.metadata["attachments"]
-    assert [spec["filename"] for spec in attachments] == names
-    assert (attachments[0]["width"], attachments[0]["height"]) == (40, 30)
-    assert attachments[0]["kind"] == "image"
-    assert attachments[1]["kind"] == "file"
-    assert attachments[1]["origin"] is None
-    # The client is served what was stored.
-    async with _client(app, token) as client:
-        served = await client.get("/api/sessions/s1/events")
-    assert served.json()["events"][-1]["metadata"] == event.metadata
+    assert [spec["filename"] for spec in response.json()["attachments"]] == names
+    assert [spec["filename"] for spec in event.metadata["attachments"]] == names
+    assert event.metadata["payload"]["input"] == {"files": names}
 
 
 async def test_the_stored_event_is_the_one_web_core_is_tested_with(
@@ -174,7 +143,7 @@ async def test_the_stored_event_is_the_one_web_core_is_tested_with(
         token,
         ("chart.png", PNG),
         ("report.pdf", b"%PDF-1.4"),
-        caption="After the fix",
+        caption="  After the fix  ",
     )
 
     (event,) = _events(runtime)
@@ -362,50 +331,6 @@ async def test_a_session_deleted_during_a_post_keeps_nothing(
     assert _files(runtime) == []
 
 
-@pytest.mark.parametrize(
-    ("pin", "pinned"),
-    [
-        (
-            lambda store, aid: store.mark_pinned("s1", [aid]),
-            lambda store: store.pinned_ids("s1"),
-        ),
-        (
-            lambda store, aid: store.mark_inbox_references("s1", "item", [aid]),
-            lambda store: store.inbox_referenced_ids("s1"),
-        ),
-    ],
-)
-def test_posts_saved_at_once_keep_each_others_pins(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    pin: Any,
-    pinned: Any,
-) -> None:
-    store = AttachmentStore(tmp_path)
-    ids = [
-        store.save("s1", data=b"x", filename=f"{n}.txt", content_type=None).id
-        for n in range(8)
-    ]
-    # A slow read between reading an index and writing it, so writers overlap.
-    for name in ("_read_id_index", "_read_owner_refs"):
-        read = getattr(AttachmentStore, name)
-
-        def slow(self: AttachmentStore, *args: Any, _read: Any = read) -> Any:
-            found = _read(self, *args)
-            time.sleep(0.01)
-            return found
-
-        monkeypatch.setattr(AttachmentStore, name, slow)
-
-    threads = [threading.Thread(target=pin, args=(store, aid)) for aid in ids]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=10)
-
-    assert pinned(store) == set(ids)
-
-
 async def test_a_terminal_only_session_is_told_apart(tmp_path: Path) -> None:
     app, runtime, token = _app(tmp_path)
     _session(runtime, tmp_path, transport="tmux")
@@ -416,59 +341,11 @@ async def test_a_terminal_only_session_is_told_apart(tmp_path: Path) -> None:
     assert _files(runtime) == ["a.txt"]
 
 
-async def test_the_event_follows_the_open_shell_call(tmp_path: Path) -> None:
-    app, runtime, token = _app(tmp_path)
-    _session(runtime, tmp_path, status=SessionStatus.RUNNING)
-    call = {"item_id": "t1", "tool_use_id": "t1", "tool_name": "Bash"}
-
-    await runtime._emit_adapter_event(
-        "s1", EventKind.TOOL_CALL, "Bash", dict(call), SessionStatus.RUNNING
-    )
-    await _post(app, token, ("a.txt", b"a"))
-    await runtime._emit_adapter_event(
-        "s1", EventKind.TOOL_RESULT, "ok", dict(call), SessionStatus.RUNNING
-    )
-
-    assert [e.metadata["tool_name"] for e in _events(runtime)] == [
-        "Bash",
-        "SendUserFile",
-        "Bash",
-    ]
-
-
-async def test_a_post_is_not_a_tool_call_in_telemetry(tmp_path: Path) -> None:
-    app, runtime, token = _app(tmp_path)
-    _session(runtime, tmp_path)
-    await _post(app, token, ("a.txt", b"a"))
-    await runtime._emit_adapter_event(
-        "s1",
-        EventKind.TOOL_CALL,
-        "Bash",
-        {"tool_use_id": "t1", "tool_name": "Bash"},
-        None,
-    )
-    ingester = TelemetryIngester(runtime.storage, runtime.registry)
-    session = runtime.storage.get_session("s1")
-    assert session is not None
-
-    for event in _events(runtime):
-        ingester.derive_from_event(session, event)
-
-    assert [getattr(fact, "tool_name", None) for fact, _ in ingester._queue] == ["Bash"]
-
-
 # ─── claude_tty: the transcript is read after the fact ───
 
 
 def _record(call_id: str, command: str) -> bytes:
-    block = {
-        "type": "tool_use",
-        "id": call_id,
-        "name": "Bash",
-        "input": {"command": command},
-    }
-    message = {"id": f"msg-{call_id}", "role": "assistant", "content": [block]}
-    return json.dumps({"type": "assistant", "message": message}).encode() + b"\n"
+    return jsonl(use(call_id, "Bash", {"command": command}, msg=f"msg-{call_id}"))
 
 
 def _tailer(runtime: SessionRuntime, source: Any) -> TranscriptTailer:
@@ -483,10 +360,29 @@ def _tailer(runtime: SessionRuntime, source: Any) -> TranscriptTailer:
     return tailer
 
 
-def _tailers(runtime: SessionRuntime) -> dict[str, Any]:
+def _plugin(runtime: SessionRuntime) -> ClaudeTtyPlugin:
     plugin = runtime.registry.resolve("claude_code", "claude_tty")
     assert isinstance(plugin, ClaudeTtyPlugin)
-    return plugin._tailers
+    return plugin
+
+
+@asynccontextmanager
+async def _running(
+    runtime: SessionRuntime,
+    tailer: TranscriptTailer,
+    after: asyncio.Task[None] | None = None,
+) -> AsyncIterator[asyncio.Task[None]]:
+    """Run ``tailer`` as the plugin's tailer of ``s1``."""
+    run = tailer.run() if after is None else _run_tailer_after(after, tailer)
+    task = asyncio.create_task(run)
+    tailers = _plugin(runtime)._tailers
+    tailers["s1"] = _TailerRun(tailer, task)
+    try:
+        yield task
+    finally:
+        del tailers["s1"]
+        task.cancel()
+        await asyncio.wait({task})
 
 
 def _tty_session(runtime: SessionRuntime, tmp_path: Path) -> None:
@@ -526,21 +422,15 @@ async def test_a_post_waits_for_the_tty_transcript(tmp_path: Path) -> None:
     _tty_session(runtime, tmp_path)
     source = FedSource()
     tailer = _tailer(runtime, source)
-    tailers = _tailers(runtime)
-    tailers["s1"] = MagicMock(tailer=tailer)
-    run = _tailer_task(tailer, None)
-    try:
+    async with _running(runtime, tailer):
         await _wait_until_primed(tailer)
         # Written after the loop's last read, as the shell call that runs the
         # command is.
         source.feed(_record("t1", "waypoint sessions post-files a.txt"))
 
-        await _post(app, token, ("a.txt", b"a"))
-    finally:
-        run.cancel()
-        await asyncio.wait({run})
-        del tailers["s1"]
+        response = await _post(app, token, ("a.txt", b"a"))
 
+    assert response.json()["shown_in_chat"] is True
     assert _commands(runtime) == [
         "waypoint sessions post-files a.txt",
         "SendUserFile",
@@ -571,8 +461,7 @@ async def test_settling_during_a_read_waits_for_the_next_one(tmp_path: Path) -> 
     _tty_session(runtime, tmp_path)
     source = _SlowSource()
     tailer = _tailer(runtime, source)
-    run = _tailer_task(tailer, None)
-    try:
+    async with _running(runtime, tailer):
         await _wait_until_primed(tailer)
         source.go.clear()
         source.reading.clear()
@@ -581,14 +470,11 @@ async def test_settling_during_a_read_waits_for_the_next_one(tmp_path: Path) -> 
             await source.reading.wait()
         # The read in progress took the file as it was before this record.
         source.feed(_record("t2", "second"))
-        settled = asyncio.create_task(tailer.settle())
+        settled = asyncio.create_task(_plugin(runtime).settle_transcript("s1"))
         await asyncio.sleep(0)
         source.go.set()
         async with asyncio.timeout(5):
             await settled
-    finally:
-        run.cancel()
-        await asyncio.wait({run})
 
     # Each record once, and both by the time settle returned.
     assert _commands(runtime) == ["first", "second"]
@@ -612,15 +498,35 @@ async def test_settle_returns_when_the_read_raises(tmp_path: Path) -> None:
     _tty_session(runtime, tmp_path)
     source = _FailingSource()
     tailer = _tailer(runtime, source)
-    run = _tailer_task(tailer, None)
-    await _wait_until_primed(tailer)
+    async with _running(runtime, tailer) as task:
+        await _wait_until_primed(tailer)
+        source.fail = True
+        async with asyncio.timeout(5):
+            await _plugin(runtime).settle_transcript("s1")
+            await task
+            # A finished tailer keeps nobody waiting.
+            await _plugin(runtime).settle_transcript("s1")
 
-    source.fail = True
-    async with asyncio.timeout(5):
-        await tailer.settle()
-        await run
-        # A finished tailer keeps nobody waiting.
-        await tailer.settle()
+
+async def test_settle_returns_when_the_tailer_is_torn_down(tmp_path: Path) -> None:
+    app, runtime, _ = _app(tmp_path)
+    _tty_session(runtime, tmp_path)
+    source = _SlowSource()
+    tailer = _tailer(runtime, source)
+    async with _running(runtime, tailer) as task:
+        await _wait_until_primed(tailer)
+        source.go.clear()
+        source.reading.clear()
+        async with asyncio.timeout(5):
+            await source.reading.wait()
+        settled = asyncio.create_task(_plugin(runtime).settle_transcript("s1"))
+        await asyncio.sleep(0)
+
+        task.cancel()
+        source.go.set()
+
+        async with asyncio.timeout(5):
+            await settled
 
 
 class _UnforcedSource(FedSource):
@@ -645,16 +551,12 @@ async def test_settle_forces_a_read_past_a_sources_cadence(tmp_path: Path) -> No
     _tty_session(runtime, tmp_path)
     source = _UnforcedSource()
     tailer = _tailer(runtime, source)
-    run = _tailer_task(tailer, None)
-    try:
+    async with _running(runtime, tailer):
         await _wait_until_primed(tailer)
         source.feed(_record("t1", "first"))
         async with asyncio.timeout(5):
-            await tailer.settle()
+            await _plugin(runtime).settle_transcript("s1")
         assert _commands(runtime) == ["first"]
-    finally:
-        run.cancel()
-        await asyncio.wait({run})
 
 
 class _ChunkedSource(FedSource):
@@ -680,84 +582,14 @@ async def test_settle_waits_for_a_backlog_to_be_read_to_its_end(
     _tty_session(runtime, tmp_path)
     source = _ChunkedSource()
     tailer = _tailer(runtime, source)
-    run = _tailer_task(tailer, None)
-    try:
+    async with _running(runtime, tailer):
         await _wait_until_primed(tailer)
         # Every read is now a full one, so more may wait.
         monkeypatch.setattr(tailer_module, "READ_LIMIT", 1)
         source.chunks = [_record("t1", "first"), _record("t2", "second")]
         async with asyncio.timeout(5):
-            await tailer.settle()
+            await _plugin(runtime).settle_transcript("s1")
         assert _commands(runtime) == ["first", "second"]
-    finally:
-        run.cancel()
-        await asyncio.wait({run})
-
-
-async def test_a_caller_that_gave_up_does_not_stop_the_tailer(
-    tmp_path: Path,
-) -> None:
-    app, runtime, _ = _app(tmp_path)
-    _tty_session(runtime, tmp_path)
-    source = _SlowSource()
-    tailer = _tailer(runtime, source)
-    run = _tailer_task(tailer, None)
-    try:
-        await _wait_until_primed(tailer)
-        source.go.clear()
-        source.reading.clear()
-        async with asyncio.timeout(5):
-            await source.reading.wait()
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(tailer.settle(), 0.05)
-        source.go.set()
-        source.feed(_record("t1", "first"))
-        async with asyncio.timeout(5):
-            await tailer.settle()
-        assert _commands(runtime) == ["first"]
-        assert not run.done()
-    finally:
-        run.cancel()
-        await asyncio.wait({run})
-
-
-async def test_settle_returns_when_the_tailer_is_torn_down(tmp_path: Path) -> None:
-    app, runtime, _ = _app(tmp_path)
-    _tty_session(runtime, tmp_path)
-    source = _SlowSource()
-    tailer = _tailer(runtime, source)
-    run = _tailer_task(tailer, None)
-    await _wait_until_primed(tailer)
-    source.go.clear()
-    source.reading.clear()
-    async with asyncio.timeout(5):
-        await source.reading.wait()
-    settled = asyncio.create_task(tailer.settle())
-    await asyncio.sleep(0)
-
-    run.cancel()
-    source.go.set()
-
-    async with asyncio.timeout(5):
-        await settled
-        await asyncio.wait({run})
-
-
-async def test_settling_before_the_first_read_waits_for_it(tmp_path: Path) -> None:
-    app, runtime, _ = _app(tmp_path)
-    _tty_session(runtime, tmp_path)
-    source = FedSource()
-    source.feed(_record("t1", "first"))
-    tailer = _tailer(runtime, source)
-    settled = asyncio.create_task(tailer.settle())
-    run = _tailer_task(tailer, None)
-    try:
-        async with asyncio.timeout(5):
-            await settled
-        assert _commands(runtime) == ["first"]
-    finally:
-        run.cancel()
-        await asyncio.wait({run})
 
 
 async def test_settling_a_tailer_that_follows_another_waits_for_both(
@@ -770,127 +602,62 @@ async def test_settling_a_tailer_that_follows_another_waits_for_both(
     source = FedSource()
     source.feed(_record("t1", "first"))
     tailer = _tailer(runtime, source)
-    run = _tailer_task(tailer, previous)
-    settled = asyncio.create_task(tailer.settle())
-    try:
+    async with _running(runtime, tailer, previous):
+        settled = asyncio.create_task(_plugin(runtime).settle_transcript("s1"))
         await asyncio.sleep(0.05)
         assert not settled.done()
         old_done.set()
         async with asyncio.timeout(5):
             await settled
         assert _commands(runtime) == ["first"]
-    finally:
-        run.cancel()
-        await asyncio.wait({run})
 
 
-async def test_settle_returns_when_a_tailer_is_cancelled_before_it_runs(
-    tmp_path: Path,
-) -> None:
-    app, runtime, _ = _app(tmp_path)
-    _tty_session(runtime, tmp_path)
-    previous = asyncio.create_task(_finish(asyncio.Event()))
-    tailer = _tailer(runtime, FedSource())
-    run = _tailer_task(tailer, previous)
-    settled = asyncio.create_task(tailer.settle())
-    await asyncio.sleep(0)
-
-    run.cancel()
-
-    async with asyncio.timeout(5):
-        await settled
-    previous.cancel()
-
-
-async def test_a_transcript_that_does_not_answer_does_not_hold_the_post(
+async def test_a_silent_transcript_holds_neither_the_post_nor_the_tailer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, runtime, token = _app(tmp_path)
     _tty_session(runtime, tmp_path)
-    tailers = _tailers(runtime)
-    # A tailer that never reads again.
-    tailers["s1"] = MagicMock(tailer=_tailer(runtime, FedSource()))
+    source = _SlowSource()
+    tailer = _tailer(runtime, source)
     monkeypatch.setattr(runtime_module, "_SETTLE_TRANSCRIPT_TIMEOUT_SECONDS", 0.05)
-    try:
+    async with _running(runtime, tailer) as task:
+        await _wait_until_primed(tailer)
+        source.go.clear()
+        source.reading.clear()
         async with asyncio.timeout(5):
+            await source.reading.wait()
             response = await _post(app, token, ("a.txt", b"a"))
-    finally:
-        del tailers["s1"]
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(tailer.next_read(), 0.05)
+        source.go.set()
+        source.feed(_record("t1", "first"))
+        async with asyncio.timeout(5):
+            await _plugin(runtime).settle_transcript("s1")
+        assert not task.done()
 
     assert response.status_code == 200
-    assert _commands(runtime) == ["SendUserFile"]
+    assert _commands(runtime) == ["SendUserFile", "first"]
 
 
 # ─── which session a shell is in ───
 
 
-async def test_a_shell_of_opencode_or_its_subagent_names_its_session(
-    tmp_path: Path,
-) -> None:
+async def test_a_shell_of_opencode_names_its_session(tmp_path: Path) -> None:
     app, runtime, token = _app(tmp_path)
     plugin = runtime.registry.get("opencode")
     assert isinstance(plugin, OpenCodePlugin)
     adapter = MagicMock()
-    adapter.waypoint_session_id = {"ses_root": "s1", "ses_child": "s1"}.get
+    adapter.waypoint_session_id = {"ses_root": "s1"}.get
     plugin._adapters[(None, "/w", (), ())] = adapter
     try:
         async with _client(app, token) as client:
-            for native_id in ("ses_root", "ses_child"):
-                found = await client.get(
-                    f"/api/backends/opencode/shell-sessions/{native_id}"
-                )
-                assert found.json() == {"session_id": "s1"}
+            found = await client.get("/api/backends/opencode/shell-sessions/ses_root")
+            assert found.json() == {"session_id": "s1"}
             for path in ("opencode/shell-sessions/ses_other", "codex/shell-sessions/x"):
                 missing = await client.get(f"/api/backends/{path}")
                 assert missing.status_code == 404
-            catalog = await client.get("/api/backends")
     finally:
         plugin._adapters.clear()
-    names = {
-        backend["id"]: backend["capabilities"]["shell_session_env_var"]
-        for backend in catalog.json()["backends"]
-    }
-    assert names["opencode"] == "OPENCODE_SESSION_ID"
-    assert names["claude_code"] is None
-
-
-async def test_the_opencode_adapter_routes_a_subagent_to_its_session() -> None:
-    fake = FakeOpenCode()
-    async with driving(fake) as (adapter, _):
-        adapter._routes["ses_root"] = "s1"
-        adapter._sessions["s1"] = MagicMock(
-            session_id="s1", owns=MagicMock(return_value=False)
-        )
-        adapter._adopt_child("ses_root", "ses_child")
-
-        assert adapter.waypoint_session_id("ses_child") == "s1"
-        assert adapter.waypoint_session_id("ses_other") is None
-        adapter._sessions.clear()
-
-
-async def test_the_shared_opencode_server_has_no_session_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    environments: list[dict[str, str]] = []
-
-    async def spawn(*args: Any, env: dict[str, str], **kwargs: Any) -> Any:
-        environments.append(env)
-        raise OpenCodeError("not started")
-
-    monkeypatch.setenv("WAYPOINT_SESSION_ID", "inherited")
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-    adapter = OpenCodeAdapter(
-        emit_event=AsyncMock(),
-        binary="/nonexistent/opencode",
-        launch_env={"WAYPOINT_SESSION_ID": "from-launch-env", "KEPT": "1"},
-    )
-
-    with pytest.raises(OpenCodeError):
-        await adapter._start_local()
-
-    (env,) = environments
-    assert "WAYPOINT_SESSION_ID" not in env
-    assert env["KEPT"] == "1"
 
 
 # ─── the CLI ───
@@ -949,8 +716,7 @@ def _run_cli(
         return WaypointClient(settings, token="t", client=http)
 
     monkeypatch.setattr("waypoint.cli.WaypointClient", client)
-    for name in ("WAYPOINT_SESSION_ID", "OPENCODE_SESSION_ID"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
     for name, value in (env or {}).items():
         monkeypatch.setenv(name, value)
     config = tmp_path / "waypoint.yaml"

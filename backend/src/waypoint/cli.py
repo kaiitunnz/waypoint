@@ -2235,8 +2235,7 @@ def sessions_post_files(
 ) -> None:
     """Show files to the human in this session's chat.
 
-    It takes no session: the files go to the one it runs in, and no agent is sent
-    a message.
+    Run it in a session's own shell. No agent is sent a message.
     """
     for path in files:
         if not path.is_file():

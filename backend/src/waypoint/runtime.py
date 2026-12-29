@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
-from typing import Any, TextIO, cast
+from typing import IO, Any, TextIO, cast
 
 from fastapi import HTTPException, status
 
@@ -68,6 +68,7 @@ from waypoint.backends.events import (
     USER_SHELL_SENDER_TITLE_KEY,
     USER_SHELL_SENT_KEY,
     USER_SHELL_UNSEEN_KEY,
+    posted_files_event,
 )
 from waypoint.backends.plugin_config import AccountProfileConfig
 from waypoint.backends.tmux.adapter import TmuxAdapter, TmuxError
@@ -109,7 +110,6 @@ from waypoint.pending_questions import PendingQuestionTracker
 from waypoint.perf import debug_timer
 from waypoint.pictures import run_picture_work
 from waypoint.plugin_availability import PluginAvailability
-from waypoint.posted_files import PostedFile, posted_files_event
 from waypoint.presets import PresetManager
 from waypoint.restores import RestoreCoordinator
 from waypoint.scheduler import Scheduler
@@ -219,6 +219,18 @@ class CloneLaunchSnapshot:
 
     launch_env: dict[str, str]
     account_profile_label: str | None
+
+
+@dataclass(frozen=True)
+class PostedFile:
+    """One file of a ``post-files`` command."""
+
+    # The name it was posted under, which is not a path on this host.
+    filename: str
+    # The type the upload declared.
+    content_type: str | None
+    # Its bytes.
+    content: IO[bytes]
 
 
 COMPLETION_REFRESH_INTERVAL_SECONDS = 30.0
@@ -6942,9 +6954,8 @@ class SessionRuntime:
         return specs
 
     async def _settle_transcript(self, session: SessionRecord) -> None:
-        """Let the session's transport store what the agent has recorded, so that
-        an event added next follows it. Waits a bounded time: the event is stored
-        either way."""
+        """``TransportAdapter.settle_transcript``, bounded: the caller stores its
+        event either way."""
         try:
             await asyncio.wait_for(
                 self.transport_for(session).settle_transcript(session),

@@ -13,7 +13,7 @@ import styles from "./Attachments.module.css";
 function AttachmentCard({ spec, url }: { spec: AttachmentSpec; url: string }) {
   return (
     <a href={url} target="_blank" rel="noreferrer" className={styles.card} title={spec.filename}>
-      <FileThumb className={styles.thumb} src={null} alt={spec.filename} mark="▤" />
+      <FileThumb className={styles.thumb} src={null} mark="▤" />
       <span className={styles.text}>
         <FileName name={spec.filename} className={styles.name} />
         <span className={styles.size}>{formatFileSize(spec.size)}</span>

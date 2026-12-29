@@ -25,8 +25,8 @@ interface SessionContextValue {
   openPath: ((href: string, options?: { bare?: boolean }) => void) | null;
   // Opens a changed file's diff in the explorer; null as `openPath`.
   openDiff: ((path: string) => void) | null;
-  // How many times the session's socket has opened: a picture that failed while it was closed is tried
-  // again when this moves. Absent where no socket feeds the content.
+  // How many times the session's socket has opened; a picture that could not load is tried again when
+  // this moves. Absent where no socket feeds the content.
   socketOpens?: number;
 }
 

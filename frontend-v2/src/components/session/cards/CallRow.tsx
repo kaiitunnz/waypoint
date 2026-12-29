@@ -1,6 +1,6 @@
 "use client";
 
-import { splitImages } from "@waypoint/web-core/attachments";
+import { splitImages, toolPictureName } from "@waypoint/web-core/attachments";
 import { hasDiffStat } from "@waypoint/web-core/session/diffStat";
 import { formatCallDuration, type CallView } from "@waypoint/web-core/session/toolRun";
 
@@ -39,8 +39,6 @@ export function CallRow({ row }: { row: CallView }) {
   // Command or argument lines, kept as written.
   const machineLines = row.mono && !row.path;
   const { images, files } = splitImages(row.attachments);
-  // The pictures a call returned take the name of the file it opened.
-  const openedName = images.every((spec) => spec.origin === "tool_result") ? row.openedFile : null;
 
   const { additions, deletions } = row;
   const counted = row.status !== "failed" && additions !== null && deletions !== null && hasDiffStat({ additions, deletions });
@@ -132,7 +130,7 @@ export function CallRow({ row }: { row: CallView }) {
       ) : null}
       {images.length > 0 ? (
         <div className={styles.inset}>
-          <Pictures specs={images} place="tool" name={openedName} />
+          <Pictures specs={images} place="tool" nameOf={(spec) => toolPictureName(spec, row.openedFile)} />
         </div>
       ) : null}
       {files.length > 0 ? (

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Size } from "../pictures";
-import { pictureBox, pictureGrid, pictureRoom, thumbnailSize, type PicturePlace } from "./pictureLayout";
+import { pictureBox, pictureGrid, pictureRoom, picturesWidth, thumbnailSize, type PicturePlace } from "./pictureLayout";
 
 const PLACES: PicturePlace[] = ["agent", "user", "tool"];
 const DEVICES = [true, false];
@@ -11,7 +11,7 @@ const size = (width: number, height: number): Size => ({ width, height });
 const drawn = (box: ReturnType<typeof pictureBox>) => size(box.width * box.image.width, box.height * box.image.height);
 
 describe("a picture's room", () => {
-  it("is the sheets' numbers", () => {
+  it("is each place's numbers, on a phone and a computer", () => {
     expect([pictureRoom("agent", true), pictureRoom("agent", false)]).toEqual([
       { maxHeight: 340, maxWidth: Infinity, gridSide: 114, share: 1 },
       { maxHeight: 280, maxWidth: 600, gridSide: 150, share: 1 },
@@ -20,8 +20,10 @@ describe("a picture's room", () => {
       { maxHeight: 240, maxWidth: Infinity, gridSide: 114, share: 0.85 },
       { maxHeight: 240, maxWidth: Infinity, gridSide: 150, share: 0.6 },
     ]);
-    expect([pictureRoom("tool", true).maxHeight, pictureRoom("tool", false).maxHeight]).toEqual([120, 130]);
-    expect([pictureRoom("tool", true).maxWidth, pictureRoom("tool", false).maxWidth]).toEqual([400, 400]);
+    expect([pictureRoom("tool", true), pictureRoom("tool", false)]).toEqual([
+      { maxHeight: 120, maxWidth: 400, gridSide: 80, share: 1 },
+      { maxHeight: 130, maxWidth: 400, gridSide: 96, share: 1 },
+    ]);
   });
 });
 
@@ -70,7 +72,7 @@ describe("a single picture's box", () => {
   });
 
   it("keeps within the width its place allows", () => {
-    // The wide strip of sheet 10, on a computer.
+    // A wide strip meets the computer's width before its height.
     const strip = pictureBox(size(1200, 230), "agent", false);
     expect(strip.width).toBeCloseTo(600, 6);
     expect(strip.height).toBeCloseTo(120, 6);
@@ -156,6 +158,16 @@ describe("a grid", () => {
     expect(pictureGrid(6, "user", false).lastRow).toBeNull();
     expect(pictureGrid(12, "user", false).lastRow).toBeNull();
     expect(pictureGrid(5, "agent", true).lastRow).toBeNull();
+  });
+});
+
+describe("the width of a message's pictures", () => {
+  it("is one picture's box, or the grid of several", () => {
+    const shot = { width: 1440, height: 900 };
+    expect(picturesWidth([shot], "agent", true)).toBe(pictureBox(shot, "agent", true).width);
+    expect(picturesWidth([{ width: null, height: null }], "agent", false)).toBe(240);
+    expect(picturesWidth([shot, shot], "agent", true)).toBe(pictureGrid(2, "agent", true).width);
+    expect(picturesWidth(Array.from({ length: 12 }, () => shot), "user", false)).toBe(pictureGrid(12, "user", false).width);
   });
 });
 

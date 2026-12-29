@@ -148,6 +148,14 @@ describe("streamReducer", () => {
     expect(reconnected.pendingQuestions?.as_of_sequence).toBe(1);
   });
 
+  it("counts each time the socket opens", () => {
+    const open = { type: "connection", connection: "open" } as const;
+    const lost = { type: "connection", connection: "reconnecting" } as const;
+    expect(run(open).opens).toBe(1);
+    expect(run(open, lost).opens).toBe(1);
+    expect(run(open, lost, open).opens).toBe(2);
+  });
+
   it("tracks the connection and errors, and resets", () => {
     const state = run({ type: "connection", connection: "open" }, { type: "error", message: "boom" });
     expect(state.connection).toBe("open");

@@ -5,7 +5,8 @@ import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { attachmentThumbnailUrl, attachmentUrl, type ThumbnailSize } from "@waypoint/web-core/api";
 import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 import { attachmentPictures, pictureSize, tileFit, type Size } from "@waypoint/web-core/pictures";
-import { pictureBox, pictureGrid, pictureRoom, thumbnailSize, type PicturePlace } from "@waypoint/web-core/session/pictureLayout";
+import { PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, thumbnailSize, type PicturePlace } from "@waypoint/web-core/session/pictureLayout";
+import { ownSize, previewRound, type PreviewRound } from "@waypoint/web-core/session/picturePreview";
 import type { AttachmentSpec } from "@waypoint/web-core/types";
 
 import { Icon } from "@/components/ui/Icon";
@@ -25,31 +26,30 @@ interface PreviewProps {
   original: string;
   natural: Size | null;
   // Where the picture sits in its box, as shares of it; the whole box where absent.
-  share?: Size;
+  image?: Size;
   // The largest side of a square, which holds a picture smaller than it at its own size.
   side?: number;
   // The URL on screen, or null where there is none.
   onShown: (url: string | null) => void;
 }
 
-function placed(share: Size): CSSProperties {
+function placed(image: Size): CSSProperties {
   return {
-    left: `${((1 - share.width) / 2) * 100}%`,
-    top: `${((1 - share.height) / 2) * 100}%`,
-    width: `${share.width * 100}%`,
-    height: `${share.height * 100}%`,
+    left: `${((1 - image.width) / 2) * 100}%`,
+    top: `${((1 - image.height) / 2) * 100}%`,
+    width: `${image.width * 100}%`,
+    height: `${image.height * 100}%`,
   };
 }
 
 // A picture's image in its place: the thumbnail, else the original, else the missing mark.
-function Preview({ thumbnail, size, original, natural, share, side, onShown }: PreviewProps) {
+function Preview({ thumbnail, size, original, natural, image, side, onShown }: PreviewProps) {
   const { socketOpens = 0 } = useSessionContext();
   const sources = [thumbnail, original];
-  // How many sources have failed, and the socket's count when this round of tries began.
-  const [round, setRound] = useState({ since: socketOpens, failed: 0 });
+  const [round, setRound] = useState<PreviewRound>({ since: socketOpens, failed: 0 });
   const [loaded, setLoaded] = useState<{ url: string; size: Size } | null>(null);
-  // Neither source gave it: the round starts over once the socket has opened again.
-  if (round.failed >= sources.length && round.since !== socketOpens) setRound({ since: socketOpens, failed: 0 });
+  const current = previewRound(round, sources.length, socketOpens);
+  if (current !== round) setRound(current);
   const src: string | undefined = sources[round.failed];
   if (src === undefined) {
     return (
@@ -58,8 +58,7 @@ function Preview({ thumbnail, size, original, natural, share, side, onShown }: P
       </span>
     );
   }
-  // A thumbnail at the size asked for says nothing of how large its picture is.
-  const drawn = loaded?.url === src && (src === original || Math.max(loaded.size.width, loaded.size.height) < size) ? loaded.size : null;
+  const drawn = loaded?.url === src ? ownSize(loaded.size, src === original ? null : size) : null;
   const fit = side === undefined ? null : tileFit(natural ?? drawn, side);
   return (
     <>
@@ -77,17 +76,77 @@ function Preview({ thumbnail, size, original, natural, share, side, onShown }: P
         loading="lazy"
         decoding="async"
         draggable={false}
-        style={{ ...(share ? placed(share) : null), ...(fit ? { objectFit: fit.fit, objectPosition: fit.position } : null) }}
+        style={{ ...(image ? placed(image) : null), ...(fit ? { objectFit: fit.fit, objectPosition: fit.position } : null) }}
         onLoad={(event) => {
           setLoaded({ url: src, size: { width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight } });
           onShown(src);
         }}
         onError={() => {
           if (round.failed + 1 >= sources.length) onShown(null);
-          setRound((current) => ({ ...current, failed: round.failed + 1 }));
+          setRound((last) => ({ ...last, failed: round.failed + 1 }));
         }}
       />
     </>
+  );
+}
+
+interface PictureLinkProps {
+  spec: AttachmentSpec;
+  // Its place among the message's pictures.
+  index: number;
+  name: string;
+  // A box of the picture's shape, or a square of a grid.
+  className: string;
+  style: CSSProperties;
+  // What the picture covers on screen, in CSS px.
+  cover: Size;
+  // Where the picture sits in its box; absent in a square.
+  image?: Size;
+  // The side of the square it stands in, in a grid.
+  square?: number;
+  // How many more pictures this one stands for.
+  more?: number;
+  onView: (index: number) => void;
+  // The URL on screen for the picture of this id, or null where there is none.
+  onShown: (id: string, url: string | null) => void;
+  children?: ReactNode;
+}
+
+// One picture in its place, a link to its original that a plain click opens in the viewer.
+function PictureLink({ spec, index, name, className, style, cover, image, square, more = 0, onView, onShown, children }: PictureLinkProps) {
+  const { host, token, sessionId } = useSessionContext();
+  const natural = pictureSize(spec);
+  const size = thumbnailSize(cover, natural, screenDensity());
+  const original = attachmentUrl(host, token, sessionId, spec.id);
+  return (
+    <a
+      href={original}
+      target="_blank"
+      rel="noreferrer"
+      className={cx(styles.picture, className)}
+      style={style}
+      title={name}
+      aria-label={more > 0 ? `${name}, and ${more} more` : name}
+      aria-haspopup="dialog"
+      {...pictureTriggerProps}
+      onClick={(event) => {
+        if (!isPlainPrimaryClick(event)) return;
+        event.preventDefault();
+        onView(index);
+      }}
+    >
+      <Preview
+        thumbnail={attachmentThumbnailUrl(host, token, sessionId, spec.id, size)}
+        size={size}
+        original={original}
+        natural={natural}
+        image={image}
+        // A picture of unknown size may be smaller than its box, as in a square.
+        side={square ?? (natural ? undefined : cover.width)}
+        onShown={(url) => onShown(spec.id, url)}
+      />
+      {children}
+    </a>
   );
 }
 
@@ -97,13 +156,12 @@ interface PicturesProps {
   place: PicturePlace;
   // The text they were sent with.
   caption?: string;
-  // Stands in for the files' names, as the file a call opened does for its pictures.
-  name?: string | null;
+  // What each picture is called, where that is not its file's name.
+  nameOf?: (spec: AttachmentSpec) => string;
 }
 
-// Pictures in the transcript: one in a box of its shape, several in a grid of squares. Each is a link
-// to its original that opens the viewer at it.
-export function Pictures({ specs, place, caption, name }: PicturesProps) {
+// Pictures in the transcript: one in a box of its shape, several in a grid of squares.
+export function Pictures({ specs, place, caption, nameOf = (spec) => spec.filename }: PicturesProps) {
   const { host, token, sessionId } = useSessionContext();
   const phone = usePhoneLayout();
   const open = useOpenPictures();
@@ -112,92 +170,74 @@ export function Pictures({ specs, place, caption, name }: PicturesProps) {
   if (specs.length === 0) return null;
   const { share } = pictureRoom(place, phone);
   const widest = (px: number) => `min(${px}px, ${share * 100}%)`;
+  const tool = place === "tool" && styles.tool;
 
   const view = (index: number) => {
-    const pictures = attachmentPictures(specs, host, token, sessionId).map((picture) => ({
+    const pictures = attachmentPictures(specs, host, token, sessionId).map((picture, at) => ({
       ...picture,
-      name: name ?? picture.name,
+      name: nameOf(specs[at]),
       caption,
       previewUrl: shown.current.get(picture.key),
     }));
     open(pictures, index);
   };
 
-  const tile = (spec: AttachmentSpec, index: number, className: string, style: CSSProperties, cover: Size, extra: ReactNode, more = 0, square?: number) => {
-    const natural = pictureSize(spec);
-    const size = thumbnailSize(cover, natural, screenDensity());
-    const original = attachmentUrl(host, token, sessionId, spec.id);
-    const label = name ?? spec.filename;
-    return (
-      <a
-        key={spec.id}
-        href={original}
-        target="_blank"
-        rel="noreferrer"
-        className={cx(styles.picture, className, place === "tool" && styles.tool)}
-        style={style}
-        title={label}
-        aria-label={more > 0 ? `${label}, and ${more} more` : label}
-        aria-haspopup="dialog"
-        {...pictureTriggerProps}
-        onClick={(event) => {
-          if (!isPlainPrimaryClick(event)) return;
-          event.preventDefault();
-          view(index);
-        }}
-      >
-        <Preview
-          thumbnail={attachmentThumbnailUrl(host, token, sessionId, spec.id, size)}
-          size={size}
-          original={original}
-          natural={natural}
-          share={square === undefined ? pictureBox(natural, place, phone).image : undefined}
-          // A picture of unknown size may be smaller than its box, as in a square.
-          side={square ?? (natural ? undefined : cover.width)}
-          onShown={(url) => {
-            if (url) shown.current.set(spec.id, url);
-            else shown.current.delete(spec.id);
-          }}
-        />
-        {extra}
-      </a>
-    );
+  const show = (id: string, url: string | null) => {
+    if (url) shown.current.set(id, url);
+    else shown.current.delete(id);
   };
 
   if (specs.length === 1) {
     const box = pictureBox(pictureSize(specs[0]), place, phone);
-    return tile(
-      specs[0],
-      0,
-      styles.box,
-      { width: widest(box.width), aspectRatio: `${box.width} / ${box.height}` },
-      { width: box.width * box.image.width, height: box.height * box.image.height },
-      box.cut ? (
-        <span className={styles.cut} aria-hidden="true">
-          <Icon name="expand" size={13} strokeWidth={2.2} />
-        </span>
-      ) : null,
+    return (
+      <PictureLink
+        spec={specs[0]}
+        index={0}
+        name={nameOf(specs[0])}
+        onView={view}
+        onShown={show}
+        className={cx(styles.box, tool)}
+        style={{ width: widest(box.width), aspectRatio: `${box.width} / ${box.height}` }}
+        cover={{ width: box.width * box.image.width, height: box.height * box.image.height }}
+        image={box.image}
+      >
+        {box.cut ? (
+          <span className={styles.cut} aria-hidden="true">
+            <Icon name="expand" size={13} strokeWidth={2.2} />
+          </span>
+        ) : null}
+      </PictureLink>
     );
   }
 
   const grid = pictureGrid(specs.length, place, phone);
   return (
-    <div className={styles.grid} style={{ width: widest(grid.width), gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))` }}>
+    <div
+      className={styles.grid}
+      style={{ width: widest(grid.width), gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gap: PICTURE_GAP }}
+    >
       {specs.slice(0, grid.shown).map((spec, index) => {
         const more = index === grid.shown - 1 ? grid.more : 0;
-        return tile(
-          spec,
-          index,
-          styles.square,
-          grid.lastRow?.index === index ? { gridColumnStart: grid.lastRow.column } : {},
-          { width: grid.side, height: grid.side },
-          more > 0 ? (
-            <span className={styles.more} aria-hidden="true">
-              +{more}
-            </span>
-          ) : null,
-          more,
-          grid.side,
+        return (
+          <PictureLink
+            key={spec.id}
+            spec={spec}
+            index={index}
+            name={nameOf(spec)}
+            onView={view}
+            onShown={show}
+            className={cx(styles.square, tool)}
+            style={grid.lastRow?.index === index ? { gridColumnStart: grid.lastRow.column } : {}}
+            cover={{ width: grid.side, height: grid.side }}
+            square={grid.side}
+            more={more}
+          >
+            {more > 0 ? (
+              <span className={styles.more} aria-hidden="true">
+                +{more}
+              </span>
+            ) : null}
+          </PictureLink>
         );
       })}
     </div>

@@ -1,4 +1,5 @@
 import type { AttachmentSpec, EventRecord } from "./types";
+import { isImagePath } from "./workspace/preview";
 
 // The attachments a message or tool event carries in its metadata.
 export function attachmentSpecsFor(event: EventRecord): AttachmentSpec[] {
@@ -20,6 +21,16 @@ export function splitImages(specs: readonly AttachmentSpec[]): { images: Attachm
     images: specs.filter((spec) => spec.kind === "image"),
     files: specs.filter((spec) => spec.kind !== "image"),
   };
+}
+
+// The name of a picture a call returned: that of the file the call opened, where there is one. A file
+// that is not a picture itself, such as a notebook, takes the picture's extension too, so that a
+// download of it opens.
+export function toolPictureName(spec: AttachmentSpec, openedFile: string | null): string {
+  if (spec.origin !== "tool_result" || !openedFile) return spec.filename;
+  if (isImagePath(openedFile)) return openedFile;
+  const dot = spec.filename.lastIndexOf(".");
+  return dot < 0 ? openedFile : `${openedFile}${spec.filename.slice(dot)}`;
 }
 
 // Human-readable byte size, e.g. "812 B", "2.4 MB".

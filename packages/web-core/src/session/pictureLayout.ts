@@ -2,7 +2,7 @@
 // known before the picture loads, so its place is right in the first paint.
 
 import type { ThumbnailSize } from "../api";
-import { TALL_RATIO, WIDE_RATIO, type Size } from "../pictures";
+import { pictureSize, TALL_RATIO, WIDE_RATIO, type Size } from "../pictures";
 
 // Where a picture stands: sent by an agent, attached by the human, or opened by an agent in a tool call.
 export type PicturePlace = "agent" | "user" | "tool";
@@ -10,7 +10,7 @@ export type PicturePlace = "agent" | "user" | "tool";
 export const PICTURE_GAP = 6;
 // A picture smaller than this both ways keeps its size in the middle of a tile of this side, as does
 // one whose shown part is drawn that small.
-export const PICTURE_TILE = 72;
+const PICTURE_TILE = 72;
 // No box is narrower or lower: a touch target.
 const BOX_MIN = 44;
 const GRID_SHOWN = 9;
@@ -108,6 +108,11 @@ export function pictureGrid(count: number, place: PicturePlace, phone: boolean):
     width: columns * gridSide + (columns - 1) * PICTURE_GAP,
     lastRow: place === "user" && short > 0 ? { index: shown - short, column: columns - short + 1 } : null,
   };
+}
+
+// How wide what a message's pictures stand in is, one's box or the grid of several, in CSS px.
+export function picturesWidth(pictures: readonly { width?: number | null; height?: number | null }[], place: PicturePlace, phone: boolean): number {
+  return pictures.length === 1 ? pictureBox(pictureSize(pictures[0]), place, phone).width : pictureGrid(pictures.length, place, phone).width;
 }
 
 // The smallest thumbnail that stays sharp where it covers `cover` (CSS px) on a screen of `density`

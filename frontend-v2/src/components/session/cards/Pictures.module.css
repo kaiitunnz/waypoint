@@ -31,7 +31,6 @@
 
 .grid {
   display: grid;
-  gap: 6px;
 }
 
 .square {

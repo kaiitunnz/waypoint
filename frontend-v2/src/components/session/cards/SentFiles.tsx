@@ -1,9 +1,8 @@
 "use client";
 
 import { attachmentSpecsFor, splitImages } from "@waypoint/web-core/attachments";
-import { pictureSize } from "@waypoint/web-core/pictures";
 import { sendUserFileInput } from "@waypoint/web-core/session/cardText";
-import { pictureBox, pictureGrid } from "@waypoint/web-core/session/pictureLayout";
+import { picturesWidth } from "@waypoint/web-core/session/pictureLayout";
 import type { EventRecord } from "@waypoint/web-core/types";
 import { splitPath } from "@waypoint/web-core/workspacePaths";
 
@@ -31,14 +30,13 @@ export function SentFiles({ event }: { event: EventRecord }) {
   const count = specs.length || files.length;
   const sent = `Sent you ${count} file${count === 1 ? "" : "s"}`;
   if (images.length > 0) {
-    const span =
-      images.length === 1 ? pictureBox(pictureSize(images[0]), "agent", phone).width : pictureGrid(images.length, "agent", phone).width;
+    const width = Math.max(picturesWidth(images, "agent", phone), LINE_WIDTH);
     return (
       <div className={styles.post}>
         <VisuallyHidden>{sent}</VisuallyHidden>
         <Pictures specs={images} place="agent" caption={caption ?? undefined} />
         <Attachments specs={others} />
-        <div className={styles.line} style={{ width: `min(100%, ${Math.max(span, LINE_WIDTH)}px)` }}>
+        <div className={styles.line} style={{ width: `min(100%, ${width}px)` }}>
           <p className={styles.said}>{caption}</p>
           <EventTime ts={event.ts} className={styles.stamp} />
         </div>

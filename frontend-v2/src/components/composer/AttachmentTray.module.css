@@ -11,12 +11,12 @@
   color: var(--muted);
 }
 
-/* The padding holds the picture tiles' remove targets, which reach past their corners. */
+/* The padding holds the picture tiles' remove targets and focus ring, which reach past their edges. */
 .chips {
   display: flex;
   gap: 8px;
-  margin: -3px 0 0;
-  padding: 9px 10px 4px 2px;
+  margin: -3px 0 0 -2px;
+  padding: 9px 10px 4px 4px;
   overflow-x: auto;
   list-style: none;
 }
@@ -69,7 +69,6 @@
     font-size: var(--f-meta);
   }
 
-  /* Where a scrollbar takes room: a thin one, a little below the tiles. */
   .chips {
     padding-bottom: 6px;
     scrollbar-width: thin;

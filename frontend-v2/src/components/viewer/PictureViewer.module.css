@@ -260,6 +260,13 @@
   opacity: 1;
 }
 
+/* The tile's own edge replaces the global focus ring, so focus needs its own. */
+.tile:focus-visible {
+  outline: 2px solid var(--viewer-ring);
+  outline-offset: 3px;
+  opacity: 1;
+}
+
 .tileImage {
   display: block;
   width: 100%;
@@ -281,6 +288,11 @@
   .box {
     border-radius: var(--r-sm);
     overflow: hidden;
+  }
+
+  /* Over the icon button's own hover colour, which is dark in the light theme. */
+  .bar .control:hover:not(:disabled) {
+    color: var(--viewer-ring);
   }
 
   .scroller.tall,

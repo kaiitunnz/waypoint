@@ -22,9 +22,10 @@ export function TileImage({ src, fallback, known, side, missing, className }: Ti
   const [loaded, setLoaded] = useState<{ url: string; size: Size } | null>(null);
   const shown = [src, fallback].find((url) => url && !failed.has(url));
   if (!shown) return missing ?? null;
-  // The image drawn decides: a thumbnail is smaller than its picture.
-  const drawn = loaded?.url === shown ? loaded.size : known ? pictureSize(known) : null;
-  const { fit, position } = tileFit(drawn, side);
+  // The picture's own size decides where it is known: the cut of a very wide one can be smaller than a
+  // tile its picture covers.
+  const natural = (known ? pictureSize(known) : null) ?? (loaded?.url === shown ? loaded.size : null);
+  const { fit, position } = tileFit(natural, side);
   return (
     // A blob or token-query URL: next/image cannot optimise it.
     // eslint-disable-next-line @next/next/no-img-element

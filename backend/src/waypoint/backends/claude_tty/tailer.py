@@ -628,7 +628,7 @@ class TranscriptTailer:
                 await asyncio.sleep(0)
                 continue
             for read in self._settling[:settling]:
-                # A caller that awaited it under a timeout has cancelled it.
+                # A caller may have cancelled it.
                 if not read.done():
                     read.set_result(None)
             del self._settling[:settling]

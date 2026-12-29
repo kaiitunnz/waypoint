@@ -13,10 +13,11 @@ from process_helpers import identity_file, wait_until
 from service_guard import ServiceGuard
 from typer.testing import CliRunner
 
+from waypointctl import operation
 from waypointctl.cli import app
 from waypointctl.client import DaemonClient, daemon_available, live_daemon_pid
 from waypointctl.paths import pid_file_for, waypoint_pid_path, waypoint_socket_path
-from waypointctl.process import read_pid_file, running_pid
+from waypointctl.process import is_pid_running, read_pid_file, running_pid
 
 
 @pytest.fixture
@@ -165,6 +166,11 @@ def test_daemon_restart_returns_result_before_doing_work(
         # A daemon that restarted before replying has by now given up on the
         # backend and stopped it.
         assert wait_until(lambda: running_pid(pid_file_for("backend")))
+
+        # The second is refused while it can still be told so.
+        second = client.request("restart", ["backend"], log=lambda *_: None)
+        assert second.ok is False
+        assert "restart backend is already running" in (second.error or "")
     finally:
         release.touch()
         _terminate(proc)
@@ -172,6 +178,46 @@ def test_daemon_restart_returns_result_before_doing_work(
         "uv sync --check --inexact",
         "uv run waypoint serve",
     ]
+
+
+def test_daemon_stop_cancels_a_preparation(
+    state_dir: Path, service_guard: ServiceGuard
+) -> None:
+    home = _make_home(state_dir)
+    (home / "backend" / ".venv").mkdir()
+    (home / "backend" / ".venv" / "pyvenv.cfg").write_text("")
+    holding = state_dir / "holding"
+    # The install is held until something ends it, or the state folder goes.
+    service_guard.stand_in(
+        "uv",
+        'case "$1 $2" in\n'
+        '"sync --check") exit 1 ;;\n'
+        '"venv --relocatable") mkdir -p "$3" && : > "$3/pyvenv.cfg" ;;\n'
+        f'"sync --compile-bytecode") echo $$ > "{holding}"\n'
+        f'  while [ -d "{state_dir}" ]; do sleep 0.05; done ;;\n'
+        "esac",
+    )
+    proc = _spawn_daemon(home)
+    try:
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        client = DaemonClient(home)
+        assert client.request("restart", ["backend"], log=lambda *_: None).ok
+        assert wait_until(
+            lambda: holding.exists() and holding.read_text(),
+            timeout=_DAEMON_START_TIMEOUT,
+        )
+        install = int(holding.read_text())
+
+        result = CliRunner().invoke(app, ["--home", str(home), "daemon", "stop"])
+
+        assert result.exit_code == 0, result.output
+        assert wait_until(lambda: not is_pid_running(install))
+        record = operation.current_record()
+        assert record is not None
+        assert record.error == "cancelled by waypointd shutting down"
+    finally:
+        _terminate(proc)
+    service_guard.take()
 
 
 def test_daemon_rejects_request_for_different_home(state_dir: Path) -> None:

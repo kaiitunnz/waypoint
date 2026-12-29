@@ -10,31 +10,40 @@ import fcntl
 import json
 import os
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 from typing import IO, NamedTuple, Self
 
 from waypointctl.paths import state_run_dir
 
-# `status` holds the operation lock for an instant to see whether it is free.
+# `status` holds the operation lock for an instant to see whether it is free,
+# so taking the lock retries for this long.
 _PROBE_GRACE_SECONDS = 1.0
+# How often it retries meanwhile.
 _PROBE_POLL_SECONDS = 0.02
 # How long a cancelled operation may take to end what it was running.
 _CANCELLED_WAIT_SECONDS = 30.0
+# How often a start or restart looks whether the cancelled one has let go.
 _CANCELLED_POLL_SECONDS = 0.1
 
 
 class OperationRecord(NamedTuple):
-    """What `status` says about an operation."""
+    """What is known of one operation."""
 
+    # "start", "restart" or "redeploy".
     action: str
+    # The service or group it was asked to act on.
     target: str
     # What the operation is doing.
     phase: str
     # Why it failed, once it has.
     error: str | None = None
+    # Set once it has ended, well or not.
+    ended: bool = False
+
+    @property
+    def succeeded(self) -> bool:
+        return self.ended and self.error is None
 
     def describe(self) -> str:
         if self.error is not None:
@@ -56,54 +65,46 @@ def hold_services() -> IO[str]:
     return handle
 
 
-@contextmanager
-def services_lock() -> Iterator[None]:
-    with hold_services():
-        yield
-
-
 def request_cancel(reason: str) -> None:
-    """Cancel the running operation. Call under `services_lock`."""
+    """Cancel the running operation. Call with the services lock held."""
     _cancel_path().write_text(reason, encoding="utf-8")
 
 
 def running_record() -> OperationRecord | None:
     """The start or restart in progress, in this process or another."""
-    record = _read_record()
-    if record is None or record.error is not None or not _is_locked():
-        return None
-    return record
+    record = current_record()
+    return None if record is None or record.ended else record
 
 
 def current_record() -> OperationRecord | None:
-    """The running operation, or the last one if it failed; None after a crash."""
+    """The running operation, or how the last one ended; None after a crash."""
     record = _read_record()
-    if record is not None and record.error is not None:
+    if record is None or record.ended or _is_locked():
         return record
-    return running_record()
-
-
-def clear_failure() -> None:
-    """Forget why the last operation failed. Call under `services_lock`."""
+    # It ended between the two reads, or it never will.
     record = _read_record()
-    if record is not None and record.error is not None:
+    return record if record is not None and record.ended else None
+
+
+def clear_ended() -> None:
+    """Forget how the last operation ended. Call with the services lock held."""
+    record = _read_record()
+    if record is not None and record.ended:
         _record_path().unlink(missing_ok=True)
 
 
 class Operation:
-    def __init__(
-        self, lock: IO[str], action: str, target: str, cancel: Event | None
-    ) -> None:
+    def __init__(self, lock: IO[str], action: str, target: str, cancel: Event) -> None:
         self._lock = lock
         self._cancel = cancel
         self.action = action
         self.target = target
 
     @classmethod
-    def begin(cls, action: str, target: str, cancel: Event | None = None) -> Self:
+    def begin(cls, action: str, target: str, cancel: Event) -> Self:
         deadline = time.monotonic() + _CANCELLED_WAIT_SECONDS
         while True:
-            with services_lock():
+            with hold_services():
                 lock = _open_lock("operation.lock")
                 if _acquire(lock):
                     # A stop from before this operation is not a stop of it.
@@ -123,7 +124,7 @@ class Operation:
 
     def cancelled_by(self) -> str | None:
         """What asked this operation to end early, if anything did."""
-        if self._cancel is not None and self._cancel.is_set():
+        if self._cancel.is_set():
             return "waypointd shutting down"
         try:
             return _cancel_path().read_text(encoding="utf-8")
@@ -131,12 +132,14 @@ class Operation:
             return None
 
     def finish(self, error: str | None = None) -> None:
-        """Release the lock, keeping ``error`` for `status` to report."""
-        if error:
-            reason = error.splitlines()[0]
-            _write_record(OperationRecord(self.action, self.target, "", reason))
-        else:
-            _record_path().unlink(missing_ok=True)
+        """Record how the operation ended, ``error`` if it failed, and let go."""
+        reason = None if error is None else (error.splitlines() or ["failed"])[0]
+        _write_record(OperationRecord(self.action, self.target, "", reason, ended=True))
+        self._lock.close()
+
+    def forget(self) -> None:
+        """Release the lock, leaving nothing to report."""
+        _record_path().unlink(missing_ok=True)
         self._lock.close()
 
 
@@ -144,7 +147,7 @@ def _busy_message() -> str:
     record = _read_record()
     running = (
         f"{record.action} {record.target} is already running ({record.phase})"
-        if record is not None and record.error is None
+        if record is not None and not record.ended
         else "another start or restart is already running"
     )
     return f"{running}; try again when it has finished"

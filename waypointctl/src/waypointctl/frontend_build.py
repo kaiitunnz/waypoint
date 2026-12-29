@@ -30,8 +30,12 @@ def is_fresh(
     backend_port: int,
     force: bool = False,
     next_dir: Path | None = None,
+    until: float | None = None,
 ) -> bool:
-    """Whether the build in ``next_dir`` (the app's own by default) is current."""
+    """Whether the build in ``next_dir`` (the app's own by default) is current.
+
+    With ``until``, an input dated later than it is not counted as newer.
+    """
     if force:
         return False
 
@@ -59,7 +63,7 @@ def is_fresh(
                 return False
             record_build_ref(next_dir, current_ref)
 
-    return not _has_newer_input(home, variant, marker)
+    return not _has_newer_input(home, variant, marker, until)
 
 
 def record_build(next_dir: Path, *, backend_port: int, head: str | None) -> None:
@@ -122,24 +126,27 @@ def _git_diff_inputs(
     return [line for line in result.stdout.splitlines() if line]
 
 
-def _has_newer_input(home: Path, variant: FrontendVariant, marker: Path) -> bool:
+def _has_newer_input(
+    home: Path, variant: FrontendVariant, marker: Path, until: float | None
+) -> bool:
     marker_mtime = marker.stat().st_mtime
     inputs = [home / rel for rel in build_inputs(variant) if (home / rel).exists()]
     if not inputs:
         return True
+    latest = float("inf") if until is None else until
     for path in inputs:
-        if _any_newer(path, marker_mtime):
+        if _any_newer(path, marker_mtime, latest):
             return True
     return False
 
 
-def _any_newer(path: Path, marker_mtime: float) -> bool:
+def _any_newer(path: Path, marker_mtime: float, latest: float) -> bool:
     try:
         if path.is_file():
-            return path.stat().st_mtime > marker_mtime
+            return marker_mtime < path.stat().st_mtime <= latest
         for sub in path.rglob("*"):
             try:
-                if sub.is_file() and sub.stat().st_mtime > marker_mtime:
+                if sub.is_file() and marker_mtime < sub.stat().st_mtime <= latest:
                     return True
             except FileNotFoundError:
                 continue

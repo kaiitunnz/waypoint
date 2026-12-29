@@ -324,7 +324,7 @@ def test_a_stop_is_taken_while_an_operation_runs(
     assert body["operation"]["action"] == "restart"
     held.finish()
     _, body = _request(port, "/api/status", token=token)
-    assert body["operation"] is None
+    assert body["operation"]["ended"] is True and body["operation"]["error"] is None
 
 
 def test_status_never_reports_an_operation_that_ended_while_it_probed(
@@ -342,7 +342,7 @@ def test_status_never_reports_an_operation_that_ended_while_it_probed(
 
     _, body = _request(port, "/api/status", token=token)
 
-    assert body["operation"] is None
+    assert body["operation"]["ended"] is True
 
 
 def test_a_stop_keeps_the_record_of_the_operation_it_cuts_into(
@@ -418,6 +418,8 @@ def test_redeploy_update_channel_fails_safe_outside_git(
     assert ops["all"]["action"] == "redeploy" and ops["all"]["target"] == channel
     assert ops["all"]["state"] == "failed"
     assert server.stack.frontend.calls == []  # type: ignore[attr-defined]
+    assert body["operation"]["action"] == "redeploy"
+    assert body["operation"]["error"].startswith("update failed: ")
 
 
 # ── frontend preview ─────────────────────────────────────────────────────

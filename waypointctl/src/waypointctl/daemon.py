@@ -160,20 +160,14 @@ class WaypointDaemonHandler(socketserver.StreamRequestHandler):
             self._send_result(DaemonResult(ok=False, returncode=1, error=message))
             return
         # So must the lock or the claim, which keep the order commands arrived in.
-        claim = held = None
-        if command == "stop":
-            claim = stack.claim_stop(target)
-        else:
-            try:
-                held = stack.begin(command, target)
-            except OperationBusy as exc:
-                self._send_result(DaemonResult(ok=False, returncode=1, error=str(exc)))
-                return
+        try:
+            run = commands.claim_action(stack, command, target)
+        except OperationBusy as exc:
+            self._send_result(DaemonResult(ok=False, returncode=1, error=str(exc)))
+            return
 
         def worker() -> None:
-            result = commands.run_action(
-                stack, command, target, file_log, held=held, claim=claim
-            )
+            result = run(file_log)
             if not result.ok:
                 file_log("stderr", result.message)
 

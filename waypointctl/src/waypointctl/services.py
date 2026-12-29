@@ -18,6 +18,7 @@ from waypointctl.paths import (
     variant_file_for,
 )
 from waypointctl.process import (
+    can_read_process_state,
     is_service_running,
     read_pid_file,
     remove_pid_file,
@@ -119,13 +120,13 @@ class ManagedService:
             return ServiceResult(ok=True)
         if cancelled():
             return ServiceResult(ok=False, message=f"{self.name} wait cancelled")
-        if is_service_running(pid):
-            message = (
-                f"{self.name} did not become healthy within {timeout:g}s; "
-                "it is left starting"
-            )
-        else:
+        if not is_service_running(pid):
             message = f"{self.name} exited while starting"
+        else:
+            message = f"{self.name} did not become healthy within {timeout:g}s"
+            # Without /proc an exited process reads as running too.
+            if can_read_process_state():
+                message += "; it is left starting"
         log("stderr", message)
         emit_recent_log(self.log_path, log)
         return ServiceResult(ok=False, message=message)
@@ -243,10 +244,7 @@ class FrontendService(ManagedService):
         if running_pid(pid_file_for(sibling)) is None:
             return None
         if frontend_install.needs_install(self.config.home):
-            return (
-                f"frontend dependencies changed while {sibling} is running; "
-                "run `waypointctl restart frontend` to reinstall"
-            )
+            return reinstall_refusal(sibling)
         if _read_variant(variant_file_for(sibling)) == self.variant:
             return (
                 f"{sibling} is already serving {self.variant}; "
@@ -345,6 +343,14 @@ class CaffeinateService(ManagedService):
         )
         write_pid_file(self.pid_path, pid)
         return ServiceResult(ok=True)
+
+
+def reinstall_refusal(sibling: str) -> str:
+    """Why packages are not replaced under a frontend that keeps running."""
+    return (
+        f"frontend dependencies changed while {sibling} is running; "
+        "run `waypointctl restart frontend` to reinstall"
+    )
 
 
 def _read_variant(path: Path) -> FrontendVariant | None:

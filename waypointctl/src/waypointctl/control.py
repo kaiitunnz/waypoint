@@ -118,27 +118,14 @@ class ControlServer(ThreadingHTTPServer):
         Raises `OperationBusy` for a start or restart while another runs; a stop
         is always taken.
         """
+        run = commands.claim_action(self.stack, action, target)
+        key = target
         if action == "stop":
-            claim = self.stack.claim_stop(target)
             with self._ops_lock:
-                held_by_another = self.ops.get(target, {}).get("state") == "running"
-            # A key of its own then leaves the record of what it cuts into.
-            self._spawn(
-                f"stop-{target}" if held_by_another else target,
-                action,
-                target,
-                lambda log: commands.run_action(
-                    self.stack, action, target, log, claim=claim
-                ),
-            )
-            return
-        held = self.stack.begin(action, target)
-        self._spawn(
-            target,
-            action,
-            target,
-            lambda log: commands.run_action(self.stack, action, target, log, held=held),
-        )
+                # A key of its own then leaves the record of what it cuts into.
+                if self.ops.get(target, {}).get("state") == "running":
+                    key = f"stop-{target}"
+        self._spawn(key, action, target, run)
 
     def start_redeploy(self, channel: str) -> None:
         held = self.stack.begin("redeploy", "all")
@@ -189,7 +176,7 @@ class ControlServer(ThreadingHTTPServer):
                 message = f"update failed: {exc}"
                 held.finish(message)
                 return ServiceResult(ok=False, message=message)
-        return commands.run_action(self.stack, "restart", "all", log, held=held)
+        return self.stack.restart("all", log, held)
 
     def join_op(self, timeout: float | None = None) -> None:
         with self._ops_lock:

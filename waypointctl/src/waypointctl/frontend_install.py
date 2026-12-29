@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from waypointctl.workspace import APP_DIRS, ROOT_LOCKFILE, WORKSPACE_MANIFESTS
+from waypointctl.workspace import APP_DIRS, ROOT_LOCKFILE, workspace_dirs
 
 
 def needs_install(home: Path) -> bool:
@@ -18,11 +18,14 @@ def needs_install(home: Path) -> bool:
     return manifests_newer(home, install_marker.stat().st_mtime)
 
 
-def manifests_newer(home: Path, mtime: float) -> bool:
-    for name in (ROOT_LOCKFILE, *WORKSPACE_MANIFESTS):
+def manifests_newer(home: Path, mtime: float, until: float | None = None) -> bool:
+    """Whether a manifest is newer than ``mtime``, and no later than ``until``."""
+    latest = float("inf") if until is None else until
+    manifests = (f"{name}/package.json" for name in workspace_dirs(home))
+    for name in (ROOT_LOCKFILE, "package.json", *manifests):
         path = home / name
         try:
-            if path.stat().st_mtime > mtime:
+            if mtime < path.stat().st_mtime <= latest:
                 return True
         except FileNotFoundError:
             continue

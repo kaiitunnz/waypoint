@@ -8,12 +8,6 @@ PACKAGES_DIR = "packages"
 WEB_CORE_DIR = f"{PACKAGES_DIR}/web-core"
 ROOT_LOCKFILE = "package-lock.json"
 
-WORKSPACE_MANIFESTS: tuple[str, ...] = (
-    "package.json",
-    *(f"{app_dir}/package.json" for app_dir in APP_DIRS.values()),
-    f"{WEB_CORE_DIR}/package.json",
-)
-
 
 def as_variant(raw: str) -> FrontendVariant | None:
     match raw.strip().lower():

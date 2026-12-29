@@ -11,6 +11,7 @@ import signal
 import socket
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -18,19 +19,22 @@ import pytest
 from process_helpers import wait_until
 from service_guard import ServiceGuard
 
-from waypointctl import operation, staging
+from waypointctl import cli, commands, operation, staging
 from waypointctl.config import StackConfig
-from waypointctl.process import read_pid_file
+from waypointctl.paths import log_file_for
+from waypointctl.process import is_pid_running, read_pid_file
 from waypointctl.services import ServiceResult
 from waypointctl.stack import WaypointStack
 
-_HOLD = 'i=0; while [ -e "$ctl/hold-$step" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done'
+_HOLD = """\
+[ -e "$ctl/hold-$step" ] && echo $$ > "$ctl/holding-$step"
+i=0; while [ -e "$ctl/hold-$step" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done"""
 
 _UV = """\
 ctl="@CTL@"
 step="uv-$1"; [ "$2" = --check ] && step="uv-check"
 @HOLD@
-[ -e "$ctl/fail-$step" ] && exit 3
+[ -e "$ctl/fail-$step" ] && { echo "$step went wrong"; exit 3; }
 case "$1" in
   venv) mkdir -p "$3" && : > "$3/pyvenv.cfg" ;;
   sync)
@@ -49,7 +53,7 @@ _NPM = """\
 ctl="@CTL@"
 step="npm-$1"; [ "$1" = run ] && step="npm-$2-$(basename "$PWD")"
 @HOLD@
-[ -e "$ctl/fail-$step" ] && exit 3
+[ -e "$ctl/fail-$step" ] && { echo "$step went wrong"; exit 3; }
 case "$1" in
   ci|install)
     # A version of its own for one app, as npm makes on a version conflict.
@@ -65,6 +69,8 @@ case "$1" in
 esac
 """
 
+# Generous for a loaded runner; the wait returns as soon as the folders are gone.
+_DELETE_TIMEOUT = 30.0
 _APPS = ("frontend", "frontend-v2")
 _LIVE = (
     "backend/.venv",
@@ -99,13 +105,17 @@ class Checkout:
         self.write("packages/web-core/package.json", '{"name": "@waypoint/web-core"}')
         self.write("packages/web-core/src/index.ts", "core 1")
         for name, body in (("uv", _UV), ("npm", _NPM)):
-            guard.stand_in(
-                name,
-                body.replace("@HOLD@", _HOLD)
-                .replace("@CTL@", str(self.ctl))
-                .replace("@PYTHON@", sys.executable),
-            )
+            self.stand_in(name, body)
         self.stack = self.make_stack()
+
+    def stand_in(self, name: str, body: str, first: str = "") -> None:
+        """Stand ``body`` in for ``name``, running the lines of ``first`` before it."""
+        self.guard.stand_in(
+            name,
+            body.replace("@HOLD@", first + _HOLD)
+            .replace("@CTL@", str(self.ctl))
+            .replace("@PYTHON@", sys.executable),
+        )
 
     def make_stack(self, **overrides: object) -> WaypointStack:
         settings: dict[str, object] = dict(
@@ -176,6 +186,10 @@ class Checkout:
             *(self.home / "backend").glob(".venv-*"),
         ]
 
+    def swept(self) -> bool:
+        """Whether the deleter, which runs on its own, takes every leftover."""
+        return wait_until(lambda: not self.leftovers(), timeout=_DELETE_TIMEOUT)
+
     def in_thread(
         self, call: Callable[[], ServiceResult]
     ) -> tuple[threading.Thread, list[ServiceResult]]:
@@ -215,7 +229,7 @@ def running(checkout: Checkout) -> Checkout:
     result = checkout.stack.start(_quiet)
     assert result.ok, result.message
     # Its stage is deleted in the background; a test must not find it.
-    assert wait_until(lambda: not checkout.leftovers())
+    assert checkout.swept()
     checkout.guard.take()
     return checkout
 
@@ -233,7 +247,7 @@ def test_a_first_start_prepares_everything_and_deletes_its_stage(
     assert checkout.read("node_modules/installed") == "lock 1"
     assert checkout.read("frontend/.next/built") == "frontend 1\n"
     assert checkout.read("backend/.venv/synced") == "lock 1"
-    assert wait_until(lambda: not checkout.leftovers())
+    assert checkout.swept()
 
 
 def test_a_restart_with_nothing_to_do_installs_and_builds_nothing(
@@ -280,7 +294,7 @@ def test_an_update_swaps_in_the_new_packages_and_builds(running: Checkout) -> No
     assert running.read("frontend/.next/built") == "frontend 2\n"
     assert running.read("frontend-v2/.next/built") == "frontend-v2 2\n"
     assert len(running.healthy()) == 3
-    assert wait_until(lambda: not running.leftovers())
+    assert running.swept()
 
 
 @pytest.mark.parametrize(
@@ -308,7 +322,7 @@ def test_a_failed_preparation_changes_nothing(
     assert running.live_files() == before
     assert running.pids() == pids and len(running.healthy()) == 3
     assert any(reason in line for line in _lines(running.stack))
-    assert wait_until(lambda: not running.leftovers())
+    assert running.swept()
 
 
 @pytest.mark.parametrize(
@@ -408,7 +422,9 @@ def test_a_checkout_that_keeps_changing_fails_the_restart(running: Checkout) -> 
 
 def test_a_build_starts_from_the_last_builds_state(running: Checkout) -> None:
     # What `next build` in the app's own folder would find there.
-    running.write("frontend/.next/cache/.tsbuildinfo", "checked")
+    state = (".tsbuildinfo", ".rscinfo", ".previewinfo")
+    for name in state:
+        running.write(f"frontend/.next/cache/{name}", "carried")
     running.write("frontend/.next/cache/turbopack/entry", "compiled")
     running.write("frontend/src/page.ts", "frontend 2\n")
 
@@ -418,7 +434,8 @@ def test_a_build_starts_from_the_last_builds_state(running: Checkout) -> None:
     # what the swap made live.
     assert result.ok, result.message
     assert running.read("frontend/.next/built") == "frontend 2\n"
-    assert running.read("frontend/.next/cache/.tsbuildinfo") == "checked"
+    for name in state:
+        assert running.read(f"frontend/.next/cache/{name}") == "carried"
     assert not (running.home / "frontend/.next/cache/turbopack").exists()
 
 
@@ -451,7 +468,8 @@ def test_the_start_after_a_crash_in_the_swap_recovers(
         except _Crash:
             pass
         else:
-            assert renames >= len(done)
+            # A swap with more renames than are tried fails here.
+            assert len(done) == 10 <= renames
 
     result = running.stack.start(_quiet)
 
@@ -462,7 +480,7 @@ def test_the_start_after_a_crash_in_the_swap_recovers(
     for app in _APPS:
         assert running.read(f"{app}/.next/built") == f"{app} 2\n"
     assert len(running.healthy()) == 3
-    assert wait_until(lambda: not running.leftovers())
+    assert running.swept()
 
 
 def test_an_interrupt_during_the_swap_is_held_until_it_is_done(
@@ -517,8 +535,11 @@ def test_a_stop_during_preparation_cancels_the_operation(
     running.update()
     running.flag(f"hold-{held}")
     thread, results = running.in_thread(lambda: running.stack.restart("all", _quiet))
-    command = held.replace("npm-build-frontend", "npm run build").replace("-", " ")
-    running.reached(command)
+    commands = {"uv-sync": "uv sync --compile", "npm-ci": "npm ci"}
+    running.reached(commands.get(held, "npm run build"))
+    holding = running.ctl / f"holding-{held}"
+    assert wait_until(lambda: holding.exists() and holding.read_text(), timeout=15)
+    command = int(holding.read_text())
 
     assert running.stack.stop(_quiet, "frontend-preview").ok
     thread.join(timeout=30)
@@ -529,6 +550,7 @@ def test_a_stop_during_preparation_cancels_the_operation(
     assert running.pids() == {**pids, "frontend-preview": None}
     assert running.healthy() == ["backend", "frontend"]
     assert any("cancelled by" in line for line in _lines(running.stack))
+    assert wait_until(lambda: not is_pid_running(command))
 
 
 def test_a_full_stop_leaves_no_failure_behind(running: Checkout) -> None:
@@ -546,12 +568,22 @@ def test_a_full_stop_leaves_no_failure_behind(running: Checkout) -> None:
 
 
 def test_a_start_follows_a_stop_that_cancelled_a_restart(running: Checkout) -> None:
+    # An install that takes a while to end, so the restart is slow to let go.
+    running.stand_in(
+        "npm",
+        _NPM,
+        first='if [ "$1" = ci ] && [ -e "$ctl/slow" ]; then\n'
+        "  trap 'touch \"$ctl/ending\"; sleep 3; exit 1' TERM\n"
+        '  while [ -e "$ctl/slow" ]; do sleep 0.05; done\n'
+        "fi\n",
+    )
     running.update()
-    running.flag("hold-npm-ci")
+    slow = running.flag("slow")
     thread, _ = running.in_thread(lambda: running.stack.restart("all", _quiet))
     running.reached("npm ci")
     running.stack.stop(_quiet)
-    (running.ctl / "hold-npm-ci").unlink()
+    assert wait_until((running.ctl / "ending").exists, timeout=15)
+    slow.unlink()
 
     result = running.stack.start(_quiet)
 
@@ -692,6 +724,309 @@ def test_a_crashed_operation_is_not_reported(running: Checkout) -> None:
 
     assert operation.current_record() is None
     assert not any(line.startswith("operation:") for line in _lines(running.stack))
+
+
+@pytest.mark.parametrize("step", ["uv-sync", "npm-ci", "npm-build-frontend"])
+def test_a_failed_command_is_reported_with_its_output(
+    running: Checkout, step: str
+) -> None:
+    running.update()
+    running.flag(f"fail-{step}")
+    lines: list[str] = []
+
+    running.stack.restart("all", lambda _stream, line: lines.append(line))
+
+    assert f"{step} went wrong" in lines
+    logs = [log_file_for(name).read_text() for name in ("backend", "frontend")]
+    assert any(f"{step} went wrong" in text for text in logs)
+
+
+def test_an_app_that_cannot_be_copied_leaves_the_others_to_start(
+    running: Checkout,
+) -> None:
+    running.stack.stop(_quiet)
+    for app in _APPS:
+        running.write(f"{app}/src/page.ts", f"{app} 2\n")
+    os.mkfifo(running.home / "frontend-v2" / "src" / "pipe")
+
+    result = running.stack.start(_quiet)
+
+    assert result.ok is False
+    assert "cannot prepare frontend-preview build" in result.message
+    assert running.healthy() == ["backend", "frontend"]
+    assert running.read("frontend/.next/built") == "frontend 2\n"
+
+
+def test_a_folder_that_is_not_a_venv_is_never_replaced(
+    running: Checkout, tmp_path: Path
+) -> None:
+    folder = tmp_path / "prefix"
+    folder.mkdir()
+    (folder / "keep").write_text("mine")
+    running.stack.stop(_quiet)
+    running.stack = running.make_stack(
+        child_env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(folder)}
+    )
+    running.guard.take()
+    lines: list[str] = []
+
+    result = running.stack.start(lambda _stream, line: lines.append(line), "backend")
+
+    assert result.ok, result.message
+    assert (folder / "keep").read_text() == "mine"
+    assert running.calls("uv venv", "uv sync") == []
+    assert any("not a venv in a folder of its own" in line for line in lines)
+
+
+def test_a_linked_env_is_replaced_where_it_points(
+    running: Checkout, tmp_path: Path
+) -> None:
+    link = running.home / "backend" / ".venv"
+    target = tmp_path / "disk" / "venv"
+    target.parent.mkdir()
+    link.rename(target)
+    link.symlink_to(target)
+    running.update()
+
+    result = running.stack.restart("all", _quiet)
+
+    assert result.ok, result.message
+    assert link.is_symlink() and link.resolve() == target
+    assert (target / "synced").read_text() == "lock 2"
+    assert wait_until(
+        lambda: list(target.parent.iterdir()) == [target], timeout=_DELETE_TIMEOUT
+    )
+
+
+def test_only_an_operations_own_folders_are_swept(running: Checkout) -> None:
+    home = running.home
+    kept = [home / "backend" / ".venv-old-backup", home / ".waypoint-stage-notes"]
+    swept = [
+        home / "backend" / ".venv-next-1700000000-0a1b2c",
+        home / ".waypoint-stage-1700000000-0a1b2c-0",
+    ]
+    for folder in (*kept, *swept):
+        folder.mkdir()
+
+    assert running.stack.start(_quiet).ok
+
+    assert wait_until(
+        lambda: not any(folder.exists() for folder in swept), timeout=_DELETE_TIMEOUT
+    )
+    assert all(folder.exists() for folder in kept)
+
+
+@pytest.mark.parametrize("name", ["frontend/src/page.ts", "package-lock.json"])
+def test_an_input_dated_ahead_of_the_clock_is_not_an_edit(
+    running: Checkout, name: str
+) -> None:
+    running.write(name, "changed\n")
+    later = time.time() + 3600
+    os.utime(running.home / name, (later, later))
+
+    result = running.stack.restart("all", _quiet)
+
+    assert result.ok, result.message
+
+
+def test_a_switch_finishes_when_its_output_cannot_be_written(
+    running: Checkout,
+) -> None:
+    running.update()
+    gone: list[str] = []
+
+    def log(_stream: str, line: str) -> None:
+        if line.startswith("stopping "):
+            gone.append(line)
+        if gone:
+            raise OSError("the terminal is gone")
+
+    result = running.stack.restart("all", log)
+
+    assert result.ok, result.message
+    assert len(running.healthy()) == 3
+
+
+def test_a_start_does_not_build_the_app_a_sibling_serves(running: Checkout) -> None:
+    running.stack.frontend_preview.stop(_quiet)
+    # The configured apps change places while the primary keeps serving v1.
+    running.stack = running.make_stack(frontend_variant="v2")
+    running.guard.take()
+
+    result = running.stack.start(_quiet)
+
+    assert result.ok is False and "already serving v1" in result.message
+    assert running.calls("npm run build") == []
+
+
+def test_a_stop_during_the_swap_waits_for_it(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running.update()
+    rename = Path.rename
+    inside, release = threading.Event(), threading.Event()
+
+    def paused(path: Path, target: Path) -> Path:
+        if path.name == ".venv" and not inside.is_set():
+            inside.set()
+            release.wait(10)
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", paused)
+    restart, _ = running.in_thread(lambda: running.stack.restart("all", _quiet))
+    assert inside.wait(30)
+    stop, _ = running.in_thread(lambda: running.stack.stop(_quiet))
+    # Long enough for a stop that does not wait to have come and gone.
+    stop.join(timeout=1.5)
+    assert stop.is_alive()
+    release.set()
+    stop.join(timeout=30)
+    restart.join(timeout=30)
+
+    assert not any(running.pids().values()), running.pids()
+
+
+def test_a_stop_during_the_health_wait_ends_it(running: Checkout) -> None:
+    running.flag("late-backend")
+    thread, results = running.in_thread(lambda: running.stack.restart("all", _quiet))
+    running.reached("uv run")
+    assert wait_until(lambda: running.pids()["backend"] is not None)
+
+    assert running.stack.stop(_quiet, "frontend").ok
+    # Far short of the deadline, which the backend would otherwise be given.
+    thread.join(timeout=15)
+
+    assert results[0].message == "cancelled by stop frontend"
+    assert running.stack.backend.running
+
+
+def test_a_link_into_the_stage_resolves_after_the_swap(running: Checkout) -> None:
+    running.write("package-lock.json", "lock 2")
+    running.stand_in(
+        "npm",
+        _NPM,
+        first='if [ "$1" = ci ]; then\n'
+        "  mkdir -p node_modules/external && echo ok > node_modules/external/index\n"
+        "fi\n"
+        'if [ "$1 $2" = "run build" ]; then\n'
+        '  mkdir -p .next && ln -s "$(cd ../node_modules/external && pwd)" .next/ext\n'
+        "fi\n",
+    )
+
+    result = running.stack.restart("frontend", _quiet)
+
+    assert result.ok, result.message
+    assert running.swept()
+    assert running.read("frontend/.next/ext/index") == "ok\n"
+
+
+def test_a_staged_build_gets_the_port_and_the_apps_own_packages(
+    running: Checkout,
+) -> None:
+    running.stand_in(
+        "npm",
+        _NPM,
+        first='if [ "$1 $2" = "run build" ]; then\n'
+        '  echo "$NEXT_PUBLIC_BACKEND_PORT" > "$ctl/port-$(basename "$PWD")"\n'
+        '  cp node_modules/nested "$ctl/nested-$(basename "$PWD")" 2>/dev/null\n'
+        "fi\n",
+    )
+    for app in _APPS:
+        running.write(f"{app}/src/page.ts", f"{app} 2\n")
+
+    assert running.stack.restart("frontend", _quiet).ok
+
+    port = running.stack.config.backend_port
+    assert (running.ctl / "port-frontend").read_text() == f"{port}\n"
+    assert (running.ctl / "nested-frontend-v2").read_text() == "lock 1"
+
+
+def test_a_stop_of_a_service_outside_the_operation_cancels_nothing(
+    running: Checkout,
+) -> None:
+    running.update()
+    hold = running.flag("hold-npm-ci")
+    thread, results = running.in_thread(
+        lambda: running.stack.restart("frontend", _quiet)
+    )
+    running.reached("npm ci")
+
+    assert running.stack.stop(_quiet, "backend").ok
+    hold.unlink()
+    thread.join(timeout=30)
+
+    assert results[0].ok, results[0].message
+
+
+def test_a_full_stop_clears_an_earlier_failure(running: Checkout) -> None:
+    running.update()
+    running.flag("fail-npm-ci")
+    assert not running.stack.restart("all", _quiet).ok
+    assert any(line.startswith("operation:") for line in _lines(running.stack))
+
+    assert running.stack.stop(_quiet).ok
+
+    assert not any(line.startswith("operation:") for line in _lines(running.stack))
+
+
+def test_an_apps_own_standalone_install_is_removed(running: Checkout) -> None:
+    running.write("frontend/node_modules/.package-lock.json", "{}")
+
+    assert running.stack.restart("frontend", _quiet).ok
+
+    assert not (running.home / "frontend" / "node_modules").exists()
+
+
+def test_an_operation_that_succeeds_is_on_record_but_not_in_status(
+    running: Checkout,
+) -> None:
+    running.update()
+
+    assert running.stack.restart("all", _quiet).ok
+
+    record = operation.current_record()
+    assert record is not None and record.succeeded
+    assert not any(line.startswith("operation:") for line in _lines(running.stack))
+
+
+def test_an_error_without_a_message_is_still_a_failure(
+    running: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running.update()
+
+    def broken(_artifacts: object) -> None:
+        raise KeyError
+
+    monkeypatch.setattr(staging, "swap", broken)
+
+    with pytest.raises(KeyError):
+        running.stack.restart("all", _quiet)
+
+    assert "operation: restart all failed: KeyError" in _lines(running.stack)
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_a_termination_unwinds_a_command_as_an_interrupt_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signum: int
+) -> None:
+    if signal.getsignal(signum) != signal.SIG_DFL:
+        pytest.skip("the signal does not have its default action here")
+    home = tmp_path / "repo"
+    for name in ("backend", "frontend", "scripts"):
+        (home / name).mkdir(parents=True)
+
+    def terminated(*_args: object) -> None:
+        handler = signal.getsignal(signum)
+        # Without one, the signal itself would end the test run.
+        assert callable(handler), "the signal keeps its default action"
+        handler(signum, None)
+
+    monkeypatch.setattr(commands, "run_action", terminated)
+
+    with pytest.raises(KeyboardInterrupt):
+        cli._run_in_process(home, "restart", [])
+
+    assert signal.getsignal(signum) == signal.SIG_DFL
 
 
 def test_the_deleter_gets_past_files_another_deleter_took(

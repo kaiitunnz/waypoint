@@ -18,7 +18,7 @@ from waypointctl.services import (
     ManagedService,
     ServiceResult,
     ServiceStatus,
-    emit_recent_log,
+    reinstall_refusal,
 )
 from waypointctl.workspace import other_variant
 
@@ -95,7 +95,7 @@ class WaypointStack:
         if record is not None and self._names(record.target) & self._names(target):
             operation.request_cancel(f"stop {target or 'all'}")
         if target in {"all", ""}:
-            operation.clear_failure()
+            operation.clear_ended()
         return claim
 
     def check_target(self, target: str, action: str) -> str | None:
@@ -130,7 +130,7 @@ class WaypointStack:
 
     def status(self, log: LogFn) -> ServiceResult:
         self._emit_status(log)
-        if record := operation.current_record():
+        if (record := operation.current_record()) and not record.succeeded:
             log("stdout", f"operation: {record.describe()}")
         return ServiceResult(ok=True)
 
@@ -161,17 +161,17 @@ class WaypointStack:
         try:
             with self.busy:
                 result = self._run(held, target, log, restart=restart)
-            # A full stop asked for nothing to be left, this included.
-            if result.ok or held.cancelled_by() == "stop all":
-                failure = None
-            else:
-                failure = result.message
+            failure = None if result.ok else result.message
             return result
         except Exception as exc:
-            failure = str(exc)
+            failure = str(exc) or type(exc).__name__
             raise
         finally:
-            held.finish(failure)
+            # A full stop asked for nothing to be left, this included.
+            if held.cancelled_by() == "stop all":
+                held.forget()
+            else:
+                held.finish(failure)
 
     def _run(
         self, held: Operation, target: str, log: LogFn, *, restart: bool
@@ -196,14 +196,14 @@ class WaypointStack:
     ) -> ServiceResult:
         services = self.select(target) or ()
         failures: dict[str, str] = {}
-        idle = [s for s in services if restart or not s.running]
+        to_start = [s for s in services if restart or not s.running]
         # A start leaves what runs running; a restart stops all of its target.
         stopping = services if restart else ()
-        for svc in idle:
+        for svc in to_start:
             if problem := self._preflight(svc, stopping):
                 log("stderr", problem)
                 failures[svc.name] = problem
-        needs = self._artifacts(stage, [s for s in idle if s.name not in failures])
+        needs = self._artifacts(stage, [s for s in to_start if s.name not in failures])
         artifacts = list(dict.fromkeys(a for wanted in needs.values() for a in wanted))
         log_sizes = {s.name: _size(s.log_path) for s in services}
         runner = staging.Runner(held.cancelled_by)
@@ -212,9 +212,12 @@ class WaypointStack:
         try:
             unmade = staging.prepare(artifacts, runner, held.phase, log)
             if conflict := self._live_sibling(artifacts, stopping):
-                unmade[staging.FrontendPackages.key] = conflict
-            for path in dict.fromkeys(a.log_path for a in artifacts if a.key in unmade):
-                emit_recent_log(path, log)
+                # What was built with the new packages goes unused with them.
+                unmade.update(
+                    (a.key, conflict)
+                    for a in artifacts
+                    if isinstance(a, staging.FrontendPackages | staging.AppBuild)
+                )
             for message in dict.fromkeys(unmade.values()):
                 log("stderr", message)
             if restart and unmade:
@@ -224,7 +227,9 @@ class WaypointStack:
                     if artifact.key in unmade:
                         failures.setdefault(name, unmade[artifact.key])
 
-            with operation.services_lock(), _signals_deferred():
+            # From here on, output that cannot be written must not end the switch.
+            log = _tolerant(log)
+            with operation.hold_services(), _signals_deferred():
                 runner.check()
                 if restart:
                     held.phase("stopping services")
@@ -233,7 +238,7 @@ class WaypointStack:
                         stops.append(self.caffeinate.stop)
                     self._parallel(stops, log)
                 held.phase("starting services")
-                usable = [a for a in artifacts if not _unmade(a, unmade)]
+                usable = [a for a in artifacts if a.key not in unmade]
                 if error := staging.swap(usable):
                     log("stderr", error)
                     results.append(ServiceResult(ok=False, message=error))
@@ -334,10 +339,7 @@ class WaypointStack:
             return None
         for sibling in (self.frontend, self.frontend_preview):
             if sibling not in stopping and sibling.running:
-                return (
-                    f"frontend dependencies changed while {sibling.name} is running; "
-                    "run `waypointctl restart frontend` to reinstall"
-                )
+                return reinstall_refusal(sibling.name)
         return None
 
     def _nothing_restarted(
@@ -417,10 +419,14 @@ def _signals_deferred() -> Iterator[None]:
             signal.raise_signal(received[0])
 
 
-def _unmade(artifact: staging.Artifact, unmade: dict[str, str]) -> bool:
-    if isinstance(artifact, staging.AppBuild) and artifact.packages.key in unmade:
-        return True
-    return artifact.key in unmade
+def _tolerant(log: LogFn) -> LogFn:
+    """``log`` for work that goes on when the terminal or pipe it writes to is gone."""
+
+    def write(stream: str, line: str) -> None:
+        with contextlib.suppress(OSError):
+            log(stream, line)
+
+    return write
 
 
 def _size(path: Path) -> int:

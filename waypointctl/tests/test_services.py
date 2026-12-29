@@ -546,3 +546,22 @@ def test_stop_kills_the_group_an_exited_leader_left(
         assert wait_until(lambda: has_exited(member))
     assert not backend.pid_path.exists()
     assert not identity_file(backend.pid_path).exists()
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_a_late_service_is_called_starting_only_where_that_can_be_read(
+    state_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    readable: bool,
+) -> None:
+    # Without /proc, an exited process reads as running too.
+    monkeypatch.setattr(services, "wait_for_http", lambda *_a, **_kw: False)
+    monkeypatch.setattr(services, "is_service_running", lambda _pid: True)
+    monkeypatch.setattr(services, "can_read_process_state", lambda: readable)
+    backend = services.BackendService(_build_config(tmp_path, state_dir))
+
+    result = backend.wait_ready(lambda *_: None, os.getpid())
+
+    expected = "backend did not become healthy within 2s"
+    assert result.message == expected + ("; it is left starting" if readable else "")

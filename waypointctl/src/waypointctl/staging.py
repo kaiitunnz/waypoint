@@ -5,15 +5,17 @@ services keep running from the live folders until renames put the new ones in
 their place. A folder left by an operation that did not finish is never reused.
 """
 
+import contextlib
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
@@ -21,6 +23,7 @@ from typing import NamedTuple
 from waypointctl import frontend_build, frontend_install
 from waypointctl.config import StackConfig
 from waypointctl.procgroup import terminate_group
+from waypointctl.services import LogFn, emit_recent_log
 from waypointctl.workspace import (
     APP_DIRS,
     ROOT_LOCKFILE,
@@ -28,9 +31,9 @@ from waypointctl.workspace import (
     workspace_dirs,
 )
 
-LogFn = Callable[[str, str], None]
-
 STAGE_PREFIX = ".waypoint-stage-"
+# How an operation's token, in the name of every folder it makes, reads.
+_TOKEN = r"\d+-[0-9a-f]{6}"
 _ROOT_FILES = ("package.json", ROOT_LOCKFILE, ".npmrc")
 # What a build takes from the last one in `.next/cache`: the type check's
 # incremental state and the keys built into pages. Turbopack's cache there is
@@ -110,6 +113,7 @@ class Runner:
 class Swap(NamedTuple):
     """One folder to replace."""
 
+    # The folder the services run from.
     live: Path
     # The prepared folder. Where there is none, or it does not exist, the live one
     # is only moved away.
@@ -152,19 +156,26 @@ class Stage:
 
 def backend_env_dir(config: StackConfig) -> Path:
     backend = config.home / "backend"
-    if raw := config.child_env.get("UV_PROJECT_ENVIRONMENT"):
-        return backend / Path(raw)
-    return backend / ".venv"
+    raw = config.child_env.get("UV_PROJECT_ENVIRONMENT")
+    env = backend / Path(raw) if raw else backend / ".venv"
+    # What a link names is what gets replaced, so the link stays.
+    return env.resolve() if env.is_symlink() else env
 
 
 def leftovers(config: StackConfig) -> list[Path]:
     """Folders of earlier operations. Only the operation lock's holder may ask."""
     env = backend_env_dir(config)
     return [
-        *config.home.glob(f"{STAGE_PREFIX}*"),
-        *env.parent.glob(f"{env.name}-next-*"),
-        *env.parent.glob(f"{env.name}-old-*"),
+        *_named(config.home, rf"{re.escape(STAGE_PREFIX)}{_TOKEN}-\d+"),
+        *_named(env.parent, rf"{re.escape(env.name)}-(next|old)-{_TOKEN}"),
     ]
+
+
+def _named(folder: Path, pattern: str) -> list[Path]:
+    try:
+        return [p for p in folder.iterdir() if re.fullmatch(pattern, p.name)]
+    except OSError:
+        return []
 
 
 def discard(paths: Sequence[Path]) -> None:
@@ -186,8 +197,6 @@ class Artifact:
 
     # Names the artifact, once however many services need it.
     key: str
-    # What `status` says while it is made.
-    phase: str
 
     def __init__(self, config: StackConfig, stage: Stage, log_path: Path) -> None:
         self.config = config
@@ -204,7 +213,12 @@ class Artifact:
 
 
 class Install(Artifact):
-    up_to_date: str
+    # What `status` says while it installs.
+    phase: str
+
+    def skip_message(self) -> str:
+        """What to log when nothing is installed."""
+        raise NotImplementedError
 
     def install(self, runner: Runner, log: LogFn) -> str | None:
         """Install into the stage; returns why it failed."""
@@ -214,9 +228,29 @@ class Install(Artifact):
 class BackendPackages(Install):
     key = "backend packages"
     phase = "installing backend packages"
-    up_to_date = "backend dependencies up to date"
+
+    @property
+    def replaceable(self) -> bool:
+        """Whether the live env is a venv in a folder of its own, or not there.
+
+        Anything else is left where it is for `uv run` to sync.
+        """
+        env = self.stage.env
+        if env.is_mount():
+            return False
+        return not env.exists() or (env / "pyvenv.cfg").is_file()
+
+    def skip_message(self) -> str:
+        if self.replaceable:
+            return "backend dependencies up to date"
+        return (
+            f"{self.stage.env} is not a venv in a folder of its own; "
+            "`uv run` syncs it as the backend starts"
+        )
 
     def is_stale(self, runner: Runner) -> bool:
+        if not self.replaceable:
+            return False
         env = self.stage.env_next
         if not env.exists():
             env = self.stage.env
@@ -225,7 +259,7 @@ class BackendPackages(Install):
         # Extra packages installed by hand are no reason to replace the env.
         return (
             self._uv(
-                runner, ["sync", "--check", "--inexact"], env, log=Path(os.devnull)
+                runner, ["sync", "--check", "--inexact"], env, output=Path(os.devnull)
             )
             != 0
         )
@@ -247,7 +281,7 @@ class BackendPackages(Install):
         return [Swap(self.stage.env, self.stage.env_next, self.stage.env_old)]
 
     def _uv(
-        self, runner: Runner, args: list[str], env: Path, log: Path | None = None
+        self, runner: Runner, args: list[str], env: Path, output: Path | None = None
     ) -> int:
         return runner.run(
             ["uv", *args],
@@ -257,24 +291,28 @@ class BackendPackages(Install):
                 UV_CACHE_DIR=str(self.config.uv_cache_dir),
                 UV_PROJECT_ENVIRONMENT=str(env),
             ),
-            log_path=log or self.log_path,
+            log_path=output or self.log_path,
         )
 
 
 class FrontendPackages(Install):
     key = "frontend packages"
     phase = "installing frontend packages"
-    up_to_date = "frontend dependencies up to date"
 
     def __init__(self, config: StackConfig, stage: Stage, log_path: Path) -> None:
         super().__init__(config, stage, log_path)
         # When the manifests of the staged install were copied.
         self.installed_at: float | None = None
 
+    def skip_message(self) -> str:
+        return "frontend dependencies up to date"
+
     def is_stale(self, runner: Runner) -> bool:
-        if self.installed_at is None:
+        if self.installed_at is None or self.stage.root is None:
             return frontend_install.needs_install(self.config.home)
-        return frontend_install.manifests_newer(self.config.home, self.installed_at)
+        return frontend_install.manifests_newer(
+            self.config.home, self.installed_at, until=_stamp(self.stage.root)
+        )
 
     def install(self, runner: Runner, log: LogFn) -> str | None:
         log("stdout", "installing frontend dependencies")
@@ -285,7 +323,7 @@ class FrontendPackages(Install):
         rc = runner.run(
             frontend_install.install_command(root),
             cwd=root,
-            env=dict(self.config.child_env),
+            env=self.config.child_env,
             log_path=self.log_path,
         )
         if rc:
@@ -332,7 +370,6 @@ class AppBuild(Artifact):
     ) -> None:
         super().__init__(config, stage, log_path)
         self.key = f"{name} build"
-        self.phase = f"building {name}"
         self.name = name
         self.app_dir = APP_DIRS[variant]
         self.variant: FrontendVariant = variant
@@ -352,12 +389,16 @@ class AppBuild(Artifact):
         # A build made with the packages being replaced never starts on the new.
         if staged is None and self.packages.installed_at is not None:
             return True
+        until = None
+        if staged is not None and self.stage.root is not None:
+            until = _stamp(self.stage.root)
         return not frontend_build.is_fresh(
             self.config.home,
             self.variant,
             backend_port=self.config.backend_port,
             force=staged is None and self.config.force_frontend_build,
             next_dir=staged,
+            until=until,
         )
 
     def build(
@@ -425,14 +466,16 @@ def prepare(
         for install in installs:
             if install.key in failed:
                 continue
-            if not install.is_stale(runner):
-                if first:
-                    log("stdout", install.up_to_date)
-                continue
-            prepared = True
-            report(install.phase)
-            if error := install.install(runner, log):
-                failed[install.key] = error
+            with _recording(failed, install):
+                if not install.is_stale(runner):
+                    if first:
+                        log("stdout", install.skip_message())
+                    continue
+                prepared = True
+                report(install.phase)
+                if error := install.install(runner, log):
+                    failed[install.key] = error
+                    emit_recent_log(install.log_path, log)
 
         stale: list[AppBuild] = []
         for build in builds:
@@ -440,26 +483,44 @@ def prepare(
                 failed[build.key] = failed[build.packages.key]
             if build.key in failed:
                 continue
-            if build.is_stale(runner):
-                stale.append(build)
-            elif first:
-                log("stdout", f"{build.name} build up to date, skipping rebuild")
+            with _recording(failed, build):
+                if build.is_stale(runner):
+                    stale.append(build)
+                elif first:
+                    log("stdout", f"{build.name} build up to date, skipping rebuild")
         if stale:
             prepared = True
             report(f"building {', '.join(build.name for build in stale)}")
-            failed.update(_build(stale, runner, log))
+            with _recording(failed, *stale):
+                failed.update(_build(stale, runner, log))
 
         if not prepared:
             return failed
         first = False
 
     for artifact in artifacts:
-        if artifact.key not in failed and artifact.is_stale(runner):
-            failed[artifact.key] = (
-                f"{artifact.key} still out of date after {_ATTEMPTS} attempts; "
-                "the checkout may be changing"
-            )
+        if artifact.key in failed:
+            continue
+        with _recording(failed, artifact):
+            if artifact.is_stale(runner):
+                failed[artifact.key] = (
+                    f"{artifact.key} still out of date after {_ATTEMPTS} attempts; "
+                    "the checkout may be changing"
+                )
     return failed
+
+
+@contextlib.contextmanager
+def _recording(failed: dict[str, str], *artifacts: Artifact) -> Iterator[None]:
+    """Record an error raised while making ``artifacts`` as why each failed.
+
+    A missing tool, or a file gone mid-copy, then fails only what needed it.
+    """
+    try:
+        yield
+    except (OSError, ValueError) as exc:
+        for artifact in artifacts:
+            failed.setdefault(artifact.key, f"cannot prepare {artifact.key}: {exc}")
 
 
 def swap(artifacts: Sequence[Artifact]) -> str | None:
@@ -493,27 +554,34 @@ def _build(builds: list[AppBuild], runner: Runner, log: LogFn) -> dict[str, str]
     stamp = _stamp(root)
     head = frontend_build.current_git_head(home)
     shared = [name for name in workspace_dirs(home) if name not in APP_DIRS.values()]
-    names = [*shared, *(build.app_dir for build in builds)]
-    _copy_workspace(home, root, names)
+    _copy_workspace(home, root, shared)
+    failed: dict[str, str] = {}
+    # An app that cannot be copied leaves the other to be built.
+    copied: list[AppBuild] = []
     for build in builds:
-        _copy_build_state(home / build.app_dir, root / build.app_dir)
+        with _recording(failed, build):
+            _copy_workspace(home, root, [build.app_dir])
+            _copy_build_state(home / build.app_dir, root / build.app_dir)
+            copied.append(build)
     if packages.installed_at is None:
-        _link_live_packages(home, root, names)
+        _link_live_packages(home, root, [*shared, *(b.app_dir for b in copied)])
 
     with ThreadPoolExecutor(max_workers=len(builds)) as pool:
         futures = [
             pool.submit(build.build, runner, log, stamp=stamp, head=head)
-            for build in builds
+            for build in copied
         ]
         try:
-            errors = [future.result() for future in futures]
+            for build, future in zip(copied, futures, strict=True):
+                with _recording(failed, build):
+                    if error := future.result():
+                        failed[build.key] = error
+                        emit_recent_log(build.log_path, log)
         except BaseException:
             # Leaving the pool waits for the builds, so end them first.
             runner.abort()
             raise
-    return {
-        build.key: error for build, error in zip(builds, errors, strict=True) if error
-    }
+    return failed
 
 
 def _stamp(root: Path) -> float:

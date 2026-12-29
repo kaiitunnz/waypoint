@@ -7,9 +7,7 @@ core.
 """
 
 from collections.abc import Callable
-from typing import IO
 
-from waypointctl.operation import Operation
 from waypointctl.paths import log_file_for
 from waypointctl.services import ManagedService, ServiceResult
 from waypointctl.stack import WaypointStack
@@ -24,22 +22,32 @@ _TAIL_BYTES = 256 * 1024
 
 
 def run_action(
-    stack: WaypointStack,
-    action: str,
-    target: str,
-    log: LogFn,
-    *,
-    held: Operation | None = None,
-    claim: IO[str] | None = None,
+    stack: WaypointStack, action: str, target: str, log: LogFn
 ) -> ServiceResult:
-    """Run ``action``; a front door that answers first passes what it has taken."""
     if action == "start":
-        return stack.start(log, target, held)
+        return stack.start(log, target)
     if action == "stop":
-        return stack.stop(log, target, claim)
+        return stack.stop(log, target)
     if action == "restart":
-        return stack.restart(target, log, held)
+        return stack.restart(target, log)
     return ServiceResult(ok=False, message=f"unknown action: {action}")
+
+
+def claim_action(
+    stack: WaypointStack, action: str, target: str
+) -> Callable[[LogFn], ServiceResult]:
+    """Take what ``action`` needs before answering for it; the returned call does it.
+
+    Raises `OperationBusy` for a start or restart while another runs, so a front
+    door refuses before it acknowledges.
+    """
+    if action == "stop":
+        claim = stack.claim_stop(target)
+        return lambda log: stack.stop(log, target, claim)
+    held = stack.begin(action, target)
+    if action == "start":
+        return lambda log: stack.start(log, target, held)
+    return lambda log: stack.restart(target, log, held)
 
 
 def status_payload(stack: WaypointStack) -> list[dict[str, object]]:

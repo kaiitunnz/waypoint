@@ -982,6 +982,10 @@ class ClaudeTtyPlugin:
                 return thread, copy if copy and thread == copy.thread else None
         return None, None
 
+    async def settle_transcript(self, session_id: str) -> None:
+        if run := self._tailers.get(session_id):
+            await run.tailer.settle()
+
     def expected_interrupt(self, session_id: str) -> ExpectedInterrupt | None:
         run = self._tailers.get(session_id)
         return run.tailer.expected_interrupt if run else None
@@ -2212,7 +2216,11 @@ async def _run_tailer_after(
 ) -> None:
     # ``wait`` neither raises the previous task's outcome nor swallows this
     # task's own cancellation.
-    await asyncio.wait({previous})
+    try:
+        await asyncio.wait({previous})
+    except asyncio.CancelledError:
+        tailer.end_settling()
+        raise
     await tailer.run()
 
 

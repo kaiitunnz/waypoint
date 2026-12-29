@@ -168,6 +168,17 @@ class AttachmentSpec(BaseModel):
     height: int | None = None
 
 
+class PostedFilesResponse(BaseModel):
+    attachments: list[AttachmentSpec]
+    # False for a session that shows a terminal and no chat: the files are only in
+    # its Files panel.
+    shown_in_chat: bool
+
+
+class ShellSessionResponse(BaseModel):
+    session_id: str
+
+
 class AttachmentPreviewResponse(BaseModel):
     # A bounded text prefix of a stored attachment. ``content`` is null when the
     # prefix is binary or undecodable; ``size`` is the attachment's full size.

@@ -143,6 +143,9 @@ class TranscriptTailer:
         self._last_observed_base: str | None = None
         self._model_seen_ids: set[str] = set()
         self._stop_requested = False
+        # Callers of ``settle``, released after the loop's next read to the end.
+        self._settling: list[asyncio.Future[None]] = []
+        self._finished = False
         self._copy_boundary = copy_boundary
         # The file size when the copy's boundary was last looked for and not found.
         self._boundary_missing_at: int | None = None
@@ -165,6 +168,26 @@ class TranscriptTailer:
         """Finish after reading what the transcript holds, leaving dialog state for
         the next tailer to adopt."""
         self._stop_requested = True
+
+    async def settle(self) -> None:
+        """Wait until the loop has read what the transcript holds now. The loop
+        does the reading, so the transcript keeps one reader."""
+        if self._finished:
+            return
+        read = asyncio.get_running_loop().create_future()
+        self._settling.append(read)
+        await read
+
+    def end_settling(self) -> None:
+        """No read follows: whoever waits for one goes ahead."""
+        self._finished = True
+        self._release_settling(len(self._settling))
+
+    def _release_settling(self, count: int) -> None:
+        released, self._settling = self._settling[:count], self._settling[count:]
+        for read in released:
+            if not read.done():
+                read.set_result(None)
 
     @property
     def catching_up(self) -> bool:
@@ -586,6 +609,12 @@ class TranscriptTailer:
 
     async def run(self) -> None:
         try:
+            await self._follow()
+        finally:
+            self.end_settling()
+
+    async def _follow(self) -> None:
+        try:
             self.dialogs.adopt_open_cards()
             await self._replay_earlier_hops()
             await self._catch_up()
@@ -610,11 +639,14 @@ class TranscriptTailer:
             if session is None:
                 return
 
-            if await self._drain():
+            # Those who ask during this read wait for the next one.
+            settling = len(self._settling)
+            if await self._drain(force=settling > 0):
                 # A full read: the rest is waiting. The loop is not held between
                 # reads, so a large backlog does not starve it.
                 await asyncio.sleep(0)
                 continue
+            self._release_settling(settling)
 
             if session.status not in (SessionStatus.EXITED, SessionStatus.ERROR):
                 self._dialog_check_elapsed += _POLL_INTERVAL

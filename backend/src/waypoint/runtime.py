@@ -109,6 +109,7 @@ from waypoint.pending_questions import PendingQuestionTracker
 from waypoint.perf import debug_timer
 from waypoint.pictures import run_picture_work
 from waypoint.plugin_availability import PluginAvailability
+from waypoint.posted_files import PostedFile, posted_files_event
 from waypoint.presets import PresetManager
 from waypoint.restores import RestoreCoordinator
 from waypoint.scheduler import Scheduler
@@ -204,6 +205,8 @@ from waypoint.workspace_preview import read_text_prefix
 TMUX_TRANSPORT_ID = "tmux"
 # Per-request HTTP timeout for usage-provider fetches (NFR2: bounded I/O).
 _USAGE_PROVIDER_HTTP_TIMEOUT = 15.0
+# How long an event Waypoint adds itself waits for the agent's transcript.
+_SETTLE_TRANSCRIPT_TIMEOUT_SECONDS = 2.0
 
 
 @dataclass(frozen=True)
@@ -6912,6 +6915,64 @@ class SessionRuntime:
                 )
             )
         return out
+
+    async def post_files(
+        self, session_id: str, files: Sequence[PostedFile], caption: str | None
+    ) -> list[AttachmentSpec]:
+        """Keep ``files`` with the session and record them as sent files, in one
+        event at this point of its conversation. A file that cannot be saved
+        leaves the session as it was."""
+        session = self.get_session(session_id)
+        await self._settle_transcript(session)
+        specs = await asyncio.to_thread(self._save_posted_files, session_id, files)
+        if self.storage.get_session(session_id) is None:
+            self.attachments.discard(session_id)
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="session not found"
+            )
+        text, metadata = posted_files_event(
+            f"posted-files-{uuid.uuid4().hex}",
+            [spec.filename for spec in specs],
+            caption,
+        )
+        append_attachments(metadata, specs)
+        await self._emit_adapter_event(
+            session_id, EventKind.TOOL_CALL, text, metadata, None
+        )
+        return specs
+
+    async def _settle_transcript(self, session: SessionRecord) -> None:
+        """Let the session's transport store what the agent has recorded, so that
+        an event added next follows it. Waits a bounded time: the event is stored
+        either way."""
+        try:
+            await asyncio.wait_for(
+                self.transport_for(session).settle_transcript(session),
+                _SETTLE_TRANSCRIPT_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            log.warning("cannot settle the transcript of %s", session.id, exc_info=True)
+
+    def _save_posted_files(
+        self, session_id: str, files: Sequence[PostedFile]
+    ) -> list[AttachmentSpec]:
+        specs: list[AttachmentSpec] = []
+        try:
+            for file in files:
+                specs.append(
+                    self._save_pinned(
+                        session_id,
+                        data=file.content.read(),
+                        filename=file.filename,
+                        mime=file.content_type,
+                        origin=None,
+                    )
+                )
+        except BaseException:
+            for spec in specs:
+                self.attachments.delete(session_id, spec.id)
+            raise
+        return specs
 
     def handle_completion_source_init(
         self, session_id: str, payload: dict[str, Any]

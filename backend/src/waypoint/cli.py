@@ -2216,6 +2216,49 @@ def sessions_shell(
     typer.echo(json.dumps(result, indent=2))
 
 
+@sessions_app.command("post-files")
+def sessions_post_files(
+    ctx: typer.Context,
+    files: Annotated[
+        list[Path],
+        typer.Argument(
+            exists=True,
+            dir_okay=False,
+            readable=True,
+            help="File(s) to show, in this order.",
+        ),
+    ],
+    caption: Annotated[
+        str | None,
+        typer.Option("--caption", "-c", help="Text shown with the files."),
+    ] = None,
+) -> None:
+    """Show files to the human in this session's chat.
+
+    It takes no session: the files go to the one it runs in, and no agent is sent
+    a message.
+    """
+    for path in files:
+        if not path.is_file():
+            raise typer.BadParameter(f"{path} is not a regular file")
+
+    def _run(c: WaypointClient) -> dict[str, Any]:
+        if (session_id := _calling_session(c)) is None:
+            raise WaypointError(
+                "post-files runs inside a Waypoint session: $WAYPOINT_SESSION_ID "
+                "is not set"
+            )
+        result = c.post_files(session_id, files, caption)
+        if not result["shown_in_chat"]:
+            result["note"] = (
+                "This session shows a terminal and no chat: the files are in its "
+                "Files panel."
+            )
+        return result
+
+    _emit(_settings_from_ctx(ctx), _run)
+
+
 @sessions_app.command("upload")
 def sessions_upload(
     ctx: typer.Context,
@@ -3385,6 +3428,20 @@ def _parse_watch_prompts(raw: list[str] | None) -> dict[str, str]:
 
 def _own_session_id() -> str | None:
     return os.environ.get("WAYPOINT_SESSION_ID") or None
+
+
+def _calling_session(client: WaypointClient) -> str | None:
+    """The session whose shell this command runs in, or ``None`` outside one:
+    ``$WAYPOINT_SESSION_ID``, else the one the agent's own shell variable names,
+    for an agent whose sessions share one process."""
+    if own := _own_session_id():
+        return own
+    for backend in client.list_backends():
+        name = backend["capabilities"].get("shell_session_env_var")
+        if name and (native_id := os.environ.get(name)):
+            if session_id := client.shell_session(backend["id"], native_id):
+                return session_id
+    return None
 
 
 def _lead_scope(all_leads: bool) -> str | None:

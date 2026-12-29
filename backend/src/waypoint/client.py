@@ -10,7 +10,7 @@ import json
 import os
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, BinaryIO, Self
 from urllib.parse import quote
 
 import httpx
@@ -19,6 +19,7 @@ from websockets.asyncio.client import connect as ws_connect
 from waypoint.settings import Settings
 
 CLI_TOKEN_FILENAME = "cli-token"
+_POST_FILES_TIMEOUT_SECONDS = 300.0
 
 
 class _Unset:
@@ -503,6 +504,44 @@ class WaypointClient:
             "POST", f"/api/backends/{backend}/sessions/import", json=body
         ).json()["session"]
         return data
+
+    def post_files(
+        self, session_id: str, paths: list[Path], caption: str | None
+    ) -> dict[str, Any]:
+        """Post ``paths`` into the session's conversation, in this order."""
+        handles: list[BinaryIO] = []
+        try:
+            for path in paths:
+                handles.append(path.open("rb"))
+            data: dict[str, Any] = self._request(
+                "POST",
+                f"/api/sessions/{session_id}/posted-files",
+                files=[
+                    ("files", (path.name, handle))
+                    for path, handle in zip(paths, handles, strict=True)
+                ],
+                data={"caption": caption} if caption else None,
+                # Long enough that a slow disk does not report a failure for a
+                # post that went through.
+                timeout=_POST_FILES_TIMEOUT_SECONDS,
+            ).json()
+        finally:
+            for handle in handles:
+                handle.close()
+        return data
+
+    def shell_session(self, backend: str, native_id: str) -> str | None:
+        """The session of an agent's shell that names ``native_id``, or ``None``."""
+        try:
+            data: dict[str, Any] = self._request(
+                "GET",
+                f"/api/backends/{backend}/shell-sessions/{quote(native_id, safe='')}",
+            ).json()
+        except WaypointError as exc:
+            if exc.status_code == httpx.codes.NOT_FOUND:
+                return None
+            raise
+        return str(data["session_id"])
 
     def upload_attachment(
         self, session_id: str, path: Path, *, pin: bool = False

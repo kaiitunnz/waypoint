@@ -40,6 +40,7 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: collectAllowedDevOrigins(),
   reactStrictMode: true,
   agentRules: false,
+  experimental: { agentUpgrade: false },
   transpilePackages: ["@waypoint/web-core"],
 };
 

@@ -34,15 +34,14 @@ If unset, waypointctl walks up from the current directory looking for
 ## Start and restart
 
 `start` and `restart` install and build what changed **while the running
-services keep serving**. A restart then stops them, renames the new folders into
-place and starts them, so it is down for about as long as the services take to
-come up.
+services keep serving**. A restart then switches over, and is down for about as
+long as the services take to start.
 
 - Only what the target needs is prepared: the backend's packages (`uv sync`),
   the frontends' packages (`npm ci`) and each app's build. With nothing changed,
   nothing is installed or built.
-- The work happens in folders of its own: `.waypoint-stage-*/` in the checkout
-  and `backend/.venv-next-*/`. A package update needs disk room for a second
+- Preparation uses `.waypoint-stage-*/` in the checkout and
+  `backend/.venv-next-*/`. A package update needs disk room for a second
   `node_modules` and backend environment while it runs. Replaced folders are
   deleted in the background once the services are up.
 - A rebuilt backend environment holds the locked packages only. A linked one is
@@ -54,13 +53,12 @@ come up.
   when only a page does not build. `start` starts whatever it could prepare.
 - A checkout that changes while it is being prepared is prepared again.
 - A service that is late or fails to start is reported (exit 1) and the others
-  stay up. A late one is left starting. `WAYPOINT_STACK_START_TIMEOUT` covers
-  the start only, never installing or building.
+  stay up. A late one is left starting.
 
 One start or restart runs at a time per state directory; a second is refused
 with a message saying what is running. `stop` is always taken. A stop that
 touches a service of the running operation cancels the whole operation: what you
-asked to stop is stopped and the rest stays as it was.
+asked to stop is stopped, and the operation changes nothing further.
 
 `status` shows what is running after the service lines, such as
 `operation: restart all: building frontend`, and why the last start or restart
@@ -283,11 +281,10 @@ curl -s "$host/api/action" -H "Authorization: Bearer $token" \
 
 Mutating calls return `202` and run in the background; poll `GET /api/status`
 and read the matching entry in `ops` for the outcome. A `stop` sent while its
-target has a running entry is listed as `stop-<target>`. `operation` holds what
-the running start or restart is doing, whichever way it was asked for, or how
-the last one ended: `ended` is true once it has, and `error` says why one
-failed. It is null before the first, after a full `stop`, and when one never
-finished. A start, restart or redeploy during another gets `409` with what is
+target has a running entry is listed as `stop-<target>`. `operation` is
+`{action, target, phase, error, ended}` for the running start or restart,
+however it was asked for, or else for the last one; `error` says why one failed.
+It is null before the first, after a full `stop`, and when one never finished. A start, restart or redeploy during another gets `409` with what is
 running; `stop` is always accepted.
 
 ## Logs

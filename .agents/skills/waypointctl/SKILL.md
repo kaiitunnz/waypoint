@@ -35,10 +35,8 @@ trusting any list reproduced in this skill.
 - Check active sessions with `waypoint sessions list` before backend or
   full-stack restarts.
 - Prefer `waypointctl restart frontend` for frontend-only changes.
-- `start` returns once the services are healthy or have failed. With
-  `waypointd`, `restart` returns at once while the old services still read
-  healthy: wait on the `operation:` line of `status` before reading health (see
-  `references/lifecycle.md`).
+- With `waypointd`, `restart` returns before the work is done and the old
+  services still read healthy; poll as in `references/lifecycle.md`.
 - `restart` deploys the **checked-out branch**, not `main`; confirm the checkout
   is current first or a stale branch silently drops merged fixes.
 - `waypointctl logs` blocks like `tail -f` — never run it as a foreground step

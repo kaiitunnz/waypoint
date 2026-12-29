@@ -34,8 +34,7 @@ If the tree is dirty or not on `main`, stop and tell the user. Otherwise:
 git -C "$WAYPOINT_HOME" pull --ff-only origin main
 ```
 
-The restart installs changed backend and frontend packages itself. If
-`waypointctl/` changed, reinstall from source:
+If `waypointctl/` changed, reinstall from source:
 
 ```bash
 uv tool install "$WAYPOINT_HOME/waypointctl" --reinstall

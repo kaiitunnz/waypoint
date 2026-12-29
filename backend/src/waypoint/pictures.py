@@ -8,7 +8,9 @@ import asyncio
 import logging
 import math
 import os
+import struct
 import uuid
+import warnings
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -26,12 +28,15 @@ THUMBNAIL_SIZES = (256, 640, 1280)
 MIN_ASPECT = 0.42
 # The widest width over height a thumbnail shows; a wider picture is cut.
 MAX_ASPECT = 5.0
-# A picture with more pixels than this is never decoded.
+# A picture with more pixels than this is never opened, so never decoded.
 MAX_DECODE_PIXELS = 50_000_000
 
-# Pillow's own limit would also refuse to read a huge picture's header. Only
-# ``write_thumbnail`` decodes, under ``MAX_DECODE_PIXELS``.
-Image.MAX_IMAGE_PIXELS = None
+# Pillow refuses a picture of more than twice its limit. For a GIF or a WebP it
+# does so before opening allocates a frame or canvas of the size claimed, so this
+# limit must stay set.
+Image.MAX_IMAGE_PIXELS = MAX_DECODE_PIXELS // 2
+# Its warning for a picture it opens all the same, up to twice its limit.
+warnings.filterwarnings("ignore", category=Image.DecompressionBombWarning)
 
 # The only decoders untrusted bytes reach.
 _OPEN_FORMATS = ("PNG", "JPEG", "GIF", "WEBP", "BMP")
@@ -93,7 +98,8 @@ def replacing(path: Path) -> Iterator[Path]:
 
 def read_picture_info(data: bytes) -> PictureInfo | None:
     """The format and displayed size of a picture, from its header alone. None for
-    anything that is not one of the formats Waypoint reads."""
+    anything that is not one of the formats Waypoint reads, and for one with more
+    than ``MAX_DECODE_PIXELS`` pixels that is not a PNG."""
     try:
         with Image.open(BytesIO(data), formats=_OPEN_FORMATS) as image:
             width, height = image.size
@@ -101,8 +107,19 @@ def read_picture_info(data: bytes) -> PictureInfo | None:
                 width, height = height, width
             mime, extension = _FORMATS[image.format or ""]
             return PictureInfo(mime, extension, width, height)
+    except Image.DecompressionBombError:
+        return _read_png_header(data)
     except Exception:  # Pillow raises many types on a bad file
         return None
+
+
+def _read_png_header(data: bytes) -> PictureInfo | None:
+    """The size a PNG's first chunk claims, for one too large to open, as a long
+    screenshot is."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n") or data[12:16] != b"IHDR":
+        return None
+    width, height = struct.unpack_from(">II", data, 16)
+    return PictureInfo(*_FORMATS["PNG"], width, height)
 
 
 def write_thumbnail(source: Path, target: Path, size: int) -> bool:
@@ -112,8 +129,6 @@ def write_thumbnail(source: Path, target: Path, size: int) -> bool:
     try:
         with Image.open(source, formats=_OPEN_FORMATS) as image:
             width, height = image.size
-            if width * height > MAX_DECODE_PIXELS:
-                return False
             orientation = _orientation(image)
             shown = (height, width) if orientation in _SIDEWAYS else (width, height)
             scale = size / max(_shown_part(*shown))
@@ -133,8 +148,8 @@ def write_thumbnail(source: Path, target: Path, size: int) -> bool:
                 icc_profile=picture.info.get("icc_profile"),
             )
         return True
-    except UnidentifiedImageError:
-        # An SVG, say, is stored as an image and has no thumbnail.
+    except (UnidentifiedImageError, Image.DecompressionBombError):
+        # Stored all the same: an SVG, say, or a picture too large to open.
         return False
     except Exception:  # Pillow raises many types on a bad file
         log.warning("no thumbnail for %s", source, exc_info=True)

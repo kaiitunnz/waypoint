@@ -15,10 +15,12 @@ from picture_files import (
     SVG,
     animated,
     b64,
+    gif_claiming,
     halves,
     huge_png,
     picture,
     rotated,
+    webp_claiming,
 )
 from waypoint.attachments import AttachmentStore
 from waypoint.pictures import read_picture_info, write_thumbnail
@@ -75,6 +77,8 @@ def test_size_is_read_from_the_header_alone() -> None:
         (truncated, (300, 200)),
         (animated(30, 20), (30, 20)),
         (huge_png(60_000, 60_000), (60_000, 60_000)),
+        # A long screenshot: past the pixel limit, and real.
+        (huge_png(2880, 40_000), (2880, 40_000)),
     ):
         info = read_picture_info(data)
         assert info is not None
@@ -152,17 +156,44 @@ def test_no_thumbnail_for_what_cannot_be_decoded(tmp_path: Path, data: bytes) ->
     assert os.listdir(tmp_path) == ["source"]
 
 
-def test_a_format_without_thumbnails_is_refused_quietly(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    "data", [SVG, huge_png(2880, 40_000)], ids=["svg", "long-screenshot"]
+)
+def test_a_picture_without_thumbnails_is_refused_quietly(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, data: bytes
 ) -> None:
-    assert _thumbnail(tmp_path, SVG, 256) is None
+    assert _thumbnail(tmp_path, data, 256) is None
     assert not caplog.records
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        gif_claiming(20_000, 20_000),
+        gif_claiming(20_000, 20_000, disposal=3, transparent=True),
+        gif_claiming(8, 20_000),
+        webp_claiming(16_000),
+    ],
+    ids=["gif-cleared", "gif-restored", "gif-frame-past-screen", "webp-canvas"],
+)
+def test_a_picture_claiming_too_many_pixels_is_never_opened(
+    tmp_path: Path, data: bytes
+) -> None:
+    Image.core.reset_stats()
+
+    assert read_picture_info(data) is None
+    assert _thumbnail(tmp_path, data, 256) is None
+
+    # Pillow's own allocations, which ``tracemalloc`` does not see.
+    assert Image.core.get_stats()["allocated_blocks"] == 0
+
+
+@pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")
 def test_no_thumbnail_past_the_pixel_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("waypoint.pictures.MAX_DECODE_PIXELS", 400)
+    # Pillow refuses past twice its limit, here 400 pixels.
+    monkeypatch.setattr("PIL.Image.MAX_IMAGE_PIXELS", 200)
     assert _thumbnail(tmp_path, picture(20, 20), 256) is not None
     (tmp_path / "thumb.webp").unlink()
     assert _thumbnail(tmp_path, picture(21, 20), 256) is None

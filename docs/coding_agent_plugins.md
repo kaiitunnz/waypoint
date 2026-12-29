@@ -1448,10 +1448,12 @@ the session removes it. Its id is a digest of its content. One over
 is taken out of the event and not stored.
 
 `AttachmentSpec` carries `width` and `height`, as displayed, for a PNG, JPEG,
-GIF, WebP or BMP picture. Both come from the file's header, so a picture too
-large for a thumbnail, or cut short after its header, still has them (a
-truncated WebP does not). They are null for any other file, an unreadable one,
-and an attachment stored without them.
+GIF, WebP or BMP picture. Both come from the file's header, so a picture cut
+short after its header still has them (a truncated WebP does not). A picture of
+more than 50 million pixels is never opened. A PNG, such as a long screenshot,
+has the size its header claims; another format has none, and a file of one that
+an agent only opens is not attached. Width and height are also null for any
+other file, an unreadable one, and an attachment stored without them.
 `GET /api/sessions/{id}/attachments/{aid}/thumbnail?size=256|640|1280&token=…`
 serves a WebP of the picture's first frame: the part whose width over height
 lies within 0.42 and 5, cut from the top left, its longest side at most `size`

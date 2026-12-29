@@ -308,6 +308,10 @@ export interface AttachmentSpec {
   size: number;
   kind: AttachmentKind;
   origin?: AttachmentOrigin | null;
+  // A picture's pixels as displayed; absent for another file, one the server could not read and one
+  // stored without them.
+  width?: number | null;
+  height?: number | null;
 }
 
 // A session-stored attachment as returned by the list endpoint: the spec plus

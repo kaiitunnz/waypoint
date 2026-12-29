@@ -66,7 +66,10 @@ class ToolPictures:
         metadata.clear()
         metadata.update(split.metadata)
         if _keeps_pictures(kind):
-            metadata["capture_pictures"] = split.pictures
+            metadata["capture_pictures"] = [
+                *metadata.get("capture_pictures", []),
+                *split.pictures,
+            ]
         return split.text
 
     async def serve(

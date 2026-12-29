@@ -5636,7 +5636,7 @@ class SessionRuntime:
         try:
             events = await reader()
             for event in events:
-                event.text = await self._capture(
+                event.text, _ = await self._capture(
                     session_id, event.kind, event.text, event.metadata
                 )
         except Exception:
@@ -6552,7 +6552,14 @@ class SessionRuntime:
         status: SessionStatus | None,
     ) -> None:
         """``status=None`` keeps the session's status as stored at insert time."""
-        text = await self._capture(session_id, kind, text, metadata)
+        text, waited = await self._capture(session_id, kind, text, metadata)
+        if waited:
+            # The session can have been deleted, or have exited, meanwhile.
+            if (session := self.storage.get_session(session_id)) is None:
+                self.attachments.discard(session_id)
+                return
+            if session.status == SessionStatus.EXITED:
+                status = None
         status, awaiting = self.questions.settle_idle(
             session_id, status, metadata.get("tool_use_id")
         )
@@ -6599,11 +6606,13 @@ class SessionRuntime:
         kind: EventKind,
         text: str,
         metadata: dict[str, Any],
-    ) -> str:
-        """Take the pictures out of a new event, run the sinks of its transient
-        ``capture_*`` keys, and return its text."""
+    ) -> tuple[str, bool]:
+        """Take the pictures out of a new event and run the sinks of its transient
+        ``capture_*`` keys. Returns the event's text, and whether a sink ran, so
+        that the call may have waited."""
         text = self.tool_pictures.take(session_id, kind, text, metadata)
         origin = _capture_origin(metadata.pop("capture_origin", None))
+        waited = False
         for key, sink in (
             ("capture_host_files", self._capture_host_files),
             ("capture_host_text", self._capture_host_text),
@@ -6614,7 +6623,8 @@ class SessionRuntime:
             raw = metadata.pop(key, None)
             if isinstance(raw, list) and raw:
                 await sink(session_id, raw, metadata, origin)
-        return text
+                waited = True
+        return text, waited
 
     async def clone_transcript(
         self, source_session_id: str, target_session_id: str

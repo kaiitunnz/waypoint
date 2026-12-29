@@ -31,7 +31,9 @@ def _runtime(
         inline_capture_max_bytes=inline_capture_max_bytes,
     )
     if session is ...:
-        session = SimpleNamespace(worktree_path=None, cwd=str(tmp_path))
+        session = SimpleNamespace(
+            worktree_path=None, cwd=str(tmp_path), status=SessionStatus.RUNNING
+        )
     runtime.storage = SimpleNamespace(get_session=lambda _sid: session)
     runtime.tool_pictures = ToolPictures(
         runtime.storage, BackendRegistry(), runtime.attachments, runtime.settings
@@ -51,8 +53,11 @@ def _emit_runtime(tmp_path: Path) -> tuple[Any, list[EventRecord]]:
     async def _publish(_event: EventRecord) -> None:
         return None
 
+    session = SimpleNamespace(
+        worktree_path=None, cwd=str(tmp_path), status=SessionStatus.RUNNING
+    )
     runtime.storage = SimpleNamespace(
-        get_session=lambda _sid: SimpleNamespace(worktree_path=None, cwd=str(tmp_path)),
+        get_session=lambda _sid: session,
         next_sequence=lambda _sid: 1,
         append_event=_append,
     )

@@ -4,6 +4,7 @@ every path that produces or serves them."""
 import asyncio
 import errno
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,7 @@ from waypoint.backends.codex.adapter import (
 from waypoint.backends.codex.history import turns_to_events
 from waypoint.backends.codex.pictures import split_result_pictures as split_codex
 from waypoint.backends.opencode import normalize as opencode
-from waypoint.backends.pictures import data_url_picture
+from waypoint.backends.pictures import InlinePicture, data_url_picture
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     EventKind,
@@ -550,6 +551,125 @@ async def test_an_opencode_picture_is_attached(tmp_path: Path) -> None:
     _assert_pictures(runtime, "s1", event, (1200, 800))
 
 
+@pytest.mark.asyncio
+async def test_an_imported_opencode_history_keeps_no_picture_bytes(
+    tmp_path: Path,
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path, backend="opencode")
+    tool = {
+        "type": "tool",
+        "id": "c1",
+        "name": "read",
+        "state": {
+            "status": "completed",
+            "input": {"filePath": "a.png"},
+            "content": [{"type": "file", "uri": DATA_URL, "name": "a.png"}],
+        },
+    }
+    message = {"type": "assistant", "id": "msg_1", "content": [tool]}
+
+    async def read() -> list[EventRecord]:
+        return [
+            EventRecord(
+                session_id="s1",
+                ts=ts,
+                kind=kind,
+                text=text,
+                metadata=metadata,
+                sequence=0,
+            )
+            for ts, kind, text, metadata in opencode.historical_events_from_messages(
+                [message]
+            )
+        ]
+
+    await runtime.seed_thread_history("s1", read, enabled=True)
+
+    events = _stored(runtime)
+    _assert_clean(events)
+    (result,) = [e for e in events if e.kind == EventKind.TOOL_RESULT]
+    _assert_pictures(runtime, "s1", result, (1200, 800))
+
+
+@pytest.mark.asyncio
+async def test_tagged_pictures_and_payload_pictures_are_both_kept(
+    tmp_path: Path,
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+    metadata = {
+        "payload": _tool_result([_image_block(SHOT)]),
+        "capture_pictures": [InlinePicture(b64(OTHER), "image/jpeg")],
+    }
+
+    await runtime._emit_adapter_event(
+        "s1", EventKind.TOOL_RESULT, "old", metadata, None
+    )
+
+    (event,) = _stored(runtime)
+    _assert_pictures(runtime, "s1", event, (40, 30), (1200, 800))
+
+
+# ─── a session that ends while a picture is saved ───
+
+
+async def _emit_while_it_ends(
+    runtime: SessionRuntime,
+    monkeypatch: pytest.MonkeyPatch,
+    end: Callable[[str], object],
+) -> None:
+    """Emit a running tool result with a picture, ``end`` acting as it is saved."""
+    save = runtime.tool_pictures.save
+
+    def ending(session_id: str, pictures: list[InlinePicture]) -> Any:
+        end(session_id)
+        return save(session_id, pictures)
+
+    monkeypatch.setattr(runtime.tool_pictures, "save", ending)
+    await runtime._emit_adapter_event(
+        "s1",
+        EventKind.TOOL_RESULT,
+        "old",
+        {"payload": _tool_result([_image_block(SHOT)])},
+        SessionStatus.RUNNING,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_result_saved_after_its_session_exited_leaves_it_exited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+
+    await _emit_while_it_ends(
+        runtime,
+        monkeypatch,
+        lambda session_id: runtime.storage.update_session(
+            session_id, status=SessionStatus.EXITED
+        ),
+    )
+
+    assert runtime.get_session("s1").status == SessionStatus.EXITED
+    (event,) = _stored(runtime)
+    assert "status" not in event.metadata
+    _assert_pictures(runtime, "s1", event, (1200, 800))
+
+
+@pytest.mark.asyncio
+async def test_a_result_saved_after_its_session_was_deleted_is_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, runtime, _ = _app(tmp_path)
+    _session(runtime, tmp_path)
+
+    await _emit_while_it_ends(runtime, monkeypatch, runtime.storage.delete_session)
+
+    assert _stored(runtime) == []
+    assert not (runtime.settings.attachments_dir / "s1").exists()
+
+
 # ─── what a client gets ───
 
 
@@ -640,6 +760,33 @@ async def test_a_stored_task_list_is_served_without_picture_bytes(
 
     assert response.json()["latest_todo"] is not None
     assert b64(SHOT) not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stored",
+    [None, "prt_1", ["prt_1"], [{"id": {"not": "hashable"}}]],
+    ids=["null", "string", "list-of-string", "odd-id"],
+)
+async def test_an_odd_stored_attachment_value_does_not_fail_the_page(
+    tmp_path: Path, stored: Any
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path)
+    _append(
+        runtime,
+        EventKind.TOOL_RESULT,
+        "old",
+        {"payload": _tool_result([_image_block(SHOT)]), "attachments": stored},
+    )
+
+    (served,) = await _served(app, token)
+
+    _assert_clean([served])
+    *kept, added = served.metadata["attachments"]
+    # A list keeps its entries; anything else gives way.
+    assert kept == (stored if isinstance(stored, list) else [])
+    assert added["origin"] == "tool_result"
 
 
 @pytest.mark.asyncio

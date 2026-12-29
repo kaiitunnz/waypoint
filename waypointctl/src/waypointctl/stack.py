@@ -380,8 +380,8 @@ class WaypointStack:
                 log(stream, line)
 
         with ThreadPoolExecutor(max_workers=len(calls)) as pool:
-            futures = [pool.submit(call, synced_log) for call in calls]
             try:
+                futures = [pool.submit(call, synced_log) for call in calls]
                 return tuple(f.result() for f in futures)
             except BaseException:
                 # Leaving the pool waits for the calls, so tell them to end first.

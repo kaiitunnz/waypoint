@@ -64,6 +64,3 @@ trusting any flag list reproduced in this skill.
 - Never try to delete or terminate the personal assistant through generic
   session endpoints; it is a protected singleton.
 - When reporting status, include concrete session ids and current statuses.
-- A file outside a session's working directory is invisible in that session's
-  file explorer. To show it to the human, `sessions post-files` it into your chat
-  (`references/artifacts.md`).

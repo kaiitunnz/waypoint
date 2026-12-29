@@ -1,6 +1,7 @@
 """A picture stored before sizes were recorded is served with its size, read from
 its file once."""
 
+import errno
 import json
 import os
 from collections.abc import Iterator
@@ -14,6 +15,7 @@ import pytest
 
 from picture_files import SVG, picture, rotated
 from waypoint.api import create_app
+from waypoint.attachments import AttachmentStore, PictureSize
 from waypoint.pictures import PictureInfo, read_picture_info, replacing
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
@@ -202,6 +204,54 @@ async def test_a_missing_file_leaves_its_spec(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_read_that_fails_is_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, runtime, token = _app(tmp_path)
+    spec = _old_upload(runtime, picture(30, 20))
+    _post(runtime, spec)
+
+    def failing(_source: Any) -> PictureInfo | None:
+        raise OSError(errno.EIO, "read failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("waypoint.attachments.read_picture_info", failing)
+        assert await _served(app, token) == [[spec]]
+
+    assert _sizes(await _served(app, token)) == [(30, 20)]
+
+
+def test_deleting_all_files_takes_each_sidecar_after_its_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = AttachmentStore(tmp_path)
+    specs = [
+        store.save("s1", data=b"x", filename=f"{at}.png", content_type="image/png")
+        for at in range(2)
+    ]
+    blobs = {f"{spec.id}.json": tmp_path / "s1" / spec.filename for spec in specs}
+    left_behind: list[bool] = []
+    unlink = Path.unlink
+
+    def watching(path: Path, missing_ok: bool = False) -> None:
+        if blob := blobs.get(path.name):
+            left_behind.append(blob.exists())
+        unlink(path, missing_ok)
+
+    iterdir = Path.iterdir
+
+    def sidecars_first(path: Path) -> Iterator[Path]:
+        # The order a file system may list them in, at its worst.
+        return iter(sorted(iterdir(path), key=lambda child: child.suffix != ".json"))
+
+    monkeypatch.setattr(Path, "unlink", watching)
+    monkeypatch.setattr(Path, "iterdir", sidecars_first)
+    store.discard_files("s1")
+
+    assert left_behind == [False] * len(specs)
+
+
+@pytest.mark.asyncio
 async def test_a_missing_file_costs_none_of_the_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -282,7 +332,7 @@ async def test_a_session_deleted_while_it_is_sized_leaves_no_files(
     events = runtime.storage.list_events("s1")
     sizes = runtime.attachments.picture_sizes
 
-    def then_delete(*args: Any) -> dict[str, tuple[int, int]]:
+    def then_delete(*args: Any) -> dict[str, PictureSize]:
         runtime.storage.delete_session("s1")
         return sizes(*args)
 

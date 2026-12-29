@@ -8,7 +8,7 @@ import asyncio
 from collections.abc import Iterator, Mapping
 from typing import Any, TypeGuard
 
-from waypoint.attachments import AttachmentStore
+from waypoint.attachments import AttachmentStore, PictureSize
 from waypoint.schemas import AttachmentKind, EventRecord, EventsPageResponse
 from waypoint.storage import Storage
 from waypoint.tool_pictures import ToolPictures
@@ -82,14 +82,12 @@ def _unsized_pictures(event: EventRecord) -> Iterator[dict[str, Any]]:
         yield from filter(_is_unsized_picture, listed)
 
 
-def _with_sizes(
-    event: EventRecord, sizes: Mapping[str, tuple[int, int]]
-) -> EventRecord:
+def _with_sizes(event: EventRecord, sizes: Mapping[str, PictureSize]) -> EventRecord:
     if not any(entry["id"] in sizes for entry in _unsized_pictures(event)):
         return event
     attachments = [
         (
-            {**entry, "width": sizes[entry["id"]][0], "height": sizes[entry["id"]][1]}
+            {**entry, **sizes[entry["id"]]._asdict()}
             if _is_unsized_picture(entry) and entry["id"] in sizes
             else entry
         )

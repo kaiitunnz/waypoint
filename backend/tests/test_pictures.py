@@ -87,6 +87,15 @@ def test_size_is_read_from_the_header_alone() -> None:
         assert read_picture_info(BytesIO(data)) == info
 
 
+def test_a_read_that_fails_is_not_taken_for_no_picture() -> None:
+    class Failing(BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            raise OSError(errno.EIO, "read failed")
+
+    with pytest.raises(OSError):
+        read_picture_info(Failing(picture(4, 4)))
+
+
 @pytest.mark.parametrize("data", [b"", b"not a picture", SVG, picture(4, 4)[:12]])
 def test_bytes_that_are_no_picture_have_no_size(data: bytes) -> None:
     assert read_picture_info(data) is None

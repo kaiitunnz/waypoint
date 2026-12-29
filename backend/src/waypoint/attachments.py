@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from waypoint.pictures import (
     THUMBNAIL_SIZES,
@@ -76,6 +76,12 @@ def _kind_for(mime: str) -> AttachmentKind:
     if mime.startswith(_IMAGE_MIME_PREFIX):
         return AttachmentKind.IMAGE
     return AttachmentKind.FILE
+
+
+class PictureSize(NamedTuple):
+    # Pixels as displayed.
+    width: int
+    height: int
 
 
 @dataclass(frozen=True)
@@ -201,6 +207,10 @@ def _record_size(sidecar: Path, recorded: dict[str, Any], blob: Path) -> dict[st
     if not blob.is_file():
         sidecar.unlink(missing_ok=True)
     return sized
+
+
+def _is_sidecar(path: Path) -> bool:
+    return path.suffix == ".json" and _ATTACHMENT_ID.fullmatch(path.stem) is not None
 
 
 def _find_sidecar(session_dir: Path, attachment_id: str) -> Path | None:
@@ -375,13 +385,12 @@ class AttachmentStore:
 
     def picture_sizes(
         self, session_id: str, attachment_ids: Sequence[str], max_reads: int
-    ) -> dict[str, tuple[int, int]]:
-        """The size, in pixels as displayed, of each of ``attachment_ids`` that has
-        one. A sidecar written without sizes has its picture's header read and
+    ) -> dict[str, PictureSize]:
+        """The size of each of ``attachment_ids`` that has one. A sidecar written without sizes has its picture's header read and
         keeps what that gave, so each is read once; at most ``max_reads`` are, in
         the order given. Blocking."""
         session_dir = self._session_dir(session_id)
-        sizes: dict[str, tuple[int, int]] = {}
+        sizes: dict[str, PictureSize] = {}
         for attachment_id in dict.fromkeys(attachment_ids):
             if not _ATTACHMENT_ID.fullmatch(attachment_id):
                 continue
@@ -407,7 +416,7 @@ class AttachmentStore:
                 continue
             width, height = recorded.get("width"), recorded.get("height")
             if isinstance(width, int) and isinstance(height, int):
-                sizes[attachment_id] = (width, height)
+                sizes[attachment_id] = PictureSize(width, height)
         return sizes
 
     def cached_thumbnail(
@@ -775,7 +784,10 @@ class AttachmentStore:
         """Remove every file of the session, keeping the pictures its transcript
         shows. Best-effort; never raises."""
         with suppress(OSError):
-            for child in self._session_dir(session_id).iterdir():
+            # Sidecars last, so that one written back meanwhile finds its file gone.
+            for child in sorted(
+                self._session_dir(session_id).iterdir(), key=_is_sidecar
+            ):
                 if child.name == _PICTURES_DIR:
                     continue
                 if child.is_dir():

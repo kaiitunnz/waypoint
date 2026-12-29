@@ -99,7 +99,8 @@ def replacing(path: Path) -> Iterator[Path]:
 def read_picture_info(source: bytes | BinaryIO) -> PictureInfo | None:
     """The format and displayed size of a picture, from its header alone. None for
     anything that is not one of the formats Waypoint reads, and for one with more
-    than ``MAX_DECODE_PIXELS`` pixels that is not a PNG."""
+    than ``MAX_DECODE_PIXELS`` pixels that is not a PNG. A read of ``source`` that
+    fails raises its ``OSError``."""
     stream = BytesIO(source) if isinstance(source, bytes) else source
     try:
         with Image.open(stream, formats=_OPEN_FORMATS) as image:
@@ -111,6 +112,11 @@ def read_picture_info(source: bytes | BinaryIO) -> PictureInfo | None:
     except Image.DecompressionBombError:
         stream.seek(0)
         return _read_png_header(stream.read(24))
+    except OSError as exc:
+        # Pillow's own, on a bad file, carry no error number.
+        if exc.errno is not None:
+            raise
+        return None
     except Exception:  # Pillow raises many types on a bad file
         return None
 

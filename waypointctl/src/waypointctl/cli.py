@@ -420,8 +420,8 @@ def daemon_start(ctx: typer.Context) -> None:
     typer.echo("waypointd started")
 
 
-# Graceful shutdown joins deferred workers (up to WORKER_SHUTDOWN_GRACE_SECONDS
-# = 30s) before unlinking its socket/pid, so allow comfortably more than that.
+# Shutdown cancels a running operation, then waits for the workers before
+# unlinking its socket/pid, so allow more than WORKER_SHUTDOWN_GRACE_SECONDS.
 _DAEMON_STOP_TIMEOUT_SECONDS = 35.0
 
 

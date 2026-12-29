@@ -22,7 +22,7 @@ from typing import NamedTuple
 
 from waypointctl import frontend_build, frontend_install
 from waypointctl.config import StackConfig
-from waypointctl.procgroup import terminate_group
+from waypointctl.procgroup import popen_logged, terminate_group
 from waypointctl.services import LogFn, emit_recent_log
 from waypointctl.workspace import (
     APP_DIRS,
@@ -32,15 +32,16 @@ from waypointctl.workspace import (
 )
 
 STAGE_PREFIX = ".waypoint-stage-"
-# How an operation's token, in the name of every folder it makes, reads.
+# The token in the name of every folder one operation makes.
 _TOKEN = r"\d+-[0-9a-f]{6}"
 _ROOT_FILES = ("package.json", ROOT_LOCKFILE, ".npmrc")
 # What a build takes from the last one in `.next/cache`: the type check's
 # incremental state and the keys built into pages. Turbopack's cache there is
 # tied to the folder it was built in, which is new every time.
 _BUILD_STATE = (".tsbuildinfo", ".rscinfo", ".previewinfo")
-# A checkout that changes while it is being prepared is prepared again.
+# Passes `prepare` makes over a checkout that keeps changing.
 _ATTEMPTS = 3
+# How often a running command checks for cancellation.
 _POLL_SECONDS = 0.2
 # Two of these can meet on one folder, so what is already gone is not an error.
 # The folder's own `.gitignore` goes last, and only once the rest has, so git
@@ -88,17 +89,7 @@ class Runner:
         self, argv: list[str], *, cwd: Path, env: dict[str, str], log_path: Path
     ) -> int:
         self.check()
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("a", encoding="utf-8") as log_file:
-            proc = subprocess.Popen(
-                argv,
-                cwd=cwd,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=log_file,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+        proc = popen_logged(argv, cwd=cwd, env=env, log_path=log_path)
         try:
             while True:
                 try:
@@ -151,6 +142,7 @@ class Stage:
         return self.root / "old" / str(self._replaced)
 
     def folders(self) -> list[Path]:
+        """Every folder this operation may have made."""
         return [*self._roots, self.env_next, self.env_old]
 
 
@@ -162,8 +154,23 @@ def backend_env_dir(config: StackConfig) -> Path:
     return env.resolve() if env.is_symlink() else env
 
 
-def leftovers(config: StackConfig) -> list[Path]:
-    """Folders of earlier operations. Only the operation lock's holder may ask."""
+@contextlib.contextmanager
+def open_stage(config: StackConfig) -> Iterator[Stage]:
+    """A stage for one operation, deleted on exit along with earlier ones.
+
+    Only the operation lock's holder may open one.
+    """
+    stage = Stage(config)
+    earlier = _leftovers(config)
+    try:
+        yield stage
+    finally:
+        # Last, so deleting does not compete for the disk with the preparation
+        # or the start.
+        discard([*earlier, *stage.folders()])
+
+
+def _leftovers(config: StackConfig) -> list[Path]:
     env = backend_env_dir(config)
     return [
         *_named(config.home, rf"{re.escape(STAGE_PREFIX)}{_TOKEN}-\d+"),
@@ -195,7 +202,7 @@ def discard(paths: Sequence[Path]) -> None:
 class Artifact:
     """Something a service needs made before it can start on the checkout."""
 
-    # Names the artifact, once however many services need it.
+    # Identifies the artifact, however many services need it.
     key: str
 
     def __init__(self, config: StackConfig, stage: Stage, log_path: Path) -> None:
@@ -270,8 +277,8 @@ class BackendPackages(Install):
         rc = 0
         if not env.exists():
             rc = self._uv(runner, ["venv", "--relocatable", str(env)], env)
-        # Not --frozen: `uv run` and the check above both lock a changed project.
-        # Bytecode is compiled here rather than during the start.
+        # Not --frozen, so a changed project is locked here, as `uv run` would.
+        # Compiling bytecode here keeps it out of the start's health deadline.
         rc = rc or self._uv(runner, ["sync", "--compile-bytecode"], env)
         return f"backend dependency install exited with {rc}" if rc else None
 
@@ -301,7 +308,7 @@ class FrontendPackages(Install):
 
     def __init__(self, config: StackConfig, stage: Stage, log_path: Path) -> None:
         super().__init__(config, stage, log_path)
-        # When the manifests of the staged install were copied.
+        # When the staged install's manifests were copied; None until one succeeds.
         self.installed_at: float | None = None
 
     def skip_message(self) -> str:
@@ -386,7 +393,7 @@ class AppBuild(Artifact):
 
     def is_stale(self, runner: Runner) -> bool:
         staged = self._staged
-        # A build made with the packages being replaced never starts on the new.
+        # Newly installed packages need a new build, however fresh the live one is.
         if staged is None and self.packages.installed_at is not None:
             return True
         until = None
@@ -452,23 +459,22 @@ def prepare(
     report: Callable[[str], None],
     log: LogFn,
 ) -> dict[str, str]:
-    """Make everything stale among ``artifacts``; returns why each one failed.
+    """Prepare whatever is stale among ``artifacts``; returns why each one failed.
 
-    Ends with a pass that finds nothing stale, so a checkout that changed while a
-    command ran is prepared again.
+    Passes repeat until one finds nothing stale, so a checkout that changed while a
+    command ran is prepared again. What is still stale after ``_ATTEMPTS`` fails.
     """
     installs = [a for a in artifacts if isinstance(a, Install)]
     builds = [a for a in artifacts if isinstance(a, AppBuild)]
     failed: dict[str, str] = {}
-    first = True
-    for _ in range(_ATTEMPTS):
+    for attempt in range(_ATTEMPTS):
         prepared = False
         for install in installs:
             if install.key in failed:
                 continue
             with _recording(failed, install):
                 if not install.is_stale(runner):
-                    if first:
+                    if attempt == 0:
                         log("stdout", install.skip_message())
                     continue
                 prepared = True
@@ -478,15 +484,14 @@ def prepare(
                     emit_recent_log(install.log_path, log)
 
         stale: list[AppBuild] = []
+        fail_builds_of_failed_packages(artifacts, failed)
         for build in builds:
-            if build.packages.key in failed:
-                failed[build.key] = failed[build.packages.key]
             if build.key in failed:
                 continue
             with _recording(failed, build):
                 if build.is_stale(runner):
                     stale.append(build)
-                elif first:
+                elif attempt == 0:
                     log("stdout", f"{build.name} build up to date, skipping rebuild")
         if stale:
             prepared = True
@@ -496,7 +501,6 @@ def prepare(
 
         if not prepared:
             return failed
-        first = False
 
     for artifact in artifacts:
         if artifact.key in failed:
@@ -507,11 +511,19 @@ def prepare(
                     f"{artifact.key} still out of date after {_ATTEMPTS} attempts; "
                     "the checkout may be changing"
                 )
-    # Packages that fail on this last look take the builds made on them along.
-    for build in builds:
-        if build.packages.key in failed:
-            failed.setdefault(build.key, failed[build.packages.key])
+    fail_builds_of_failed_packages(artifacts, failed)
     return failed
+
+
+def fail_builds_of_failed_packages(
+    artifacts: Sequence[Artifact], failed: dict[str, str]
+) -> None:
+    """Fail every build whose packages failed: it is not used without them."""
+    for artifact in artifacts:
+        if isinstance(artifact, AppBuild) and (
+            why := failed.get(artifact.packages.key)
+        ):
+            failed.setdefault(artifact.key, why)
 
 
 @contextlib.contextmanager
@@ -640,8 +652,7 @@ def _link_live_packages(home: Path, root: Path, names: Sequence[str]) -> None:
     """Resolve the staged copy's imports with the checkout's installed packages.
 
     Module resolution walks up from the stage into the checkout's
-    ``node_modules``. Only the workspace's own packages must resolve to their
-    staged copies instead.
+    ``node_modules``. The workspace's own packages resolve to their staged copies.
     """
     for name in names:
         installed = home / name / "node_modules"
@@ -658,12 +669,13 @@ def _link_live_packages(home: Path, root: Path, names: Sequence[str]) -> None:
 
 def _repoint_links(next_dir: Path, root: Path, home: Path) -> None:
     # A build's relative links are made for the stage's depth, not the app's.
+    real_root = os.path.realpath(root)
     for path in next_dir.rglob("*"):
         if not path.is_symlink():
             continue
         target = Path(os.path.realpath(path))
-        if target.is_relative_to(os.path.realpath(root)):
-            target = home / target.relative_to(os.path.realpath(root))
+        if target.is_relative_to(real_root):
+            target = home / target.relative_to(real_root)
         final_parent = home / path.parent.relative_to(root)
         path.unlink()
         path.symlink_to(os.path.relpath(target, final_parent))

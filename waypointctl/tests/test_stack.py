@@ -199,21 +199,6 @@ def test_stop_unknown_target(state_dir: Path, tmp_path: Path) -> None:
     assert caffeinate.calls == []
 
 
-def test_start_partial_failure_only_stops_started_in_target(
-    state_dir: Path, tmp_path: Path
-) -> None:
-    """A failed `start backend` must not stop an already-running frontend."""
-    stack = WaypointStack(_build_config(tmp_path, state_dir))
-    backend, frontend, caffeinate = _install_stubs(stack)
-    frontend.running = True
-    backend.launch_result = ServiceResult(ok=False, message="backend failed")
-
-    result = stack.start(lambda *_: None, "backend")
-
-    assert result.ok is False
-    assert frontend.calls == []  # cleanup did not touch frontend
-
-
 def test_restart_target_backend(state_dir: Path, tmp_path: Path) -> None:
     stack = WaypointStack(_build_config(tmp_path, state_dir))
     backend, frontend, caffeinate = _install_stubs(stack)

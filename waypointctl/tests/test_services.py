@@ -180,7 +180,7 @@ def _frontend(
 
 
 def _start(
-    service: services.ManagedService, log: services.LogFn = lambda *_: None
+    service: services.HttpService, log: services.LogFn = lambda *_: None
 ) -> services.ServiceResult:
     """Launch ``service`` and wait for it, as the stack does."""
     outcome = service.launch(log)
@@ -513,6 +513,7 @@ def test_a_service_starts_although_another_process_holds_its_pid(
             assert isinstance(service, services.CaffeinateService)
             assert service.start(lambda *_: None).ok
         else:
+            assert isinstance(service, services.HttpService)
             assert _start(service).ok
 
         assert not any(has_exited(pid) for pid in group)

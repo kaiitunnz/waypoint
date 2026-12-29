@@ -1,4 +1,5 @@
 import contextlib
+import functools
 import signal
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -14,6 +15,7 @@ from waypointctl.services import (
     BackendService,
     CaffeinateService,
     FrontendService,
+    HttpService,
     LogFn,
     ManagedService,
     ServiceResult,
@@ -40,7 +42,7 @@ class WaypointStack:
             port=config.frontend_preview_port,
         )
         self.caffeinate = CaffeinateService(config)
-        # Set when this process is shutting down, to end a preparation.
+        # Set when this process is shutting down, to cancel a running operation.
         self.cancel = threading.Event()
         # Held while this process runs a start or restart.
         self.busy = threading.Lock()
@@ -55,7 +57,7 @@ class WaypointStack:
         return (self.frontend,)
 
     @property
-    def services(self) -> tuple[ManagedService, ...]:
+    def services(self) -> tuple[HttpService, ...]:
         return (self.backend, *self.frontends)
 
     def begin(self, action: str, target: str) -> Operation:
@@ -91,8 +93,12 @@ class WaypointStack:
         Closing the returned handle releases the lock.
         """
         claim = operation.hold_services()
-        record = operation.running_record()
-        if record is not None and self._names(record.target) & self._names(target):
+        record = operation.current_record()
+        if (
+            record is not None
+            and not record.ended
+            and self._names(record.target) & self._names(target)
+        ):
             operation.request_cancel(f"stop {target or 'all'}")
         if target in {"all", ""}:
             operation.clear_ended()
@@ -116,7 +122,7 @@ class WaypointStack:
             return None
         return preview.conflict()
 
-    def select(self, target: str) -> tuple[ManagedService, ...] | None:
+    def select(self, target: str) -> tuple[HttpService, ...] | None:
         match target:
             case "backend":
                 return (self.backend,)
@@ -159,33 +165,17 @@ class WaypointStack:
                 return ServiceResult(ok=False, message=str(exc))
         failure: str | None = "interrupted"
         try:
-            with self.busy:
-                result = self._run(held, target, log, restart=restart)
+            with self.busy, staging.open_stage(self.config) as stage:
+                result = self._run(held, stage, target, log, restart=restart)
             failure = None if result.ok else result.message
             return result
         except Exception as exc:
             failure = str(exc) or type(exc).__name__
             raise
         finally:
-            # A full stop asked for nothing to be left, this included.
-            if held.cancelled_by() == "stop all":
-                held.forget()
-            else:
-                held.finish(failure)
+            held.finish(failure)
 
     def _run(
-        self, held: Operation, target: str, log: LogFn, *, restart: bool
-    ) -> ServiceResult:
-        stage = staging.Stage(self.config)
-        leftovers = staging.leftovers(self.config)
-        try:
-            return self._prepare_and_start(held, stage, target, log, restart=restart)
-        finally:
-            # After the services are up, so that nothing competes with their start
-            # or the preparation for the disk.
-            staging.discard([*leftovers, *stage.folders()])
-
-    def _prepare_and_start(
         self,
         held: Operation,
         stage: staging.Stage,
@@ -212,12 +202,8 @@ class WaypointStack:
         try:
             unmade = staging.prepare(artifacts, runner, held.phase, log)
             if conflict := self._live_sibling(artifacts, stopping):
-                # What was built with the new packages goes unused with them.
-                unmade.update(
-                    (a.key, conflict)
-                    for a in artifacts
-                    if isinstance(a, staging.FrontendPackages | staging.AppBuild)
-                )
+                unmade[staging.FrontendPackages.key] = conflict
+                staging.fail_builds_of_failed_packages(artifacts, unmade)
             for message in dict.fromkeys(unmade.values()):
                 log("stderr", message)
             if restart and unmade:
@@ -258,18 +244,23 @@ class WaypointStack:
                 ok=False, message=f"cancelled by {held.cancelled_by()}"
             )
 
-        waits: list[Callable[[LogFn], ServiceResult]] = []
-        starting: list[str] = []
+        abandoned = threading.Event()
+        waits: dict[str, Callable[[LogFn], ServiceResult]] = {}
         for svc, outcome in launches.items():
             if isinstance(outcome, ServiceResult):
                 results.append(outcome)
             else:
-                starting.append(svc.name)
-                waits.append(_wait(svc, outcome, held.cancelled_by))
+                waits[svc.name] = functools.partial(
+                    svc.wait_ready,
+                    pid=outcome,
+                    cancelled=lambda: abandoned.is_set() or held.cancelled_by(),
+                )
         if waits:
-            what = starting[0] if len(starting) == 1 else "the services"
+            what = next(iter(waits)) if len(waits) == 1 else "the services"
             held.phase(f"waiting for {what} to be healthy")
-            results.extend(self._parallel(waits, log))
+            results.extend(
+                self._parallel(list(waits.values()), log, abort=abandoned.set)
+            )
         self._emit_status(log)
 
         failed = [ServiceResult(ok=False, message=m) for m in failures.values()]
@@ -279,7 +270,7 @@ class WaypointStack:
         return outcome
 
     def _preflight(
-        self, svc: ManagedService, stopping: Sequence[ManagedService]
+        self, svc: HttpService, stopping: Sequence[ManagedService]
     ) -> str | None:
         """Why ``svc`` cannot start at all, before anything is prepared for it."""
         if message := svc.port_taken():
@@ -291,7 +282,7 @@ class WaypointStack:
         return None
 
     def _artifacts(
-        self, stage: staging.Stage, services: Sequence[ManagedService]
+        self, stage: staging.Stage, services: Sequence[HttpService]
     ) -> dict[str, list[staging.Artifact]]:
         """What each of ``services`` needs prepared, by service name."""
         needs: dict[str, list[staging.Artifact]] = {}
@@ -356,7 +347,7 @@ class WaypointStack:
         return ServiceResult(ok=False, message=message)
 
     def _launch(
-        self, svc: ManagedService, log: LogFn, keep_log_from: int
+        self, svc: HttpService, log: LogFn, keep_log_from: int
     ) -> int | ServiceResult:
         try:
             return svc.launch(log, keep_log_from=keep_log_from)
@@ -376,7 +367,11 @@ class WaypointStack:
         return {svc.name for svc in self.select(target) or ()}
 
     def _parallel(
-        self, calls: Sequence[Callable[[LogFn], ServiceResult]], log: LogFn
+        self,
+        calls: Sequence[Callable[[LogFn], ServiceResult]],
+        log: LogFn,
+        *,
+        abort: Callable[[], object] = lambda: None,
     ) -> tuple[ServiceResult, ...]:
         log_lock = threading.Lock()
 
@@ -386,13 +381,12 @@ class WaypointStack:
 
         with ThreadPoolExecutor(max_workers=len(calls)) as pool:
             futures = [pool.submit(call, synced_log) for call in calls]
-            return tuple(f.result() for f in futures)
-
-
-def _wait(
-    svc: ManagedService, pid: int, cancelled: Callable[[], object]
-) -> Callable[[LogFn], ServiceResult]:
-    return lambda log: svc.wait_ready(log, pid, cancelled)
+            try:
+                return tuple(f.result() for f in futures)
+            except BaseException:
+                # Leaving the pool waits for the calls, so tell them to end first.
+                abort()
+                raise
 
 
 @contextlib.contextmanager

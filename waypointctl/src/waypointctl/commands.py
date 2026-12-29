@@ -36,10 +36,10 @@ def run_action(
 def claim_action(
     stack: WaypointStack, action: str, target: str
 ) -> Callable[[LogFn], ServiceResult]:
-    """Take what ``action`` needs before answering for it; the returned call does it.
+    """Claim the lock ``action`` needs; the returned call performs it.
 
-    Raises `OperationBusy` for a start or restart while another runs, so a front
-    door refuses before it acknowledges.
+    Raises `OperationBusy` for a start or restart while another runs, so a caller
+    can refuse before it acknowledges.
     """
     if action == "stop":
         claim = stack.claim_stop(target)

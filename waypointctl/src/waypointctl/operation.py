@@ -34,7 +34,7 @@ class OperationRecord(NamedTuple):
     action: str
     # The service or group it was asked to act on.
     target: str
-    # What the operation is doing.
+    # What it is doing; empty once it has ended.
     phase: str
     # Why it failed, once it has.
     error: str | None = None
@@ -70,18 +70,12 @@ def request_cancel(reason: str) -> None:
     _cancel_path().write_text(reason, encoding="utf-8")
 
 
-def running_record() -> OperationRecord | None:
-    """The start or restart in progress, in this process or another."""
-    record = current_record()
-    return None if record is None or record.ended else record
-
-
 def current_record() -> OperationRecord | None:
     """The running operation, or how the last one ended; None after a crash."""
     record = _read_record()
     if record is None or record.ended or _is_locked():
         return record
-    # It ended between the two reads, or it never will.
+    # Unlocked but not ended: it ended after that read, or its process died.
     record = _read_record()
     return record if record is not None and record.ended else None
 
@@ -113,7 +107,7 @@ class Operation:
                     operation.phase("checking what changed")
                     return operation
                 lock.close()
-                # The holder has been cancelled and is about to let go.
+                # Only a cancelled holder is waited for.
                 if not _cancel_path().exists() or time.monotonic() >= deadline:
                     raise OperationBusy(_busy_message())
             # Without the services lock, which the holder may need in order to end.
@@ -133,13 +127,14 @@ class Operation:
 
     def finish(self, error: str | None = None) -> None:
         """Record how the operation ended, ``error`` if it failed, and let go."""
-        reason = None if error is None else (error.splitlines() or ["failed"])[0]
-        _write_record(OperationRecord(self.action, self.target, "", reason, ended=True))
-        self._lock.close()
-
-    def forget(self) -> None:
-        """Release the lock, leaving nothing to report."""
-        _record_path().unlink(missing_ok=True)
+        # A full stop clears the record, so the operation it cut into leaves none.
+        if self.cancelled_by() == "stop all":
+            _record_path().unlink(missing_ok=True)
+        else:
+            reason = None if error is None else (error.splitlines() or ["failed"])[0]
+            _write_record(
+                OperationRecord(self.action, self.target, "", reason, ended=True)
+            )
         self._lock.close()
 
 

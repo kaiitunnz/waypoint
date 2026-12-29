@@ -159,7 +159,7 @@ class WaypointDaemonHandler(socketserver.StreamRequestHandler):
         if message := stack.check_target(target, command):
             self._send_result(DaemonResult(ok=False, returncode=1, error=message))
             return
-        # So must the lock or the claim, which keep the order commands arrived in.
+        # So must the lock or the claim, so that a later command sees this one.
         try:
             run = commands.claim_action(stack, command, target)
         except OperationBusy as exc:
@@ -225,7 +225,7 @@ def serve(home: Path) -> None:
     try:
         shutdown_event.wait()
     finally:
-        # Ends a preparation in progress, leaving the running services as they are.
+        # Ends a preparation or health wait; running services are left alone.
         server.stack.cancel.set()
         if control_server is not None:
             control_server.shutdown()

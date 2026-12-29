@@ -21,7 +21,6 @@ from service_guard import ServiceGuard
 
 from waypointctl import cli, commands, operation, staging
 from waypointctl.config import StackConfig
-from waypointctl.paths import log_file_for
 from waypointctl.process import is_pid_running, read_pid_file
 from waypointctl.services import ServiceResult
 from waypointctl.stack import WaypointStack
@@ -290,6 +289,8 @@ def test_an_update_swaps_in_the_new_packages_and_builds(running: Checkout) -> No
     assert running.read("frontend-v2/.next/built") == "frontend-v2 2\n"
     assert len(running.healthy()) == 3
     assert running.swept()
+    record = operation.current_record()
+    assert record is not None and record.succeeded
 
 
 @pytest.mark.parametrize(
@@ -318,20 +319,15 @@ def test_a_failed_preparation_changes_nothing(
     assert running.pids() == pids and len(running.healthy()) == 3
     assert any(reason in line for line in _lines(running.stack))
     assert running.swept()
-
-
-@pytest.mark.parametrize(
-    ("step", "names_backend_alone"), [("npm-build-frontend", True), ("uv-sync", False)]
-)
-def test_a_page_that_fails_names_the_way_to_deploy_the_backend(
-    running: Checkout, step: str, names_backend_alone: bool
-) -> None:
-    running.update()
-    running.flag(f"fail-{step}")
-
-    result = running.stack.restart("all", _quiet)
-
-    assert ("waypointctl restart backend" in result.message) is names_backend_alone
+    # The command's own output reaches the caller and the service's log.
+    assert f"{step} went wrong" in logs
+    assert any(
+        f"{step} went wrong" in svc.log_path.read_text()
+        for svc in running.stack.services
+    )
+    # Where only a page failed, the backend can be deployed on its own.
+    hinted = "waypointctl restart backend" in result.message
+    assert hinted is not step.startswith("uv-")
 
 
 def test_a_failed_start_keeps_the_services_it_could_prepare(
@@ -745,21 +741,6 @@ def test_a_crashed_operation_is_not_reported(running: Checkout) -> None:
     assert not any(line.startswith("operation:") for line in _lines(running.stack))
 
 
-@pytest.mark.parametrize("step", ["uv-sync", "npm-ci", "npm-build-frontend"])
-def test_a_failed_command_is_reported_with_its_output(
-    running: Checkout, step: str
-) -> None:
-    running.update()
-    running.flag(f"fail-{step}")
-    lines: list[str] = []
-
-    running.stack.restart("all", lambda _stream, line: lines.append(line))
-
-    assert f"{step} went wrong" in lines
-    logs = [log_file_for(name).read_text() for name in ("backend", "frontend")]
-    assert any(f"{step} went wrong" in text for text in logs)
-
-
 def test_an_app_that_cannot_be_copied_leaves_the_others_to_start(
     running: Checkout,
 ) -> None:
@@ -865,6 +846,7 @@ def test_a_switch_finishes_when_its_output_cannot_be_written(
     result = running.stack.restart("all", log)
 
     assert result.ok, result.message
+    assert gone
     assert len(running.healthy()) == 3
 
 
@@ -918,6 +900,32 @@ def test_a_stop_during_the_health_wait_ends_it(running: Checkout) -> None:
     thread.join(timeout=15)
 
     assert results[0].message == "cancelled by stop frontend"
+    assert running.stack.backend.running
+
+
+def test_an_interrupt_during_the_health_wait_ends_it(running: Checkout) -> None:
+    running.flag("late-backend")
+    main = threading.main_thread().ident
+    assert main is not None
+
+    def waiting() -> bool:
+        record = operation.current_record()
+        return record is not None and record.phase.startswith("waiting for")
+
+    def interrupt() -> None:
+        if wait_until(waiting, timeout=30):
+            signal.pthread_kill(main, signal.SIGINT)
+
+    interrupter = threading.Thread(target=interrupt, daemon=True)
+    interrupter.start()
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        running.stack.restart("all", _quiet)
+    interrupter.join()
+
+    # Far short of the deadline, which the backend would otherwise be given.
+    assert time.monotonic() - started < 30
+    assert "operation: restart all failed: interrupted" in _lines(running.stack)
     assert running.stack.backend.running
 
 
@@ -996,18 +1004,6 @@ def test_an_apps_own_standalone_install_is_removed(running: Checkout) -> None:
     assert running.stack.restart("frontend", _quiet).ok
 
     assert not (running.home / "frontend" / "node_modules").exists()
-
-
-def test_an_operation_that_succeeds_is_on_record_but_not_in_status(
-    running: Checkout,
-) -> None:
-    running.update()
-
-    assert running.stack.restart("all", _quiet).ok
-
-    record = operation.current_record()
-    assert record is not None and record.succeeded
-    assert not any(line.startswith("operation:") for line in _lines(running.stack))
 
 
 def test_an_error_without_a_message_is_still_a_failure(

@@ -12,7 +12,7 @@ def needs_install(home: Path) -> bool:
     if not install_marker.exists():
         return True
 
-    if _legacy_node_modules(home):
+    if _has_standalone_install(home):
         return True
 
     return manifests_newer(home, install_marker.stat().st_mtime)
@@ -36,12 +36,10 @@ def install_command(root: Path) -> list[str]:
     return ["npm", "ci"] if (root / ROOT_LOCKFILE).exists() else ["npm", "install"]
 
 
-def _legacy_node_modules(home: Path) -> list[Path]:
+def _has_standalone_install(home: Path) -> bool:
     # npm writes `.package-lock.json` only at an install root, so one inside an
     # app directory is a standalone install that would shadow the shared one.
-    return [
-        path
+    return any(
+        (home / app_dir / "node_modules" / ".package-lock.json").is_file()
         for app_dir in APP_DIRS.values()
-        if (path := home / app_dir / "node_modules").is_dir()
-        and (path / ".package-lock.json").exists()
-    ]
+    )

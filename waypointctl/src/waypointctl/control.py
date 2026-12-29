@@ -122,7 +122,7 @@ class ControlServer(ThreadingHTTPServer):
         key = target
         if action == "stop":
             with self._ops_lock:
-                # A key of its own then leaves the record of what it cuts into.
+                # A stop gets its own key, so the running entry is not overwritten.
                 if self.ops.get(target, {}).get("state") == "running":
                     key = f"stop-{target}"
         self._spawn(key, action, target, run)
@@ -327,12 +327,9 @@ class ControlHandler(BaseHTTPRequestHandler):
         if message := stack.check_target(target, action):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": message})
             return
-        try:
-            self.control.start_op(action, target)
-        except OperationBusy as exc:
-            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
-            return
-        self._respond_started(action, target)
+        self._respond_started(
+            lambda: self.control.start_op(action, target), action, target
+        )
 
     def _handle_redeploy(self) -> None:
         if not self._authorized():
@@ -348,14 +345,19 @@ class ControlHandler(BaseHTTPRequestHandler):
                 {"error": f"channel must be one of {', '.join(REDEPLOY_CHANNELS)}"},
             )
             return
+        self._respond_started(
+            lambda: self.control.start_redeploy(channel), "redeploy", channel
+        )
+
+    def _respond_started(
+        self, start: Callable[[], None], action: str, target: str
+    ) -> None:
+        """Start an operation and answer for it, with 409 while another runs."""
         try:
-            self.control.start_redeploy(channel)
+            start()
         except OperationBusy as exc:
             self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
             return
-        self._respond_started("redeploy", channel)
-
-    def _respond_started(self, action: str, target: str) -> None:
         self._send_json(
             HTTPStatus.ACCEPTED, {"accepted": True, "action": action, "target": target}
         )

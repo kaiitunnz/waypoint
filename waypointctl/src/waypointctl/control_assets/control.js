@@ -10,9 +10,8 @@
   // for results; the client never invents them. Each key gets its own toast and
   // seen-timestamp.
   //   running  — keys the latest poll reports running
-  //   pending  — starts and restarts we just fired, awaiting the server's
-  //              reflection; this alone disables buttons so a second click
-  //              can't race a poll
+  //   pending  — starts and restarts just fired and not yet in a poll;
+  //              disables buttons so a second click can't race it
   //   seenTs   — last terminal ts already surfaced, so a stale result on the
   //              daemon at load (or one already shown) never re-pops
   var running = {};
@@ -21,7 +20,7 @@
   var initialized = false;
   var opEls = {};
   var opTimers = {};
-  // A running start or restart this page did not ask for: a command line's or an
+  // A running start or restart the console did not start: a command line's or an
   // agent's, known only from the status `operation`.
   var elsewhere = null;
   var ELSEWHERE = "elsewhere";
@@ -86,13 +85,9 @@
   }
 
   // ── busy (fired-but-unconfirmed or server-running) ──
-  function active(key) { return !!pending[key] || !!running[key]; }
-  function anyActive() {
-    for (var k in pending) if (pending[k]) return true;
-    for (var k in running) if (running[k]) return true;
-    return false;
+  function busy() {
+    return !!(elsewhere || Object.keys(pending).length || Object.keys(running).length);
   }
-  function busy() { return anyActive() || !!elsewhere; }
   // One start or restart runs at a time, while a stop is always taken.
   function applyBusy() {
     var taken = busy();
@@ -127,7 +122,7 @@
     el.classList.add(run ? "run" : kind === "ok" ? "ok" : "err");
     el.querySelector(".ttitle").textContent = label;
     var m = el.querySelector(".tmsg");
-    // A running toast given a message keeps its line while that is empty.
+    // An empty message, unlike none, keeps the line a phase will fill.
     m.textContent = msg || (run && msg !== undefined ? "\u00a0" : "");
     m.style.display = m.textContent ? "" : "none";
     el.querySelector(".x").style.display = run ? "none" : "";

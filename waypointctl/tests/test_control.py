@@ -320,7 +320,7 @@ def test_a_stop_is_taken_while_an_operation_runs(
     assert body["operation"]["ended"] is True and body["operation"]["error"] is None
 
 
-def test_status_never_reports_an_operation_that_ended_while_it_probed(
+def test_status_reports_an_operation_that_ended_during_the_probes_as_ended(
     control: tuple[ControlServer, int, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server, port, password = control
@@ -413,6 +413,26 @@ def test_redeploy_update_channel_fails_safe_outside_git(
     assert server.stack.frontend.calls == []  # type: ignore[attr-defined]
     assert body["operation"]["action"] == "redeploy"
     assert body["operation"]["error"].startswith("update failed: ")
+
+
+def test_a_full_stop_during_a_redeploy_update_leaves_no_failure(
+    control: tuple[ControlServer, int, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, port, password = control
+    token = _login(port, password)
+
+    def stopped_while_updating(_home: Path, **_kwargs: object) -> None:
+        server.stack.stop(lambda *_: None)
+        raise RuntimeError("the checkout went away")
+
+    monkeypatch.setattr("waypointctl.control.run_update", stopped_while_updating)
+
+    _request(port, "/api/redeploy", "POST", token=token, body={"channel": "stable"})
+    server.join_op(timeout=10)
+
+    _, body = _request(port, "/api/status", token=token)
+    assert body["ops"][0]["state"] == "failed"
+    assert body["operation"] is None
 
 
 # ── frontend preview ─────────────────────────────────────────────────────

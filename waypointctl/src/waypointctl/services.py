@@ -71,27 +71,6 @@ class ManagedService:
     def status(self) -> ServiceStatus:
         raise NotImplementedError
 
-    def port_taken(self) -> str | None:
-        """Why the service cannot take its port, if another process holds it."""
-        return None
-
-    def launch(
-        self, log: LogFn, *, keep_log_from: int | None = None
-    ) -> int | ServiceResult:
-        """Spawn the service on what is installed and built.
-
-        Returns the new process id, or the result where there is nothing to wait
-        for. The log is emptied, but for what follows ``keep_log_from``: where
-        the preparation for this start began writing to it.
-        """
-        raise NotImplementedError
-
-    def wait_ready(
-        self, log: LogFn, pid: int, cancelled: Callable[[], object] = lambda: False
-    ) -> ServiceResult:
-        """Wait for a launched service to become healthy, leaving it running."""
-        raise NotImplementedError
-
     def stop(self, log: LogFn) -> ServiceResult:
         if pid := running_pid(self.pid_path):
             log("stdout", f"stopping {self.name} (pid {pid})")
@@ -107,16 +86,73 @@ class ManagedService:
     def _remove_state_files(self) -> None:
         remove_pid_file(self.pid_path)
 
-    def _wait_for(
-        self,
-        log: LogFn,
-        *,
-        url: str,
-        pid: int,
-        cancelled: Callable[[], object],
+
+class HttpService(ManagedService):
+    """A service that answers HTTP on a port of its own, once it has one."""
+
+    def __init__(self, config: StackConfig, port: int | None) -> None:
+        super().__init__(config)
+        self.port = port
+
+    @property
+    def url(self) -> str:
+        """What answers once the service is healthy."""
+        return f"http://127.0.0.1:{self.port}"
+
+    def status(self) -> ServiceStatus:
+        pid = running_pid(self.pid_path)
+        if self.port is None:
+            state: ServiceState = "stopped" if pid is None else "running"
+            return ServiceStatus(name=self.name, state=state, pid=pid)
+        if pid is None:
+            if port_in_use(self.port):
+                return ServiceStatus(name=self.name, state="unmanaged", port=self.port)
+            return ServiceStatus(name=self.name, state="stopped")
+        health: HealthState = "healthy" if http_ok(self.url) else "unhealthy"
+        return ServiceStatus(
+            name=self.name, state="running", pid=pid, port=self.port, health=health
+        )
+
+    def port_taken(self) -> str | None:
+        """Why the service cannot take its port, if another process holds it."""
+        if self.port is None or self.running or not port_in_use(self.port):
+            return None
+        return f"{self.name} port {self.port} is already in use"
+
+    def launch(
+        self, log: LogFn, *, keep_log_from: int | None = None
+    ) -> int | ServiceResult:
+        """Spawn the service on what is installed and built.
+
+        Returns the new process id, or the result where there is nothing to wait
+        for. The log is emptied, but for what follows ``keep_log_from``: where
+        the preparation for this start began writing to it.
+        """
+        if self.port is None:
+            return ServiceResult(ok=True)
+        if pid := running_pid(self.pid_path):
+            log("stdout", f"{self.name} already running (pid {pid})")
+            return ServiceResult(ok=True)
+        if message := self.port_taken():
+            return ServiceResult(ok=False, message=message)
+
+        _ensure_state_dirs()
+        _keep_log_from(self.log_path, keep_log_from)
+        pid = self._spawn(log)
+        write_pid_file(self.pid_path, pid)
+        return pid
+
+    def _spawn(self, log: LogFn) -> int:
+        raise NotImplementedError
+
+    def wait_ready(
+        self, log: LogFn, pid: int, cancelled: Callable[[], object] = lambda: False
     ) -> ServiceResult:
+        """Wait for a launched service to become healthy, leaving it running."""
         timeout = self.config.start_timeout
-        if wait_for_http(url, timeout_seconds=timeout, pid=pid, cancelled=cancelled):
+        if wait_for_http(
+            self.url, timeout_seconds=timeout, pid=pid, cancelled=cancelled
+        ):
             return ServiceResult(ok=True)
         if cancelled():
             return ServiceResult(ok=False, message=f"{self.name} wait cancelled")
@@ -132,70 +168,37 @@ class ManagedService:
         return ServiceResult(ok=False, message=message)
 
 
-class BackendService(ManagedService):
+class BackendService(HttpService):
     name = "backend"
 
-    def status(self) -> ServiceStatus:
-        return _http_service_status(
-            self.name,
-            self.pid_path,
-            port=self.config.backend_port,
-            health_url=f"http://127.0.0.1:{self.config.backend_port}/health",
-        )
+    def __init__(self, config: StackConfig) -> None:
+        super().__init__(config, config.backend_port)
 
-    def port_taken(self) -> str | None:
-        if self.running or not port_in_use(self.config.backend_port):
-            return None
-        return f"backend port {self.config.backend_port} is already in use"
+    @property
+    def url(self) -> str:
+        return f"{super().url}/health"
 
-    def launch(
-        self, log: LogFn, *, keep_log_from: int | None = None
-    ) -> int | ServiceResult:
-        if pid := running_pid(self.pid_path):
-            log("stdout", f"backend already running (pid {pid})")
-            return ServiceResult(ok=True)
-
-        if message := self.port_taken():
-            return ServiceResult(ok=False, message=message)
-
-        _ensure_state_dirs()
-        _keep_log_from(self.log_path, keep_log_from)
-        log(
-            "stdout",
-            f"starting backend on {self.config.backend_host}:{self.config.backend_port}",
-        )
-
+    def _spawn(self, log: LogFn) -> int:
+        log("stdout", f"starting backend on {self.config.backend_host}:{self.port}")
         env = dict(self.config.child_env)
         env.update(
             {
                 "WAYPOINT_CONFIG_PATH": str(self.config.backend_config),
                 "WAYPOINT_HOST": self.config.backend_host,
-                "WAYPOINT_PORT": str(self.config.backend_port),
+                "WAYPOINT_PORT": str(self.port),
                 "WAYPOINT_DATA_DIR": str(self.config.backend_data_dir),
                 "UV_CACHE_DIR": str(self.config.uv_cache_dir),
             }
         )
-        pid = spawn_detached(
+        return spawn_detached(
             ["uv", "run", "waypoint", "serve"],
             cwd=self.config.home / "backend",
             env=env,
             log_path=self.log_path,
         )
-        write_pid_file(self.pid_path, pid)
-        return pid
-
-    def wait_ready(
-        self, log: LogFn, pid: int, cancelled: Callable[[], object] = lambda: False
-    ) -> ServiceResult:
-        return self._wait_for(
-            log,
-            url=f"http://127.0.0.1:{self.config.backend_port}/health",
-            pid=pid,
-            cancelled=cancelled,
-        )
 
 
-class FrontendService(ManagedService):
+class FrontendService(HttpService):
     def __init__(
         self,
         config: StackConfig,
@@ -204,10 +207,9 @@ class FrontendService(ManagedService):
         variant: FrontendVariant,
         port: int | None,
     ) -> None:
-        super().__init__(config)
+        super().__init__(config, port)
         self.name = name
         self.variant = variant
-        self.port = port
 
     @property
     def configured(self) -> bool:
@@ -218,17 +220,7 @@ class FrontendService(ManagedService):
         return variant_file_for(self.name)
 
     def status(self) -> ServiceStatus:
-        if self.port is not None:
-            status = _http_service_status(
-                self.name,
-                self.pid_path,
-                port=self.port,
-                health_url=f"http://127.0.0.1:{self.port}",
-            )
-        elif pid := running_pid(self.pid_path):
-            status = ServiceStatus(name=self.name, state="running", pid=pid)
-        else:
-            status = ServiceStatus(name=self.name, state="stopped")
+        status = super().status()
         if status.state != "running":
             return status
         return dataclasses.replace(status, variant=_read_variant(self.variant_path))
@@ -252,28 +244,7 @@ class FrontendService(ManagedService):
             )
         return None
 
-    def port_taken(self) -> str | None:
-        if self.port is None or self.running or not port_in_use(self.port):
-            return None
-        return f"{self.name} port {self.port} is already in use"
-
-    def launch(
-        self, log: LogFn, *, keep_log_from: int | None = None
-    ) -> int | ServiceResult:
-        if self.port is None:
-            return ServiceResult(ok=True)
-
-        if pid := running_pid(self.pid_path):
-            log("stdout", f"{self.name} already running (pid {pid})")
-            return ServiceResult(ok=True)
-
-        if message := self.port_taken():
-            return ServiceResult(ok=False, message=message)
-
-        _ensure_state_dirs()
-        _keep_log_from(self.log_path, keep_log_from)
-
-        app_dir = self.config.home / APP_DIRS[self.variant]
+    def _spawn(self, log: LogFn) -> int:
         env = dict(
             self.config.child_env,
             PORT=str(self.port),
@@ -286,23 +257,12 @@ class FrontendService(ManagedService):
         else:
             log("stdout", f"starting {self.name} on {address}")
             script = "start"
+        # Read only for a running service, so it can precede the process.
+        self.variant_path.write_text(f"{self.variant}\n", encoding="utf-8")
         # The app's script names 0.0.0.0; Next takes the last `--hostname` given.
         argv = ["npm", "run", script, "--", "--hostname", self.config.frontend_host]
-        pid = spawn_detached(argv, cwd=app_dir, env=env, log_path=self.log_path)
-
-        write_pid_file(self.pid_path, pid)
-        self.variant_path.write_text(f"{self.variant}\n", encoding="utf-8")
-        return pid
-
-    def wait_ready(
-        self, log: LogFn, pid: int, cancelled: Callable[[], object] = lambda: False
-    ) -> ServiceResult:
-        return self._wait_for(
-            log,
-            url=f"http://127.0.0.1:{self.port}",
-            pid=pid,
-            cancelled=cancelled,
-        )
+        app_dir = self.config.home / APP_DIRS[self.variant]
+        return spawn_detached(argv, cwd=app_dir, env=env, log_path=self.log_path)
 
 
 class CaffeinateService(ManagedService):
@@ -358,18 +318,6 @@ def _read_variant(path: Path) -> FrontendVariant | None:
         return as_variant(path.read_text(encoding="utf-8"))
     except OSError:
         return None
-
-
-def _http_service_status(
-    name: str, pid_path: Path, *, port: int, health_url: str
-) -> ServiceStatus:
-    pid = running_pid(pid_path)
-    if pid is None:
-        if port_in_use(port):
-            return ServiceStatus(name=name, state="unmanaged", port=port)
-        return ServiceStatus(name=name, state="stopped")
-    health: HealthState = "healthy" if http_ok(health_url) else "unhealthy"
-    return ServiceStatus(name=name, state="running", pid=pid, port=port, health=health)
 
 
 def emit_recent_log(log_path: Path, log: LogFn, lines: int = 40) -> None:

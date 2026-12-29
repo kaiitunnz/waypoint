@@ -753,9 +753,11 @@ def test_an_operation_that_cannot_record_itself_does_not_begin(
 
     with monkeypatch.context() as patch:
         patch.setattr(operation, "_write_record", _full_disk)
-        with pytest.raises(OSError):
+        # The traceback is kept, so only a closed lock is a free one.
+        with pytest.raises(OSError) as raised:
             running.stack.restart("all", _quiet)
 
+    assert raised.value.errno == errno.ENOSPC
     assert running.pids() == pids
     # Nor does it keep the lock.
     assert running.stack.restart("all", _quiet).ok
@@ -828,6 +830,18 @@ def test_a_full_stop_leaves_no_failure_behind(running: Checkout) -> None:
     assert results[0].ok is False
     assert not any(line.startswith("operation:") for line in _lines(running.stack))
     assert not any(running.pids().values())
+
+
+def test_a_full_stop_stays_one_when_another_stop_follows(running: Checkout) -> None:
+    held = running.stack.begin("restart", "all")
+
+    running.stack.claim_stop("all").close()
+    running.stack.claim_stop("frontend").close()
+    cancelled_by = held.cancelled_by()
+    held.finish("cancelled")
+
+    assert cancelled_by == "stop all"
+    assert operation.current_record() is None
 
 
 def test_a_start_follows_a_stop_that_cancelled_a_restart(running: Checkout) -> None:

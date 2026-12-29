@@ -8,7 +8,6 @@ import json
 import os
 import shutil
 import signal
-import socket
 import sys
 import threading
 import time
@@ -16,6 +15,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from ports import free_port
 from process_helpers import wait_until
 from service_guard import ServiceGuard
 
@@ -81,12 +81,6 @@ _LIVE = (
 )
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 class Checkout:
     def __init__(self, root: Path, guard: ServiceGuard) -> None:
         self.home = root / "repo"
@@ -122,12 +116,12 @@ class Checkout:
             home=self.home,
             state_dir=Path(os.environ["WAYPOINTCTL_STATE_DIR"]),
             backend_host="127.0.0.1",
-            backend_port=_free_port(),
+            backend_port=free_port(),
             backend_config=self.home / "backend" / "waypoint.yaml",
             backend_data_dir=self.ctl / "data",
             frontend_host="127.0.0.1",
-            frontend_port=_free_port(),
-            frontend_preview_port=_free_port(),
+            frontend_port=free_port(),
+            frontend_preview_port=free_port(),
             frontend_dev=False,
             # A passing start never waits it out, and a loaded box is slow.
             start_timeout=60,
@@ -226,8 +220,9 @@ def checkout(tmp_path: Path, service_guard: ServiceGuard) -> Iterator[Checkout]:
 
 @pytest.fixture
 def running(checkout: Checkout) -> Checkout:
-    result = checkout.stack.start(_quiet)
-    assert result.ok, result.message
+    lines: list[str] = []
+    result = checkout.stack.start(lambda _stream, line: lines.append(line))
+    assert result.ok, "\n".join([result.message, *lines])
     # Its stage is deleted in the background; a test must not find it.
     assert checkout.swept()
     checkout.guard.take()

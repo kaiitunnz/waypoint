@@ -1,11 +1,11 @@
 import os
-import socket
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from ports import free_port
 from process_helpers import (
     exit_without_reaping,
     has_exited,
@@ -20,12 +20,6 @@ from waypointctl import services
 from waypointctl.config import StackConfig
 from waypointctl.process import read_pid_file, write_pid_file
 from waypointctl.workspace import FrontendVariant
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 @pytest.fixture
@@ -83,7 +77,7 @@ def http_server() -> Iterator[HTTPServer]:
 
 
 def test_backend_status_stopped_when_no_pid(state_dir: Path, tmp_path: Path) -> None:
-    config = _build_config(tmp_path, state_dir, backend_port=_free_port())
+    config = _build_config(tmp_path, state_dir, backend_port=free_port())
     backend = services.BackendService(config)
     status = backend.status()
     assert status.state == "stopped"
@@ -116,7 +110,7 @@ def test_backend_start_refuses_when_port_in_use(
 def test_backend_start_running_already(
     monkeypatch: pytest.MonkeyPatch, state_dir: Path, tmp_path: Path
 ) -> None:
-    config = _build_config(tmp_path, state_dir, backend_port=_free_port())
+    config = _build_config(tmp_path, state_dir, backend_port=free_port())
     backend = services.BackendService(config)
 
     state_dir.mkdir(exist_ok=True)
@@ -167,7 +161,7 @@ def test_frontend_status_unmanaged_when_port_in_use(
 
 
 def test_stop_when_no_pid_is_idempotent(state_dir: Path, tmp_path: Path) -> None:
-    config = _build_config(tmp_path, state_dir, backend_port=_free_port())
+    config = _build_config(tmp_path, state_dir, backend_port=free_port())
     backend = services.BackendService(config)
     logs: list[tuple[str, str]] = []
     result = backend.stop(lambda s, line: logs.append((s, line)))
@@ -222,7 +216,7 @@ def test_frontend_serves_its_variant_from_the_app_dir(
     app_dir: str,
 ) -> None:
     config = _build_config(tmp_path, state_dir, backend_port=8797)
-    port = _free_port()
+    port = free_port()
     frontend = _frontend(config, variant=variant, port=port)
 
     result = _start(frontend)
@@ -243,7 +237,7 @@ def test_frontend_dev_mode_runs_dev_in_the_app_dir(
     state_dir: Path, tmp_path: Path, fake_runtime: list[dict[str, object]]
 ) -> None:
     config = _build_config(tmp_path, state_dir, frontend_dev=True)
-    frontend = _frontend(config, variant="v2", port=_free_port())
+    frontend = _frontend(config, variant="v2", port=free_port())
 
     assert _start(frontend).ok is True
 
@@ -265,7 +259,7 @@ def test_frontend_binds_the_configured_host(
     config = _build_config(
         tmp_path, state_dir, frontend_host="127.0.0.2", frontend_dev=dev
     )
-    port = _free_port()
+    port = free_port()
     frontend = _frontend(config, name=name, port=port)
     logs: list[str] = []
 
@@ -280,10 +274,8 @@ def test_frontend_services_keep_separate_state_files(
     state_dir: Path, tmp_path: Path, fake_runtime: list[dict[str, object]]
 ) -> None:
     config = _build_config(tmp_path, state_dir)
-    primary = _frontend(config, port=_free_port())
-    preview = _frontend(
-        config, name="frontend-preview", variant="v2", port=_free_port()
-    )
+    primary = _frontend(config, port=free_port())
+    preview = _frontend(config, name="frontend-preview", variant="v2", port=free_port())
 
     assert _start(primary).ok is True
     assert _start(preview).ok is True
@@ -299,7 +291,7 @@ def test_status_reports_the_running_variant_not_the_configured_one(
     state_dir: Path, tmp_path: Path, fake_runtime: list[dict[str, object]]
 ) -> None:
     config = _build_config(tmp_path, state_dir)
-    started_as_v1 = _frontend(config, variant="v1", port=_free_port())
+    started_as_v1 = _frontend(config, variant="v1", port=free_port())
     _start(started_as_v1)
 
     reconfigured = _frontend(config, variant="v2", port=started_as_v1.port)
@@ -311,7 +303,7 @@ def test_status_variant_is_absent_for_an_unrecorded_process(
     state_dir: Path, tmp_path: Path, fake_runtime: list[dict[str, object]]
 ) -> None:
     config = _build_config(tmp_path, state_dir)
-    frontend = _frontend(config, port=_free_port())
+    frontend = _frontend(config, port=free_port())
     _start(frontend)
     frontend.variant_path.unlink()
 
@@ -323,7 +315,7 @@ def test_status_variant_is_absent_for_a_blank_record(
     state_dir: Path, tmp_path: Path, fake_runtime: list[dict[str, object]]
 ) -> None:
     config = _build_config(tmp_path, state_dir)
-    frontend = _frontend(config, port=_free_port())
+    frontend = _frontend(config, port=free_port())
     _start(frontend)
     frontend.variant_path.write_text("\n")
 
@@ -338,7 +330,7 @@ def test_stop_clears_the_recorded_variant(
 ) -> None:
     monkeypatch.setattr(services, "terminate_group", lambda _pid: None)
     config = _build_config(tmp_path, state_dir)
-    frontend = _frontend(config, port=_free_port())
+    frontend = _frontend(config, port=free_port())
     _start(frontend)
     assert frontend.variant_path.exists()
 
@@ -409,9 +401,7 @@ def test_conflict_previews_the_start_guard_without_starting(
     fake_runtime: list[dict[str, object]],
 ) -> None:
     config = _build_config(tmp_path, state_dir)
-    preview = _frontend(
-        config, name="frontend-preview", variant="v2", port=_free_port()
-    )
+    preview = _frontend(config, name="frontend-preview", variant="v2", port=free_port())
     assert preview.conflict() is None
 
     _mark_running("frontend", "v1")
@@ -434,7 +424,7 @@ def test_conflict_with_a_sibling_depends_on_the_app_it_serves(
     config = _build_config(tmp_path, state_dir)
     _mark_running("frontend", "v1")
     preview = _frontend(
-        config, name="frontend-preview", variant=variant, port=_free_port()
+        config, name="frontend-preview", variant=variant, port=free_port()
     )
 
     if conflict is None:
@@ -471,13 +461,13 @@ def _service(
 ) -> services.ManagedService:
     monkeypatch.setattr(services.platform, "system", lambda: "Darwin")
     config = _build_config(
-        tmp_path, state_dir, backend_port=_free_port(), caffeinate=True
+        tmp_path, state_dir, backend_port=free_port(), caffeinate=True
     )
     if name == "backend":
         return services.BackendService(config)
     if name == "caffeinate":
         return services.CaffeinateService(config)
-    return _frontend(config, name=name, port=_free_port())
+    return _frontend(config, name=name, port=free_port())
 
 
 @linux_only

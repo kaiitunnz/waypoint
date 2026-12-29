@@ -1,6 +1,5 @@
 import json
 import os
-import socket
 import threading
 import urllib.error
 import urllib.request
@@ -88,15 +87,9 @@ def _build_stack(tmp_path: Path, preview: bool = False) -> WaypointStack:
 PASSWORD = "s3cret"
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 def _serve(stack: WaypointStack, password: str | None) -> tuple[ControlServer, int]:
-    port = _free_port()
-    server = ControlServer(("127.0.0.1", port), stack, password)
+    server = ControlServer(("127.0.0.1", 0), stack, password)
+    port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
     thread.start()
     return server, port

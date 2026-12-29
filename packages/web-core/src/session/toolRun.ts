@@ -425,6 +425,7 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
   const outcome = outcomeOf(call, result, tool, child.kind === "pair" ? child.pair.report : undefined, Boolean(request?.prompt));
   // A result alone is labelled by its text, which for one with pictures is what stands around them.
   const around = !call && result ? textAroundPictures(result) : null;
+  const picturesOnly = around !== null && !around.trim();
   // A launch acknowledgement says nothing about a call that is not loaded.
   const preview =
     !call && result?.metadata?.result_deferred === true
@@ -454,6 +455,7 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
 
   // A subagent call's label is its description, which the heading already says.
   const echoesSummary = summary !== null && subject === null && preview === summary;
+  const unsaid = echoesSummary || (picturesOnly && shownPath === null);
 
   return {
     key: itemKey(child),
@@ -462,7 +464,7 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
     summary,
     toolLabel: badge.label,
     name: named ? toolNameParts(tool) : null,
-    label: echoesSummary ? "" : (subject ?? (named && repeated ? "" : label)),
+    label: unsaid ? "" : (subject ?? (named && repeated ? "" : label)),
     todos,
     path: shownPath ? splitPath(shownPath) : null,
     title: named ? tool : (filePath ?? preview),

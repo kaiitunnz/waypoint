@@ -776,6 +776,8 @@ describe("describeCall pictures", () => {
 
   it("does not label a result alone by its placeholders", () => {
     expect(only(claudeResult([stand], "[image]"))?.label).toBe("");
+    const read = ev(3, "tool_result", "[image]", { item_id: "a", tool_name: "Read", payload: { content: [stand] } });
+    expect(only(read)?.label).toBe("");
   });
 
   it("names a read or viewed file, which names its picture", () => {

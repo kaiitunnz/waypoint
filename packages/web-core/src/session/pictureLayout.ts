@@ -3,7 +3,6 @@
 
 import type { ThumbnailSize } from "../api";
 import { TALL_RATIO, WIDE_RATIO, type Size } from "../pictures";
-import type { AttachmentSpec } from "../types";
 
 // Where a picture stands: sent by an agent, attached by the human, or opened by an agent in a tool call.
 export type PicturePlace = "agent" | "user" | "tool";
@@ -20,8 +19,9 @@ const UNKNOWN_RATIO = 16 / 9;
 const THUMBNAIL_SIZES: readonly ThumbnailSize[] = [256, 640, 1280];
 
 export interface PictureRoom {
-  // The tallest a single picture stands, in CSS px.
+  // The tallest and widest a single picture stands, in CSS px.
   maxHeight: number;
+  maxWidth: number;
   // The largest side of a square in a grid.
   gridSide: number;
   // The share of the column a picture or a grid may take.
@@ -32,11 +32,11 @@ export interface PictureRoom {
 export function pictureRoom(place: PicturePlace, phone: boolean): PictureRoom {
   switch (place) {
     case "agent":
-      return { maxHeight: phone ? 340 : 280, gridSide: phone ? 114 : 150, share: 1 };
+      return { maxHeight: phone ? 340 : 280, maxWidth: phone ? Infinity : 600, gridSide: phone ? 114 : 150, share: 1 };
     case "user":
-      return { maxHeight: 240, gridSide: phone ? 114 : 150, share: phone ? 0.85 : 0.6 };
+      return { maxHeight: 240, maxWidth: Infinity, gridSide: phone ? 114 : 150, share: phone ? 0.85 : 0.6 };
     case "tool":
-      return { maxHeight: phone ? 120 : 130, gridSide: phone ? 80 : 96, share: 1 };
+      return { maxHeight: phone ? 120 : 130, maxWidth: 400, gridSide: phone ? 80 : 96, share: 1 };
   }
 }
 
@@ -55,9 +55,9 @@ function shownPart({ width, height }: Size): Size {
   return { width: Math.min(width, height * WIDE_RATIO), height: Math.min(height, width / TALL_RATIO) };
 }
 
-// The box of a picture that stands alone. It is never enlarged, never taller than its place allows.
+// The box of a picture that stands alone. It is never enlarged, never past its place's height or width.
 export function pictureBox(natural: Size | null, place: PicturePlace, phone: boolean): PictureBox {
-  const { maxHeight } = pictureRoom(place, phone);
+  const { maxHeight, maxWidth } = pictureRoom(place, phone);
   const whole = { width: 1, height: 1 };
   if (!natural) {
     const side = Math.min(UNKNOWN_SIDE, maxHeight);
@@ -68,7 +68,7 @@ export function pictureBox(natural: Size | null, place: PicturePlace, phone: boo
     return { width: PICTURE_MIN, height: PICTURE_MIN, image, cut: false };
   }
   const part = shownPart(natural);
-  const scale = Math.min(1, maxHeight / part.height);
+  const scale = Math.min(1, maxHeight / part.height, maxWidth / part.width);
   const drawn = { width: part.width * scale, height: part.height * scale };
   const width = Math.max(drawn.width, PICTURE_MIN);
   const height = Math.max(drawn.height, PICTURE_MIN);
@@ -117,12 +117,4 @@ export function thumbnailSize(cover: Size, natural: Size | null, density: number
   const longest = density * Math.max(cover.width * Math.max(1, 1 / ratio), cover.height * Math.max(1, ratio));
   // Rounding must not take a box that a thumbnail just covers to the next one.
   return THUMBNAIL_SIZES.find((size) => size >= longest - 0.5) ?? 1280;
-}
-
-// An event's pictures, which the transcript draws as pictures, and its other files.
-export function splitPictures(specs: readonly AttachmentSpec[]): { pictures: AttachmentSpec[]; files: AttachmentSpec[] } {
-  return {
-    pictures: specs.filter((spec) => spec.kind === "image"),
-    files: specs.filter((spec) => spec.kind !== "image"),
-  };
 }

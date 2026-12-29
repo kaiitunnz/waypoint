@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Size } from "../pictures";
-import type { AttachmentSpec } from "../types";
-import { pictureBox, pictureGrid, pictureRoom, splitPictures, thumbnailSize, type PicturePlace } from "./pictureLayout";
+import { pictureBox, pictureGrid, pictureRoom, thumbnailSize, type PicturePlace } from "./pictureLayout";
 
 const PLACES: PicturePlace[] = ["agent", "user", "tool"];
 const DEVICES = [true, false];
@@ -14,14 +13,15 @@ const drawn = (box: ReturnType<typeof pictureBox>) => size(box.width * box.image
 describe("a picture's room", () => {
   it("is the sheets' numbers", () => {
     expect([pictureRoom("agent", true), pictureRoom("agent", false)]).toEqual([
-      { maxHeight: 340, gridSide: 114, share: 1 },
-      { maxHeight: 280, gridSide: 150, share: 1 },
+      { maxHeight: 340, maxWidth: Infinity, gridSide: 114, share: 1 },
+      { maxHeight: 280, maxWidth: 600, gridSide: 150, share: 1 },
     ]);
     expect([pictureRoom("user", true), pictureRoom("user", false)]).toEqual([
-      { maxHeight: 240, gridSide: 114, share: 0.85 },
-      { maxHeight: 240, gridSide: 150, share: 0.6 },
+      { maxHeight: 240, maxWidth: Infinity, gridSide: 114, share: 0.85 },
+      { maxHeight: 240, maxWidth: Infinity, gridSide: 150, share: 0.6 },
     ]);
     expect([pictureRoom("tool", true).maxHeight, pictureRoom("tool", false).maxHeight]).toEqual([120, 130]);
+    expect([pictureRoom("tool", true).maxWidth, pictureRoom("tool", false).maxWidth]).toEqual([400, 400]);
   });
 });
 
@@ -47,6 +47,7 @@ describe("a single picture's box", () => {
         const picture = drawn(box);
         expect(box.height).toBeLessThanOrEqual(Math.max(pictureRoom(place, phone).maxHeight, 72) + 1e-9);
         expect(box.width).toBeGreaterThanOrEqual(72 - 1e-9);
+        expect(box.width).toBeLessThanOrEqual(Math.max(pictureRoom(place, phone).maxWidth, 72) + 1e-9);
         expect(box.height).toBeGreaterThanOrEqual(72 - 1e-9);
         expect(box.image.width).toBeLessThanOrEqual(1 + 1e-9);
         expect(box.image.height).toBeLessThanOrEqual(1 + 1e-9);
@@ -66,6 +67,14 @@ describe("a single picture's box", () => {
     expect(pictureBox(size(1440, 900), "agent", true)).toMatchObject({ width: 544, height: 340, cut: false });
     expect(pictureBox(size(786, 1704), "agent", false).height).toBe(280);
     expect(pictureBox(size(786, 1704), "agent", false).width).toBeCloseTo((786 / 1704) * 280, 6);
+  });
+
+  it("keeps within the width its place allows", () => {
+    // The wide strip of sheet 10, on a computer.
+    const strip = pictureBox(size(1200, 230), "agent", false);
+    expect(strip.width).toBeCloseTo(600, 6);
+    expect(strip.height).toBeCloseTo(120, 6);
+    expect(pictureBox(size(2400, 400), "tool", true).width).toBeCloseTo(400, 6);
   });
 
   it("does not enlarge a picture smaller than its place", () => {
@@ -126,6 +135,7 @@ describe("a grid", () => {
         const grid = pictureGrid(count, place, phone);
         expect(grid).toMatchObject({ columns, shown, more, side: pictureRoom(place, phone).gridSide });
         expect(grid.width).toBe(columns * grid.side + (columns - 1) * 6);
+        expect(grid.width).toBeLessThanOrEqual(pictureRoom(place, phone).maxWidth);
       }
     }
   });
@@ -169,11 +179,4 @@ describe("the thumbnail asked for", () => {
   it("is at most the largest there is", () => {
     expect(thumbnailSize(size(600, 600), size(100, 100), 4)).toBe(1280);
   });
-});
-
-it("splits pictures from other files", () => {
-  const spec = (id: string, kind: AttachmentSpec["kind"]): AttachmentSpec => ({ id, filename: id, mime: "", size: 1, kind });
-  const { pictures, files } = splitPictures([spec("a", "image"), spec("b", "file"), spec("c", "image")]);
-  expect(pictures.map((item) => item.id)).toEqual(["a", "c"]);
-  expect(files.map((item) => item.id)).toEqual(["b"]);
 });

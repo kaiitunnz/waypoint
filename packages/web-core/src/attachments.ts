@@ -14,6 +14,14 @@ export function splitToolPictures(specs: AttachmentSpec[]): { files: AttachmentS
   };
 }
 
+// An event's images, which the transcript draws as pictures, and its other files.
+export function splitImages(specs: readonly AttachmentSpec[]): { images: AttachmentSpec[]; files: AttachmentSpec[] } {
+  return {
+    images: specs.filter((spec) => spec.kind === "image"),
+    files: specs.filter((spec) => spec.kind !== "image"),
+  };
+}
+
 // Human-readable byte size, e.g. "812 B", "2.4 MB".
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

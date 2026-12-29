@@ -1481,7 +1481,10 @@ short after its header still has them (a truncated WebP does not). A picture of
 more than 50 million pixels is never opened. A PNG, such as a long screenshot,
 has the size its header claims; another format has none, and a file of one that
 an agent only opens is not attached. Width and height are also null for any
-other file, an unreadable one, and an attachment stored without them.
+other file and an unreadable one. A stored event that lists a picture without
+them is served with them: the header is read once, kept in the attachment's
+sidecar, and the event row stays as it is. One response reads at most 100
+headers, newest first; later ones read the rest.
 `GET /api/sessions/{id}/attachments/{aid}/thumbnail?size=256|640|1280&token=…`
 serves a WebP of the picture's first frame: the part whose width over height
 lies within 0.42 and 5, cut from the top left, its longest side at most `size`

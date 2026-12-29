@@ -180,6 +180,29 @@ def _stored_name(sidecar: Any) -> str | None:
     return None if path.is_absolute() or ".." in path.parts else name
 
 
+def _record_size(sidecar: Path, recorded: dict[str, Any], blob: Path) -> dict[str, Any]:
+    """``recorded`` with the size its picture's header gives, or a null one for a
+    header that gives none, written to ``sidecar``."""
+    # Opened apart from the parsing, so that a file that cannot be read is tried
+    # again rather than recorded as having no size.
+    with blob.open("rb") as handle:
+        info = read_picture_info(handle)
+    sized = {
+        **recorded,
+        "width": info.width if info else None,
+        "height": info.height if info else None,
+    }
+    before = sidecar.stat()
+    with replacing(sidecar) as partial:
+        partial.write_bytes(json.dumps(sized).encode("utf-8"))
+        # The files list and the sweep read an upload's time off its sidecar.
+        os.utime(partial, ns=(before.st_atime_ns, before.st_mtime_ns))
+    # A delete that ran meanwhile took the file first, so no sidecar is left alone.
+    if not blob.is_file():
+        sidecar.unlink(missing_ok=True)
+    return sized
+
+
 def _find_sidecar(session_dir: Path, attachment_id: str) -> Path | None:
     name = f"{attachment_id}.json"
     for folder in (session_dir, session_dir / _PICTURES_DIR):
@@ -349,6 +372,43 @@ class AttachmentStore:
         if not (blob := session_dir / stored_name).is_file():
             return None
         return AttachmentSpec.model_validate(raw), blob
+
+    def picture_sizes(
+        self, session_id: str, attachment_ids: Sequence[str], max_reads: int
+    ) -> dict[str, tuple[int, int]]:
+        """The size, in pixels as displayed, of each of ``attachment_ids`` that has
+        one. A sidecar written without sizes has its picture's header read and
+        keeps what that gave, so each is read once; at most ``max_reads`` are, in
+        the order given. Blocking."""
+        session_dir = self._session_dir(session_id)
+        sizes: dict[str, tuple[int, int]] = {}
+        for attachment_id in dict.fromkeys(attachment_ids):
+            if not _ATTACHMENT_ID.fullmatch(attachment_id):
+                continue
+            try:
+                if (sidecar := _find_sidecar(session_dir, attachment_id)) is None:
+                    continue
+                recorded = json.loads(sidecar.read_text(encoding="utf-8"))
+                if (stored_name := _stored_name(recorded)) is None:
+                    continue
+                if "width" not in recorded:
+                    blob = session_dir / stored_name
+                    if max_reads <= 0 or not blob.is_file():
+                        continue
+                    max_reads -= 1
+                    recorded = _record_size(sidecar, recorded, blob)
+            except (OSError, ValueError):
+                log.warning(
+                    "cannot size attachment %s of %s",
+                    attachment_id,
+                    session_id,
+                    exc_info=True,
+                )
+                continue
+            width, height = recorded.get("width"), recorded.get("height")
+            if isinstance(width, int) and isinstance(height, int):
+                sizes[attachment_id] = (width, height)
+        return sizes
 
     def cached_thumbnail(
         self, session_id: str, attachment_id: str, size: int

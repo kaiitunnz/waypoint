@@ -4,6 +4,7 @@ pictures that tool results held."""
 import errno
 import json
 import os
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -83,6 +84,7 @@ def test_size_is_read_from_the_header_alone() -> None:
         info = read_picture_info(data)
         assert info is not None
         assert (info.width, info.height) == size
+        assert read_picture_info(BytesIO(data)) == info
 
 
 @pytest.mark.parametrize("data", [b"", b"not a picture", SVG, picture(4, 4)[:12]])

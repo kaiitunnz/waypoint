@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from PIL import Image, UnidentifiedImageError
 
@@ -96,19 +96,21 @@ def replacing(path: Path) -> Iterator[Path]:
         partial.unlink(missing_ok=True)
 
 
-def read_picture_info(data: bytes) -> PictureInfo | None:
+def read_picture_info(source: bytes | BinaryIO) -> PictureInfo | None:
     """The format and displayed size of a picture, from its header alone. None for
     anything that is not one of the formats Waypoint reads, and for one with more
     than ``MAX_DECODE_PIXELS`` pixels that is not a PNG."""
+    stream = BytesIO(source) if isinstance(source, bytes) else source
     try:
-        with Image.open(BytesIO(data), formats=_OPEN_FORMATS) as image:
+        with Image.open(stream, formats=_OPEN_FORMATS) as image:
             width, height = image.size
             if _orientation(image) in _SIDEWAYS:
                 width, height = height, width
             mime, extension = _FORMATS[image.format or ""]
             return PictureInfo(mime, extension, width, height)
     except Image.DecompressionBombError:
-        return _read_png_header(data)
+        stream.seek(0)
+        return _read_png_header(stream.read(24))
     except Exception:  # Pillow raises many types on a bad file
         return None
 

@@ -8,9 +8,11 @@ from types import SimpleNamespace
 from typing import Any
 
 from waypoint.attachments import AttachmentStore
+from waypoint.backends import BackendRegistry
 from waypoint.pending_questions import PendingQuestionTracker
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import AttachmentOrigin, EventKind, EventRecord, SessionStatus
+from waypoint.tool_pictures import ToolPictures
 
 
 def _runtime(
@@ -31,6 +33,9 @@ def _runtime(
     if session is ...:
         session = SimpleNamespace(worktree_path=None, cwd=str(tmp_path))
     runtime.storage = SimpleNamespace(get_session=lambda _sid: session)
+    runtime.tool_pictures = ToolPictures(
+        runtime.storage, BackendRegistry(), runtime.attachments, runtime.settings
+    )
     runtime.questions = PendingQuestionTracker(runtime)
     return runtime
 

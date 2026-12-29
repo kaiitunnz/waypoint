@@ -10,6 +10,13 @@
   align-items: flex-end;
 }
 
+/* A message with pictures stands 12px from its neighbours, twice the space inside it, so that what is
+   said with a picture reads as its own. */
+.group > * + [data-pictures],
+.group > [data-pictures] + * {
+  margin-top: 9px;
+}
+
 /* The route: a thin line behind the bubbles, seen where runs sit. */
 .routed::before {
   content: "";
@@ -23,4 +30,8 @@
 
 .pendingTurn {
   margin-top: 10px;
+}
+
+.pendingTurn:has(> [data-pictures]:first-child) {
+  margin-top: 12px;
 }

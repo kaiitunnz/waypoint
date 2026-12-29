@@ -40,6 +40,11 @@
   gap: 10px;
 }
 
+/* A message still sending keeps its distance from a picture of the human's above it. */
+.turns:has(> :last-child > [data-pictures="user"]:last-child) + [data-pending] {
+  margin-top: 12px;
+}
+
 .older {
   display: flex;
   justify-content: center;

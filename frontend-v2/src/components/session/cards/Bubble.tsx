@@ -50,14 +50,14 @@ export function Bubble({ tone, first, text, ts, copy, attachments = [], pending,
   const time = bare ? <EventTime ts={ts} className={styles.lone} /> : null;
   if (tone === "user") {
     return (
-      <div className={cx(styles.stack, styles.mine, pending && styles.pending)}>
+      <div className={cx(styles.stack, styles.mine, pending && styles.pending)} data-pictures="user">
         <Pictures specs={images} place="user" caption={said} />
         {bare ? time : bubble}
       </div>
     );
   }
   return (
-    <div className={styles.stack}>
+    <div className={styles.stack} data-pictures="agent">
       {bare ? null : bubble}
       <div className={styles.indent}>
         <Pictures specs={images} place="agent" caption={said} />

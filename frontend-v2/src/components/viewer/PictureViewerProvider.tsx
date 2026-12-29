@@ -54,11 +54,11 @@ export function PictureViewerProvider({ children }: { children: ReactNode }) {
   const route = useRef(pathname);
   const { toast } = useToast();
 
-  // Synchronous, so the focus goes back inside the tap that closed: iOS raises the keyboard only then.
   const release = useCallback(() => {
     for (const url of made.current) URL.revokeObjectURL(url);
     made.current = [];
   }, []);
+  // Synchronous, so the focus goes back inside the tap that closed: iOS raises the keyboard only then.
   const dismiss = useCallback(() => {
     busy.current = false;
     flushSync(() => setShown(null));

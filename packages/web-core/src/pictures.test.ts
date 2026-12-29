@@ -71,6 +71,11 @@ describe("fitPicture", () => {
     expect(fit.height).toBeCloseTo(39.3);
   });
 
+  it("gives a very tall one only the width beside its scrollbar", () => {
+    expect(fitPicture({ width: 800, height: 4800 }, phone, 382)).toEqual({ width: 382, height: 2292, tall: true });
+    expect(fitPicture({ width: 1400, height: 800 }, phone, 382).width).toBe(393);
+  });
+
   it("fills the width with a very tall one, which scrolls", () => {
     const fit = fitPicture({ width: 800, height: 4800 }, phone);
     expect(fit).toEqual({ width: 393, height: 2358, tall: true });

@@ -79,10 +79,8 @@
   scroll-snap-stop: always;
 }
 
-/* A picture that fits takes no scroll of its own, so a sideways drag reaches the track. No scrollbar,
-   which would narrow the room the picture is fitted to. */
+/* A picture that fits takes no scroll of its own, so a sideways drag reaches the track. */
 .scroller {
-  scrollbar-width: none;
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -103,8 +101,9 @@
   overscroll-behavior: contain;
 }
 
-.scroller::-webkit-scrollbar {
-  display: none;
+/* Always there, so the width beside it is known. */
+.scroller.tall {
+  overflow-y: scroll;
 }
 
 /* `margin: auto` centres the picture, and starts it at its top and left once it is larger. */
@@ -282,6 +281,12 @@
   .box {
     border-radius: var(--r-sm);
     overflow: hidden;
+  }
+
+  .scroller.tall,
+  .scroller.zoomed {
+    scrollbar-width: thin;
+    scrollbar-color: var(--viewer-line) transparent;
   }
 
   .full,

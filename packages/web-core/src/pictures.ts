@@ -81,11 +81,12 @@ export interface Fit extends Size {
   tall: boolean;
 }
 
-// The box of a picture on the stage before any zoom: never past its own pixels.
-export function fitPicture(natural: Size, stage: Size): Fit {
+// The box of a picture on the stage before any zoom: never past its own pixels. A very tall one scrolls,
+// so it takes `beside`, the width its scrollbar leaves.
+export function fitPicture(natural: Size, stage: Size, beside: number = stage.width): Fit {
   const ratio = natural.width / natural.height;
   if (ratio < TALL_RATIO && natural.height > stage.height) {
-    const width = Math.min(natural.width, stage.width);
+    const width = Math.min(natural.width, beside);
     return { width, height: width / ratio, tall: true };
   }
   const scale = Math.min(1, stage.width / natural.width, stage.height / natural.height);

@@ -72,7 +72,7 @@ interface PictureSlideProps {
 
 export function PictureSlide({ picture, active, read, onZoomed, onBytes }: PictureSlideProps) {
   const scroller = useRef<HTMLDivElement>(null);
-  const [stage, setStage] = useState<Size | null>(null);
+  const [stage, setStage] = useState<(Size & { beside: number }) | null>(null);
   const [preview, setPreview] = useState<Size | null>(null);
   const [full, setFull] = useState<Size | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
@@ -83,7 +83,7 @@ export function PictureSlide({ picture, active, read, onZoomed, onBytes }: Pictu
   const previewSrc = picture.previewUrl ?? picture.thumbnailUrl;
 
   const natural = sizeForFit(pictureSize(picture), full, preview);
-  const box = natural && stage ? fitPicture(natural, stage) : null;
+  const box = natural && stage ? fitPicture(natural, stage, stage.beside) : null;
   const latest = useRef({ natural, box, stage });
   useLayoutEffect(() => {
     latest.current = { natural, box, stage };
@@ -92,7 +92,8 @@ export function PictureSlide({ picture, active, read, onZoomed, onBytes }: Pictu
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const measure = () => setStage({ width: element.clientWidth, height: element.clientHeight });
+    // The stage is the outer box, which scrollbars leave alone, so those a zoom brings do not refit it.
+    const measure = () => setStage({ width: element.offsetWidth, height: element.offsetHeight, beside: element.clientWidth });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);

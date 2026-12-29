@@ -252,9 +252,11 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   });
   const canOpenFiles = composing && session !== null && supportsAttachments(session.backend, catalog);
   const openFiles = useMemo(() => (canOpenFiles ? () => setFilesOpen(true) : null), [canOpenFiles]);
+  const [socket, setSocket] = useState({ connection, opens: 0 });
+  if (socket.connection !== connection) setSocket({ connection, opens: socket.opens + (connection === "open" ? 1 : 0) });
   const context = useMemo(
-    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff }),
-    [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff],
+    () => ({ host, token, sessionId: id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socketOpens: socket.opens }),
+    [host, token, id, cwd, agentName, full, structured, exited, openFiles, openPath, openDiff, socket.opens],
   );
 
   const dormant = composerAvailability(session, catalog).dormant;

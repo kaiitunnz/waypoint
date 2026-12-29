@@ -38,3 +38,37 @@
 .open {
   margin-top: 6px;
 }
+
+/* Sent pictures, with no card. */
+.post {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  margin: 2px 0 0 20px;
+}
+
+.line {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 0 2px;
+  font-size: var(--f-meta);
+  line-height: 18px;
+  color: var(--muted);
+}
+
+.said {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.stamp {
+  flex: none;
+  font-size: var(--f-stamp);
+  color: var(--faint);
+}

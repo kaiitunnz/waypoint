@@ -21,6 +21,40 @@
   opacity: 0.6;
 }
 
+/* A message with pictures. It spans the column, so a picture's share of it has a width to be of. */
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stack > .bub {
+  align-self: stretch;
+}
+
+.mine {
+  align-items: flex-end;
+}
+
+.mine > .bub {
+  align-self: flex-end;
+}
+
+.indent {
+  align-self: stretch;
+  padding-left: 20px;
+}
+
+.lone {
+  padding: 0 2px;
+  font-size: var(--f-stamp);
+  line-height: 18px;
+  color: var(--faint);
+}
+
 .first:not(.user) {
   border-top-left-radius: 4px;
 }

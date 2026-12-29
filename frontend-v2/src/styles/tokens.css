@@ -68,6 +68,10 @@
   --r-modal: 16px;
   --r-sheet: 18px;
   --r-pill: 999px;
+  /* A picture in the transcript: alone, a square of a grid, and under a tool line. */
+  --r-picture: 12px;
+  --r-picture-grid: 8px;
+  --r-picture-tool: 6px;
 
   /* The on-screen keyboard, written on <html> with `data-keyboard` by useKeyboardInsetVar while it
      is up on touch: how far it covers the bottom of the layout viewport, and the height in view. */

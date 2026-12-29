@@ -406,6 +406,22 @@ def test_a_checkout_that_keeps_changing_fails_the_restart(running: Checkout) -> 
     assert running.pids() == pids
 
 
+def test_a_build_starts_from_the_last_builds_state(running: Checkout) -> None:
+    # What `next build` in the app's own folder would find there.
+    running.write("frontend/.next/cache/.tsbuildinfo", "checked")
+    running.write("frontend/.next/cache/turbopack/entry", "compiled")
+    running.write("frontend/src/page.ts", "frontend 2\n")
+
+    result = running.stack.restart("frontend", _quiet)
+
+    # The stand-in build leaves its cache alone, so what the stage was given is
+    # what the swap made live.
+    assert result.ok, result.message
+    assert running.read("frontend/.next/built") == "frontend 2\n"
+    assert running.read("frontend/.next/cache/.tsbuildinfo") == "checked"
+    assert not (running.home / "frontend/.next/cache/turbopack").exists()
+
+
 class _Crash(BaseException):
     pass
 

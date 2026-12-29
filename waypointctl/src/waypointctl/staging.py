@@ -32,6 +32,10 @@ LogFn = Callable[[str, str], None]
 
 STAGE_PREFIX = ".waypoint-stage-"
 _ROOT_FILES = ("package.json", ROOT_LOCKFILE, ".npmrc")
+# What a build takes from the last one in `.next/cache`: the type check's
+# incremental state and the keys built into pages. Turbopack's cache there is
+# tied to the folder it was built in, which is new every time.
+_BUILD_STATE = (".tsbuildinfo", ".rscinfo", ".previewinfo")
 # A checkout that changes while it is being prepared is prepared again.
 _ATTEMPTS = 3
 _POLL_SECONDS = 0.2
@@ -491,6 +495,8 @@ def _build(builds: list[AppBuild], runner: Runner, log: LogFn) -> dict[str, str]
     shared = [name for name in workspace_dirs(home) if name not in APP_DIRS.values()]
     names = [*shared, *(build.app_dir for build in builds)]
     _copy_workspace(home, root, names)
+    for build in builds:
+        _copy_build_state(home / build.app_dir, root / build.app_dir)
     if packages.installed_at is None:
         _link_live_packages(home, root, names)
 
@@ -538,6 +544,15 @@ def _copy_workspace(home: Path, root: Path, names: Sequence[str]) -> None:
             ignore_dangling_symlinks=True,
             dirs_exist_ok=True,
         )
+
+
+def _copy_build_state(app: Path, staged: Path) -> None:
+    for name in _BUILD_STATE:
+        source = app / ".next" / "cache" / name
+        if source.is_file():
+            target = staged / ".next" / "cache"
+            target.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target / name)
 
 
 def _link_live_packages(home: Path, root: Path, names: Sequence[str]) -> None:

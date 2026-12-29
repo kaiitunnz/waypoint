@@ -68,4 +68,11 @@
   .name {
     font-size: var(--f-meta);
   }
+
+  /* Where a scrollbar takes room: a thin one, a little below the tiles. */
+  .chips {
+    padding-bottom: 6px;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text) 35%, transparent) transparent;
+  }
 }

@@ -1,0 +1,223 @@
+"""Work that used to stop the whole backend: deleting a session, and long reads."""
+
+import asyncio
+import sqlite3
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from restore_harness import add_session, make_runtime, set_column, started, until
+from waypoint.schemas import EventKind, EventRecord, SessionSource, SessionStatus
+from waypoint.storage import Storage
+from waypoint.telemetry.facts import FactDimensions, ToolCallFact, TurnFact, TurnKind
+
+_DAY_ONE = datetime(2026, 3, 1, 12, tzinfo=UTC)
+
+
+@pytest.fixture
+def small_batches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("waypoint.storage._PURGE_EVENT_BATCH", 3)
+    monkeypatch.setattr("waypoint.telemetry.store._DELETE_FACT_BATCH", 2)
+
+
+def _fill(storage: Storage, session_id: str, count: int = 8) -> None:
+    dims = FactDimensions(
+        backend="codex",
+        repo_name="waypoint",
+        source=SessionSource.MANAGED,
+        transport="codex_app_server",
+        spawner_session_id=None,
+        is_child=False,
+    )
+    for n in range(count):
+        at = _DAY_ONE + timedelta(days=n % 3, minutes=n)
+        storage.append_event(
+            EventRecord(
+                session_id=session_id,
+                ts=at,
+                kind=EventKind.AGENT_OUTPUT,
+                text=f"message {n}",
+                metadata={},
+                sequence=n + 1,
+            )
+        )
+        storage.telemetry.ingest_facts(
+            [
+                (
+                    TurnFact(
+                        fact_id=f"{session_id}-t{n}",
+                        source="codex",
+                        session_id=session_id,
+                        occurred_at=at,
+                        dims=dims,
+                        turn_kind=TurnKind.AGENT,
+                    ),
+                    {"team": "a"},
+                ),
+                (
+                    ToolCallFact(
+                        fact_id=f"{session_id}-c{n}",
+                        source="codex",
+                        session_id=session_id,
+                        occurred_at=at,
+                        dims=dims,
+                        tool_name="bash",
+                    ),
+                    {},
+                ),
+            ]
+        )
+
+
+def _count(storage: Storage, table: str, session_id: str) -> int:
+    query = f"SELECT COUNT(*) FROM {table} WHERE session_id = ?"
+    return int(storage.connection.execute(query, (session_id,)).fetchone()[0])
+
+
+def _rollups(storage: Storage) -> list[tuple[Any, ...]]:
+    rows = storage.connection.execute("SELECT * FROM telemetry_daily_rollup")
+    return sorted(tuple(row) for row in rows.fetchall())
+
+
+@pytest.mark.usefixtures("small_batches")
+def test_a_purge_leaves_the_rollups_a_rebuild_would(tmp_path: Path) -> None:
+    runtime = make_runtime(tmp_path, telemetry_enabled=True)
+    storage = runtime.storage
+    for name in ("gone", "kept"):
+        add_session(runtime, name, status=SessionStatus.EXITED)
+        _fill(storage, name)
+
+    assert storage.delete_session_record("gone")
+
+    assert storage.get_session("gone") is None
+    assert storage.sessions_to_purge() == ["gone"]
+    assert _count(storage, "events", "gone") == 8
+
+    storage.purge_session_data("gone")
+
+    assert storage.sessions_to_purge() == []
+    assert _count(storage, "events", "gone") == 0
+    assert _count(storage, "telemetry_facts", "gone") == 0
+    assert _count(storage, "events", "kept") == 8
+    assert _count(storage, "telemetry_facts", "kept") == 16
+    purged = _rollups(storage)
+    assert purged
+    storage.telemetry.rebuild_rollups_from_facts()
+    assert _rollups(storage) == purged
+
+
+@pytest.mark.usefixtures("small_batches")
+async def test_a_purge_cut_short_is_finished_at_the_next_start(tmp_path: Path) -> None:
+    runtime = make_runtime(tmp_path, telemetry_enabled=True)
+    add_session(runtime, "gone", status=SessionStatus.EXITED)
+    _fill(runtime.storage, "gone")
+    stopping = threading.Event()
+    stopping.set()
+
+    runtime.storage.delete_session_record("gone")
+    runtime.storage.purge_session_data("gone", stopping)
+
+    assert runtime.storage.sessions_to_purge() == ["gone"]
+    assert _count(runtime.storage, "events", "gone") == 5
+
+    restarted = make_runtime(tmp_path, telemetry_enabled=True)
+    async with started(restarted):
+        await until(lambda: restarted.storage.sessions_to_purge() == [])
+        assert _count(restarted.storage, "events", "gone") == 0
+        assert _count(restarted.storage, "telemetry_facts", "gone") == 0
+
+
+async def test_deleting_a_session_leaves_the_loop_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    add_session(runtime, "s1", status=SessionStatus.EXITED)
+    set_column(runtime, "s1", "worktree_path", str(tmp_path / "tree"))
+    removed: list[str] = []
+
+    def slow_remove(path: str, **_: object) -> None:
+        time.sleep(0.5)
+        removed.append(path)
+
+    monkeypatch.setattr(runtime, "_remove_worktree", slow_remove)
+    monkeypatch.setattr(runtime.attachments, "discard", lambda _: time.sleep(0.5))
+    gaps = [0.0]
+
+    async def tick() -> None:
+        while True:
+            before = time.monotonic()
+            await asyncio.sleep(0.01)
+            gaps.append(time.monotonic() - before)
+
+    ticking = asyncio.create_task(tick())
+    await asyncio.sleep(0.02)
+    await runtime.delete("s1")
+    ticking.cancel()
+
+    assert removed == [str(tmp_path / "tree")]
+    assert max(gaps) < 0.3
+
+
+@contextmanager
+def _lock_held(storage: Storage) -> Iterator[None]:
+    """Hold the writer's lock from another thread."""
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with storage._lock:
+            held.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    held.wait(5)
+    try:
+        yield
+    finally:
+        release.set()
+        holder.join()
+
+
+def test_long_reads_take_no_lock_of_the_writer_s(tmp_path: Path) -> None:
+    runtime = make_runtime(tmp_path)
+    add_session(runtime, "s1")
+    storage = runtime.storage
+    _fill(storage, "s1", count=3)
+    # The first tail page records the session's todo pointer, which writes.
+    storage.latest_todo_event("s1")
+    read: list[Any] = []
+
+    def read_everything() -> None:
+        read.append(storage.events_window("s1", message_limit=2, before_sequence=None))
+        read.append(
+            storage.read_beside_writes(lambda view: view.list_events("s1", None))
+        )
+
+    with _lock_held(storage):
+        reader = threading.Thread(target=read_everything)
+        reader.start()
+        reader.join(5)
+        assert not reader.is_alive()
+
+    window, events = read
+    assert [event.text for event in window.events] == ["message 1", "message 2"]
+    assert window.has_more and window.latest_todo is None
+    assert len(events) == 3
+
+
+def test_a_read_beside_writes_cannot_write(tmp_path: Path) -> None:
+    runtime = make_runtime(tmp_path)
+    add_session(runtime, "s1")
+
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        runtime.storage.read_beside_writes(
+            lambda view: view.delete_session_record("s1")
+        )
+
+    assert runtime.storage.get_session("s1") is not None

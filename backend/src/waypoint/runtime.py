@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import threading
 import uuid
 from collections import defaultdict
 from collections.abc import (
@@ -594,6 +595,9 @@ class SessionRuntime:
         self._history_mutations = 0
         self._delete_exited_task: asyncio.Task[int] | None = None
         self._delete_exited_stopping = False
+        # Set at shutdown, so a purge in a thread stops between batches.
+        self._purge_stop = threading.Event()
+        self._purge_task: asyncio.Task[None] | None = None
         self._broadcast_flusher: asyncio.Task[None] | None = None
         # Board/inbox wake dispatch and delivery tasks, cancelled on stop.
         self._wake_tasks: set[asyncio.Task[None]] = set()
@@ -784,6 +788,11 @@ class SessionRuntime:
         self._oneshot_sweep_task = asyncio.create_task(
             self._sweep_orphaned_oneshot_sessions(), name="oneshot-sweep"
         )
+        # In a thread, so it holds nothing up.
+        if unpurged := self.storage.sessions_to_purge():
+            self._purge_task = asyncio.create_task(
+                self._purge_deleted_sessions(unpurged), name="purge-deleted"
+            )
         # Ahead of the assistant and the scheduler: a launch takes its account
         # profile's usage source from the accounts the providers have loaded.
         if self.usage_providers is not None:
@@ -875,6 +884,10 @@ class SessionRuntime:
         self._wake_tasks.clear()
         await cancel_and_wait(*wake_tasks)
         await self.assistant_boot.stop()
+        self._purge_stop.set()
+        if self._purge_task is not None:
+            await self._purge_task
+            self._purge_task = None
         if self._oneshot_sweep_task is not None:
             await cancel_and_wait(self._oneshot_sweep_task)
             self._oneshot_sweep_task = None
@@ -4490,7 +4503,7 @@ class SessionRuntime:
         cleanup = getattr(plugin, "cleanup_side_questions_on_delete", None)
         if cleanup is not None and asyncio.iscoroutinefunction(cleanup):
             await cleanup(self, session)
-        self.storage.delete_session(session_id)
+        self.storage.delete_session_record(session_id)
         # Marked once the row is gone, so the next flush drops the session.
         self.asks.mark_dirty(session_id)
         # If this session ran `manager init` for any project(s), it owns those
@@ -4502,10 +4515,6 @@ class SessionRuntime:
         self.tool_pictures.forget(session_id)
         self.session_presence.drop_session(session_id)
         self.context_watch.forget(session_id)
-        if session.worktree_path is not None:
-            self._remove_worktree(session.worktree_path, prune_branches=prune_branches)
-        # Reclaim the session's uploaded blobs, which can be large.
-        self.attachments.discard(session_id)
         # Drop this session's blackboard posts along with its record. The prune's
         # broadcast carries the deleting actor so the reaping session (a manager
         # reaping a child) is self-excluded from its own broad board wake.
@@ -4518,6 +4527,27 @@ class SessionRuntime:
         await self.broadcast_session_list()
         if pruned:
             await self._publish_board_update(None, author_session_id=actor_session_id)
+        # What can take long, off the loop and after everyone has heard.
+        if session.worktree_path is not None:
+            await asyncio.to_thread(
+                self._remove_worktree,
+                session.worktree_path,
+                prune_branches=prune_branches,
+            )
+        await asyncio.to_thread(self.attachments.discard, session_id)
+        await asyncio.to_thread(
+            self.storage.purge_session_data, session_id, self._purge_stop
+        )
+
+    async def _purge_deleted_sessions(self, session_ids: list[str]) -> None:
+        """Finish the purges a stop or crash cut short."""
+        for session_id in session_ids:
+            try:
+                await asyncio.to_thread(
+                    self.storage.purge_session_data, session_id, self._purge_stop
+                )
+            except Exception:
+                log.exception("could not purge deleted session %s", session_id)
 
     @staticmethod
     def _git_capture(cwd: str, *args: str) -> str | None:
@@ -5404,13 +5434,17 @@ class SessionRuntime:
             self, session, request.plan_item_id, request.decision, request.text
         )
 
-    def session_events(
+    async def session_events(
         self, session_id: str, cursor: int | None = None
     ) -> list[EventRecord]:
         self.get_session(session_id)
-        return self.storage.list_events(session_id, cursor)
+        # A transcript can be long: read it off the loop, beside writes.
+        return await asyncio.to_thread(
+            self.storage.read_beside_writes,
+            lambda view: view.list_events(session_id, cursor),
+        )
 
-    def session_events_page(
+    async def session_events_page(
         self,
         session_id: str,
         *,
@@ -5434,23 +5468,13 @@ class SessionRuntime:
           that sequence (used by the chat view's "Load older").
         """
         self.get_session(session_id)
-        events = self.storage.list_events_by_message_count(
+        # Only the tail request carries the sticky todo snapshot; older pages
+        # leave it None so the client never clobbers a valid pre-window todo.
+        events, has_more, latest_todo = await asyncio.to_thread(
+            self.storage.events_window,
             session_id,
             message_limit=message_limit,
             before_sequence=before_sequence,
-        )
-        oldest_in_window = events[0].sequence if events else before_sequence
-        has_more = False
-        if oldest_in_window is not None:
-            has_more = self.storage.has_events_before_sequence(
-                session_id, oldest_in_window
-            )
-        # Only the tail request carries the sticky todo snapshot; older pages
-        # leave it None so the client never clobbers a valid pre-window todo.
-        latest_todo = (
-            self.storage.latest_todo_event(session_id)
-            if before_sequence is None
-            else None
         )
         pending_questions = None
         if before_sequence is None:

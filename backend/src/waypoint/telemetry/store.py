@@ -17,8 +17,10 @@ could drift apart.
 import json
 import sqlite3
 import threading
-from collections.abc import Iterable, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
+from itertools import batched
 from typing import Any
 
 from waypoint.telemetry.facts import (
@@ -39,6 +41,9 @@ from waypoint.telemetry.facts import (
 # Filter terms for ``TelemetryFilter.tags`` are ``key:value`` strings joined
 # against the ``telemetry_fact_tag`` side table.
 _TAG_FILTER_SEPARATOR = ":"
+
+# How many of a day's facts one batch of a session's deletion takes.
+_DELETE_FACT_BATCH = 2000
 
 # ``telemetry_meta`` key the latest NL-insight digest is stored under (CONTRACT-NL.md §4).
 _NL_INSIGHT_META_KEY = "nl_insight"
@@ -457,39 +462,63 @@ class TelemetryStore:
                 self._recompute_rollup_key(*key)
             self._conn.commit()
 
-    def delete_session(self, session_id: str) -> None:
-        with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT kind, source, fact_id, occurred_at, backend,
-                       COALESCE(model_at_turn, '') AS model, COALESCE(repo_name, '') AS repo_name,
-                       src_source, transport, is_child
-                FROM telemetry_facts WHERE session_id = ?
-                """,
-                (session_id,),
-            ).fetchall()
-            affected_keys = {
-                (
-                    _day_key(datetime.fromisoformat(row["occurred_at"])),
-                    row["backend"],
-                    row["model"],
-                    row["repo_name"],
-                    row["src_source"],
-                    row["transport"],
-                    int(row["is_child"]),
-                )
-                for row in rows
-            }
+    def delete_session(
+        self, session_id: str, go_on: Callable[[], bool] = lambda: True
+    ) -> bool:
+        """Drop a session's facts and take them out of the rollups, a batch of one
+        day at a time with the lock released between. ``False`` once ``go_on``
+        says to stop, leaving the rest."""
+        while True:
+            with self._lock:
+                rows = self._conn.execute(
+                    """
+                    SELECT kind, source, fact_id, occurred_at, backend,
+                           COALESCE(model_at_turn, '') AS model,
+                           COALESCE(repo_name, '') AS repo_name,
+                           src_source, transport, is_child
+                    FROM telemetry_facts WHERE session_id = ?
+                    """,
+                    (session_id,),
+                ).fetchall()
+            if not rows:
+                return True
+            by_day: defaultdict[str, list[sqlite3.Row]] = defaultdict(list)
             for row in rows:
-                self._conn.execute(
-                    "DELETE FROM telemetry_fact_tag WHERE kind = ? AND source = ? AND fact_id = ?",
-                    (row["kind"], row["source"], row["fact_id"]),
-                )
-            self._conn.execute(
-                "DELETE FROM telemetry_facts WHERE session_id = ?", (session_id,)
+                day = _day_key(datetime.fromisoformat(row["occurred_at"]))
+                by_day[day].append(row)
+            for day, facts in by_day.items():
+                for batch in batched(facts, _DELETE_FACT_BATCH):
+                    self._delete_facts(session_id, day, batch)
+                    if not go_on():
+                        return False
+
+    def _delete_facts(
+        self, session_id: str, day: str, rows: Sequence[sqlite3.Row]
+    ) -> None:
+        ids = [(row["kind"], row["source"], row["fact_id"]) for row in rows]
+        keys = {
+            (
+                row["backend"],
+                row["model"],
+                row["repo_name"],
+                row["src_source"],
+                row["transport"],
+                int(row["is_child"]),
             )
-            for key in affected_keys:
-                self._recompute_rollup_key(*key)
+            for row in rows
+        }
+        with self._lock:
+            self._conn.executemany(
+                "DELETE FROM telemetry_fact_tag "
+                "WHERE kind = ? AND source = ? AND fact_id = ?",
+                ids,
+            )
+            self._conn.executemany(
+                "DELETE FROM telemetry_facts "
+                "WHERE kind = ? AND source = ? AND fact_id = ? AND session_id = ?",
+                [(*fact, session_id) for fact in ids],
+            )
+            self._recompute_rollup_day(day, keys)
             self._conn.commit()
 
     def get_meta(self, key: str) -> str | None:
@@ -714,7 +743,47 @@ class TelemetryStore:
                 end_utc,
             ),
         ).fetchall()
+        self._write_rollup(
+            (day, backend, model, repo_name, src_source, transport, is_child), rows
+        )
 
+    def _recompute_rollup_day(
+        self, day: str, keys: set[tuple[str, str, str, str, str, int]]
+    ) -> None:
+        """Recompute several of one day's rollups in one read of its facts."""
+        rows_by_key: dict[tuple[str, str, str, str, str, int], list[sqlite3.Row]] = {
+            key: [] for key in keys
+        }
+        for row in self._conn.execute(
+            """
+            SELECT backend, COALESCE(model_at_turn, '') AS model,
+                   COALESCE(repo_name, '') AS repo_name, src_source, transport,
+                   is_child, kind, turn_kind, transition
+            FROM telemetry_facts
+            WHERE partial = 0 AND occurred_at >= ? AND occurred_at < ?
+            """,
+            _day_bounds_utc(day),
+        ):
+            key = (
+                row["backend"],
+                row["model"],
+                row["repo_name"],
+                row["src_source"],
+                row["transport"],
+                int(row["is_child"]),
+            )
+            if (rows := rows_by_key.get(key)) is not None:
+                rows.append(row)
+        for key, rows in rows_by_key.items():
+            self._write_rollup((day, *key), rows)
+
+    def _write_rollup(
+        self,
+        key: tuple[str, str, str, str, str, str, int],
+        rows: Sequence[sqlite3.Row],
+    ) -> None:
+        """Store one rollup from the facts it counts, or drop it when it has none."""
+        day, backend, model, repo_name, src_source, transport, is_child = key
         if not rows:
             self._conn.execute(
                 """

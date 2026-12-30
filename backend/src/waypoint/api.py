@@ -26,7 +26,12 @@ from fastapi import (
     status,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+)
 from pydantic import TypeAdapter
 
 from waypoint.asyncio_tasks import cancel_and_wait
@@ -86,6 +91,7 @@ from waypoint.schemas import (
     BoardEntryUpdateRequest,
     BoardPostRequest,
     DirectorySuggestionsResponse,
+    EventRecord,
     HeldMessageOrigin,
     HeldMessageRecord,
     InboxBatchDeleteRequest,
@@ -205,6 +211,15 @@ _IMMUTABLE = "private, max-age=31536000, immutable"
 MAX_POSTED_FILES = 20
 # The longest caption, in characters, one ``post-files`` command takes.
 MAX_CAPTION_CHARS = 2000
+
+
+def _events_response(events: list[EventRecord]) -> JSONResponse:
+    return JSONResponse(
+        {
+            "events": [event.model_dump(mode="json") for event in events],
+            "has_more": False,
+        }
+    )
 
 
 def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
@@ -1633,6 +1648,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
             )
 
+    async def read_telemetry[R](read: Callable[[Storage], R]) -> R:
+        # A long range takes seconds to add up, so it holds no lock of the
+        # writer's.
+        return await asyncio.to_thread(context.storage.read_beside_writes, read)
+
     @app.get("/api/telemetry/overview")
     async def telemetry_overview(
         request: Request,
@@ -1640,12 +1660,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        overview = await asyncio.to_thread(
-            telemetry_aggregate.build_overview,
-            context.storage,
-            context.settings,
-            rng,
-            flt,
+        overview = await read_telemetry(
+            lambda view: telemetry_aggregate.build_overview(
+                view, context.settings, rng, flt
+            )
         )
         return overview.model_dump(mode="json")
 
@@ -1657,8 +1675,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        tokens = await asyncio.to_thread(
-            telemetry_aggregate.build_tokens, context.storage, rng, flt, group_by
+        tokens = await read_telemetry(
+            lambda view: telemetry_aggregate.build_tokens(view, rng, flt, group_by)
         )
         return tokens.model_dump(mode="json")
 
@@ -1669,8 +1687,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        activity = await asyncio.to_thread(
-            telemetry_aggregate.build_activity, context.storage, rng, flt
+        activity = await read_telemetry(
+            lambda view: telemetry_aggregate.build_activity(view, rng, flt)
         )
         return activity.model_dump(mode="json")
 
@@ -1681,12 +1699,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        health = await asyncio.to_thread(
-            telemetry_aggregate.build_health,
-            context.storage,
-            context.settings,
-            rng,
-            flt,
+        health = await read_telemetry(
+            lambda view: telemetry_aggregate.build_health(
+                view, context.settings, rng, flt
+            )
         )
         return health.model_dump(mode="json")
 
@@ -1700,14 +1716,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        drilldown = await asyncio.to_thread(
-            telemetry_aggregate.build_drilldown,
-            context.storage,
-            rng,
-            flt,
-            kind,
-            page,
-            page_size,
+        drilldown = await read_telemetry(
+            lambda view: telemetry_aggregate.build_drilldown(
+                view, rng, flt, kind, page, page_size
+            )
         )
         return drilldown.model_dump(mode="json")
 
@@ -1718,12 +1730,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        insights = await asyncio.to_thread(
-            telemetry_insights.compute_insights,
-            context.storage,
-            context.settings,
-            rng,
-            flt,
+        insights = await read_telemetry(
+            lambda view: telemetry_insights.compute_insights(
+                view, context.settings, rng, flt
+            )
         )
         return TelemetryInsightsResponse(insights=insights).model_dump(mode="json")
 
@@ -2777,26 +2787,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # caller still passes it, honor those semantics and return *all*
         # events newer than the cursor with no clamp.
         if cursor is not None:
-            events = [
-                event.model_dump(mode="json")
-                for event in await context.runtime.served_events.serve(
-                    session_id, context.runtime.session_events(session_id, cursor)
-                )
-            ]
-            return {"events": events, "has_more": False}
+            events = await context.runtime.served_events.serve(
+                session_id, await context.runtime.session_events(session_id, cursor)
+            )
+            return await asyncio.to_thread(_events_response, events)
         # Tail / before_sequence path: serve a single bounded window of
         # logical chat messages (deltas of one agent reply or one tool
         # pair count as one). Clamp the client-supplied count to the
         # configured page size as both default and upper bound.
         max_page = context.settings.chat_page_messages
         effective_limit = max_page if messages is None else min(messages, max_page)
-        page = context.runtime.session_events_page(
+        page = await context.runtime.session_events_page(
             session_id,
             message_limit=effective_limit,
             before_sequence=before_sequence,
         )
         page = await context.runtime.served_events.serve_page(session_id, page)
-        return page.model_dump(mode="json")
+        # A page of long outputs takes a while to encode, too.
+        return await asyncio.to_thread(
+            lambda: JSONResponse(page.model_dump(mode="json"))
+        )
 
     @app.get("/api/pending-asks")
     async def pending_asks(

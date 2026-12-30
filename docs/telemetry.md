@@ -66,8 +66,9 @@ generic runtime, storage, API, and frontend code never branch on backend id.
 
 Fact-level telemetry is retained for **90 days**, daily aggregates for **13
 months** (both configurable). Pruning runs on a slow runtime-owned task.
-Deleting a session immediately drops its facts and recomputes affected rollups;
-deleting all telemetry from Settings removes facts, rollups, dismissals, and the
+Deleting a session drops its facts and recomputes affected rollups, a day at a
+time, while the backend keeps serving; a restart finishes what a stop left.
+Deleting all telemetry from Settings removes facts, rollups, dismissals, and the
 stored NL digest. Neither touches the session's separately managed transcript.
 The all-telemetry delete deliberately keeps the one-time `backfill_done` marker,
 so a later restart with `telemetry_backfill` on cannot recreate the erased

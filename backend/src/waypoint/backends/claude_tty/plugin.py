@@ -134,6 +134,7 @@ from waypoint.schemas import (
     EventRecord,
     ForkEnd,
     ForkFromCompaction,
+    ForkFromMessage,
     ForkOptions,
     SessionContextUsage,
     SessionCreateRequest,
@@ -244,7 +245,7 @@ class ClaudeTtyPlugin:
         supports_resume=True,
         supports_reattach_after_exit=True,
         supports_fork=True,
-        fork_keeps=("through", "compaction"),
+        fork_keeps=("through", "from", "compaction"),
         supports_attachments=True,
         # Every control swap respawns the pane with `--resume <thread>` and the
         # rebuilt flags, interrupting a running turn.
@@ -1531,7 +1532,7 @@ class ClaudeTtyPlugin:
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        start: ForkFromCompaction | None,
+        start: ForkFromCompaction | ForkFromMessage | None,
         end: ForkEnd | None,
     ) -> ForkPlan:
         return await forking.plan_fork(

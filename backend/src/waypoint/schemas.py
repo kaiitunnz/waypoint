@@ -1617,7 +1617,17 @@ class ForkFromSummary(BaseModel):
     focus: str = ""
 
 
-ForkStart = Annotated[ForkFromCompaction | ForkFromSummary, Field(discriminator="kind")]
+class ForkFromMessage(BaseModel):
+    """Start with the turn that holds one of the session's events."""
+
+    kind: Literal["message"]
+    sequence: int
+
+
+ForkStart = Annotated[
+    ForkFromCompaction | ForkFromSummary | ForkFromMessage,
+    Field(discriminator="kind"),
+]
 
 
 class ForkThrough(BaseModel):
@@ -1658,6 +1668,8 @@ class ForkMessagesOption(BaseModel):
 
     # No event before this one is in the agent's conversation.
     from_sequence: int
+    # Whether one can start it too.
+    start: bool = False
 
 
 class ForkCompactionOption(BaseModel):

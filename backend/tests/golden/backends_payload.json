@@ -37,6 +37,7 @@
       "supports_switch_back_in_place": false,
       "fork_keeps": [
         "through",
+        "from",
         "compaction"
       ],
       "supports_thread_discovery": true,
@@ -303,6 +304,7 @@
       "supports_switch_back_in_place": false,
       "fork_keeps": [
         "through",
+        "from",
         "compaction"
       ],
       "is_fallback_for_managed_launch": false
@@ -344,6 +346,7 @@
       "supports_switch_back_in_place": true,
       "fork_keeps": [
         "through",
+        "from",
         "compaction"
       ],
       "supports_thread_discovery": true,
@@ -610,6 +613,7 @@
       "supports_switch_back_in_place": true,
       "fork_keeps": [
         "through",
+        "from",
         "compaction"
       ],
       "is_fallback_for_managed_launch": false

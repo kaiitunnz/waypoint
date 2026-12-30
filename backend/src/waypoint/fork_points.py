@@ -114,6 +114,30 @@ class TurnMap:
             )
         return turn
 
+    def turn_from(
+        self, sequence: int, *, end_turn: int, compacted: Iterable[int]
+    ) -> int:
+        """The turn a fork starting at ``sequence`` starts with, for one that ends
+        with ``end_turn`` over a conversation compacted in the turns
+        ``compacted``. Raises a 409 naming the event when it cannot start there."""
+        turn = self._taken_turn(sequence)
+        if turn > end_turn:
+            raise refused(
+                f"the fork would end before {self._named(sequence)}, where it starts"
+            )
+        if any(turn <= at <= end_turn for at in compacted):
+            raise refused(
+                f"a compaction since {self._named(sequence)} already summarizes what "
+                "a fork starting there would leave out"
+            )
+        return turn
+
+    def between(self, first: int, last: int) -> list[int]:
+        """The positions of the events of the turns ``first`` to ``last``."""
+        return [
+            position for position in self.through(last) if self.turns[position] >= first
+        ]
+
     def ends_at(self, turn: int | None, compaction: CompactionPoint | None) -> bool:
         """Whether ending with ``turn`` ends with ``compaction``: the turn it ends."""
         return (

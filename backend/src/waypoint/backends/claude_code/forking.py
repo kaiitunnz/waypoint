@@ -22,12 +22,13 @@ from waypoint.backends.claude_tty.byte_source import (
     find_local_transcript,
     resolve_remote_config_root,
 )
-from waypoint.backends.transcript_fs_remote import (
-    RemoteMissing,
-    RemoteRead,
-    RemoteTranscriptFilesystem,
+from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
+from waypoint.backends.transcript_fs_remote_script import (
+    TranscriptFormatError,
+    copy_prefix,
+    copy_range,
+    last_compaction,
 )
-from waypoint.backends.transcript_fs_remote_script import copy_prefix, last_compaction
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.fork_points import (
     CompactionCommand,
@@ -44,6 +45,7 @@ from waypoint.schemas import (
     ForkCompactionOption,
     ForkEnd,
     ForkFromCompaction,
+    ForkFromMessage,
     ForkMessagesOption,
     ForkOptions,
     ForkThrough,
@@ -57,7 +59,6 @@ if TYPE_CHECKING:
 # In ``transport_state``: the first event of the conversation a ``/clear`` began.
 CONVERSATION_FROM_KEY = "conversation_from_sequence"
 _COMPACTION = CompactionCommand("/compact", "Context compacted")
-_REMOTE_CHUNK_BYTES = 4 * 1024 * 1024
 _RUNNING = frozenset(
     {SessionStatus.RUNNING, SessionStatus.STARTING, SessionStatus.WAITING_INPUT}
 )
@@ -65,9 +66,11 @@ _RUNNING = frozenset(
 
 @dataclass(frozen=True)
 class ClaudeCut:
-    """Where the transcript copy ends."""
+    """What of the transcript the copy holds: its bytes from ``start`` to
+    ``end``, ``None`` for all that follows."""
 
-    length: int
+    end: int | None
+    start: int = 0
 
 
 @dataclass(frozen=True)
@@ -82,37 +85,29 @@ class TranscriptFile:
             with Path(self.path).open("rb") as handle:
                 yield from handle
             return
-        yield from _lines(self._remote_chunks())
-
-    def _remote_chunks(self) -> Iterator[bytes]:
-        assert self.launch_target is not None
-        fs = RemoteTranscriptFilesystem(self.launch_target)
-        offset = 0
-        while True:
-            read = fs.read_range(self.path, offset, _REMOTE_CHUNK_BYTES)
-            if isinstance(read, RemoteMissing) or read is None:
-                raise TranscriptUnavailableError("cannot read the remote transcript")
-            assert isinstance(read, RemoteRead)
-            if not read.data:
-                return
-            yield read.data
-            offset += len(read.data)
+        yield from RemoteTranscriptFilesystem(self.launch_target).lines(self.path)
 
     def last_compaction(self) -> str | None:
         if self.launch_target is None:
             return last_compaction(self.path)
         return RemoteTranscriptFilesystem(self.launch_target).last_compaction(self.path)
 
-    def copy_as(self, thread_id: str, length: int) -> "TranscriptFile":
-        """Write the first ``length`` bytes as ``thread_id``'s transcript."""
+    def copy_as(self, thread_id: str, cut: ClaudeCut) -> "TranscriptFile":
+        """Write what ``cut`` takes as ``thread_id``'s transcript."""
+        end = -1 if cut.end is None else cut.end
         if self.launch_target is None:
             path = str(Path(self.path).parent / f"{thread_id}.jsonl")
-            copy_prefix(self.path, path, length)
+            if cut.start:
+                copy_range(self.path, path, cut.start, end)
+            else:
+                copy_prefix(self.path, path, end)
         else:
             path = posixpath.join(posixpath.dirname(self.path), f"{thread_id}.jsonl")
-            RemoteTranscriptFilesystem(self.launch_target).copy_prefix(
-                self.path, path, length
-            )
+            fs = RemoteTranscriptFilesystem(self.launch_target)
+            if cut.start:
+                fs.copy_range(self.path, path, cut.start, end)
+            else:
+                fs.copy_prefix(self.path, path, end)
         return TranscriptFile(path, self.launch_target)
 
     def remove(self) -> None:
@@ -157,7 +152,8 @@ async def fork_options(
     from_sequence = session.transport_state.get(CONVERSATION_FROM_KEY)
     options = ForkOptions(
         messages=ForkMessagesOption(
-            from_sequence=from_sequence if isinstance(from_sequence, int) else 1
+            from_sequence=from_sequence if isinstance(from_sequence, int) else 1,
+            start=True,
         )
     )
     try:
@@ -193,7 +189,7 @@ def _claude_keys(event: EventRecord) -> Iterable[str]:
 async def plan_fork(
     runtime: "SessionRuntime",
     session: SessionRecord,
-    start: ForkFromCompaction | None,
+    start: ForkFromCompaction | ForkFromMessage | None,
     end: ForkEnd | None,
     plugin: BackendPlugin,
     config_dir: str | None,
@@ -206,7 +202,7 @@ async def plan_fork(
 def _plan(
     runtime: "SessionRuntime",
     session: SessionRecord,
-    start: ForkFromCompaction | None,
+    start: ForkFromCompaction | ForkFromMessage | None,
     end: ForkEnd | None,
     plugin: BackendPlugin,
     config_dir: str | None,
@@ -222,7 +218,9 @@ def _plan(
         keys_of=_claude_keys,
     )
     compaction = scanned.compactions[-1] if scanned.compactions else None
-    if compaction is None and (start is not None or isinstance(end, ForkAtCompaction)):
+    if compaction is None and (
+        isinstance(start, ForkFromCompaction) or isinstance(end, ForkAtCompaction)
+    ):
         raise refused("the conversation has no compaction")
     point = (
         None
@@ -247,6 +245,28 @@ def _plan(
         message = turn_map.opening_message(end_turn, positions)
         if end_turn >= 0:
             cut = ClaudeCut(scanned.ends[end_turn])
+    if isinstance(start, ForkFromMessage):
+        if isinstance(end, ForkAtCompaction):
+            assert compaction is not None
+            end_turn = compaction.turn
+            cut = ClaudeCut(compaction.end)
+        last = len(scanned.turns) - 1 if end_turn is None else end_turn
+        first = turn_map.turn_from(
+            start.sequence,
+            end_turn=last,
+            compacted=[made.turn for made in scanned.compactions],
+        )
+        positions = turn_map.between(first, last)
+        if first:
+            # From the byte after the turn before, to the end the fork has.
+            cut = ClaudeCut(cut.end if cut else None, scanned.ends[first - 1])
+        return ForkPlan(
+            kind="message",
+            sequences=turn_map.sequences(positions),
+            cut=cut,
+            from_message=turn_map.opening_message(first, positions),
+            through_message=message,
+        )
     at_compaction = isinstance(end, ForkAtCompaction) or turn_map.ends_at(
         end_turn, point
     )
@@ -325,7 +345,7 @@ async def write_cut(
         transcript = locate_transcript(runtime, session, plugin, config_dir)
         if transcript is None:
             raise TranscriptUnavailableError("the conversation's transcript is gone")
-        return transcript.copy_as(thread_id, cut.length)
+        return transcript.copy_as(thread_id, cut)
 
     writing = asyncio.ensure_future(asyncio.to_thread(write))
     try:
@@ -334,22 +354,20 @@ async def write_cut(
         copy = await writing
         await asyncio.to_thread(copy.remove)
         raise
+    except TranscriptFormatError as exc:
+        raise refused(format_refusal(str(exc))) from exc
     except (OSError, TranscriptUnavailableError) as exc:
         raise refused(f"cannot copy the conversation's transcript: {exc}") from exc
+
+
+def format_refusal(why: str) -> str:
+    return (
+        "cannot start a fork at that message: the transcript is not as Waypoint "
+        f"knows it ({why}), which a newer Claude Code may have changed"
+    )
 
 
 def carried_state(session: SessionRecord) -> dict[str, int]:
     """What a cut fork keeps of where its conversation began."""
     value = session.transport_state.get(CONVERSATION_FROM_KEY)
     return {CONVERSATION_FROM_KEY: value} if isinstance(value, int) else {}
-
-
-def _lines(chunks: Iterable[bytes]) -> Iterator[bytes]:
-    rest = b""
-    for chunk in chunks:
-        pieces = (rest + chunk).split(b"\n")
-        rest = pieces.pop()
-        for piece in pieces:
-            yield piece + b"\n"
-    if rest:
-        yield rest

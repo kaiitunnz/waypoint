@@ -133,6 +133,7 @@ from waypoint.schemas import (
     EventRecord,
     ForkEnd,
     ForkFromCompaction,
+    ForkFromMessage,
     ForkOptions,
     LaunchMode,
     SessionContextUsage,
@@ -331,7 +332,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         supports_thread_import_model=True,
         supports_thread_delete=True,
         supports_fork=True,
-        fork_keeps=("through", "compaction"),
+        fork_keeps=("through", "from", "compaction"),
         supports_slash_compact=False,
         supports_approval_note=True,
         supports_attachments=True,
@@ -1378,7 +1379,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        start: ForkFromCompaction | None,
+        start: ForkFromCompaction | ForkFromMessage | None,
         end: ForkEnd | None,
     ) -> ForkPlan:
         return await forking.plan_fork(

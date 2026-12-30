@@ -17,13 +17,19 @@ from waypoint.backends.claude_code.transcript_turns import (
     prompt_matches,
     scan_transcript,
 )
-from waypoint.backends.transcript_fs_remote_script import copy_prefix, last_compaction
+from waypoint.backends.transcript_fs_remote_script import (
+    TranscriptFormatError,
+    copy_prefix,
+    copy_range,
+    last_compaction,
+)
 from waypoint.schemas import (
     EventKind,
     EventRecord,
     ForkAtCompaction,
     ForkBefore,
     ForkFromCompaction,
+    ForkFromMessage,
     ForkThrough,
     SessionStatus,
 )
@@ -448,3 +454,132 @@ def test_without_a_compaction_neither_point_is_there(
         _planner(monkeypatch, _basic(), events)(start, end)
 
     assert "no compaction" in excinfo.value.detail
+
+
+# A conversation of the CLI's own making (2.1.358), scrubbed: seven turns with
+# parallel calls, a subagent, a picture and thinking.
+_FIXTURE = Path(__file__).parent / "fixtures" / "claude_fork_transcript.jsonl"
+
+
+def _records(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def _blocks(records: list[dict[str, Any]]) -> list[str]:
+    return [
+        block["type"]
+        for record in records
+        if isinstance(content := record.get("message", {}).get("content"), list)
+        for block in content
+    ]
+
+
+@pytest.mark.parametrize("first", [1, 2, 3, 5])
+def test_a_copy_from_a_later_turn_is_a_conversation_of_its_own(
+    tmp_path: Path, first: int
+) -> None:
+    source = scan_transcript(_FIXTURE.read_bytes().splitlines(keepends=True))
+    out = tmp_path / "copy.jsonl"
+
+    copy_range(str(_FIXTURE), str(out), source.ends[first - 1], -1)
+
+    copied = _records(out)
+    chain = [record for record in copied if "uuid" in record]
+    assert (chain[0]["type"], chain[0]["parentUuid"]) == ("user", None)
+    ids = {record["uuid"] for record in chain}
+    assert all(record["parentUuid"] in ids for record in chain[1:])
+    assert "thinking" not in _blocks(copied)
+    assert out.stat().st_mode & 0o777 == 0o600
+    # Read back, it holds the later turns, each with its prompt and calls.
+    scanned = scan_transcript(out.read_bytes().splitlines(keepends=True))
+    assert [turn.prompts for turn in scanned.turns] == [
+        turn.prompts for turn in source.turns[first:]
+    ]
+    calls = [block for block in _blocks(copied) if block == "tool_use"]
+    assert len(calls) == len(
+        [block for block in _blocks(_records(_FIXTURE)[0:]) if block == "tool_use"]
+    ) - sum(len(source.turns[i].keys & _tool_ids()) for i in range(first))
+
+
+def _tool_ids() -> set[str]:
+    return {
+        block["id"]
+        for record in _records(_FIXTURE)
+        if isinstance(content := record.get("message", {}).get("content"), list)
+        for block in content
+        if block["type"] == "tool_use"
+    }
+
+
+def test_a_copy_stops_at_the_end_it_is_given(tmp_path: Path) -> None:
+    source = scan_transcript(_FIXTURE.read_bytes().splitlines(keepends=True))
+    out = tmp_path / "copy.jsonl"
+
+    copy_range(str(_FIXTURE), str(out), source.ends[1], source.ends[3])
+
+    scanned = scan_transcript(out.read_bytes().splitlines(keepends=True))
+    assert [turn.prompts for turn in scanned.turns] == [
+        turn.prompts for turn in source.turns[2:4]
+    ]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        lambda record: record.pop("parentUuid", None),
+        lambda record: (
+            record.get("message", {}).update(content="a string")
+            if record.get("type") == "assistant"
+            else None
+        ),
+    ],
+)
+def test_a_transcript_in_another_format_is_refused_and_left_alone(
+    tmp_path: Path, broken: Callable[[dict[str, Any]], object]
+) -> None:
+    records = _records(_FIXTURE)
+    for record in records:
+        broken(record)
+    changed = tmp_path / "changed.jsonl"
+    changed.write_text("".join(json.dumps(record) + "\n" for record in records))
+    before = changed.read_bytes()
+
+    with pytest.raises(TranscriptFormatError):
+        copy_range(str(changed), str(tmp_path / "copy.jsonl"), 100, -1)
+
+    assert changed.read_bytes() == before
+    assert [path.name for path in tmp_path.iterdir()] == ["changed.jsonl"]
+
+
+def test_a_start_at_a_message_copies_from_its_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transcript, events = _compacted()
+    plan = _planner(monkeypatch, transcript, events)
+    scanned = transcript.scan()
+
+    def at(sequence: int) -> ForkFromMessage:
+        return ForkFromMessage(kind="message", sequence=sequence)
+
+    later = plan(at(7), None)
+    assert (later.kind, later.from_message) == ("message", "three")
+    assert later.cut == forking.ClaudeCut(None, scanned.ends[2])
+    assert sorted(later.sequences) == [7, 8]
+
+    early = plan(at(3), ForkThrough(kind="through", sequence=3))
+    assert early.cut == forking.ClaudeCut(scanned.ends[1], scanned.ends[0])
+    assert (early.from_message, early.through_message) == ("two", "two")
+    assert sorted(early.sequences) == [3, 4]
+
+    # From the first turn the copy is the conversation's own beginning.
+    opening = plan(at(1), ForkThrough(kind="through", sequence=1))
+    assert opening.cut == forking.ClaudeCut(scanned.ends[0])
+
+    for sequence, end, why in (
+        (1, None, "already summarizes"),
+        (7, ForkThrough(kind="through", sequence=1), "would end before"),
+        (3, _AT, "already summarizes"),
+    ):
+        with pytest.raises(HTTPException) as excinfo:
+            plan(at(sequence), end)
+        assert why in excinfo.value.detail

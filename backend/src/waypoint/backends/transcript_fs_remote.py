@@ -38,13 +38,16 @@ import importlib.resources
 import json
 import logging
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from waypoint.backends.transcript_fs_remote_script import TranscriptFormatError
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import SessionRecord
 
+_LINES_CHUNK_BYTES = 4 * 1024 * 1024
 log = logging.getLogger("waypoint.backends.transcript_fs_remote")
 
 SENTINEL = "__WP_FS_BEGIN__"
@@ -278,6 +281,37 @@ class RemoteTranscriptFilesystem:
 
     def copy_prefix(self, src: str, dst: str, length: int) -> None:
         self._mutate("copy_prefix", src, dst, str(length))
+
+    def copy_range(self, src: str, dst: str, start: int, end: int) -> None:
+        """``copy_range`` on the host; raises ``TranscriptFormatError`` for a
+        transcript it cannot read."""
+        result = self._run("copy_range", src, dst, str(start), str(end))
+        if result.get("format"):
+            raise TranscriptFormatError(str(result.get("error")))
+        if not result.get("ok"):
+            raise TranscriptUnavailableError(
+                f"remote transcript fs op 'copy_range' failed: "
+                f"{result.get('error', 'unknown error')}"
+            )
+
+    def lines(self, path: str) -> Iterator[bytes]:
+        """The lines of the file at ``path``, each with its newline, read a chunk
+        at a time. Raises ``TranscriptUnavailableError`` when it cannot be read."""
+        rest = b""
+        offset = 0
+        while True:
+            read = self.read_range(path, offset, _LINES_CHUNK_BYTES)
+            if not isinstance(read, RemoteRead):
+                raise TranscriptUnavailableError("cannot read the remote transcript")
+            if not read.data:
+                break
+            offset += len(read.data)
+            pieces = (rest + read.data).split(b"\n")
+            rest = pieces.pop()
+            for piece in pieces:
+                yield piece + b"\n"
+        if rest:
+            yield rest
 
     def remove(self, path: str) -> None:
         self._mutate("remove", path)

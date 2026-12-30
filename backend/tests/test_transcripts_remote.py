@@ -27,6 +27,7 @@ from waypoint.backends.transcript_fs_remote import (
     RemoteRead,
     RemoteTranscriptFilesystem,
 )
+from waypoint.backends.transcript_fs_remote_script import TranscriptFormatError
 from waypoint.backends.transcripts import (
     ThreadAvailability,
     TranscriptUnavailableError,
@@ -615,6 +616,29 @@ def test_remote_copy_prefix_writes_the_first_bytes_and_remove_takes_them(
     assert source.read_bytes() == b"one\ntwo\n"
     fs.remove(str(copy))
     assert not copy.exists()
+
+
+def test_remote_copy_range_rechains_on_the_host_and_names_a_new_format(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    source, copy = tmp_path / "source.jsonl", tmp_path / "copy.jsonl"
+    before = b'{"type":"user","uuid":"a","parentUuid":null}\n'
+    source.write_bytes(before + b'{"type":"user","uuid":"b","parentUuid":"a"}\n')
+    fs = RemoteTranscriptFilesystem(_launch_target())
+
+    fs.copy_range(str(source), str(copy), len(before), -1)
+
+    assert json.loads(copy.read_bytes()) == {
+        "type": "user",
+        "uuid": "b",
+        "parentUuid": None,
+    }
+    assert b"".join(fs.lines(str(copy))) == copy.read_bytes()
+
+    source.write_bytes(before + b'{"type":"user","uuid":"b"}\n')
+    with pytest.raises(TranscriptFormatError):
+        fs.copy_range(str(source), str(tmp_path / "other.jsonl"), len(before), -1)
+    assert not (tmp_path / "other.jsonl").exists()
 
 
 def test_remote_last_compaction_reads_the_transcript_on_the_host(

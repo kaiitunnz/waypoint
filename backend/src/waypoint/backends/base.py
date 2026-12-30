@@ -17,6 +17,7 @@ from waypoint.schemas import (
     EventRecord,
     ForkEnd,
     ForkFromCompaction,
+    ForkFromMessage,
     ForkOptions,
     PendingAskAvailability,
     SessionContextUsage,
@@ -242,16 +243,17 @@ class ContextUsageRebasing(Protocol):
 class ForkPlan:
     """What a fork takes from its source when it does not take everything."""
 
-    # ``through`` keeps the conversation from its beginning, ``compaction`` from
-    # its last compaction, ``summary`` a new summary; ``nothing`` ends before the
-    # first turn, which is a clone.
-    kind: Literal["through", "compaction", "summary", "nothing"]
+    # ``through`` keeps the conversation from its beginning, ``message`` from a
+    # message, ``compaction`` from its last compaction, ``summary`` a new summary;
+    # ``nothing`` ends before the first turn, which is a clone.
+    kind: Literal["through", "message", "compaction", "summary", "nothing"]
     # The source events the fork's transcript copies, by sequence.
     sequences: frozenset[int] = frozenset()
     # The agent's own cut point, in the form its ``fork_session`` reads;
     # ``None`` forks the whole conversation.
     cut: Any = None
-    # For an end at a message, the message that opened its turn.
+    # For a start at a message and an end at one, the message that opened its turn.
+    from_message: str | None = None
     through_message: str | None = None
     # Whether it ends with the last compaction.
     to_compaction: bool = False
@@ -277,7 +279,7 @@ class ForkPoints(Protocol):
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        start: ForkFromCompaction | None,
+        start: ForkFromCompaction | ForkFromMessage | None,
         end: ForkEnd | None,
     ) -> ForkPlan:
         """Map a start and an end to the agent's conversation, reading only; at

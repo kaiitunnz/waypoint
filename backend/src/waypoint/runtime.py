@@ -144,6 +144,7 @@ from waypoint.schemas import (
     ForkBefore,
     ForkEnd,
     ForkFromCompaction,
+    ForkFromMessage,
     ForkFromSummary,
     ForkOptions,
     ForkStart,
@@ -3049,10 +3050,12 @@ class SessionRuntime:
         self,
         session: SessionRecord,
         plugin: BackendPlugin,
-        start: ForkFromCompaction | None,
+        start: ForkFromCompaction | ForkFromMessage | None,
         end: ForkEnd | None,
     ) -> ForkPlan:
         needed = set()
+        if isinstance(start, ForkFromMessage):
+            needed.add("from")
         if isinstance(start, ForkFromCompaction) or isinstance(end, ForkAtCompaction):
             needed.add("compaction")
         if isinstance(end, ForkThrough | ForkBefore):
@@ -3101,6 +3104,11 @@ class SessionRuntime:
             notes.append(
                 (f"{name} · {_fork_end_words(plan)}" if ended else name, metadata)
             )
+        elif plan.kind == "message":
+            words = f"from “{plan.from_message or 'an earlier message'}”"
+            if cut_at_message or plan.to_compaction:
+                words += f" · {_fork_end_words(plan)}"
+            notes.append((f"{name} · {words}", metadata))
         elif plan.kind == "compaction":
             if plan.compacted_at is not None:
                 metadata["compacted_at"] = plan.compacted_at.isoformat()

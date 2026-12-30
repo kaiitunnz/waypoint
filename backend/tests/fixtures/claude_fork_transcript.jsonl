@@ -1,0 +1,78 @@
+{"type":"queue-operation"}
+{"type":"queue-operation"}
+{"type":"user","uuid":"rec-000","parentUuid":null,"isSidechain":false,"timestamp":"2026-12-30T16:04:30.624Z","promptSource":"sdk","message":{"role":"user","content":[{"type":"text","text":"Code word ALPHA-11. Reply with OK only."}]}}
+{"type":"attachment","uuid":"rec-001","parentUuid":"rec-000","isSidechain":false,"timestamp":"2026-12-30T16:04:30.623Z","attachment":{"type":"environment"}}
+{"type":"attachment","uuid":"rec-002","parentUuid":"rec-001","isSidechain":false,"timestamp":"2026-12-30T16:04:30.623Z","attachment":{"type":"model"}}
+{"type":"attachment","uuid":"rec-003","parentUuid":"rec-002","isSidechain":false,"timestamp":"2026-12-30T16:04:30.623Z","attachment":{"type":"deferred_tools_delta"}}
+{"type":"attachment","uuid":"rec-004","parentUuid":"rec-003","isSidechain":false,"timestamp":"2026-12-30T16:04:30.623Z","attachment":{"type":"agent_listing_delta"}}
+{"type":"attachment","uuid":"rec-005","parentUuid":"rec-004","isSidechain":false,"timestamp":"2026-12-30T16:04:30.623Z","attachment":{"type":"skill_listing"}}
+{"type":"attachment","uuid":"rec-006","parentUuid":"rec-005","isSidechain":false,"timestamp":"2026-12-30T16:04:30.623Z","attachment":{"type":"total_tokens_reminder"}}
+{"type":"attachment","uuid":"rec-007","parentUuid":"rec-006","isSidechain":false,"timestamp":"2026-12-30T16:04:30.658Z","attachment":{"type":"session_context"}}
+{"type":"attachment","uuid":"rec-008","parentUuid":"rec-007","isSidechain":false,"timestamp":"2026-12-30T16:04:30.659Z","attachment":{"type":"date"}}
+{"type":"attachment","uuid":"rec-009","parentUuid":"rec-008","isSidechain":false,"timestamp":"2026-12-30T16:04:30.676Z","attachment":{"type":"credential_org"}}
+{"type":"attachment","uuid":"rec-010","parentUuid":"rec-009","isSidechain":false,"timestamp":"2026-12-30T16:04:30.677Z","attachment":{"type":"remote_session_change"}}
+{"type":"attachment","uuid":"rec-011","parentUuid":"rec-010","isSidechain":false,"timestamp":"2026-12-30T16:04:30.680Z","attachment":{"type":"prompt_snapshot"}}
+{"type":"last-prompt"}
+{"type":"assistant","uuid":"rec-012","parentUuid":"rec-011","isSidechain":false,"timestamp":"2026-12-30T16:04:31.686Z","message":{"role":"assistant","content":[{"type":"text","text":"scrubbed reply"}],"id":"msg_013"}}
+{"type":"attachment","uuid":"rec-014","parentUuid":"rec-012","isSidechain":false,"timestamp":"2026-12-30T16:04:31.740Z","attachment":{"type":"prompt_snapshot"}}
+{"type":"last-prompt"}
+{"type":"queue-operation"}
+{"type":"queue-operation"}
+{"type":"user","uuid":"rec-015","parentUuid":"rec-014","isSidechain":false,"timestamp":"2026-12-30T16:04:35.847Z","promptSource":"sdk","message":{"role":"user","content":[{"type":"text","text":"Code word BRAVO-22. Run `echo BRAVO-OUT` with the Bash tool, then reply done."}]}}
+{"type":"attachment","uuid":"rec-016","parentUuid":"rec-015","isSidechain":false,"timestamp":"2026-12-30T16:04:35.846Z","attachment":{"type":"total_tokens_reminder"}}
+{"type":"assistant","uuid":"rec-017","parentUuid":"rec-016","isSidechain":false,"timestamp":"2026-12-30T16:04:38.031Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_018","name":"Bash","input":{}}],"id":"msg_019"}}
+{"type":"user","uuid":"rec-020","parentUuid":"rec-017","isSidechain":false,"timestamp":"2026-12-30T16:04:38.529Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_018","content":"scrubbed output"}]}}
+{"type":"attachment","uuid":"rec-021","parentUuid":"rec-020","isSidechain":false,"timestamp":"2026-12-30T16:04:38.536Z","attachment":{"type":"total_tokens_reminder"}}
+{"type":"assistant","uuid":"rec-022","parentUuid":"rec-021","isSidechain":false,"timestamp":"2026-12-30T16:04:39.278Z","message":{"role":"assistant","content":[{"type":"text","text":"scrubbed reply"}],"id":"msg_023"}}
+{"type":"last-prompt"}
+{"type":"queue-operation"}
+{"type":"queue-operation"}
+{"type":"user","uuid":"rec-024","parentUuid":"rec-022","isSidechain":false,"timestamp":"2026-12-30T16:04:41.195Z","promptSource":"sdk","message":{"role":"user","content":[{"type":"text","text":"Code word CHARLIE-33. In ONE message make two Read calls in parallel, for a.txt and b.txt. Then reply done."}]}}
+{"type":"attachment","uuid":"rec-025","parentUuid":"rec-024","isSidechain":false,"timestamp":"2026-12-30T16:04:41.193Z","attachment":{"type":"deferred_tools_delta"}}
+{"type":"attachment","uuid":"rec-026","parentUuid":"rec-025","isSidechain":false,"timestamp":"2026-12-30T16:04:41.194Z","attachment":{"type":"agent_listing_delta"}}
+{"type":"attachment","uuid":"rec-027","parentUuid":"rec-026","isSidechain":false,"timestamp":"2026-12-30T16:04:41.194Z","attachment":{"type":"skill_listing"}}
+{"type":"assistant","uuid":"rec-028","parentUuid":"rec-027","isSidechain":false,"timestamp":"2026-12-30T16:04:43.073Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_029","name":"Read","input":{}}],"id":"msg_030"}}
+{"type":"assistant","uuid":"rec-031","parentUuid":"rec-028","isSidechain":false,"timestamp":"2026-12-30T16:04:43.131Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_032","name":"Read","input":{}}],"id":"msg_030"}}
+{"type":"user","uuid":"rec-033","parentUuid":"rec-028","isSidechain":false,"timestamp":"2026-12-30T16:04:43.197Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_029","content":"scrubbed output"}]}}
+{"type":"user","uuid":"rec-034","parentUuid":"rec-031","isSidechain":false,"timestamp":"2026-12-30T16:04:43.202Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_032","content":"scrubbed output"}]}}
+{"type":"attachment","uuid":"rec-035","parentUuid":"rec-034","isSidechain":false,"timestamp":"2026-12-30T16:04:43.212Z","attachment":{"type":"deferred_tools_delta"}}
+{"type":"attachment","uuid":"rec-036","parentUuid":"rec-035","isSidechain":false,"timestamp":"2026-12-30T16:04:43.212Z","attachment":{"type":"total_tokens_reminder"}}
+{"type":"assistant","uuid":"rec-037","parentUuid":"rec-036","isSidechain":false,"timestamp":"2026-12-30T16:04:43.977Z","message":{"role":"assistant","content":[{"type":"text","text":"scrubbed reply"}],"id":"msg_038"}}
+{"type":"last-prompt"}
+{"type":"queue-operation"}
+{"type":"queue-operation"}
+{"type":"user","uuid":"rec-039","parentUuid":"rec-037","isSidechain":false,"timestamp":"2026-12-30T16:04:46.141Z","promptSource":"sdk","message":{"role":"user","content":[{"type":"text","text":"Code word DELTA-44. Use the Agent tool to start one subagent that runs `echo SUB-OUT` and reports the output. Then reply done."}]}}
+{"type":"attachment","uuid":"rec-040","parentUuid":"rec-039","isSidechain":false,"timestamp":"2026-12-30T16:04:46.140Z","attachment":{"type":"deferred_tools_delta"}}
+{"type":"attachment","uuid":"rec-041","parentUuid":"rec-040","isSidechain":false,"timestamp":"2026-12-30T16:04:46.140Z","attachment":{"type":"agent_listing_delta"}}
+{"type":"attachment","uuid":"rec-042","parentUuid":"rec-041","isSidechain":false,"timestamp":"2026-12-30T16:04:46.140Z","attachment":{"type":"total_tokens_reminder"}}
+{"type":"assistant","uuid":"rec-043","parentUuid":"rec-042","isSidechain":false,"timestamp":"2026-12-30T16:04:48.646Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"scrubbed","signature":"scrubbed"}],"id":"msg_044"}}
+{"type":"assistant","uuid":"rec-045","parentUuid":"rec-043","isSidechain":false,"timestamp":"2026-12-30T16:04:49.142Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_046","name":"Agent","input":{}}],"id":"msg_044"}}
+{"type":"user","uuid":"rec-047","parentUuid":"rec-045","isSidechain":false,"timestamp":"2026-12-30T16:04:51.838Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_046","content":"scrubbed output"}]}}
+{"type":"attachment","uuid":"rec-048","parentUuid":"rec-047","isSidechain":false,"timestamp":"2026-12-30T16:04:51.845Z","attachment":{"type":"total_tokens_reminder"}}
+{"type":"assistant","uuid":"rec-049","parentUuid":"rec-048","isSidechain":false,"timestamp":"2026-12-30T16:04:52.515Z","message":{"role":"assistant","content":[{"type":"text","text":"scrubbed reply"}],"id":"msg_050"}}
+{"type":"last-prompt"}
+{"type":"queue-operation"}
+{"type":"queue-operation"}
+{"type":"user","uuid":"rec-051","parentUuid":"rec-049","isSidechain":false,"timestamp":"2026-12-30T16:04:54.642Z","promptSource":"sdk","message":{"role":"user","content":[{"type":"text","text":"Code word ECHO-55. Which colour is most of this picture? One word."},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"c2NydWJiZWQ="}}]}}
+{"type":"attachment","uuid":"rec-052","parentUuid":"rec-051","isSidechain":false,"timestamp":"2026-12-30T16:04:54.640Z","attachment":{"type":"total_tokens_reminder"}}
+{"type":"user","uuid":"rec-053","parentUuid":"rec-052","isSidechain":false,"isMeta":true,"timestamp":"2026-12-30T16:04:54.642Z","message":{"role":"user","content":[{"type":"text","text":"scrubbed reply"}]}}
+{"type":"assistant","uuid":"rec-054","parentUuid":"rec-053","isSidechain":false,"timestamp":"2026-12-30T16:04:55.625Z","message":{"role":"assistant","content":[{"type":"text","text":"scrubbed reply"}],"id":"msg_055"}}
+{"type":"last-prompt"}
+{"type":"queue-operation"}
+{"type":"queue-operation"}
+{"type":"user","uuid":"rec-056","parentUuid":"rec-054","isSidechain":false,"timestamp":"2026-12-30T16:04:58.566Z","promptSource":"sdk","message":{"role":"user","content":[{"type":"text","text":"Code word FOXTROT-66. Work out 17*23 step by step in your head, then check it with `echo $((17*23))` in Bash, think about whether they agree, and reply with the number."}]}}
+{"type":"attachment","uuid":"rec-057","parentUuid":"rec-056","isSidechain":false,"timestamp":"2026-12-30T16:04:58.564Z","attachment":{"type":"total_tokens_reminder"}}
+{"type":"assistant","uuid":"rec-058","parentUuid":"rec-057","isSidechain":false,"timestamp":"2026-12-30T16:05:00.133Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"scrubbed","signature":"scrubbed"}],"id":"msg_059"}}
+{"type":"assistant","uuid":"rec-060","parentUuid":"rec-058","isSidechain":false,"timestamp":"2026-12-30T16:05:00.141Z","message":{"role":"assistant","content":[{"type":"text","text":"scrubbed reply"}],"id":"msg_059"}}
+{"type":"assistant","uuid":"rec-061","parentUuid":"rec-060","isSidechain":false,"timestamp":"2026-12-30T16:05:00.145Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_062","name":"Bash","input":{}}],"id":"msg_059"}}
+{"type":"user","uuid":"rec-063","parentUuid":"rec-061","isSidechain":false,"timestamp":"2026-12-30T16:05:00.433Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_062","content":"scrubbed output"}]}}
+{"type":"attachment","uuid":"rec-064","parentUuid":"rec-063","isSidechain":false,"timestamp":"2026-12-30T16:05:00.441Z","attachment":{"type":"total_tokens_reminder"}}
+{"type":"assistant","uuid":"rec-065","parentUuid":"rec-064","isSidechain":false,"timestamp":"2026-12-30T16:05:01.278Z","message":{"role":"assistant","content":[{"type":"text","text":"scrubbed reply"}],"id":"msg_066"}}
+{"type":"last-prompt"}
+{"type":"queue-operation"}
+{"type":"queue-operation"}
+{"type":"user","uuid":"rec-067","parentUuid":"rec-065","isSidechain":false,"timestamp":"2026-12-30T16:05:03.597Z","promptSource":"sdk","message":{"role":"user","content":[{"type":"text","text":"Code word GOLF-77. A farmer has 3 more sheep than goats and 41 animals in all. Think it through, then reply with the number of sheep only."}]}}
+{"type":"attachment","uuid":"rec-068","parentUuid":"rec-067","isSidechain":false,"timestamp":"2026-12-30T16:05:03.596Z","attachment":{"type":"total_tokens_reminder"}}
+{"type":"assistant","uuid":"rec-069","parentUuid":"rec-068","isSidechain":false,"timestamp":"2026-12-30T16:05:04.533Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"scrubbed","signature":"scrubbed"}],"id":"msg_070"}}
+{"type":"assistant","uuid":"rec-071","parentUuid":"rec-069","isSidechain":false,"timestamp":"2026-12-30T16:05:04.542Z","message":{"role":"assistant","content":[{"type":"text","text":"scrubbed reply"}],"id":"msg_070"}}
+{"type":"last-prompt"}

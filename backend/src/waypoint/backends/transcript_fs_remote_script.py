@@ -29,9 +29,9 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
      "data_b64": str} | {"missing": true} | {"error": str}
 
 and mutating ops (mkdir, chmod, rmdir, symlink, copy_file, copy_prefix,
-remove):
+copy_range, remove):
 
-    {"ok": true} | {"error": str}
+    {"ok": true} | {"error": str, "format": bool}
 """
 
 # Deferred annotation evaluation lets this file carry modern-syntax type hints
@@ -544,6 +544,101 @@ def copy_prefix(src, dst, length):
         raise
 
 
+# The records of a Claude transcript that ``parentUuid`` chains together.
+_CHAIN_TYPES = ("user", "assistant", "system", "attachment")
+_THINKING = ("thinking", "redacted_thinking")
+
+
+class TranscriptFormatError(ValueError):
+    """A transcript that is not in the format this file knows."""
+
+
+def copy_range(src, dst, start, end):
+    """Write the conversation the Claude transcript at ``src`` holds from byte
+    ``start`` to byte ``end`` (-1: its last whole line) to ``dst``, as a
+    conversation of its own, readable by its owner only, whole or not at all.
+
+    The first record starts the chain, a record whose parent is left out hangs
+    from the one before it, and thinking is dropped: the API ties a thinking
+    block to what came before it."""
+    with open(src, "rb") as source:
+        source.seek(start)
+        data = source.read() if end < 0 else source.read(end - start)
+    lines = _rechained(data[: data.rfind(b"\n") + 1].splitlines(keepends=True))
+    partial = dst + ".partial"
+    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as target:
+            target.writelines(lines)
+        os.replace(partial, dst)
+    except BaseException:
+        if os.path.exists(partial):
+            os.remove(partial)
+        raise
+
+
+def _rechained(lines):
+    """``lines`` with their chain closed over what is not among them."""
+    out = []
+    # A dropped record's id, and what hung it.
+    gone: dict[str, str | None] = {}
+    kept: set[str] = set()
+    last = None
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            raise TranscriptFormatError("a record is not JSON") from None
+        if not isinstance(record, dict) or record.get("type") not in _CHAIN_TYPES:
+            out.append(line)
+            continue
+        if "uuid" not in record:
+            out.append(line)
+            continue
+        uuid, parent = record["uuid"], record.get("parentUuid")
+        if (
+            not isinstance(uuid, str)
+            or "parentUuid" not in record
+            or not (parent is None or isinstance(parent, str))
+        ):
+            raise TranscriptFormatError("a record is not chained as expected")
+        if not kept and record["type"] != "user":
+            raise TranscriptFormatError("the copy does not start at a message")
+        hung = parent
+        while hung in gone:
+            hung = gone[hung]
+        if hung not in kept:
+            hung = last
+        changed = hung != parent
+        if record["type"] == "assistant":
+            message = record.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(message, dict) or not isinstance(content, list):
+                raise TranscriptFormatError("a reply is not a list of blocks")
+            said = [
+                block
+                for block in content
+                if not isinstance(block, dict) or block.get("type") not in _THINKING
+            ]
+            if not said:
+                gone[uuid] = hung
+                continue
+            if len(said) != len(content):
+                record["message"] = dict(message, content=said)
+                changed = True
+        record["parentUuid"] = hung
+        kept.add(uuid)
+        if not record.get("isSidechain"):
+            last = uuid
+        if changed:
+            text = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+            line = text.encode() + b"\n"
+        out.append(line)
+    if not kept:
+        raise TranscriptFormatError("the copy holds no message")
+    return out
+
+
 def _compaction_in(line):
     """The timestamp of a main conversation's compaction record, else None."""
     if b"compact_boundary" not in line:
@@ -614,6 +709,15 @@ def op_copy_prefix(src, dst, length):
     emit({"ok": True})
 
 
+def op_copy_range(src, dst, start, end):
+    try:
+        copy_range(_u(src), _u(dst), int(start), int(end))
+    except (OSError, ValueError) as exc:
+        emit({"error": str(exc), "format": isinstance(exc, TranscriptFormatError)})
+        return
+    emit({"ok": True})
+
+
 def op_remove(path):
     try:
         os.remove(_u(path))
@@ -664,6 +768,7 @@ OPS: dict[str, Callable[..., None]] = {
     "find_copy_successors": op_find_copy_successors,
     "copy_boundary": op_copy_boundary,
     "copy_prefix": op_copy_prefix,
+    "copy_range": op_copy_range,
     "remove": op_remove,
     "last_compaction": op_last_compaction,
     "compacted_message": op_compacted_message,

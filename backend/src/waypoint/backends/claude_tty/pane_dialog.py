@@ -334,22 +334,6 @@ class ApprovalDialog:
         ]
         return digest("\n".join(part.rstrip() for part in parts))
 
-    @property
-    def approve_option(self) -> DialogOption | None:
-        """Option 1 ("Yes") — the unconditional approve."""
-        for opt in self.options:
-            if opt.number == 1 and opt.label.lower().startswith("yes"):
-                return opt
-        return None
-
-    @property
-    def decline_option(self) -> DialogOption | None:
-        """The "No" option — the decline that does not widen permissions."""
-        for opt in self.options:
-            if opt.label.lower().startswith("no"):
-                return opt
-        return None
-
 
 @dataclass
 class PlanDialog:

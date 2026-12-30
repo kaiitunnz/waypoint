@@ -120,7 +120,7 @@ def match_plan_call(
         [
             call
             for call in _plan_calls(calls, excluded)
-            if _path_matches(shown_path, str(call.input.get("planFilePath")), call)
+            if _path_matches([shown_path], str(call.input.get("planFilePath")), call)
         ]
     )
 
@@ -303,11 +303,12 @@ def _file_matches(dialog: ApprovalDialog, heading: str, call: PendingCall) -> bo
         # A wrapped path can lose the spaces of the range after it.
         if "".join(drawn_range.split()) != "".join(_read_range(call.input).split()):
             return False
+        rows = [shown]
     elif call.name == "NotebookEdit":
-        shown = dialog.target or ""
+        rows = [dialog.target or ""]
     else:
-        shown = joined([unboxed(line) for line in dialog.header])
-    if not _path_matches(shown, path, call):
+        rows = [unboxed(line) for line in dialog.header]
+    if not _path_matches(rows, path, call):
         return False
     body = dialog.body or []
     match call.name:
@@ -362,23 +363,27 @@ def _notebook_matches(dialog: ApprovalDialog, call: PendingCall) -> bool:
     return added and _overwrite_matches(body, source, dialog.width)
 
 
-def _path_matches(shown: str, path: str, call: PendingCall) -> bool:
-    if not shown:
+def _path_matches(rows: Sequence[str], path: str, call: PendingCall) -> bool:
+    """Whether a dialog's ``rows`` draw ``path``: whole or relative, under ``~``,
+    cut short with "…", or wrapped, where a row break may stand for a space."""
+    if not (rows := [row.strip() for row in rows if row.strip()]):
         return False
     forms = [path]
     if call.cwd:
         forms.append(posixpath.relpath(path, call.cwd))
+    shown = joined(rows)
     if shown.startswith(("~/", "~…")):
         if call.home is None:
             return False
-        shown = call.home.rstrip("/") + shown[1:]
+        home = call.home.rstrip("/")
+        shown, rows = home + shown[1:], [home + rows[0][1:], *rows[1:]]
     if "…" in shown:
         # A path that does not fit is cut short at its start or in its middle.
         head, _, tail = shown.rpartition("…")
         return bool(tail) and any(
             form.startswith(head) and form.endswith(tail) for form in forms
         )
-    return shown in forms
+    return any(_spells(form, rows) for form in forms)
 
 
 def _new_file_matches(body: list[str], content: str, width: int, margin: int) -> bool:

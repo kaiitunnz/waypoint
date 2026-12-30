@@ -70,6 +70,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("waypoint.backends.claude_tty")
 
+# Option 1 is a permission dialog's plain "Yes".
+_YES = 1
 # Polls an unverified card is matched again for a late-written call.
 _REMATCH_POLLS = 5
 # Polls between checks that a verified card's call is still pending.
@@ -103,9 +105,8 @@ class PendingTtyApproval:
     """The request a reply to the open card answers."""
 
     tool_name: str
+    # The digit approving presses; declining is always Esc.
     approve_number: int
-    # None sends Esc.
-    decline_number: int | None
     # Which request this is: ``call:<call>[:<file digest>]``, ``pane:<digest>``,
     # ``plan:<path>:<digest>[:<call>]`` or ``plan-exit[:<call>]``.
     signature: str
@@ -181,13 +182,6 @@ def _is_card_call(current: PendingCall | None, shown: PendingCall | None) -> boo
     if current is None or shown is None:
         return current is shown
     return current.same_request(shown)
-
-
-def _reply_numbers(dialog: pane_dialog.ApprovalDialog) -> tuple[int, int | None]:
-    """The digits approving and declining ``dialog``; without one to decline,
-    the reply is Esc."""
-    approve = option.number if (option := dialog.approve_option) else 1
-    return approve, option.number if (option := dialog.decline_option) else None
 
 
 def _plan_approve_option(
@@ -445,12 +439,7 @@ class DialogWatcher:
                 case None:
                     return UNCONFIRMED_REPLY_NOTE
         dialog = await self._approval_on_screen(pane)
-        if (
-            dialog is None
-            or dialog.identity != pending.identity
-            or _reply_numbers(dialog)
-            != (pending.approve_number, pending.decline_number)
-        ):
+        if dialog is None or dialog.identity != pending.identity:
             return STALE_REPLY_NOTE
         return None
 
@@ -665,13 +654,10 @@ class DialogWatcher:
         signature = f"call:{call.key}" if call else f"pane:{dialog.identity}"
         if basis is not None:
             signature += f":{basis.digest}"
-        approve_number, decline_number = _reply_numbers(dialog)
         if shown is not None and card_open and shown.pending.signature == signature:
             # The same request drawn differently, as after a resize.
             shown.pending.identity = dialog.identity
             shown.pending.dialog = dialog
-            shown.pending.approve_number = approve_number
-            shown.pending.decline_number = decline_number
             return
 
         tool_name, tool_input = (
@@ -679,8 +665,7 @@ class DialogWatcher:
         )
         pending = PendingTtyApproval(
             tool_name=tool_name,
-            approve_number=approve_number,
-            decline_number=decline_number,
+            approve_number=_YES,
             signature=signature,
             identity=dialog.identity,
             call=call,
@@ -745,7 +730,6 @@ class DialogWatcher:
         pending = PendingTtyApproval(
             tool_name="ExitPlanMode",
             approve_number=option.number,
-            decline_number=None,
             signature=f"{plan.signature}:{call.key}" if call else plan.signature,
             identity=identity,
             call=call,

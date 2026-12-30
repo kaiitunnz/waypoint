@@ -33,6 +33,13 @@ _RULE = "─" * 40
 _DASHED = "╌" * 40
 
 
+def _yes_and_no(dialog: ApprovalDialog) -> tuple[int, int]:
+    """The numbers of a dialog's first option, a "Yes", and its last, a "No"."""
+    first, *_, last = dialog.options
+    assert first.label.startswith("Yes") and last.label.startswith("No")
+    return first.number, last.number
+
+
 def _load(name: str) -> str:
     return (FIXTURES / name).read_text()
 
@@ -316,7 +323,7 @@ def test_a_numbered_queued_message_below_a_ruled_approval_is_no_option(
     assert classify(screen) is PaneScreen.APPROVAL
     assert (dialog := parse_approval(screen)) is not None
     assert [option.number for option in dialog.options] == [1, 2, 3]
-    assert dialog.decline_option is dialog.options[-1]
+    assert dialog.options[-1].label.startswith("No")
 
 
 def test_question_footer_with_other_arrows_is_no_scroll_hint() -> None:
@@ -508,9 +515,8 @@ def test_parse_write_approval() -> None:
         (2, "Yes, allow all edits during this session (shift+tab)"),
         (3, "No"),
     ]
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.approve_option.selected is True
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
+    assert dialog.options[0].selected is True
 
 
 def test_parse_bash_approval() -> None:
@@ -519,8 +525,7 @@ def test_parse_bash_approval() -> None:
     assert dialog.tool_name == "Bash"
     assert dialog.target == "mkdir /tmp/cc-tty-probe/probe_subdir"
     assert dialog.question == "Do you want to proceed?"
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
     # The conditional always-allow option must not be mistaken for approve/decline.
     assert dialog.options[1].label.startswith("Yes, and always allow")
 
@@ -536,8 +541,7 @@ def test_parse_bash_command_below_auto_mode_hint(wrapped_hint: bool) -> None:
     assert dialog.target == (
         "grep -nE '^ {2,6}\"[a-z_]+\": ' telemetry_payload.json | awk -F: '$1>2000' | head -80"
     )
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
 
 
 def test_parse_bash_command_preserves_multiline_indentation() -> None:
@@ -746,8 +750,7 @@ def test_parse_real_ansi_capture() -> None:
     assert dialog is not None
     assert dialog.tool_name == "Bash"
     assert dialog.target == "mkdir /tmp/cctty-e2e-made"
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
 
 
 def test_body_extraction_ignores_earlier_scrollback_label() -> None:
@@ -773,8 +776,7 @@ def test_overflow_bash_approval_yields_no_tool_but_valid_options() -> None:
     assert dialog.tool_name is None
     assert dialog.target is None
     assert dialog.question == "Do you want to proceed?"
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
 
 
 def test_classify_robust_to_wrapped_footer() -> None:
@@ -917,8 +919,7 @@ def test_approval_with_queued_still_parses() -> None:
     assert dialog.target == "probe.txt"
     assert dialog.question == "Do you want to create probe.txt?"
     assert [o.number for o in dialog.options] == [1, 2, 3]
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
 
 
 def test_freetext_answer_field_below_footer_classifies() -> None:
@@ -1202,8 +1203,7 @@ def test_parse_dialog_heading_and_pane_reading(
         assert dialog.target == target
     # The bar marking wrapped lines is the box's, not the call's.
     assert "│" not in (dialog.target or "")
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None
+    assert _yes_and_no(dialog)[0] == 1
 
 
 def test_pane_reading_never_names_a_call_above_the_dialog() -> None:
@@ -1231,7 +1231,7 @@ def test_footerless_fetch_dialog_is_an_approval() -> None:
     dialog = parse_approval(screen)
     assert dialog is not None
     assert dialog.question == "Do you want to allow Claude to fetch this content?"
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
 
 
 def test_identity_ignores_the_highlight_but_not_the_spacing() -> None:
@@ -1780,12 +1780,8 @@ def test_parse_approval_2_1_345(
         assert dialog.target == target
     # The plain "Yes" and the last row, "No": never a row that widens what is
     # allowed ("always allow", "switch to auto mode").
-    assert dialog.approve_option is not None
-    assert dialog.decline_option is not None
-    assert dialog.approve_option.label == "Yes"
-    assert dialog.decline_option.label.startswith("No")
-    assert dialog.options[-1] is dialog.decline_option
-    assert dialog.decline_option.number == decline
+    assert _yes_and_no(dialog) == (1, decline)
+    assert dialog.options[0].label == "Yes"
     assert [option.number for option in dialog.options] == list(range(1, decline + 1))
 
 
@@ -2029,8 +2025,7 @@ def test_parses_a_narrow_approval_dialog(fixture: str, tool: str) -> None:
 
     assert dialog is not None and dialog.matchable
     assert dialog.tool_name == tool
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None
+    assert _yes_and_no(dialog)[0] == 1
 
 
 @pytest.mark.parametrize(
@@ -2129,6 +2124,27 @@ def test_a_plan_question_wrapped_inside_its_sentence_is_not_taken_from_the_plan(
     )
 
     assert parse_plan_dialog(screen) is None
+
+
+def test_a_question_quoted_above_an_unread_one_is_not_the_dialogs() -> None:
+    # No dashed rules frame what is asked about, which quotes a whole dialog.
+    screen = "\n".join(
+        [
+            "─" * 60,
+            " Bash command",
+            "     Do you want to proceed?",
+            "     ❯ 1. Yes",
+            "       2. No",
+            " Do you want to",
+            " run ok?",
+            " now?",
+            " ❯ 1. Yes",
+            "   2. No",
+            " Esc to cancel · Tab to amend",
+        ]
+    )
+
+    assert parse_approval(screen) is None
 
 
 def test_labels_wrapped_to_a_word_still_tell_the_plan_options_apart() -> None:

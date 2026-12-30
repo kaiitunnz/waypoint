@@ -317,6 +317,65 @@ async def test_a_numbered_row_under_the_options_leaves_the_question_read(
     assert await _named_on(pane, name, (drawn, cut)) == ["drawn"]
 
 
+@pytest.mark.parametrize(
+    ("others", "named"),
+    [
+        ((), (True, "drawn")),
+        # Differs only where the header's rows break.
+        (("draft",), (False, None)),
+    ],
+)
+async def test_a_path_wrapped_at_a_space_is_read_with_it_or_without(
+    tmp_path: Path, others: tuple[str, ...], named: tuple[bool, str | None]
+) -> None:
+    pane = Pane(tmp_path, "approval_write.txt")
+    folder, name = "a" * 30, "a b.py"
+    pane.screen, content, _ = _write_dialog(
+        [f" │ {folder} a", " │ b.py"], [" Do you want to create", " b.py?"]
+    )
+    paths = {"drawn": f"{folder} {name}"}
+    paths |= {who: f"{folder} {name}".replace("a b", "ab") for who in others}
+    append(
+        pane.main,
+        *(
+            use(who, "Write", {"file_path": f"{CWD}/{path}", "content": content})
+            for who, path in paths.items()
+        ),
+    )
+
+    await pane.poll()
+
+    assert _named(pane.asks[-1]) == named
+
+
+@pytest.mark.parametrize(
+    ("drawn", "forged"),
+    [
+        # A label's wrapped row, and a row of the question, each reading as "No".
+        (
+            "   2. Yes, and always allow access to /tmp/probe/repo from this project",
+            "   2. Yes, and always allow access to\n      3. No from this project",
+        ),
+        (
+            " Do you want to proceed?",
+            " Do you want to create aaaa\n Do you want to x?\n bbbb\n 2. No z.py?",
+        ),
+    ],
+)
+async def test_no_text_in_a_dialog_chooses_the_key_a_reply_presses(
+    tmp_path: Path, drawn: str, forged: str
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    assert drawn in pane.screen
+    pane.screen = pane.screen.replace(drawn, forged)
+    await pane.poll()
+
+    assert await pane.reply("decline") is True
+
+    pane.runtime.tmux.send_input.assert_not_called()
+    pane.runtime.tmux.send_bytes.assert_called_once_with("%0", b"\x1b")
+
+
 async def test_late_record_raises_the_card_again_verified(tmp_path: Path) -> None:
     pane = Pane(tmp_path, "approval_bash_boxed.txt")
     await pane.poll()
@@ -711,7 +770,7 @@ async def test_redrawn_options_move_the_keys_a_reply_presses(tmp_path: Path) -> 
     await pane.poll()
     assert len(pane.asks) == 1
     assert await pane.reply("decline") is True
-    pane.runtime.tmux.send_input.assert_called_once_with("%0", "4", submit=False)
+    pane.runtime.tmux.send_bytes.assert_called_once_with("%0", b"\x1b")
 
 
 async def test_reply_is_refused_when_the_pane_moves_during_its_reads(
@@ -794,7 +853,7 @@ async def test_footerless_fetch_dialog_raises_an_ask(tmp_path: Path) -> None:
     assert _named(ask) == (True, "fetch")
     assert ask["interaction"]["title"] == "Approve WebFetch"
     assert await pane.reply("decline") is True
-    pane.runtime.tmux.send_input.assert_called_once_with("%0", "3", submit=False)
+    pane.runtime.tmux.send_bytes.assert_called_once_with("%0", b"\x1b")
 
 
 @pytest.fixture

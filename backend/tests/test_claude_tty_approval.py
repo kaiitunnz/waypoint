@@ -221,7 +221,6 @@ async def test_stable_write_dialog_emits_approval_request() -> None:
     pending = plugin._pending_approvals["sess-1"]
     assert pending.tool_name == "Write"
     assert pending.approve_number == 1
-    assert pending.decline_number == 3
 
 
 async def test_live_approval_ids_match_the_emitted_request() -> None:
@@ -285,7 +284,6 @@ async def test_stable_plan_dialog_emits_exit_plan_approval(plan_file: Path) -> N
     # No recorded pre-plan mode (launched in plan) → manual option → default.
     assert pending.approve_number == 2  # "Yes, manually approve edits"
     assert pending.restore_mode == "default"
-    assert pending.decline_number is None  # decline → Esc keeps plan mode
     assert pending.is_plan is True
 
 
@@ -308,7 +306,6 @@ async def test_cut_off_dialog_is_unverified() -> None:
     assert meta["call_verified"] is False
     assert "tool_use_id" not in meta
     assert plugin._pending_approvals["sess-1"].approve_number == 1
-    assert plugin._pending_approvals["sess-1"].decline_number == 3
 
 
 async def test_unmatched_agent_dialog_has_no_summary() -> None:
@@ -1118,13 +1115,11 @@ def _pending(
     approval_id: str = "aid-1",
     tool_name: str = "Write",
     approve_number: int = 1,
-    decline_number: int | None = 3,
 ) -> PendingTtyApproval:
     return PendingTtyApproval(
         approval_id=approval_id,
         tool_name=tool_name,
         approve_number=approve_number,
-        decline_number=decline_number,
         signature="pane:dialog",
         identity="dialog",
     )
@@ -1187,7 +1182,7 @@ async def test_respond_accept_sends_approve_digit_not_decline() -> None:
     # it must drive the Yes digit, not fall through to the decline branch.
     plugin = ClaudeTtyPlugin()
     session = _make_session()
-    plugin._pending_approvals["sess-1"] = _pending(approve_number=1, decline_number=3)
+    plugin._pending_approvals["sess-1"] = _pending(approve_number=1)
 
     transport, tmux = _make_transport(plugin)
     result = await transport.respond_to_approval(session, "accept", None)
@@ -1197,23 +1192,10 @@ async def test_respond_accept_sends_approve_digit_not_decline() -> None:
     assert "sess-1" not in plugin._pending_approvals
 
 
-async def test_respond_decline_sends_only_the_no_digit() -> None:
+async def test_respond_decline_sends_esc_and_no_digit() -> None:
     plugin = ClaudeTtyPlugin()
     session = _make_session()
-    plugin._pending_approvals["sess-1"] = _pending(decline_number=3)
-
-    transport, tmux = _make_transport(plugin)
-    result = await transport.respond_to_approval(session, "decline", None)
-
-    assert result is True
-    tmux.send_input.assert_called_once_with("%0", "3", submit=False)
-    assert "sess-1" not in plugin._pending_approvals
-
-
-async def test_respond_decline_no_option_sends_esc() -> None:
-    plugin = ClaudeTtyPlugin()
-    session = _make_session()
-    plugin._pending_approvals["sess-1"] = _pending(decline_number=None)
+    plugin._pending_approvals["sess-1"] = _pending()
 
     transport, tmux = _make_transport(plugin)
     result = await transport.respond_to_approval(session, "decline", None)
@@ -1239,7 +1221,7 @@ def _make_plan_transport(
 async def test_respond_approve_plan_presses_manual_digit_and_exits_plan_mode() -> None:
     plugin = ClaudeTtyPlugin()
     session = _make_session(permission_mode="plan")
-    pending = _pending(tool_name="ExitPlanMode", approve_number=2, decline_number=None)
+    pending = _pending(tool_name="ExitPlanMode", approve_number=2)
     pending.is_plan = True
     pending.restore_mode = "default"
     plugin._pending_approvals["sess-1"] = pending
@@ -1257,7 +1239,7 @@ async def test_respond_approve_plan_presses_manual_digit_and_exits_plan_mode() -
 async def test_respond_approve_plan_restores_auto_mode() -> None:
     plugin = ClaudeTtyPlugin()
     session = _make_session(permission_mode="plan")
-    pending = _pending(tool_name="ExitPlanMode", approve_number=1, decline_number=None)
+    pending = _pending(tool_name="ExitPlanMode", approve_number=1)
     pending.is_plan = True
     pending.restore_mode = "auto"
     plugin._pending_approvals["sess-1"] = pending
@@ -1275,7 +1257,7 @@ async def test_respond_approve_plan_restores_auto_mode() -> None:
 async def test_respond_decline_plan_sends_esc_and_keeps_plan_mode() -> None:
     plugin = ClaudeTtyPlugin()
     session = _make_session(permission_mode="plan")
-    pending = _pending(tool_name="ExitPlanMode", approve_number=2, decline_number=None)
+    pending = _pending(tool_name="ExitPlanMode", approve_number=2)
     pending.is_plan = True
     plugin._pending_approvals["sess-1"] = pending
 
@@ -1522,9 +1504,9 @@ async def _surface_2_1_345(
     return plugin, runtime, tailer
 
 
-@pytest.mark.parametrize("fixture, tool, _target, decline", APPROVALS_2_1_345)
+@pytest.mark.parametrize("fixture, tool, _target, _decline", APPROVALS_2_1_345)
 async def test_approval_2_1_345_raises_a_card(
-    fixture: str, tool: str, _target: str | None, decline: int
+    fixture: str, tool: str, _target: str | None, _decline: int
 ) -> None:
     plugin, runtime, _ = await _surface_2_1_345(fixture)
 
@@ -1533,15 +1515,15 @@ async def test_approval_2_1_345_raises_a_card(
     assert call.args[1] is EventKind.APPROVAL_REQUEST
     assert call.args[3]["tool_name"] == tool
     pending = plugin._pending_approvals["sess-1"]
-    assert (pending.approve_number, pending.decline_number) == (1, decline)
+    assert pending.approve_number == 1
     runtime.tmux.send_bytes.assert_not_called()
     runtime.tmux.send_input.assert_not_called()
 
 
-@pytest.mark.parametrize("fixture, _tool, _target, decline", APPROVALS_2_1_345)
+@pytest.mark.parametrize("fixture, _tool, _target, _decline", APPROVALS_2_1_345)
 @pytest.mark.parametrize("decision", ["approve", "decline"])
-async def test_approval_2_1_345_replies_press_only_yes_or_no(
-    fixture: str, _tool: str, _target: str | None, decline: int, decision: str
+async def test_approval_2_1_345_replies_press_only_yes_or_esc(
+    fixture: str, _tool: str, _target: str | None, _decline: int, decision: str
 ) -> None:
     # Neither reply lands on "Yes, and always allow", "Yes, and don't ask again"
     # or "Yes, and switch to auto mode".
@@ -1553,14 +1535,13 @@ async def test_approval_2_1_345_replies_press_only_yes_or_no(
 
     assert await transport.respond_to_approval(_make_session(), decision, None)
 
-    pressed = 1 if decision == "approve" else decline
-    tmux.send_input.assert_called_once_with("%0", str(pressed), submit=False)
-    tmux.send_bytes.assert_not_called()
-    assert (
-        (rows[pressed] == "Yes")
-        if decision == "approve"
-        else (rows[pressed].startswith("No"))
-    )
+    if decision == "approve":
+        tmux.send_input.assert_called_once_with("%0", "1", submit=False)
+        tmux.send_bytes.assert_not_called()
+        assert rows[1] == "Yes"
+    else:
+        tmux.send_bytes.assert_called_once_with("%0", b"\x1b")
+        tmux.send_input.assert_not_called()
 
 
 async def test_approve_always_decision_presses_only_yes() -> None:
@@ -1665,7 +1646,7 @@ async def test_plan_approval_2_1_345_reads_a_path_the_footer_cut_short(
     }
     assert meta["call_verified"] is True
     pending = plugin._pending_approvals["sess-1"]
-    assert (pending.approve_number, pending.decline_number) == (2, None)
+    assert pending.approve_number == 2
     assert pending.restore_mode == "default"
     assert await tailer.dialogs.reply_refusal(pending) is None
 

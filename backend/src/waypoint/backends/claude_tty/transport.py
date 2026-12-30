@@ -691,11 +691,8 @@ class ClaudeTtyTransport(TmuxTransport):
             await self.adapter.send_input(
                 target, str(pending.approve_number), submit=False
             )
-        elif pending.decline_number is not None:
-            # Decline: send the No-labelled option's digit, never position 2
-            # ("allow all this session"). Fall back to Esc if no explicit No.
-            await self.adapter.send_input(
-                target, str(pending.decline_number), submit=False
-            )
         else:
+            # Esc leaves what "No" leaves. No text a dialog draws can stand for
+            # it, and on a dialog drawn since it cancels, where a digit could
+            # pick any option.
             await self.adapter.send_bytes(target, b"\x1b")

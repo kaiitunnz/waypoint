@@ -36,7 +36,7 @@ export class ComposerHandoff {
   }
 
   // Runs the person's own clear or switch of `sessionId`, after which the box takes the focus. Touch is left
-  // alone: a focus there raises the keyboard. A failed call expects nothing, unless an earlier one still does.
+  // alone: a focus there raises the keyboard. A failed call drops only the expectation it set.
   async duringReplacement<Answer>(sessionId: string | undefined, pointer: boolean, call: () => Promise<Answer>): Promise<Answer> {
     const mine = pointer && sessionId !== undefined && this.replacing !== sessionId;
     if (mine) this.replacing = sessionId;

@@ -71,8 +71,11 @@ def use(
     }
 
 
-def result(tool_use_id: str, content: str = "ok") -> dict[str, Any]:
+def result(
+    tool_use_id: str, content: str = "ok", at: datetime | None = None
+) -> dict[str, Any]:
     return {
+        **({"timestamp": at.isoformat()} if at else {}),
         "type": "user",
         "message": {
             "content": [

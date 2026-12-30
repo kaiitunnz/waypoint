@@ -25,6 +25,9 @@ _FIRST_WINDOW = 4 * 1024 * 1024
 # The most read to catch a followed transcript up; further behind, its end is
 # read afresh. Large enough for any single record, such as an image result.
 _GAP_LIMIT = 16 * 1024 * 1024
+# How long before a request is filed its result can be recorded: a hook of the
+# person's can decide while Waypoint's is still writing.
+_DECIDED_EARLY = 0.5
 
 
 @dataclass(frozen=True)
@@ -118,6 +121,8 @@ class _Unresolved:
         self._transcript = transcript
         self._message_id: str | None = None
         self._calls: dict[str, PendingCall] = {}
+        # When the newest result of each tool's calls was recorded.
+        self.finished: dict[str, float] = {}
 
     @property
     def calls(self) -> list[PendingCall]:
@@ -152,7 +157,9 @@ class _Unresolved:
                 continue
             results = [b for b in blocks if b.get("type") == "tool_result"]
             for block in results:
-                self._calls.pop(str(block.get("tool_use_id") or ""), None)
+                call = self._calls.pop(str(block.get("tool_use_id") or ""), None)
+                if call is not None and (at := _timestamp(record)) is not None:
+                    self.finished[call.name] = at
             if not results and not record.get("isMeta"):
                 self._calls = {}
 
@@ -173,6 +180,10 @@ class _Followed:
     @property
     def calls(self) -> list[PendingCall]:
         return self._unresolved.calls
+
+    def finished(self, tool: str) -> float | None:
+        """When the newest result of a call of ``tool`` was recorded."""
+        return self._unresolved.finished.get(tool)
 
     def read(self, reader: TranscriptTreeReader, path: str) -> bool:
         """Take in what was appended. False when the file can't be read."""
@@ -273,10 +284,37 @@ class TranscriptCalls:
     def is_resolved(self, call: PendingCall) -> bool:
         """The call has a result, or the transcript has moved past it."""
         with self._lock:
-            if call.transcript is None:
-                followed, path = self._main, self._reader.transcript_file()
-            else:
-                followed, path = self._follow(call.transcript), call.transcript
-            if path is None or not followed.read(self._reader, path):
+            followed = self._read_thread(call.transcript)
+            return followed is not None and call.tool_use_id not in {
+                c.tool_use_id for c in followed.calls
+            }
+
+    def may_be_waiting(self, transcript: str | None, tool: str, asked: float) -> bool:
+        """Whether a request of ``tool`` asked at ``asked``, by the session
+        host's clock, may still wait in the thread of ``transcript``, None for
+        the main one.
+
+        It may while that transcript holds a call of the tool with no result, or
+        can't be read. A subagent's call can be recorded after its request is
+        filed, so there a result recorded since is needed too.
+        """
+        with self._lock:
+            if (followed := self._read_thread(transcript)) is None:
+                return True
+            if any(call.name == tool for call in followed.calls):
+                return True
+            if transcript is None:
                 return False
-            return call.tool_use_id not in {c.tool_use_id for c in followed.calls}
+            finished = followed.finished(tool)
+            return finished is None or finished < asked - _DECIDED_EARLY
+
+    def _read_thread(self, transcript: str | None) -> _Followed | None:
+        """The thread's transcript, read up to now; None when it can't be. The
+        lock is held."""
+        if transcript is None:
+            followed, path = self._main, self._reader.transcript_file()
+        else:
+            followed, path = self._follow(transcript), transcript
+        if path is None or not followed.read(self._reader, path):
+            return None
+        return followed

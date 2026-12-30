@@ -34,8 +34,8 @@ REQUEST_LIMIT = 2 * 1024 * 1024
 # The newest files a launch's requests folder keeps.
 REQUEST_KEEP = 16
 REQUEST_SUFFIX = ".json"
-# Past this the hook is stopped, whatever holds it up; the dialog does not wait
-# for it.
+# Past this the hook is stopped, whatever holds it up. A background subagent's
+# dialog is drawn only once every permission hook has finished.
 HOOK_TIMEOUT_SECONDS = 10
 PLUGIN_ARG = "--plugin-dir"
 # The oldest CLI whose ``--plugin-dir`` the hook is given to.

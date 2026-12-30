@@ -652,7 +652,7 @@ async def test_a_call_is_not_kept_past_a_request_that_cannot_be_read(
     tmp_path: Path,
 ) -> None:
     pane = Pane(tmp_path, "approval_bash_boxed.txt")
-    append(pane.main, use("first", "Bash", BASH))
+    _file(_hooked(pane, tmp_path), BASH)
     await pane.poll()
     first = pane.screen
 
@@ -1910,6 +1910,141 @@ async def test_only_empty_boxes_in_a_row_answer_a_request(
     await pane.poll()
 
     assert filed.exists()
+
+
+def _sub_bash(tool_use_id: str, at: float | None = None) -> bytes:
+    """A subagent transcript's line for a call of Bash made ``at``."""
+    when = None if at is None else datetime.fromtimestamp(at, UTC)
+    return jsonl(use(tool_use_id, "Bash", SUB_BASH, at=when))
+
+
+def _sub_result(tool_use_id: str, at: float) -> bytes:
+    return jsonl(result(tool_use_id, at=datetime.fromtimestamp(at, UTC)))
+
+
+def _sub_request(
+    requests: Path, asked: float, name: str = "a", agent: str = "a1", **extra: Any
+) -> Path:
+    """A subagent's request filed at ``asked``."""
+    filed = write_request(
+        requests / f"{name}.json", {**SUB_BASH, **extra}, "Bash", CWD, agent_id=agent
+    )
+    os.utime(filed, (asked, asked))
+    return filed
+
+
+@pytest.mark.parametrize(
+    ("transcript", "kept"),
+    [
+        # The call has no result.
+        ("open", True),
+        # Its record is not written yet, as while the message is still streaming.
+        ("not written", True),
+        # Only an earlier call of the tool has one.
+        ("an earlier result", True),
+        ("unreadable", True),
+        ("its result", False),
+        # A hook of the person's decided while Waypoint's was still writing.
+        ("a result just before the filing", False),
+    ],
+)
+async def test_an_empty_box_keeps_a_subagents_request_until_its_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    transcript: str,
+    kept: bool,
+) -> None:
+    pane = Pane(tmp_path, "ready.txt")
+    requests = _hooked(pane, tmp_path)
+    asked = time.time() - 30
+    records = {
+        "open": _sub_bash("sub"),
+        "not written": b"",
+        "an earlier result": _sub_bash("old") + _sub_result("old", asked - 5),
+        "unreadable": b"",
+        "its result": _sub_bash("sub") + _sub_result("sub", asked + 5),
+        "a result just before the filing": (
+            _sub_bash("sub") + _sub_result("sub", asked - 0.1)
+        ),
+    }[transcript]
+    path = write_subagent(pane.main, "a1", "general-purpose", records)
+    if transcript == "unreadable":
+        read_range = pane.source.read_range
+        monkeypatch.setattr(
+            pane.source,
+            "read_range",
+            lambda file, *args: None if file == str(path) else read_range(file, *args),
+        )
+    filed = _sub_request(requests, asked)
+    await pane.poll(EMPTY_BOX_POLLS)
+
+    # A dialog makes the requests be listed, and the old ones removed.
+    pane.screen = _screen("approval_bash_boxed.txt")
+    await pane.poll()
+
+    assert filed.exists() is kept
+
+
+@pytest.mark.parametrize("finished", [False, True])
+async def test_an_empty_box_keeps_the_main_threads_request_while_its_call_runs(
+    tmp_path: Path, finished: bool
+) -> None:
+    pane = Pane(tmp_path, "ready.txt")
+    requests = _hooked(pane, tmp_path)
+    append(pane.main, use("one", "Bash", BASH))
+    if finished:
+        append(pane.main, result("one"))
+    filed = _file(requests, BASH)
+    before = time.time() - 30
+    os.utime(filed, (before, before))
+    await pane.poll(EMPTY_BOX_POLLS)
+
+    pane.screen = _screen("approval_bash_boxed.txt")
+    await pane.poll()
+
+    assert filed.exists() is not finished
+
+
+async def test_an_undrawn_request_stays_counted_beside_a_later_one(
+    tmp_path: Path,
+) -> None:
+    # Two subagents, the first one's dialog held back by the person's own hook.
+    pane = Pane(tmp_path, "ready.txt")
+    requests = _hooked(pane, tmp_path)
+    write_subagent(pane.main, "a1", "general-purpose", _sub_bash("one"))
+    first = _sub_request(requests, time.time() - 30, name="first")
+    await pane.poll(EMPTY_BOX_POLLS)
+    write_subagent(pane.main, "a2", "general-purpose", _sub_bash("two"))
+    second = _sub_request(
+        requests, time.time(), name="second", agent="a2", timeout=1000
+    )
+
+    pane.screen = _screen("approval_subagent_bash_decoy.txt")
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert ask["call_verified"] is False
+    assert first.exists() and second.exists()
+
+
+async def test_a_shown_request_is_not_answered_by_another_empty_box(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_subagent_bash_decoy.txt")
+    requests = _hooked(pane, tmp_path)
+    write_subagent(pane.main, "a1", "general-purpose", _sub_bash("sub"))
+    filed = _sub_request(requests, time.time() - 30)
+    await pane.poll()
+    dialog = pane.screen
+
+    # Another conversation's own box, reached from the agents view.
+    pane.screen = _screen("ready.txt")
+    await pane.poll(EMPTY_BOX_POLLS * 2)
+    pane.screen = dialog
+    await pane.poll()
+
+    assert filed.exists()
+    assert [ask["call_verified"] for ask in pane.asks] == [True, True]
 
 
 @pytest.fixture

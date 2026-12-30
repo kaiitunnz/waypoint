@@ -56,6 +56,11 @@ class CallSource(Protocol):
         """Whether ``call`` has a result by now."""
         ...
 
+    def may_be_waiting(self, call: PendingCall) -> bool:
+        """Whether ``call``'s request may still wait, by the transcript of its
+        thread. An empty input box answers no such request. Blocking."""
+        ...
+
     def readable(self) -> bool:
         """Whether the last ``candidates`` look read everything the source has."""
         ...
@@ -70,8 +75,9 @@ class CallSource(Protocol):
         ...
 
     def note_clear(self, at: float) -> None:
-        """Note that no request still waiting on the pane was made before ``at``
-        (this host's clock)."""
+        """Note that the input box has shown no request since ``at`` (this host's
+        clock): one filed before it is answered, unless it may be waiting by the
+        transcript of its thread."""
         ...
 
     def flush(self) -> None:
@@ -124,7 +130,7 @@ class CombinedCalls:
         # One listing for both sources, made when either first asks. The hook's
         # requests are read first, so it is no older than they are.
         subagents = cache(self._transcript.list_subagents)
-        filed = self._hooks.pending(agent, subagents)
+        filed = self._hooks.pending(agent, subagents, self._transcript.may_be_waiting)
         records = self._transcript.candidates(agent, subagents)
         with self._lock:
             self._readable = records is not None and filed is not None
@@ -174,6 +180,11 @@ class CombinedCalls:
 
     def is_resolved(self, call: PendingCall) -> bool:
         return call.tool_use_id is not None and self._transcript.is_resolved(call)
+
+    def may_be_waiting(self, call: PendingCall) -> bool:
+        return self._transcript.may_be_waiting(
+            call.transcript, call.name, call.made_at or 0.0
+        )
 
     def readable(self) -> bool:
         return self._readable

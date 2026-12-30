@@ -128,6 +128,9 @@ class _Calls:
     def is_resolved(self, call: PendingCall) -> bool:
         return call not in self.calls
 
+    def may_be_waiting(self, call: PendingCall) -> bool:
+        return call in self.calls
+
     def readable(self) -> bool:
         return True
 

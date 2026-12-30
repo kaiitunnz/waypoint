@@ -33,6 +33,20 @@ from waypoint.questions import ASK_USER_QUESTION_TOOL
 _AGE_MARGIN = 2.0
 
 
+# Whether a request of a tool, asked at a time by the session host's clock, may
+# still wait in the thread of a transcript, None for the main one.
+type MayBeWaiting = Callable[[str | None, str, float], bool]
+
+
+def _subagent_of(
+    agent_id: Any, subagents: list[SubagentTranscript] | None
+) -> SubagentTranscript | None:
+    name = f"agent-{agent_id}.jsonl"
+    return next(
+        (s for s in subagents or () if posixpath.basename(s.path) == name), None
+    )
+
+
 class _Filed(NamedTuple):
     """A request file as read."""
 
@@ -66,17 +80,24 @@ class HookCalls:
         return time.time() + self._offset
 
     def pending(
-        self, agent: str | None, subagents: SubagentListing
+        self,
+        agent: str | None,
+        subagents: SubagentListing,
+        may_be_waiting: MayBeWaiting,
     ) -> list[PendingCall] | None:
         """The requests waiting from ``agent``, oldest first; None when they
         can't all be read or may not all be there, since a partial set could make
         one look like the only one. A launch without the hook has none.
-        ``subagents`` lists the subagent transcripts."""
+        ``subagents`` lists the subagent transcripts, and ``may_be_waiting``
+        tells by them whether an old request still waits."""
         with self._lock:
-            return self._pending(agent, subagents)
+            return self._pending(agent, subagents, may_be_waiting)
 
     def _pending(
-        self, agent: str | None, list_subagents: SubagentListing
+        self,
+        agent: str | None,
+        list_subagents: SubagentListing,
+        may_be_waiting: MayBeWaiting,
     ) -> list[PendingCall] | None:
         if (folder := self._folder()) is None:
             return []
@@ -93,7 +114,19 @@ class HookCalls:
         made = {name: mtime_ns / 1e9 for name, (_, mtime_ns) in files.items()}
         if (clear_at := self.clear_at) is not None:
             oldest = clear_at + self._offset - _AGE_MARGIN
-            stale = [n for n, at in made.items() if at < oldest]
+            stale = [
+                name
+                for name, at in made.items()
+                if at < oldest
+                and not self._still_waiting(
+                    posixpath.join(requests, name),
+                    name,
+                    files[name],
+                    at,
+                    list_subagents,
+                    may_be_waiting,
+                )
+            ]
             self._reader.remove_files([posixpath.join(requests, n) for n in stale])
             for name in stale:
                 del made[name]
@@ -115,17 +148,7 @@ class HookCalls:
                     continue
                 if subagents is None:
                     subagents = list_subagents()
-                if subagents is None:
-                    return None
-                subagent = next(
-                    (
-                        s
-                        for s in subagents
-                        if posixpath.basename(s.path) == f"agent-{agent_id}.jsonl"
-                    ),
-                    None,
-                )
-                if subagent is None:
+                if (subagent := _subagent_of(agent_id, subagents)) is None:
                     return None
                 if not subagent.may_be_asking(agent):
                     continue
@@ -148,6 +171,28 @@ class HookCalls:
             return []
         home = self._reader.home_dir()
         return [replace(call, home=home) for call in calls]
+
+    def _still_waiting(
+        self,
+        path: str,
+        name: str,
+        version: tuple[int, int],
+        asked: float,
+        list_subagents: SubagentListing,
+        may_be_waiting: MayBeWaiting,
+    ) -> bool:
+        """Whether the request in the file may still wait, by the transcript of
+        the thread that asked it."""
+        if (filed := self._read(path, name, version)) is None:
+            return True
+        if (record := filed.record) is None:
+            return False
+        if (agent_id := record.get("agent_id")) is None:
+            return may_be_waiting(None, record["tool_name"], asked)
+        subagent = _subagent_of(agent_id, list_subagents())
+        return subagent is None or may_be_waiting(
+            subagent.path, record["tool_name"], asked
+        )
 
     def _read(self, path: str, name: str, version: tuple[int, int]) -> _Filed | None:
         """The file's request, read again only when it changed; None when it

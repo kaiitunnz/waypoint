@@ -1040,6 +1040,36 @@ async def test_fork_writes_the_modes_rules_and_keeps_plan_state(
 
 
 @pytest.mark.asyncio
+async def test_a_fork_that_fails_removes_what_it_made_on_the_server(
+    tmp_path: Path,
+) -> None:
+    plugin = OpenCodePlugin()
+    session = _session(transport_state={"opencode_session_id": "ses_parent"})
+    adapter = MagicMock(
+        fork_session=AsyncMock(return_value="ses_forked"),
+        agent_rules=AsyncMock(return_value=PLAN),
+        delete_session=AsyncMock(),
+        terminate_session=AsyncMock(),
+    )
+    cast(Any, plugin)._get_or_create_adapter = AsyncMock(return_value=adapter)
+    runtime = _runtime(session)
+    runtime.record_fork_note = AsyncMock(side_effect=RuntimeError("boom"))
+
+    with pytest.raises(RuntimeError):
+        await plugin.fork_session(
+            runtime,
+            session,
+            new_session_id="forked",
+            title="Forked",
+            raw_log=tmp_path / "raw.log",
+            structured_log=tmp_path / "events.jsonl",
+        )
+
+    adapter.delete_session.assert_awaited_once_with("ses_forked")
+    adapter.terminate_session.assert_awaited_once_with("forked")
+
+
+@pytest.mark.asyncio
 async def test_a_fork_from_a_later_message_imports_it_under_its_new_ids(
     tmp_path: Path,
 ) -> None:

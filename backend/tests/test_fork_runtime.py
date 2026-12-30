@@ -3,20 +3,27 @@ holds, what a failed fork leaves, and a fork waiting for its summary."""
 
 import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
+from test_claude_forking import Transcript, _basic
 from test_runtime import (
+    FakeClaudeAdapter,
     FakeCodexRuntimeAdapter,
+    _claude_plugin,
     _codex_plugin,
     make_runtime,
     make_session,
 )
 from waypoint import fork_summaries
+from waypoint.api import create_app
 from waypoint.backends.base import ForkPlan
+from waypoint.backends.claude_tty.byte_source import transcript_path
 from waypoint.backends.codex.forking import CodexCut, CodexStart
 from waypoint.backends.codex.plugin import CodexPlugin
 from waypoint.events import (
@@ -29,12 +36,16 @@ from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     EventKind,
     EventRecord,
+    ForkCompactionOption,
+    ForkFromSummary,
     ForkMessagesOption,
+    ForkSummaryOption,
     HeldMessageOrigin,
     SessionForkRequest,
     SessionInputRequest,
     SessionStatus,
 )
+from waypoint.settings import Settings
 from waypoint.storage import Storage
 
 
@@ -192,9 +203,9 @@ async def test_a_cut_fork_holds_only_what_it_keeps(
     assert runtime.storage.list_held_messages(forked.id) == []
     assert runtime.storage.open_question_events(forked.id) == []
     assert forked.context_usage is None and forked.session_token_usage is None
-    assert sorted(p.name for p in runtime.settings.sessions_dir.glob(forked.id)) == [
-        forked.id
-    ]
+    assert sorted(p.name for p in runtime.settings.sessions_dir.iterdir()) == sorted(
+        [source, forked.id]
+    )
 
 
 @pytest.mark.asyncio
@@ -228,8 +239,8 @@ async def test_a_compaction_fork_shows_its_summary_above_what_was_kept(
     ]
     assert events[1].text == "The summary."
     assert [e.text for e in events[2:]] == ["tail"]
-    assert [e.sequence for e in events] == sorted(e.sequence for e in events)
-    assert events[0].sequence >= 1
+    # The two notes take the places below what was kept.
+    assert [e.sequence for e in events] == [kept - 2, kept - 1, kept]
     assert storage.next_sequence(forked.id) > events[-1].sequence
     assert forked.status == SessionStatus.IDLE
 
@@ -260,6 +271,9 @@ async def test_a_failed_fork_leaves_nothing(
     assert [p.name for p in runtime.settings.sessions_dir.iterdir()] == [source]
     (archived,) = adapter.archived
     assert set(adapter.terminate_calls) == {archived}
+    # The events copied before it failed are gone too.
+    assert storage.list_events(archived) == []
+    assert storage.sessions_to_purge() == []
 
 
 @pytest.mark.asyncio
@@ -602,3 +616,274 @@ async def test_codex_offers_messages_from_where_its_thread_has_turns(
     storage.set_conversation_from(source, 7)
     options = await plugin.fork_options(runtime, runtime.get_session(source))
     assert options.messages == ForkMessagesOption(from_sequence=7, start=True)
+
+
+@pytest.mark.asyncio
+async def test_a_new_summary_of_part_of_a_conversation_cuts_and_says_where(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fork_summaries, "_SETTLE_SECONDS", 0.01)
+    runtime, storage, adapter, source = _setup(tmp_path)
+    first = await _say(runtime, "first")
+    await _say(runtime, "second")
+    _plan_fork(
+        _codex_plugin(runtime),
+        monkeypatch,
+        ForkPlan(
+            kind="through",
+            sequences=frozenset({first}),
+            cut=CodexCut("turn-1"),
+            through_message="first",
+        ),
+    )
+
+    forked = await runtime.fork_session(
+        source,
+        SessionForkRequest(
+            start={"kind": "summary"}, end={"kind": "through", "sequence": first}
+        ),
+    )
+    await _until(lambda: adapter.compactions == [forked.id])
+
+    assert adapter.forks[0]["last_turn_id"] == "turn-1"
+    # None of the source's events, only the note and the command.
+    origin, command = _events(runtime, forked.id)[:2]
+    assert origin.text == "Forked from “Session” · up to “first”"
+    assert command.text == "/compact"
+    await runtime._record_system_event(
+        forked.id, "Error: nothing to compact.", status=SessionStatus.IDLE
+    )
+    await _until(lambda: bool(_noted(runtime, forked.id, FORK_FAILED_METHOD)))
+    assert _noted(runtime, forked.id, FORK_FAILED_METHOD) == [
+        "The summary could not be made: nothing to compact. This session knows "
+        "the conversation of “Session” up to “first”."
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "points",
+    [
+        {"start": {"kind": "message", "sequence": 1}},
+        {"start": {"kind": "compaction"}},
+        {"end": {"kind": "compaction"}},
+        {"end": {"kind": "through", "sequence": 1}},
+    ],
+)
+async def test_a_point_the_transport_does_not_take_is_refused_and_makes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, points: dict[str, Any]
+) -> None:
+    runtime, storage, adapter, source = _setup(tmp_path)
+    capabilities = runtime.registry.capabilities_for(runtime.get_session(source))
+    monkeypatch.setattr(
+        runtime.registry,
+        "capabilities_for",
+        lambda session: capabilities.model_copy(update={"fork_keeps": ()}),
+    )
+
+    with pytest.raises(HTTPException) as excinfo:
+        await runtime.fork_session(source, SessionForkRequest(**points))
+
+    assert excinfo.value.status_code == 409
+    assert "cannot fork part of its conversation that way" in excinfo.value.detail
+    assert [s.id for s in storage.list_sessions()] == [source]
+    assert adapter.forks == []
+
+
+class _ClaudeAdapter(FakeClaudeAdapter):
+    def __init__(self) -> None:
+        super().__init__()
+        # The thread each native fork was asked to copy.
+        self.forked_from: list[str | None] = []
+
+    async def start_session(self, *args: Any, **kwargs: Any) -> str:
+        self.forked_from.append(kwargs.get("fork_from_claude_session_id"))
+        return args[2]
+
+
+def _claude_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transcript: Transcript
+) -> tuple[SessionRuntime, _ClaudeAdapter, Path]:
+    """A print-mode Claude session whose transcript holds ``transcript``."""
+
+    async def no_completions(**_: Any) -> list[Any]:
+        return []
+
+    monkeypatch.setattr(
+        "waypoint.backends.claude_code.plugin.list_claude_command_completions",
+        no_completions,
+    )
+    runtime, storage, settings = make_runtime(tmp_path)
+    adapter = _ClaudeAdapter()
+    _claude_plugin(runtime).adapter = cast(Any, adapter)
+    config, cwd = tmp_path / "config", tmp_path / "work"
+    cwd.mkdir()
+    session = make_session(
+        settings,
+        backend="claude_code",
+        transport="claude_cli",
+        thread_id="source-thread",
+        launch_env={"CLAUDE_CONFIG_DIR": str(config)},
+    )
+    storage.create_session(session.model_copy(update={"cwd": str(cwd)}))
+    path = transcript_path(str(cwd), "source-thread", str(config))
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"".join(transcript.lines()))
+    return runtime, adapter, path
+
+
+async def _claude_conversation(runtime: SessionRuntime) -> int:
+    """The events of ``_basic``; returns the first message's sequence."""
+    first = await _say(runtime, "one")
+    await _agent(runtime, EventKind.AGENT_OUTPUT, "done", item_id="m2")
+    await _say(runtime, "two")
+    await _agent(runtime, EventKind.AGENT_OUTPUT, "ok", item_id="m3")
+    return first
+
+
+@pytest.mark.asyncio
+async def test_a_print_mode_fork_cut_at_a_message_resumes_a_copy_that_ends_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    transcript = _basic()
+    runtime, adapter, path = _claude_setup(tmp_path, monkeypatch, transcript)
+    whole = path.read_bytes()
+    first = await _claude_conversation(runtime)
+
+    forked = await runtime.fork_session(
+        "sess", SessionForkRequest(end={"kind": "through", "sequence": first})
+    )
+
+    thread = forked.transport_state["thread_id"]
+    copy = path.with_name(f"{thread}.jsonl")
+    assert copy.read_bytes() == whole[: transcript.scan().ends[0]]
+    assert path.read_bytes() == whole
+    ((session_id, _, resumed, *_),) = adapter.restore_calls
+    assert (session_id, resumed) == (forked.id, thread)
+    assert adapter.forked_from == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_print_mode_fork_removes_its_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, adapter, path = _claude_setup(tmp_path, monkeypatch, _basic())
+    first = await _claude_conversation(runtime)
+
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(runtime, "record_fork_note", refuse)
+
+    with pytest.raises(RuntimeError):
+        await runtime.fork_session(
+            "sess", SessionForkRequest(end={"kind": "through", "sequence": first})
+        )
+
+    assert list(path.parent.iterdir()) == [path]
+    assert [s.id for s in runtime.storage.list_sessions()] == ["sess"]
+    # Once by the plugin, and once more as the runtime removes the session.
+    assert set(adapter.terminate_calls) == {adapter.restore_calls[0][0]}
+
+
+@pytest.mark.asyncio
+async def test_a_whole_print_mode_fork_resumes_a_copy_of_the_transcript(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, adapter, path = _claude_setup(tmp_path, monkeypatch, _basic())
+
+    forked = await runtime.fork_session("sess")
+
+    copy = path.with_name(f"{forked.transport_state['thread_id']}.jsonl")
+    assert copy.read_bytes() == path.read_bytes()
+    assert len(adapter.restore_calls) == 1 and adapter.forked_from == []
+
+
+@pytest.mark.asyncio
+async def test_a_whole_print_mode_fork_without_a_transcript_to_copy_is_native(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, adapter, path = _claude_setup(tmp_path, monkeypatch, _basic())
+    path.unlink()
+
+    await runtime.fork_session("sess")
+
+    assert adapter.forked_from == ["source-thread"]
+    assert adapter.restore_calls == []
+
+
+@pytest.mark.asyncio
+async def test_claude_offers_the_compaction_its_transcript_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    transcript = _basic()
+    transcript.compact("The summary.")
+    runtime, _, _ = _claude_setup(tmp_path, monkeypatch, transcript)
+
+    options = await runtime.fork_options("sess")
+
+    stamp = next(
+        r["timestamp"]
+        for r in transcript.records
+        if r.get("subtype") == "compact_boundary"
+    )
+    assert options.messages == ForkMessagesOption(from_sequence=1, start=True)
+    assert options.compaction == ForkCompactionOption(
+        at=datetime.fromisoformat(stamp), ends=True
+    )
+    assert options.summary == ForkSummaryOption(focus=True)
+
+
+@pytest.mark.asyncio
+async def test_claudes_summary_takes_the_focus_and_codexs_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claude, _, _ = _claude_setup(tmp_path / "claude", monkeypatch, _basic())
+    codex, _, _, _ = _setup(tmp_path / "codex")
+    start = ForkFromSummary(kind="summary", focus="  the tests ")
+
+    commands = [
+        (await runtime._plan_fork(session, plugin, start, None))[1]
+        for runtime in (claude, codex)
+        for session in [runtime.get_session("sess")]
+        for plugin in [runtime.registry.plugin_for(session)]
+    ]
+
+    assert commands == ["/compact the tests", "/compact"]
+
+
+@pytest.mark.asyncio
+async def test_the_api_says_what_an_older_codex_can_keep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = create_app(Settings(data_dir=tmp_path / "data"))
+    context = app.state.context
+    context.storage.create_session(make_session(context.settings))
+    context.storage.append_event(
+        EventRecord(
+            session_id="sess",
+            ts=datetime(2026, 1, 1, tzinfo=UTC),
+            kind=EventKind.SYSTEM_NOTE,
+            text="Context compacted",
+            sequence=1,
+        )
+    )
+
+    async def takes(*args: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(_codex_plugin(context.runtime), "_takes_a_cut", takes)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            "/api/sessions/sess/fork-options",
+            headers={"Authorization": f"Bearer {context.tokens.issue().token}"},
+        )
+
+    assert response.json() == {
+        "messages": None,
+        "compaction": {"at": "2026-01-01T00:00:00Z", "ends": False},
+        "summary": {"focus": False},
+    }

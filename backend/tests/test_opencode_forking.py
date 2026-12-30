@@ -115,7 +115,12 @@ def _events(*specs: tuple[EventKind, str, dict[str, Any]]) -> list[EventRecord]:
 _COPY = forking.OpenCodeStart({"messages": []}, {})
 
 
-async def _plan(messages: list[dict[str, Any]], start: Any, end: Any) -> ForkPlan:
+async def _plan(
+    messages: list[dict[str, Any]],
+    start: Any,
+    end: Any,
+    status: SessionStatus = SessionStatus.IDLE,
+) -> ForkPlan:
     said, reply = EventKind.USER_INPUT, EventKind.AGENT_OUTPUT
     events = _events(
         (said, "first", {}),
@@ -140,7 +145,7 @@ async def _plan(messages: list[dict[str, Any]], start: Any, end: Any) -> ForkPla
     runtime: Any = SimpleNamespace(
         storage=SimpleNamespace(list_events=lambda session_id: events)
     )
-    session: Any = SimpleNamespace(id="s", status=SessionStatus.IDLE)
+    session: Any = SimpleNamespace(id="s", status=status, awaiting_answer=False)
     return await OpenCodePlugin.plan_fork(plugin, runtime, session, start, end)
 
 
@@ -194,6 +199,34 @@ async def test_an_end_at_a_message_and_what_cannot_be_honoured() -> None:
     with pytest.raises(HTTPException) as excinfo:
         await _plan(_CONVERSATION, None, ForkAtCompaction(kind="compaction"))
     assert "no compaction" in excinfo.value.detail
+
+
+@pytest.mark.asyncio
+async def test_a_compaction_its_turn_went_on_from_ends_no_fork() -> None:
+    went_on = [
+        _user("m1", "first"),
+        _reply("m2", "p1"),
+        _compaction("m6", "m2"),
+        _reply("m7", "p7"),
+    ]
+
+    with pytest.raises(HTTPException) as excinfo:
+        await _plan(went_on, None, ForkAtCompaction(kind="compaction"))
+
+    assert "did not end its turn" in excinfo.value.detail
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_waits_on_an_approval_is_running() -> None:
+    with pytest.raises(HTTPException) as excinfo:
+        await _plan(
+            _PLAIN,
+            None,
+            ForkThrough(kind="through", sequence=4),
+            SessionStatus.WAITING_INPUT,
+        )
+
+    assert "still running" in excinfo.value.detail
 
 
 _PLAIN = [

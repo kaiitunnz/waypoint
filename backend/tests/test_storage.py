@@ -2216,3 +2216,64 @@ def test_events_by_metadata_filters_orders_and_bounds(tmp_path) -> None:
     assert sequences("plan_decision") == [decided]
     assert sequences("missing") == []
     assert storage.events_by_metadata("elsewhere", "item_type", "plan") == []
+
+
+def _noted(
+    session_id: str, sequence: int, text: str, **metadata: object
+) -> EventRecord:
+    return EventRecord(
+        session_id=session_id,
+        ts=datetime(2026, 1, 1, tzinfo=UTC),
+        kind=EventKind.SYSTEM_NOTE,
+        text=text,
+        metadata=metadata,
+        sequence=sequence,
+    )
+
+
+def test_a_clone_makes_room_for_its_notes_and_moves_what_points_at_events(
+    tmp_path,
+) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    for session_id in ("sess", "fork", "empty"):
+        _make_session(storage, session_id, session_id)
+    storage.append_event(_noted("sess", 1, "one"))
+    storage.append_event(_noted("sess", 2, "two", not_delivered=1))
+    storage.set_conversation_from("sess", 2)
+    notes = [_noted("sess", 0, "from"), _noted("sess", 0, "summary")]
+
+    assert storage.clone_events("sess", "fork", None, notes) == 4
+
+    events = storage.list_events("fork")
+    assert [(e.sequence, e.text) for e in events] == [
+        (1, "from"),
+        (2, "summary"),
+        (3, "one"),
+        (4, "two"),
+    ]
+    assert events[3].metadata["not_delivered"] == 3
+    assert storage.conversation_from("fork") == 4
+    assert storage.next_sequence("fork") == 5
+    # The source's own are as they were.
+    assert [e.sequence for e in storage.list_events("sess")] == [1, 2]
+
+    # With no event copied, nothing says where a conversation starts.
+    assert storage.clone_events("sess", "empty", frozenset(), notes) == 2
+    assert storage.conversation_from("empty") is None
+
+
+def test_renaming_item_ids_keeps_what_follows_them(tmp_path) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    _make_session(storage, "sess", "sess")
+    for sequence, item_id in enumerate(("msg_old:part", "msg_old", "other"), start=1):
+        storage.append_event(_noted("sess", sequence, "", item_id=item_id))
+    storage.append_event(_noted("sess", 4, "no id"))
+
+    storage.rename_item_ids("sess", {"msg_old": "msg_new"})
+
+    assert [e.metadata.get("item_id") for e in storage.list_events("sess")] == [
+        "msg_new:part",
+        "msg_new",
+        "other",
+        None,
+    ]

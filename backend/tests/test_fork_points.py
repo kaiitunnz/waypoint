@@ -1,6 +1,7 @@
 """Placing a session's events among its agent's turns, and cutting between them."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,7 +16,9 @@ from waypoint.fork_points import (
     TurnMap,
     event_keys,
     map_events,
+    noted_compaction,
     plan_turns,
+    turn_running,
 )
 from waypoint.schemas import (
     EventKind,
@@ -24,6 +27,7 @@ from waypoint.schemas import (
     ForkBefore,
     ForkFromMessage,
     ForkThrough,
+    SessionStatus,
 )
 
 _START = datetime(2026, 1, 1, tzinfo=UTC)
@@ -499,3 +503,48 @@ def test_a_cut_drops_the_exit_at_its_end_and_keeps_one_inside_it() -> None:
         5,
         6,
     }
+
+
+def test_a_noted_compaction_ends_a_fork_only_where_it_ended_its_turn() -> None:
+    noted = "Context compacted"
+    before_it = [said(1, "first"), reply(2, "a1"), note(3, noted)]
+
+    assert noted_compaction([said(1, "first")], noted) is None
+    assert noted_compaction(before_it, noted) == (before_it[2].ts, True)
+    assert noted_compaction([*before_it, said(4, "second")], noted) == (
+        before_it[2].ts,
+        True,
+    )
+    # The turn went on after it.
+    assert noted_compaction([*before_it, call(4, "t1")], noted) == (
+        before_it[2].ts,
+        False,
+    )
+
+
+def test_a_fork_of_a_compaction_fork_knows_when_it_was_compacted() -> None:
+    at = _START + timedelta(hours=1)
+    origin = note(1, "Forked from “A”", compacted_at=at.isoformat())
+
+    # It holds no turn that ends there.
+    assert noted_compaction([origin, said(2, "first")], "Context compacted") == (
+        at,
+        False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "awaiting_answer", "running"),
+    [
+        (SessionStatus.RUNNING, False, True),
+        (SessionStatus.WAITING_INPUT, False, True),
+        (SessionStatus.WAITING_INPUT, True, False),
+        (SessionStatus.IDLE, False, False),
+    ],
+)
+def test_a_turn_waiting_on_an_approval_runs_and_one_that_asked_has_ended(
+    status: SessionStatus, awaiting_answer: bool, running: bool
+) -> None:
+    session: Any = SimpleNamespace(status=status, awaiting_answer=awaiting_answer)
+
+    assert turn_running(session) is running

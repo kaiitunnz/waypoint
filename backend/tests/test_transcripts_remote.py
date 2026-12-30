@@ -16,6 +16,8 @@ import json
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -25,6 +27,7 @@ from waypoint.backends import transcript_fs_remote as remote_mod
 from waypoint.backends import transcript_fs_remote_script as script_mod
 from waypoint.backends.base import BackendPlugin
 from waypoint.backends.bootstrap import build_default_registry
+from waypoint.backends.claude_code import forking
 from waypoint.backends.claude_tty import plugin as tty_plugin
 from waypoint.backends.claude_tty.approval_hook import HOOK_STATE_KEY
 from waypoint.backends.claude_tty.byte_source import (
@@ -702,6 +705,52 @@ def test_remote_compacted_message_reads_back_from_the_rollouts_end(
     assert fs.compacted_message(str(rollout)) is None
     with pytest.raises(TranscriptUnavailableError):
         fs.compacted_message(str(tmp_path / "none.jsonl"))
+
+
+@pytest.mark.asyncio
+async def test_a_claude_fork_over_ssh_copies_beside_the_source_on_the_host(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    project = tmp_path / "config" / "projects" / "-repo-app"
+    project.mkdir(parents=True)
+    records = [
+        b'{"type":"user","uuid":"a","parentUuid":null}\n',
+        b'{"type":"assistant","uuid":"b","parentUuid":"a"}\n',
+        b'{"type":"user","uuid":"c","parentUuid":"b"}\n',
+    ]
+    source = project / f"{TID}.jsonl"
+    source.write_bytes(b"".join(records))
+    session = _session("claude_code").model_copy(
+        update={"launch_target_id": "remote-1"}
+    )
+    runtime: Any = SimpleNamespace(_find_launch_target=lambda _: _launch_target())
+
+    async def copy(thread_id: str, cut: forking.ClaudeCut) -> bytes:
+        made = await forking.write_cut(
+            runtime,
+            session,
+            _plugin("claude_code"),
+            str(tmp_path / "config"),
+            thread_id,
+            cut,
+        )
+        assert made.path == str(project / f"{thread_id}.jsonl")
+        data = Path(made.path).read_bytes()
+        made.remove()
+        assert not Path(made.path).exists()
+        return data
+
+    assert await copy("whole", forking.ClaudeCut(None)) == source.read_bytes()
+    ends = len(records[0] + records[1])
+    assert await copy("prefix", forking.ClaudeCut(ends)) == records[0] + records[1]
+    # From a later byte, the first record it takes starts the chain.
+    ranged = await copy("range", forking.ClaudeCut(None, ends))
+    assert json.loads(ranged) == {"type": "user", "uuid": "c", "parentUuid": None}
+    assert [op for op, _ in fake_remote.calls if op.startswith("copy")] == [
+        "copy_file",
+        "copy_prefix",
+        "copy_range",
+    ]
 
 
 def _hook_root(tmp_path: Path) -> Path:

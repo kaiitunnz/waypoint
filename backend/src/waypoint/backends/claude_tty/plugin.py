@@ -101,8 +101,19 @@ from waypoint.backends.claude_code.threads import (
     local_claude_thread_artifacts,
 )
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
-from waypoint.backends.claude_code.version import detect_claude_cli_version
+from waypoint.backends.claude_code.version import (
+    detect_claude_cli_version,
+    probe_remote_claude_cli_version,
+)
 from waypoint.backends.claude_tty import model_dialog, model_picker, pane_dialog
+from waypoint.backends.claude_tty.approval_hook import (
+    HOOK_STATE_KEY,
+    PLUGIN_ARG,
+    PLUGIN_CLI_VERSION,
+    LaunchHook,
+    hook_location,
+    install,
+)
 from waypoint.backends.claude_tty.byte_source import (
     ClaudeTranscriptSource,
     LocalTranscriptByteSource,
@@ -121,6 +132,7 @@ from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConf
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
+from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.questions import QuestionDecline, QuestionLiveness
@@ -145,6 +157,12 @@ if TYPE_CHECKING:
     from waypoint.runtime import SessionRuntime
 
 log = logging.getLogger("waypoint.backends.claude_tty")
+
+# How long removing an SSH session's hook folder may take.
+_REMOVE_TIMEOUT_SECONDS = 8.0
+# Deleted sessions' hooks removed at once. A host that doesn't answer holds a
+# thread of the pool every session's reads share.
+_DELETED_REMOVALS_AT_ONCE = 2
 
 # Sentinel distinguishing "argument not passed" from "explicitly set to None"
 # in the control-swap helper, so a caller can clear a flag (effort=None) while
@@ -290,6 +308,9 @@ class ClaudeTtyPlugin:
         # Session id -> the text of a send whose submit was not confirmed there.
         self.unsubmitted: dict[str, str] = {}
         self._pending_approvals: dict[str, PendingTtyApproval] = {}
+        # Hook removals still running for deleted sessions.
+        self._removals: set[asyncio.Task[None]] = set()
+        self._removal_slots = asyncio.Semaphore(_DELETED_REMOVALS_AT_ONCE)
         # Resolver from this transport's own config, used only by the
         # backend=claude_tty rebase hook (the sole path with no runtime handle to
         # read the session's agent config). The per-session tailer/seed/import
@@ -407,7 +428,15 @@ class ClaudeTtyPlugin:
     def on_session_deleted(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> None:
-        return None
+        # A session that exited on its own was never terminated; for one that
+        # was, this retries an SSH host that did not answer.
+        async def remove() -> None:
+            async with self._removal_slots:
+                await self._remove_session_hooks(runtime, session)
+
+        task = asyncio.create_task(remove())
+        self._removals.add(task)
+        task.add_done_callback(self._removals.discard)
 
     async def maybe_handle_input(
         self, runtime: "SessionRuntime", session: SessionRecord, request: Any
@@ -647,9 +676,7 @@ class ClaudeTtyPlugin:
         """The version of the ``claude`` the session runs, where it can be read."""
         return await asyncio.to_thread(
             detect_claude_cli_version,
-            self._config(runtime).local_bin
-            or self._claude.capabilities.cli_binary
-            or "claude",
+            self._local_cli(runtime),
             runtime._find_launch_target(session.launch_target_id),
         )
 
@@ -663,7 +690,7 @@ class ClaudeTtyPlugin:
             task.add_done_callback(lambda _: self._switch_backs.pop(session_id, None))
             self._switch_backs[session_id] = task
 
-    def _pane_command(
+    async def _pane_command(
         self,
         runtime: "SessionRuntime",
         session_id: str,
@@ -671,16 +698,121 @@ class ClaudeTtyPlugin:
         launch_target: SshLaunchTargetConfig | None,
         cwd: str,
         launch_env: dict[str, str],
-    ) -> list[str]:
-        """The command the session's pane runs."""
-        return runtime._command_for_backend(
+    ) -> "_PaneLaunch":
+        """The command the session's pane runs, its approval hook written."""
+        hook = await self._install_hook(
+            runtime, session_id, launch_target, cwd, launch_env
+        )
+        args = self._with_switch_back_settings(runtime, launch_args, session_id)
+        if hook is not None:
+            # Beside any plugin and settings the session's own arguments name:
+            # Claude merges their hooks with these.
+            args = [*args, PLUGIN_ARG, hook.plugin_dir]
+        command = runtime._command_for_backend(
             self.id,
-            self._with_switch_back_settings(runtime, launch_args, session_id),
+            args,
             launch_target,
             cwd,
             allocate_tty=True,
             session_id=session_id,
             launch_env=launch_env,
+        )
+        return _PaneLaunch(command, hook.folder if hook else None)
+
+    async def _install_hook(
+        self,
+        runtime: "SessionRuntime",
+        session_id: str,
+        launch_target: SshLaunchTargetConfig | None,
+        cwd: str,
+        launch_env: dict[str, str],
+    ) -> LaunchHook | None:
+        """Write the launch's approval hook; None where the CLI can't take one
+        or it can't be written, so the launch goes on without."""
+
+        def write() -> LaunchHook:
+            return install(
+                *hook_location(runtime.settings.sessions_dir, session_id, launch_target)
+            )
+
+        if await self._takes_plugins(runtime, launch_target, cwd, launch_env):
+            try:
+                return await asyncio.to_thread(write)
+            except (OSError, TranscriptUnavailableError):
+                log.warning(
+                    "could not write the approval hook",
+                    extra={"session_id": session_id},
+                    exc_info=True,
+                )
+        # An earlier launch's hook folder has no use once this one has none.
+        await self._remove_hooks(runtime, session_id, launch_target)
+        return None
+
+    async def _takes_plugins(
+        self,
+        runtime: "SessionRuntime",
+        launch_target: SshLaunchTargetConfig | None,
+        cwd: str,
+        launch_env: dict[str, str],
+    ) -> bool:
+        """Whether the session's ``claude`` can be given ``--plugin-dir``, which
+        stops an older one from starting at all. A local CLI whose version can't
+        be read is taken to be new; a remote one is not."""
+        if launch_target is None:
+            version = await asyncio.to_thread(
+                detect_claude_cli_version, self._local_cli(runtime), None
+            )
+            return version is None or version >= PLUGIN_CLI_VERSION
+        version = await asyncio.to_thread(
+            probe_remote_claude_cli_version,
+            launch_target,
+            self.remote_executable(launch_target),
+            cwd or launch_target.default_cwd,
+            launch_env,
+        )
+        return version is not None and version >= PLUGIN_CLI_VERSION
+
+    async def _remove_session_hooks(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> None:
+        """Remove the session's hook folders, whichever of its launches wrote
+        them."""
+        launch_target = None
+        if session.launch_target_id:
+            launch_target = runtime._find_launch_target(session.launch_target_id)
+            if launch_target is None:
+                return
+        await self._remove_hooks(runtime, session.id, launch_target)
+
+    async def _remove_hooks(
+        self,
+        runtime: "SessionRuntime",
+        session_id: str,
+        launch_target: SshLaunchTargetConfig | None,
+    ) -> None:
+        def remove() -> None:
+            host, root = hook_location(
+                runtime.settings.sessions_dir,
+                session_id,
+                launch_target,
+                _REMOVE_TIMEOUT_SECONDS,
+            )
+            host.remove_tree(root)
+
+        try:
+            await asyncio.to_thread(remove)
+        except (OSError, TranscriptUnavailableError):
+            log.warning(
+                "could not remove the approval hook",
+                extra={"session_id": session_id},
+                exc_info=True,
+            )
+
+    def _local_cli(self, runtime: "SessionRuntime") -> str:
+        return (
+            self._config(runtime).local_bin
+            or self._claude.capabilities.cli_binary
+            or "claude"
         )
 
     def _with_switch_back_settings(
@@ -1057,6 +1189,7 @@ class ClaudeTtyPlugin:
             runtime, session.id, "Question closed: the session was terminated"
         )
         await self._cancel_tailer(session.id)
+        await self._remove_session_hooks(runtime, session)
 
     async def create_session(
         self,
@@ -1085,20 +1218,17 @@ class ClaudeTtyPlugin:
             ),
             *request.args,
         ]
-        try:
-            command = self._pane_command(
-                runtime,
-                session_id,
-                launch_args,
-                launch_target,
-                request.cwd,
-                request.launch_env,
-            )
-        except HTTPException:
-            raise
+        launch = await self._pane_command(
+            runtime,
+            session_id,
+            launch_args,
+            launch_target,
+            request.cwd,
+            request.launch_env,
+        )
         try:
             target = await runtime.tmux.start_managed_session(
-                session_id, request.cwd, command
+                session_id, request.cwd, launch.command
             )
             await runtime.tmux.pipe_output(target.pane, raw_log)
         except TmuxError as exc:
@@ -1136,6 +1266,7 @@ class ClaudeTtyPlugin:
                 "pid": target.pane_pid,
                 "thread_id": thread_id,
                 "launch_args": launch_args,
+                **launch.state(),
             },
             spawner_session_id=request.spawner_session_id,
             permission_mode=permission_mode,
@@ -1254,7 +1385,7 @@ class ClaudeTtyPlugin:
             launch_args = ["--session-id", new_thread_id, *control_flags, *base_args]
 
         try:
-            command = self._pane_command(
+            launch = await self._pane_command(
                 runtime,
                 session.id,
                 launch_args,
@@ -1277,7 +1408,7 @@ class ClaudeTtyPlugin:
 
         try:
             target = await runtime.tmux.start_managed_session(
-                session.id, session.cwd, command
+                session.id, session.cwd, launch.command
             )
             await runtime.tmux.pipe_output(target.pane, raw_log)
         except TmuxError as exc:
@@ -1297,6 +1428,7 @@ class ClaudeTtyPlugin:
             "pid": target.pane_pid,
             "thread_id": new_thread_id,
             "launch_args": launch_args,
+            **launch.state(),
             **_carried_state(session.permission_mode, state),
         }
         # The respawned pane hasn't confirmed a model yet, and runs the chosen one.
@@ -1390,22 +1522,19 @@ class ClaudeTtyPlugin:
                 *control_flags,
                 *base_args,
             ]
-        try:
-            command = self._pane_command(
-                runtime,
-                new_session_id,
-                launch_args,
-                launch_target,
-                folder,
-                session.launch_env,
-            )
-        except HTTPException:
-            raise
+        launch = await self._pane_command(
+            runtime,
+            new_session_id,
+            launch_args,
+            launch_target,
+            folder,
+            session.launch_env,
+        )
         raw_log.parent.mkdir(parents=True, exist_ok=True)
         raw_log.touch(exist_ok=True)
         try:
             target = await runtime.tmux.start_managed_session(
-                new_session_id, folder, command
+                new_session_id, folder, launch.command
             )
             await runtime.tmux.pipe_output(target.pane, raw_log)
         except TmuxError as exc:
@@ -1439,6 +1568,7 @@ class ClaudeTtyPlugin:
                 "pid": target.pane_pid,
                 "thread_id": new_thread_id,
                 "launch_args": launch_args,
+                **launch.state(),
                 **_carried_state(session.permission_mode, session.transport_state),
             },
             permission_mode=session.permission_mode,
@@ -1666,7 +1796,7 @@ class ClaudeTtyPlugin:
         # relaunch starts the (still-empty) conversation cleanly with the new flags.
         identity = ["--resume", thread_id] if resumed else ["--session-id", thread_id]
         launch_args = [*identity, *flag_pairs, *base_args]
-        command = self._pane_command(
+        launch = await self._pane_command(
             runtime,
             session.id,
             launch_args,
@@ -1680,7 +1810,7 @@ class ClaudeTtyPlugin:
             raw_log.write_bytes(b"")
         try:
             target = await runtime.tmux.start_managed_session(
-                session.id, session.cwd, command
+                session.id, session.cwd, launch.command
             )
             await runtime.tmux.pipe_output(target.pane, raw_log)
         except TmuxError as exc:
@@ -1697,6 +1827,7 @@ class ClaudeTtyPlugin:
             "pid": target.pane_pid,
             "thread_id": thread_id,
             "launch_args": launch_args,
+            **launch.state(),
         }
         # Entering plan, the mode held until now is the one to restore.
         if new_permission_mode == "plan" and session.permission_mode != "plan":
@@ -1813,7 +1944,7 @@ class ClaudeTtyPlugin:
             *base_args,
         ]
         folder = await relaunch_folder(runtime, parent)
-        command = self._pane_command(
+        launch = await self._pane_command(
             runtime,
             new_session.id,
             launch_args,
@@ -1825,7 +1956,7 @@ class ClaudeTtyPlugin:
         raw_log.parent.mkdir(parents=True, exist_ok=True)
         raw_log.touch(exist_ok=True)
         target = await runtime.tmux.start_managed_session(
-            new_session.id, folder, command
+            new_session.id, folder, launch.command
         )
         # Once the pane (a live `claude --resume`) exists, any later failure must
         # kill it before re-raising — otherwise fork_aside's rollback restores the
@@ -1843,6 +1974,7 @@ class ClaudeTtyPlugin:
                     "pid": target.pane_pid,
                     "thread_id": thread_id,
                     "launch_args": launch_args,
+                    **launch.state(),
                     **_carried_state(
                         new_session.permission_mode, parent.transport_state
                     ),
@@ -2093,14 +2225,13 @@ class ClaudeTtyPlugin:
         structured_log = session_dir / "events.jsonl"
         raw_log.parent.mkdir(parents=True, exist_ok=True)
         raw_log.touch(exist_ok=True)
+        launch = await self._pane_command(
+            runtime, session_id, launch_args, None, cwd, request.launch_env
+        )
         try:
-            command = self._pane_command(
-                runtime, session_id, launch_args, None, cwd, request.launch_env
+            target = await runtime.tmux.start_managed_session(
+                session_id, cwd, launch.command
             )
-        except HTTPException:
-            raise
-        try:
-            target = await runtime.tmux.start_managed_session(session_id, cwd, command)
             await runtime.tmux.pipe_output(target.pane, raw_log)
         except TmuxError as exc:
             raise HTTPException(
@@ -2146,6 +2277,7 @@ class ClaudeTtyPlugin:
                 "pid": target.pane_pid,
                 "thread_id": request.thread_id,
                 "launch_args": launch_args,
+                **launch.state(),
             },
             model=effective_model,
             context_usage=seeded_context_usage,
@@ -2208,6 +2340,17 @@ def _carried_state(
     if permission_mode == "plan" and isinstance(pre_plan_mode, str) and pre_plan_mode:
         carried["pre_plan_mode"] = pre_plan_mode
     return carried
+
+
+class _PaneLaunch(NamedTuple):
+    # What the pane runs.
+    command: list[str]
+    # The launch's hook folder; None where it has no hook.
+    hook: str | None
+
+    def state(self) -> dict[str, str]:
+        """The launch's ``transport_state`` entries."""
+        return {HOOK_STATE_KEY: self.hook} if self.hook else {}
 
 
 class _TailerRun(NamedTuple):

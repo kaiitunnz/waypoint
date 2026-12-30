@@ -12,16 +12,18 @@ about instead of a bespoke ``ssh`` invocation per op.
 Fail-before-destroy: read-only queries (``exists``/``is_dir``/``is_symlink``/
 ``listdir``/``glob``/``glob_artifacts``/``find_clear_successors``/
 ``find_copy_successors``) degrade to a "not found" answer when the round-trip
-itself fails (timeout, dropped connection, bad output) rather than raising — the
-worst outcome is a wrong turn that itself degrades to a clean, non-destructive
+itself fails (timeout, dropped connection, bad output) rather than raising —
+the worst outcome is a wrong turn that itself degrades to a clean,
+non-destructive
 :class:`~waypoint.backends.transcripts.TranscriptUnavailableError` further down
-the policy (a stale symlink target compares unequal, a copy finds
-no source, a final re-check reports the thread still unavailable).
-``copy_boundary`` raises that error instead: its caller waits for a copy that is
-not written yet, and must not wait for a host that could not be asked. Mutating
-ops (``mkdir``/``chmod``/``rmdir``/``symlink``/``copy_file``/``readlink``)
-instead raise immediately on any failure — remote or transport — since there
-is no safe default for "did the write happen".
+the policy (a stale symlink target compares unequal, a copy finds no source, a
+final re-check reports the thread still unavailable). ``copy_boundary`` raises
+that error instead: its caller waits for a copy that is not written yet, and
+must not wait for a host that could not be asked. Mutating ops
+(``mkdir``/``chmod``/``rmdir``/``symlink``/``copy_file``/``readlink``/
+``remove_files``/``replace_tree``/``remove_tree``) instead raise immediately on
+any failure — remote or transport — since there is no safe default for "did the
+write happen".
 
 ``shared_transcript_dir`` remote-locality is validated implicitly, not with a
 dedicated check: ``ensure_symlink_shared`` always calls ``fs.mkdir`` on it
@@ -39,7 +41,7 @@ import json
 import logging
 import subprocess
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.launch_targets import SshLaunchTargetConfig
@@ -65,6 +67,7 @@ class RemoteRead:
     size: int
     device: int
     inode: int
+    mtime_ns: int
 
     @property
     def identity(self) -> tuple[int, int]:
@@ -83,6 +86,23 @@ class RemoteStat:
     path: str
     size: int
     mtime_ns: int
+
+
+class FileEntry(NamedTuple):
+    """A regular file in a listed folder."""
+
+    name: str
+    size: int
+    mtime_ns: int
+
+
+@dataclass(frozen=True)
+class FolderListing:
+    """A folder's files and the host's clock when it was listed."""
+
+    files: list[FileEntry]
+    # Seconds since the epoch, by the host.
+    now: float
 
 
 _SCRIPT_BYTES: bytes | None = None
@@ -209,11 +229,13 @@ class RemoteTranscriptFilesystem:
         size = result.get("size")
         device = result.get("device")
         inode = result.get("inode")
+        mtime_ns = result.get("mtime_ns")
         data_b64 = result.get("data_b64")
         if (
             not isinstance(size, int)
             or not isinstance(device, int)
             or not isinstance(inode, int)
+            or not isinstance(mtime_ns, int)
             or not isinstance(data_b64, str)
         ):
             return None
@@ -221,7 +243,13 @@ class RemoteTranscriptFilesystem:
             data = base64.b64decode(data_b64, validate=True)
         except (binascii.Error, ValueError):
             return None
-        return RemoteRead(data=data[:limit], size=size, device=device, inode=inode)
+        return RemoteRead(
+            data=data[:limit],
+            size=size,
+            device=device,
+            inode=inode,
+            mtime_ns=mtime_ns,
+        )
 
     # -- mutating ops: raise on any failure, transport or remote
 
@@ -251,6 +279,33 @@ class RemoteTranscriptFilesystem:
 
     def copy_file(self, src: str, dst: str, mode: int) -> None:
         self._mutate("copy_file", src, dst, str(mode))
+
+    def list_folder(self, path: str) -> FolderListing | RemoteMissing | None:
+        """A folder's regular files and the host's time. Never raises."""
+        result = self._run("list_folder", path)
+        if result.get("missing"):
+            return RemoteMissing()
+        files, now = result.get("files"), result.get("now")
+        if not isinstance(files, list) or not isinstance(now, int | float):
+            return None
+        found = []
+        for entry in files:
+            match entry:
+                case [str(name), int(size), int(mtime_ns)]:
+                    found.append(FileEntry(name, size, mtime_ns))
+                case _:
+                    return None
+        return FolderListing(found, float(now))
+
+    def remove_files(self, paths: list[str]) -> None:
+        self._mutate("remove_files", *paths)
+
+    def replace_tree(self, root: str, name: str, files: dict[str, str]) -> None:
+        payload = base64.b64encode(json.dumps(files).encode()).decode("ascii")
+        self._mutate("replace_tree", root, name, payload)
+
+    def remove_tree(self, path: str) -> None:
+        self._mutate("remove_tree", path)
 
     def expanduser(self, path: str) -> str:
         # Resolve ``~`` against the *remote* home (never the backend host's).

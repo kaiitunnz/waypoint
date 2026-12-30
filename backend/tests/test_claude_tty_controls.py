@@ -24,9 +24,11 @@ from waypoint.backends.claude_code.model_fallback import (
 from waypoint.backends.claude_code.schemas import ClaudeThreadImportRequest
 from waypoint.backends.claude_code.threads import ClaudeThreadInfo
 from waypoint.backends.claude_tty import plugin as plugin_mod
+from waypoint.backends.claude_tty.approval_hook import HOOK_STATE_KEY
 from waypoint.backends.claude_tty.byte_source import transcript_path
 from waypoint.backends.claude_tty.plugin import (
     ClaudeTtyPlugin,
+    _PaneLaunch,
     _scrub_session_args,
     _validate_custom_args,
 )
@@ -1223,3 +1225,24 @@ async def test_import_thread_remote_not_supported() -> None:
         )
 
     assert exc.value.status_code == 400
+
+
+@pytest.mark.parametrize("path", ["restart", "reconnect"])
+async def test_a_relaunch_records_the_hook_its_new_pane_loads(path: str) -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    plugin._pane_command = AsyncMock(  # type: ignore[method-assign]
+        return_value=_PaneLaunch(["claude"], "/hooks/new")
+    )
+    status = SessionStatus.EXITED if path == "reconnect" else SessionStatus.IDLE
+    session = _make_session(status=status, model="opus")
+    session.transport_state[HOOK_STATE_KEY] = "/hooks/old"
+    runtime, _ = _restart_runtime(session)
+
+    if path == "reconnect":
+        await plugin.restore_session(runtime, session)
+    else:
+        await plugin._restart_with_args(runtime, session, model="sonnet")
+
+    state = runtime.storage.update_session.call_args.kwargs["transport_state"]
+    assert state[HOOK_STATE_KEY] == "/hooks/new"

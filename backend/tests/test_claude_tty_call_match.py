@@ -6,7 +6,12 @@ from typing import Any
 import pytest
 
 from claude_tty_transcripts import FETCH_INPUT, FIXTURES, SUBAGENT_COMMAND
-from waypoint.backends.claude_tty.call_match import match_call, match_plan_call
+from waypoint.backends.claude_tty.call_match import (
+    dialog_notes,
+    match_call,
+    match_exit_plan_call,
+    match_plan_call,
+)
 from waypoint.backends.claude_tty.pane_dialog import ApprovalDialog, parse_approval
 from waypoint.backends.claude_tty.pending_calls import PendingCall
 
@@ -378,7 +383,7 @@ def test_a_bulleted_line_of_a_new_cell_is_not_a_removed_line(
 def test_the_no_newline_row_is_not_part_of_the_diff() -> None:
     dialog = _dialog(
         "approval_edit.txt",
-        (" 4  gamma\n", " 4  gamma\n    \\ No newline at end of file\n"),
+        (" 4  gamma\n", " 4  gamma\n   \\ No newline at end of file\n"),
     )
     tool_input = {
         "file_path": f"{CWD}/notes.txt",
@@ -846,3 +851,357 @@ def test_plan_call_rejects_a_path_that_is_not_its_own(
 def test_plan_path_cut_short_names_no_call_when_two_fit() -> None:
     other = _plan_call("/home/probe/.claude-b/plans/make-a-plan-0000.md", "p2")
     assert match_plan_call([_plan_call(), other], "…ke-a-plan-0000.md") is None
+
+
+# The folder the 2.1.358 captures on narrow panes ran in.
+NARROW_CWD = "/tmp/probe/sample/workspace/project/rep"
+_LONG = (
+    f"{NARROW_CWD}/a_very_long_directory_name_indeed/"
+    "another_quite_long_directory_name/yet_more"
+)
+SHOWN_NARROW: list[tuple[str, str, dict[str, Any]]] = [
+    (
+        "approval_bash_28cols_2_1_358.txt",
+        "Bash",
+        {"command": f"touch {NARROW_CWD}/made-bash", "description": "Make a file"},
+    ),
+    (
+        "approval_edit_28cols_2_1_358.txt",
+        "Edit",
+        {
+            "file_path": f"{_LONG}/notes_with_a_long_name.txt",
+            "old_string": "two",
+            "new_string": "TWO",
+        },
+    ),
+    (
+        "approval_write_40cols_2_1_358.txt",
+        "Write",
+        {
+            "file_path": f"{_LONG}/fresh_with_a_long_name.txt",
+            "content": "alpha\nbeta\n",
+        },
+    ),
+    (
+        "approval_overwrite_28cols_2_1_358.txt",
+        "Write",
+        {"file_path": f"{NARROW_CWD}/notes.txt", "content": "one\nthree\n"},
+    ),
+    (
+        "approval_fetch_28cols_2_1_358.txt",
+        "WebFetch",
+        {"url": "https://example.com/probe", "prompt": "Summarise"},
+    ),
+]
+
+
+@pytest.mark.parametrize("fixture, name, tool_input", SHOWN_NARROW)
+def test_a_narrow_dialog_matches_the_call_it_shows(
+    fixture: str, name: str, tool_input: dict[str, Any]
+) -> None:
+    call = PendingCall("t1", name, tool_input, NARROW_CWD)
+
+    assert match_call(_dialog(fixture), [call]) is call
+
+
+def _plan(name: str | None, tool_use_id: str, made_at: float) -> PendingCall:
+    tool_input = {"planFilePath": name} if name else {}
+    return PendingCall(tool_use_id, "ExitPlanMode", tool_input, made_at=made_at)
+
+
+def test_several_requests_for_one_plan_file_name_the_newest() -> None:
+    first = _plan("/h/.claude/plans/a.md", "first", 1.0)
+    second = _plan("/h/.claude/plans/a.md", "second", 2.0)
+
+    assert match_plan_call([second, first], "/h/.claude/plans/a.md") is second
+
+
+def test_a_cut_path_two_plan_files_could_be_names_neither() -> None:
+    calls = [
+        _plan("/h/one/.claude/plans/a.md", "one", 1.0),
+        _plan("/h/two/.claude/plans/a.md", "two", 2.0),
+    ]
+
+    assert match_plan_call(calls, "…/plans/a.md") is None
+
+
+def test_the_exit_plan_mode_dialog_is_about_the_newest_plan_without_a_file() -> None:
+    calls = [
+        _plan("/h/.claude/plans/a.md", "with-file", 3.0),
+        _plan(None, "old", 1.0),
+        _plan(None, "new", 2.0),
+    ]
+
+    assert match_exit_plan_call(calls) is calls[2]
+    assert match_exit_plan_call(calls, excluded={"new"}) is calls[1]
+    assert match_exit_plan_call(calls[:1]) is None
+
+
+def test_plan_calls_asking_for_different_things_name_neither() -> None:
+    path = "/h/.claude/plans/a.md"
+
+    def call(name: str, made_at: float, **tool_input: Any) -> PendingCall:
+        return PendingCall(name, "ExitPlanMode", tool_input, made_at=made_at)
+
+    prompts = [{"tool": "Bash", "prompt": "run tests"}]
+    plain = call("plain", 1.0, planFilePath=path, plan="one")
+    wider = call("wider", 2.0, planFilePath=path, plan="one", allowedPrompts=prompts)
+    # The text is read from the file, so it tells nothing apart.
+    reworded = call("reworded", 3.0, planFilePath=path, plan="two")
+
+    assert match_plan_call([plain, wider], path) is None
+    assert match_plan_call([plain, reworded], path) is reworded
+    bare = [call("a", 1.0), call("b", 2.0, allowedPrompts=prompts)]
+    assert match_exit_plan_call(bare) is None
+
+
+# The captured two-hunk overwrite of a 120-line file, whose hunks pad their line
+# numbers to different widths.
+def _rows(changed: dict[int, str]) -> str:
+    return "".join(f"row {changed.get(i, i)}\n" for i in range(1, 121))
+
+
+@pytest.mark.parametrize(
+    ("changed", "matches"),
+    [
+        ({9: "nine", 101: "hundred-one"}, True),
+        ({9: "nine", 101: "another"}, False),
+        ({9: "nine"}, False),
+    ],
+)
+def test_every_hunk_of_a_diff_is_compared(
+    changed: dict[int, str], matches: bool
+) -> None:
+    dialog = _dialog("approval_overwrite_two_hunk_widths_2_1_358.txt")
+    path = "/tmp/probe/repo/long.txt"
+    call = _call("Write", {"file_path": path, "content": _rows(changed)})
+
+    assert (match_call(dialog, [call]) is not None) is matches
+
+
+_NOTES = "/tmp/probe/repo/notes.txt"
+
+
+@pytest.mark.parametrize(
+    ("content", "matches"),
+    [
+        ("alpha\nBETA\nalpha ... 5  ok\ngamma\n", True),
+        # Read as a break, the row would hide the fourth line from the match.
+        ("alpha\nBETA\nalpha\nanything\nok\n", False),
+    ],
+)
+def test_a_wrapped_row_reading_as_a_break_is_part_of_its_line(
+    content: str, matches: bool
+) -> None:
+    dialog = _dialog(
+        "approval_edit.txt",
+        ("Edit file", "Overwrite file"),
+        (" 3  alpha\n", " 3  alpha\n    ...\n    5  ok\n"),
+    )
+    call = _call("Write", {"file_path": _NOTES, "content": content})
+
+    assert (match_call(dialog, [call]) is not None) is matches
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        "approval_mcp_long_description_2_1_358.txt",
+        "approval_mcp_note_44cols_2_1_358.txt",
+    ],
+)
+def test_an_mcp_dialog_cutting_its_description_short_matches(fixture: str) -> None:
+    call = _call("mcp__probe__echo", {"text": "hello probe", "count": 3})
+
+    assert match_call(_dialog(fixture), [call]) is not None
+
+
+def test_a_diff_of_a_file_without_a_final_newline_matches() -> None:
+    dialog = _dialog("approval_edit_no_newline_2_1_358.txt")
+    tool_input = {
+        "file_path": "/tmp/probe/repo/nonl.txt",
+        "old_string": "gamma",
+        "new_string": "GAMMA",
+    }
+
+    assert match_call(dialog, [_call("Edit", tool_input)]) is not None
+
+
+def _filed(
+    name: str, tool_input: dict[str, Any], tool_use_id: str = "t1"
+) -> PendingCall:
+    call = _call(name, tool_input, tool_use_id)
+    return dataclasses.replace(call, request_file=f"/hook/{tool_use_id}.json")
+
+
+_MKDIR = {"command": "mkdir -p probe_dir_one", "description": "Create probe dir"}
+_REMOVE = {"command": "rm -rf build"}
+_PAGE = {"url": "https://example.com/"}
+_PROBE_SKILL = {"skill": "probe-skill"}
+
+
+@pytest.mark.parametrize(
+    ("fixture", "asked", "other", "confirmed"),
+    [
+        ("approval_bash_boxed.txt", ("Bash", _MKDIR), None, True),
+        # The same request twice asks one thing.
+        ("approval_bash_boxed.txt", ("Bash", _MKDIR), ("Bash", _MKDIR), True),
+        # Another of the tool could be the one asking, whatever is drawn.
+        ("approval_bash_boxed.txt", ("Bash", _MKDIR), ("Bash", _REMOVE), False),
+        ("approval_bash_boxed.txt", ("Bash", _MKDIR), ("WebFetch", _PAGE), True),
+        # An edit's heading takes both tools that edit.
+        (
+            "approval_edit.txt",
+            ("Edit", {"file_path": _NOTES, "old_string": "beta", "new_string": "BETA"}),
+            ("MultiEdit", {"file_path": _NOTES, "edits": []}),
+            False,
+        ),
+        ("approval_skill.txt", ("Skill", _PROBE_SKILL), None, True),
+        (
+            "approval_skill.txt",
+            ("Skill", _PROBE_SKILL),
+            ("Skill", {"skill": "other-skill"}),
+            False,
+        ),
+        # "Tool use" does not say the tool.
+        (
+            "approval_websearch.txt",
+            ("WebSearch", {"query": "tmux capture-pane docs"}),
+            ("WebFetch", _PAGE),
+            False,
+        ),
+    ],
+)
+def test_a_request_is_confirmed_only_with_no_other_of_its_tool_waiting(
+    fixture: str,
+    asked: tuple[str, dict[str, Any]],
+    other: tuple[str, dict[str, Any]] | None,
+    confirmed: bool,
+) -> None:
+    calls = [_filed(*asked)] + ([_filed(*other, "t2")] if other else [])
+
+    match = match_call(_dialog(fixture), calls)
+
+    assert match is not None and match.tool_use_id == "t1"
+    assert match.confirmed is confirmed
+
+
+def test_only_a_filed_and_unanswered_request_counts() -> None:
+    dialog = _dialog("approval_bash_boxed.txt")
+    asked = _filed("Bash", _MKDIR)
+    record = _call("Bash", _REMOVE, "t2")
+    answered = _filed("Bash", _REMOVE, "t3")
+
+    match = match_call(dialog, [asked, record, answered], excluded={"t3"})
+
+    assert match is not None and match.confirmed
+    unfiled = match_call(dialog, [_call("Bash", _MKDIR)])
+    assert unfiled is not None and not unfiled.confirmed
+
+
+@pytest.mark.parametrize(
+    ("other", "confirmed"),
+    [
+        # The plan's text is read from its file.
+        ({"planFilePath": "/h/.claude/plans/a.md", "plan": "two"}, True),
+        ({"planFilePath": "/h/.claude/plans/b.md", "plan": "one"}, False),
+        ({}, False),
+    ],
+)
+def test_a_plan_request_is_confirmed_only_when_those_waiting_ask_the_same(
+    other: dict[str, Any], confirmed: bool
+) -> None:
+    path = "/h/.claude/plans/a.md"
+    asked = _filed("ExitPlanMode", {"planFilePath": path, "plan": "one"})
+
+    match = match_plan_call([asked, _filed("ExitPlanMode", other, "t2")], path)
+
+    assert match is not None and match.confirmed is confirmed
+
+
+LINK_PROJECT = "/tmp/probe/waypoint-fixture/project"
+
+
+@pytest.mark.parametrize(
+    ("fixture", "call", "notes"),
+    [
+        ("approval_bash_boxed.txt", None, []),
+        ("approval_edit.txt", None, []),
+        (
+            "approval_edit_replace_all.txt",
+            None,
+            [
+                "The diff doesn't show all of what this edit changes: "
+                "2 places in the file."
+            ],
+        ),
+        (
+            "approval_bash_unsandboxed.txt",
+            None,
+            [
+                "mkdir in '/tmp/probe/repo/probe_dds3' needs approval. The path is "
+                "inside the working directories for this session, and Claude Code "
+                "asks before a shell command creates, changes or removes files there."
+            ],
+        ),
+        (
+            "approval_fetch_28cols_2_1_358.txt",
+            None,
+            ["Claude wants to fetch content from example.com"],
+        ),
+        (
+            "approval_fetch_28cols_2_1_358.txt",
+            _call("WebFetch", {"url": "https://example.com/probe"}),
+            [],
+        ),
+        (
+            "approval_websearch.txt",
+            _call("WebSearch", {"query": "tmux capture-pane docs"}),
+            [],
+        ),
+        (
+            "approval_skill.txt",
+            _call("Skill", {"skill": "probe-skill"}),
+            ["Rule Skill from command line arguments says to ask."],
+        ),
+        (
+            "approval_agent.txt",
+            _call("Agent", {"description": "Say hello greeting"}),
+            ["Rule Agent from command line arguments says to ask."],
+        ),
+        (
+            "approval_mcp.txt",
+            None,
+            ["About the probe — Remember Note Tool:", "Store a probe note"],
+        ),
+        # The server's description of the tool called says the same every call.
+        ("approval_mcp.txt", _call("mcp__probe__remember_note", {}), []),
+        (
+            "approval_mcp.txt",
+            _call("mcp__probe__forget_note", {}),
+            ["About the probe — Remember Note Tool:", "Store a probe note"],
+        ),
+        (
+            "approval_mcp_long_description_2_1_358.txt",
+            _call("mcp__probe__echo", {}),
+            [],
+        ),
+        (
+            "approval_mcp_note_44cols_2_1_358.txt",
+            _call("mcp__probe__echo", {}),
+            ["This tool: probe — Echo"],
+        ),
+        (
+            "approval_write_cannot_be_shown_2_1_358.txt",
+            None,
+            [
+                "Proposed content cannot be shown in full — cannot be reviewed, so "
+                "approval is one-time only (deny unless expected)."
+            ],
+        ),
+    ],
+)
+def test_the_notes_are_what_a_dialog_says_besides_the_call(
+    fixture: str, call: PendingCall | None, notes: list[str]
+) -> None:
+    assert dialog_notes(_dialog(fixture), call) == notes

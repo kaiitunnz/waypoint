@@ -36,6 +36,7 @@ from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
 from waypoint.backends.claude_tty import model_picker
 from waypoint.backends.claude_tty.auto_switch_back import AutoSwitchBack
 from waypoint.backends.claude_tty.byte_source import READ_LIMIT, TailedTranscript
+from waypoint.backends.claude_tty.call_source import CallSource
 from waypoint.backends.claude_tty.dialog_watch import DialogWatcher, pane_target
 from waypoint.backends.claude_tty.normalize import (
     SYNTHETIC_MODEL_ID,
@@ -45,7 +46,6 @@ from waypoint.backends.claude_tty.normalize import (
     picked_model,
     typed_prompt,
 )
-from waypoint.backends.claude_tty.pending_calls import CallSource
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.schemas import EventKind, SessionStatus
@@ -595,11 +595,13 @@ class TranscriptTailer:
         return not info.pane_dead
 
     async def run(self) -> None:
+        # A crash can leave the pane asking.
+        launch_over = False
         try:
             self.dialogs.adopt_open_cards()
             await self._replay_earlier_hops()
             await self._catch_up()
-            await self._loop()
+            launch_over = await self._loop()
             if self._stop_requested:
                 return
         except Exception:
@@ -609,16 +611,18 @@ class TranscriptTailer:
             )
         # Not on cancel: terminate/restart close the card themselves; after a
         # backend shutdown the next tailer adopts it.
-        await self.dialogs.close()
+        await self.dialogs.close(launch_over)
 
-    async def _loop(self) -> None:
+    async def _loop(self) -> bool:
+        """Follow the session until its tailer is done, and say whether the
+        launch is over: an errored session's pane may still be asking."""
         while True:
             if self._stop_requested:
                 await self._drain_rest()
-                return
+                return False
             session = self._runtime.storage.get_session(self._session_id)
             if session is None:
-                return
+                return True
 
             # Those who ask during this read wait for the next one.
             settling = len(self._settling)
@@ -644,7 +648,7 @@ class TranscriptTailer:
                 # One final drain in case records landed between the status
                 # check and this point.
                 await self._drain_rest()
-                return
+                return session.status == SessionStatus.EXITED
 
             if self._live is not None:
                 self._registry_elapsed += _POLL_INTERVAL
@@ -675,6 +679,6 @@ class TranscriptTailer:
                         "Claude TUI session exited",
                         status=SessionStatus.EXITED,
                     )
-                    return
+                    return True
 
             await asyncio.sleep(_POLL_INTERVAL)

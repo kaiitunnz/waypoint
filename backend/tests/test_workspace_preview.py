@@ -5,12 +5,14 @@ import pytest
 
 from waypoint.settings import Settings, _env_overrides
 from waypoint.workspace_preview import (
+    PRIVATE_FOLDER,
     WorkspacePathError,
     is_denied,
     list_dir,
     rank_files,
     read_text_capped,
     read_text_prefix,
+    resolve_existing_file,
     resolve_in_base,
     walk_files,
 )
@@ -434,3 +436,21 @@ def test_env_overrides_parse_workspace_settings(
     assert overrides["workspace_max_file_bytes"] == 1024
     assert overrides["workspace_denylist"] == [".git", "*.pem"]
     assert overrides["workspace_follow_symlinks"] is True
+
+
+def test_waypoints_private_folder_is_denied_whatever_the_denylist(
+    tmp_path: Path,
+) -> None:
+    private = tmp_path / "data" / PRIVATE_FOLDER / "requests"
+    private.mkdir(parents=True)
+    (private / "request.json").write_text("secret", encoding="utf-8")
+
+    assert is_denied(f"data/{PRIVATE_FOLDER}/requests/request.json", [])
+    found, _ = walk_files(tmp_path, denylist=[])
+    assert not any("request.json" in path for path in found)
+    with pytest.raises(WorkspacePathError):
+        resolve_existing_file(
+            tmp_path, f"data/{PRIVATE_FOLDER}/requests/request.json", [], False
+        )
+    with pytest.raises(WorkspacePathError):
+        list_dir(tmp_path, f"data/{PRIVATE_FOLDER}", 10, denylist=[])

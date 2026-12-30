@@ -220,6 +220,9 @@ describe("asks", () => {
 
     expect(askRow(approval(1), NATIVE)).toMatchObject({ text: "git push\nls", mono: true, answers: true });
     expect(askRow(approval(1), SCREEN)).toMatchObject({ text: "git push …", answers: false });
+    const confirmed = approval(1);
+    confirmed.approval.call_verified = true;
+    expect(askRow(confirmed, SCREEN)).toMatchObject({ text: "git push\nls", answers: true });
     expect(askRow(approval(1, { command: "ls", workdir: "/etc" }), NATIVE).answers).toBe(false);
     expect(askRow(approval(1, { command: "ls" }, true), NATIVE).answers).toBe(false);
 

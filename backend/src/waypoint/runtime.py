@@ -157,6 +157,7 @@ from waypoint.schemas import (
     ForkEnd,
     ForkFromCompaction,
     ForkFromMessage,
+    ForkFromNothing,
     ForkFromSummary,
     ForkOptions,
     ForkStart,
@@ -367,6 +368,21 @@ def _write_structured_log(path: str, events: list[EventRecord]) -> None:
         handle.writelines(
             json.dumps(event.model_dump(mode="json")) + "\n" for event in events
         )
+
+
+def _fork_title(source: SessionRecord, overrides: SessionDeriveRequest) -> str:
+    """The title asked for, else the source's with the next fork number."""
+    if overrides.title is not None:
+        return overrides.title
+    title = source.title or source.id
+    if match := re.match(r"^(.+) \(fork #(\d+)\)$", title):
+        return f"{match.group(1)} (fork #{int(match.group(2)) + 1})"
+    return f"{title} (fork #1)"
+
+
+def _forked_from(source: SessionRecord) -> str:
+    """How a fork's origin note starts."""
+    return f"Forked from “{source.title or source.id}”"
 
 
 def _fork_end_words(plan: ForkPlan) -> str:
@@ -3046,12 +3062,12 @@ class SessionRuntime:
         usage_selection = self._validate_inherited_usage_selection(session, "fork")
         # Before anything is made, so a point that cannot be honoured leaves nothing.
         plan, summary_command = await self._plan_fork(session, plugin, start, end)
-        if plan is not None and plan.kind == "nothing":
-            return await self.clone_session_launch(session_id, overrides)
         # On its own task, so that a cancelled request cannot stop a fork, or the
         # removal of a failed one, half way.
         fork = asyncio.create_task(
-            self._make_fork(
+            self._make_empty_fork(session, overrides)
+            if plan is not None and plan.kind == "nothing"
+            else self._make_fork(
                 session, plugin, overrides, usage_selection, plan, summary_command
             )
         )
@@ -3084,12 +3100,7 @@ class SessionRuntime:
                     shutil.copy2(src, dst)
 
         base_title = session.title or session.id
-        if overrides.title is not None:
-            new_title = overrides.title
-        elif match := re.match(r"^(.+) \(fork #(\d+)\)$", base_title):
-            new_title = f"{match.group(1)} (fork #{int(match.group(2)) + 1})"
-        else:
-            new_title = f"{base_title} (fork #1)"
+        new_title = _fork_title(session, overrides)
 
         try:
             new_session = await plugin.fork_session(
@@ -3125,6 +3136,26 @@ class SessionRuntime:
         await self.broadcast_session_list()
         return new_session
 
+    async def _make_empty_fork(
+        self, source: SessionRecord, overrides: SessionDeriveRequest
+    ) -> SessionRecord:
+        """A fork that takes none of the conversation: a new session with the
+        source's launch settings."""
+        created = await self.clone_session_launch(
+            source.id,
+            overrides.model_copy(update={"title": _fork_title(source, overrides)}),
+        )
+        try:
+            await self._record_system_event(
+                created.id,
+                _forked_from(source),
+                metadata=mark_important({"method": FORK_ORIGIN_METHOD}),
+            )
+        except BaseException:
+            await self._discard_fork(created.id)
+            raise
+        return self.get_session(created.id)
+
     async def _plan_fork(
         self,
         session: SessionRecord,
@@ -3133,6 +3164,8 @@ class SessionRuntime:
         end: ForkEnd | None,
     ) -> tuple[ForkPlan | None, str | None]:
         """What the fork keeps, and the compaction command that makes its summary."""
+        if isinstance(start, ForkFromNothing):
+            return ForkPlan(kind="nothing"), None
         if not isinstance(start, ForkFromSummary):
             if start is None and end is None:
                 return None, None
@@ -3185,7 +3218,7 @@ class SessionRuntime:
         elif plan.kind == "through":
             await self._record_system_event(
                 session_id,
-                f"Forked from “{source.title or source.id}” · {_fork_end_words(plan)}",
+                f"{_forked_from(source)} · {_fork_end_words(plan)}",
                 status=SessionStatus.IDLE,
                 metadata=mark_important({"method": FORK_ORIGIN_METHOD}),
             )
@@ -3197,7 +3230,7 @@ class SessionRuntime:
         self, source: SessionRecord, plan: ForkPlan
     ) -> list[EventRecord]:
         """The notes above what a fork that does not keep the beginning takes."""
-        name = f"Forked from “{source.title or source.id}”"
+        name = _forked_from(source)
         notes: list[tuple[str, dict[str, Any]]] = []
         metadata: dict[str, Any] = mark_important({"method": FORK_ORIGIN_METHOD})
         cut_at_message = plan.through_message is not None

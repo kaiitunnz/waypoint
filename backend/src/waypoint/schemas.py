@@ -11,6 +11,7 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationInfo,
+    model_validator,
 )
 
 from waypoint.launch_env import LaunchEnv
@@ -1626,8 +1627,15 @@ class ForkFromMessage(BaseModel):
     sequence: int
 
 
+class ForkFromNothing(BaseModel):
+    """Take none of the conversation: the source's launch settings, as a clone
+    has them, in a session named and noted as a fork of it."""
+
+    kind: Literal["nothing"]
+
+
 ForkStart = Annotated[
-    ForkFromCompaction | ForkFromSummary | ForkFromMessage,
+    ForkFromCompaction | ForkFromSummary | ForkFromMessage | ForkFromNothing,
     Field(discriminator="kind"),
 ]
 
@@ -1641,7 +1649,7 @@ class ForkThrough(BaseModel):
 
 class ForkBefore(BaseModel):
     """End just before the turn that holds one of the session's events. Before
-    the first turn nothing is left, and the fork is a clone."""
+    the first turn nothing is left, as with a start of ``nothing``."""
 
     kind: Literal["before"]
     sequence: int
@@ -1663,6 +1671,12 @@ class SessionForkRequest(SessionDeriveRequest):
     # and now.
     start: ForkStart | None = None
     end: ForkEnd | None = None
+
+    @model_validator(mode="after")
+    def _nothing_takes_no_end(self) -> Self:
+        if isinstance(self.start, ForkFromNothing) and self.end is not None:
+            raise ValueError("a fork of nothing takes no end")
+        return self
 
 
 class ForkMessagesOption(BaseModel):

@@ -10,6 +10,7 @@ from typing import Any, cast
 import httpx
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from test_claude_forking import Transcript, _basic
 from test_runtime import (
@@ -542,26 +543,72 @@ async def test_a_cancelled_request_does_not_stop_the_removal_of_a_failed_fork(
     assert [p.name for p in runtime.settings.sessions_dir.iterdir()] == [source]
 
 
-@pytest.mark.asyncio
-async def test_a_cut_before_the_first_turn_is_a_clone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime, storage, adapter, source = _setup(tmp_path)
-    _plan_fork(_codex_plugin(runtime), monkeypatch, ForkPlan(kind="nothing"))
-    cloned: list[str] = []
+def _cloning(runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand in for the launch, which makes the session a clone would."""
 
     async def clone(session_id: str, overrides: Any) -> Any:
-        cloned.append(session_id)
-        return runtime.get_session(session_id)
+        source = runtime.get_session(session_id)
+        runtime.storage.create_session(
+            source.model_copy(update={"id": "cloned", "title": overrides.title})
+        )
+        return runtime.get_session("cloned")
 
     monkeypatch.setattr(runtime, "clone_session_launch", clone)
 
-    await runtime.fork_session(
-        source, SessionForkRequest(end={"kind": "before", "sequence": 1})
-    )
 
-    assert cloned == [source]
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "points",
+    [
+        {"start": {"kind": "nothing"}},
+        # The planner finds nothing before the point.
+        {"end": {"kind": "before", "sequence": 1}},
+    ],
+)
+async def test_a_fork_of_nothing_is_a_new_session_that_says_where_it_came_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, points: dict[str, Any]
+) -> None:
+    runtime, storage, adapter, source = _setup(tmp_path)
+    storage.update_session(source, title="Notes (fork #2)")
+    await _say(runtime, "first")
+    _plan_fork(_codex_plugin(runtime), monkeypatch, ForkPlan(kind="nothing"))
+    _cloning(runtime, monkeypatch)
+
+    forked = await runtime.fork_session(source, SessionForkRequest(**points))
+
+    assert forked.title == "Notes (fork #3)"
+    [note] = _events(runtime, forked.id)
+    assert note.text == "Forked from “Notes (fork #2)”"
+    assert note.metadata["method"] == FORK_ORIGIN_METHOD
+    assert note.metadata["visibility"] == "important"
     assert adapter.forks == []
+
+
+@pytest.mark.asyncio
+async def test_a_fork_of_nothing_that_cannot_be_noted_is_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, storage, _, source = _setup(tmp_path)
+    _cloning(runtime, monkeypatch)
+
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(runtime, "_record_system_event", refuse)
+
+    with pytest.raises(RuntimeError):
+        await runtime.fork_session(
+            source, SessionForkRequest(start={"kind": "nothing"})
+        )
+
+    assert [s.id for s in storage.list_sessions()] == [source]
+
+
+def test_a_fork_of_nothing_takes_no_end() -> None:
+    with pytest.raises(ValidationError, match="takes no end"):
+        SessionForkRequest(
+            start={"kind": "nothing"}, end={"kind": "through", "sequence": 1}
+        )
 
 
 @pytest.mark.asyncio

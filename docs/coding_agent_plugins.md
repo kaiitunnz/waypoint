@@ -1453,13 +1453,14 @@ def split_result_pictures(
 
 It returns the event without its pictures, and the pictures in order. One that
 stood among content blocks leaves a text block there naming its kind (marked
-`waypoint_picture`), which the v2 transcript leaves out of the call's output; it
-looks for one in `payload.content` and in a Codex item's `result.content`,
-`output` and `contentItems`. It decodes nothing and leaves its input as it is. The
+`waypoint_picture`). It decodes nothing and leaves its input as it is. The
 runtime applies it to events whose metadata has a `payload`: new ones, imported
 history, and stored ones as `GET /events` serves them, so it must read every
 shape the agent has stored. A `tool_call` event that repeats its result's
-pictures loses them and gains no attachments. Call arguments are not split.
+pictures loses them and gains no attachments. Call arguments are not split. The
+v2 transcript leaves a marked block out of the call's output where it is in
+`payload.content`, or in a Codex item's `result.content`, `output` or
+`contentItems`.
 
 A normalizer that has a picture in hand and keeps none of it in `metadata` tags
 the event with `capture_pictures` instead. Claude Code (also for sessions on the
@@ -1482,9 +1483,7 @@ more than 50 million pixels is never opened. A PNG, such as a long screenshot,
 has the size its header claims; another format has none, and a file of one that
 an agent only opens is not attached. Width and height are also null for any
 other file and an unreadable one. A stored event that lists a picture without
-them is served with them: the header is read once, kept in the attachment's
-sidecar, and the event row stays as it is. One response reads at most 100
-headers, newest first; later ones read the rest.
+them is served with those its header gives.
 `GET /api/sessions/{id}/attachments/{aid}/thumbnail?size=256|640|1280&token=…`
 serves a WebP of the picture's first frame: the part whose width over height
 lies within 0.42 and 5, cut from the top left, its longest side at most `size`

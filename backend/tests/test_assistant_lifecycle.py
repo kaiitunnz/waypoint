@@ -356,6 +356,7 @@ async def test_a_stop_that_fails_after_its_terminate_gave_up_is_logged(
     await settle()
 
     assert "stopping session assistant failed" in caplog.text
+    assert "cannot stop" in caplog.text
 
 
 def restoring_pane_assistant(

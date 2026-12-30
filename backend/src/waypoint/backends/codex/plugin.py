@@ -95,6 +95,7 @@ from waypoint.schemas import (
     CompletionDispatch,
     EventKind,
     EventRecord,
+    ForkBefore,
     ForkCompaction,
     ForkCompactionOption,
     ForkOptions,
@@ -1200,7 +1201,7 @@ class CodexPlugin(DefaultLaunchContract):
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        keep: ForkThrough | ForkCompaction,
+        keep: ForkThrough | ForkBefore | ForkCompaction,
     ) -> ForkPlan:
         if not await self._takes_a_cut(runtime, session):
             raise refused(
@@ -1232,9 +1233,9 @@ class CodexPlugin(DefaultLaunchContract):
             compaction=CompactionCommand(self.compact_command, self.compaction_note),
             keys_of=forking.codex_keys,
         )
-        positions, turn = turn_map.keep_through(
-            keep.sequence, running=forking.is_running(turns)
-        )
+        positions, turn = turn_map.keep_of(keep, running=forking.is_running(turns))
+        if turn < 0:
+            return ForkPlan(kind="nothing")
         return ForkPlan(
             kind="through",
             sequences=turn_map.sequences(positions),

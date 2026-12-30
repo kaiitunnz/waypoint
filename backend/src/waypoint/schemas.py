@@ -1623,8 +1623,18 @@ class ForkSummary(BaseModel):
     focus: str = ""
 
 
+class ForkBefore(BaseModel):
+    """Keep the conversation up to the turn that holds one of its events, leaving
+    that turn out. Before the first turn nothing is left, and the fork is a
+    clone."""
+
+    kind: Literal["before"]
+    sequence: int
+
+
 ForkKeep = Annotated[
-    ForkThrough | ForkCompaction | ForkSummary, Field(discriminator="kind")
+    ForkThrough | ForkBefore | ForkCompaction | ForkSummary,
+    Field(discriminator="kind"),
 ]
 
 

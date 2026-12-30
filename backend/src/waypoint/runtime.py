@@ -139,6 +139,7 @@ from waypoint.schemas import (
     EventKind,
     EventRecord,
     EventsPageResponse,
+    ForkBefore,
     ForkKeep,
     ForkOptions,
     ForkSummary,
@@ -2933,6 +2934,8 @@ class SessionRuntime:
         usage_selection = self._validate_inherited_usage_selection(session, "fork")
         # Before anything is made, so a point that cannot be honoured leaves nothing.
         plan, summary_command = await self._plan_fork(session, plugin, keep)
+        if plan is not None and plan.kind == "nothing":
+            return await self.clone_session_launch(session_id, overrides)
         # On its own task, so that a cancelled request cannot stop a fork, or the
         # removal of a failed one, half way.
         fork = asyncio.create_task(
@@ -3019,10 +3022,8 @@ class SessionRuntime:
             command = f"{compaction.command} {focus}".strip()
             return ForkPlan(kind="summary"), command
         capabilities = self.registry.capabilities_for(session)
-        if (
-            not isinstance(plugin, ForkPoints)
-            or keep.kind not in capabilities.fork_keeps
-        ):
+        needed = "through" if isinstance(keep, ForkBefore) else keep.kind
+        if not isinstance(plugin, ForkPoints) or needed not in capabilities.fork_keeps:
             raise refused(f"this session cannot fork from a {keep.kind} point")
         return await plugin.plan_fork(self, session, keep), None
 

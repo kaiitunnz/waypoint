@@ -51,6 +51,7 @@ from waypoint.schemas import (
     CompletionDispatch,
     EventKind,
     EventRecord,
+    ForkBefore,
     ForkCompaction,
     ForkCompactionOption,
     ForkOptions,
@@ -1516,7 +1517,7 @@ class OpenCodePlugin(DefaultLaunchContract):
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        keep: ForkThrough | ForkCompaction,
+        keep: ForkThrough | ForkBefore | ForkCompaction,
     ) -> ForkPlan:
         read = await self._read_turns(runtime, session)
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
@@ -1527,10 +1528,12 @@ class OpenCodePlugin(DefaultLaunchContract):
             compaction=CompactionCommand(self.compact_command, self.compaction_note),
             keys_of=forking.opencode_keys,
         )
-        if isinstance(keep, ForkThrough):
-            positions, turn = turn_map.keep_through(
-                keep.sequence, running=session.status == SessionStatus.RUNNING
+        if isinstance(keep, ForkThrough | ForkBefore):
+            positions, turn = turn_map.keep_of(
+                keep, running=session.status == SessionStatus.RUNNING
             )
+            if turn < 0:
+                return ForkPlan(kind="nothing")
             return ForkPlan(
                 kind="through",
                 sequences=turn_map.sequences(positions),

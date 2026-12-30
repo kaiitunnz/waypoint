@@ -15,6 +15,7 @@ from waypoint.schemas import (
     AccountProbeResult,
     CommandCompletion,
     EventRecord,
+    ForkBefore,
     ForkCompaction,
     ForkOptions,
     ForkThrough,
@@ -242,7 +243,8 @@ class ContextUsageRebasing(Protocol):
 class ForkPlan:
     """What a fork takes from its source when it does not take everything."""
 
-    kind: Literal["through", "compaction", "summary"]
+    # ``nothing`` is a cut before the first turn, which is a clone.
+    kind: Literal["through", "compaction", "summary", "nothing"]
     # The source events the fork's transcript copies, by sequence.
     sequences: frozenset[int] = frozenset()
     # The agent's own cut point, in the form its ``fork_session`` reads;
@@ -272,7 +274,7 @@ class ForkPoints(Protocol):
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        keep: ForkThrough | ForkCompaction,
+        keep: ForkThrough | ForkBefore | ForkCompaction,
     ) -> ForkPlan:
         """Map ``keep`` to the agent's conversation, reading only. Raises an
         ``HTTPException`` naming the point when it cannot be honoured, before

@@ -131,6 +131,7 @@ from waypoint.schemas import (
     CompletionDispatch,
     EventKind,
     EventRecord,
+    ForkBefore,
     ForkCompaction,
     ForkOptions,
     ForkThrough,
@@ -1378,7 +1379,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        keep: ForkThrough | ForkCompaction,
+        keep: ForkThrough | ForkBefore | ForkCompaction,
     ) -> ForkPlan:
         return await forking.plan_fork(
             runtime,

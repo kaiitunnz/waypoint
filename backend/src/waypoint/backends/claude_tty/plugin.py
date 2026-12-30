@@ -132,6 +132,7 @@ from waypoint.schemas import (
     CommandCompletion,
     CompletionDispatch,
     EventRecord,
+    ForkBefore,
     ForkCompaction,
     ForkOptions,
     ForkThrough,
@@ -1531,7 +1532,7 @@ class ClaudeTtyPlugin:
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        keep: ForkThrough | ForkCompaction,
+        keep: ForkThrough | ForkBefore | ForkCompaction,
     ) -> ForkPlan:
         return await forking.plan_fork(
             runtime, session, keep, self, self._config_dir(session)

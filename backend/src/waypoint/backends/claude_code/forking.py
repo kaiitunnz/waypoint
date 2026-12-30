@@ -33,6 +33,7 @@ from waypoint.fork_points import CompactionCommand, event_keys, map_events, refu
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
     EventRecord,
+    ForkBefore,
     ForkCompaction,
     ForkCompactionOption,
     ForkOptions,
@@ -184,7 +185,7 @@ def _claude_keys(event: EventRecord) -> Iterable[str]:
 async def plan_fork(
     runtime: "SessionRuntime",
     session: SessionRecord,
-    keep: ForkThrough | ForkCompaction,
+    keep: ForkThrough | ForkBefore | ForkCompaction,
     plugin: BackendPlugin,
     config_dir: str | None,
 ) -> ForkPlan:
@@ -194,7 +195,7 @@ async def plan_fork(
 def _plan(
     runtime: "SessionRuntime",
     session: SessionRecord,
-    keep: ForkThrough | ForkCompaction,
+    keep: ForkThrough | ForkBefore | ForkCompaction,
     plugin: BackendPlugin,
     config_dir: str | None,
 ) -> ForkPlan:
@@ -208,9 +209,11 @@ def _plan(
         matches=prompt_matches,
         keys_of=_claude_keys,
     )
-    if isinstance(keep, ForkThrough):
+    if isinstance(keep, ForkThrough | ForkBefore):
         running = session.status in _RUNNING and not session.awaiting_answer
-        positions, turn = turn_map.keep_through(keep.sequence, running=running)
+        positions, turn = turn_map.keep_of(keep, running=running)
+        if turn < 0:
+            return ForkPlan(kind="nothing")
         return ForkPlan(
             kind="through",
             sequences=turn_map.sequences(positions),

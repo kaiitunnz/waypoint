@@ -14,7 +14,7 @@ from waypoint.fork_points import (
     TurnMap,
     map_events,
 )
-from waypoint.schemas import EventKind, EventRecord
+from waypoint.schemas import EventKind, EventRecord, ForkBefore, ForkThrough
 
 _START = datetime(2026, 1, 1, tzinfo=UTC)
 _COMPACTION = CompactionCommand("/compact", "Context compacted")
@@ -69,8 +69,16 @@ def placed(turn_map: TurnMap) -> list[int]:
     return list(turn_map.turns)
 
 
+def through(sequence: int) -> ForkThrough:
+    return ForkThrough(kind="through", sequence=sequence)
+
+
+def before(sequence: int) -> ForkBefore:
+    return ForkBefore(kind="before", sequence=sequence)
+
+
 def kept(turn_map: TurnMap, sequence: int, *, running: bool = False) -> list[int]:
-    positions, _ = turn_map.keep_through(sequence, running=running)
+    positions, _ = turn_map.keep_of(through(sequence), running=running)
     return sorted(turn_map.sequences(positions))
 
 
@@ -158,7 +166,7 @@ def test_a_message_the_agent_never_took_is_left_out_and_refused() -> None:
     assert kept(turn_map, 7) == [7, 8, 9]
     for sequence in (1, 3, 5):
         with pytest.raises(HTTPException) as refusal:
-            turn_map.keep_through(sequence, running=False)
+            turn_map.keep_of(through(sequence), running=False)
         assert refusal.value.status_code == 409
         assert "never took" in refusal.value.detail
 
@@ -199,7 +207,7 @@ def test_the_running_turn_is_refused_and_earlier_ones_are_not() -> None:
 
     assert kept(turn_map, 2, running=True) == [1, 2, 3, 4, 5, 6]
     with pytest.raises(HTTPException) as refusal:
-        turn_map.keep_through(7, running=True)
+        turn_map.keep_of(through(7), running=True)
     assert "still running" in refusal.value.detail
     assert "second" in refusal.value.detail
 
@@ -216,10 +224,10 @@ def test_events_the_agents_conversation_lacks_are_refused() -> None:
 
     assert placed(turn_map) == [BEFORE, BEFORE, 0, 0]
     with pytest.raises(HTTPException) as refusal:
-        turn_map.keep_through(1, running=False)
+        turn_map.keep_of(through(1), running=False)
     assert "does not hold" in refusal.value.detail
     with pytest.raises(HTTPException) as refusal:
-        turn_map.keep_through(99, running=False)
+        turn_map.keep_of(through(99), running=False)
     assert "no event 99" in refusal.value.detail
     # What preceded the conversation stays on the page.
     assert kept(turn_map, 3) == [1, 2, 3, 4]
@@ -315,6 +323,40 @@ def test_the_message_that_opened_a_turn_names_a_cut() -> None:
         _two_turns(), [turn("first", "t1", "m1"), turn("second", "m2")]
     )
 
-    positions, cut_turn = turn_map.keep_through(5, running=False)
+    positions, cut_turn = turn_map.keep_of(through(5), running=False)
 
     assert turn_map.opening_message(cut_turn, positions) == "first"
+
+
+def cut_before(turn_map: TurnMap, sequence: int, *, running: bool = False) -> list[int]:
+    positions, _ = turn_map.keep_of(before(sequence), running=running)
+    return sorted(turn_map.sequences(positions))
+
+
+def test_a_cut_before_a_message_leaves_its_turn_out() -> None:
+    turn_map = map_events(
+        _two_turns(), [turn("first", "t1", "m1"), turn("second", "m2")]
+    )
+
+    assert cut_before(turn_map, 7) == kept(turn_map, 2)
+    # A running turn is no bar: the cut leaves it out.
+    assert cut_before(turn_map, 7, running=True) == kept(turn_map, 2)
+    # Nothing comes before the first turn.
+    assert turn_map.keep_of(before(2), running=False) == ([], -1)
+
+
+def test_a_cut_before_a_message_sent_mid_turn_keeps_the_turn_it_was_sent_in() -> None:
+    events = [
+        said(1, "first"),
+        call(2, "t1"),
+        said(3, "second"),
+        result(4, "t1"),
+        reply(5, "m1"),
+        done(6),
+        reply(7, "m2"),
+        done(8),
+    ]
+
+    turn_map = map_events(events, [turn("first", "t1", "m1"), turn("second", "m2")])
+
+    assert cut_before(turn_map, 3) == [1, 2, 4, 5, 6]

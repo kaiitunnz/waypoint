@@ -809,12 +809,13 @@ A fork copies the whole conversation. `POST /api/sessions/{id}/fork` also takes
 | `keep` | The fork's agent knows |
 |--------|------------------------|
 | `{"kind": "through", "sequence": n}` | Everything up to and including the turn that holds event `n`, and nothing after. |
+| `{"kind": "before", "sequence": n}` | Everything before the turn that holds event `n`. Before the first turn that is nothing, and the fork is a clone. |
 | `{"kind": "compaction"}` | What the last compaction left: its summary and the messages it kept. |
 | `{"kind": "summary", "focus": "..."}` | A summary made for the fork by the agent's compaction command. |
 
 Keeping nothing is `POST /api/sessions/{id}/clone`.
 `GET /api/sessions/{id}/fork-options` says which of `through`, `compaction` and
-`summary` the session offers. A client asks it before it sends `keep`.
+`summary` the session offers; `through` covers `before`. A client asks it before it sends `keep`.
 
 A transport opts in to `through` and `compaction` by naming them in
 `fork_keeps` and implementing `ForkPoints` from

@@ -470,3 +470,25 @@ async def test_a_cancelled_request_does_not_stop_the_removal_of_a_failed_fork(
     await _until(lambda: [s.id for s in storage.list_sessions()] == [source])
     await _until(lambda: not runtime._forks)
     assert [p.name for p in runtime.settings.sessions_dir.iterdir()] == [source]
+
+
+@pytest.mark.asyncio
+async def test_a_cut_before_the_first_turn_is_a_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, storage, adapter, source = _setup(tmp_path)
+    _plan_fork(_codex_plugin(runtime), monkeypatch, ForkPlan(kind="nothing"))
+    cloned: list[str] = []
+
+    async def clone(session_id: str, overrides: Any) -> Any:
+        cloned.append(session_id)
+        return runtime.get_session(session_id)
+
+    monkeypatch.setattr(runtime, "clone_session_launch", clone)
+
+    await runtime.fork_session(
+        source, SessionForkRequest(keep={"kind": "before", "sequence": 1})
+    )
+
+    assert cloned == [source]
+    assert adapter.forks == []

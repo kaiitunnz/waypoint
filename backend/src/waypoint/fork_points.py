@@ -13,7 +13,13 @@ from fastapi import HTTPException, status
 
 from waypoint.attachments import without_listing
 from waypoint.events import NOT_DELIVERED_KEY, USER_SHELL_REFUSED_KEY
-from waypoint.schemas import EventKind, EventRecord, SessionStatus
+from waypoint.schemas import (
+    EventKind,
+    EventRecord,
+    ForkBefore,
+    ForkThrough,
+    SessionStatus,
+)
 
 # The turn of an event that came before the agent's conversation.
 BEFORE = -1
@@ -82,24 +88,43 @@ class TurnMap:
                 return index
         return None
 
-    def keep_through(self, sequence: int, *, running: bool) -> tuple[list[int], int]:
-        """The positions a fork through the turn of ``sequence`` keeps, and that
-        turn. Raises a 409 naming the event when it cannot be forked through."""
+    def keep_of(
+        self, keep: ForkThrough | ForkBefore, *, running: bool
+    ) -> tuple[list[int], int]:
+        """The positions a fork at ``keep`` takes, and the last turn it keeps,
+        ``-1`` when it keeps none. Raises a 409 naming the event when it cannot
+        be forked there."""
+        turn = self._taken_turn(keep.sequence)
+        if isinstance(keep, ForkBefore):
+            return (self._up_to(turn - 1), turn - 1) if turn else ([], -1)
+        if running and turn == self.last_turn:
+            raise refused(
+                f"the turn holding {self._named(keep.sequence)} is still running; "
+                "fork through an earlier one, or once it ends"
+            )
+        return self._up_to(turn), turn
+
+    def _named(self, sequence: int) -> str:
+        index = self.index_of(sequence)
+        text = "" if index is None else self.events[index].text
+        return f"“{excerpt(text)}”" if text.strip() else f"{sequence}"
+
+    def _taken_turn(self, sequence: int) -> int:
+        """The turn that holds the event ``sequence``."""
         index = self.index_of(sequence)
         if index is None:
             raise refused(f"the session has no event {sequence}")
-        event = self.events[index]
-        named = f"“{excerpt(event.text)}”" if event.text.strip() else f"{sequence}"
         if index in self.never_taken:
-            raise refused(f"the agent never took the message {named}")
+            raise refused(f"the agent never took the message {self._named(sequence)}")
         turn = self.turns[index]
         if turn == BEFORE:
-            raise refused(f"the agent's conversation does not hold {named}")
-        if running and turn == self.last_turn:
             raise refused(
-                f"the turn holding {named} is still running; "
-                "fork through an earlier one, or once it ends"
+                f"the agent's conversation does not hold {self._named(sequence)}"
             )
+        return turn
+
+    def _up_to(self, turn: int) -> list[int]:
+        """The positions of the events up to and including ``turn``."""
         cut = next(
             (
                 position
@@ -115,7 +140,7 @@ class TurnMap:
         ]
         if cut < len(self.events):
             kept = self._until_turn_end(kept, turn)
-        return kept, turn
+        return kept
 
     def _until_turn_end(self, kept: list[int], turn: int) -> list[int]:
         """Drop what followed the turn's end note: it belongs to the next turn."""

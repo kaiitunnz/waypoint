@@ -14,6 +14,13 @@ export type AttachmentText =
   | { status: "gone" }
   | { status: "error"; message: string };
 
+// What a failed read leaves showing; null where the sign-in has expired.
+export function failedRead(reason: unknown): AttachmentText | null {
+  if (isAuthError(reason)) return null;
+  if (reason instanceof ApiError && reason.status === 404) return { status: "gone" };
+  return { status: "error", message: reason instanceof Error ? reason.message : "failed to read the file" };
+}
+
 interface AttachmentTextOptions {
   host: string;
   token: string;
@@ -38,9 +45,9 @@ export function useAttachmentText({ host, token, sessionId, attachmentId, onAuth
       })
       .catch((reason) => {
         if (controller.signal.aborted) return;
-        if (isAuthError(reason)) onAuthFailure();
-        else if (reason instanceof ApiError && reason.status === 404) setState({ status: "gone" });
-        else setState({ status: "error", message: reason instanceof Error ? reason.message : "failed to read the file" });
+        const failed = failedRead(reason);
+        if (failed) setState(failed);
+        else onAuthFailure();
       });
     return () => controller.abort();
   }, [host, token, sessionId, attachmentId, attempt, onAuthFailure]);

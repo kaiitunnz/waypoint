@@ -16,6 +16,12 @@ export async function copyText(text: string): Promise<boolean> {
   return copyTextSync(text);
 }
 
+// Copies `text` at a tap: inside the gesture where the browser allows it, since the async clipboard is
+// refused outside one on iOS.
+export async function copyAtTap(text: string): Promise<boolean> {
+  return copyTextSync(text) || (await copyText(text));
+}
+
 // Copies inside the current gesture. The text sits in a contenteditable element:
 // a range cannot select a textarea's value, and `white-space: pre` keeps newlines.
 export function copyTextSync(text: string): boolean {
@@ -70,7 +76,7 @@ export type CopyOutcome = "copied" | "tap-again" | "failed";
 export function lateCopier(read: () => Promise<string>): () => Promise<CopyOutcome> {
   let kept: string | null = null;
   return async () => {
-    if (kept !== null) return copyTextSync(kept) || (await copyText(kept)) ? "copied" : "failed";
+    if (kept !== null) return (await copyAtTap(kept)) ? "copied" : "failed";
     const text = read().then((value) => (kept = value));
     if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
       try {

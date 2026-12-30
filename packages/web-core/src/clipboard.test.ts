@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { lateCopier } from "./clipboard";
+import { copyAtTap, lateCopier } from "./clipboard";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -92,5 +92,24 @@ describe("lateCopier", () => {
       expect(await copy()).toBe("copied");
       expect(read).toHaveBeenCalledTimes(2);
     }
+  });
+});
+
+describe("copyAtTap", () => {
+  it("copies inside the call, without waiting for the clipboard", async () => {
+    const copied = stubPage(() => true);
+    const { write } = stubClipboard();
+    const done = copyAtTap("now");
+    expect(copied).toEqual(["now"]);
+    expect(await done).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("asks the clipboard where the browser refuses the copy inside the call", async () => {
+    stubPage(() => false);
+    const written: string[] = [];
+    vi.stubGlobal("navigator", { clipboard: { writeText: async (text: string) => void written.push(text) } });
+    expect(await copyAtTap("later")).toBe(true);
+    expect(written).toEqual(["later"]);
   });
 });

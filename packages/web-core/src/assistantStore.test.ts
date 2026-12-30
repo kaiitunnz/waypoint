@@ -22,13 +22,14 @@ const authError = () => new AuthError("signed out");
 
 const settled = () => new Promise((done) => setTimeout(done, 0));
 
-function store(onAuthFailure = vi.fn()) {
-  return { store: new AssistantStore("h", "t", onAuthFailure), onAuthFailure };
+// A test that holds a call out passes its own host: the store's busy hosts outlive a test.
+function store(onAuthFailure = vi.fn(), host = "h") {
+  return { store: new AssistantStore(host, "t", onAuthFailure), onAuthFailure };
 }
 
-async function loaded(id = "a1") {
+async function loaded(id = "a1", host = "h") {
   vi.mocked(fetchMe).mockResolvedValueOnce(me(summary(id)));
-  const made = store();
+  const made = store(vi.fn(), host);
   await made.store.load();
   return made;
 }
@@ -138,8 +139,8 @@ describe("one lifecycle call at a time", () => {
     ["attach", (assistant: AssistantStore) => assistant.attach({ backend: "codex", thread_id: "t1" })],
     ["terminate", (assistant: AssistantStore) => assistant.terminate()],
     ["reattach", (assistant: AssistantStore) => assistant.reattach()],
-  ] as const)("makes no request for a %s while a reset is out", async (_, second) => {
-    const { store: assistant } = await loaded();
+  ] as const)("makes no request for a %s while a reset is out", async (name, second) => {
+    const { store: assistant } = await loaded("a1", `held-${name}`);
     let answer: (value: AssistantSummary) => void = () => undefined;
     vi.mocked(resetAssistant).mockReturnValueOnce(new Promise<AssistantSummary>((resolve) => (answer = resolve)));
     const first = assistant.reset();
@@ -151,8 +152,8 @@ describe("one lifecycle call at a time", () => {
   });
 
   it("holds for a page opened again while the call is out", async () => {
-    const { store: first } = await loaded();
-    const { store: second } = await loaded();
+    const { store: first } = await loaded("a1", "two-pages");
+    const { store: second } = await loaded("a1", "two-pages");
     let answer: (value: AssistantSummary) => void = () => undefined;
     vi.mocked(resetAssistant)
       .mockReturnValueOnce(new Promise<AssistantSummary>((resolve) => (answer = resolve)))
@@ -184,7 +185,7 @@ describe("one lifecycle call at a time", () => {
 
 describe("a late lifecycle answer", () => {
   it("does not leave the page on the conversation the list has moved from", async () => {
-    const { store: assistant } = await loaded("a1");
+    const { store: assistant } = await loaded("a1", "late");
     let answer: (value: AssistantSummary) => void = () => undefined;
     let read: (value: MeResponse) => void = () => undefined;
     vi.mocked(terminateAssistant).mockReturnValueOnce(new Promise<AssistantSummary>((resolve) => (answer = resolve)));

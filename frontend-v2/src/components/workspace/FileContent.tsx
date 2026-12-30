@@ -26,11 +26,15 @@ interface FileContentProps {
   lead?: ReactNode;
   // Resolves a picture source in the file's own Markdown; without one, sources stay as written.
   assetSrc?: (src: string) => string | undefined;
+  // A line about the text shown, under the toolbar.
+  notice?: ReactNode;
+  // Puts the scrolling body in the Tab order, where nothing else around it would scroll it by keyboard.
+  focusable?: boolean;
 }
 
 // Its view state (wrap, Markdown view, a failed image) starts over with the file, so the caller keys it
 // by file.
-export function FileContent({ file, rawUrl, facts, lead, assetSrc }: FileContentProps) {
+export function FileContent({ file, rawUrl, facts, lead, assetSrc, notice, focusable }: FileContentProps) {
   const [wrap, setWrap] = useState(false);
   const [markdown, setMarkdown] = useState<"rendered" | "source">("rendered");
   const [imageFailed, setImageFailed] = useState(false);
@@ -79,6 +83,7 @@ export function FileContent({ file, rawUrl, facts, lead, assetSrc }: FileContent
     </IconButton>
   );
   const content = file.content ?? "";
+  const tabIndex = focusable ? 0 : undefined;
 
   if (kind === "markdown") {
     return (
@@ -103,12 +108,13 @@ export function FileContent({ file, rawUrl, facts, lead, assetSrc }: FileContent
           {lead}
           {facts}
         </Toolbar>
+        {notice}
         {markdown === "rendered" ? (
-          <div className={styles.rendered}>
+          <div className={styles.rendered} tabIndex={tabIndex}>
             <Markdown text={content} imageSrc={assetSrc} />
           </div>
         ) : (
-          <CodeView content={content} path={file.path} wrap={wrap} />
+          <CodeView content={content} path={file.path} wrap={wrap} tabIndex={tabIndex} />
         )}
       </>
     );
@@ -120,7 +126,8 @@ export function FileContent({ file, rawUrl, facts, lead, assetSrc }: FileContent
         {lead}
         {facts}
       </Toolbar>
-      <CodeView content={content} path={file.path} wrap={wrap} />
+      {notice}
+      <CodeView content={content} path={file.path} wrap={wrap} tabIndex={tabIndex} />
     </>
   );
 }

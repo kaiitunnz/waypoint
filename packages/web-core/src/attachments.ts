@@ -1,3 +1,4 @@
+import type { AttachmentPreview } from "./api";
 import { hasLanguage } from "./highlight";
 import type { AttachmentSpec, EventRecord } from "./types";
 import { isImagePath } from "./workspace/preview";
@@ -43,6 +44,19 @@ export function opensAsText(name: string): boolean {
   const lower = name.toLowerCase();
   const dot = lower.lastIndexOf(".");
   return TEXT_FILE_NAMES.has(lower) || hasLanguage(lower) || (dot >= 0 && PLAIN_TEXT_EXTENSIONS.has(lower.slice(dot + 1)));
+}
+
+// The longest file Copy reads whole.
+export const TEXT_COPY_MAX_BYTES = 5 * 1024 * 1024;
+
+// Where Copy takes a shown file's text from: what is shown, which may be only its start, or the whole
+// file, still to be read. Null where there is no text to copy.
+export type TextCopy = { from: "shown"; text: string; partial: boolean } | { from: "file" };
+
+export function textCopy(preview: AttachmentPreview): TextCopy | null {
+  if (preview.binary || !preview.content) return null;
+  if (preview.truncated && preview.size <= TEXT_COPY_MAX_BYTES) return { from: "file" };
+  return { from: "shown", text: preview.content, partial: preview.truncated };
 }
 
 // Human-readable byte size, e.g. "812 B", "2.4 MB".

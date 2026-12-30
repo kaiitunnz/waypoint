@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { attachmentSpecsFor, filesSummary, formatFileSize, opensAsText, splitImages, splitToolPictures, toolPictureName, typeTag } from "./attachments";
+import type { AttachmentPreview } from "./api";
+import {
+  attachmentSpecsFor,
+  filesSummary,
+  formatFileSize,
+  opensAsText,
+  splitImages,
+  splitToolPictures,
+  TEXT_COPY_MAX_BYTES,
+  textCopy,
+  toolPictureName,
+  typeTag,
+} from "./attachments";
 import { ev } from "./test-helpers";
 
 describe("attachmentSpecsFor", () => {
@@ -95,5 +107,35 @@ describe("opensAsText", () => {
     for (const name of ["a.png", "a.svg", "doc.pdf", "w.bin", "a.parquet", "archive.tar.gz", "noext", "a.docx"]) {
       expect(opensAsText(name), name).toBe(false);
     }
+  });
+});
+
+describe("textCopy", () => {
+  const preview = (over: Partial<AttachmentPreview>): AttachmentPreview => ({
+    filename: "a.txt",
+    mime: "text/plain",
+    size: 3,
+    binary: false,
+    truncated: false,
+    content: "abc",
+    content_bytes: 3,
+    ...over,
+  });
+
+  it("copies what is shown where that is the whole file", () => {
+    expect(textCopy(preview({}))).toEqual({ from: "shown", text: "abc", partial: false });
+  });
+
+  it("reads the whole file where only its start is shown", () => {
+    expect(textCopy(preview({ truncated: true, size: TEXT_COPY_MAX_BYTES }))).toEqual({ from: "file" });
+  });
+
+  it("copies the start, and says so, past the longest file it reads", () => {
+    expect(textCopy(preview({ truncated: true, size: TEXT_COPY_MAX_BYTES + 1 }))).toEqual({ from: "shown", text: "abc", partial: true });
+  });
+
+  it("has nothing to copy from a binary or empty file", () => {
+    expect(textCopy(preview({ binary: true, content: null }))).toBeNull();
+    expect(textCopy(preview({ content: "", size: 0 }))).toBeNull();
   });
 });

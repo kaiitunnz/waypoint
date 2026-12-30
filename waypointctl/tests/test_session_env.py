@@ -1,0 +1,159 @@
+"""A daemon started or restarted from inside an agent session gets none of the
+session's variables, and keeps the person's password."""
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+from process_helpers import wait_until
+from test_daemon_e2e import (
+    _DAEMON_START_TIMEOUT,
+    _make_home,
+    _reap_remaining,
+    _spawn_daemon,
+    _terminate,
+    state_dir,
+)
+from typer.testing import CliRunner
+
+from waypointctl.cli import app
+from waypointctl.client import daemon_available, daemon_instance
+from waypointctl.paths import waypoint_pid_path
+from waypointctl.process import read_pid_file
+from waypointctl.session_env import password_configured
+
+__all__ = ["state_dir"]
+
+_SESSION = {
+    "WAYPOINT_SESSION_ID": "made-up",
+    "CLAUDECODE": "1",
+    "TMUX": "/tmp/made-up,1,0",
+    "VIRTUAL_ENV": "/tmp/made-up-venv",
+}
+
+_reads_environ = pytest.mark.skipif(
+    sys.platform != "linux", reason="reads a process's environment from /proc"
+)
+
+
+def _names_of(pid: int) -> dict[str, str]:
+    raw = Path(f"/proc/{pid}/environ").read_bytes().decode()
+    return dict(entry.split("=", 1) for entry in raw.split("\0") if "=" in entry)
+
+
+def _restart(home: Path, env: dict[str, str]) -> tuple[int, str]:
+    result = CliRunner().invoke(
+        app, ["--home", str(home), "daemon", "restart"], env=env
+    )
+    return result.exit_code, result.output
+
+
+def _stop(home: Path) -> None:
+    CliRunner().invoke(app, ["--home", str(home), "daemon", "stop"])
+
+
+@_reads_environ
+def test_a_restart_from_a_session_re_executes_the_daemon(
+    state_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _make_home(state_dir)
+    monkeypatch.setenv("OWN_SHELL_EXPORT", "kept")
+    # A daemon that was itself started from a session.
+    monkeypatch.setenv("TMUX_PANE", "%9")
+    proc = _spawn_daemon(home)
+    try:
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        monkeypatch.delenv("OWN_SHELL_EXPORT")
+        monkeypatch.delenv("TMUX_PANE")
+        before = read_pid_file(waypoint_pid_path()), daemon_instance(home)
+
+        code, output = _restart(home, _SESSION)
+
+        assert code == 0, output
+        assert read_pid_file(waypoint_pid_path()) == before[0]
+        assert daemon_instance(home) not in (None, before[1])
+        env = _names_of(proc.pid)
+        assert env["OWN_SHELL_EXPORT"] == "kept"
+        assert not {*_SESSION, "TMUX_PANE"} & set(env)
+    finally:
+        _stop(home)
+        _terminate(proc)
+        _reap_remaining()
+
+
+def test_a_restart_that_cannot_re_execute_needs_a_password(state_dir: Path) -> None:
+    home = _make_home(state_dir)
+
+    code, output = _restart(home, _SESSION)
+
+    assert code == 1
+    assert "no password is configured" in output
+    assert not daemon_available(home)
+
+
+@_reads_environ
+def test_a_daemon_started_from_a_session_gets_none_of_its_variables(
+    state_dir: Path,
+) -> None:
+    home = _make_home(state_dir)
+    (home / ".env").write_text("WAYPOINT_PASSWORD=made-up\n")
+    try:
+        code, output = _restart(home, _SESSION)
+
+        assert code == 0, output
+        assert "not passing this session's variables on: CLAUDECODE, " in output
+        assert "made-up" not in output
+        pid = read_pid_file(waypoint_pid_path())
+        assert pid is not None
+        assert not set(_SESSION) & set(_names_of(pid))
+    finally:
+        _stop(home)
+        _reap_remaining()
+
+
+def test_a_daemon_too_old_to_re_execute_is_left_running_without_a_password(
+    state_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _make_home(state_dir)
+    proc = _spawn_daemon(home)
+    try:
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        monkeypatch.setattr("waypointctl.cli.daemon_instance", lambda _home: None)
+
+        code, output = _restart(home, _SESSION)
+
+        assert code == 1
+        assert "not restarting waypointd: no password is configured" in output
+        assert read_pid_file(waypoint_pid_path()) == proc.pid
+        assert daemon_available(home)
+    finally:
+        _stop(home)
+        _terminate(proc)
+
+
+@pytest.mark.parametrize(
+    ("env", "dotenv", "config", "configured"),
+    [
+        ({"WAYPOINT_PASSWORD": "own"}, "", "", True),
+        ({}, "WAYPOINT_PASSWORD=own\n", "", True),
+        ({}, "", 'port: 8787\npassword: "own"\n', True),
+        ({}, "", "", False),
+        ({}, "", "password: change-me\n", False),
+        ({}, "", "# password: own\npassword:\n", False),
+        ({}, "", "plugin_configs:\n  other:\n    password: nested\n", False),
+        ({"WAYPOINT_PASSWORD": "change-me"}, "", "", False),
+    ],
+)
+def test_where_a_password_of_one_s_own_is_found(
+    tmp_path: Path,
+    env: dict[str, str],
+    dotenv: str,
+    config: str,
+    configured: bool,
+) -> None:
+    home = _make_home(tmp_path)
+    (home / ".env").write_text(dotenv)
+    (home / "backend" / "waypoint.yaml").write_text(config)
+
+    assert password_configured(home, {**os.environ, **env}) is configured

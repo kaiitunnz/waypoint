@@ -32,6 +32,8 @@ class DaemonResult:
     ok: bool
     returncode: int = 0
     error: str | None = None
+    # Which daemon process answered a ping; it changes when one re-executes.
+    instance: str | None = None
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> "DaemonResult":
@@ -39,6 +41,7 @@ class DaemonResult:
             ok=bool(payload.get("ok", False)),
             returncode=int(payload.get("returncode", 0)),
             error=payload.get("error"),
+            instance=payload.get("instance"),
         )
 
     def to_payload(self) -> dict[str, Any]:
@@ -49,4 +52,6 @@ class DaemonResult:
         }
         if self.error is not None:
             payload["error"] = self.error
+        if self.instance is not None:
+            payload["instance"] = self.instance
         return payload

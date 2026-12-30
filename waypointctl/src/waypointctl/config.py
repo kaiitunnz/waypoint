@@ -30,24 +30,21 @@ class StackConfig:
     frontend_preview_port: int | None = None
 
 
-def load_env(home: Path) -> dict[str, str]:
-    merged: dict[str, str] = dict(os.environ)
+def read_dotenv(home: Path) -> dict[str, str]:
+    """The values `$home/.env` sets; none where there is no file."""
     env_file = home / ".env"
-    if env_file.exists():
-        for key, value in dotenv_values(env_file).items():
-            if value is not None:
-                merged[key] = value
-    return merged
+    if not env_file.exists():
+        return {}
+    return {k: v for k, v in dotenv_values(env_file).items() if v is not None}
+
+
+def load_env(home: Path) -> dict[str, str]:
+    return {**os.environ, **read_dotenv(home)}
 
 
 def apply_dotenv(home: Path) -> None:
     """Merge `$home/.env` into `os.environ` (dotenv wins, matching `set -a; source .env`)."""
-    env_file = home / ".env"
-    if not env_file.exists():
-        return
-    for key, value in dotenv_values(env_file).items():
-        if value is not None:
-            os.environ[key] = value
+    os.environ.update(read_dotenv(home))
 
 
 def load_stack_config(home: Path, env: dict[str, str] | None = None) -> StackConfig:

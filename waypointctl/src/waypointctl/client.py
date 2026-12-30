@@ -16,6 +16,11 @@ from waypointctl.paths import (
 )
 from waypointctl.process import check_pid_file, is_pid_running
 from waypointctl.protocol import DaemonRequest, DaemonResult
+from waypointctl.session_env import (
+    inside_session,
+    password_configured,
+    without_session_variables,
+)
 
 DAEMON_CONNECT_TIMEOUT_SECONDS = 5.0
 DAEMON_READY_TIMEOUT_SECONDS = 15.0
@@ -83,9 +88,21 @@ def _read_frames(reader, on_log: LogFn) -> DaemonResult:  # type: ignore[no-unty
 
 
 def daemon_available(home: Path | None = None) -> bool:
+    result = _ping(home)
+    return result is not None and result.ok
+
+
+def daemon_instance(home: Path) -> str | None:
+    """Which daemon process serves ``home``; ``None`` when none answers for it,
+    or one too old to say, which cannot re-execute either."""
+    result = _ping(home)
+    return result.instance if result is not None and result.ok else None
+
+
+def _ping(home: Path | None) -> DaemonResult | None:
     socket_path = waypoint_socket_path()
     if not socket_path.exists():
-        return False
+        return None
     payload: dict[str, object] = {"command": "ping", "args": []}
     if home is not None:
         payload["home"] = str(Path(home).expanduser().resolve())
@@ -100,12 +117,12 @@ def daemon_available(home: Path | None = None) -> bool:
                 try:
                     frame = json.loads(raw)
                 except json.JSONDecodeError:
-                    return False
+                    return None
                 if frame.get("type") == "result":
-                    return bool(frame.get("ok"))
+                    return DaemonResult.from_payload(frame)
     except OSError:
-        return False
-    return False
+        return None
+    return None
 
 
 def ensure_daemon(home: Path) -> DaemonClient:
@@ -139,10 +156,29 @@ def live_daemon_pid() -> int | None:
     return pid if live else None
 
 
+def require_password_for_session_start(home: Path, env: dict[str, str]) -> None:
+    """A session does not inherit the password, so a daemon started from inside
+    one must find it configured. Raises ``DaemonUnavailableError`` if not."""
+    if not password_configured(home, without_session_variables(env)):
+        raise DaemonUnavailableError(
+            "no password is configured: set WAYPOINT_PASSWORD in .env (or "
+            "waypoint.yaml), or run this from your own shell"
+        )
+
+
 def start_daemon(home: Path) -> None:
     log_path = waypoint_log_path()
     log_path.parent.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
+    if inside_session(env):
+        require_password_for_session_start(home, env)
+        kept = without_session_variables(env)
+        dropped = ", ".join(sorted(set(env) - set(kept)))
+        print(
+            f"note: not passing this session's variables on: {dropped}",
+            file=sys.stderr,
+        )
+        env = kept
     env["WAYPOINT_HOME"] = str(home)
     argv = [sys.executable, "-m", "waypointctl.daemon", "--home", str(home)]
     with log_path.open("a", encoding="utf-8") as log_file:

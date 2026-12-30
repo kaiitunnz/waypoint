@@ -4,6 +4,8 @@ from collections.abc import Iterator
 import pytest
 from service_guard import ServiceGuard
 
+from waypointctl.session_env import SESSION_VARIABLES
+
 
 def _waypoint_variables() -> list[str]:
     return [name for name in os.environ if name.startswith("WAYPOINT")]
@@ -23,6 +25,10 @@ def service_guard(
     """No test reaches the developer's stack, and every bind host is loopback."""
     for name in _waypoint_variables():
         monkeypatch.delenv(name)
+    # The tests may run inside an agent's session, which changes what a daemon
+    # start does.
+    for name in SESSION_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
     # It would point a test's checkout at the developer's backend environment.
     monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
     root = tmp_path_factory.mktemp("isolation")

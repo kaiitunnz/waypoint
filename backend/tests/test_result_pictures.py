@@ -1007,7 +1007,7 @@ async def test_a_session_deleted_while_its_page_is_read_leaves_no_files(
         return specs
 
     monkeypatch.setattr(runtime.tool_pictures, "save", then_delete)
-    served = await runtime.tool_pictures.serve("s1", _stored(runtime))
+    served = await runtime.served_events.serve("s1", _stored(runtime))
 
     _assert_clean(served)
     assert not (runtime.settings.attachments_dir / "s1").exists()

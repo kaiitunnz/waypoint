@@ -1,5 +1,6 @@
 "use client";
 
+import { splitImages } from "@waypoint/web-core/attachments";
 import { hasDiffStat } from "@waypoint/web-core/session/diffStat";
 import { formatCallDuration, type CallView } from "@waypoint/web-core/session/toolRun";
 
@@ -15,6 +16,7 @@ import { FoldedText } from "./FoldedText";
 import { Attachments } from "./Attachments";
 import { Markdown } from "./Markdown";
 import { PathLabel } from "./PathLabel";
+import { Pictures } from "./Pictures";
 import { TodoItems } from "./TodoItems";
 import { ToolGlyph } from "./ToolGlyph";
 import { FOLD_LINES } from "./useFold";
@@ -36,6 +38,7 @@ export function CallRow({ row }: { row: CallView }) {
   const { openDiff } = useSessionContext();
   // Command or argument lines, kept as written.
   const machineLines = row.mono && !row.path;
+  const { images, others } = splitImages(row.attachments);
 
   const { additions, deletions } = row;
   const counted = row.status !== "failed" && additions !== null && deletions !== null && hasDiffStat({ additions, deletions });
@@ -125,9 +128,14 @@ export function CallRow({ row }: { row: CallView }) {
           ) : null}
         </div>
       ) : null}
-      {row.attachments.length > 0 ? (
+      {images.length > 0 ? (
         <div className={styles.inset}>
-          <Attachments specs={row.attachments} />
+          <Pictures specs={images} place="tool" />
+        </div>
+      ) : null}
+      {others.length > 0 ? (
+        <div className={styles.inset}>
+          <Attachments specs={others} />
         </div>
       ) : null}
     </div>

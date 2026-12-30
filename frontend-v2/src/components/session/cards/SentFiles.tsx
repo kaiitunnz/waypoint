@@ -1,36 +1,56 @@
 "use client";
 
-import { attachmentSpecsFor } from "@waypoint/web-core/attachments";
+import { attachmentSpecsFor, splitImages } from "@waypoint/web-core/attachments";
 import { sendUserFileInput } from "@waypoint/web-core/session/cardText";
+import { captionLineWidth } from "@waypoint/web-core/session/pictureLayout";
 import type { EventRecord } from "@waypoint/web-core/types";
 import { splitPath } from "@waypoint/web-core/workspacePaths";
 
 import { ActionChip } from "@/components/ui/ActionChip";
+import { VisuallyHidden } from "@/components/ui/VisuallyHidden";
+import { usePhoneLayout } from "@/lib/layout";
 
 import { useSessionContext } from "../SessionContext";
 import { Attachments } from "./Attachments";
 import { EventTime } from "./EventTime";
+import { limitedWidth, Pictures } from "./Pictures";
 import styles from "./SentFiles.module.css";
 
+// Files an agent sent. With a picture among them there is no card.
 export function SentFiles({ event }: { event: EventRecord }) {
   const { openFiles } = useSessionContext();
+  const phone = usePhoneLayout();
   const specs = attachmentSpecsFor(event);
+  const { images, others } = splitImages(specs);
   const { files, caption } = sendUserFileInput(event);
   const count = specs.length || files.length;
+  const sent = `Sent you ${count} file${count === 1 ? "" : "s"}`;
+  if (images.length > 0) {
+    const line = captionLineWidth(images, phone);
+    return (
+      <div className={styles.post} data-pictures>
+        <VisuallyHidden>{sent}</VisuallyHidden>
+        <Pictures specs={images} place="agent" caption={caption ?? undefined} />
+        <Attachments specs={others} />
+        <div className={styles.line} style={{ width: `min(100%, max(${line.min}px, ${limitedWidth(line)}))` }}>
+          <p className={styles.said}>{caption}</p>
+          <EventTime ts={event.ts} className={styles.stamp} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={styles.card}>
       <div className={styles.head}>
         <span className={styles.glyph} aria-hidden="true">
           ↧
         </span>
-        <span className={styles.title}>
-          Sent you {count} file{count === 1 ? "" : "s"}
-        </span>
+        <span className={styles.title}>{sent}</span>
         <EventTime ts={event.ts} className={styles.time} />
       </div>
       {caption ? <p className={styles.caption}>{caption}</p> : null}
       {specs.length > 0 ? (
-        <Attachments specs={specs} caption={caption || undefined} />
+        <Attachments specs={specs} />
       ) : (
         <ul className={styles.names}>
           {files.map((path, index) => (

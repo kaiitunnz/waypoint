@@ -31,3 +31,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.pictures {
+  margin-top: 6px;
+}

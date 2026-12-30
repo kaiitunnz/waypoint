@@ -168,6 +168,7 @@ from waypoint.schemas import (
     WakeRegisterRequest,
     WakeSubscription,
 )
+from waypoint.served_events import ServedEvents
 from waypoint.session_presence import SessionPresenceRegistry
 from waypoint.settings import Settings
 from waypoint.ssh_master import SshMasterManager, SshMasterStatus
@@ -628,6 +629,7 @@ class SessionRuntime:
         self.tool_pictures = ToolPictures(
             storage, self.registry, self.attachments, settings
         )
+        self.served_events = ServedEvents(storage, self.tool_pictures, self.attachments)
         # Generic telemetry fact ingestion (CONTRACT.md §3). ``None`` when
         # telemetry is disabled; otherwise the runtime feeds it from its
         # event/session-update/token-ledger seams and owns its drain + prune.

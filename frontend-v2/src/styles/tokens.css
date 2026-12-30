@@ -68,6 +68,10 @@
   --r-modal: 16px;
   --r-sheet: 18px;
   --r-pill: 999px;
+  /* A picture in the transcript: alone, a square of a grid, and under a tool line. */
+  --r-picture: 12px;
+  --r-picture-grid: 8px;
+  --r-picture-tool: 6px;
 
   /* The on-screen keyboard, written on <html> with `data-keyboard` by useKeyboardInsetVar while it
      is up on touch: how far it covers the bottom of the layout viewport, and the height in view. */
@@ -178,12 +182,21 @@
   --session-gutter: 28px;
   --session-rail: 272px;
   --side-pane: 340px;
+  /* The window's height, which the on-screen keyboard does not change: a browser's with its toolbars out. */
+  --window-height: 100svh;
 
   /* Layers. Sheets, modals and popovers share one, so whichever opened last is
      on top, whether a dialog opens from a popover or a popover from a dialog. */
   --z-bar: 20;
   --z-overlay: 40;
   --z-toast: 60;
+}
+
+/* An installed app has no toolbars, and on iOS `lvh` stays the whole screen while the frame sits short. */
+@media (display-mode: standalone) {
+  :root {
+    --window-height: 100lvh;
+  }
 }
 
 /* The keyboard covers the home indicator. */

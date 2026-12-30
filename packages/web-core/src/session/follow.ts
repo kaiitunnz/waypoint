@@ -29,6 +29,14 @@ export function scrolled(state: Follow, scrollTop: number, fromEnd: number): Fol
   return { following: fromEnd < FOLLOW_PX, hold: null };
 }
 
+// The view changed width and the transcript put it back. One left at its end follows again, as after a scroll
+// there. Short of the end it is held, so the scroll that reports the move is not read as the person's. An
+// opened fold stays held unless the resize moved the view, so a transcript that fits keeps it.
+export function resized(state: Follow, shifted: boolean, scrollTop: number, fromEnd: number): Follow {
+  if (fromEnd <= 1 && (shifted || !state.hold)) return FOLLOWING;
+  return { following: false, hold: { scrollTop, resumeOnSend: state.hold?.resumeOnSend ?? false } };
+}
+
 // The transcript moved the view to keep its place.
 export function moved(state: Follow, scrollTop: number): Follow {
   return state.hold ? { ...state, hold: { ...state.hold, scrollTop } } : state;

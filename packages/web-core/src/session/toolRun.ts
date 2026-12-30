@@ -1,5 +1,5 @@
 import { describeStep, type Step } from "../activity";
-import { attachmentSpecsFor } from "../attachments";
+import { attachmentSpecsFor, toolPictureName } from "../attachments";
 import { parseEvent, parseTaskNotification, readSummary, readToolName, toolFilePath, type EventDiffPreview } from "../events";
 import { isTodoListEvent, readTodoEntries, summarizeTodos, type TodoEntry } from "../todos";
 import type { AttachmentSpec, EventRecord } from "../types";
@@ -17,10 +17,12 @@ import {
   filledText,
   isAgentToolName,
   isFileEditToolName,
+  openedPathForEvent,
   previewForToolEvent,
   resultContentForEvent,
   subagentDescription,
   subagentRequestForEvent,
+  textAroundPictures,
   toolBadgeFor,
   toolInputForEvent,
   toolNameParts,
@@ -419,11 +421,14 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
   // Another tool's `prompt` or `agent` argument is not a request to a subagent.
   const request = category === "agent" || delegation ? subagentRequestForEvent(event) : null;
   const outcome = outcomeOf(call, result, tool, child.kind === "pair" ? child.pair.report : undefined, Boolean(request?.prompt));
+  // A result alone is labelled by its text, which for one with pictures is what stands around them.
+  const around = !call && result ? textAroundPictures(result) : null;
+  const picturesOnly = around !== null && !around.trim();
   // A launch acknowledgement says nothing about a call that is not loaded.
   const preview =
     !call && result?.metadata?.result_deferred === true
       ? (outcome.summary ?? "Background task")
-      : previewForToolEvent(event, badge.label);
+      : previewForToolEvent(around === null ? event : { ...event, text: around }, badge.label);
   const todos = tool === "TodoWrite" ? ([result, call].map((e) => (e ? readTodoEntries(e) : null)).find((entries) => entries !== null) ?? null) : null;
   const progress = todos ? summarizeTodos(todos) : null;
   const label = todos
@@ -433,6 +438,13 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
     : (shownPath ?? relativizeInText(preview, cwd));
   const stats = diff && isFileEditToolName(tool) ? diff : null;
 
+  // The file a read or image view opened names the picture it returned.
+  const opened = category === "read" || tool === "ViewImage" ? openedPathForEvent(event) : null;
+  const openedFile = opened && splitPath(opened).base;
+  const attachments = [
+    ...(child.kind === "pair" ? toolPairAttachments(child.pair) : attachmentSpecsFor(child.event)),
+    ...outcome.attachments,
+  ];
   const description = category === "agent" ? filledText(subagentDescription(event)) : null;
 
   // A result alone, such as a spawned subagent's notice, is labelled by its text.
@@ -447,6 +459,7 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
 
   // A subagent call's label is its description, which the heading already says.
   const echoesSummary = summary !== null && subject === null && preview === summary;
+  const unsaid = echoesSummary || (picturesOnly && shownPath === null && subject === null);
 
   return {
     key: itemKey(child),
@@ -455,10 +468,10 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
     summary,
     toolLabel: badge.label,
     name: named ? toolNameParts(tool) : null,
-    label: echoesSummary ? "" : (subject ?? (named && repeated ? "" : label)),
+    label: unsaid ? "" : (subject ?? (named && repeated ? "" : label)),
     todos,
     path: shownPath ? splitPath(shownPath) : null,
-    title: named ? tool : (filePath ?? preview),
+    title: named ? tool : (filePath ?? (picturesOnly ? badge.label : preview)),
     mono: filePath !== null || subject !== null,
     shell: command !== null && subject !== null,
     additions: stats ? stats.totalAdditions : null,
@@ -469,9 +482,6 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
     prompt: request?.prompt ?? null,
     reply: outcome.reply,
     diff,
-    attachments: [
-      ...(child.kind === "pair" ? toolPairAttachments(child.pair) : attachmentSpecsFor(child.event)),
-      ...outcome.attachments,
-    ],
+    attachments: openedFile ? attachments.map((spec) => ({ ...spec, filename: toolPictureName(spec, openedFile) })) : attachments,
   };
 }

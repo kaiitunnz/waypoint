@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { arrivedUnder, FOLLOW_PX, FOLLOWING, moved, regained, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "./follow";
+import { arrivedUnder, FOLLOW_PX, FOLLOWING, moved, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "./follow";
 
 const away: Follow = { following: false, hold: null };
 // Toggled by a person who was at the end, or who was not.
@@ -51,6 +51,35 @@ describe("scrolled", () => {
   it("follows near the end", () => {
     expect(scrolled(away, 900, FOLLOW_PX - 1).following).toBe(true);
     expect(scrolled(FOLLOWING, 600, FOLLOW_PX).following).toBe(false);
+  });
+});
+
+describe("a resized view", () => {
+  it("follows again where the resize moved it to the end", () => {
+    expect(resized(away, true, 500, 0)).toEqual(FOLLOWING);
+    expect(resized(away, true, 500, 1)).toEqual(FOLLOWING);
+  });
+
+  it("follows again where the whole transcript now fits, with nothing to jump to", () => {
+    expect(resized(away, false, 0, 0)).toEqual(FOLLOWING);
+  });
+
+  it("does not resume following by being put back near the end", () => {
+    const held = resized(away, true, 640, FOLLOW_PX - 1);
+    expect(held.following).toBe(false);
+    expect(scrolled(held, 640, FOLLOW_PX - 1)).toBe(held);
+    expect(scrolled(held, 700, FOLLOW_PX - 61).following).toBe(true);
+  });
+
+  it("keeps an opened fold held in a transcript that fits, which a resize does not move", () => {
+    const held = settled(atEnd, false, 0, 0);
+    expect(resized(held, false, 0, 0)).toEqual(held);
+    expect(resized(held, true, 0, 0)).toEqual(FOLLOWING);
+  });
+
+  it("still brings a person who was at the end to what they send", () => {
+    expect(sent(resized(settled(atEnd, false, 500, 400), true, 700, 300))).toEqual(FOLLOWING);
+    expect(sent(resized(away, true, 700, 300)).following).toBe(false);
   });
 });
 

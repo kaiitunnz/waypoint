@@ -197,7 +197,7 @@ MAX_POSTED_FILES = 20
 MAX_CAPTION_CHARS = 2000
 
 # The most of a text attachment a client may ask the preview for.
-TEXT_VIEW_MAX_BYTES = 200_000
+TEXT_VIEW_MAX_BYTES = 200 * 1024
 
 
 def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:

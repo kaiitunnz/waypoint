@@ -2200,7 +2200,7 @@ export interface AttachmentPreview {
 }
 
 // A bounded text prefix of a stored attachment, read with the bearer header.
-// `maxBytes` asks for more than the server gives a report card, up to 200,000.
+// `maxBytes` asks for more than the server gives a report card, up to 200 KB.
 export async function fetchAttachmentPreview(
   host: string,
   token: string,

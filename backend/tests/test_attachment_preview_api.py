@@ -171,7 +171,7 @@ async def test_preview_may_be_asked_for_more_than_the_report_limit(
     async with _client(app) as client:
         asked = await client.get(url, params={"max_bytes": 1000}, headers=_auth(token))
         whole = await client.get(
-            url, params={"max_bytes": 200_000}, headers=_auth(token)
+            url, params={"max_bytes": 204_800}, headers=_auth(token)
         )
         unasked = await client.get(url, headers=_auth(token))
     assert (len(asked.json()["content"]), asked.json()["truncated"]) == (1000, True)
@@ -179,7 +179,7 @@ async def test_preview_may_be_asked_for_more_than_the_report_limit(
     assert len(unasked.json()["content"]) == 32
 
 
-@pytest.mark.parametrize("max_bytes", [0, 200_001])
+@pytest.mark.parametrize("max_bytes", [0, 204_801])
 async def test_preview_refuses_an_out_of_range_request(
     tmp_path: Path, max_bytes: int
 ) -> None:

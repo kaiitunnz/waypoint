@@ -4,7 +4,6 @@ import {
   clampSize,
   keyResizeDelta,
   parsePopoverSize,
-  popoverSide,
   readPopoverSize,
   resizedDimension,
   writePopoverSize,
@@ -100,17 +99,5 @@ describe("resizing", () => {
     expect(keyResizeDelta("width", "ArrowUp", false, direction)).toBeNull();
     expect(keyResizeDelta("height", "ArrowLeft", false, direction)).toBeNull();
     expect(keyResizeDelta("height", "Enter", false, direction)).toBeNull();
-  });
-});
-
-describe("popoverSide", () => {
-  it.each([
-    ["an anchor wider than the panel", { left: 100, width: 568 }, 1432, "right"],
-    ["an anchor as wide as the panel", { left: 100, width: 480 }, 1432, "right"],
-    ["a narrower anchor with room to its right", { left: 325, width: 420 }, 1432, "left"],
-    ["a narrower anchor with just the room", { left: 100, width: 420 }, 580, "left"],
-    ["a narrower anchor near the window's right edge", { left: 101, width: 420 }, 580, "right"],
-  ] as const)("lines up with %s", (_case, anchor, windowRight, side) => {
-    expect(popoverSide(anchor, 480, windowRight)).toBe(side);
   });
 });

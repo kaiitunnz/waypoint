@@ -1,8 +1,7 @@
-/* The field's trailing "?": a 32px face in a `--slot` wide target. */
+/* The field's trailing "?": a 32px face in a target as wide as the field's accessory. */
 .help {
   display: inline-grid;
   place-items: center;
-  width: var(--slot);
   color: var(--muted);
 }
 

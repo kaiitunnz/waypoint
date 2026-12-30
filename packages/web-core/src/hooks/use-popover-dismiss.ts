@@ -17,9 +17,10 @@ export function usePopoverDismiss(
   wrapRef: RefObject<HTMLElement | null>,
   panelRef: RefObject<HTMLElement | null>,
   triggerRef: RefObject<HTMLElement | null>,
-  // For a popover that did not take the focus: Escape leaves it where it is
-  // unless it has since moved into the panel.
-  { keepOutsideFocus = false }: { keepOutsideFocus?: boolean } = {},
+  // `keepOutsideFocus`, for a popover that did not take the focus: Escape leaves it where
+  // it is unless it has since moved into the panel. `claimEscape`, for one opened from
+  // inside a field: Escape closes it ahead of the field and the dialog around it.
+  { keepOutsideFocus = false, claimEscape = false }: { keepOutsideFocus?: boolean; claimEscape?: boolean } = {},
 ): void {
   const layer = useRef(0);
   // Its own effect, so re-renders keep the order popovers opened in.
@@ -50,15 +51,21 @@ export function usePopoverDismiss(
       // Only the innermost open popover answers Escape.
       if (event.key !== "Escape" || openPanels[openPanels.length - 1] !== panelRef) return;
       if (dialogOpenAbove(layer.current)) return;
+      if (claimEscape) {
+        // Escape that only ends a composition is the field's.
+        if (event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }
       const stays = keepOutsideFocus && !panelRef.current?.contains(document.activeElement);
       setOpen(false);
       if (!stays) triggerRef.current?.focus();
     }
     document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, claimEscape);
     return () => {
       document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, claimEscape);
     };
-  }, [open, setOpen, wrapRef, panelRef, triggerRef, keepOutsideFocus]);
+  }, [open, setOpen, wrapRef, panelRef, triggerRef, keepOutsideFocus, claimEscape]);
 }

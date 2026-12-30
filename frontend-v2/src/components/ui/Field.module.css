@@ -13,8 +13,8 @@
 .wrap {
   position: relative;
   display: block;
-  --slot: 44px;
-  --slot-end: 2px;
+  --accessory: 44px;
+  --accessory-end: 2px;
 }
 
 .input {
@@ -92,25 +92,25 @@
   padding-right: 44px;
 }
 
-.slot {
+.accessory {
   position: absolute;
   top: 0;
-  right: var(--slot-end);
+  right: var(--accessory-end);
   bottom: 0;
-  display: flex;
+  display: grid;
+  width: var(--accessory);
 }
 
-.trail.beforeSlot {
-  right: calc(var(--slot-end) + var(--slot));
+.trail.beforeAccessory {
+  right: calc(var(--accessory-end) + var(--accessory));
 }
 
-.input.withSlot {
-  padding-right: calc(var(--slot-end) + var(--slot));
+.input.withAccessory {
+  padding-right: calc(var(--accessory-end) + var(--accessory));
 }
 
-/* Clear and the slot side by side. */
-.input.withTrail.withSlot {
-  padding-right: calc(44px + var(--slot-end) + var(--slot));
+.input.withTrail.withAccessory {
+  padding-right: calc(44px + var(--accessory-end) + var(--accessory));
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -145,8 +145,8 @@
   }
 
   .wrap {
-    --slot: 32px;
-    --slot-end: 3px;
+    --accessory: 32px;
+    --accessory-end: 3px;
   }
 }
 

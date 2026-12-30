@@ -333,6 +333,7 @@ export function Gallery() {
 
       <SectionHeading title="Fields" dense />
       <div className={styles.fields}>
+        <SearchInput aria-label="Search" placeholder="Search" />
         <SessionSearchField aria-label="Search sessions" placeholder="Search sessions" value={search} onChange={setSearch} />
         <SearchInput compact aria-label="Go to file" placeholder="Go to file" value={goTo} onChange={(event) => setGoTo(event.target.value)} onClear={() => setGoTo("")} />
         <Field label="Host" htmlFor="g-host">

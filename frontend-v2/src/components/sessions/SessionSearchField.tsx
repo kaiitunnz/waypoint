@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type InputHTMLAttributes, type RefObject } from "react";
+import { useRef, useState, type InputHTMLAttributes, type RefObject } from "react";
 import { flushSync } from "react-dom";
 
 import { launchableAgents } from "@waypoint/web-core/backends";
@@ -51,22 +51,6 @@ export function SessionSearchField({ value, onChange, inputRef, className, ...re
     field.current?.setSelectionRange(next.length, next.length);
   }
 
-  // Escape closes only the reference, wherever the focus is. The capture phase runs ahead
-  // of the field's own handler and the dialog's, which would clear the query or close.
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.isComposing) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const inReference = document.activeElement?.closest("[data-search-syntax]");
-      setOpened(null);
-      if (inReference) help.current?.focus();
-    }
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [open]);
-
   return (
     <div ref={wrap} className={className}>
       <SearchInput
@@ -78,7 +62,7 @@ export function SessionSearchField({ value, onChange, inputRef, className, ...re
           onChange("");
           field.current?.focus();
         }}
-        trail={
+        accessory={
           <button
             ref={help}
             type="button"
@@ -105,6 +89,7 @@ export function SessionSearchField({ value, onChange, inputRef, className, ...re
         align="auto"
         width={480}
         autoFocus={false}
+        claimEscape
         flush
       >
         <SearchSyntax agents={launchableAgents(catalog.ids(), catalog)} onPick={pick} focusFirst={opened === "keyboard"} />

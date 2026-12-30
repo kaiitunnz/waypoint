@@ -25,6 +25,9 @@ interface FlyoutProps {
   resizeKey?: string;
   // False keeps the focus out of the popover. A sheet is modal and always takes it.
   autoFocus?: boolean;
+  // Escape closes the popover ahead of the field and the dialog it was opened from. A sheet
+  // is the top dialog and always does.
+  claimEscape?: boolean;
   // No padding around the sheet's body, for lists and menus.
   flush?: boolean;
   // A panel's heading: a count beside the title and controls after it. The popover
@@ -48,6 +51,7 @@ export function Flyout({
   side,
   resizeKey,
   autoFocus,
+  claimEscape,
   flush,
   count,
   actions,
@@ -69,6 +73,7 @@ export function Flyout({
       side={side}
       resizeKey={resizeKey}
       autoFocus={autoFocus}
+      claimEscape={claimEscape}
     >
       {panel ? (
         <div className={styles.panel}>

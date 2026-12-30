@@ -59,7 +59,13 @@ export function SearchSyntax({ agents, onPick, focusFirst }: SearchSyntaxProps) 
   }
 
   return (
-    <div ref={root} className={styles.reference} data-search-syntax onKeyDown={onKeyDown}>
+    <div
+      ref={root}
+      className={styles.reference}
+      onKeyDown={onKeyDown}
+      // A click in a popover leaves the focus in the field it was opened from.
+      onMouseDown={pointer ? (event) => event.preventDefault() : undefined}
+    >
       {pointer ? <h2 className={styles.title}>Search syntax</h2> : null}
       {groups.map((group, groupIndex) => (
         <section key={group.title} aria-labelledby={`${headings}-${groupIndex}`}>

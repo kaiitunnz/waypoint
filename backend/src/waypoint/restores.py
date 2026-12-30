@@ -5,7 +5,7 @@ pane relaunch midway orphans its agent."""
 
 import asyncio
 import logging
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
@@ -68,7 +68,9 @@ class RestoreCoordinator:
         # Restarts waiting on one of those, each with the event that stops them.
         self._awaiting_teardown: dict[str, asyncio.Event] = {}
         # Held by the restore whose turn it is in each lane.
-        self._lanes: dict[str, asyncio.Lock] = {}
+        self._lanes: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        # Lanes a restore ran out of time in, where no restore waits for another.
+        self._stalled_lanes: set[str] = set()
 
     def spawn_boot(self, session_id: str, boot: Coroutine[Any, Any, None]) -> None:
         task = asyncio.create_task(boot, name=f"restore-{session_id}")
@@ -248,6 +250,8 @@ class RestoreCoordinator:
                     # The bound is on the restore, not on the wait for its turn.
                     await _wait_for_end(call, entry.stop, self._timeout)
                     timed_out = not call.done() and not entry.stop.is_set()
+                    if timed_out and lane is not None:
+                        self._stalled_lanes.add(lane)
                     if not call.done():
                         await _abandon(call)
             if entry.superseded:
@@ -283,25 +287,31 @@ class RestoreCoordinator:
         self, lane: str | None, stop: asyncio.Event
     ) -> AsyncIterator[None]:
         """Hold ``lane`` for the block, once the restores ahead in it are done. A
-        stop ends the wait early, so the block checks ``stop`` before it starts."""
+        stop ends the wait early, so the block checks ``stop`` before it starts.
+        In a stalled lane the block runs without it: a host that answers nothing
+        would otherwise cost each session in turn the whole time bound."""
         if lane is None:
             yield
             return
-        lock = self._lanes.setdefault(lane, asyncio.Lock())
+        lock = self._lanes[lane]
         turn = asyncio.create_task(lock.acquire())
+        held = True
+
+        def release() -> None:
+            nonlocal held
+            # Without awaiting, which a cancellation could cut short. A cancel
+            # that does nothing found the lock acquired.
+            if held and not turn.cancel():
+                lock.release()
+            held = False
+
         try:
             await _wait_for_end(turn, stop, None)
+            if lane in self._stalled_lanes:
+                release()
             yield
         finally:
-
-            def release(acquired: asyncio.Task[Any]) -> None:
-                if not acquired.cancelled():
-                    lock.release()
-
-            # Without awaiting, which a cancellation could cut short. A cancel
-            # that loses to the acquire still releases what it got.
-            turn.cancel()
-            turn.add_done_callback(release)
+            release()
 
     def _write_back(self, previous: SessionRecord) -> None:
         """Replace the ``starting`` placeholder when the restore wrote no status."""

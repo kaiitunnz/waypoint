@@ -964,16 +964,38 @@ async def test_boot_restores_of_one_lane_run_one_after_another(
         await until(lambda: stored(runtime, queued).status == SessionStatus.IDLE)
 
 
+async def test_a_restore_that_runs_out_of_time_ends_the_queue_in_its_lane(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path, session_restore_timeout_seconds=0.3)
+    releases = {name: asyncio.Event() for name in ("one-a", "one-b", "one-c")}
+    for name in releases:
+        add_session(runtime, name)
+    _stub_lanes(monkeypatch)
+    log: list[str] = []
+    stub_restores(monkeypatch, _timed(log, releases))
+
+    async with started(runtime):
+        # None ends: the two behind the first start together once it gives up.
+        await until(lambda: len(log) == 3)
+        assert all(runtime.restores.is_restoring(entry[1:]) for entry in log[1:])
+        await until(
+            lambda: all(
+                stored(runtime, name).status == SessionStatus.ERROR for name in releases
+            )
+        )
+
+
 async def test_the_time_bound_starts_with_the_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    runtime = make_runtime(tmp_path, session_restore_timeout_seconds=0.6)
+    runtime = make_runtime(tmp_path, session_restore_timeout_seconds=1.5)
     add_session(runtime, "one-a")
     add_session(runtime, "one-b")
     _stub_lanes(monkeypatch)
 
     async def slow(runtime: SessionRuntime, session: SessionRecord) -> None:
-        await asyncio.sleep(0.4)
+        await asyncio.sleep(1.0)
         await restore_idle(runtime, session)
 
     stub_restores(monkeypatch, {"one-a": slow, "one-b": slow})

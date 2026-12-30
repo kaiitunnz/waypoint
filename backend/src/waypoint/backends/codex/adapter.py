@@ -10,7 +10,6 @@ from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from functools import partial
 from typing import Any
 from uuid import uuid4
 
@@ -299,6 +298,9 @@ class CodexAppServerAdapter:
         self._on_token_usage = on_token_usage
         self._client_factory = client_factory or default_client_factory
         self._sessions: dict[str, CodexSessionState] = {}
+        # Sessions whose app-server is starting, each with the event that a
+        # terminate sets.
+        self._starting: dict[str, asyncio.Event] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
 
     async def start_session(
@@ -328,7 +330,7 @@ class CodexAppServerAdapter:
         state, started = await self._start_server(
             session_id,
             cwd,
-            lambda client: partial(client.thread_start, thread_params),
+            lambda client: client.thread_start(thread_params),
             client_factory_override=effective_factory,
             model=model,
             effort=effort,
@@ -359,7 +361,7 @@ class CodexAppServerAdapter:
         state, resumed = await self._start_server(
             session_id,
             cwd,
-            lambda client: partial(client.thread_resume, thread_id),
+            lambda client: client.thread_resume(thread_id),
             thread_id=thread_id,
             client_factory_override=effective_factory,
             model=model,
@@ -394,7 +396,7 @@ class CodexAppServerAdapter:
         state, forked = await self._start_server(
             session_id,
             cwd,
-            lambda client: partial(client.thread_fork, thread_id, fork_params),
+            lambda client: client.thread_fork(thread_id, fork_params),
             client_factory_override=effective_factory,
             model=model,
             effort=effort,
@@ -433,7 +435,7 @@ class CodexAppServerAdapter:
         self,
         session_id: str,
         cwd: str,
-        bind: Callable[[CodexClient], Callable[[], Any]],
+        bind: Callable[[CodexClient], Any],
         *,
         thread_id: str = "",
         client_factory_override: ClientFactory | None = None,
@@ -444,27 +446,37 @@ class CodexAppServerAdapter:
         if the server dies on the way: two starting at once on one Codex home can
         race on its state databases, and one exits."""
         attempts = 2
-        while True:
-            attempts -= 1
-            try:
-                state = await self._spawn_session(
-                    session_id,
-                    cwd,
-                    thread_id=thread_id,
-                    client_factory_override=client_factory_override,
-                    model=model,
-                    effort=effort,
-                )
-                return state, await self._open_thread(state, bind(state.client))
-            except (TransportClosedError, BrokenPipeError):
-                if not attempts:
-                    raise
-                log.warning(
-                    "codex app-server exited while starting; starting it again",
-                    exc_info=True,
-                    extra={"session_id": session_id},
-                )
-                await asyncio.sleep(_RESTART_DELAY_SECONDS)
+        terminated = self._starting[session_id] = asyncio.Event()
+        try:
+            while True:
+                attempts -= 1
+                try:
+                    state = await self._spawn_session(
+                        session_id,
+                        cwd,
+                        thread_id=thread_id,
+                        client_factory_override=client_factory_override,
+                        model=model,
+                        effort=effort,
+                    )
+                    return state, await self._open_thread(state, bind, state.client)
+                except (TransportClosedError, BrokenPipeError):
+                    # A terminate closes the client, which reads the same.
+                    if not attempts or terminated.is_set():
+                        raise
+                    log.warning(
+                        "codex app-server exited while starting; starting it again",
+                        exc_info=True,
+                        extra={"session_id": session_id},
+                    )
+                    with suppress(TimeoutError):
+                        async with asyncio.timeout(_RESTART_DELAY_SECONDS):
+                            await terminated.wait()
+                    if terminated.is_set():
+                        raise
+        finally:
+            if self._starting.get(session_id) is terminated:
+                del self._starting[session_id]
 
     async def _spawn_session(
         self,
@@ -565,7 +577,7 @@ class CodexAppServerAdapter:
             if isinstance(exc, asyncio.CancelledError):
                 # ``terminate_session`` closes on the executor, so this goes first.
                 _close_detached(state.client)
-            await self.terminate_session(state.session_id)
+            await self._close_session(state.session_id)
             raise
 
     def _start_notification_pump(self, state: CodexSessionState) -> None:
@@ -1034,6 +1046,11 @@ class CodexAppServerAdapter:
             await self.terminate_session(session_id)
 
     async def terminate_session(self, session_id: str) -> bool:
+        if starting := self._starting.get(session_id):
+            starting.set()
+        return await self._close_session(session_id)
+
+    async def _close_session(self, session_id: str) -> bool:
         state = self._sessions.pop(session_id, None)
         if state is None:
             return False

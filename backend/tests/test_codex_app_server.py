@@ -2927,8 +2927,9 @@ async def test_a_turn_whose_stream_fails_keeps_its_diff() -> None:
 @pytest.mark.asyncio
 async def test_a_turn_running_at_terminate_keeps_its_diff() -> None:
     emitted: list[Any] = []
-    adapter, fake, _ = await _diffing_turn(emitted)
-    await _until(fake.notifications._queue.empty)
+    adapter, _, _ = await _diffing_turn(emitted)
+    held = adapter._sessions["sess"].turn_diffs
+    await _until(lambda: "+two" in held.get("turn-1", {}).get("diff", ""))
     assert _diff_notes(emitted) == []
 
     await adapter.terminate_session("sess")
@@ -3002,6 +3003,57 @@ async def test_a_second_death_is_reported() -> None:
     with pytest.raises(TransportClosedError):
         await adapter.restore_session("sess", "/tmp/work", "thread-9")
 
+    assert "sess" not in adapter._sessions
+
+
+class ClosedWhileStarting(FakeCodexClient):
+    """An app-server whose thread start ends only when its client is closed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+        self.shut = threading.Event()
+
+    def thread_start(self, params: dict[str, Any]) -> FakeStartResponse:
+        self.entered.set()
+        self.shut.wait(5)
+        raise TransportClosedError("Codex process closed stdout. stderr_tail=")
+
+    def close(self) -> None:
+        super().close()
+        self.shut.set()
+
+
+@pytest.mark.usefixtures("no_restart_delay")
+@pytest.mark.asyncio
+async def test_a_terminate_during_a_start_starts_no_other_server() -> None:
+    starting = ClosedWhileStarting()
+    adapter = _adapter_over(starting, FakeCodexClient())
+    start = asyncio.create_task(adapter.start_session("sess", "/tmp/work"))
+    await _until(starting.entered.is_set)
+
+    assert await adapter.terminate_session("sess") is True
+
+    with pytest.raises(TransportClosedError):
+        await start
+    assert "sess" not in adapter._sessions
+
+
+@pytest.mark.asyncio
+async def test_a_terminate_while_waiting_to_start_again_ends_the_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(adapter_module, "_RESTART_DELAY_SECONDS", 30.0)
+    dying = DyingServer()
+    adapter = _adapter_over(dying, FakeCodexClient())
+    start = asyncio.create_task(adapter.start_session("sess", "/tmp/work"))
+    await _until(lambda: dying.closed and "sess" not in adapter._sessions)
+
+    await adapter.terminate_session("sess")
+
+    async with asyncio.timeout(5):
+        with pytest.raises(TransportClosedError):
+            await start
     assert "sess" not in adapter._sessions
 
 

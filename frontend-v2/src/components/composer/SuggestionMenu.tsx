@@ -2,7 +2,6 @@
 
 import { Fragment, useEffect, type RefObject } from "react";
 
-import { attachmentUrl } from "@waypoint/web-core/api";
 import { formatFileSize, typeTag } from "@waypoint/web-core/attachments";
 import {
   rowCollapses,
@@ -15,6 +14,7 @@ import {
   type SuggestionRow,
 } from "@waypoint/web-core/composer-completions";
 import type { FileMentionRow } from "@waypoint/web-core/hooks/use-file-mentions";
+import { attachmentPictures } from "@waypoint/web-core/pictures";
 
 import { FileName } from "@/components/ui/FileName";
 import { FileThumb } from "@/components/ui/FileThumb";
@@ -125,23 +125,24 @@ export function MentionMenu({ host, token, sessionId, mentions, ...menu }: Menti
 
   return (
     <ul id={menu.id} className={styles.menu} role="listbox" aria-label="Session files">
-      {mentions.map(({ file, positions }, index) => (
-        <li key={file.id} role="presentation">
-          <button {...rowProps(index, menu)} className={cx(styles.row, styles.file, index === menu.activeIndex && styles.active)}>
-            <FileThumb
-              className={styles.thumb}
-              src={file.kind === "image" ? attachmentUrl(host, token, sessionId, file.id) : null}
-            />
-            <span className={styles.fileText}>
-              <FileName name={file.filename} positions={positions} className={styles.name} />
-              <span className={styles.description}>
-                <span>{typeTag(file.filename, file.kind === "image")}</span>
-                <span>{formatFileSize(file.size)}</span>
+      {mentions.map(({ file, positions }, index) => {
+        // Empty for a file that is not a picture.
+        const [picture] = attachmentPictures([file], host, token, sessionId);
+        return (
+          <li key={file.id} role="presentation">
+            <button {...rowProps(index, menu)} className={cx(styles.row, styles.file, index === menu.activeIndex && styles.active)}>
+              <FileThumb className={styles.thumb} src={picture?.thumbnailUrl ?? null} fallback={picture?.url} />
+              <span className={styles.fileText}>
+                <FileName name={file.filename} positions={positions} className={styles.name} />
+                <span className={styles.description}>
+                  <span>{typeTag(file.filename, file.kind === "image")}</span>
+                  <span>{formatFileSize(file.size)}</span>
+                </span>
               </span>
-            </span>
-          </button>
-        </li>
-      ))}
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

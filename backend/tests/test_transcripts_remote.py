@@ -15,6 +15,7 @@ import json
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -22,7 +23,12 @@ from waypoint.backends import transcript_fs_remote as remote_mod
 from waypoint.backends import transcript_fs_remote_script as script_mod
 from waypoint.backends.base import BackendPlugin
 from waypoint.backends.bootstrap import build_default_registry
+from waypoint.backends.claude_tty.byte_source import (
+    Absent,
+    RemoteClaudeTranscriptByteSource,
+)
 from waypoint.backends.transcript_fs_remote import (
+    RemoteFolder,
     RemoteMissing,
     RemoteRead,
     RemoteTranscriptFilesystem,
@@ -597,3 +603,87 @@ def test_remote_script_ops_expand_tilde_against_the_running_host() -> None:
     payload_tilde = _dispatch_script("exists", ("~",))
     line_tilde = payload_tilde.decode().split(script_mod.SENTINEL, 1)[1]
     assert json.loads(line_tilde) == {"exists": True}
+
+
+def _hook_root(tmp_path: Path) -> Path:
+    return tmp_path / ".waypoint" / ".waypoint-private" / "claude-hook" / "s1"
+
+
+def test_remote_hook_folder_is_written_read_only_and_replaced(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _FakeRemote(monkeypatch)
+    fs = RemoteTranscriptFilesystem(_launch_target())
+    root = _hook_root(tmp_path)
+    files = {"plugin/hooks/hooks.json": "{}", "requests/": ""}
+
+    fs.replace_tree(str(root), "one", files)
+    fs.replace_tree(str(root), "two", files)
+
+    assert [p.name for p in root.iterdir()] == ["two"]
+    hooks = root / "two" / "plugin" / "hooks"
+    assert hooks.stat().st_mode & 0o777 == 0o500
+    assert (hooks / "hooks.json").stat().st_mode & 0o777 == 0o400
+    assert (root / "two" / "requests").stat().st_mode & 0o777 == 0o700
+
+    fs.remove_tree(str(root))
+
+    assert not root.exists()
+    fs.remove_tree(str(root))
+
+
+def test_remote_requests_are_listed_and_removed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _FakeRemote(monkeypatch)
+    fs = RemoteTranscriptFilesystem(_launch_target())
+    requests = tmp_path / "requests"
+    requests.mkdir()
+    (requests / "a.json").write_text("{}")
+    (requests / "folder").mkdir()
+
+    listing = fs.list_folder(str(requests))
+
+    assert isinstance(listing, RemoteFolder)
+    assert [(f.path, f.size) for f in listing.files] == [("a.json", 2)]
+    fs.remove_files([str(requests / "a.json"), str(requests / "gone.json")])
+    assert [p.name for p in requests.iterdir()] == ["folder"]
+    assert isinstance(fs.list_folder(str(tmp_path / "none")), RemoteMissing)
+
+
+def test_remote_trees_outside_waypoints_private_folder_are_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _FakeRemote(monkeypatch)
+    fs = RemoteTranscriptFilesystem(_launch_target())
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    (kept / "file").write_text("x")
+    escaping = _hook_root(tmp_path) / ".." / ".." / ".."
+
+    for path in (str(kept), str(escaping / "kept")):
+        with pytest.raises(TranscriptUnavailableError):
+            fs.remove_tree(path)
+        with pytest.raises(TranscriptUnavailableError):
+            fs.replace_tree(path, "one", {"a": "b"})
+
+    assert (kept / "file").read_text() == "x"
+
+
+def test_remote_source_reads_a_whole_file_or_says_it_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _FakeRemote(monkeypatch)
+    source = RemoteClaudeTranscriptByteSource(
+        MagicMock(), "s1", TID, _launch_target(), None
+    )
+    path = tmp_path / "file"
+    path.write_bytes(b"abc")
+
+    assert source.read_whole(str(path), 3) == b"abc"
+    assert source.read_whole(str(path), 2) is None
+    assert source.read_whole(str(tmp_path / "none"), 3) is Absent.ABSENT
+    listing = source.list_folder(str(tmp_path / "no-folder"))
+    assert listing is not None and listing.files == []
+    source.remove_files([str(path)])
+    assert not path.exists()

@@ -98,6 +98,8 @@ class HookCalls:
                 continue
             transcript = None
             if (agent_id := record.get("agent_id")) is not None:
+                if agent is None:
+                    continue
                 if subagents is None:
                     subagents = self._reader.list_subagents()
                 if subagents is None:

@@ -1,20 +1,30 @@
-"""The ``PermissionRequest`` hook command, run as Claude runs it."""
+"""The ``PermissionRequest`` hook: the command, run as Claude runs it, and how a
+launch loads it and a session ends it."""
 
+import asyncio
 import json
 import os
 import signal
 import stat
 import subprocess
 import time
+from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from waypoint.backends.claude_tty import approval_hook
+from waypoint.backends.claude_tty import plugin as plugin_mod
 from waypoint.backends.claude_tty.approval_hook import (
+    PLUGIN_ARG,
     REQUEST_KEEP,
     REQUEST_LIMIT,
     hook_command,
 )
+from waypoint.backends.claude_tty.dialog_watch import HOOK_STATE_KEY
+from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
+from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 
 PAYLOAD = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}}).encode()
 
@@ -106,3 +116,192 @@ def test_a_hook_killed_while_reading_leaves_no_part_of_the_request(
     hook.wait(timeout=10)
 
     assert list(tmp_path.iterdir()) == []
+
+
+def _runtime(sessions_dir: Path, launch_target: object = None) -> MagicMock:
+    runtime = MagicMock()
+    runtime.settings.sessions_dir = sessions_dir
+    runtime.settings.plugin_config.return_value = None
+    runtime._find_launch_target.return_value = launch_target
+    runtime._command_for_backend.side_effect = lambda _, args, *a, **kw: list(args)
+    return runtime
+
+
+async def _command(
+    plugin: ClaudeTtyPlugin, runtime: MagicMock, session_id: str = "s1"
+) -> tuple[list[str], dict[str, str]]:
+    launch = await plugin._pane_command(
+        runtime, session_id, ["--session-id", "t"], None, "/tmp", {}
+    )
+    return launch.command, launch.state()
+
+
+@pytest.fixture
+def cli_version(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, ...] | None]:
+    """The version the local ``claude`` reports; set ``[0]`` to change it."""
+    reported: list[tuple[int, ...] | None] = [(2, 1, 358)]
+    monkeypatch.setattr(plugin_mod, "detect_claude_cli_version", lambda *_: reported[0])
+    return reported
+
+
+def _hook_of(command: list[str]) -> Path:
+    assert command.count(PLUGIN_ARG) == 1
+    return Path(command[command.index(PLUGIN_ARG) + 1])
+
+
+@pytest.mark.parametrize("version", [(2, 1, 358), (2, 1, 0), None])
+async def test_a_launch_loads_the_hook_as_a_plugin_of_its_own(
+    tmp_path: Path,
+    cli_version: list[tuple[int, ...] | None],
+    version: tuple[int, ...] | None,
+) -> None:
+    cli_version[0] = version
+    plugin = ClaudeTtyPlugin()
+
+    command, state = await _command(plugin, _runtime(tmp_path))
+
+    plugin_dir = _hook_of(command)
+    folder = plugin_dir.parent
+    assert state == {HOOK_STATE_KEY: str(folder)}
+    assert folder.is_relative_to(tmp_path / "s1" / ".waypoint-private")
+    assert json.loads((plugin_dir / "hooks" / "hooks.json").read_text())
+    assert stat.S_IMODE((plugin_dir / "hooks").stat().st_mode) == 0o500
+    assert stat.S_IMODE((plugin_dir / "hooks" / "hooks.json").stat().st_mode) == 0o400
+    assert list((folder / "requests").iterdir()) == []
+
+
+@pytest.mark.parametrize("version", [(2, 0, 99), (1, 9, 0)])
+async def test_an_older_claude_is_launched_without_the_hook(
+    tmp_path: Path,
+    cli_version: list[tuple[int, ...] | None],
+    version: tuple[int, ...],
+) -> None:
+    cli_version[0] = version
+
+    command, state = await _command(ClaudeTtyPlugin(), _runtime(tmp_path))
+
+    assert PLUGIN_ARG not in command
+    assert state == {}
+    assert not (tmp_path / "s1").exists()
+
+
+async def test_each_launch_and_each_session_has_a_folder_of_its_own(
+    tmp_path: Path, cli_version: list[tuple[int, ...] | None]
+) -> None:
+    plugin = ClaudeTtyPlugin()
+    runtime = _runtime(tmp_path)
+    first = _hook_of((await _command(plugin, runtime))[0]).parent
+    (first / "requests" / "old.json").write_text("{}")
+    other = _hook_of((await _command(plugin, runtime, "s2"))[0]).parent
+    (other / "requests" / "kept.json").write_text("{}")
+
+    second = _hook_of((await _command(plugin, runtime))[0]).parent
+
+    assert second != first and not first.exists()
+    assert list((second / "requests").iterdir()) == []
+    assert [p.name for p in (other / "requests").iterdir()] == ["kept.json"]
+
+
+async def test_an_ssh_launch_without_a_readable_version_has_no_hook(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(plugin_mod, "remote_cli_version", lambda *_: None)
+    target = MagicMock()
+    target.default_cwd = "/srv"
+
+    launch = await ClaudeTtyPlugin()._pane_command(
+        _runtime(tmp_path, target), "s1", [], target, "", {}
+    )
+
+    assert launch.state() == {}
+    assert PLUGIN_ARG not in launch.command
+
+
+async def test_a_hook_that_cannot_be_written_leaves_the_launch_without_it(
+    tmp_path: Path, cli_version: list[tuple[int, ...] | None]
+) -> None:
+    (tmp_path / "s1").write_text("a file where the folder goes")
+
+    command, state = await _command(ClaudeTtyPlugin(), _runtime(tmp_path))
+
+    assert PLUGIN_ARG not in command
+    assert state == {}
+
+
+async def _hooked_session(
+    plugin: ClaudeTtyPlugin, runtime: MagicMock
+) -> tuple[SessionRecord, Path]:
+    command, state = await _command(plugin, runtime)
+    now = datetime.now(UTC)
+    session = SessionRecord(
+        id="s1",
+        backend="claude_code",
+        source=SessionSource.MANAGED,
+        transport="claude_tty",
+        title="t",
+        cwd="/tmp",
+        status=SessionStatus.RUNNING,
+        created_at=now,
+        updated_at=now,
+        last_event_at=now,
+        raw_log_path="/r",
+        structured_log_path="/e",
+        transport_state=state,
+    )
+    hooks = _hook_of(command).parent.parent
+    assert hooks.exists()
+    return session, hooks
+
+
+async def test_terminating_a_session_removes_its_hook_folders(
+    tmp_path: Path, cli_version: list[tuple[int, ...] | None]
+) -> None:
+    plugin = ClaudeTtyPlugin()
+    plugin._tmux = MagicMock()
+    plugin._tmux.terminate_session = AsyncMock()
+    runtime = _runtime(tmp_path)
+    session, hooks = await _hooked_session(plugin, runtime)
+
+    await plugin.terminate_session(runtime, session)
+
+    assert not hooks.exists()
+
+
+async def test_deleting_a_session_removes_its_hook_folders(
+    tmp_path: Path, cli_version: list[tuple[int, ...] | None]
+) -> None:
+    plugin = ClaudeTtyPlugin()
+    runtime = _runtime(tmp_path)
+    session, hooks = await _hooked_session(plugin, runtime)
+
+    plugin.on_session_deleted(runtime, session)
+    await asyncio.gather(*plugin._removals)
+
+    assert not hooks.exists()
+
+
+@pytest.mark.parametrize(
+    "stdout, code, version",
+    [
+        (b"2.1.358 (Claude Code)\n", 0, (2, 1, 358)),
+        (b"Welcome to host\n2.0.14 (Claude Code)\n", 0, (2, 0, 14)),
+        (b"command not found\n", 127, None),
+        (b"2.1.358 (Claude Code)\n", 1, None),
+        (b"something 1.2.3\n", 0, None),
+    ],
+)
+def test_reads_the_version_of_the_claude_an_ssh_pane_starts(
+    monkeypatch: pytest.MonkeyPatch,
+    stdout: bytes,
+    code: int,
+    version: tuple[int, ...] | None,
+) -> None:
+    target = MagicMock()
+    target.build_remote_exec_args.return_value = ["ssh", "host"]
+    monkeypatch.setattr(
+        approval_hook.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], code, stdout, b""),
+    )
+
+    assert approval_hook.remote_cli_version(target, "claude", "/srv", {}) == version

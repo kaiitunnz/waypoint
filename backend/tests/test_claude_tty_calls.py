@@ -4,6 +4,7 @@ Captured panes against fake transcripts on disk, through the tailer that raises
 the ask and the transport that replies to it.
 """
 
+import json
 from collections.abc import Container
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -14,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from claude_tty_transcripts import (
+    CWD,
     FETCH_INPUT,
     FIXTURES,
     SUBAGENT_COMMAND,
@@ -24,6 +26,7 @@ from claude_tty_transcripts import (
     use,
     write_subagent,
 )
+from waypoint.backends.claude_tty.dialog_watch import HOOK_STATE_KEY
 from waypoint.backends.claude_tty.pending_calls import PendingCall
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin, _TailerRun
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
@@ -734,3 +737,381 @@ async def test_unreadable_plan_keeps_the_card_it_already_has(
     assert await pane.reply() is False
     pane.assert_no_keys()
     assert pane.notes == ["Reply not sent: this request couldn't be confirmed"]
+
+
+# ── the permission hook's requests ──
+
+
+def _hooked(pane: Pane, tmp_path: Path) -> Path:
+    """Give ``pane``'s session the hook of a launch, and return the folder it
+    files requests in."""
+    requests = tmp_path / "hook" / "requests"
+    requests.mkdir(parents=True)
+    pane.session.transport_state[HOOK_STATE_KEY] = str(requests.parent)
+    return requests
+
+
+def _file(
+    requests: Path,
+    tool_input: dict[str, Any],
+    tool: str = "Bash",
+    name: str = "a",
+    cwd: str = CWD,
+) -> Path:
+    path = requests / f"{name}.json"
+    record = {
+        "hook_event_name": "PermissionRequest",
+        "tool_name": tool,
+        "tool_input": tool_input,
+        "cwd": cwd,
+    }
+    path.write_text(json.dumps(record))
+    return path
+
+
+async def test_a_filed_request_confirms_a_dialog_its_record_is_late_for(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    filed = _file(requests, {**BASH, "timeout": 90000})
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert _named(ask) == (True, None)
+    assert ask["tool_input"] == {**BASH, "timeout": 90000}
+    assert await pane.reply() is True
+    pane.runtime.tmux.send_input.assert_called_once_with("%0", "1", submit=False)
+    pane.screen = _screen("ready.txt")
+    await pane.poll()
+    assert not filed.exists()
+
+
+async def test_a_filed_card_is_not_answered_once_its_dialog_is_replaced(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    _file(_hooked(pane, tmp_path), BASH)
+    await pane.poll()
+
+    pane.screen = pane.screen.replace("probe_dir_one", "probe_dir_two")
+
+    assert await pane.reply() is False
+    pane.assert_no_keys()
+    assert pane.notes == ["Reply not sent: the terminal no longer shows this request"]
+
+
+async def test_a_reply_is_refused_once_a_lookalike_request_is_filed(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    _file(requests, BASH)
+    await pane.poll()
+
+    _file(requests, {**BASH, "timeout": 90000}, name="b")
+
+    assert await pane.reply() is False
+    pane.assert_no_keys()
+    assert pane.notes == ["Reply not sent: this request couldn't be confirmed"]
+
+
+async def test_a_lookalike_request_takes_the_confirmation_off_the_open_card(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    _file(requests, BASH)
+    await pane.poll()
+
+    _file(requests, {**BASH, "timeout": 90000}, name="b")
+    await pane.poll(6)
+
+    assert _named(pane.asks[-1]) == (False, None)
+    assert pane.notes == ["Approval request updated"]
+
+
+async def test_a_rewrite_of_an_input_the_dialog_does_not_draw_stays_unconfirmed(
+    tmp_path: Path,
+) -> None:
+    # A PreToolUse hook's rewrite: the hook files it, the transcript keeps what
+    # the model asked, and both read as the dialog does.
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    _file(_hooked(pane, tmp_path), {**BASH, "dangerouslyDisableSandbox": False})
+    append(pane.main, use("t1", "Bash", BASH))
+
+    await pane.poll(8)
+
+    (ask,) = pane.asks
+    assert _named(ask) == (False, None)
+    assert ask["tool_input"] == {"command": BASH["command"]}
+
+
+async def test_a_rewrite_the_dialog_draws_is_confirmed_as_rewritten(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    _file(_hooked(pane, tmp_path), BASH)
+    append(pane.main, use("t1", "Bash", {**BASH, "command": "mkdir -p original"}))
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert _named(ask) == (True, None)
+    assert ask["tool_input"] == BASH
+
+
+async def test_typed_text_under_a_dialog_neither_answers_nor_ages_a_request(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    filed = _file(requests, BASH)
+    await pane.poll()
+    dialog = pane.screen
+
+    pane.screen = _screen("approval_waiting_over_composer_2_1_358.txt")
+    await pane.poll(6)
+    assert filed.exists()
+    pane.screen = dialog
+    await pane.poll()
+
+    assert _named(pane.asks[-1]) == (True, None)
+
+
+async def test_an_empty_composer_answers_the_filed_request(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    filed = _file(requests, BASH)
+    await pane.poll()
+
+    pane.screen = _screen("ready.txt")
+    await pane.poll()
+
+    assert not filed.exists()
+    assert pane.notes == ["Approval dialog closed in the terminal"]
+
+
+async def test_a_dialog_replaced_at_once_answers_the_filed_request(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    filed = _file(requests, BASH)
+    await pane.poll()
+
+    pane.screen = pane.screen.replace("probe_dir_one", "probe_dir_two")
+    await pane.poll()
+
+    assert not filed.exists()
+
+
+def _edit_pane(tmp_path: Path, before: bytes) -> tuple[Pane, Path]:
+    """A pane showing an Edit of ``notes.txt``, filed by the hook, in a folder
+    holding ``before`` in that file."""
+    pane = Pane(tmp_path, "approval_edit.txt")
+    work = tmp_path / "work"
+    work.mkdir()
+    notes = work / "notes.txt"
+    notes.write_bytes(before)
+    _file(
+        _hooked(pane, tmp_path),
+        {"file_path": str(notes), "old_string": "beta", "new_string": "BETA"},
+        tool="Edit",
+        cwd=str(work),
+    )
+    return pane, notes
+
+
+@pytest.mark.parametrize(
+    "before", [b"alpha\nbeta\nalpha\ngamma\n", b"alpha\r\nbeta\r\nalpha\r\ngamma\r\n"]
+)
+async def test_a_confirmed_edit_carries_the_change_it_makes(
+    tmp_path: Path, before: bytes
+) -> None:
+    pane, _ = _edit_pane(tmp_path, before)
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert _named(ask) == (True, None)
+    (changed,) = ask["diff_preview"]["files"]
+    assert (changed["additions"], changed["deletions"]) == (1, 1)
+
+
+@pytest.mark.parametrize("before", [b"\xff\xfe beta", b"x" * (3 * 1024 * 1024)])
+async def test_an_edit_of_a_file_that_cannot_be_read_carries_no_change(
+    tmp_path: Path, before: bytes
+) -> None:
+    pane, _ = _edit_pane(tmp_path, before)
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert ask["call_verified"] is True
+    assert "diff_preview" not in ask
+
+
+async def test_a_changed_file_refuses_the_reply_to_its_diff(tmp_path: Path) -> None:
+    pane, notes = _edit_pane(tmp_path, b"alpha\nbeta\nalpha\ngamma\n")
+    await pane.poll()
+
+    notes.write_bytes(b"zero\nalpha\nbeta\nalpha\ngamma\n")
+
+    assert await pane.reply() is False
+    pane.assert_no_keys()
+    assert pane.notes == [
+        "Reply not sent: the file has changed since this diff was made"
+    ]
+
+
+async def test_a_changed_file_raises_the_card_again(tmp_path: Path) -> None:
+    pane, notes = _edit_pane(tmp_path, b"alpha\nbeta\nalpha\ngamma\n")
+    await pane.poll()
+
+    notes.write_bytes(b"zero\nalpha\nbeta\nalpha\ngamma\n")
+    await pane.poll(6)
+
+    first, second = pane.asks
+    assert second["diff_preview"] != first["diff_preview"]
+    assert pane.notes == ["Approval request updated"]
+    assert await pane.reply() is True
+
+
+async def test_a_new_file_that_appears_refuses_the_reply_to_its_diff(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_write.txt")
+    work = tmp_path / "work"
+    work.mkdir()
+    target = work / "probe_out.txt"
+    _file(
+        _hooked(pane, tmp_path),
+        {"file_path": str(target), "content": "waypoint-probe\n"},
+        tool="Write",
+        cwd=str(work),
+    )
+    await pane.poll()
+    (ask,) = pane.asks
+    assert ask["diff_preview"]["files"][0]["change_type"] == "add"
+
+    target.write_text("already here\n")
+
+    assert await pane.reply() is False
+    pane.assert_no_keys()
+
+
+@pytest.mark.parametrize("hooked", [True, False])
+async def test_the_exit_plan_mode_dialog_raises_a_plan_card(
+    tmp_path: Path, hooked: bool
+) -> None:
+    pane = Pane(tmp_path, "exit_plan_40cols_2_1_358.txt", permission_mode="plan")
+    if hooked:
+        _file(_hooked(pane, tmp_path), {}, tool="ExitPlanMode")
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert ask["tool_name"] == "ExitPlanMode"
+    assert ask["call_verified"] is hooked
+    assert ask["tool_input"] == {"plan": ""}
+    assert await pane.reply() is True
+    pane.runtime.tmux.send_input.assert_called_once_with("%0", "1", submit=False)
+    pane.runtime.update_session_fields.assert_awaited_once_with(
+        "s1", permission_mode="default"
+    )
+
+
+async def test_declining_the_exit_plan_mode_dialog_sends_esc(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "exit_plan_28cols_2_1_358.txt", permission_mode="plan")
+    _file(_hooked(pane, tmp_path), {}, tool="ExitPlanMode")
+    await pane.poll()
+
+    assert await pane.reply("decline") is True
+
+    pane.runtime.tmux.send_bytes.assert_called_once_with("%0", b"\x1b")
+    pane.runtime.tmux.send_input.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "pre_plan_mode, key, mode",
+    [
+        (None, "2", "default"),
+        ("default", "2", "default"),
+        ("acceptEdits", "2", "default"),
+        ("bypassPermissions", "2", "default"),
+        ("dontAsk", "2", "default"),
+        ("plan", "2", "default"),
+        ("auto", "1", "auto"),
+    ],
+)
+async def test_approving_a_plan_lands_in_auto_only_from_auto(
+    tmp_path: Path, plan_file: Path, pre_plan_mode: str | None, key: str, mode: str
+) -> None:
+    pane = Pane(tmp_path, "plan_approval_file_footer.txt", permission_mode="plan")
+    if pre_plan_mode is not None:
+        pane.session.transport_state["pre_plan_mode"] = pre_plan_mode
+    await pane.poll()
+
+    assert await pane.reply() is True
+
+    pane.runtime.tmux.send_input.assert_called_once_with("%0", key, submit=False)
+    pane.runtime.update_session_fields.assert_awaited_once_with(
+        "s1", permission_mode=mode
+    )
+
+
+async def test_a_resize_that_cuts_the_plan_path_keeps_the_card(
+    tmp_path: Path, plan_file: Path
+) -> None:
+    pane = Pane(tmp_path, "plan_approval_file_footer.txt", permission_mode="plan")
+    _file(
+        _hooked(pane, tmp_path),
+        {"plan": "- step one\n", "planFilePath": str(plan_file)},
+        tool="ExitPlanMode",
+    )
+    await pane.poll()
+
+    pane.screen = pane.screen.replace(
+        "~/.claude/plans/make-a-very-short-pure-nest-of-cdf35b79",
+        "…",
+    )
+    await pane.poll(3)
+
+    assert len(pane.asks) == 1
+    assert await pane.reply() is True
+
+
+async def test_a_restart_adopts_the_card_of_a_filed_request(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    filed = _file(_hooked(pane, tmp_path), BASH)
+    await pane.poll()
+    (card,) = pane.asks
+
+    event = MagicMock()
+    event.kind = EventKind.APPROVAL_REQUEST
+    event.metadata = card
+    pane.runtime.storage.list_approval_events.return_value = [event]
+    pane.plugin._pending_approvals.clear()
+    pane.tailer = TranscriptTailer("s1", pane.source, pane.runtime, pane.plugin)
+    pane.tailer.dialogs.adopt_open_cards()
+    await pane.poll()
+
+    assert len(pane.asks) == 1
+    assert pane.notes == []
+    assert filed.exists()
+    pending = pane.plugin._pending_approvals["s1"]
+    assert pending.approval_id == card["approval_id"]
+
+
+async def test_a_tailer_that_stops_removes_the_requests_left(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    _file(requests, BASH)
+    await pane.poll()
+
+    await pane.tailer.dialogs.close()
+
+    assert list(requests.iterdir()) == []
+    assert pane.notes == ["Pending approval expired"]

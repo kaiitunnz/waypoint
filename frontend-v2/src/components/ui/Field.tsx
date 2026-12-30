@@ -57,20 +57,33 @@ interface SearchInputProps extends TextInputProps {
   onClear?: () => void;
   // The smaller field a pointer client gets in a pane.
   compact?: boolean;
+  // A control at the field's trailing edge, right of Clear, filling `--accessory`.
+  accessory?: ReactNode;
 }
 
-export function SearchInput({ className, ref, onClear, compact, ...rest }: SearchInputProps) {
+export function SearchInput({ className, ref, onClear, compact, accessory, ...rest }: SearchInputProps) {
   return (
     <span className={cx(styles.wrap, compact && styles.compact, className)}>
       <span className={styles.lead}>
         <Icon name="search" size={17} />
       </span>
-      <input {...rest} ref={ref} type="search" className={cx(styles.input, styles.withLead, onClear && styles.withTrail)} />
+      <input
+        {...rest}
+        ref={ref}
+        type="search"
+        className={cx(styles.input, styles.withLead, onClear && styles.withTrail, accessory != null && styles.withAccessory)}
+      />
       {onClear && rest.value ? (
-        <button type="button" className={styles.trail} aria-label="Clear" onClick={onClear}>
+        <button
+          type="button"
+          className={cx(styles.trail, accessory != null && styles.beforeAccessory)}
+          aria-label="Clear"
+          onClick={onClear}
+        >
           <Icon name="close" size={16} />
         </button>
       ) : null}
+      {accessory != null ? <span className={styles.accessory}>{accessory}</span> : null}
     </span>
   );
 }

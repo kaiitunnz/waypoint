@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 
+import { SessionSearchField } from "@/components/sessions/SessionSearchField";
 import { SessionTime } from "@/components/sessions/SessionTime";
 import { ActionChip, ActionLink } from "@/components/ui/ActionChip";
 import { Badge } from "@/components/ui/Badge";
@@ -45,6 +46,7 @@ export function Gallery() {
   const [subtitleSheet, setSubtitleSheet] = useState(false);
   const [tallSheet, setTallSheet] = useState(false);
   const [goTo, setGoTo] = useState("runtime");
+  const [search, setSearch] = useState("");
   const [modal, setModal] = useState(false);
   const [popover, setPopover] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -331,7 +333,8 @@ export function Gallery() {
 
       <SectionHeading title="Fields" dense />
       <div className={styles.fields}>
-        <SearchInput aria-label="Search sessions" placeholder="Search sessions" />
+        <SearchInput aria-label="Search" placeholder="Search" />
+        <SessionSearchField aria-label="Search sessions" placeholder="Search sessions" value={search} onChange={setSearch} />
         <SearchInput compact aria-label="Go to file" placeholder="Go to file" value={goTo} onChange={(event) => setGoTo(event.target.value)} onClear={() => setGoTo("")} />
         <Field label="Host" htmlFor="g-host">
           <TextInput id="g-host" mono defaultValue="10.0.4.12" />

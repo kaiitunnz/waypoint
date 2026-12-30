@@ -73,7 +73,6 @@
   min-width: 100%;
   padding-right: 8px;
   white-space: pre;
-  font-feature-settings: "liga" 0;
 }
 
 /* Every line wraps, so none runs out of view. */

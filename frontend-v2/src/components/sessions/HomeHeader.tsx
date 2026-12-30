@@ -4,13 +4,13 @@ import { useEffect, useRef } from "react";
 
 import { HostSwitcher } from "@/components/hosts/HostSwitcher";
 import { Button } from "@/components/ui/Button";
-import { SearchInput } from "@/components/ui/Field";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { cx } from "@/lib/cx";
 import { usePointerUI } from "@/lib/layout";
 
 import styles from "./HomeHeader.module.css";
+import { SessionSearchField } from "./SessionSearchField";
 
 interface HomeHeaderProps {
   phone: boolean;
@@ -40,13 +40,13 @@ export function HomeHeader({
   }, [searchOpen, phone]);
 
   const search = (
-    <SearchInput
+    <SessionSearchField
       ref={field}
       className={styles.search}
       value={query}
       placeholder="Search sessions"
       aria-label="Search sessions"
-      onChange={(event) => onQuery(event.target.value)}
+      onChange={onQuery}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         onQuery("");

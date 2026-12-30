@@ -94,7 +94,6 @@
 /* A command is a machine string. */
 .shellField {
   font-family: var(--mono);
-  font-variant-ligatures: none;
 }
 
 /* Shell mode's `!`. */

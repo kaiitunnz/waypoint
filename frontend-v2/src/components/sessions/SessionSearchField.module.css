@@ -1,0 +1,32 @@
+.help {
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.help > span {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm);
+}
+
+.help:focus-visible {
+  outline: none;
+}
+
+.help:focus-visible > span {
+  outline: 2px solid var(--text-strong);
+}
+
+.help.open > span {
+  background: var(--fill-raised);
+  color: var(--text-strong);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .help:hover {
+    color: var(--text-strong);
+  }
+}

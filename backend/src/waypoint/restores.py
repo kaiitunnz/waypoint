@@ -176,9 +176,14 @@ class RestoreCoordinator:
     ) -> asyncio.Task[None]:
         task = asyncio.create_task(teardown)
         self._teardowns[session_id] = task
-        task.add_done_callback(lambda _: self._teardowns.pop(session_id, None))
-        # A teardown nobody waits for any more may still fail.
-        task.add_done_callback(_consume_result)
+
+        def ended(task: asyncio.Task[None]) -> None:
+            self._teardowns.pop(session_id, None)
+            # A request that stopped waiting cannot report the failure.
+            if not task.cancelled() and (failure := task.exception()):
+                log.error("stopping session %s failed", session_id, exc_info=failure)
+
+        task.add_done_callback(ended)
         return task
 
     async def _await_earlier_teardown(self, session_id: str) -> None:

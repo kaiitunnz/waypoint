@@ -15,6 +15,7 @@ from restore_harness import (
     hang,
     make_runtime,
     noop,
+    raising_async,
     started,
     stored,
     stub_launch,
@@ -320,6 +321,41 @@ async def test_a_terminate_that_hangs_gives_the_lock_back(
     assert_one_assistant(runtime, "fresh-1", stopped={"assistant"})
     events = runtime.storage.list_events("assistant")
     assert [event.text for event in events] == ["Session terminated"]
+
+
+async def test_a_stop_that_fails_reaches_the_terminate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    monkeypatch.setattr(runtime, "_terminate_agent", raising_async("cannot stop"))
+
+    with pytest.raises(RuntimeError, match="cannot stop"):
+        await runtime.terminate_assistant()
+
+    assert stored(runtime, "assistant").status == SessionStatus.IDLE
+
+
+async def test_a_stop_that_fails_after_its_terminate_gave_up_is_logged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    runtime = assistant_runtime(
+        tmp_path, monkeypatch, session_restore_timeout_seconds=0.1
+    )
+    release = asyncio.Event()
+
+    async def fail_late(_: SessionRecord) -> None:
+        await release.wait()
+        raise RuntimeError("cannot stop")
+
+    monkeypatch.setattr(runtime, "_terminate_agent", fail_late)
+
+    await assert_refused(runtime.terminate_assistant(), 504, "still stopping")
+    release.set()
+    await settle()
+
+    assert "stopping session assistant failed" in caplog.text
 
 
 def restoring_pane_assistant(

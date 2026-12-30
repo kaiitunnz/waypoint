@@ -810,6 +810,7 @@ the beginning and ends now.
 | `start` | The fork's agent starts with |
 |---------|------------------------------|
 | `{"kind": "compaction"}` | What the last compaction left: its summary, the messages it kept, and what followed. |
+| `{"kind": "message", "sequence": n}` | The turn that holds event `n` and what followed, without the model's earlier reasoning in them. |
 | `{"kind": "summary", "focus": "..."}` | A summary of everything up to the end, made for the fork by the agent's compaction command. |
 
 | `end` | The fork's agent knows nothing after |
@@ -818,16 +819,19 @@ the beginning and ends now.
 | `{"kind": "before", "sequence": n}` | The turn before the one that holds event `n`. Before the first turn that is nothing, and the fork is a clone. |
 | `{"kind": "compaction"}` | The last compaction. |
 
-A start at the compaction takes an end at or after it. A fork of no conversation
-is `POST /api/sessions/{id}/clone`.
+A start at the compaction takes an end at or after it. A start at a message
+takes an end at or after it, with no compaction between them, since that
+compaction's summary already covers what the fork would leave out. A fork of no
+conversation is `POST /api/sessions/{id}/clone`.
 
 `GET /api/sessions/{id}/fork-options` says what the session offers: `messages`
-(a message can end the fork, from `from_sequence` on), `compaction` (when the
-last one ran, and whether a fork can end there as well as start there) and
-`summary` (whether it takes a focus). A client asks before it sends a point.
+(a message can end the fork, from `from_sequence` on, and start it where
+`start` is true), `compaction` (when the last one ran, and whether a fork can
+end there as well as start there) and `summary` (whether it takes a focus). A
+client asks before it sends a point.
 
-A transport opts in by naming `through` (ends at a message) and `compaction` in
-`fork_keeps` and implementing `ForkPoints` from
+A transport opts in by naming `through` (ends at a message), `from` (starts at
+a message) and `compaction` in `fork_keeps` and implementing `ForkPoints` from
 [`base.py`](../backend/src/waypoint/backends/base.py):
 
 - `fork_options(runtime, session)`: what can be chosen. It is cheap enough for a
@@ -849,17 +853,31 @@ starts empty. Held and scheduled messages, context usage and launch folders are
 not copied, and the files in the folder stay as they are.
 
 A fork from the beginning shows the history to its end, then a note naming
-where it stops. A fork from the compaction shows a note, the summary, then the
-messages the compaction kept and what followed.
+where it stops. A fork from a message shows a note, then the turns it starts
+with. A fork from the compaction shows a note, the summary, then the messages
+the compaction kept and what followed.
 
-- Claude, on both interfaces, resumes a copy of the transcript's first bytes
-  under a new thread id; a fork that ends now resumes the whole transcript.
-  Messages from before a `/clear` are not in the conversation.
+A start at a message is made by copying the agent's own record, so it depends on
+the form of that record. A record that is not in the form Waypoint reads is
+refused, or the copy is removed, with an error that says a newer agent may have
+changed it.
+
+- Claude, on both interfaces, resumes a copy of the transcript under a new thread
+  id: its first bytes for an end, from a later byte for a start, without the
+  thinking blocks, which the model ties to what came before them. A fork that
+  ends now and starts at the beginning resumes the whole transcript. Messages
+  from before a `/clear` are not in the conversation.
 - Codex ends a fork at a turn with `thread/fork` `lastTurnId`, from Codex
   0.143.0. An older one, such as the bundled one, forks only the whole thread, so
-  it offers no end before now. It can end at a compaction that ended its turn.
-- OpenCode forks before the message that follows the end. Its copies have new
-  message ids, which the copied events take.
+  it offers no start or end at a message. It can end at a compaction that ended
+  its turn. A start at a later turn makes a new thread and gives it the rollout's
+  items with `thread/inject_items`, without reasoning and Codex's own context.
+  What was copied in belongs to no turn, so a fork of that fork cannot start or
+  end at one of those messages.
+- OpenCode forks before the message that follows the end. A start at a later
+  turn imports the session's export (`/api/experimental/session`) from there,
+  under new ids and without reasoning parts, and reads it back before it is
+  kept. Its copies have new message ids, which the copied events take.
 
 A new summary needs no `ForkPoints` unless the fork has an end. It is offered
 where the agent implements `ContextCompaction` and the transport's `compaction`

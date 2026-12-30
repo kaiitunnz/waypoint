@@ -4,7 +4,7 @@
 
 ```bash
 waypoint sessions fork <session-id> ["<first message>"] [--title <t>] [--tag k=v]
-waypoint sessions fork <session-id> [--from compaction|summary] [--through <sequence>|compaction]
+waypoint sessions fork <session-id> [--from <sequence>|compaction|summary] [--through <sequence>|compaction]
 waypoint sessions fork <session-id> --before <sequence>
 waypoint sessions fork <session-id> --from summary [--focus "<what to keep>"]
 waypoint sessions clone <session-id> ["<first message>"] [--title <t>] [--tag k=v]
@@ -16,12 +16,14 @@ waypoint sessions clone <session-id> ["<first message>"] [--title <t>] [--tag k=
   its in-flight message, without the unfinished reply.
 - A fork can keep less of the conversation: `--from` sets where it starts
   (default the beginning), `--through` or `--before` where it ends (default now).
-  `--from compaction` starts at the last compaction's summary, `--from summary`
-  at a summary made for the fork, with a `--focus` where the agent takes one.
+  `--from <sequence>` starts with the turn that holds that event,
+  `--from compaction` at the last compaction's summary, `--from summary` at a
+  summary made for the fork, with a `--focus` where the agent takes one.
   `--through <sequence>` ends with the turn that holds that event (`sessions
   events` shows sequences), `--before <sequence>` just before it, and `--through
-  compaction` with the last compaction. A point the session cannot offer is an
-  error and makes no session. A first message with `--from summary` is sent once
+  compaction` with the last compaction. A start at a message leaves out the
+  model's earlier reasoning, and takes no compaction between it and the end. A
+  point the session cannot offer is an error and makes no session. A first message with `--from summary` is sent once
   the summary is made, and not at all if it could not be.
 - A fork takes no files back: its folder stays as it is, with the changes of the
   turns it left out.

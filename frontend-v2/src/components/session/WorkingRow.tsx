@@ -8,6 +8,8 @@ import { StatusLamp } from "@/components/ui/StatusLamp";
 import styles from "./WorkingRow.module.css";
 
 export interface WorkingTurn {
+  // What the session is doing, where that is not the usual work.
+  word?: string;
   step: string | null;
   // Epoch ms; null leaves the time out.
   startedAt: number | null;
@@ -38,7 +40,7 @@ export function WorkingRow({ turn }: { turn: WorkingTurn | null }) {
       <span role="status" className={styles.status}>
         {turn ? (
           <>
-            <span className={styles.word}>Working</span>
+            <span className={styles.word}>{turn.word ?? "Working"}</span>
             {turn.step ? (
               <>
                 <span className={styles.sep} aria-hidden="true">

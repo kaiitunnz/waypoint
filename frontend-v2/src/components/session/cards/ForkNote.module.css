@@ -1,0 +1,30 @@
+.note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  align-self: stretch;
+  font-size: var(--f-stamp);
+  color: var(--muted);
+}
+
+.note::before,
+.note::after {
+  flex: 1 1 16px;
+  height: 1px;
+  background: var(--line);
+  content: "";
+}
+
+.text {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: center;
+  max-width: 82%;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.from {
+  color: var(--text);
+}

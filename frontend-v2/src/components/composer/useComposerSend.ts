@@ -58,6 +58,8 @@ interface Options {
   onPending: OptimisticSends["add"];
   onOpenSession: (sessionId: string) => void;
   onScheduled: () => void;
+  // Nothing is sent while the session is held; typing goes on.
+  held?: boolean;
 }
 
 const IDLE_QUEUED: Record<Exclude<SendMode, "now">, string> = {
@@ -83,6 +85,7 @@ export function useComposerSend({
   onPending,
   onOpenSession,
   onScheduled,
+  held,
 }: Options) {
   const { toast } = useToast();
   const reportFailure = useFailureToast();
@@ -104,6 +107,7 @@ export function useComposerSend({
   const canSend =
     !composerAvailability(session, catalog).disabled &&
     !sending &&
+    !held &&
     (shell
       ? shellCommand !== null
       : !attachments.uploading && (draft.trim() !== "" || attachments.readyIds.length > 0));

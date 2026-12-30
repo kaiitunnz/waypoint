@@ -7,6 +7,7 @@ import { fidelityFor, supportsAttachments, supportsShellCommands, type BackendCa
 import type { OptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
 import { useTaskDismissal } from "@waypoint/web-core/hooks/useTaskDismissal";
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
+import { isSummarizing } from "@waypoint/web-core/session/fork";
 import { canInterrupt, composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { currentTodoEvent, readTodoEntries, summarizeTodos } from "@waypoint/web-core/todos";
 import type { EventRecord, SessionRecord } from "@waypoint/web-core/types";
@@ -91,6 +92,8 @@ export function Composer({
     const control = document.activeElement;
     if (root.current?.contains(control) && (pointer || control?.matches(":focus-visible"))) field.current?.focus();
   }, [pointer, field]);
+  // A new fork takes no message until its summary is made.
+  const summarizing = useMemo(() => session !== null && isSummarizing(events, session.status), [events, session]);
   const { canSend, sending, stopping, failure, send, retry, dismiss, stop } = useComposerSend({
     host,
     token,
@@ -109,6 +112,7 @@ export function Composer({
     onPending,
     onOpenSession: openSession,
     onScheduled,
+    held: summarizing,
   });
 
   const tuning = useComposerTuning({ host, token, session, catalog, onSession, onError: reportError });

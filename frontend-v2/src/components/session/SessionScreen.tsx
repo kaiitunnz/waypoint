@@ -24,6 +24,7 @@ import { renderedPaneWidth } from "@waypoint/web-core/paneResize";
 import { pendingPlanApproval, pendingSessionApprovals } from "@waypoint/web-core/session/approvals";
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
 import { draftStore } from "@waypoint/web-core/session/draftStore";
+import { isSummarizing } from "@waypoint/web-core/session/fork";
 import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deriveTranscript, TRANSCRIPT_DENSITIES, type TranscriptDensity } from "@waypoint/web-core/session/transcriptView";
@@ -523,7 +524,13 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       jumps={shown.jumps}
       onFollow={stream.setFollowing}
       pending={optimistic.pending}
-      runningTurn={busy ? { step, startedAt: turnStartedAt } : null}
+      runningTurn={
+        busy
+          ? session && isSummarizing(rendered, session.status)
+            ? { word: "Summarizing", step: null, startedAt: turnStartedAt }
+            : { step, startedAt: turnStartedAt }
+          : null
+      }
       reveal={reveal}
       onRevealed={onRevealed}
     />

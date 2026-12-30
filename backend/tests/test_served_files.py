@@ -1,9 +1,11 @@
-"""The files the API serves from its own origin, and the keys that open a page."""
+"""The files the API serves from its own origin, and the keys that open one."""
 
 import logging
-import os
+import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -16,18 +18,20 @@ from waypoint.client import WaypointClient
 from waypoint.log_redaction import RedactCredentials
 from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 from waypoint.served_files import (
+    KEY_LIFETIME_SECONDS,
     FileKeys,
     KeyCheck,
     served_file_headers,
     stays_at_token_address,
 )
 from waypoint.settings import Settings
+from waypoint.workspace_fs import LocalWorkspaceFilesystem, RawFile
 
 PAGE = b"<script>fetch(location.href)</script>"
 
 
-def _app(tmp_path: Path) -> tuple[Any, str]:
-    app = create_app(Settings(data_dir=tmp_path / "data"))
+def _app(tmp_path: Path, **settings: Any) -> tuple[Any, str]:
+    app = create_app(Settings(data_dir=tmp_path / "data", **settings))
     context = app.state.context
     workspace = tmp_path / "ws"
     workspace.mkdir()
@@ -177,22 +181,62 @@ def test_keys_outlive_a_restart_and_depend_on_the_secret(tmp_path: Path) -> None
     assert (tmp_path / "file-key").stat().st_mode & 0o077 == 0
 
 
-def test_a_secret_made_by_another_process_first_is_the_one_signed_with(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+_WRITING_THE_SECRET = """
+import fcntl, sys, time
+with open(sys.argv[1], "wb") as handle:
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    print("locked", flush=True)
+    time.sleep(0.5)
+    handle.write(b"o" * 32)
+"""
+
+
+def test_a_secret_another_process_is_writing_is_the_one_signed_with(
+    tmp_path: Path,
 ) -> None:
     path = tmp_path / "file-key"
-    link = os.link
+    command = [sys.executable, "-c", _WRITING_THE_SECRET, str(path)]
 
-    def other_process_first(source: str, target: Path) -> None:
-        path.write_bytes(b"o" * 32)
-        link(source, target)
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as writer:
+        assert writer.stdout is not None
+        assert writer.stdout.readline() == "locked\n"
+        key = FileKeys.load(path).issue("a")
 
-    monkeypatch.setattr("waypoint.served_files.os.link", other_process_first)
-
-    key = FileKeys.load(path).issue("a")
-
+    assert writer.returncode == 0
     assert FileKeys(b"o" * 32).check(key, "a") is KeyCheck.VALID
-    assert os.listdir(tmp_path) == ["file-key"]
+
+
+def test_a_key_file_linked_to_no_file_is_made_where_it_points(tmp_path: Path) -> None:
+    (tmp_path / "file-key").symlink_to(tmp_path / "elsewhere")
+
+    key = FileKeys.load(tmp_path / "file-key").issue("a")
+
+    held = (tmp_path / "elsewhere").read_bytes()
+    assert FileKeys(held).check(key, "a") is KeyCheck.VALID
+
+
+def test_a_key_file_linked_into_no_folder_fails_at_once(tmp_path: Path) -> None:
+    (tmp_path / "file-key").symlink_to(tmp_path / "gone" / "key")
+
+    with pytest.raises(FileNotFoundError):
+        FileKeys.load(tmp_path / "file-key")
+
+
+def test_a_file_keeps_one_key_for_an_hour(monkeypatch: pytest.MonkeyPatch) -> None:
+    keys = FileKeys(b"x" * 32)
+    clock = [7200.0]
+    monkeypatch.setattr(
+        "waypoint.served_files.time", SimpleNamespace(time=lambda: clock[0])
+    )
+
+    first = keys.issue("a")
+    clock[0] = 10799.0
+
+    assert keys.issue("a") == first
+    # Never past the lifetime, and at most an hour short of it.
+    assert int(first.split(".")[0]) - clock[0] == KEY_LIFETIME_SECONDS - 3599
+    clock[0] = 10800.0
+    assert keys.issue("a") != first
 
 
 @pytest.mark.parametrize("held", [b"", b"short"])
@@ -296,8 +340,45 @@ async def test_a_picture_pdf_or_video_is_served_at_the_token_address(
         assert first is served and served.status_code == 200, address
 
 
+async def test_a_file_sent_on_for_its_name_is_not_read_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, token = _app(tmp_path)
+    (tmp_path / "ws" / "a.txt").write_bytes(PAGE)
+    read: list[str] = []
+    read_raw = LocalWorkspaceFilesystem.read_raw
+
+    async def recording(self: LocalWorkspaceFilesystem, base: str, rel: str) -> RawFile:
+        read.append(rel)
+        return await read_raw(self, base, rel)
+
+    monkeypatch.setattr(LocalWorkspaceFilesystem, "read_raw", recording)
+    address = f"/api/sessions/s1/workspace/file?path=a.txt&raw=1&token={token}"
+
+    async with _client(app) as client:
+        sent_on = await client.get(address)
+
+    assert sent_on.status_code == 303 and read == []
+
+
+async def test_a_picture_s_name_linked_to_a_page_leaves_the_token_address(
+    tmp_path: Path,
+) -> None:
+    app, token = _app(tmp_path, workspace_follow_symlinks=True)
+    (tmp_path / "ws" / "pic.png").symlink_to(tmp_path / "ws" / "page.html")
+    address = f"/api/sessions/s1/workspace/file?path=pic.png&raw=1&token={token}"
+
+    async with _client(app) as client:
+        sent_on = await client.get(address)
+
+    assert sent_on.status_code == 303
+    assert token not in sent_on.headers["location"]
+
+
 def test_the_token_address_takes_a_type_only_whole() -> None:
     for mime in ("Image/PNG", "image/png; x=y", "audio/webm;codecs=opus"):
+        assert stays_at_token_address(mime), mime
+    for mime in ("image/heic", "image/heif", "image/tiff"):
         assert stays_at_token_address(mime), mime
     for mime in ("image/svg+xml", "video/x+xml", "image/png, text/html", "png", ""):
         assert not stays_at_token_address(mime), mime

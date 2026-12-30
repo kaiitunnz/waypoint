@@ -218,6 +218,10 @@ def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
     return headers
 
 
+def _media_type(name: str) -> str:
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
 def _file_matches(paths: list[str]) -> list[dict[str, str]]:
     return [{"path": path, "kind": "file"} for path in paths]
 
@@ -1241,16 +1245,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             require_token(authorization, context.tokens)
         session, fs, base = _workspace(session_id)
         if raw:
+
+            def send_on() -> Response:
+                file_key = context.file_keys.issue(*file)
+                return redirect_to_key({"path": path, "raw": "1", "key": file_key})
+
+            # Ahead of the read, which on a remote target is a transfer.
+            if not key and not stays_at_token_address(_media_type(path)):
+                return send_on()
             async with _workspace_errors():
                 raw_file = await fs.read_raw(base, path)
-            media_type = (
-                mimetypes.guess_type(raw_file.name)[0] or "application/octet-stream"
-            )
+            media_type = _media_type(raw_file.name)
             headers = served_file_headers(media_type)
             if not stays_at_token_address(media_type):
+                # A link can name a file of another type.
                 if not key:
-                    file_key = context.file_keys.issue(*file)
-                    return redirect_to_key({"path": path, "raw": "1", "key": file_key})
+                    return send_on()
                 headers = keyed_file_headers(media_type)
             if isinstance(raw_file.content, Path):
                 return FileResponse(

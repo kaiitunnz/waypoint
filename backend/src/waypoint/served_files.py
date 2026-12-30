@@ -8,6 +8,7 @@ that holds a key for that one file, where an HTML or XHTML file may run its
 scripts.
 """
 
+import fcntl
 import hashlib
 import hmac
 import json
@@ -15,9 +16,7 @@ import mimetypes
 import os
 import re
 import secrets
-import tempfile
 import time
-from contextlib import suppress
 from enum import Enum
 from pathlib import Path
 from typing import Self
@@ -41,8 +40,8 @@ _PAGE_SANDBOX = (
 _PLAYABLE = re.compile(r"(?:audio|video)/[a-z0-9._-]+(?:;[^,]*)?")
 # One raster image type or PDF, whole.
 _PICTURE_OR_PDF = re.compile(
-    r"(?:image/(?:png|apng|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)"
-    r"|application/pdf)(?:;[^,]*)?"
+    r"(?:image/(?:png|apng|jpeg|gif|webp|avif|heic|heif|tiff|bmp|x-icon"
+    r"|vnd\.microsoft\.icon)|application/pdf)(?:;[^,]*)?"
 )
 
 KEY_LIFETIME_SECONDS = 24 * 60 * 60
@@ -128,7 +127,10 @@ class FileKeys:
         return cls(_load_secret(path))
 
     def issue(self, *file: str) -> str:
-        stamp = str(int(time.time()) + KEY_LIFETIME_SECONDS)
+        # Counted from the hour, so a file keeps one address for that long and a
+        # browser reuses what it cached.
+        hour = int(time.time()) // 3600 * 3600
+        stamp = str(hour + KEY_LIFETIME_SECONDS)
         return f"{stamp}.{self._sign(stamp, file)}"
 
     def check(self, key: str, *file: str) -> KeyCheck:
@@ -155,26 +157,16 @@ class FileKeys:
 
 
 def _load_secret(path: Path) -> bytes:
-    """The secret ``path`` holds, made there first where it holds none.
-
-    Another process may be making one too, so the one returned is read back.
-    """
+    """The secret ``path`` holds, made there first where it holds none."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    while True:
-        try:
-            secret = path.read_bytes()
-        except FileNotFoundError:
-            pass
-        else:
-            if len(secret) == _SECRET_BYTES:
-                return secret
-            path.unlink(missing_ok=True)
-        # ``mkstemp`` makes the file 0600, and a link never replaces one.
-        descriptor, draft = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-")
-        try:
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(secrets.token_bytes(_SECRET_BYTES))
-            with suppress(FileExistsError):
-                os.link(draft, path)
-        finally:
-            os.unlink(draft)
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as handle:
+        # So that processes starting at once sign with one secret.
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        if len(secret := handle.read()) != _SECRET_BYTES:
+            # A file cut short may be open to others.
+            os.fchmod(handle.fileno(), 0o600)
+            secret = secrets.token_bytes(_SECRET_BYTES)
+            handle.seek(0)
+            handle.truncate()
+            handle.write(secret)
+    return secret

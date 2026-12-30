@@ -637,8 +637,6 @@ class SessionRuntime:
         # Taken by each reset, attach, terminate and reattach of the assistant,
         # which reads the current thread once it holds it.
         self._assistant_lock = asyncio.Lock()
-        # The assistant thread a reattach holding that lock is restoring.
-        self._assistant_reattaching: str | None = None
         self.registry = registry or get_registry()
         # Merges a streamed item's events once the item finishes.
         self.item_streams = ItemStreams(storage, self.registry)
@@ -801,7 +799,6 @@ class SessionRuntime:
         self._oneshot_sweep_task = asyncio.create_task(
             self._sweep_orphaned_oneshot_sessions(), name="oneshot-sweep"
         )
-        # In a thread, so it holds nothing up.
         if unpurged := self.storage.sessions_to_purge():
             self._purge_task = asyncio.create_task(
                 self._purge_deleted_sessions(unpurged), name="purge-deleted"
@@ -2009,10 +2006,7 @@ class SessionRuntime:
                     resolved_effort=resolved_effort,
                 )
         except (TimeoutError, asyncio.CancelledError):
-            if (
-                launch_timeout is not None
-                and self.storage.get_session(session_id) is not None
-            ):
+            if launch_timeout is not None:
                 await self._record_system_event(
                     session_id,
                     "Session launch did not finish",
@@ -2283,7 +2277,6 @@ class SessionRuntime:
                 permission_mode=assistant.permission_mode,
                 transport=assistant.transport,
                 account_profile_id=assistant.account_profile_id,
-                launch_timeout=self.settings.session_restore_timeout_seconds,
             )
         self.assistant_session_id = created.id
         for session in existing:
@@ -2301,7 +2294,6 @@ class SessionRuntime:
         transport: str | None,
         account_profile_id: str | None = None,
         usage_selection: UsageSelection | None = None,
-        launch_timeout: float | None = None,
     ) -> SessionRecord:
         plugin = self.registry.get(backend)
         validated_mode = (
@@ -2321,7 +2313,10 @@ class SessionRuntime:
             account_profile_id=account_profile_id,
             **(usage_selection.as_fields() if usage_selection else {}),
         )
-        session = await self.create_session(request, launch_timeout=launch_timeout)
+        # Bounded, as later lifecycle calls wait behind it.
+        session = await self.create_session(
+            request, launch_timeout=self.settings.session_restore_timeout_seconds
+        )
         return self.storage.update_session(
             session.id,
             source=SessionSource.ASSISTANT,
@@ -2644,8 +2639,6 @@ class SessionRuntime:
                         transport=transport,
                         account_profile_id=selected_profile_id,
                         usage_selection=usage,
-                        # Bounded, as later lifecycle calls wait behind it.
-                        launch_timeout=self.settings.session_restore_timeout_seconds,
                     )
             except TimeoutError as exc:
                 raise HTTPException(
@@ -2804,7 +2797,7 @@ class SessionRuntime:
             usage=usage,
         )
         async with self._assistant_lock:
-            # A reset that failed during the import restarts a waiting setup.
+            # A reset that failed during the import has restarted the setup.
             await self.assistant_boot.cancel_waiting()
             old_id = self.assistant_session_id
             old = self.storage.get_session(old_id) if old_id is not None else None
@@ -2844,10 +2837,12 @@ class SessionRuntime:
         # A reattach holds the lock for as long as it restores: stop that restore
         # here, as terminating any session stops one.
         stop_restore: AbstractAsyncContextManager[None] = nullcontext()
-        if reattaching := self._assistant_reattaching:
-            stop_restore = self.restores.closing(reattaching)
+        current = self.assistant_session_id
+        if current is not None and self.restores.holds_sends(current):
+            stop_restore = self.restores.closing(current)
         async with stop_restore, self._assistant_lock:
-            # Again, as a reset that failed meanwhile restarts a waiting setup.
+            # Again: a reset that failed while this one waited has restarted the
+            # setup.
             await self.assistant_boot.cancel_waiting()
             session_id = self.assistant_session_id
             if session_id is None:
@@ -2877,11 +2872,7 @@ class SessionRuntime:
                     status_code=status.HTTP_409_CONFLICT,
                     detail="the assistant is disabled",
                 )
-            self._assistant_reattaching = session_id
-            try:
-                await self.reattach(session_id)
-            finally:
-                self._assistant_reattaching = None
+            await self.reattach(session_id)
             return self._require_assistant_summary()
 
     async def dismiss_side_question(
@@ -4590,6 +4581,8 @@ class SessionRuntime:
     async def _purge_deleted_sessions(self, session_ids: list[str]) -> None:
         """Finish the purges a stop or crash cut short."""
         for session_id in session_ids:
+            if self._purge_stop.is_set():
+                return
             try:
                 await run_cleanup(self._purge_leftovers, session_id)
             except Exception:
@@ -6524,21 +6517,15 @@ class SessionRuntime:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"backend {backend} has no CLI binary configured",
                 )
-            # A tmux server started before the credentials were taken keeps its
-            # own environment for new panes: unset their names, unless the
-            # session sets one explicitly. ``env -u NAME KEY=VAL ... cmd`` is
-            # portable across macOS/Linux.
-            env_prefix = [
-                "env",
-                *(
-                    flag
-                    for name in self._credentials.names
-                    if name not in extra_env
-                    for flag in ("-u", name)
-                ),
-                *(f"{k}={v}" for k, v in sorted(extra_env.items())),
-            ]
-            return [*env_prefix, executable, *args]
+            if extra_env:
+                # ``env KEY=VAL ... cmd`` is portable across macOS/Linux and
+                # lets tmux's pane shell exec the CLI with the env vars set.
+                env_prefix = [
+                    "env",
+                    *(f"{k}={v}" for k, v in sorted(extra_env.items())),
+                ]
+                return [*env_prefix, executable, *args]
+            return [executable, *args]
         executable = plugin.remote_executable(launch_target)
         if not executable:
             raise HTTPException(

@@ -5,7 +5,7 @@ inherits them, and hands them to what needs one. A tmux server that was already
 running keeps its own environment, so pane launches also unset the names.
 
 This stops inheritance only: a session runs as the same user, and can read the
-files the values came from.
+files the values came from and the backend's initial environment.
 """
 
 import os
@@ -18,7 +18,8 @@ from waypoint.settings import Settings
 PASSWORD_ENV = "WAYPOINT_PASSWORD"
 # A token the CLI takes in place of signing in.
 TOKEN_ENV = "WAYPOINT_TOKEN"
-# Where the Telegram bot token is read from unless a channel names another.
+# The documented name of the Telegram bot token variable, taken even with no
+# channel configured.
 TELEGRAM_TOKEN_ENV = "WAYPOINT_TELEGRAM_BOT_TOKEN"
 
 

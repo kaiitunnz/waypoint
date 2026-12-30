@@ -1345,7 +1345,7 @@ class Storage:
         )
 
     def delete_session(self, session_id: str) -> bool:
-        """Delete a session and everything it left behind, in one call."""
+        """Delete a session's record and purge its data before returning."""
         deleted = self.delete_session_record(session_id)
         self.purge_session_data(session_id)
         return deleted

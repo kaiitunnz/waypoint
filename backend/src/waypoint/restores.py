@@ -296,23 +296,17 @@ class RestoreCoordinator:
             return
         lock = self._lanes[lane]
         turn = asyncio.create_task(lock.acquire())
-        held = True
-
-        def release() -> None:
-            nonlocal held
-            # Without awaiting, which a cancellation could cut short. A cancel
-            # that does nothing found the lock acquired.
-            if held and not turn.cancel():
-                lock.release()
-            held = False
-
         try:
             await _wait_for_end(turn, stop, None)
-            if lane in self._stalled_lanes:
-                release()
-            yield
+            if lane not in self._stalled_lanes:
+                yield
+                return
         finally:
-            release()
+            # No await, which a cancellation could cut short. ``cancel`` returns
+            # False once the lock is acquired.
+            if not turn.cancel():
+                lock.release()
+        yield
 
     def _write_back(self, previous: SessionRecord) -> None:
         """Replace the ``starting`` placeholder when the restore wrote no status."""
@@ -328,8 +322,6 @@ class RestoreCoordinator:
         failure: BaseException,
         new_status: SessionStatus | None,
     ) -> None:
-        if self._runtime.storage.get_session(session_id) is None:
-            return
         reason = (
             failure.detail if isinstance(failure, HTTPException) else str(failure)
         ) or type(failure).__name__

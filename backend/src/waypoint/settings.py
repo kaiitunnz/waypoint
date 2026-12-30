@@ -154,7 +154,8 @@ class TelegramChannelConfig(BaseModel):
     @field_validator("bot_token_env")
     @classmethod
     def _validate_bot_token_env(cls, value: str) -> str:
-        # Panes start with the variable unset, which fails for what names none.
+        # Pane launches pass it to ``env -u``, which fails on an empty name or
+        # one holding "=".
         if not value or "=" in value:
             raise ValueError("bot_token_env must name an environment variable")
         return value

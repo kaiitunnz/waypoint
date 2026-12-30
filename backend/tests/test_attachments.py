@@ -479,7 +479,7 @@ def test_an_upload_named_like_a_sidecar_is_renamed(tmp_path: Path) -> None:
 
 
 def test_a_stored_upload_named_like_a_sidecar_is_not_swept(tmp_path: Path) -> None:
-    """One stored before uploads were renamed."""
+    """A file with a sidecar's name that records another id is an upload."""
     store = _store(tmp_path)
     spec = store.save("s", data=b"data", filename="keep.txt", content_type=None)
     store.mark_pinned("s", [spec.id])

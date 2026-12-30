@@ -1138,10 +1138,12 @@ async def test_two_entries_side_by_side(
     )
     monkeypatch.setenv("OCGO_TEST_KEY", "personal_key")
     monkeypatch.setenv("OCGO_TEST_KEY_2", "work_key")
-    secrets = Credentials.capture(settings)
-    assert secrets.get("OCGO_TEST_KEY") == "personal_key"
-    assert secrets.get("OCGO_TEST_KEY_2") == "work_key"
-    built = build_providers(settings, _storage(tmp_path).usage_providers, 5.0, secrets)
+    credentials = Credentials.capture(settings)
+    assert credentials.get("OCGO_TEST_KEY") == "personal_key"
+    assert credentials.get("OCGO_TEST_KEY_2") == "work_key"
+    built = build_providers(
+        settings, _storage(tmp_path).usage_providers, 5.0, credentials
+    )
     assert [type(p).__name__ for p in built] == [
         "OpenCodeGoUsageProvider",
         "OpenCodeGoUsageProvider",
@@ -1167,7 +1169,7 @@ async def test_two_entries_side_by_side(
         provider_id="ocgo-personal",
         label="OpenCode Go Personal",
         token_env="OCGO_TEST_KEY",
-        token_source=secrets.get,
+        token_source=credentials.get,
     )
     work = _provider(
         storage,
@@ -1175,7 +1177,7 @@ async def test_two_entries_side_by_side(
         provider_id="ocgo-work",
         label="OpenCode Go Work",
         token_env="OCGO_TEST_KEY_2",
-        token_source=secrets.get,
+        token_source=credentials.get,
     )
     try:
         assert (await personal.refresh(force=True)).ok_count == 1

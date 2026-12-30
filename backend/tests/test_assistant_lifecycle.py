@@ -19,6 +19,7 @@ from restore_harness import (
     stub_restores,
     until,
 )
+from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends import get_registry
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
@@ -146,7 +147,7 @@ async def test_an_import_that_hangs_holds_up_no_reset(
     await launches.finish(1)
     async with asyncio.timeout(5):
         await reset
-    attach.cancel()
+    await cancel_and_wait(attach)
 
     assert_one_assistant(runtime, "fresh-1", stopped={"assistant"})
 
@@ -161,29 +162,14 @@ async def test_a_terminate_during_a_reset_stops_the_new_thread(
     await settle()
     terminate = asyncio.create_task(runtime.terminate_assistant())
     await settle()
+    # The terminate waits its turn without stopping the current thread's restore.
+    assert not runtime.restores.pauses_delivery("assistant")
     await launches.finish(1)
     async with asyncio.timeout(5):
         _, summary = await asyncio.gather(reset, terminate)
 
     assert (summary.session_id, summary.status) == ("fresh-1", SessionStatus.EXITED)
     assert_one_assistant(runtime, "fresh-1", stopped={"assistant"})
-
-
-async def test_a_terminate_waiting_behind_a_reset_leaves_its_restore_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runtime = assistant_runtime(tmp_path, monkeypatch)
-    launches = Launches(runtime, monkeypatch)
-    reset = asyncio.create_task(runtime.reset_assistant())
-    await settle()
-    terminate = asyncio.create_task(runtime.terminate_assistant())
-    await settle()
-
-    assert not runtime.restores.pauses_delivery("assistant")
-
-    await launches.finish(1)
-    async with asyncio.timeout(5):
-        await asyncio.gather(reset, terminate)
 
 
 async def test_a_reset_that_fails_lets_the_next_one_run(

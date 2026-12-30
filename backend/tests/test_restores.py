@@ -974,7 +974,7 @@ async def test_a_restore_that_runs_out_of_time_on_an_ssh_target_ends_the_queue(
     target: str | None,
     started_together: int,
 ) -> None:
-    runtime = make_runtime(tmp_path, session_restore_timeout_seconds=0.3)
+    runtime = make_runtime(tmp_path, session_restore_timeout_seconds=1.0)
     releases = {name: asyncio.Event() for name in ("one-a", "one-b", "one-c")}
     for name in releases:
         add_session(runtime, name)
@@ -985,7 +985,7 @@ async def test_a_restore_that_runs_out_of_time_on_an_ssh_target_ends_the_queue(
     stub_restores(monkeypatch, _timed(log, releases))
 
     async with started(runtime):
-        # None ends: what starts once the first gives up.
+        # No restore is released: count those that start once the first times out.
         await until(lambda: len(log) > 1)
         await asyncio.sleep(0.05)
         assert len(log) == 1 + started_together

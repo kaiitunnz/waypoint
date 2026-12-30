@@ -322,20 +322,12 @@ def test_command_for_backend_local_injects_plugin_extra_env(tmp_path) -> None:
     assert command[cli_idx:] == ["claude", "--session-id", "abc"]
 
 
-def test_command_for_backend_local_only_unsets_credentials_when_plugin_has_no_env(
+def test_command_for_backend_local_omits_env_prefix_when_there_is_no_env(
     tmp_path,
 ) -> None:
-    """With no env of the plugin's or the session's, the ``env`` prefix only
-    keeps Waypoint's credentials out of the pane."""
     runtime, _, _ = make_runtime(tmp_path)
     command = runtime._command_for_backend("codex", ["resume", "abc"])
-    assert command == [
-        "env",
-        *("-u", "WAYPOINT_PASSWORD"),
-        *("-u", "WAYPOINT_TOKEN"),
-        *("-u", "WAYPOINT_TELEGRAM_BOT_TOKEN"),
-        *("codex", "resume", "abc"),
-    ]
+    assert command == ["codex", "resume", "abc"]
 
 
 def test_command_for_backend_refuses_a_missing_local_folder(tmp_path) -> None:

@@ -44,7 +44,6 @@ class NotificationService:
         self,
         settings: NotificationSettings,
         storage: Storage,
-        *,
         token_source: Callable[[str], str],
         suppression_reason: (
             Callable[[NotificationIntent], SuppressionReason | None] | None

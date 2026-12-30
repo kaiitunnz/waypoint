@@ -811,7 +811,6 @@ class ManagerManager:
                 and ticket.lead_restarts >= config.max_lead_restarts
             ):
                 continue
-            # Only this ticket's lead: loading every session takes much longer.
             session = (
                 self._storage.get_session(ticket.lead_session_id)
                 if ticket.lead_session_id is not None

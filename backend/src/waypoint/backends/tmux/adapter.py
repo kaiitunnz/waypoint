@@ -75,7 +75,7 @@ class TmuxTarget:
 
 class TmuxAdapter:
     def __init__(self, unset_env: Sequence[str] = ()) -> None:
-        # Names a new window of a managed session must not be handed.
+        # Names a managed session's panes must not be handed.
         self._unset_env = tuple(unset_env)
 
     async def start_managed_session(
@@ -84,6 +84,11 @@ class TmuxAdapter:
         cwd: str,
         command: list[str],
     ) -> TmuxTarget:
+        if self._unset_env:
+            # A server that was already running has its own environment, which
+            # a pane inherits. A name the command sets itself still reaches it.
+            flags = [flag for name in self._unset_env for flag in ("-u", name)]
+            command = ["env", *flags, *command]
         command_string = shlex.join(command)
         await self._run(
             "new-session",
@@ -94,9 +99,8 @@ class TmuxAdapter:
             cwd,
             command_string,
         )
-        # A server that was already running has its own environment, which a
-        # later window of this session would inherit. ``-r`` leaves the names
-        # out of this session's windows only; the person's own keep them.
+        # ``-r`` leaves the names out of this session's later windows; the
+        # person's own windows keep them.
         if self._unset_env:
             removals: list[str] = []
             for name in self._unset_env:

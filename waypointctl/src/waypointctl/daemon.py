@@ -17,7 +17,6 @@ from waypointctl.config import apply_dotenv, load_stack_config
 from waypointctl.control import ControlServer
 from waypointctl.operation import OperationBusy
 from waypointctl.paths import (
-    pid_file_for,
     resolve_waypoint_home,
     state_log_dir,
     state_run_dir,
@@ -251,8 +250,8 @@ def serve(home: Path) -> None:
     # Services started before a re-exec are still this process's children.
     inherited = [
         pid
-        for name in ("backend", "frontend", "frontend-preview")
-        if (pid := running_pid(pid_file_for(name)))
+        for service in server.stack.services
+        if (pid := running_pid(service.pid_path))
     ]
     try:
         while not (stop_requested or server.reexec_requested):

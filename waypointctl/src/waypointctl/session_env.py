@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from waypointctl.config import load_stack_config, read_dotenv
+from waypointctl.config import INSECURE_PASSWORDS, load_stack_config, read_dotenv
 
 # Any of these says the caller is inside an agent's session.
 _MARKERS = (
@@ -55,8 +55,6 @@ _YAML_PASSWORD = re.compile(
 )
 # Plain scalars that read as no value.
 _YAML_NULLS = frozenset({"null", "Null", "NULL", "~"})
-# The backend's password where none is set.
-_DEFAULT_PASSWORD = "change-me"
 
 
 def inside_session(env: Mapping[str, str]) -> bool:
@@ -67,12 +65,27 @@ def without_session_variables(env: Mapping[str, str]) -> dict[str, str]:
     return {key: value for key, value in env.items() if key not in SESSION_VARIABLES}
 
 
+def session_start_refusal(home: Path, env: Mapping[str, str]) -> str | None:
+    """Why a stack is not to be started from ``env``, or ``None`` when it may be.
+    A session does not inherit the password, so a stack started from inside one
+    must find it configured."""
+    if not inside_session(env):
+        return None
+    if password_configured(home, without_session_variables(env)):
+        return None
+    return (
+        "no password is configured: set WAYPOINT_PASSWORD in .env (or "
+        "waypoint.yaml), or run this from your own shell"
+    )
+
+
 def password_configured(home: Path, env: Mapping[str, str]) -> bool:
     """Whether a backend started for ``home`` from ``env`` gets a password of the
     person's own, from the environment, ``.env`` or its config file."""
     merged = {**env, **read_dotenv(home)}
-    if merged.get("WAYPOINT_PASSWORD") not in (None, "", _DEFAULT_PASSWORD):
-        return True
+    # A variable that is set decides alone, as the backend reads it.
+    if (password := merged.get("WAYPOINT_PASSWORD")) is not None:
+        return password not in INSECURE_PASSWORDS
     config = load_stack_config(home, merged).backend_config
     try:
         found = _YAML_PASSWORD.search(config.read_text(encoding="utf-8"))
@@ -80,4 +93,4 @@ def password_configured(home: Path, env: Mapping[str, str]) -> bool:
         return False
     if found is None or found[3] in _YAML_NULLS:
         return False
-    return (found[1] or found[2] or found[3]) != _DEFAULT_PASSWORD
+    return (found[1] or found[2] or found[3]) not in INSECURE_PASSWORDS

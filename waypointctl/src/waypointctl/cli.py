@@ -22,7 +22,6 @@ from waypointctl.client import (
     daemon_instance,
     ensure_daemon,
     live_daemon_pid,
-    require_password_for_session_start,
 )
 from waypointctl.config import StackConfig, apply_dotenv, load_stack_config
 from waypointctl.health import http_ok
@@ -36,7 +35,7 @@ from waypointctl.paths import (
 )
 from waypointctl.process import remove_pid_file, running_pid
 from waypointctl.protocol import DaemonResult
-from waypointctl.session_env import inside_session
+from waypointctl.session_env import inside_session, session_start_refusal
 from waypointctl.skills import run_skills_helper
 from waypointctl.stack import WaypointStack
 from waypointctl.tailscale import preflight_tailscale_command, run_tailscale_helper
@@ -517,11 +516,9 @@ def daemon_restart(ctx: typer.Context) -> None:
                 )
                 return
             # Checked before the old one stops, so a refusal leaves it running.
-            try:
-                require_password_for_session_start(home, os.environ)
-            except DaemonUnavailableError as exc:
-                typer.echo(f"not restarting waypointd: {exc}", err=True)
-                raise typer.Exit(code=1) from exc
+            if refusal := session_start_refusal(home, os.environ):
+                typer.echo(f"not restarting waypointd: {refusal}", err=True)
+                raise typer.Exit(code=1)
         os.kill(pid, signal.SIGTERM)
         if not _wait_for_daemon_stop(home):
             typer.echo(
@@ -613,13 +610,9 @@ def _run_in_process(home: Path, command: str, args: list[str]) -> None:
         or (command == "start" and running_pid(stack.backend.pid_path) is None)
     )
     # Checked before a restart stops anything.
-    if begins_backend:
-        if inside_session(os.environ):
-            try:
-                require_password_for_session_start(home, os.environ)
-            except DaemonUnavailableError as exc:
-                typer.echo(f"not running {command}: {exc}", err=True)
-                raise typer.Exit(code=1) from exc
+    if begins_backend and (refusal := session_start_refusal(home, os.environ)):
+        typer.echo(f"not running {command}: {refusal}", err=True)
+        raise typer.Exit(code=1)
 
     def log(stream: str, line: str) -> None:
         typer.echo(line, err=(stream == "stderr"))

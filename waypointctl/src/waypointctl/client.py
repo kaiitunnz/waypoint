@@ -5,7 +5,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 
 from waypointctl.paths import (
@@ -18,7 +18,7 @@ from waypointctl.process import check_pid_file, is_pid_running
 from waypointctl.protocol import DaemonRequest, DaemonResult
 from waypointctl.session_env import (
     inside_session,
-    password_configured,
+    session_start_refusal,
     without_session_variables,
 )
 
@@ -156,22 +156,13 @@ def live_daemon_pid() -> int | None:
     return pid if live else None
 
 
-def require_password_for_session_start(home: Path, env: Mapping[str, str]) -> None:
-    """A session does not inherit the password, so a stack started from inside
-    one must find it configured. Raises ``DaemonUnavailableError`` if not."""
-    if not password_configured(home, without_session_variables(env)):
-        raise DaemonUnavailableError(
-            "no password is configured: set WAYPOINT_PASSWORD in .env (or "
-            "waypoint.yaml), or run this from your own shell"
-        )
-
-
 def start_daemon(home: Path) -> None:
     log_path = waypoint_log_path()
     log_path.parent.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
+    if refusal := session_start_refusal(home, env):
+        raise DaemonUnavailableError(refusal)
     if inside_session(env):
-        require_password_for_session_start(home, env)
         kept = without_session_variables(env)
         dropped = ", ".join(sorted(set(env) - set(kept)))
         print(

@@ -1,5 +1,8 @@
 import os
+import shutil
+import tempfile
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from service_guard import ServiceGuard
@@ -55,3 +58,15 @@ def service_guard(
     yield guard
     if calls := guard.take():
         pytest.fail(f"the test tried to start a real service: {calls}")
+
+
+@pytest.fixture
+def state_dir(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    # AF_UNIX paths are capped at ~104 chars on macOS, so pytest's tmp_path
+    # can be too deep. Use a short root.
+    path = Path(tempfile.mkdtemp(prefix="wpctl-", dir="/tmp"))
+    monkeypatch.setenv("WAYPOINTCTL_STATE_DIR", str(path))
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)

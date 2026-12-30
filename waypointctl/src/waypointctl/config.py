@@ -7,6 +7,10 @@ from dotenv import dotenv_values
 from waypointctl.paths import resolve_state_dir
 from waypointctl.workspace import FrontendVariant, parse_variant
 
+# A blank or default password leaves the backend and the control console open to
+# whoever reaches them.
+INSECURE_PASSWORDS = frozenset({"", "change-me"})
+
 
 @dataclass(slots=True, frozen=True)
 class StackConfig:

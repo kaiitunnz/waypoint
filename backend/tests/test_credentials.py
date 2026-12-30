@@ -8,8 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 from waypoint.api import create_app
-from waypoint.auth import TokenStore
-from waypoint.cli_token import cli_token_path, ensure_cli_token, write_cli_token
+from waypoint.auth import TokenStore, ensure_cli_token
+from waypoint.cli_token import cli_token_path, write_cli_token
 from waypoint.credentials import Credentials
 from waypoint.runtime import SessionRuntime
 from waypoint.settings import NotificationSettings, Settings, TelegramChannelConfig
@@ -96,7 +96,7 @@ def test_the_token_file_is_kept_valid(tmp_path: Path) -> None:
 async def test_a_running_backend_restores_a_lost_token_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("waypoint.cli_token.CLI_TOKEN_CHECK_SECONDS", 0.05)
+    monkeypatch.setattr("waypoint.auth.CLI_TOKEN_CHECK_SECONDS", 0.05)
     settings = _settings(tmp_path)
     app = create_app(settings)
     path = cli_token_path(settings)

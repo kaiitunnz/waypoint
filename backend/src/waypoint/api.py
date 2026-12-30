@@ -33,7 +33,7 @@ from fastapi.responses import (
 from pydantic import TypeAdapter
 
 from waypoint.asyncio_tasks import cancel_and_wait
-from waypoint.auth import TokenStore, require_token
+from waypoint.auth import TokenStore, keep_cli_token, require_token
 from waypoint.backends import BackendRegistry
 from waypoint.backends.account_profiles import (
     backend_hosts_account_profiles,
@@ -52,7 +52,6 @@ from waypoint.backends.tmux.renderer import (
     SyncFrameTracker,
     make_renderer,
 )
-from waypoint.cli_token import keep_cli_token
 from waypoint.compression import JsonGZipMiddleware
 from waypoint.context_watch.api_models import (
     WatchActionResult,

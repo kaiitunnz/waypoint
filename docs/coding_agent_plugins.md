@@ -1116,8 +1116,7 @@ verification](pending_asks.md#call-verification)):
   whole as text. When the file changes while the card is open, the card is
   raised again, and a reply to the old one is refused.
 - A dialog on a pane too narrow for its heading to be read whole stays
-  unverified, as does, without the hook, a call Claude has not written to its
-  transcript while the dialog is up.
+  unverified.
 - A call Waypoint saw answered, by a reply, by its dialog giving way to another,
   or by an empty composer, is not named again. After a request answered while
   unverified, the first look that finds pending calls reading like it and made
@@ -1126,30 +1125,6 @@ verification](pending_asks.md#call-verification)):
 
 A reply presses the option's digit only while the pane still shows the request,
 and messages are typed only while the composer is drawn.
-
-#### The permission hook
-
-Every launch of a session loads a plugin named `waypoint-approvals` with
-`--plugin-dir`, which holds a `PermissionRequest` command hook. Claude lists it
-under `/plugin` and `/hooks`. The hook files each request's JSON and prints
-nothing, so it neither decides nor changes the dialog. Claude merges it with the
-person's own hooks, from their settings files and `--settings`, and the hook
-leaves those as they are. A launch adds it for Claude Code 2.1.0 or newer. An older
-CLI, an SSH host whose `claude --version` cannot be read, and a hook that cannot
-be written leave the session without it, and `disableAllHooks` or a managed-only
-hook policy silences it. Claude reads the hook at startup, and again on
-`/reload-plugins`.
-
-The plugin and the requests sit in
-`<data dir>/sessions/<session>/.waypoint-private/claude-hook/`, or in
-`~/.waypoint/.waypoint-private/claude-hook/<session>/` on an SSH session's host,
-readable by the user alone. A request can hold a command or a file's content.
-The workspace explorer never serves `.waypoint-private`. A launch keeps at most
-16 requests of 2 MiB each; they are removed once answered and when the pane
-stops, and the folder when the session is terminated or deleted. A request that
-cannot be read whole is left out together with the rest, and the transcript
-stands alone. A `PreToolUse` hook that rewrites a call leaves the transcript and
-the request disagreeing, so a dialog that both fit stays unverified.
 
 When Claude's safeguards flag a message, Claude Code either switches models by
 itself or opens a dialog: a "Model switch" popup the first time, and "Session
@@ -1283,6 +1258,29 @@ turn (the pane is back at the ready prompt), the way `claude_code` carries it
 on a denied tool, and emits a synthetic tool_result so the card resolves to
 answered. Cancelling that card sends nothing to the pane and marks the session
 idle when nothing else waits on the human.
+
+### The permission hook
+
+A `claude_tty` launch loads a plugin named `waypoint-approvals` with
+`--plugin-dir`, which holds a `PermissionRequest` command hook. Claude lists it
+under `/plugin` and `/hooks`. The hook files each request's JSON and prints
+nothing, so it neither decides nor changes the dialog. Claude runs it beside the
+person's own hooks, and their settings files and `--settings` stay as they are.
+A launch adds it for Claude Code 2.1.0 or newer. An older CLI, an SSH host whose
+`claude --version` cannot be read, and a hook that cannot be written leave the
+session without it, and `disableAllHooks` or a managed-only hook policy silences
+it. Claude reads the hook at startup, and again on `/reload-plugins`.
+
+The plugin and the requests sit in
+`<data dir>/sessions/<session>/.waypoint-private/claude-hook/`, or in
+`~/.waypoint/.waypoint-private/claude-hook/<session>/` on an SSH session's host,
+readable by the user alone. A request can hold a command or a file's content.
+The workspace explorer never serves `.waypoint-private`. A launch keeps at most
+16 requests of 2 MiB each; they are removed once answered and when the pane
+stops, and the folder when the session is terminated or deleted. A request that
+cannot be read whole is left out together with the rest, and the transcript
+stands alone. A `PreToolUse` hook that rewrites a call leaves the transcript and
+the request disagreeing, so a dialog that both fit stays unverified.
 
 ## The event envelope
 

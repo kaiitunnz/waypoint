@@ -74,7 +74,7 @@ whether they name the call a reply answers:
 
 | Field | Meaning |
 | --- | --- |
-| `call_verified` | `true`: the item is a pending call consistent with what the screen shows. An approval's `tool_name` and `tool_input` are the call's. A plan's `text` is the content of the plan file the screen names, and its ExitPlanMode call was found, which also completes a path the footer cuts short; Claude's "Exit plan mode?" dialog has no text, so its call alone verifies it. `false`: the item is not confirmed against a call, and what it shows may be partial or wrong |
+| `call_verified` | `true`: the item is a pending call consistent with what the screen shows. An approval's `tool_name` and `tool_input` are the call's; a plan's `text` is the content of the plan file the screen names. `false`: the item is not confirmed against a call, and what it shows may be partial or wrong |
 | `tool_use_id` | The matched call's id, where the transcript holds the call; null for a call verified from the permission hook alone |
 | `subagent` | The type or name of the Claude subagent asking, when the request is one's |
 
@@ -91,9 +91,8 @@ For `claude_tty`
   without that [hook](coding_agent_plugins.md#the-permission-hook) is verified
   from the transcript alone, which often lacks a main-thread call while its
   dialog is up.
-- A verified tool approval names a call that is consistent with everything the
-  dialog draws. Inputs the dialog does not draw, such as a Bash `timeout` or an
-  `Agent` prompt, are not compared with the screen.
+- Inputs the dialog does not draw, such as a Bash `timeout` or an `Agent`
+  prompt, are not compared with the screen.
 - A reply is refused with `400` when the terminal no longer shows the request,
   it cannot be confirmed there, or the file behind an edit's diff has changed,
   and the request on screen is raised as a new item.

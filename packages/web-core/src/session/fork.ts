@@ -1,36 +1,22 @@
-// What a fork of a session can keep, which messages it can be cut at, and what a fork's page says
-// of itself.
-import type { EventRecord, ForkOptions, SessionStatus } from "../types";
+// Where a fork of a session can start and end, the messages it can be cut at, and what a fork's
+// page says of itself.
+import type { EventRecord, ForkEnd, ForkOptions, ForkPoints, SessionStatus } from "../types";
 import { cardKindOf } from "./cardKind";
 
 const ORIGIN_METHOD = "waypoint.fork_origin";
 const SUMMARY_METHOD = "waypoint.fork_summary";
 const FAILED_METHOD = "waypoint.fork_failed";
+const COMPACT_COMMAND = "/compact";
 
-export type ForkChoice = "everything" | "through" | "compaction" | "summary" | "nothing";
+export type ForkStartChoice = "beginning" | "compaction" | "summary";
 
-export const FORK_CHOICE_LABELS: Record<ForkChoice, string> = {
-  everything: "Everything",
-  through: "Up to a message",
+export const FORK_START_LABELS: Record<ForkStartChoice, string> = {
+  beginning: "Beginning",
   compaction: "Last compaction",
   summary: "New summary",
-  nothing: "Nothing",
 };
 
-// The choices to list. Everything and nothing need nothing of the session.
-export function forkChoices(options: ForkOptions | null): ForkChoice[] {
-  return [
-    "everything",
-    ...(options?.through ? (["through"] as const) : []),
-    ...(options?.compaction ? (["compaction"] as const) : []),
-    ...(options?.summary ? (["summary"] as const) : []),
-    "nothing",
-  ];
-}
-
-export function defaultForkChoice(options: ForkOptions | null): ForkChoice {
-  return options?.compaction ? "compaction" : "everything";
-}
+export const FORK_END_NOW_LABEL = "Now";
 
 // The messages the agent never took, by the sequences its notes name.
 function neverTaken(events: EventRecord[]): Set<number> {
@@ -48,7 +34,7 @@ export type ForkableMessages = ReadonlySet<number>;
 
 // The sequences of the messages, the human's and the agent's, that a fork can be cut at.
 export function forkableMessages(events: EventRecord[], options: ForkOptions | null): ForkableMessages {
-  const from = options?.through?.from_sequence;
+  const from = options?.messages?.from_sequence;
   if (from === undefined) return new Set();
   const skipped = neverTaken(events);
   return new Set(
@@ -67,13 +53,68 @@ export interface ForkPoint {
   text: string;
 }
 
-// The human's messages a fork can be cut at, the newest first.
+// The human's messages a fork can be cut at, the newest first. A compaction command is not one:
+// the compaction stands for it.
 export function forkMessages(events: EventRecord[], options: ForkOptions | null): ForkPoint[] {
   const forkable = forkableMessages(events, options);
   return events
-    .filter((event) => forkable.has(event.sequence) && cardKindOf(event) === "user_message")
+    .filter((event) => forkable.has(event.sequence) && cardKindOf(event) === "user_message" && !isCompactCommand(event.text))
     .map(({ sequence, ts, text }) => ({ sequence, ts, text }))
     .reverse();
+}
+
+function isCompactCommand(text: string): boolean {
+  return text === COMPACT_COMMAND || text.startsWith(`${COMPACT_COMMAND} `);
+}
+
+export type ForkEndRow = { kind: "message"; point: ForkPoint } | { kind: "compaction"; at: string | null };
+
+// What a fork can end at besides now, the newest first, the compaction between the messages it
+// divides.
+export function forkEndRows(events: EventRecord[], options: ForkOptions | null): ForkEndRow[] {
+  const rows: ForkEndRow[] = forkMessages(events, options).map((point) => ({ kind: "message", point }));
+  const compaction = options?.compaction;
+  if (!compaction?.ends) return rows;
+  const older = rows.findIndex((row) => row.kind === "message" && !cameAfter(row.point.ts, compaction.at));
+  rows.splice(older < 0 ? rows.length : older, 0, { kind: "compaction", at: compaction.at });
+  return rows;
+}
+
+function cameAfter(ts: string, at: string | null): boolean {
+  return at !== null && Date.parse(ts) > Date.parse(at);
+}
+
+// The starts to list for a fork that ends at ``end``, ``null`` for now. The last compaction is
+// one only for an end after it.
+export function forkStartChoices(options: ForkOptions | null, end: ForkEnd | null, events: EventRecord[]): ForkStartChoice[] {
+  const compaction = options?.compaction;
+  let fromCompaction = Boolean(compaction);
+  if (compaction && end && end.kind !== "compaction") {
+    const message = events.find((event) => event.sequence === end.sequence);
+    fromCompaction = message !== undefined && cameAfter(message.ts, compaction.at);
+  }
+  return ["beginning", ...(fromCompaction ? (["compaction"] as const) : []), ...(options?.summary ? (["summary"] as const) : [])];
+}
+
+export function defaultForkStart(options: ForkOptions | null, end: ForkEnd | null, events: EventRecord[]): ForkStartChoice {
+  return forkStartChoices(options, end, events).includes("compaction") ? "compaction" : "beginning";
+}
+
+// The request's points; none is a fork of everything. ``focus`` goes only to a summary that
+// takes one.
+export function forkPoints(start: ForkStartChoice, end: ForkEnd | null, options: ForkOptions | null, focus = ""): ForkPoints | undefined {
+  const points: ForkPoints = {};
+  if (start === "compaction") points.start = { kind: "compaction" };
+  if (start === "summary") points.start = { kind: "summary", focus: options?.summary?.focus ? focus.trim() : "" };
+  if (end) points.end = end;
+  return points.start || points.end ? points : undefined;
+}
+
+// What a message's own menu asks for: its turn as the end ("through"), or the turns before it
+// ("before", to edit the message in a fork), starting where the dialog would.
+export function forkPointsAt(kind: "through" | "before", sequence: number, options: ForkOptions | null, events: EventRecord[]): ForkPoints | undefined {
+  const end: ForkEnd = { kind, sequence };
+  return forkPoints(defaultForkStart(options, end, events), end, options);
 }
 
 export type ForkNoteKind = "origin" | "summary" | "failed";

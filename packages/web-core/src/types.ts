@@ -237,17 +237,23 @@ export interface AssistantSettingsSource {
   listThreads: (backend: Backend, accountProfileId: string | null) => Promise<AssistantThreadOption[]>;
 }
 
-// What a fork keeps of a conversation; without one it keeps all of it. A cut ``before`` the
-// first turn keeps nothing.
-export type ForkKeep =
-  | { kind: "through" | "before"; sequence: number }
-  | { kind: "compaction" }
-  | { kind: "summary"; focus: string };
+// Where a fork's conversation starts, when that is not the beginning.
+export type ForkStart = { kind: "compaction" } | { kind: "summary"; focus: string };
 
-// What a session can be forked at besides everything and nothing; ``null`` where it cannot.
+// Where it ends, when that is not now.
+export type ForkEnd = { kind: "through"; sequence: number } | { kind: "before"; sequence: number } | { kind: "compaction" };
+
+export interface ForkPoints {
+  start?: ForkStart;
+  end?: ForkEnd;
+}
+
+// What a session offers besides the beginning and now; ``null`` is not offered.
 export interface ForkOptions {
-  through: { from_sequence: number } | null;
-  compaction: { at: string | null } | null;
+  // Messages can end the fork, from this event on.
+  messages: { from_sequence: number } | null;
+  // The last compaction, which can start a fork and may end one.
+  compaction: { at: string | null; ends: boolean } | null;
   summary: { focus: boolean } | null;
 }
 

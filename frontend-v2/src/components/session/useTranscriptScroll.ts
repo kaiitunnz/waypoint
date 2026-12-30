@@ -13,10 +13,10 @@ const fromEnd = (el: Element) => el.scrollHeight - el.clientHeight - el.scrollTo
 // How long after a cover lifts the saved place is reapplied while the view regains its height.
 const RESTORE_MS = 1500;
 
-// Longer than a smooth scroll to the end takes.
+// Longer than one aim of a jump takes to arrive.
 const JUMP_MS = 2000;
 
-// Whether a jump asked for at `jumpedAt` is still on its way.
+// Whether a jump last aimed at `jumpedAt` may still be on its way.
 const onItsWay = (jumpedAt: number) => performance.now() - jumpedAt < JUMP_MS;
 
 function scrollToEnd(el: Element) {
@@ -160,7 +160,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   const placed = useRef<(Placed & { height: number; top: number }) | null>(null);
   // The view's width as last observed.
   const width = useRef<number | null>(null);
-  // When a jump still on its way to the end was asked for. A reflow would stop it short.
+  // When a jump on its way to the end was last aimed. A reflow would stop it short.
   const jumpedAt = useRef(-Infinity);
   // The jump arrived, or the person took the view over.
   const endJump = useCallback(() => {
@@ -318,16 +318,13 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     const before = placed.current;
     // A piece can land between a change of width and the observer's call, laid out in the new width.
     const reflow = width.current !== null && reflowed(el, width.current);
+    const aim = !follow.current.following && onItsWay(jumpedAt.current);
     if (follow.current.following) {
       el.scrollTop = el.scrollHeight;
-    } else if (onItsWay(jumpedAt.current)) {
-      // A move back up that no scroll event has reported yet is the person's too.
-      if (before && el.scrollTop < before.top) endJump();
-      else {
-        // Holding the view would stop the jump, which goes on to the new end. Each new aim restarts the easing.
-        jumpedAt.current = performance.now();
-        scrollToEnd(el);
-      }
+    } else if (aim) {
+      // Holding the view would stop the jump, which goes on to the new end. Each new aim restarts the easing.
+      jumpedAt.current = performance.now();
+      scrollToEnd(el);
     } else if (before) {
       const shifted = el.scrollTop !== before.top;
       const held = reflow ? holdThroughReflow(el, before) : holdBy(el, before.anchors);
@@ -337,9 +334,10 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     }
     setFollow(moved(follow.current, el.scrollTop));
     firstKey.current = head;
-    // What was taken before a reflow is what to hold by until the observer has put the view back.
-    if (!reflow) remember();
-  }, [turns, jumps, remember, setFollow, endJump]);
+    // What was taken before a reflow is what to hold by until the observer has put the view back. During a
+    // jump the scroll events record, and recording here would hide from them a move back up.
+    if (!reflow && !aim) remember();
+  }, [turns, jumps, remember, setFollow]);
 
   useLayoutEffect(() => {
     const el = scroller.current;

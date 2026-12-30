@@ -1,0 +1,35 @@
+/* A square picture tile that opens the viewer: one cell of its own size, so a tall picture cannot
+   stretch it. */
+.face {
+  position: relative;
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--r);
+  background: var(--fill-quiet);
+  color: var(--muted);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* The tile's edge is drawn over the picture: a dimmed one has a layer of its own, which would paint over
+   an outline. */
+.face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.image {
+  grid-area: 1 / 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+}

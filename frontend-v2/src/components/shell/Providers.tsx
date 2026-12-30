@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { useKeyboardInsetVar } from "@waypoint/web-core/hooks/useKeyboardInsetVar";
 
+import { TextFileProvider } from "@/components/files/TextFileProvider";
 import { ToastProvider } from "@/components/ui/Toast";
 import { PictureViewerProvider } from "@/components/viewer/PictureViewerProvider";
 import { useToolColoursAttribute } from "@/lib/tool-colours";
@@ -17,8 +18,10 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <ToastProvider>
       <PictureViewerProvider>
-        <FileDropGuard />
-        <AuthGate>{children}</AuthGate>
+        <TextFileProvider>
+          <FileDropGuard />
+          <AuthGate>{children}</AuthGate>
+        </TextFileProvider>
       </PictureViewerProvider>
     </ToastProvider>
   );

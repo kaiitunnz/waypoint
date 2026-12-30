@@ -1,13 +1,15 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, type AnchorHTMLAttributes } from "react";
 
 import { attachmentUrl } from "@waypoint/web-core/api";
 import { filesSummary, formatFileSize, typeTag } from "@waypoint/web-core/attachments";
 import { useSessionFiles } from "@waypoint/web-core/hooks/useSessionFiles";
+import { attachmentPictures } from "@waypoint/web-core/pictures";
 import type { SessionAttachment } from "@waypoint/web-core/types";
 import { formatRelativeTime } from "@waypoint/web-core/usage";
 
+import { useTextFileLink } from "@/components/files/TextFileProvider";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Dialog } from "@/components/ui/Dialog";
@@ -15,7 +17,9 @@ import { FileName } from "@/components/ui/FileName";
 import { FileThumb } from "@/components/ui/FileThumb";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
+import { inPlaceLinkProps } from "@/components/ui/overlayTrigger";
 import { useToast } from "@/components/ui/Toast";
+import { pictureTriggerProps, useOpenPictures } from "@/components/viewer/PictureViewerProvider";
 
 import styles from "./SessionFilesDialog.module.css";
 
@@ -53,6 +57,9 @@ export function SessionFilesDialog({
   );
 
   const { toast } = useToast();
+  const textLink = useTextFileLink();
+  const openPictures = useOpenPictures();
+  const pictures = attachmentPictures(items ?? [], host, token, sessionId);
   const content = useRef<HTMLDivElement>(null);
   // A control about to go or be disabled hands its focus to a row's link, or to
   // the list when no row is left.
@@ -71,6 +78,12 @@ export function SessionFilesDialog({
       keepFocus(null);
       onDeleted(ids);
     }
+  }
+
+  // Link props for a file that opens in place; null for any other. `at` is its place among the pictures.
+  function viewLink(file: SessionAttachment, at: number): AnchorHTMLAttributes<HTMLAnchorElement> | null {
+    if (at >= 0) return inPlaceLinkProps(pictureTriggerProps, () => openPictures(pictures, at));
+    return textLink({ host, token, sessionId, attachmentId: file.id, name: file.filename });
   }
 
   const footer =
@@ -101,9 +114,11 @@ export function SessionFilesDialog({
             {(items ?? []).map((file) => {
               const url = attachmentUrl(host, token, sessionId, file.id);
               const added = referencedIds.has(file.id);
-              return (
-                <li key={file.id} className={styles.row}>
-                  <FileThumb className={styles.thumb} src={file.kind === "image" ? url : null} />
+              const at = pictures.findIndex((picture) => picture.key === file.id);
+              const view = viewLink(file, at);
+              const face = (
+                <>
+                  <FileThumb className={styles.thumb} src={pictures[at]?.thumbnailUrl ?? null} fallback={url} />
                   <span className={styles.text}>
                     <FileName name={file.filename} title={file.filename} className={styles.name} />
                     <span className={styles.meta}>
@@ -113,6 +128,17 @@ export function SessionFilesDialog({
                       <span>{formatRelativeTime(new Date(file.uploaded_at * 1000).toISOString())}</span>
                     </span>
                   </span>
+                </>
+              );
+              return (
+                <li key={file.id} className={styles.row}>
+                  {view ? (
+                    <a className={styles.main} href={url} target="_blank" rel="noreferrer" {...view}>
+                      {face}
+                    </a>
+                  ) : (
+                    <span className={styles.main}>{face}</span>
+                  )}
                   <IconButton
                     label={added ? `${file.filename} added to message` : `Add ${file.filename} to message`}
                     size="sm"

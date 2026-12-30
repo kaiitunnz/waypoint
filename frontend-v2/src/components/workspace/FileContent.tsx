@@ -1,46 +1,45 @@
 "use client";
 
-import { useCallback, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { WorkspaceFile } from "@waypoint/web-core/api";
-import { markdownAssetPath, previewKind } from "@waypoint/web-core/workspace/preview";
+import { previewKind } from "@waypoint/web-core/workspace/preview";
 
 import { Markdown } from "@/components/session/cards/Markdown";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { useImageTrigger } from "@/components/viewer/useImageTrigger";
 import { cx } from "@/lib/cx";
 
 import { CodeView } from "./CodeView";
 import styles from "./FileContent.module.css";
 import { NoPreview } from "./NoPreview";
 import { Toolbar } from "./Toolbar";
-import { useWorkspace } from "./WorkspaceProvider";
 
 interface FileContentProps {
-  file: WorkspaceFile;
+  file: Pick<WorkspaceFile, "path" | "content" | "binary" | "size">;
   rawUrl: string;
-  // Its size and when it was edited.
+  // What the toolbar says of the file.
   facts: ReactNode;
   // The Content | Diff toggle of a changed file.
-  lead: ReactNode;
+  lead?: ReactNode;
+  // Resolves a picture source in the file's own Markdown; without one, sources stay as written.
+  assetSrc?: (src: string) => string | undefined;
+  // A line about the text shown, under the toolbar.
+  notice?: ReactNode;
+  // Puts the scrolling body in the Tab order, where nothing else around it would scroll it by keyboard.
+  focusable?: boolean;
 }
 
 // Its view state (wrap, Markdown view, a failed image) starts over with the file, so the caller keys it
 // by file.
-export function FileContent({ file, rawUrl, facts, lead }: FileContentProps) {
+export function FileContent({ file, rawUrl, facts, lead, assetSrc, notice, focusable }: FileContentProps) {
   const [wrap, setWrap] = useState(false);
   const [markdown, setMarkdown] = useState<"rendered" | "source">("rendered");
   const [imageFailed, setImageFailed] = useState(false);
   const kind = previewKind(file, imageFailed);
-  const { rawUrlFor } = useWorkspace();
-  const assetSrc = useCallback(
-    (src: string) => {
-      const path = markdownAssetPath(file.path, src);
-      return path ? rawUrlFor(path) : undefined;
-    },
-    [file.path, rawUrlFor],
-  );
+  const picture = useImageTrigger(kind === "image" ? { url: rawUrl, name: file.path.slice(file.path.lastIndexOf("/") + 1) } : null);
 
   if (kind === "binary" || kind === "too-large" || kind === "image-error") {
     const label = kind === "binary" ? "Binary file" : kind === "too-large" ? "File too large to preview" : "Could not load image";
@@ -61,7 +60,7 @@ export function FileContent({ file, rawUrl, facts, lead }: FileContentProps) {
         </Toolbar>
         <div className={styles.image}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={rawUrl} alt={file.path} className={styles.img} onError={() => setImageFailed(true)} />
+          <img src={rawUrl} alt={file.path} className={styles.img} onError={() => setImageFailed(true)} {...picture} />
         </div>
       </>
     );
@@ -73,6 +72,7 @@ export function FileContent({ file, rawUrl, facts, lead }: FileContentProps) {
     </IconButton>
   );
   const content = file.content ?? "";
+  const tabIndex = focusable ? 0 : undefined;
 
   if (kind === "markdown") {
     return (
@@ -97,12 +97,13 @@ export function FileContent({ file, rawUrl, facts, lead }: FileContentProps) {
           {lead}
           {facts}
         </Toolbar>
+        {notice}
         {markdown === "rendered" ? (
-          <div className={styles.rendered}>
+          <div className={styles.rendered} tabIndex={tabIndex}>
             <Markdown text={content} imageSrc={assetSrc} />
           </div>
         ) : (
-          <CodeView content={content} path={file.path} wrap={wrap} />
+          <CodeView content={content} path={file.path} wrap={wrap} tabIndex={tabIndex} />
         )}
       </>
     );
@@ -114,7 +115,8 @@ export function FileContent({ file, rawUrl, facts, lead }: FileContentProps) {
         {lead}
         {facts}
       </Toolbar>
-      <CodeView content={content} path={file.path} wrap={wrap} />
+      {notice}
+      <CodeView content={content} path={file.path} wrap={wrap} tabIndex={tabIndex} />
     </>
   );
 }

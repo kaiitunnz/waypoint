@@ -25,7 +25,7 @@ export interface PreviewKindOptions {
 // What a workspace file previews as. The server sends no content for a binary file (NUL bytes) or
 // one over its size limit; an image is shown from its raw URL, so `imageFailed` is the page's
 // report that the URL did not load.
-export function previewKind(file: WorkspaceFile, imageFailed: boolean, { imageFirst = true }: PreviewKindOptions = {}): PreviewKind {
+export function previewKind(file: Pick<WorkspaceFile, "path" | "binary" | "content">, imageFailed: boolean, { imageFirst = true }: PreviewKindOptions = {}): PreviewKind {
   const image = isImagePath(file.path);
   if (image && imageFirst) return imageFailed ? "image-error" : "image";
   if (file.binary || file.content === null) return file.binary ? "binary" : "too-large";

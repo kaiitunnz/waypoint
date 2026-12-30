@@ -20,6 +20,9 @@ export interface TextFile {
 }
 
 const OpenContext = createContext<(file: TextFile) => void>(() => {});
+const IsOpenContext = createContext(false);
+
+export const useTextFileOpen = () => useContext(IsOpenContext);
 
 // The window's code is fetched on first use.
 const loadWindow = () => import("./TextFileWindow");
@@ -34,8 +37,10 @@ export function TextFileProvider({ children }: { children: ReactNode }) {
   const openFile = useCallback((file: TextFile) => open(loadWindow, ({ TextFileWindow }) => ({ Window: TextFileWindow, file })), [open]);
   return (
     <OpenContext.Provider value={openFile}>
-      {children}
-      {shown ? <shown.Window file={shown.file} onClose={close} /> : null}
+      <IsOpenContext.Provider value={shown !== null}>
+        {children}
+        {shown ? <shown.Window file={shown.file} onClose={close} /> : null}
+      </IsOpenContext.Provider>
     </OpenContext.Provider>
   );
 }

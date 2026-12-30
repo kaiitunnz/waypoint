@@ -83,13 +83,18 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
     });
   };
 
+  const saving = useRef(false);
   const download = () => {
+    if (saving.current) return;
+    saving.current = true;
     // Where the whole file is shown the page holds its bytes, so a share starts inside the tap.
     const shown = preview && !preview.binary && !preview.truncated ? preview : null;
     const bytes = shown ? new File([shown.content ?? ""], name, { type: shown.mime }) : undefined;
-    saveFile({ url: rawUrl, name, file: bytes, share: !pointer }).catch(() =>
-      toast({ message: "Couldn't download the file", tone: "error" }),
-    );
+    saveFile({ url: rawUrl, name, file: bytes, share: !pointer })
+      .catch(() => toast({ message: "Couldn't download the file", tone: "error" }))
+      .finally(() => {
+        saving.current = false;
+      });
   };
 
   const canCopy = preview ? !preview.binary : state.status === "loading";

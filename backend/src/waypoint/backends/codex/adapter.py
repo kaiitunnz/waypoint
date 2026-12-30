@@ -374,6 +374,7 @@ class CodexAppServerAdapter:
         custom_args: list[str] | None = None,
         config_overrides: list[str] | None = None,
         launch_env: dict[str, str] | None = None,
+        last_turn_id: str | None = None,
     ) -> str:
         effective_factory = _apply_codex_args(
             client_factory_override,
@@ -393,13 +394,36 @@ class CodexAppServerAdapter:
             fork_params["model"] = model
         if effort:
             fork_params["config"] = {"model_reasoning_effort": effort}
+        if last_turn_id:
+            fork_params["lastTurnId"] = last_turn_id
         forked = await self._open_thread(
             state, state.client.thread_fork, thread_id, fork_params
         )
+        if last_turn_id:
+            await self._require_cut(state, forked.thread.id, last_turn_id)
         state.thread_id = forked.thread.id
         state.model = model or getattr(forked, "model", None)
         self._start_notification_pump(state)
         return state.thread_id
+
+    async def _require_cut(
+        self, state: CodexSessionState, thread_id: str, last_turn_id: str
+    ) -> None:
+        """Fail, and archive the fork, unless it ends at ``last_turn_id``: an app
+        server that does not know the parameter forks the whole thread."""
+        read = await self._open_thread(state, state.client.thread_read, thread_id, True)
+        turns = read.thread.turns
+        if turns and turns[-1].id == last_turn_id:
+            return
+        with suppress(Exception):
+            await self._call_client(state, state.client.thread_archive, thread_id)
+        await self.terminate_session(state.session_id)
+        raise RuntimeError("Codex forked more of the conversation than was asked")
+
+    async def archive_thread(self, session_id: str) -> None:
+        """Archive the thread ``session_id`` runs, as a failed fork's."""
+        state = self._require_session(session_id)
+        await self._call_client(state, state.client.thread_archive, state.thread_id)
 
     async def register_rate_limit_probe(
         self,

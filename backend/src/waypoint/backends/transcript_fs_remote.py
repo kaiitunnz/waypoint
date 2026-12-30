@@ -189,6 +189,18 @@ class RemoteTranscriptFilesystem:
         offset = result.get("offset")
         return offset if isinstance(offset, int) else None
 
+    def last_compaction(self, path: str) -> str | None:
+        """The timestamp of the transcript's last compaction, or ``None`` without
+        one. Raises ``TranscriptUnavailableError`` when the host could not be
+        asked."""
+        result = self._run("last_compaction", path)
+        if "error" in result:
+            raise TranscriptUnavailableError(
+                f"remote compaction lookup failed: {result['error']}"
+            )
+        stamp = result.get("compaction")
+        return stamp if isinstance(stamp, str) else None
+
     def read_range(
         self, path: str, offset: int, limit: int
     ) -> RemoteRead | RemoteMissing | None:
@@ -251,6 +263,12 @@ class RemoteTranscriptFilesystem:
 
     def copy_file(self, src: str, dst: str, mode: int) -> None:
         self._mutate("copy_file", src, dst, str(mode))
+
+    def copy_prefix(self, src: str, dst: str, length: int) -> None:
+        self._mutate("copy_prefix", src, dst, str(length))
+
+    def remove(self, path: str) -> None:
+        self._mutate("remove", path)
 
     def expanduser(self, path: str) -> str:
         # Resolve ``~`` against the *remote* home (never the backend host's).

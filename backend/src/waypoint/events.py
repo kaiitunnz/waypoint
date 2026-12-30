@@ -7,6 +7,24 @@ from waypoint.schemas import EventKind, EventRecord
 # Set on an event that holds all of its item's events up to the sequence it names.
 # Clients replace what they hold of the item with it.
 WHOLE_ITEM_KEY = "whole_item_through"
+# On the note of a message the agent did not take: the message's sequence.
+NOT_DELIVERED_KEY = "not_delivered"
+# On the note of a command that did not run: the sequence of its message.
+USER_SHELL_REFUSED_KEY = "user_shell_refused"
+# On the note of a command that was sent but whose output the agent's stream does
+# not show: the sequence of its message.
+USER_SHELL_UNSEEN_KEY = "user_shell_unseen"
+# Metadata that names a sequence of the same session, which moves with it.
+SEQUENCE_REFERENCE_KEYS = (
+    WHOLE_ITEM_KEY,
+    NOT_DELIVERED_KEY,
+    USER_SHELL_REFUSED_KEY,
+    USER_SHELL_UNSEEN_KEY,
+)
+# The notes on a fork's page: where it came from, and the summary it keeps.
+FORK_ORIGIN_METHOD = "waypoint.fork_origin"
+FORK_SUMMARY_METHOD = "waypoint.fork_summary"
+FORK_FAILED_METHOD = "waypoint.fork_failed"
 # The kinds whose events a client coalesces by ``item_id``.
 ITEM_EVENT_KINDS = (EventKind.AGENT_OUTPUT, EventKind.TOOL_RESULT)
 

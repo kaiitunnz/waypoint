@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.base import (
     AgentLaunchContract,
+    ForkPlan,
     TerminalAppearance,
     TerminalAppearanceResolving,
 )
@@ -793,6 +794,7 @@ class TmuxPlugin:
         title: str,
         raw_log: Path,
         structured_log: Path,
+        plan: ForkPlan | None = None,
     ) -> SessionRecord:
         raise NotImplementedError
 

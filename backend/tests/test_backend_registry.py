@@ -137,6 +137,7 @@ class _StubPlugin:
         title: str,
         raw_log: Any,
         structured_log: Any,
+        plan: Any = None,
     ) -> Any:
         raise NotImplementedError
 
@@ -187,6 +188,7 @@ class _StubPlugin:
         title: str,
         raw_log: Any,
         structured_log: Any,
+        plan: Any = None,
     ) -> Any:
         raise NotImplementedError
 

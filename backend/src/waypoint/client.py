@@ -700,6 +700,13 @@ class WaypointClient:
         ).json()["session"]
         return data
 
+    def get_fork_options(self, session_id: str) -> dict[str, Any]:
+        """What a fork of the session can keep besides everything and nothing."""
+        data: dict[str, Any] = self._request(
+            "GET", f"/api/sessions/{session_id}/fork-options"
+        ).json()
+        return data
+
     def fork_session(
         self,
         session_id: str,
@@ -707,8 +714,11 @@ class WaypointClient:
         spawner_session_id: str | None = None,
         title: str | None = None,
         tags: dict[str, str] | None = None,
+        keep: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        return self._derive_session(session_id, "fork", spawner_session_id, title, tags)
+        return self._derive_session(
+            session_id, "fork", spawner_session_id, title, tags, keep
+        )
 
     def clone_session(
         self,
@@ -729,8 +739,11 @@ class WaypointClient:
         spawner_session_id: str | None,
         title: str | None,
         tags: dict[str, str] | None,
+        keep: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {}
+        if keep is not None:
+            body["keep"] = keep
         if spawner_session_id:
             body["spawner_session_id"] = spawner_session_id
         if title is not None:

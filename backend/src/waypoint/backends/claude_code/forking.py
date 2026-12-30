@@ -1,0 +1,300 @@
+"""Forking part of a Claude conversation, for both of Claude's interfaces.
+
+A cut is a copy of the transcript's first bytes, beside it under a new thread id,
+which either interface then resumes.
+"""
+
+import asyncio
+import posixpath
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from waypoint.backends.base import BackendPlugin, ForkPlan
+from waypoint.backends.claude_code.session_folder import launch_folder
+from waypoint.backends.claude_code.transcript_turns import (
+    ClaudeTranscript,
+    prompt_matches,
+    scan_transcript,
+)
+from waypoint.backends.claude_tty.byte_source import (
+    find_local_transcript,
+    resolve_remote_config_root,
+)
+from waypoint.backends.transcript_fs_remote import (
+    RemoteMissing,
+    RemoteRead,
+    RemoteTranscriptFilesystem,
+)
+from waypoint.backends.transcript_fs_remote_script import copy_prefix, last_compaction
+from waypoint.backends.transcripts import TranscriptUnavailableError
+from waypoint.fork_points import CompactionCommand, event_keys, map_events, refused
+from waypoint.launch_targets import SshLaunchTargetConfig
+from waypoint.schemas import (
+    EventRecord,
+    ForkCompaction,
+    ForkCompactionOption,
+    ForkOptions,
+    ForkThrough,
+    ForkThroughOption,
+    SessionRecord,
+    SessionStatus,
+)
+
+if TYPE_CHECKING:
+    from waypoint.runtime import SessionRuntime
+
+# In ``transport_state``: the first event of the conversation a ``/clear`` began.
+CONVERSATION_FROM_KEY = "conversation_from_sequence"
+_COMPACTION = CompactionCommand("/compact", "Context compacted")
+_REMOTE_CHUNK_BYTES = 4 * 1024 * 1024
+_RUNNING = frozenset(
+    {SessionStatus.RUNNING, SessionStatus.STARTING, SessionStatus.WAITING_INPUT}
+)
+
+
+@dataclass(frozen=True)
+class ClaudeCut:
+    """Where the transcript copy ends."""
+
+    length: int
+
+
+@dataclass(frozen=True)
+class TranscriptFile:
+    """A session's transcript, on this host or on its launch target."""
+
+    path: str
+    launch_target: SshLaunchTargetConfig | None
+
+    def lines(self) -> Iterator[bytes]:
+        if self.launch_target is None:
+            with Path(self.path).open("rb") as handle:
+                yield from handle
+            return
+        yield from _lines(self._remote_chunks())
+
+    def _remote_chunks(self) -> Iterator[bytes]:
+        assert self.launch_target is not None
+        fs = RemoteTranscriptFilesystem(self.launch_target)
+        offset = 0
+        while True:
+            read = fs.read_range(self.path, offset, _REMOTE_CHUNK_BYTES)
+            if isinstance(read, RemoteMissing) or read is None:
+                raise TranscriptUnavailableError("cannot read the remote transcript")
+            assert isinstance(read, RemoteRead)
+            if not read.data:
+                return
+            yield read.data
+            offset += len(read.data)
+
+    def last_compaction(self) -> str | None:
+        if self.launch_target is None:
+            return last_compaction(self.path)
+        return RemoteTranscriptFilesystem(self.launch_target).last_compaction(self.path)
+
+    def copy_as(self, thread_id: str, length: int) -> "TranscriptFile":
+        """Write the first ``length`` bytes as ``thread_id``'s transcript."""
+        if self.launch_target is None:
+            path = str(Path(self.path).parent / f"{thread_id}.jsonl")
+            copy_prefix(self.path, path, length)
+        else:
+            path = posixpath.join(posixpath.dirname(self.path), f"{thread_id}.jsonl")
+            RemoteTranscriptFilesystem(self.launch_target).copy_prefix(
+                self.path, path, length
+            )
+        return TranscriptFile(path, self.launch_target)
+
+    def remove(self) -> None:
+        if self.launch_target is None:
+            Path(self.path).unlink(missing_ok=True)
+        else:
+            RemoteTranscriptFilesystem(self.launch_target).remove(self.path)
+
+
+def locate_transcript(
+    runtime: "SessionRuntime",
+    session: SessionRecord,
+    plugin: BackendPlugin,
+    config_dir: str | None,
+) -> TranscriptFile | None:
+    """The transcript of the thread ``session`` runs. Blocking."""
+    thread_id = session.transport_state.get("thread_id")
+    if not isinstance(thread_id, str) or not thread_id:
+        return None
+    launch_target = (
+        runtime._find_launch_target(session.launch_target_id)
+        if session.launch_target_id
+        else None
+    )
+    if launch_target is None:
+        if session.launch_target_id:
+            return None
+        found = find_local_transcript(session.cwd, thread_id, config_dir)
+        return None if found is None else TranscriptFile(str(found), None)
+    fs = RemoteTranscriptFilesystem(launch_target)
+    root = resolve_remote_config_root(config_dir, launch_folder(session), fs)
+    matches = fs.glob_artifacts(session, plugin, root)
+    return TranscriptFile(matches[0], launch_target) if len(matches) == 1 else None
+
+
+async def fork_options(
+    runtime: "SessionRuntime",
+    session: SessionRecord,
+    plugin: BackendPlugin,
+    config_dir: str | None,
+) -> ForkOptions:
+    from_sequence = session.transport_state.get(CONVERSATION_FROM_KEY)
+    options = ForkOptions(
+        through=ForkThroughOption(
+            from_sequence=from_sequence if isinstance(from_sequence, int) else 1
+        )
+    )
+    try:
+        stamp = await asyncio.to_thread(
+            _last_compaction, runtime, session, plugin, config_dir
+        )
+    except (OSError, TranscriptUnavailableError):
+        return options
+    if stamp is not None:
+        options.compaction = ForkCompactionOption(at=stamp or None)
+    return options
+
+
+def _last_compaction(
+    runtime: "SessionRuntime",
+    session: SessionRecord,
+    plugin: BackendPlugin,
+    config_dir: str | None,
+) -> str | None:
+    transcript = locate_transcript(runtime, session, plugin, config_dir)
+    return None if transcript is None else transcript.last_compaction()
+
+
+def _claude_keys(event: EventRecord) -> Iterable[str]:
+    yield from event_keys(event)
+    notification = event.metadata.get("task_notification")
+    if isinstance(notification, dict) and isinstance(
+        found := notification.get("id"), str
+    ):
+        yield found
+
+
+async def plan_fork(
+    runtime: "SessionRuntime",
+    session: SessionRecord,
+    keep: ForkThrough | ForkCompaction,
+    plugin: BackendPlugin,
+    config_dir: str | None,
+) -> ForkPlan:
+    return await asyncio.to_thread(_plan, runtime, session, keep, plugin, config_dir)
+
+
+def _plan(
+    runtime: "SessionRuntime",
+    session: SessionRecord,
+    keep: ForkThrough | ForkCompaction,
+    plugin: BackendPlugin,
+    config_dir: str | None,
+) -> ForkPlan:
+    scanned = _scan(runtime, session, plugin, config_dir)
+    if scanned is None:
+        raise refused("the conversation's transcript cannot be read")
+    turn_map = map_events(
+        runtime.storage.list_events(session.id),
+        scanned.turns,
+        compaction=_COMPACTION,
+        matches=prompt_matches,
+        keys_of=_claude_keys,
+    )
+    if isinstance(keep, ForkThrough):
+        running = session.status in _RUNNING and not session.awaiting_answer
+        positions, turn = turn_map.keep_through(keep.sequence, running=running)
+        return ForkPlan(
+            kind="through",
+            sequences=turn_map.sequences(positions),
+            cut=ClaudeCut(scanned.ends[turn]),
+            through_message=turn_map.opening_message(turn, positions),
+        )
+    if not scanned.compactions:
+        raise refused("the conversation has no compaction to fork from")
+    compaction = scanned.compactions[-1]
+    positions = turn_map.kept_tail(
+        compaction.kept, compaction.kept_prompts, prompt_matches
+    )
+    return ForkPlan(
+        kind="compaction",
+        sequences=turn_map.sequences(positions),
+        cut=ClaudeCut(compaction.end),
+        summary=compaction.summary,
+        compacted_at=compaction.at,
+    )
+
+
+def _scan(
+    runtime: "SessionRuntime",
+    session: SessionRecord,
+    plugin: BackendPlugin,
+    config_dir: str | None,
+) -> ClaudeTranscript | None:
+    try:
+        transcript = locate_transcript(runtime, session, plugin, config_dir)
+        return None if transcript is None else scan_transcript(transcript.lines())
+    except (OSError, TranscriptUnavailableError):
+        return None
+
+
+async def compaction_summary(
+    runtime: "SessionRuntime",
+    session: SessionRecord,
+    plugin: BackendPlugin,
+    config_dir: str | None,
+) -> str | None:
+    scanned = await asyncio.to_thread(_scan, runtime, session, plugin, config_dir)
+    if scanned is None or not scanned.compactions:
+        return None
+    return scanned.compactions[-1].summary
+
+
+async def write_cut(
+    runtime: "SessionRuntime",
+    session: SessionRecord,
+    plugin: BackendPlugin,
+    config_dir: str | None,
+    thread_id: str,
+    cut: ClaudeCut,
+) -> TranscriptFile:
+    """Write ``thread_id``'s transcript as ``session``'s up to ``cut``. A copy
+    that was begun is removed if the call is cancelled."""
+
+    def write() -> TranscriptFile:
+        transcript = locate_transcript(runtime, session, plugin, config_dir)
+        if transcript is None:
+            raise TranscriptUnavailableError("the conversation's transcript is gone")
+        return transcript.copy_as(thread_id, cut.length)
+
+    writing = asyncio.ensure_future(asyncio.to_thread(write))
+    try:
+        return await asyncio.shield(writing)
+    except asyncio.CancelledError:
+        copy = await writing
+        await asyncio.to_thread(copy.remove)
+        raise
+
+
+def carried_state(session: SessionRecord) -> dict[str, int]:
+    """What a cut fork keeps of where its conversation began."""
+    value = session.transport_state.get(CONVERSATION_FROM_KEY)
+    return {CONVERSATION_FROM_KEY: value} if isinstance(value, int) else {}
+
+
+def _lines(chunks: Iterable[bytes]) -> Iterator[bytes]:
+    rest = b""
+    for chunk in chunks:
+        pieces = (rest + chunk).split(b"\n")
+        rest = pieces.pop()
+        for piece in pieces:
+            yield piece + b"\n"
+    if rest:
+        yield rest

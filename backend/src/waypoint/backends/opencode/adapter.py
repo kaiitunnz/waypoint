@@ -1456,11 +1456,15 @@ class OpenCodeAdapter:
         session_id: str,
         source_id: str,
         permissions: list[dict[str, str]],
+        before: str | None = None,
     ) -> str:
         await self.start()
         client = self._require_client()
         try:
-            data = await client.post(f"/api/session/{source_id}/fork", json_data={})
+            data = await client.post(
+                f"/api/session/{_path_id(source_id)}/fork",
+                json_data={"before": before} if before else {},
+            )
             info = data["data"]
             opencode_session_id = str(info["id"])
             async with self._ruleset_lock:

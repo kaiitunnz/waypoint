@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from waypoint.backends.base import (
     ConfigDirReadiness,
     DefaultLaunchContract,
+    ForkPlan,
     PendingPlanApproval,
     StreamMark,
     config_dir_for,
@@ -37,6 +38,7 @@ from waypoint.backends.capabilities import (
     ModelSource,
     SlashCommandSpec,
 )
+from waypoint.backends.codex import forking
 from waypoint.backends.codex.adapter import (
     ClientFactory,
     CodexAppServerAdapter,
@@ -44,6 +46,7 @@ from waypoint.backends.codex.adapter import (
     default_client_factory,
 )
 from waypoint.backends.codex.event_registry import stream_mark
+from waypoint.backends.codex.forking import CodexCut, CodexVersions
 from waypoint.backends.codex.history import (
     subagent_report_sources,
     turns_to_events,
@@ -83,13 +86,20 @@ from waypoint.backends.plugin_config import (
     PluginLaunchTargetConfig,
 )
 from waypoint.backends.tmux.plugin import TmuxPlugin
+from waypoint.fork_points import CompactionCommand, map_events, refused
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig, _resolve_local_binary
 from waypoint.questions import QuestionDecline, QuestionLiveness
 from waypoint.schemas import (
     CommandCompletion,
     CompletionDispatch,
+    EventKind,
     EventRecord,
+    ForkCompaction,
+    ForkCompactionOption,
+    ForkOptions,
+    ForkThrough,
+    ForkThroughOption,
     LaunchMode,
     SessionCreateRequest,
     SessionInputRequest,
@@ -178,6 +188,7 @@ class CodexPlugin(DefaultLaunchContract):
     id = "codex"
     transport_id = "codex_app_server"
     compact_command = "/compact"
+    compact_takes_focus = False
     compaction_note = "Context compacted"
     self_compact_allow_rule: str | None = None
     # Driven over its native App Server adapter by default, or the generic
@@ -201,6 +212,7 @@ class CodexPlugin(DefaultLaunchContract):
         supports_thread_import=True,
         supports_thread_delete=True,
         supports_fork=True,
+        fork_keeps=("through", "compaction"),
         supports_plan_approval=True,
         supports_slash_compact=True,
         supports_approval_note=False,
@@ -235,6 +247,7 @@ class CodexPlugin(DefaultLaunchContract):
 
     def __init__(self) -> None:
         self.adapter: CodexAppServerAdapter | None = None
+        self._versions = CodexVersions()
 
     def transport_view(self, runtime: "SessionRuntime") -> TransportAdapter:
         # Lazy to avoid the same import-cycle pattern documented in
@@ -1050,6 +1063,7 @@ class CodexPlugin(DefaultLaunchContract):
         title: str,
         raw_log: Path,
         structured_log: Path,
+        plan: ForkPlan | None = None,
     ) -> SessionRecord:
         thread_id = session.transport_state.get("thread_id")
         if not thread_id:
@@ -1057,6 +1071,7 @@ class CodexPlugin(DefaultLaunchContract):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="codex session has no thread id to fork from",
             )
+        cut = plan.cut if plan is not None else None
 
         if (
             session.launch_target_id
@@ -1094,6 +1109,7 @@ class CodexPlugin(DefaultLaunchContract):
                 custom_args=effective_cli_args,
                 config_overrides=effective_config_overrides,
                 launch_env=process_env,
+                **({"last_turn_id": cut.turn_id} if isinstance(cut, CodexCut) else {}),
             )
         except Exception as exc:  # noqa: BLE001
             log.exception(
@@ -1141,21 +1157,158 @@ class CodexPlugin(DefaultLaunchContract):
             account_profile_id=session.account_profile_id,
             account_profile_label=session.account_profile_label,
         )
-        runtime.storage.create_session(new_session)
-        await runtime.clone_transcript(session.id, new_session_id)
-        await self._register_rate_limit_probe(
-            runtime,
-            new_session_id,
-            session.cwd,
-            runtime._find_launch_target(session.launch_target_id),
-        )
-        await runtime._record_system_event(
-            new_session_id,
-            self.format_restore_message(runtime, session.cwd, session.launch_target_id)
-            + f" (forked from {session.title or session.id})",
-            status=SessionStatus.IDLE,
-        )
+        try:
+            runtime.storage.create_session(new_session)
+            await runtime.clone_transcript(session.id, new_session_id, plan)
+            await self._register_rate_limit_probe(
+                runtime,
+                new_session_id,
+                session.cwd,
+                runtime._find_launch_target(session.launch_target_id),
+            )
+            await runtime.record_fork_note(
+                new_session_id,
+                session,
+                self.format_restore_message(
+                    runtime, session.cwd, session.launch_target_id
+                )
+                + f" (forked from {session.title or session.id})",
+                plan,
+            )
+        except BaseException:
+            adapter = self._require_adapter()
+            with suppress(Exception):
+                await adapter.archive_thread(new_session_id)
+            await adapter.terminate_session(new_session_id)
+            raise
         return runtime.get_session(new_session_id)
+
+    async def fork_options(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> ForkOptions:
+        if not await self._takes_a_cut(runtime, session):
+            return ForkOptions()
+        options = ForkOptions(through=ForkThroughOption(from_sequence=1))
+        compacted = await asyncio.to_thread(
+            self._compaction_ending_a_turn, runtime, session.id
+        )
+        if compacted is not None:
+            options.compaction = ForkCompactionOption(at=compacted)
+        return options
+
+    async def plan_fork(
+        self,
+        runtime: "SessionRuntime",
+        session: SessionRecord,
+        keep: ForkThrough | ForkCompaction,
+    ) -> ForkPlan:
+        if not await self._takes_a_cut(runtime, session):
+            raise refused(
+                "this Codex forks only the whole thread; forking part of it needs "
+                "0.143.0 or newer"
+            )
+        thread = await self._read_session_thread(runtime, session, include_turns=True)
+        turns = thread.turns
+        if isinstance(keep, ForkCompaction):
+            index = forking.compaction_ending_a_turn(turns)
+            if index is None:
+                raise refused("no compaction ends a turn to fork from")
+            launch_target = runtime._find_launch_target(session.launch_target_id)
+            summary = await asyncio.to_thread(
+                forking.read_summary, str(thread.path), launch_target
+            )
+            started = turns[index].started_at
+            return ForkPlan(
+                kind="compaction",
+                cut=CodexCut(turns[index].id),
+                summary=summary,
+                compacted_at=datetime.fromtimestamp(started, UTC) if started else None,
+            )
+        events = await asyncio.to_thread(runtime.storage.list_events, session.id)
+        turn_map = map_events(
+            events,
+            forking.agent_turns(turns),
+            compaction=CompactionCommand(self.compact_command, self.compaction_note),
+            keys_of=forking.codex_keys,
+        )
+        positions, turn = turn_map.keep_through(
+            keep.sequence, running=forking.is_running(turns)
+        )
+        return ForkPlan(
+            kind="through",
+            sequences=turn_map.sequences(positions),
+            cut=CodexCut(turns[turn].id),
+            through_message=turn_map.opening_message(turn, positions),
+        )
+
+    async def compaction_summary(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> str | None:
+        thread = await self._read_session_thread(runtime, session, include_turns=False)
+        if not thread.path:
+            return None
+        launch_target = runtime._find_launch_target(session.launch_target_id)
+        return await asyncio.to_thread(
+            forking.read_summary, str(thread.path), launch_target
+        )
+
+    async def _read_session_thread(
+        self,
+        runtime: "SessionRuntime",
+        session: SessionRecord,
+        *,
+        include_turns: bool,
+    ) -> Any:
+        thread_id = session.transport_state.get("thread_id")
+        if not thread_id:
+            raise refused("the session has no Codex thread")
+        return await self._read_thread(
+            runtime,
+            thread_id,
+            session.launch_target_id,
+            include_turns=include_turns,
+            launch_env=session.launch_env,
+        )
+
+    async def _takes_a_cut(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> bool:
+        launch_target = None
+        if session.launch_target_id:
+            launch_target = runtime._find_launch_target(session.launch_target_id)
+            if launch_target is None:
+                return False
+            return await self._versions.takes_a_cut(
+                None,
+                launch_target,
+                launch_target.remote_bin_for(self.id, self.capabilities.cli_binary),
+            )
+        configured = self._config(runtime).local_bin
+        try:
+            local_bin = _resolve_local_binary(configured) if configured else None
+        except FileNotFoundError:
+            return False
+        return await self._versions.takes_a_cut(local_bin, None, None)
+
+    def _compaction_ending_a_turn(
+        self, runtime: "SessionRuntime", session_id: str
+    ) -> datetime | None:
+        """When the last compaction ran, if it ended its turn, from the events."""
+        events = runtime.storage.list_events(session_id)
+        for position in range(len(events) - 1, -1, -1):
+            event = events[position]
+            if event.kind != EventKind.SYSTEM_NOTE or not event.text.startswith(
+                self.compaction_note
+            ):
+                continue
+            turn_ids = set(forking.codex_keys(event))
+            went_on = any(
+                later.kind in {EventKind.AGENT_OUTPUT, EventKind.TOOL_CALL}
+                and turn_ids.intersection(forking.codex_keys(later))
+                for later in events[position + 1 :]
+            )
+            return None if went_on else event.ts
+        return None
 
     async def restore_session(
         self, runtime: "SessionRuntime", session: SessionRecord

@@ -19,6 +19,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from waypoint.context_watch.store import ContextWatchStore
 from waypoint.events import (
     ITEM_EVENT_KINDS,
+    SEQUENCE_REFERENCE_KEYS,
     WHOLE_ITEM_KEY,
     merge_item_rows,
     metadata_item_id,
@@ -790,6 +791,7 @@ class Storage:
         )
         self._ensure_column("sessions", "focus", "INTEGER NOT NULL DEFAULT 0")
         self._ensure_column("sessions", "awaiting_answer", "INTEGER NOT NULL DEFAULT 0")
+        self._ensure_column("sessions", "pending_summary", "TEXT")
         self._ensure_column("sessions", "task_dock_dismissed_sequence", "INTEGER")
         self._ensure_column("sessions", "read_at", "TEXT")
         # The session's newest task-list event, kept by a trigger so that rows from
@@ -2475,33 +2477,119 @@ class Storage:
         return event.model_copy(update={"id": int(last_id)})
 
     @_synchronized
-    def clone_events(self, source_session_id: str, target_session_id: str) -> int:
-        """Bulk-copy all events from source to target, reassigning session_id.
-
-        Returns the number of rows inserted.
+    def clone_events(
+        self,
+        source_session_id: str,
+        target_session_id: str,
+        sequences: Collection[int] | None = None,
+        preamble: Sequence[EventRecord] = (),
+    ) -> int:
+        """Copy the source's events to the target, all of them or those at
+        ``sequences``, with ``preamble`` numbered before the first, in one
+        transaction. Returns the number of rows the target holds.
         """
-        self.connection.execute(
-            """
-            INSERT INTO events (session_id, ts, kind, text, metadata, sequence)
-            SELECT ?, ts, kind, text, metadata, sequence
-            FROM events
-            WHERE session_id = ?
-            ORDER BY sequence ASC, id ASC
-            """,
-            (target_session_id, source_session_id),
-        )
-        self.connection.execute(
-            """
-            UPDATE sessions
-            SET sequence_floor = (SELECT sequence_floor FROM sessions WHERE id = ?)
-            WHERE id = ?
-            """,
-            (source_session_id, target_session_id),
-        )
-        self.connection.commit()
+        where = "session_id = ?"
+        params: list[Any] = [source_session_id]
+        if sequences is not None:
+            where += " AND sequence IN (SELECT value FROM json_each(?))"
+            params.append(json.dumps(sorted(sequences)))
+        first = self.connection.execute(
+            f"SELECT MIN(sequence) FROM events WHERE {where}", params
+        ).fetchone()[0]
+        # Room below the first copy for the preamble.
+        shift = 0 if first is None else max(0, len(preamble) + 1 - first)
+        with self.connection:
+            if shift:
+                self._copy_shifted(where, params, target_session_id, shift)
+            else:
+                self.connection.execute(
+                    f"""
+                    INSERT INTO events
+                        (session_id, ts, kind, text, metadata, sequence)
+                    SELECT ?, ts, kind, text, metadata, sequence
+                    FROM events
+                    WHERE {where}
+                    ORDER BY sequence ASC, id ASC
+                    """,
+                    [target_session_id, *params],
+                )
+            start = 1 if first is None else first + shift - len(preamble)
+            for offset, event in enumerate(preamble):
+                self._insert_event(
+                    event.model_copy(
+                        update={
+                            "session_id": target_session_id,
+                            "sequence": start + offset,
+                        }
+                    )
+                )
+            self.connection.execute(
+                """
+                UPDATE sessions
+                SET sequence_floor = (
+                    SELECT sequence_floor + ? FROM sessions WHERE id = ?
+                )
+                WHERE id = ?
+                """,
+                (shift, source_session_id, target_session_id),
+            )
         return self.connection.execute(
             "SELECT COUNT(*) FROM events WHERE session_id = ?", (target_session_id,)
         ).fetchone()[0]
+
+    @_synchronized
+    def rename_item_ids(self, session_id: str, renamed: Mapping[str, str]) -> None:
+        """Give the session's events whose item id is, or starts, an id in
+        ``renamed`` the new one, keeping what follows its first ``:``."""
+        updates: list[tuple[str, int]] = []
+        rows = self.connection.execute(
+            "SELECT id, metadata FROM events WHERE session_id = ?", (session_id,)
+        ).fetchall()
+        for row in rows:
+            metadata = json.loads(row["metadata"])
+            if not isinstance(item_id := metadata.get("item_id"), str):
+                continue
+            head, separator, rest = item_id.partition(":")
+            if (new := renamed.get(head)) is None:
+                continue
+            metadata["item_id"] = f"{new}{separator}{rest}"
+            updates.append((json.dumps(metadata), row["id"]))
+        with self.connection:
+            self.connection.executemany(
+                "UPDATE events SET metadata = ? WHERE id = ?", updates
+            )
+
+    def _copy_shifted(
+        self, where: str, params: list[Any], target_session_id: str, shift: int
+    ) -> None:
+        rows = self.connection.execute(
+            f"SELECT ts, kind, text, metadata, sequence FROM events WHERE {where} "
+            "ORDER BY sequence ASC, id ASC",
+            params,
+        ).fetchall()
+        copies: list[tuple[str, str, str, str, str, int]] = []
+        for row in rows:
+            metadata = json.loads(row["metadata"])
+            for key in SEQUENCE_REFERENCE_KEYS:
+                if isinstance(value := metadata.get(key), int):
+                    metadata[key] = value + shift
+            copies.append(
+                (
+                    target_session_id,
+                    row["ts"],
+                    row["kind"],
+                    row["text"],
+                    json.dumps(metadata),
+                    row["sequence"] + shift,
+                )
+            )
+        self.connection.executemany(
+            """
+            INSERT INTO events (session_id, ts, kind, text, metadata, sequence)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            copies,
+        )
 
     @_synchronized
     def seed_events(
@@ -4444,6 +4532,8 @@ class Storage:
         payload["context_watch"] = self.context_watches.summaries.get(payload["id"])
         payload["focus"] = bool(payload.get("focus", 0))
         payload["awaiting_answer"] = bool(payload.get("awaiting_answer", 0))
+        raw_summary = payload.get("pending_summary")
+        payload["pending_summary"] = json.loads(raw_summary) if raw_summary else None
         payload["launch_mode"] = payload.get("launch_mode") or "auto"
         raw_state = payload.pop("transport_state", None) or "{}"
         try:

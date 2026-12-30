@@ -24,6 +24,7 @@ class Compaction:
     command: str
     note: str
     allow_rule: str | None
+    takes_focus: bool
     transport: CompactionTransport
 
 
@@ -43,5 +44,6 @@ def resolve_compaction(
         agent.compact_command,
         agent.compaction_note,
         agent.self_compact_allow_rule,
+        agent.compact_takes_focus,
         transport,
     )

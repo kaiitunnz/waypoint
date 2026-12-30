@@ -9,7 +9,7 @@ import shutil
 import threading
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +31,7 @@ _DEFAULT_MIME = "application/octet-stream"
 _IMAGE_MIME_PREFIX = "image/"
 # Index of ids referenced by a sent message; its stem isn't a uuid so it's
 # transparent to entries()/sweep, which only consider sidecars.
+_LISTING_HEADING = "Attached files:"
 _SENT_INDEX = "_sent.json"
 # Index of ids the user explicitly pinned to survive the orphan sweep even
 # without being sent. Same transparent-to-sidecars shape as _SENT_INDEX.
@@ -139,9 +140,17 @@ def pane_attachment_segments(
     return [(_with_listing(text, [*files, ""]), False), (images, True)]
 
 
+def without_listing(text: str) -> str:
+    """``text`` as typed, without the attachment listing added to it."""
+    head = f"{_LISTING_HEADING}\n"
+    if text.startswith(head):
+        return ""
+    return text.split(f"\n\n{head}", 1)[0]
+
+
 def _with_listing(text: str, entries: list[str]) -> str:
     listing = "\n".join(f"- {entry}" for entry in entries)
-    block = f"Attached files:\n{listing}"
+    block = f"{_LISTING_HEADING}\n{listing}"
     return f"{text}\n\n{block}" if text else block
 
 
@@ -461,17 +470,24 @@ class AttachmentStore:
             return None
         return target if write_thumbnail(source, target, size) else None
 
-    def copy_session(self, source_session_id: str, target_session_id: str) -> None:
-        """Copy every attachment of one session into another under the same ids, so
-        that events cloned between them keep their files. One that cannot be copied
-        is left out. Blocking."""
+    def copy_session(
+        self,
+        source_session_id: str,
+        target_session_id: str,
+        only: Collection[str] | None = None,
+    ) -> None:
+        """Copy the attachments of one session into another under the same ids, so
+        that events cloned between them keep their files: all of them, or those in
+        ``only``. One that cannot be copied is left out. Blocking."""
         source = self._session_dir(source_session_id)
         target = self._session_dir(target_session_id)
         for sidecar in [
             *source.glob("*.json"),
             *source.glob(f"{_PICTURES_DIR}/*.json"),
         ]:
-            if not _is_sidecar(sidecar):
+            if not _is_sidecar(sidecar) or (
+                only is not None and sidecar.stem not in only
+            ):
                 continue
             try:
                 raw = json.loads(sidecar.read_text(encoding="utf-8"))
@@ -484,10 +500,11 @@ class AttachmentStore:
             except (OSError, ValueError):
                 log.warning("cannot copy attachment %s", sidecar, exc_info=True)
         for index_name in (_SENT_INDEX, _PINNED_INDEX):
+            held = self._read_id_index(source, index_name)
             self._add_to_index(
                 target_session_id,
                 index_name,
-                sorted(self._read_id_index(source, index_name)),
+                sorted(held if only is None else held.intersection(only)),
             )
 
     def entries(self, session_id: str) -> list[tuple[AttachmentSpec, float]]:

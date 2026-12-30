@@ -11,6 +11,7 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationInfo,
+    computed_field,
 )
 
 from waypoint.launch_env import LaunchEnv
@@ -591,6 +592,18 @@ class UsageDashboardResponse(BaseModel):
 AWAITING_ANSWER_KEY = "awaiting_answer"
 
 
+class PendingSummary(BaseModel):
+    """A fork waiting for the compaction that makes the summary it keeps. Its
+    sends wait until then."""
+
+    source_title: str
+    # The message that asks for the compaction.
+    command: str
+    requested_at: datetime
+    # Whether the command reached the agent.
+    delivered: bool = False
+
+
 class SessionRecord(BaseModel):
     id: str
     backend: BackendId
@@ -627,6 +640,7 @@ class SessionRecord(BaseModel):
     # Focus holds agent sends, scheduled firings, and board/inbox wakes as
     # ``HeldMessageRecord``s.
     focus: bool = False
+    pending_summary: PendingSummary | None = Field(default=None, exclude=True)
     # ``WAITING_INPUT`` because a finished turn left a question open with nothing
     # parking the turn: safe to message.
     awaiting_answer: bool = False
@@ -692,6 +706,11 @@ class SessionRecord(BaseModel):
     usage_limit_source: UsageLimitSource = "plugin"
     usage_provider_id: str | None = None
     usage_provider_account_key: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def summarizing(self) -> bool:
+        return self.pending_summary is not None
 
     @property
     def unread(self) -> bool:
@@ -1601,6 +1620,59 @@ class SessionDeriveRequest(BaseModel):
     spawner_session_id: str | None = Field(default=None, min_length=1)
     title: SessionTitle | None = None
     tags: dict[str, str] = Field(default_factory=dict)
+
+
+class ForkThrough(BaseModel):
+    """Keep the conversation through the turn that holds one of its events."""
+
+    kind: Literal["through"]
+    sequence: int
+
+
+class ForkCompaction(BaseModel):
+    """Keep what the last compaction left: its summary and what it kept."""
+
+    kind: Literal["compaction"]
+
+
+class ForkSummary(BaseModel):
+    """Keep a summary made for the fork, of the whole conversation."""
+
+    kind: Literal["summary"]
+    focus: str = ""
+
+
+ForkKeep = Annotated[
+    ForkThrough | ForkCompaction | ForkSummary, Field(discriminator="kind")
+]
+
+
+class SessionForkRequest(SessionDeriveRequest):
+    # What the fork keeps of the conversation; ``None`` keeps all of it.
+    keep: ForkKeep | None = None
+
+
+class ForkThroughOption(BaseModel):
+    # No event before this one is in the agent's conversation.
+    from_sequence: int
+
+
+class ForkCompactionOption(BaseModel):
+    at: datetime | None = None
+
+
+class ForkSummaryOption(BaseModel):
+    # Whether the summary takes a focus.
+    focus: bool
+
+
+class ForkOptions(BaseModel):
+    """What a fork of the session can keep besides everything and nothing. A
+    choice the session cannot offer is ``None``."""
+
+    through: ForkThroughOption | None = None
+    compaction: ForkCompactionOption | None = None
+    summary: ForkSummaryOption | None = None
 
 
 class SessionTagsUpdateRequest(BaseModel):

@@ -142,6 +142,10 @@ class TransportCapabilities(_FrozenModel):
     supports_shell_commands: bool = False
     # The transport implements ``InPlaceSwitchBack`` (``backends/base.py``).
     supports_switch_back_in_place: bool = False
+    # What of a conversation a fork can keep besides all of it: ``through`` a
+    # turn, and what its last ``compaction`` left. A transport naming any
+    # implements ``ForkPoints`` (``backends/base.py``).
+    fork_keeps: tuple[str, ...] = ()
     is_fallback_for_managed_launch: bool = False
 
 
@@ -216,6 +220,8 @@ class BackendCapabilities(_FrozenModel):
     supports_shell_commands: bool = False
     # Mirrors TransportCapabilities.
     supports_switch_back_in_place: bool = False
+    # Mirrors TransportCapabilities.
+    fork_keeps: tuple[str, ...] = ()
     supports_thread_discovery: bool = False
     supports_thread_import: bool = False
     # The agent consumes a durable model selection at thread import; drives the
@@ -340,6 +346,7 @@ class BackendCapabilities(_FrozenModel):
             terminal_resizable=self.terminal_resizable,
             supports_shell_commands=self.supports_shell_commands,
             supports_switch_back_in_place=self.supports_switch_back_in_place,
+            fork_keeps=self.fork_keeps,
             is_fallback_for_managed_launch=self.is_fallback_for_managed_launch,
         )
 

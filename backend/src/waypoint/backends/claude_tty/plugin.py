@@ -40,11 +40,13 @@ from pydantic import BaseModel, Field, model_validator
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.base import (
+    ForkPlan,
     PaneTypingSpec,
     TerminalAppearance,
     config_dir_for,
 )
 from waypoint.backends.capabilities import BackendCapabilities, ModelSource
+from waypoint.backends.claude_code import forking
 from waypoint.backends.claude_code import side_question as _sq
 from waypoint.backends.claude_code.adapter import (
     rebase_claude_context_usage,
@@ -121,6 +123,7 @@ from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConf
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
+from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.questions import QuestionDecline, QuestionLiveness
@@ -129,6 +132,9 @@ from waypoint.schemas import (
     CommandCompletion,
     CompletionDispatch,
     EventRecord,
+    ForkCompaction,
+    ForkOptions,
+    ForkThrough,
     SessionContextUsage,
     SessionCreateRequest,
     SessionRateLimitUsage,
@@ -218,6 +224,7 @@ class ClaudeTtyPlugin:
     transport_id = "claude_tty"
     compact_command = ClaudeCodePlugin.compact_command
     compaction_note = ClaudeCodePlugin.compaction_note
+    compact_takes_focus = ClaudeCodePlugin.compact_takes_focus
     self_compact_allow_rule = ClaudeCodePlugin.self_compact_allow_rule
     # The Claude agent composed over a single tty-tail transport; it pairs
     # with nothing else.
@@ -237,6 +244,7 @@ class ClaudeTtyPlugin:
         supports_resume=True,
         supports_reattach_after_exit=True,
         supports_fork=True,
+        fork_keeps=("through", "compaction"),
         supports_attachments=True,
         # Every control swap respawns the pane with `--resume <thread>` and the
         # rebuilt flags, interrupting a running turn.
@@ -871,6 +879,9 @@ class ClaudeTtyPlugin:
         if copy is None:
             # A copy carries the conversation, and so its context.
             fields["context_usage"] = None
+            fields["transport_state"][forking.CONVERSATION_FROM_KEY] = (
+                runtime.storage.next_sequence(seen.id)
+            )
         await runtime.update_session_fields(seen.id, **fields)
         await runtime.questions.close_open(seen.id, closed)
         if copy is not None:
@@ -1341,6 +1352,7 @@ class ClaudeTtyPlugin:
         title: str,
         raw_log: Path,
         structured_log: Path,
+        plan: ForkPlan | None = None,
     ) -> SessionRecord:
         src_thread_id: str | None = session.transport_state.get("thread_id")
         if not src_thread_id:
@@ -1375,9 +1387,22 @@ class ClaudeTtyPlugin:
         # renders on creation; the pane re-reads the copied file, so the tailer
         # starts at its end. Without a parent transcript to copy, fall back to
         # the native lazy fork.
-        materialized = await self._materialize_forked_transcript(
-            session, src_thread_id, new_thread_id, config_dir, launch_target
-        )
+        cut_copy: forking.TranscriptFile | None = None
+        if plan is not None and plan.cut is not None:
+            # A cut has no other way to be made, so a failure ends the fork.
+            cut_copy = await forking.write_cut(
+                runtime, session, self, config_dir, new_thread_id, plan.cut
+            )
+            materialized = True
+        else:
+            materialized = await self._materialize_forked_transcript(
+                session, src_thread_id, new_thread_id, config_dir, launch_target
+            )
+        if plan is not None and not materialized:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="cannot copy the conversation's transcript",
+            )
         if materialized:
             launch_args = ["--resume", new_thread_id, *control_flags, *base_args]
         else:
@@ -1399,76 +1424,124 @@ class ClaudeTtyPlugin:
                 folder,
                 session.launch_env,
             )
-        except HTTPException:
-            raise
-        raw_log.parent.mkdir(parents=True, exist_ok=True)
-        raw_log.touch(exist_ok=True)
-        try:
-            target = await runtime.tmux.start_managed_session(
-                new_session_id, folder, command
-            )
-            await runtime.tmux.pipe_output(target.pane, raw_log)
-        except TmuxError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-            ) from exc
-        with suppress(TmuxError):
-            await runtime.tmux.resize_window(target.session, 120, 50)
+            raw_log.parent.mkdir(parents=True, exist_ok=True)
+            raw_log.touch(exist_ok=True)
+            try:
+                target = await runtime.tmux.start_managed_session(
+                    new_session_id, folder, command
+                )
+                await runtime.tmux.pipe_output(target.pane, raw_log)
+            except TmuxError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+                ) from exc
+            with suppress(TmuxError):
+                await runtime.tmux.resize_window(target.session, 120, 50)
 
-        now = datetime.now(UTC)
-        new_session = SessionRecord(
-            id=new_session_id,
-            # Inherit the source session's agent so a forked claude_code+claude_tty
-            # session stays backend=claude_code, transport=claude_tty.
-            backend=session.backend,
-            source=SessionSource.MANAGED,
-            transport=self.transport_id,
-            title=title,
-            **fields,
-            launch_target_id=session.launch_target_id,
-            status=SessionStatus.STARTING,
-            created_at=now,
-            updated_at=now,
-            last_event_at=now,
-            raw_log_path=str(raw_log),
-            structured_log_path=str(structured_log),
-            transport_state={
-                "tmux_session": target.session,
-                "tmux_window": target.window,
-                "tmux_pane": target.pane,
-                "pid": target.pane_pid,
-                "thread_id": new_thread_id,
-                "launch_args": launch_args,
-                **_carried_state(session.permission_mode, session.transport_state),
-            },
-            permission_mode=session.permission_mode,
-            model=session.model,
-            effort=session.effort,
-            args=session.args,
-            launch_env=session.launch_env,
-            account_profile_id=session.account_profile_id,
-            account_profile_label=session.account_profile_label,
-        )
-        runtime.storage.create_session(new_session)
-        if materialized:
-            await runtime.clone_transcript(session.id, new_session_id)
-        await note_removed_folder(runtime, new_session_id, session, folder)
-        await runtime._record_system_event(
-            new_session_id,
-            f"Claude TUI forked from {session.title or session.id} (thread {new_thread_id})",
-            status=SessionStatus.IDLE,
-        )
-        self._start_tailer(
-            runtime,
-            new_session_id,
-            new_thread_id,
-            folder,
-            start_at_end=materialized,
-            config_dir=self._config_dir(new_session),
-            launch_target=launch_target,
-        )
-        self._spawn_rate_limit_watcher(runtime, new_session)
+            now = datetime.now(UTC)
+            new_session = SessionRecord(
+                id=new_session_id,
+                # Inherit the source session's agent so a forked
+                # claude_code+claude_tty session stays backend=claude_code,
+                # transport=claude_tty.
+                backend=session.backend,
+                source=SessionSource.MANAGED,
+                transport=self.transport_id,
+                title=title,
+                **fields,
+                launch_target_id=session.launch_target_id,
+                status=SessionStatus.STARTING,
+                created_at=now,
+                updated_at=now,
+                last_event_at=now,
+                raw_log_path=str(raw_log),
+                structured_log_path=str(structured_log),
+                transport_state={
+                    "tmux_session": target.session,
+                    "tmux_window": target.window,
+                    "tmux_pane": target.pane,
+                    "pid": target.pane_pid,
+                    "thread_id": new_thread_id,
+                    "launch_args": launch_args,
+                    **_carried_state(session.permission_mode, session.transport_state),
+                    **forking.carried_state(session),
+                },
+                permission_mode=session.permission_mode,
+                model=session.model,
+                effort=session.effort,
+                args=session.args,
+                launch_env=session.launch_env,
+                account_profile_id=session.account_profile_id,
+                account_profile_label=session.account_profile_label,
+            )
+            runtime.storage.create_session(new_session)
+            if materialized:
+                await runtime.clone_transcript(session.id, new_session_id, plan)
+            await note_removed_folder(runtime, new_session_id, session, folder)
+            await runtime.record_fork_note(
+                new_session_id,
+                session,
+                f"Claude TUI forked from {session.title or session.id} "
+                f"(thread {new_thread_id})",
+                plan,
+            )
+            self._start_tailer(
+                runtime,
+                new_session_id,
+                new_thread_id,
+                folder,
+                start_at_end=materialized,
+                config_dir=self._config_dir(new_session),
+                launch_target=launch_target,
+            )
+            self._spawn_rate_limit_watcher(runtime, new_session)
+        except BaseException:
+            await self._discard_fork(runtime, new_session_id, cut_copy)
+            raise
         return runtime.get_session(new_session_id)
+
+    async def _discard_fork(
+        self,
+        runtime: "SessionRuntime",
+        session_id: str,
+        cut_copy: forking.TranscriptFile | None,
+    ) -> None:
+        """Remove the pane, tailer and transcript copy of a fork that failed."""
+        await self._cancel_tailer(session_id)
+        with suppress(TmuxError):
+            await runtime.tmux.kill_session(session_id)
+        if cut_copy is not None:
+            try:
+                await asyncio.to_thread(cut_copy.remove)
+            except (OSError, TranscriptUnavailableError):
+                log.warning(
+                    "cannot remove the transcript copy of a failed fork",
+                    extra={"session_id": session_id},
+                )
+
+    async def fork_options(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> ForkOptions:
+        return await forking.fork_options(
+            runtime, session, self, self._config_dir(session)
+        )
+
+    async def plan_fork(
+        self,
+        runtime: "SessionRuntime",
+        session: SessionRecord,
+        keep: ForkThrough | ForkCompaction,
+    ) -> ForkPlan:
+        return await forking.plan_fork(
+            runtime, session, keep, self, self._config_dir(session)
+        )
+
+    async def compaction_summary(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> str | None:
+        return await forking.compaction_summary(
+            runtime, session, self, self._config_dir(session)
+        )
 
     async def _materialize_forked_transcript(
         self,

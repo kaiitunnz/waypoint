@@ -24,10 +24,12 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
     {"copies": [{"id": str, "mtime": float,     # find_copy_successors
                  "boundary": int | null}, ...]}
     {"offset": int | null}                      # copy_boundary
+    {"compaction": str | null} | {"error": str} # last_compaction
     {"size": int, "device": int, "inode": int,  # read_range
      "data_b64": str} | {"missing": true} | {"error": str}
 
-and mutating ops (mkdir, chmod, rmdir, symlink, copy_file):
+and mutating ops (mkdir, chmod, rmdir, symlink, copy_file, copy_prefix,
+remove):
 
     {"ok": true} | {"error": str}
 """
@@ -521,6 +523,92 @@ def op_read_range(path, offset, limit):
     )
 
 
+def copy_prefix(src, dst, length):
+    """Write the first ``length`` bytes of ``src`` to ``dst``, readable by its
+    owner only, whole or not at all."""
+    partial = dst + ".partial"
+    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with open(src, "rb") as source, os.fdopen(fd, "wb") as target:
+            remaining = length
+            while remaining:
+                chunk = source.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    raise OSError("the file is shorter than " + str(length))
+                target.write(chunk)
+                remaining -= len(chunk)
+        os.replace(partial, dst)
+    except BaseException:
+        if os.path.exists(partial):
+            os.remove(partial)
+        raise
+
+
+def _compaction_in(line):
+    """The timestamp of a main conversation's compaction record, else None."""
+    if b"compact_boundary" not in line:
+        return None
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    if (
+        not isinstance(record, dict)
+        or record.get("type") != "system"
+        or record.get("subtype") != "compact_boundary"
+        or record.get("isSidechain")
+    ):
+        return None
+    return str(record.get("timestamp") or "")
+
+
+def last_compaction(path, chunk_bytes=4 * 1024 * 1024):
+    """The timestamp of the last compaction of the transcript at ``path``, else
+    None, reading back from its end only as far as that compaction."""
+    with open(path, "rb") as fh:
+        end = fh.seek(0, os.SEEK_END)
+        # The start of the line the chunk after this one began in the middle of.
+        rest = b""
+        while end > 0:
+            start = max(0, end - chunk_bytes)
+            fh.seek(start)
+            lines = (fh.read(end - start) + rest).split(b"\n")
+            rest = lines.pop(0) if start > 0 else b""
+            for line in reversed(lines):
+                stamp = _compaction_in(line)
+                if stamp is not None:
+                    return stamp
+            end = start
+    return None
+
+
+def op_copy_prefix(src, dst, length):
+    try:
+        copy_prefix(_u(src), _u(dst), int(length))
+    except (OSError, ValueError) as exc:
+        emit({"error": str(exc)})
+        return
+    emit({"ok": True})
+
+
+def op_remove(path):
+    try:
+        os.remove(_u(path))
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        emit({"error": str(exc)})
+        return
+    emit({"ok": True})
+
+
+def op_last_compaction(path):
+    try:
+        emit({"compaction": last_compaction(_u(path))})
+    except OSError as exc:
+        emit({"error": str(exc)})
+
+
 def op_expanduser(path):
     # Resolve ``~`` against the remote home so the caller's policy logic
     # (relative_to, symlink-target comparison) works with absolute paths that
@@ -545,6 +633,9 @@ OPS: dict[str, Callable[..., None]] = {
     "find_clear_successors": op_find_clear_successors,
     "find_copy_successors": op_find_copy_successors,
     "copy_boundary": op_copy_boundary,
+    "copy_prefix": op_copy_prefix,
+    "remove": op_remove,
+    "last_compaction": op_last_compaction,
     "expanduser": op_expanduser,
 }
 

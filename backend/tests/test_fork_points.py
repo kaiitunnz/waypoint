@@ -1,0 +1,320 @@
+"""Placing a session's events among its agent's turns, and cutting between them."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from fastapi import HTTPException
+
+from waypoint.events import NOT_DELIVERED_KEY, USER_SHELL_REFUSED_KEY
+from waypoint.fork_points import (
+    BEFORE,
+    AgentTurn,
+    CompactionCommand,
+    TurnMap,
+    map_events,
+)
+from waypoint.schemas import EventKind, EventRecord
+
+_START = datetime(2026, 1, 1, tzinfo=UTC)
+_COMPACTION = CompactionCommand("/compact", "Context compacted")
+
+
+def _event(
+    sequence: int,
+    kind: EventKind,
+    text: str = "",
+    seconds: float | None = None,
+    **metadata: Any,
+) -> EventRecord:
+    return EventRecord(
+        session_id="s",
+        ts=_START + timedelta(seconds=sequence if seconds is None else seconds),
+        kind=kind,
+        text=text,
+        metadata=metadata,
+        sequence=sequence,
+    )
+
+
+def said(sequence: int, text: str, **metadata: Any) -> EventRecord:
+    return _event(sequence, EventKind.USER_INPUT, text, **metadata)
+
+
+def reply(sequence: int, item: str, text: str = "ok") -> EventRecord:
+    return _event(sequence, EventKind.AGENT_OUTPUT, text, item_id=item)
+
+
+def call(sequence: int, tool: str) -> EventRecord:
+    return _event(sequence, EventKind.TOOL_CALL, "Bash", tool_use_id=tool)
+
+
+def result(sequence: int, tool: str) -> EventRecord:
+    return _event(sequence, EventKind.TOOL_RESULT, "out", tool_use_id=tool)
+
+
+def note(sequence: int, text: str, **metadata: Any) -> EventRecord:
+    return _event(sequence, EventKind.SYSTEM_NOTE, text, **metadata)
+
+
+def done(sequence: int) -> EventRecord:
+    return note(sequence, "Turn complete", method="result", status="idle")
+
+
+def turn(prompt: str, *keys: str) -> AgentTurn:
+    return AgentTurn(keys=frozenset(keys), prompts=(prompt,))
+
+
+def placed(turn_map: TurnMap) -> list[int]:
+    return list(turn_map.turns)
+
+
+def kept(turn_map: TurnMap, sequence: int, *, running: bool = False) -> list[int]:
+    positions, _ = turn_map.keep_through(sequence, running=running)
+    return sorted(turn_map.sequences(positions))
+
+
+def _two_turns() -> list[EventRecord]:
+    return [
+        note(1, "Session started"),
+        said(2, "first"),
+        call(3, "t1"),
+        result(4, "t1"),
+        reply(5, "m1"),
+        done(6),
+        said(7, "second"),
+        reply(8, "m2"),
+        done(9),
+    ]
+
+
+def test_events_follow_their_ids_messages_and_neighbours() -> None:
+    turn_map = map_events(
+        _two_turns(), [turn("first", "t1", "m1"), turn("second", "m2")]
+    )
+
+    assert placed(turn_map) == [BEFORE, 0, 0, 0, 0, 0, 1, 1, 1]
+
+
+def test_a_cut_keeps_whole_turns_and_what_came_before_them() -> None:
+    turn_map = map_events(
+        _two_turns(), [turn("first", "t1", "m1"), turn("second", "m2")]
+    )
+
+    # A message inside a turn keeps the whole turn, tool results included.
+    assert kept(turn_map, 3) == [1, 2, 3, 4, 5, 6]
+    assert kept(turn_map, 2) == [1, 2, 3, 4, 5, 6]
+    assert kept(turn_map, 8) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+
+def test_a_message_sent_again_takes_the_later_turn() -> None:
+    events = [
+        said(1, "again"),
+        note(2, "Interrupted", status="interrupted"),
+        said(3, "again"),
+        reply(4, "m2"),
+    ]
+
+    turn_map = map_events(events, [turn("again"), turn("again", "m2")])
+
+    assert placed(turn_map) == [0, 0, 1, 1]
+
+
+def test_a_queued_message_does_not_end_the_turn_it_was_sent_during() -> None:
+    events = [
+        said(1, "first"),
+        reply(2, "m1"),
+        said(3, "next"),
+        reply(4, "m1b"),
+        done(5),
+        reply(6, "m2"),
+    ]
+
+    turn_map = map_events(events, [turn("first", "m1", "m1b"), turn("next", "m2")])
+
+    assert kept(turn_map, 1) == [1, 2, 4, 5]
+    assert kept(turn_map, 6) == [1, 2, 3, 4, 5, 6]
+
+
+def test_a_message_the_agent_never_took_is_left_out_and_refused() -> None:
+    events = [
+        said(1, "held back"),
+        note(
+            2, "Message not delivered: a dialog opened first", **{NOT_DELIVERED_KEY: 1}
+        ),
+        said(3, "!ls"),
+        note(4, "Command not run: busy", **{USER_SHELL_REFUSED_KEY: 3}),
+        said(5, "old style"),
+        note(6, "Message not delivered: the pane did not take it"),
+        said(7, "first"),
+        reply(8, "m1"),
+        done(9),
+        said(10, "second"),
+        reply(11, "m2"),
+    ]
+
+    turn_map = map_events(events, [turn("first", "m1"), turn("second", "m2")])
+
+    assert kept(turn_map, 7) == [7, 8, 9]
+    for sequence in (1, 3, 5):
+        with pytest.raises(HTTPException) as refusal:
+            turn_map.keep_through(sequence, running=False)
+        assert refusal.value.status_code == 409
+        assert "never took" in refusal.value.detail
+
+
+def test_a_message_no_prompt_matches_goes_with_what_follows_it() -> None:
+    events = [
+        said(1, "first"),
+        reply(2, "m1"),
+        done(3),
+        said(4, "/status"),
+        said(5, "second"),
+        reply(6, "m2"),
+    ]
+
+    turn_map = map_events(events, [turn("first", "m1"), turn("second", "m2")])
+
+    assert kept(turn_map, 1) == [1, 2, 3]
+
+
+def test_what_followed_a_turns_end_goes_with_the_next_turn() -> None:
+    events = [
+        said(1, "first"),
+        reply(2, "m1"),
+        done(3),
+        note(4, "Background task completed"),
+        reply(5, "m2"),
+    ]
+
+    turn_map = map_events(events, [turn("first", "m1"), turn("", "m2")])
+
+    assert kept(turn_map, 1) == [1, 2, 3]
+
+
+def test_the_running_turn_is_refused_and_earlier_ones_are_not() -> None:
+    turn_map = map_events(
+        _two_turns(), [turn("first", "t1", "m1"), turn("second", "m2")]
+    )
+
+    assert kept(turn_map, 2, running=True) == [1, 2, 3, 4, 5, 6]
+    with pytest.raises(HTTPException) as refusal:
+        turn_map.keep_through(7, running=True)
+    assert "still running" in refusal.value.detail
+    assert "second" in refusal.value.detail
+
+
+def test_events_the_agents_conversation_lacks_are_refused() -> None:
+    events = [
+        said(1, "cleared away"),
+        reply(2, "gone"),
+        said(3, "first"),
+        reply(4, "m1"),
+    ]
+
+    turn_map = map_events(events, [turn("first", "m1")])
+
+    assert placed(turn_map) == [BEFORE, BEFORE, 0, 0]
+    with pytest.raises(HTTPException) as refusal:
+        turn_map.keep_through(1, running=False)
+    assert "does not hold" in refusal.value.detail
+    with pytest.raises(HTTPException) as refusal:
+        turn_map.keep_through(99, running=False)
+    assert "no event 99" in refusal.value.detail
+    # What preceded the conversation stays on the page.
+    assert kept(turn_map, 3) == [1, 2, 3, 4]
+
+
+def test_a_compaction_note_and_its_command_are_their_own_turn() -> None:
+    events = [
+        said(1, "first"),
+        reply(2, "m1"),
+        done(3),
+        said(4, "/compact keep the tests"),
+        _event(5, EventKind.SYSTEM_NOTE, "Context compacted · 10 tokens", seconds=30),
+        said(6, "second"),
+        reply(7, "m2"),
+    ]
+    turns = [
+        turn("first", "m1"),
+        AgentTurn(
+            prompts=("/compact keep the tests",),
+            compaction=True,
+            at=_START + timedelta(seconds=29),
+        ),
+        turn("second", "m2"),
+    ]
+
+    turn_map = map_events(events, turns, compaction=_COMPACTION)
+
+    assert placed(turn_map) == [0, 0, 0, 1, 1, 2, 2]
+    # A cut before the compaction has neither its command nor its note.
+    assert kept(turn_map, 1) == [1, 2, 3]
+    assert kept(turn_map, 4) == [1, 2, 3, 4, 5]
+
+
+def test_each_note_takes_the_compaction_nearest_in_time() -> None:
+    events = [
+        said(1, "/compact"),
+        _event(2, EventKind.SYSTEM_NOTE, "Context compacted", seconds=10),
+        said(3, "between"),
+        reply(4, "m1"),
+        said(5, "/compact"),
+        _event(6, EventKind.SYSTEM_NOTE, "Context compacted", seconds=5000),
+    ]
+    turns = [
+        AgentTurn(compaction=True, at=_START + timedelta(seconds=9)),
+        turn("between", "m1"),
+        AgentTurn(compaction=True, at=_START + timedelta(seconds=4999)),
+    ]
+
+    turn_map = map_events(events, turns, compaction=_COMPACTION)
+
+    assert placed(turn_map) == [0, 0, 1, 1, 2, 2]
+    assert kept(turn_map, 3) == [1, 2, 3, 4]
+
+
+def test_an_automatic_compaction_inside_a_turn_stays_in_it() -> None:
+    events = [
+        said(1, "long job"),
+        call(2, "t1"),
+        result(3, "t1"),
+        note(4, "Context compacted"),
+        reply(5, "m1"),
+        done(6),
+        said(7, "second"),
+        reply(8, "m2"),
+    ]
+    turns = [turn("long job", "t1", "m1"), turn("second", "m2")]
+
+    turn_map = map_events(events, turns, compaction=_COMPACTION)
+
+    assert kept(turn_map, 5) == [1, 2, 3, 4, 5, 6]
+
+
+def test_the_kept_tail_is_the_span_of_its_ids_and_the_message_that_opened_it() -> None:
+    events = [
+        said(1, "first"),
+        reply(2, "m1"),
+        said(3, "second"),
+        call(4, "t2"),
+        result(5, "t2"),
+        reply(6, "m2"),
+    ]
+    turn_map = map_events(events, [turn("first", "m1"), turn("second", "t2", "m2")])
+
+    tail = turn_map.kept_tail(frozenset({"t2", "m2"}), ["second"])
+
+    assert sorted(turn_map.sequences(tail)) == [3, 4, 5, 6]
+    assert sorted(turn_map.sequences(turn_map.kept_tail(frozenset({"m2"}), []))) == [6]
+    assert turn_map.kept_tail(frozenset({"nowhere"}), []) == []
+
+
+def test_the_message_that_opened_a_turn_names_a_cut() -> None:
+    turn_map = map_events(
+        _two_turns(), [turn("first", "t1", "m1"), turn("second", "m2")]
+    )
+
+    positions, cut_turn = turn_map.keep_through(5, running=False)
+
+    assert turn_map.opening_message(cut_turn, positions) == "first"

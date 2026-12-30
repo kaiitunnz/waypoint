@@ -9,9 +9,11 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import Annotated, Any, NamedTuple, Protocol, cast, runtime_checkable
@@ -41,6 +43,7 @@ from waypoint.client import (
 )
 from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
 from waypoint.context_watch.texts import PROMPTS
+from waypoint.events import FORK_FAILED_METHOD
 from waypoint.item_streams import (
     MERGE_LOCK_BUDGET,
     MERGES_ITEMS_HEALTH_KEY,
@@ -3902,6 +3905,76 @@ _DeriveMessageArgument = Annotated[
 ]
 
 
+# How long the CLI waits for a new summary, past the server's own deadline.
+_SUMMARY_WAIT_SECONDS = 31 * 60
+_SUMMARY_POLL_SECONDS = 1.0
+
+
+class ForkKeepChoice(StrEnum):
+    EVERYTHING = "everything"
+    COMPACTION = "compaction"
+    SUMMARY = "summary"
+    NOTHING = "nothing"
+
+
+def _fork_keep(
+    client: WaypointClient,
+    session_id: str,
+    keep: ForkKeepChoice | None,
+    through: int | None,
+    focus: str | None,
+) -> dict[str, Any] | None:
+    """The fork request's ``keep``, after checking the server offers it: a server
+    that does not know it would fork everything."""
+    if through is None and keep not in (
+        ForkKeepChoice.COMPACTION,
+        ForkKeepChoice.SUMMARY,
+    ):
+        return None
+    try:
+        options = client.get_fork_options(session_id)
+    except WaypointError as exc:
+        if exc.status_code == 404 and "Not Found" in str(exc):
+            raise WaypointError(
+                "this server cannot fork part of a session; upgrade it",
+                status_code=404,
+            ) from exc
+        raise
+    if through is not None:
+        if options.get("through") is None:
+            raise WaypointError("this session cannot be forked up to a message")
+        return {"kind": "through", "sequence": through}
+    assert keep is not None
+    offered = options.get(keep.value)
+    if offered is None:
+        missing = (
+            "has no compaction to fork from"
+            if keep == ForkKeepChoice.COMPACTION
+            else "cannot summarize itself"
+        )
+        raise WaypointError(f"this session {missing}")
+    if keep == ForkKeepChoice.COMPACTION:
+        return {"kind": "compaction"}
+    if focus and not offered.get("focus"):
+        raise WaypointError("this agent's summary takes no focus")
+    return {"kind": "summary", "focus": focus or ""}
+
+
+def _await_summary(client: WaypointClient, session: dict[str, Any]) -> dict[str, Any]:
+    """The session once its summary is made. Raises when it could not be."""
+    deadline = time.monotonic() + _SUMMARY_WAIT_SECONDS
+    while session.get("summarizing"):
+        if time.monotonic() > deadline:
+            raise WaypointError("the summary is still not made")
+        time.sleep(_SUMMARY_POLL_SECONDS)
+        session = client.get_session(session["id"])
+    events = client.get_events(session["id"], messages=4).get("events", [])
+    for event in events:
+        if event.get("metadata", {}).get("method") == FORK_FAILED_METHOD:
+            raise WaypointError(str(event.get("text")))
+    return session
+
+
 def _derive_session(
     ctx: typer.Context,
     derive: Callable[[WaypointClient], Callable[..., dict[str, Any]]],
@@ -3910,16 +3983,25 @@ def _derive_session(
     title: str | None,
     tag: list[str] | None,
     spawner_session_id: str | None,
+    keep_of: Callable[[WaypointClient], dict[str, Any] | None] | None = None,
 ) -> None:
     tags = _parse_tags(tag)
 
     def _run(c: WaypointClient) -> dict[str, Any]:
+        keep = keep_of(c) if keep_of is not None else None
+        kept = {} if keep is None else {"keep": keep}
         created = derive(c)(
-            session_id, spawner_session_id=spawner_session_id, title=title, tags=tags
+            session_id,
+            spawner_session_id=spawner_session_id,
+            title=title,
+            tags=tags,
+            **kept,
         )
         if message is None:
             return {"session": created}
         try:
+            if keep is not None and keep["kind"] == "summary":
+                created = _await_summary(c, created)
             sent = c.send_input(
                 created["id"], message, sender_session_id=spawner_session_id
             )
@@ -3941,13 +4023,48 @@ def sessions_fork(
     title: _DeriveTitleOption = None,
     tag: _DeriveTagOption = None,
     spawner_session_id: _DeriveSpawnerOption = None,
+    keep: Annotated[
+        ForkKeepChoice | None,
+        typer.Option(
+            help="What the fork knows: everything (the default), the last "
+            "compaction's summary, a new summary, or nothing."
+        ),
+    ] = None,
+    through: Annotated[
+        int | None,
+        typer.Option(
+            help="Keep the conversation up to the turn holding this event "
+            "sequence, and nothing after."
+        ),
+    ] = None,
+    focus: Annotated[
+        str | None,
+        typer.Option(help="What a new summary should keep, with --keep summary."),
+    ] = None,
 ) -> None:
     """Fork a session: a new session that continues a copy of its conversation.
 
-    The web composer's ``/fork``; needs a fork-capable backend. With MESSAGE,
-    sends it to the new session; if it can't be delivered, prints the new
-    session with ``"send": "failed"`` (or ``"unknown"``) and exits 1.
+    The web composer's ``/fork``; needs a fork-capable backend. A fork takes no
+    files back: the folder stays as it is. With MESSAGE, sends it to the new
+    session, after its summary with ``--keep summary``; if it can't be
+    delivered, prints the new session with ``"send": "failed"`` (or
+    ``"unknown"``) and exits 1.
     """
+    if through is not None and keep is not None:
+        raise typer.BadParameter("--through and --keep cannot be combined")
+    if focus is not None and keep != ForkKeepChoice.SUMMARY:
+        raise typer.BadParameter("--focus needs --keep summary")
+    if keep == ForkKeepChoice.NOTHING:
+        _derive_session(
+            ctx,
+            lambda c: c.clone_session,
+            session_id,
+            message,
+            title,
+            tag,
+            spawner_session_id,
+        )
+        return
     _derive_session(
         ctx,
         lambda c: c.fork_session,
@@ -3956,6 +4073,7 @@ def sessions_fork(
         title,
         tag,
         spawner_session_id,
+        keep_of=lambda c: _fork_keep(c, session_id, keep, through, focus),
     )
 
 

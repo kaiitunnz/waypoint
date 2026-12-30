@@ -1,0 +1,304 @@
+"""Reading a Claude transcript's turns, and cutting one for a fork."""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from waypoint.backends.claude_code.transcript_turns import (
+    ClaudeTranscript,
+    prompt_matches,
+    scan_transcript,
+)
+from waypoint.backends.transcript_fs_remote_script import copy_prefix, last_compaction
+
+_STAMP = "2026-01-01T00:00:{:02d}.000Z"
+
+
+class Transcript:
+    """Records as Claude writes them, chained by ``parentUuid``."""
+
+    def __init__(self) -> None:
+        self.records: list[dict[str, Any]] = []
+        self._last: str | None = None
+
+    def add(self, kind: str, *, chain: bool = True, **fields: Any) -> str:
+        uuid = f"u{len(self.records)}"
+        record = {
+            "type": kind,
+            "timestamp": _STAMP.format(len(self.records)),
+            **fields,
+        }
+        if chain:
+            record.update(uuid=uuid, parentUuid=self._last)
+            self._last = uuid
+        self.records.append(record)
+        return uuid
+
+    def prompt(self, text: Any, **fields: Any) -> str:
+        return self.add(
+            "user",
+            message={"role": "user", "content": text},
+            origin={"kind": "human"},
+            promptSource="typed",
+            **fields,
+        )
+
+    def say(self, message_id: str, text: str) -> str:
+        return self.add(
+            "assistant",
+            message={"id": message_id, "content": [{"type": "text", "text": text}]},
+        )
+
+    def call(self, message_id: str, *tool_ids: str) -> str:
+        blocks = [{"type": "tool_use", "id": tool, "name": "Bash"} for tool in tool_ids]
+        return self.add("assistant", message={"id": message_id, "content": blocks})
+
+    def result(self, tool_id: str) -> str:
+        return self.add(
+            "user",
+            message={"content": [{"type": "tool_result", "tool_use_id": tool_id}]},
+        )
+
+    def turn_end(self) -> str:
+        return self.add("system", subtype="turn_duration")
+
+    def compact(
+        self,
+        summary: str,
+        *,
+        trigger: str = "manual",
+        preserved: list[str] | None = None,
+    ) -> None:
+        self.add(
+            "system",
+            subtype="compact_boundary",
+            compactMetadata={
+                "trigger": trigger,
+                "preservedMessages": {"uuids": preserved or []},
+            },
+        )
+        self.add(
+            "user",
+            message={
+                "content": f"Preamble\n\nSummary:\n{summary}\n\nIf you need specific details from before compaction, read it."
+            },
+            isCompactSummary=True,
+        )
+        if trigger == "manual":
+            self.add("user", message={"content": "caveat"}, isMeta=True)
+            self.add(
+                "user",
+                message={
+                    "content": "<command-name>/compact</command-name>\n"
+                    "<command-args>keep it</command-args>"
+                },
+            )
+            self.add(
+                "user",
+                message={
+                    "content": "<local-command-stdout>Compacted</local-command-stdout>"
+                },
+            )
+            self.add("attachment", attachment={"type": "skill_listing"})
+
+    def lines(self) -> list[bytes]:
+        return [(json.dumps(record) + "\n").encode() for record in self.records]
+
+    def scan(self) -> ClaudeTranscript:
+        return scan_transcript(self.lines())
+
+    def through(self, end: int) -> list[dict[str, Any]]:
+        """The records a copy of the first ``end`` bytes holds."""
+        data = b"".join(self.lines())[:end]
+        return [json.loads(line) for line in data.splitlines()]
+
+
+def _basic() -> Transcript:
+    transcript = Transcript()
+    transcript.add("queue-operation", chain=False, operation="enqueue")
+    transcript.prompt("one")
+    transcript.call("m1", "t1", "t2")
+    transcript.result("t1")
+    transcript.result("t2")
+    transcript.say("m2", "done")
+    transcript.turn_end()
+    transcript.add("last-prompt", chain=False)
+    transcript.prompt("two")
+    transcript.say("m3", "ok")
+    transcript.turn_end()
+    return transcript
+
+
+def test_a_turn_holds_its_calls_and_results_and_ends_at_its_last_record() -> None:
+    transcript = _basic()
+
+    scanned = transcript.scan()
+
+    assert [turn.prompts for turn in scanned.turns] == [("one",), ("two",)]
+    assert {"m1", "m2", "t1", "t2"} <= scanned.turns[0].keys
+    assert "m3" not in scanned.turns[0].keys
+    kept = transcript.through(scanned.ends[0])
+    # The cut ends at the turn's last chain record, before anything after it.
+    assert kept[-1]["subtype"] == "turn_duration"
+    assert [r["type"] for r in kept].count("assistant") == 2
+    assert scanned.ends[1] == len(b"".join(transcript.lines()))
+
+
+def test_injected_records_do_not_open_a_turn() -> None:
+    transcript = Transcript()
+    transcript.prompt("one")
+    transcript.add("user", message={"content": "Base directory…"}, isMeta=True)
+    transcript.add(
+        "user",
+        message={
+            "content": [{"type": "text", "text": "[Request interrupted by user]"}]
+        },
+    )
+    transcript.add(
+        "user",
+        message={
+            "content": "<bash-stdout>out</bash-stdout><bash-stderr></bash-stderr>"
+        },
+    )
+    transcript.add(
+        "attachment",
+        attachment={
+            "type": "queued_command",
+            "prompt": "also this",
+            "origin": {"kind": "human"},
+        },
+    )
+
+    scanned = transcript.scan()
+
+    assert [turn.prompts for turn in scanned.turns] == [("one", "also this")]
+
+
+def test_notifications_and_shell_commands_open_turns() -> None:
+    transcript = Transcript()
+    transcript.prompt("one")
+    transcript.turn_end()
+    notification = transcript.add(
+        "user",
+        message={
+            "content": "<task-notification>\n<task-id>a</task-id></task-notification>"
+        },
+        origin={"kind": "task-notification"},
+    )
+    shell = transcript.add("user", message={"content": "<bash-input>ls</bash-input>"})
+
+    scanned = transcript.scan()
+
+    assert len(scanned.turns) == 3
+    assert notification in scanned.turns[1].keys
+    assert scanned.turns[2].prompts == ("!ls",)
+    assert shell in scanned.turns[2].keys
+
+
+def test_a_manual_compaction_is_a_turn_and_its_cut_keeps_what_it_wrote() -> None:
+    transcript = _basic()
+    transcript.compact("First summary")
+    transcript.prompt("three")
+    transcript.say("m4", "ok")
+
+    scanned = transcript.scan()
+
+    assert [turn.compaction for turn in scanned.turns] == [False, False, True, False]
+    assert scanned.turns[2].prompts == ("/compact keep it",)
+    (compaction,) = scanned.compactions
+    assert compaction.summary == "First summary"
+    assert compaction.turn == 2
+    assert compaction.at == datetime(2026, 1, 1, 0, 0, 11, tzinfo=UTC)
+    kept = transcript.through(compaction.end)
+    assert kept[-1]["type"] == "attachment"
+    assert not any(r.get("message", {}).get("content") == "three" for r in kept)
+
+
+def test_an_automatic_compaction_stays_in_its_turn_and_keeps_its_calls() -> None:
+    transcript = Transcript()
+    transcript.prompt("long job")
+    call = transcript.call("m1", "t1")
+    result = transcript.result("t1")
+    transcript.compact("So far", trigger="auto", preserved=[call, result])
+    transcript.say("m2", "finished")
+
+    scanned = transcript.scan()
+
+    assert len(scanned.turns) == 1
+    (compaction,) = scanned.compactions
+    assert compaction.turn == 0
+    assert compaction.kept >= {"m1", "t1"}
+    assert transcript.through(compaction.end)[-1]["isCompactSummary"] is True
+    assert scanned.ends[0] == len(b"".join(transcript.lines()))
+
+
+def test_the_last_of_two_compactions_is_the_one_found(tmp_path: Path) -> None:
+    transcript = _basic()
+    transcript.compact("First")
+    transcript.prompt("three")
+    transcript.turn_end()
+    transcript.compact("Second")
+
+    assert [c.summary for c in transcript.scan().compactions] == ["First", "Second"]
+    path = tmp_path / "t.jsonl"
+    path.write_bytes(b"".join(transcript.lines()))
+    second = [r for r in transcript.records if r.get("subtype") == "compact_boundary"][
+        -1
+    ]
+    # A chunk smaller than a record still finds it.
+    assert last_compaction(str(path), chunk_bytes=64) == second["timestamp"]
+    assert last_compaction(str(path)) == second["timestamp"]
+
+
+def test_a_quoted_or_subagent_boundary_is_no_compaction(tmp_path: Path) -> None:
+    transcript = Transcript()
+    transcript.prompt("what is compact_boundary?")
+    transcript.say("m1", "a compact_boundary record")
+    transcript.add("system", subtype="compact_boundary", isSidechain=True)
+    path = tmp_path / "t.jsonl"
+    path.write_bytes(b"".join(transcript.lines()))
+
+    assert last_compaction(str(path)) is None
+    assert transcript.scan().compactions == ()
+
+
+def test_a_record_still_being_written_is_not_read() -> None:
+    transcript = _basic()
+    lines = transcript.lines()
+
+    scanned = scan_transcript([*lines, b'{"type":"user","uuid":"half'])
+
+    assert len(scanned.turns) == 2
+    assert scanned.ends[-1] == len(b"".join(lines))
+
+
+def test_a_copy_is_the_files_first_bytes(tmp_path: Path) -> None:
+    source = tmp_path / "source.jsonl"
+    source.write_bytes(b"one\ntwo\nthree\n")
+    copy = tmp_path / "copy.jsonl"
+
+    copy_prefix(str(source), str(copy), 8)
+
+    assert copy.read_bytes() == b"one\ntwo\n"
+    assert copy.stat().st_mode & 0o777 == 0o600
+    assert source.read_bytes() == b"one\ntwo\nthree\n"
+    with pytest.raises(OSError):
+        copy_prefix(str(source), str(tmp_path / "long.jsonl"), 100)
+    assert not (tmp_path / "long.jsonl").exists()
+    assert list(tmp_path.glob("*.partial")) == []
+
+
+@pytest.mark.parametrize(
+    ("message", "prompt", "matches"),
+    [
+        ("Fix the\tbug", "Fix the bug", True),
+        ("see this", "see this\n\nAttached files:\n- /tmp/a.txt", True),
+        ("", "Attached files:\n- /tmp/a.txt", True),
+        ("see this", "see that", False),
+    ],
+)
+def test_a_message_matches_its_prompt(message: str, prompt: str, matches: bool) -> None:
+    assert prompt_matches(message, prompt) is matches

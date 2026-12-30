@@ -34,6 +34,8 @@ describe("a single picture's box", () => {
     ["16 by 16", size(16, 16)],
     ["71 by 400", size(71, 400)],
     ["400 by 71", size(400, 71)],
+    ["10 by 70", size(10, 70)],
+    ["70 by 10", size(70, 10)],
     ["60 by 100", size(60, 100)],
     ["1440 by 900", size(1440, 900)],
     ["786 by 1704", size(786, 1704)],
@@ -114,7 +116,8 @@ describe("a single picture's box", () => {
   });
 
   it("stands what would show smaller than 72 both ways on a 72 tile", () => {
-    for (const natural of [size(1, 10_000), size(10_000, 1), size(16, 400)]) {
+    // The last two are under 72 both ways themselves, and still cut.
+    for (const natural of [size(1, 10_000), size(10_000, 1), size(16, 400), size(10, 70), size(70, 10)]) {
       expect(pictureBox(natural, "agent", true)).toMatchObject({ width: 72, height: 72, cut: true });
     }
   });

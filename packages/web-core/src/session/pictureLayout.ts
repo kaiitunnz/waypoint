@@ -8,8 +8,7 @@ import { pictureSize, TALL_RATIO, WIDE_RATIO, type Size } from "../pictures";
 export type PicturePlace = "agent" | "user" | "tool";
 
 export const PICTURE_GAP = 6;
-// A picture smaller than this both ways keeps its size in the middle of a tile of this side, as does
-// one whose shown part is drawn that small.
+// What would show smaller than this both ways stands on a tile of this side, at its own size.
 const PICTURE_TILE = 72;
 // No box is narrower or lower: a touch target.
 const BOX_MIN = 44;
@@ -63,10 +62,6 @@ export function pictureBox(natural: Size | null, place: PicturePlace, phone: boo
   if (!natural) {
     const side = Math.min(UNKNOWN_SIDE, maxHeight);
     return { width: side, height: side, image: whole, cut: false };
-  }
-  if (natural.width < PICTURE_TILE && natural.height < PICTURE_TILE) {
-    const image = { width: natural.width / PICTURE_TILE, height: natural.height / PICTURE_TILE };
-    return { width: PICTURE_TILE, height: PICTURE_TILE, image, cut: false };
   }
   const part = shownPart(natural);
   const scale = Math.min(1, maxHeight / part.height, maxWidth / part.width);

@@ -56,15 +56,30 @@ describe("scrolled", () => {
 
 describe("a resized view", () => {
   it("follows again where the resize moved it to the end", () => {
-    expect(resized(away, true, 0)).toEqual(FOLLOWING);
-    expect(resized(away, true, 1)).toEqual(FOLLOWING);
+    expect(resized(away, true, 500, 0)).toEqual(FOLLOWING);
+    expect(resized(away, true, 500, 1)).toEqual(FOLLOWING);
   });
 
-  it("is left as it was short of the end, or where nothing moved", () => {
-    expect(resized(away, true, 2)).toBe(away);
-    // A transcript that fits the view is at its end without having moved, so its opened fold stays held.
+  it("follows again where the whole transcript now fits, with nothing to jump to", () => {
+    expect(resized(away, false, 0, 0)).toEqual(FOLLOWING);
+  });
+
+  it("does not resume following by being put back near the end", () => {
+    const held = resized(away, true, 640, FOLLOW_PX - 1);
+    expect(held.following).toBe(false);
+    expect(scrolled(held, 640, FOLLOW_PX - 1)).toBe(held);
+    expect(scrolled(held, 700, FOLLOW_PX - 61).following).toBe(true);
+  });
+
+  it("keeps an opened fold held in a transcript that fits, which a resize does not move", () => {
     const held = settled(atEnd, false, 0, 0);
-    expect(resized(held, false, 0)).toBe(held);
+    expect(resized(held, false, 0, 0)).toEqual(held);
+    expect(resized(held, true, 0, 0)).toEqual(FOLLOWING);
+  });
+
+  it("still brings a person who was at the end to what they send", () => {
+    expect(sent(resized(settled(atEnd, false, 500, 400), true, 700, 300))).toEqual(FOLLOWING);
+    expect(sent(resized(away, true, 700, 300)).following).toBe(false);
   });
 });
 

@@ -310,8 +310,8 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
         if (sizeChanged && placed.current) {
           // Whether the resize moved the view itself, before it is put back.
           const shifted = el.scrollTop !== placed.current.top;
-          if (holdThroughResize(el, placed.current)) setFollow(moved(follow.current, el.scrollTop));
-          setFollow(resized(follow.current, shifted, fromEnd(el)));
+          holdThroughResize(el, placed.current);
+          setFollow(resized(follow.current, shifted, el.scrollTop, fromEnd(el)));
         }
         // Held short of the end, content arriving below raises "Jump to latest".
         if (follow.current.following) setAway(false);

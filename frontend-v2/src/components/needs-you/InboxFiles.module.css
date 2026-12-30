@@ -55,9 +55,13 @@
   min-width: 0;
 }
 
-/* Over the tile face, whose stylesheet can load after this one. */
-.chips .reply {
+.target {
+  display: block;
   flex: none;
+  border-radius: var(--r);
+}
+
+.chips .reply {
   width: 72px;
   height: 72px;
 }

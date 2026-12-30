@@ -1,18 +1,20 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { gateView, isGateAnswered, type BoardGate } from "@waypoint/web-core/board";
 import { useInboxItem } from "@waypoint/web-core/hooks/useInboxItem";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { formatInboxTime, requiredAnswersLeft } from "@waypoint/web-core/inbox";
-import type { InboxBlock, InboxItem } from "@waypoint/web-core/types";
+import { inboxPictures } from "@waypoint/web-core/pictures";
+import type { InboxAttachmentBlock, InboxBlock, InboxItem } from "@waypoint/web-core/types";
 
 import { SessionContextProvider } from "@/components/session/SessionContext";
 import { SourceLine } from "@/components/sessions/SourceLine";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Icon } from "@/components/ui/Icon";
 import { StatusLamp } from "@/components/ui/StatusLamp";
+import { useOpenPictures } from "@/components/viewer/PictureViewerProvider";
 import { cx } from "@/lib/cx";
 import { handleAuthFailure } from "@/lib/auth";
 import { usePointerUI } from "@/lib/layout";
@@ -22,6 +24,7 @@ import { useFailureToast } from "@/lib/useFailureToast";
 import { DetailFrame, DetailState } from "./DetailFrame";
 import { GateLinks } from "./GateLinks";
 import { InboxBlockView } from "./InboxBlock";
+import { InboxPictures } from "./InboxPictures";
 import { useNeedsYou } from "./NeedsYouContext";
 import { SourceGlyph } from "./SourceGlyph";
 import { useDetailContext } from "./useDetailContext";
@@ -50,19 +53,45 @@ function groupBlocks(blocks: InboxBlock[]): InboxBlock[][] {
   return groups;
 }
 
+const isPicture = (block: InboxBlock): block is InboxAttachmentBlock => block.type === "attachment" && block.ref.kind === "image";
+
 function Blocks({ item }: { item: InboxItem }) {
+  const { host, token } = useShellData();
+  const open = useOpenPictures();
+  // What each picture shows, for the viewer to draw while an original loads.
+  const shown = useRef(new Map<string, string>());
+  // All the item's pictures, in order, each known by its block.
+  const view = (blockId: string) => {
+    const entries = item.blocks.filter(isPicture).map((block) => ({ key: block.id, ref: block.ref }));
+    const pictures = inboxPictures(entries, host, token).map((picture) => ({ ...picture, previewUrl: shown.current.get(picture.key) }));
+    open(
+      pictures,
+      pictures.findIndex((picture) => picture.key === blockId),
+    );
+  };
+  const show = (blockId: string, url: string | null) => {
+    if (url) shown.current.set(blockId, url);
+    else shown.current.delete(blockId);
+  };
   return (
     <div className={styles.blocks}>
-      {groupBlocks(item.blocks).map((group) => (
-        <div key={group[0].id} className={styles.group}>
-          {group[0].type === "attachment" && group.length > 1 ? <p className={styles.files}>{group.length} files</p> : null}
-          <div className={cx(group.length > 1 && styles.grid)}>
-            {group.map((block) => (
-              <InboxBlockView key={block.id} item={item} block={block} />
-            ))}
+      {groupBlocks(item.blocks).map((group) => {
+        const pictures = group.filter(isPicture);
+        const others = group.filter((block) => !isPicture(block));
+        return (
+          <div key={group[0].id} className={styles.group}>
+            {group[0].type === "attachment" && group.length > 1 ? <p className={styles.files}>{group.length} files</p> : null}
+            {pictures.length > 0 ? <InboxPictures item={item} blocks={pictures} onView={view} onShown={show} /> : null}
+            {others.length > 0 ? (
+              <div className={cx(group.length > 1 && styles.grid)}>
+                {others.map((block) => (
+                  <InboxBlockView key={block.id} item={item} block={block} />
+                ))}
+              </div>
+            ) : null}
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -74,7 +103,7 @@ export function InboxDetail({ id }: { id: string }) {
   const now = useServerNow(30_000);
   const toastFailure = useFailureToast();
   const onRemoveError = useCallback((reason: unknown) => toastFailure(reason, "Could not delete"), [toastFailure]);
-  const { item, gone, error, remove } = useInboxItem({
+  const { item, gone, error, socketOpens, remove } = useInboxItem({
     host,
     token,
     itemId: id,
@@ -84,7 +113,9 @@ export function InboxDetail({ id }: { id: string }) {
   const [confirming, setConfirming] = useState(false);
   const gate = gates?.find((entry) => entry.item?.id === id);
   // No session behind inbox text, so its paths stay text.
-  const context = useDetailContext("", "", item?.from_label ?? "Agent");
+  const detail = useDetailContext("", "", item?.from_label ?? "Agent");
+  // A picture that failed to load is tried again once the item's socket reopens.
+  const context = useMemo(() => ({ ...detail, socketOpens }), [detail, socketOpens]);
 
   if (gone) return <DetailState title="This item was deleted." />;
   if (error) return <DetailState title={error} />;

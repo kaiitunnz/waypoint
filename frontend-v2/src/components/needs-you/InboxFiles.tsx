@@ -84,7 +84,17 @@ function FileChip({ attachment }: { attachment: InboxAttachmentRef }) {
   );
 }
 
-function ReplyPicture({ picture, onView }: { picture: Picture; onView: () => void }) {
+interface PictureTileLinkProps {
+  picture: Picture;
+  // The tile's side, in CSS px.
+  side: number;
+  // Sizes the tap target, which the tile fills.
+  className: string;
+  onView: () => void;
+}
+
+// A square picture tile, a link to its original that a plain click opens in the viewer.
+export function PictureTileLink({ picture, side, className, onView }: PictureTileLinkProps) {
   const link = useRef<HTMLAnchorElement>(null);
   const reveal = useReveal(link, picture.name, { always: true });
   return (
@@ -94,7 +104,7 @@ function ReplyPicture({ picture, onView }: { picture: Picture; onView: () => voi
         href={picture.url}
         target="_blank"
         rel="noreferrer"
-        className={cx(face.face, styles.reply)}
+        className={cx(styles.target, className)}
         aria-label={`View ${picture.name}`}
         aria-haspopup="dialog"
         {...reveal.props}
@@ -109,14 +119,16 @@ function ReplyPicture({ picture, onView }: { picture: Picture; onView: () => voi
           onView();
         }}
       >
-        <TileImage
-          src={picture.thumbnailUrl ?? picture.url}
-          fallback={picture.url}
-          known={picture}
-          side={REPLY_SIDE}
-          className={face.image}
-          missing={<Icon name="file" size={20} />}
-        />
+        <span className={face.face}>
+          <TileImage
+            src={picture.thumbnailUrl ?? picture.url}
+            fallback={picture.url}
+            known={picture}
+            side={side}
+            className={face.image}
+            missing={<Icon name="file" size={20} />}
+          />
+        </span>
       </a>
       {reveal.tip}
     </>
@@ -138,7 +150,11 @@ export function ReplyFiles({ refs }: { refs: InboxAttachmentRef[] }) {
       {refs.map((ref) => {
         const key = refKey(ref);
         const at = pictures.findIndex((picture) => picture.key === key);
-        return at < 0 ? <FileChip key={key} attachment={ref} /> : <ReplyPicture key={key} picture={pictures[at]} onView={() => open(pictures, at)} />;
+        return at < 0 ? (
+          <FileChip key={key} attachment={ref} />
+        ) : (
+          <PictureTileLink key={key} picture={pictures[at]} side={REPLY_SIDE} className={styles.reply} onView={() => open(pictures, at)} />
+        );
       })}
     </span>
   );

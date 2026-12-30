@@ -1,0 +1,65 @@
+/* The pictures in their squares, then below them a row for each one with a reply. */
+.pictures {
+  display: grid;
+  row-gap: 6px;
+  padding: 14px 0 6px;
+}
+
+/* Under the count of a group's files. */
+p + .pictures {
+  padding-top: 8px;
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--r);
+}
+
+/* The picture whose editor is open. */
+.marked > a {
+  box-shadow: 0 0 0 2px var(--text-strong);
+}
+
+/* Over the text button's own padding, so its label starts where the picture does. */
+.cell .answer {
+  align-self: flex-start;
+  margin-left: -8px;
+}
+
+.row {
+  display: flex;
+  grid-column: 1 / -1;
+  order: 1;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 8px;
+  border-radius: var(--r);
+}
+
+/* A 40px tile in a 44px target. */
+.row .tile {
+  width: 44px;
+  height: 44px;
+  margin: -2px 0 0 -2px;
+  padding: 2px;
+}
+
+.reply {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.row .echo {
+  margin-top: 0;
+}
+
+.drop {
+  outline: 2px dashed var(--field-line);
+  outline-offset: 2px;
+}

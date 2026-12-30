@@ -61,6 +61,11 @@ describe("a request read off the screen", () => {
     // A plan mode left without a plan has no text to decide on.
     const exit = confirmed("ExitPlanMode", { plan: "" }, { interaction: { kind: "plan_approval" } });
     expect(exit).toMatchObject({ whole: false, lockNote: "No plan text" });
+    // The permissions a plan asks for, which its dialog does not draw.
+    const allowedPrompts = [{ tool: "Bash", prompt: "run the tests" }];
+    expect(
+      confirmed("ExitPlanMode", { plan: "# Do it", allowedPrompts }, { interaction: { kind: "plan_approval" } }),
+    ).toMatchObject({ warnings: ["Extra permissions or network access"], whole: true });
     expect(confirmed("Edit", { file_path: "/w/a.txt", old_string: "a", new_string: "b" }).whole).toBe(false);
     expect(confirmed("NotebookEdit", { notebook_path: "/w/a.ipynb", new_source: "x" }).whole).toBe(false);
     const preview = { phase: "proposed", truncated: false, files: [{ path: "a.txt", diff: "@@ -1 +1 @@\n-a\n+b\n" }] };

@@ -37,7 +37,7 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
   const busy = c.loading || c.applying;
   const permissionModes = permissionModesFor(current.backend, catalog);
   // A staged replacement is a new thread, with a profile of its own agent.
-  const replacement = assistant && c.assistantReplacementStaged ? { profiles: assistant.accountProfilesFor(c.assistantBackend ?? current.backend) } : null;
+  const replacement = assistant && c.replacement ? { profiles: assistant.accountProfilesFor(c.replacement.backend) } : null;
   const gates = settingsFieldGates(c, { openedTransport: session.transport, permissionModes, isAssistant, replacement });
 
   // The live record: a switch the agent makes while the form is open shows at once.

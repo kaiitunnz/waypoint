@@ -6,7 +6,6 @@ import { replacementQuestion, type AssistantQuestion } from "@waypoint/web-core/
 
 import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
 import { useSwitchBackConfirmation } from "@waypoint/web-core/hooks/useSwitchBackConfirmation";
-import { replacementTransport } from "@waypoint/web-core/session/settingsChanged";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { SwitchBackDialog } from "@/components/session/SwitchBackDialog";
@@ -87,13 +86,8 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
   // A replacement ends the conversation on screen, so it asks first.
   const [question, setQuestion] = useState<AssistantQuestion | null>(null);
   const apply = () => {
-    if (!controller.assistantReplacementStaged || !session) {
-      void run();
-      return;
-    }
-    const backend = controller.assistantBackend ?? session.backend;
-    const transport = replacementTransport(session, backend, controller.assistantTransport, catalog);
-    setQuestion(replacementQuestion({ backend, transport, threadId: controller.assistantThreadId || null }, catalog));
+    if (controller.replacement) setQuestion(replacementQuestion(controller.replacement, catalog));
+    else void run();
   };
   return (
     <>

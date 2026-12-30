@@ -5,6 +5,7 @@ import { LUMID_SELECTION, OCGO_SELECTION, USAGE_PROFILES, usageProviders } from 
 import type { BackendDescriptor, SessionLaunchSettings, SessionRecord } from "../types";
 import { PLUGIN_SELECTION, type UsageLimitSourceValue } from "../usageLimitSource";
 import {
+  assistantReplacement,
   pickModel,
   replacementTransport,
   settingsApplyDisabled,
@@ -244,5 +245,19 @@ describe("replacementTransport", () => {
 
   it("takes another agent's default, not the current interface", () => {
     expect(replacementTransport(current, "codex", null, catalog)).toBe("codex_app_server");
+  });
+});
+
+describe("assistantReplacement", () => {
+  const catalog = buildCatalog([{ id: "codex", default_transport: "codex_app_server", supported_transports: ["codex_app_server", "tmux"] } as unknown as BackendDescriptor]);
+  const current = { backend: "claude_code", transport: "claude_tty" };
+  const unpicked = { backend: null, transport: null, threadId: null, accountProfileId: "work" };
+
+  it("starts another agent on that agent's default interface", () => {
+    expect(assistantReplacement(current, { ...unpicked, backend: "codex", accountProfileId: null }, catalog)).toEqual({ backend: "codex", transport: "codex_app_server", threadId: null, accountProfileId: null });
+  });
+
+  it("keeps the agent and interface where only a thread is staged, on the staged account", () => {
+    expect(assistantReplacement(current, { ...unpicked, threadId: "thread-1" }, catalog)).toEqual({ backend: "claude_code", transport: "claude_tty", threadId: "thread-1", accountProfileId: "work" });
   });
 });

@@ -39,8 +39,8 @@ import type {
   UsageSourceFields,
 } from "../types";
 import {
+  assistantReplacement,
   pickModel,
-  replacementTransport,
   settingsApplyDisabled,
   settingsChanged,
   stagedUsageSelection,
@@ -49,6 +49,7 @@ import {
   transportStaged,
   type ModelPick,
   type SettingsChanged,
+  type AssistantReplacement,
 } from "../session/settingsChanged";
 import { settingsErrorMessage, shownApplyError } from "../session/settingsFields";
 import { isTurnInFlight } from "../session/tuning";
@@ -171,6 +172,8 @@ export interface SessionSettingsController {
   assistantTransport: string | null;
   assistantThreadId: string | null;
   assistantReplacementStaged: boolean;
+  // What Apply starts while a replacement is staged.
+  replacement: AssistantReplacement | null;
 
   // Derived gates.
   dirty: boolean;
@@ -441,13 +444,23 @@ export function useSessionSettings(
 
   const setAssistantBackend = useCallback(
     (value: Backend) => {
+      if (value === (assistantBackend ?? session?.backend)) return;
       setAssistantBackendState(value);
       // Switching agent invalidates a staged interface, thread and account from the old agent.
       setAssistantTransportState(null);
       setAssistantThreadIdState(null);
       setAccountProfileId(value === session?.backend ? (session.account_profile_id ?? null) : null);
     },
-    [session],
+    [session, assistantBackend],
+  );
+  const pickAccountProfile = useCallback(
+    (value: string | null) => {
+      if (value === accountProfileId) return;
+      setAccountProfileId(value);
+      // A thread is listed for one account.
+      setAssistantThreadIdState(null);
+    },
+    [accountProfileId],
   );
   const setAssistantTransport = useCallback((value: string) => {
     setAssistantTransportState(value);
@@ -538,10 +551,10 @@ export function useSessionSettings(
     return { envSet, envUnset };
   }, [existingEnv, newEnv, hiddenEnvKeys]);
 
-  // The new thread's agent, which may not be the one whose launch settings are loaded.
+  // Its agent may not be the one whose launch settings are loaded.
   const replacement =
     assistantReplacementStaged && session
-      ? { backend: assistantBackend ?? session.backend, threadId: assistantThreadId || null }
+      ? assistantReplacement(session, { backend: assistantBackend, transport: assistantTransport, threadId: assistantThreadId, accountProfileId }, catalog)
       : null;
   const usageSelection = stagedUsageSelection(
     session,
@@ -744,22 +757,11 @@ export function useSessionSettings(
         if (!assistantControls) {
           throw new Error("assistant controls unavailable");
         }
-        const targetBackend = assistantBackend ?? session.backend;
-        if (assistantThreadId) {
-          await assistantControls.onAttachThread(
-            targetBackend,
-            assistantThreadId,
-            accountProfileId,
-            usage.carried,
-          );
+        const target = assistantReplacement(session, { backend: assistantBackend, transport: assistantTransport, threadId: assistantThreadId, accountProfileId }, catalog);
+        if (target.threadId) {
+          await assistantControls.onAttachThread(target.backend, target.threadId, target.accountProfileId, usage.carried);
         } else {
-          const targetTransport = replacementTransport(session, targetBackend, assistantTransport, catalog);
-          await assistantControls.onSwitchBackend(
-            targetBackend,
-            targetTransport,
-            accountProfileId,
-            usage.carried,
-          );
+          await assistantControls.onSwitchBackend(target.backend, target.transport, target.accountProfileId, usage.carried);
         }
         return true;
       }
@@ -923,6 +925,7 @@ export function useSessionSettings(
     assistantTransport,
     assistantThreadId,
     assistantReplacementStaged,
+    replacement,
     dirty,
     changed,
     plan,
@@ -937,7 +940,7 @@ export function useSessionSettings(
     setPermissionMode,
     setModel,
     setEffort,
-    setAccountProfileId,
+    setAccountProfileId: pickAccountProfile,
     setUsageSelection: setUsagePick,
     setArgsText,
     setConfigOverridesText,

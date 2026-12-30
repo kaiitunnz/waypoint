@@ -147,3 +147,37 @@ describe("assistantSettingsControls", () => {
     await expect(controls.onAttachThread("claude_code", "t", null, {})).rejects.toThrow("no thread");
   });
 });
+
+// The assistant's form after the picks a person makes, in order. Each pick is made in its own render.
+function assistantPicks(...picks: ((controller: SessionSettingsController) => void)[]) {
+  const session = { ...switched, account_profile_id: "work" };
+  const assistantControls = assistantSettingsControls({ accountProfilesFor, onSwitchBackend: vi.fn(), onAttachThread: vi.fn() });
+  let controller: SessionSettingsController | null = null;
+  let made = 0;
+  function Probe() {
+    controller = useSessionSettings({ host: "h", token: "t", open: true, session, catalog: keeping, isAssistant: true, assistantControls });
+    if (made < picks.length) picks[made++](controller);
+    return null;
+  }
+  renderToStaticMarkup(createElement(Probe));
+  return controller as unknown as SessionSettingsController;
+}
+
+describe("the assistant's staged picks", () => {
+  const account = (id: string) => (form: SessionSettingsController) => form.setAccountProfileId(id);
+  const agent = (id: string) => (form: SessionSettingsController) => form.setAssistantBackend(id);
+  const thread = (form: SessionSettingsController) => form.setAssistantThreadId("thread-1");
+
+  it("drops the old agent's account with another agent", () => {
+    expect(assistantPicks(account("work"), agent("codex")).accountProfileId).toBeNull();
+  });
+
+  it("keeps the staged account where the current agent is picked again", () => {
+    expect(assistantPicks(account("personal"), agent("claude_code")).accountProfileId).toBe("personal");
+  });
+
+  it("drops a staged thread with another account, and keeps it with the same one", () => {
+    expect(assistantPicks(account("work"), thread, account("personal")).assistantThreadId).toBeNull();
+    expect(assistantPicks(account("work"), thread, account("work")).assistantThreadId).toBe("thread-1");
+  });
+});

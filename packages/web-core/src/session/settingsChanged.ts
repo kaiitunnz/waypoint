@@ -29,6 +29,29 @@ export function replacementTransport(
   return backend === session.backend ? session.transport : (defaultTransportFor(backend, catalog) ?? session.transport);
 }
 
+// What a staged replacement of the assistant starts: the agent, interface and account of the new
+// conversation, and the thread it adopts, which runs on its own interface.
+export interface AssistantReplacement {
+  backend: Backend;
+  transport: string;
+  threadId: string | null;
+  accountProfileId: string | null;
+}
+
+export function assistantReplacement(
+  session: Pick<SessionRecord, "backend" | "transport">,
+  picks: { backend: Backend | null; transport: string | null; threadId: string | null; accountProfileId: string | null },
+  catalog: BackendCatalog | undefined,
+): AssistantReplacement {
+  const backend = picks.backend ?? session.backend;
+  return {
+    backend,
+    transport: replacementTransport(session, backend, picks.transport, catalog),
+    threadId: picks.threadId || null,
+    accountProfileId: picks.accountProfileId,
+  };
+}
+
 // Fields whose draft differs from the session's own.
 export interface SettingsChanged {
   title: boolean;

@@ -2212,6 +2212,10 @@ def test_a_request_waiting_above_typed_text_is_no_dialog() -> None:
     [
         ("ready.txt", True),
         ("composer_light_ansi_idle.txt", True),
+        # A message being typed, with nothing over it.
+        ("composer_labelled.txt", False),
+        # A message being typed, with a plan's request held back.
+        ("box_typed_plan_held_back_2_1_358.txt", False),
         # A message being typed, with a request drawn above it.
         ("approval_waiting_over_composer_2_1_358.txt", False),
         # The same request, for the moment after the message is cleared.

@@ -342,7 +342,7 @@ class DialogWatcher:
         the last launch passed: the TUI can drift from it (shift+tab, "allow all
         this session"), and a prompt missed that way hangs the session.
         """
-        # Any poll that does not show it again starts the count over.
+        # The count of polls in a row starts over unless this one adds to it.
         clear_polls, self._clear_polls = self._clear_polls, ()
         session = self._runtime.storage.get_session(self._session_id)
         if session is None:

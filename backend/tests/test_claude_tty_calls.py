@@ -1801,8 +1801,10 @@ async def test_an_empty_composer_ages_the_requests_filed_before_it(
     assert not filed.exists()
 
 
-# Screens that show an empty input box, or none, while a request still waits.
+# Screens with an input box and no dialog while a request still waits.
 _BOX_HIDING_A_REQUEST = [
+    # A message being typed, with a plan's request held back until it is gone.
+    "box_typed_plan_held_back_2_1_358.txt",
     # The moment after a half-typed message is cleared or sent: a request drawn
     # over the box, and a plan's still on its way.
     "box_emptied_under_request_2_1_358.txt",

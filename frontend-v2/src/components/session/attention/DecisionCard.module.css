@@ -43,6 +43,15 @@
   overscroll-behavior: contain;
 }
 
+/* On touch a chip that ends the body has a 44px target reaching 8px under it: the body
+   takes that room in, and gives it back to the layout. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .body {
+    margin-bottom: -8px;
+    padding-bottom: 8px;
+  }
+}
+
 .foot {
   display: flex;
   flex-direction: column;

@@ -96,13 +96,15 @@ describe("lateCopier", () => {
 });
 
 describe("copyAtTap", () => {
-  it("copies inside the call, without waiting for the clipboard", async () => {
+  // iOS refuses a copy made after an await, so the clipboard is not asked first.
+  it("copies inside the call, without asking the clipboard", async () => {
     const copied = stubPage(() => true);
-    const { write } = stubClipboard();
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
     const done = copyAtTap("now");
     expect(copied).toEqual(["now"]);
     expect(await done).toBe(true);
-    expect(write).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
   });
 
   it("asks the clipboard where the browser refuses the copy inside the call", async () => {

@@ -61,7 +61,7 @@ def served_file_headers(media_type: str) -> dict[str, str]:
     Every type but PDF is sandboxed, as a list of script-capable types cannot be
     complete. A PDF viewer does not load in a sandbox.
     """
-    headers = {"X-Content-Type-Options": "nosniff"}
+    headers = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
     # The whole value, as a browser takes the last of a comma-joined one.
     value = media_type.strip().lower()
     if value == "application/pdf":
@@ -79,7 +79,6 @@ def keyed_file_headers(media_type: str) -> dict[str, str]:
     headers = served_file_headers(media_type)
     if media_type.partition(";")[0].strip().lower() in PAGE_TYPES:
         headers["Content-Security-Policy"] = _PAGE_SANDBOX
-    headers["Referrer-Policy"] = "no-referrer"
     return headers
 
 

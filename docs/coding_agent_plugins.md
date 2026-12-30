@@ -1489,7 +1489,8 @@ key.
 
 Every type but `application/pdf` carries `Content-Security-Policy: sandbox`, and
 only an HTML or XHTML file runs scripts. Audio and video add `allow-same-origin`,
-which a browser's player needs to load them. An HTML or XHTML file is served
+which a browser's player needs to load them. Every served file carries
+`Referrer-Policy: no-referrer`. An HTML or XHTML file is served
 `sandbox allow-scripts` (with forms, dialogs, new tabs and downloads) in an
 origin of its own. The page cannot call the API, and `localStorage` and cookies
 are not available to it.

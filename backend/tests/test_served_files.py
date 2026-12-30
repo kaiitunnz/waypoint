@@ -386,6 +386,7 @@ def test_the_token_address_takes_a_type_only_whole() -> None:
 
 def test_only_an_exact_pdf_type_is_left_unsandboxed() -> None:
     assert "Content-Security-Policy" not in served_file_headers("application/pdf")
+    assert served_file_headers("application/pdf")["Referrer-Policy"] == "no-referrer"
     for mime in (
         "application/pdf, text/html",
         "application/pdf; a=b",

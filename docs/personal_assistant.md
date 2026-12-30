@@ -116,9 +116,9 @@ Terminal view, which the server refuses for the assistant.
 
 In **v2**:
 
-- Settings is the side pane's Settings tab. Clear context, Terminate and
-  Reconnect are at the foot of the pane, in the header's ⋯ menu and in the
-  phone's session sheet.
+- Settings is the side pane's Settings tab, or Settings in the phone's session
+  sheet. Clear context, Terminate and Reconnect are at the foot of the pane, in
+  the header's ⋯ menu and in the phone's session sheet.
 - Reconnect, and an Apply that replaces the conversation, ask first.
 - While a switch is staged, Account lists the replacement's profiles.
 - While the assistant is stopped, a strip above the composer offers Reconnect,

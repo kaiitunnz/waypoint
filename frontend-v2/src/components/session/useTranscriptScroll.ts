@@ -13,20 +13,23 @@ const fromEnd = (el: Element) => el.scrollHeight - el.clientHeight - el.scrollTo
 // How long after a cover lifts the saved place is reapplied while the view regains its height.
 const RESTORE_MS = 1500;
 
-// An element in view, a turn or a part of one, and how far below the top edge it sat.
+// An element in view, a turn or a part of one, and how far below the top of what shows it sat.
 interface Anchor {
   element: Element;
   offset: number;
 }
 
+// The session bar floats over the view's top padding, which a turned iPhone changes by its inset.
+const edgeOf = (view: Element) => view.getBoundingClientRect().top + (parseFloat(getComputedStyle(view).paddingTop) || 0);
+
 const offsetIn = (element: Element, edge: number) => element.getBoundingClientRect().top - edge;
 
 // The first part of a turn in view that starts where it shows, or null. A turn may be many screens tall,
 // too coarse to keep a place by while it reflows. Marks and icons come and go, and an empty spacer moves as a
-// reply streams in before it, so none is taken. The session bar floats over the view's top padding.
+// reply streams in before it, so none is taken.
 function partIn(turns: Anchor[], view: Element): Anchor | null {
   const box = view.getBoundingClientRect();
-  const edge = box.top + (parseFloat(getComputedStyle(view).paddingTop) || 0);
+  const edge = edgeOf(view);
   for (const turn of turns) {
     const parts = document.createTreeWalker(turn.element, NodeFilter.SHOW_ELEMENT, (node) => {
       const part = node as Element;
@@ -38,7 +41,7 @@ function partIn(turns: Anchor[], view: Element): Anchor | null {
       return shape.top < edge ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT;
     });
     const element = parts.nextNode() as Element | null;
-    if (element) return { element, offset: offsetIn(element, box.top) };
+    if (element) return { element, offset: offsetIn(element, edge) };
   }
   return null;
 }
@@ -54,13 +57,16 @@ const resizedFrom = (el: Element, size: ViewSize) => el.clientWidth !== size.wid
 
 // Still where it was taken, and in view, so it stays the part to hold by: a view turned and turned back
 // returns to it.
-const stayed = (anchor: Anchor, view: DOMRect) => anchor.element.isConnected && anchor.offset < view.height && Math.abs(offsetIn(anchor.element, view.top) - anchor.offset) < 1;
+function stayed(anchor: Anchor, view: Element): boolean {
+  const edge = edgeOf(view);
+  return anchor.element.isConnected && edge + anchor.offset < view.getBoundingClientRect().bottom && Math.abs(offsetIn(anchor.element, edge) - anchor.offset) < 1;
+}
 
 // Moves the view so the first anchor still there sits where it was. False where none is.
 function holdBy(el: Element, anchors: Anchor[]): boolean {
   const anchor = anchors.find((candidate) => candidate.element.isConnected && candidate.element.getClientRects().length > 0);
   if (!anchor) return false;
-  const shift = anchor.element.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.offset;
+  const shift = offsetIn(anchor.element, edgeOf(el)) - anchor.offset;
   if (shift !== 0) el.scrollTop += shift;
   return true;
 }
@@ -131,23 +137,23 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     const view = scroller.current;
     const rows = log.current?.children;
     if (!view) return;
-    const box = view.getBoundingClientRect();
-    const edge = box.top;
+    const top = view.getBoundingClientRect().top;
+    const edge = edgeOf(view);
     let low = 0;
     let high = rows?.length ?? 0;
     while (rows && low < high) {
       const mid = (low + high) >> 1;
-      if (rows[mid].getBoundingClientRect().bottom > edge) high = mid;
+      if (rows[mid].getBoundingClientRect().bottom > top) high = mid;
       else low = mid + 1;
     }
     const anchors: Anchor[] = [];
     for (let index = low; rows && index < rows.length && anchors.length < ANCHORS; index += 1) {
-      const offset = rows[index].getBoundingClientRect().top - edge;
-      if (offset > view.clientHeight) break;
-      anchors.push({ element: rows[index], offset });
+      const row = rows[index].getBoundingClientRect();
+      if (row.top - top > view.clientHeight) break;
+      anchors.push({ element: rows[index], offset: row.top - edge });
     }
     const last = placed.current?.part;
-    const part = last && stayed(last, box) ? last : partIn(anchors, view);
+    const part = last && stayed(last, view) ? last : partIn(anchors, view);
     placed.current = { anchors, part, height: view.scrollHeight, top: view.scrollTop };
   }, []);
 

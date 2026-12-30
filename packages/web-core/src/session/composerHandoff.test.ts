@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ComposerHandoff } from "./composerHandoff";
+import { ComposerHandoff, HELD_MS } from "./composerHandoff";
 
 const caret = { start: 2, end: 5 };
 
@@ -49,6 +49,20 @@ describe("ComposerHandoff", () => {
     const handoff = new ComposerHandoff();
     handoff.expect("s1", true)();
     expect(handoff.take("s2", 4)).toBeNull();
+  });
+
+  it("forgets a caret once the person moves on, or once it is old", () => {
+    let now = 0;
+    const handoff = new ComposerHandoff(() => now);
+    handoff.leave("s1", caret);
+    handoff.forget();
+    expect(handoff.take("s2", 10)).toBeNull();
+    handoff.leave("s1", caret);
+    now = HELD_MS;
+    expect(handoff.wants("s2")).toBe(true);
+    now = HELD_MS + 1;
+    expect(handoff.wants("s2")).toBe(false);
+    expect(handoff.take("s2", 10)).toBeNull();
   });
 
   it("says whether a box is about to take the focus, without taking it", () => {

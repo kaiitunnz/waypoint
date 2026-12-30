@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { insertTrigger, useCommandCompletions } from "@waypoint/web-core/composer-completions";
@@ -29,6 +29,7 @@ import { DropOverlay } from "./DropOverlay";
 import { ScheduleMessageDialog } from "./ScheduleMessageDialog";
 import { SessionFilesDialog } from "./SessionFilesDialog";
 import { CommandMenu, MentionMenu, suggestionId } from "./SuggestionMenu";
+import { useFieldHandoff } from "./useFieldHandoff";
 
 interface FieldOptions {
   sessionId: string;
@@ -177,23 +178,7 @@ interface ComposerInputProps {
 
 export function ComposerInput({ field, placeholder, label, disabled, onKeyDown }: ComposerInputProps) {
   const { field: ref, shell, text, onEdit, onPaste, highlighted, menuId, handoff, sessionId } = field;
-  // Before the field leaves the page, while it can still be asked whether it has the focus.
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!handoff || !node) return;
-    return () => {
-      if (document.activeElement === node) handoff.leave(sessionId, { start: node.selectionStart, end: node.selectionEnd });
-    };
-  }, [handoff, sessionId, ref]);
-  // Once it takes input: a field still loading its session cannot hold the focus.
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!handoff || !node || disabled) return;
-    const caret = handoff.take(sessionId, node.value.length);
-    if (!caret) return;
-    node.focus({ preventScroll: true });
-    node.setSelectionRange(caret.start, caret.end);
-  }, [handoff, sessionId, ref, disabled]);
+  useFieldHandoff(ref, handoff, sessionId, disabled);
   return (
     <div className={styles.fieldBox}>
       {shell ? (

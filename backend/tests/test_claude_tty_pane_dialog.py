@@ -2079,6 +2079,34 @@ def test_command_rows_that_read_as_a_wrapped_question_stay_apart(
     assert dialog.target.splitlines() == command
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        ["Do you want to.txt?"],
+        ["Do you want to make a note.", "txt?"],
+    ],
+)
+def test_a_file_name_that_opens_like_a_question_stays_in_the_question(
+    name: list[str],
+) -> None:
+    # The capture without its colours, which split the words replaced below.
+    screen = re.sub(
+        r"\x1b\[[0-9;]*m", "", _load("approval_overwrite_28cols_2_1_358.txt")
+    )
+    drawn = "\n".join(f" {row}" for row in name)
+    for old, new in (
+        (" notes.txt?", drawn),
+        ("  3 -four", "  3 -four\n      Do you want to go on?"),
+    ):
+        assert old in screen
+        screen = screen.replace(old, new)
+
+    dialog = parse_approval(screen)
+
+    assert dialog is not None
+    assert dialog.question == "Do you want to overwrite " + "".join(name)
+
+
 def test_labels_wrapped_to_a_word_still_tell_the_plan_options_apart() -> None:
     screen = "\n".join(
         [

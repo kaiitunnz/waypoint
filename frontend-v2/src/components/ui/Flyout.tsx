@@ -12,6 +12,8 @@ interface FlyoutProps {
   open: boolean;
   onClose: () => void;
   triggerRef: RefObject<HTMLElement | null>;
+  // What the popover is placed against, when that is not the trigger.
+  anchorRef?: RefObject<HTMLElement | null>;
   // The sheet's heading, and the popover's spoken name unless `label` is given.
   title: string;
   label?: string;
@@ -37,6 +39,7 @@ export function Flyout({
   open,
   onClose,
   triggerRef,
+  anchorRef,
   title,
   label,
   subtitle,
@@ -59,6 +62,7 @@ export function Flyout({
         if (!next) onClose();
       }}
       triggerRef={triggerRef}
+      anchorRef={anchorRef}
       label={label ?? title}
       width={width}
       align={align}

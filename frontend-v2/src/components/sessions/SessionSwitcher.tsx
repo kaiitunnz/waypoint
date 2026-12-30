@@ -18,7 +18,6 @@ import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Dialog } from "@/components/ui/Dialog";
-import { SearchInput } from "@/components/ui/Field";
 import { handleAuthFailure } from "@/lib/auth";
 import { useShowExited } from "@/lib/show-exited";
 import { usePointerUI } from "@/lib/layout";
@@ -26,6 +25,7 @@ import { useSessionsData, useShellData } from "@/lib/shell-data";
 
 import { ExitedToggle } from "./ExitedGroup";
 import { RailHeading, RailItem, useRailRows } from "./RailItem";
+import { SessionSearchField } from "./SessionSearchField";
 import styles from "./SessionSwitcher.module.css";
 import { EXITED_PAGE_SIZE } from "./useExitedSessions";
 
@@ -161,7 +161,7 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onClose={onClose} title="Switch session" size="lg" flush>
       <div className={styles.search}>
-        <SearchInput
+        <SessionSearchField
           data-autofocus={pointer ? "" : undefined}
           role="combobox"
           aria-expanded="true"
@@ -170,8 +170,8 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
           aria-label="Search sessions"
           placeholder="Search sessions"
           value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
+          onChange={(value) => {
+            setQuery(value);
             setActive(0);
           }}
           onKeyDown={onKeyDown}

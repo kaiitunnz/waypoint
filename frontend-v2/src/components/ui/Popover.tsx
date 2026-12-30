@@ -16,6 +16,9 @@ interface PopoverProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   triggerRef: RefObject<HTMLElement | null>;
+  // What the panel is placed against, when that is not the trigger: a button inside a
+  // field opens a panel on the whole field.
+  anchorRef?: RefObject<HTMLElement | null>;
   label: string;
   width?: number;
   align?: "left" | "right";
@@ -32,6 +35,7 @@ export function Popover({
   open,
   onOpenChange,
   triggerRef,
+  anchorRef,
   label,
   width = 360,
   align = "left",
@@ -42,7 +46,7 @@ export function Popover({
 }: PopoverProps) {
   const panel = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const anchor = usePopoverAnchor(triggerRef, open, align, { gap: 8 }, side === "top" ? "rise" : "dropdown");
+  const anchor = usePopoverAnchor(anchorRef ?? triggerRef, open, align, { gap: 8 }, side === "top" ? "rise" : "dropdown");
   usePopoverDismiss(open, onOpenChange, triggerRef, panel, triggerRef, { keepOutsideFocus: !autoFocus });
   // The free edges are the ones away from the trigger.
   const direction = { width: align === "right" ? -1 : 1, height: side === "top" ? -1 : 1 } as const;

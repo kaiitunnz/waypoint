@@ -17,9 +17,10 @@ function either(names: readonly string[]): string {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names.join("");
 }
 
-// The session query syntax, as `parseQuery` reads it. Each example finds the same sessions
-// whether the home, the switcher or the server's history search runs it, so free words name
-// only what all three read: a session's title, repo, branch and folder.
+// The session query syntax, as `parseQuery` reads it, with examples that work in the home,
+// the switcher and the server's history search. A free word is a substring to the home and
+// the server and a looser match to the switcher, and all three read a session's title, repo,
+// branch and folder for it; only the first two read its agent and status.
 // `agents` are the agent ids of the catalog; its row waits for them.
 export function searchSyntax(agents: readonly Backend[]): SearchSyntaxGroup[] {
   const agent: SearchExample[] = agents.length

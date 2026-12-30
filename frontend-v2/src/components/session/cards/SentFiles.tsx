@@ -2,7 +2,7 @@
 
 import { attachmentSpecsFor, splitImages } from "@waypoint/web-core/attachments";
 import { sendUserFileInput } from "@waypoint/web-core/session/cardText";
-import { picturesWidth } from "@waypoint/web-core/session/pictureLayout";
+import { captionLineWidth } from "@waypoint/web-core/session/pictureLayout";
 import type { EventRecord } from "@waypoint/web-core/types";
 import { splitPath } from "@waypoint/web-core/workspacePaths";
 
@@ -16,9 +16,6 @@ import { EventTime } from "./EventTime";
 import { Pictures } from "./Pictures";
 import styles from "./SentFiles.module.css";
 
-// The narrowest the line of a caption and its time is, under a narrow picture.
-const LINE_WIDTH = 270;
-
 // Files an agent sent. With a picture among them there is no card.
 export function SentFiles({ event }: { event: EventRecord }) {
   const { openFiles } = useSessionContext();
@@ -29,13 +26,12 @@ export function SentFiles({ event }: { event: EventRecord }) {
   const count = specs.length || files.length;
   const sent = `Sent you ${count} file${count === 1 ? "" : "s"}`;
   if (images.length > 0) {
-    const width = Math.max(picturesWidth(images, "agent", phone), LINE_WIDTH);
     return (
       <div className={styles.post} data-pictures>
         <VisuallyHidden>{sent}</VisuallyHidden>
         <Pictures specs={images} place="agent" caption={caption ?? undefined} />
         <Attachments specs={others} />
-        <div className={styles.line} style={{ width: `min(100%, ${width}px)` }}>
+        <div className={styles.line} style={{ width: `min(100%, ${captionLineWidth(images, phone)}px)` }}>
           <p className={styles.said}>{caption}</p>
           <EventTime ts={event.ts} className={styles.stamp} />
         </div>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Size } from "../pictures";
-import { pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PicturePlace } from "./pictureLayout";
+import { captionLineWidth, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PicturePlace } from "./pictureLayout";
 
 const PLACES: PicturePlace[] = ["agent", "user", "tool"];
 const DEVICES = [true, false];
@@ -180,6 +180,23 @@ describe("a picture in a grid square", () => {
     expect(squareImageMax(null)).toBeNull();
     // What a browser reports for a drawing with no size of its own.
     expect(squareImageMax(size(0, 0))).toBeNull();
+  });
+});
+
+describe("the line under a sent message's pictures", () => {
+  it("is as wide as a wide picture", () => {
+    expect(captionLineWidth([size(1440, 900)], false)).toBe(448);
+  });
+
+  it("is no narrower than 270 under a narrow one", () => {
+    expect(captionLineWidth([size(200, 800)], false)).toBe(270);
+    expect(captionLineWidth([size(48, 48)], true)).toBe(270);
+  });
+
+  it("is as wide as a grid", () => {
+    expect(captionLineWidth([size(900, 900), size(900, 900), size(900, 900)], false)).toBe(462);
+    expect(captionLineWidth([size(900, 900), size(900, 900)], false)).toBe(306);
+    expect(captionLineWidth([size(900, 900), size(900, 900)], true)).toBe(270);
   });
 });
 

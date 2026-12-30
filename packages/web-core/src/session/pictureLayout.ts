@@ -13,6 +13,8 @@ export const PICTURE_GAP = 6;
 const PICTURE_TILE = 72;
 // No box is narrower or lower: a touch target.
 const BOX_MIN = 44;
+// The narrowest the line of a caption and its time is, under a narrow picture.
+const CAPTION_LINE_MIN = 270;
 const GRID_SHOWN = 9;
 // The side of the square a lone picture of unknown size stands in, where its place allows.
 const UNKNOWN_SIDE = 240;
@@ -118,9 +120,11 @@ export function squareImageMax(natural: Size | null): Size | null {
   return { width: Math.floor(part.width), height: Math.floor(part.height) };
 }
 
-// The width of a message's picture box or grid, in CSS px.
-export function picturesWidth(pictures: readonly { width?: number | null; height?: number | null }[], place: PicturePlace, phone: boolean): number {
-  return pictures.length === 1 ? pictureBox(pictureSize(pictures[0]), place, phone).width : pictureGrid(pictures.length, place, phone).width;
+// The largest width of the line under a sent message's pictures, which holds its caption and time: that
+// of its picture box or grid, in CSS px.
+export function captionLineWidth(pictures: readonly { width?: number | null; height?: number | null }[], phone: boolean): number {
+  const width = pictures.length === 1 ? pictureBox(pictureSize(pictures[0]), "agent", phone).width : pictureGrid(pictures.length, "agent", phone).width;
+  return Math.max(width, CAPTION_LINE_MIN);
 }
 
 // The smallest thumbnail that stays sharp where it covers `cover` (CSS px) on a screen of `density`

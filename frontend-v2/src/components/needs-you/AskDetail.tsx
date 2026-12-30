@@ -168,7 +168,6 @@ function AskView({ ask }: { ask: PendingAsk }) {
   const agent = humaniseBackend(ask.session_backend, catalog);
   const askSession = useAskSessions();
   const session = askSession(ask.session_id);
-  // An approval that is only a reading of the screen is not decided here.
   const terminal = ask.kind !== "question" && needsTerminal(ask, session.fromScreen);
   const href = terminal ? sessionTerminalHref(ask.session_id) : sessionHref(ask.session_id);
   const source = (

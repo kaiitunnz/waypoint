@@ -251,8 +251,7 @@ const UNVERIFIED = "This call can't be verified from here";
 export const unconfirmedScreenDialog = (request: { call_verified?: unknown } | undefined, fromScreen: boolean) =>
   fromScreen && request?.call_verified !== true;
 
-// A pending request as read from its transcript. One that is only a reading of the
-// screen is not decided, whatever it names.
+// A pending request as read from its transcript.
 export function shownRequest(request: EventRecord, session: AskSession): ShownRequest {
   const summary = titlingSummary(request.metadata, session.cwd);
   const body = requestedBody(request, summary !== null);

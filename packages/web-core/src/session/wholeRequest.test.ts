@@ -52,7 +52,7 @@ describe("a request read off the screen", () => {
   it("keeps every other lock and warning once confirmed", () => {
     const confirmed = (tool: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
       shownRequest(approve(tool, input, { call_verified: true, ...extra }), screen);
-    // The input the hook gave is whole, so the checks see what the screen does not draw.
+    // A confirmed request carries its whole input, so the checks see what the screen does not draw.
     expect(confirmed("Bash", { command: "ls", dangerouslyDisableSandbox: true }).warnings).toEqual([
       "Runs outside the sandbox",
     ]);

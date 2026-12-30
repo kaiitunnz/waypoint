@@ -96,6 +96,9 @@ def extract_item(payload: dict[str, Any]) -> dict[str, Any]:
 
 # Codex item types whose completed form carries a terminal status (commands
 # also carry an exitCode).
+# A turn's whole diff so far, resent at every edit.
+TURN_DIFF_METHOD = "turn/diff/updated"
+
 _OUTCOME_ITEM_TYPES = frozenset(
     {
         "commandExecution",
@@ -177,7 +180,7 @@ def diff_preview_for_notification(
         return build_preview(
             "proposed", files_from_codex_file_changes(payload.get("changes"))
         )
-    if method == "turn/diff/updated":
+    if method == TURN_DIFF_METHOD:
         diff = payload.get("diff")
         if not isinstance(diff, str):
             return None

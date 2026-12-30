@@ -28,6 +28,7 @@ from waypoint.backends.codex.adapter import (
     PendingApproval,
     _context_usage_snapshot_from_thread_token_usage,
 )
+from waypoint.backends.codex.event_registry import stream_mark
 from waypoint.backends.codex.normalize import tool_result_is_error
 from waypoint.backends.codex.subagents import (
     REPORT_UNAVAILABLE,
@@ -2832,3 +2833,115 @@ async def test_cancelled_resume_releases_its_thread_when_the_executor_is_full() 
 
     assert client.released.is_set()
     assert "sess" not in adapter._sessions
+
+
+# Codex resends a turn's whole diff at every edit; one note per turn keeps it.
+
+
+def _diff(*lines: str) -> str:
+    body = "".join(f"+{line}\n" for line in lines)
+    return f"--- a/app.py\n+++ b/app.py\n@@ -0,0 +1,{len(lines)} @@\n{body}"
+
+
+def _update(diff: str) -> FakeNotification:
+    return FakeNotification(
+        "turn/diff/updated",
+        {"threadId": "thread-1", "turnId": "turn-1", "diff": diff},
+    )
+
+
+def _completed(status: str) -> FakeNotification:
+    return FakeNotification(
+        "turn/completed",
+        {"threadId": "thread-1", "turn": {"id": "turn-1", "status": status}},
+    )
+
+
+async def _diffing_turn(
+    emitted: list[Any],
+) -> tuple[CodexAppServerAdapter, FakeCodexClient, asyncio.Task[None]]:
+    adapter, fake = make_adapter(emitted)
+    await adapter.start_session("sess", "/tmp/work")
+    await adapter.send_input("sess", "edit")
+    stream = adapter._sessions["sess"].stream_task
+    assert stream is not None
+    fake.notifications.put_nowait(_update(_diff("one")))
+    fake.notifications.put_nowait(_update(_diff("one", "two")))
+    return adapter, fake, stream
+
+
+def _notes(emitted: list[Any]) -> list[Any]:
+    """Each event as its method, or its text where it has none."""
+    return [event[3].get("method", event[2]) for event in emitted]
+
+
+def _diff_notes(emitted: list[Any]) -> list[Any]:
+    return [e for e in emitted if e[3].get("method") == "turn/diff/updated"]
+
+
+def _assert_latest(emitted: list[Any]) -> None:
+    ((_, _, text, metadata, status),) = _diff_notes(emitted)
+    assert text == "Turn changes: +2 -0"
+    assert metadata["diff_preview"]["total_additions"] == 2
+    assert "diff" not in metadata["payload"]
+    assert stream_mark(metadata).turn == "turn-1"
+    # The note never moves the session's status.
+    assert status is None and "status" not in metadata
+
+
+async def _until(condition: Any) -> None:
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["completed", "interrupted", "failed"])
+async def test_a_turn_keeps_its_latest_diff_however_it_ends(status: str) -> None:
+    emitted: list[Any] = []
+    adapter, fake, stream = await _diffing_turn(emitted)
+    fake.notifications.put_nowait(_completed(status))
+    await asyncio.wait_for(stream, 5)
+
+    _assert_latest(emitted)
+    # Stored ahead of the turn's end, whose idle status releases held messages.
+    assert _notes(emitted)[-2:] == ["turn/diff/updated", "turn/completed"]
+    await adapter.terminate_session("sess")
+    _assert_latest(emitted)
+
+
+@pytest.mark.asyncio
+async def test_a_turn_whose_stream_fails_keeps_its_diff() -> None:
+    emitted: list[Any] = []
+    adapter, fake, stream = await _diffing_turn(emitted)
+    fake.close()
+    await asyncio.wait_for(stream, 5)
+
+    _assert_latest(emitted)
+    assert _notes(emitted)[-2] == "turn/diff/updated"
+    assert emitted[-1][2].startswith("Codex app-server stream failed")
+    await adapter.terminate_session("sess")
+
+
+@pytest.mark.asyncio
+async def test_a_turn_running_at_terminate_keeps_its_diff() -> None:
+    emitted: list[Any] = []
+    adapter, fake, _ = await _diffing_turn(emitted)
+    await _until(fake.notifications._queue.empty)
+    assert _diff_notes(emitted) == []
+
+    await adapter.terminate_session("sess")
+
+    _assert_latest(emitted)
+
+
+@pytest.mark.asyncio
+async def test_a_diff_for_an_ended_turn_is_stored_as_it_comes() -> None:
+    emitted: list[Any] = []
+    adapter, fake = make_adapter(emitted)
+    await adapter.start_session("sess", "/tmp/work")
+    fake.global_notifications.put_nowait(_update(_diff("one", "two")))
+    await _until(lambda: _diff_notes(emitted))
+
+    _assert_latest(emitted)
+    await adapter.terminate_session("sess")

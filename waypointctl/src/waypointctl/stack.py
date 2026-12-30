@@ -1,17 +1,26 @@
+import contextlib
+import functools
+import signal
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import IO
 
+from waypointctl import operation, staging
 from waypointctl.config import StackConfig
+from waypointctl.operation import Operation, OperationBusy
 from waypointctl.paths import log_file_for
 from waypointctl.services import (
     BackendService,
     CaffeinateService,
     FrontendService,
+    HttpService,
     LogFn,
     ManagedService,
     ServiceResult,
     ServiceStatus,
+    reinstall_refusal,
 )
 from waypointctl.workspace import other_variant
 
@@ -31,9 +40,12 @@ class WaypointStack:
             name="frontend-preview",
             variant=other_variant(config.frontend_variant),
             port=config.frontend_preview_port,
-            optional=True,
         )
         self.caffeinate = CaffeinateService(config)
+        # Set when this process is shutting down, to cancel a running operation.
+        self.cancel = threading.Event()
+        # Held while this process runs a start or restart.
+        self.busy = threading.Lock()
 
     @property
     def frontends(self) -> tuple[FrontendService, ...]:
@@ -45,31 +57,26 @@ class WaypointStack:
         return (self.frontend,)
 
     @property
-    def services(self) -> tuple[ManagedService, ...]:
+    def services(self) -> tuple[HttpService, ...]:
         return (self.backend, *self.frontends)
 
-    def start(self, log: LogFn, target: str = "all") -> ServiceResult:
-        if message := self.check_target(target, "start"):
-            return ServiceResult(ok=False, message=message)
-        services = self.select(target) or ()
-        for svc in services:
-            svc.started_marker.unlink(missing_ok=True)
+    def begin(self, action: str, target: str) -> Operation:
+        """Take the operation lock, raising `OperationBusy` while another holds it."""
+        return Operation.begin(action, target or "all", self.cancel)
 
-        results = self._parallel(services, "start", log)
-        failed = tuple(
-            svc for svc, r in zip(services, results, strict=True) if not r.ok
-        )
-        if any(not svc.optional for svc in failed):
-            self._stop_started(services, log)
-            return _aggregate(results)
+    def start(
+        self, log: LogFn, target: str = "all", held: Operation | None = None
+    ) -> ServiceResult:
+        return self._operate(log, target, restart=False, held=held)
 
-        # A broken preview must not take the primary down with it.
-        self._stop_started(failed, log)
-        self.caffeinate.start(log)
-        self._emit_status(log)
-        return _aggregate(results)
+    def restart(
+        self, target: str, log: LogFn, held: Operation | None = None
+    ) -> ServiceResult:
+        return self._operate(log, target, restart=True, held=held)
 
-    def stop(self, log: LogFn, target: str = "all") -> ServiceResult:
+    def stop(
+        self, log: LogFn, target: str = "all", claim: IO[str] | None = None
+    ) -> ServiceResult:
         if message := self.check_target(target, "stop"):
             return ServiceResult(ok=False, message=message)
         services = self.select(target) or ()
@@ -77,13 +84,27 @@ class WaypointStack:
         targets: tuple[ManagedService, ...] = (
             (self.caffeinate, *services) if target in {"all", ""} else services
         )
-        return _aggregate(self._parallel(targets, "stop", log))
+        with claim or self.claim_stop(target):
+            return _aggregate(self._parallel([s.stop for s in targets], log))
 
-    def restart(self, target: str, log: LogFn) -> ServiceResult:
-        if message := self.check_target(target, "restart"):
-            return ServiceResult(ok=False, message=message)
-        self.stop(log, target)
-        return self.start(log, target)
+    def claim_stop(self, target: str) -> IO[str]:
+        """Take the services lock for a `stop`, cancelling an operation it cuts into.
+
+        Closing the returned handle releases the lock.
+        """
+        claim = operation.hold_services()
+        record = operation.current_record()
+        cuts_in = (
+            record is not None
+            and not record.ended
+            and bool(self._names(record.target) & self._names(target))
+        )
+        # A start waiting for a cancelled operation is to hear of this stop too.
+        if cuts_in or operation.cancel_requested():
+            operation.request_cancel(f"stop {target or 'all'}")
+        if target in {"all", ""}:
+            operation.clear_ended()
+        return claim
 
     def check_target(self, target: str, action: str) -> str | None:
         if self.select(target) is None:
@@ -103,7 +124,7 @@ class WaypointStack:
             return None
         return preview.conflict()
 
-    def select(self, target: str) -> tuple[ManagedService, ...] | None:
+    def select(self, target: str) -> tuple[HttpService, ...] | None:
         match target:
             case "backend":
                 return (self.backend,)
@@ -117,6 +138,8 @@ class WaypointStack:
 
     def status(self, log: LogFn) -> ServiceResult:
         self._emit_status(log)
+        if (record := operation.current_record()) and not record.succeeded:
+            log("stdout", f"operation: {record.describe()}")
         return ServiceResult(ok=True)
 
     def logs_argv(self, target: str) -> list[str]:
@@ -131,6 +154,212 @@ class WaypointStack:
             *(str(log_file_for(svc.name)) for svc in services),
         ]
 
+    def _operate(
+        self, log: LogFn, target: str, *, restart: bool, held: Operation | None
+    ) -> ServiceResult:
+        action = "restart" if restart else "start"
+        if held is None:
+            if message := self.check_target(target, action):
+                return ServiceResult(ok=False, message=message)
+            try:
+                held = self.begin(action, target)
+            except OperationBusy as exc:
+                return ServiceResult(ok=False, message=str(exc))
+        failure: str | None = "interrupted"
+        # A daemon that is shutting down waits for `busy`, and so for the record.
+        with self.busy:
+            try:
+                with staging.open_stage(self.config) as stage:
+                    result = self._run(held, stage, target, log, restart=restart)
+                failure = None if result.ok else result.message
+                return result
+            except Exception as exc:
+                failure = str(exc) or type(exc).__name__
+                raise
+            finally:
+                held.finish(failure)
+
+    def _run(
+        self,
+        held: Operation,
+        stage: staging.Stage,
+        target: str,
+        log: LogFn,
+        *,
+        restart: bool,
+    ) -> ServiceResult:
+        services = self.select(target) or ()
+        failures: dict[str, str] = {}
+        to_start = [s for s in services if restart or not s.running]
+        # A start leaves what runs running; a restart stops all of its target.
+        stopping = services if restart else ()
+        for svc in to_start:
+            if problem := self._preflight(svc, stopping):
+                log("stderr", problem)
+                failures[svc.name] = problem
+        needs = self._artifacts(stage, [s for s in to_start if s.name not in failures])
+        artifacts = list(dict.fromkeys(a for wanted in needs.values() for a in wanted))
+        log_sizes = {s.name: _size(s.log_path) for s in services}
+        runner = staging.Runner(held.cancelled_by)
+        results: list[ServiceResult] = []
+
+        try:
+            unmade = staging.prepare(artifacts, runner, held.phase, log)
+            if conflict := self._live_sibling(artifacts, stopping):
+                unmade[staging.FrontendPackages.key] = conflict
+                staging.fail_builds_of_failed_packages(artifacts, unmade)
+            for message in dict.fromkeys(unmade.values()):
+                log("stderr", message)
+            if restart and unmade:
+                return self._nothing_restarted(unmade, services)
+            for name, wanted in needs.items():
+                for artifact in wanted:
+                    if artifact.key in unmade:
+                        failures.setdefault(name, unmade[artifact.key])
+
+            # From here on, output that cannot be written must not end the switch.
+            log = _tolerant(log)
+            with operation.hold_services(), _signals_deferred():
+                runner.check()
+                if restart:
+                    held.phase("stopping services")
+                    stops = [s.stop for s in services]
+                    if target in {"all", ""}:
+                        stops.append(self.caffeinate.stop)
+                    self._parallel(stops, log)
+                held.phase("starting services")
+                usable = [a for a in artifacts if a.key not in unmade]
+                if error := staging.swap(usable):
+                    log("stderr", error)
+                    results.append(ServiceResult(ok=False, message=error))
+                launches = {
+                    svc: self._launch(svc, log, log_sizes[svc.name])
+                    for svc in services
+                    if svc.name not in failures
+                }
+                if any(
+                    not isinstance(outcome, ServiceResult) or outcome.ok
+                    for outcome in launches.values()
+                ):
+                    self.caffeinate.start(log)
+        except staging.Cancelled:
+            # The caller reports the result's message.
+            return ServiceResult(
+                ok=False, message=f"cancelled by {held.cancelled_by()}"
+            )
+
+        abandoned = threading.Event()
+        waits: dict[str, Callable[[LogFn], ServiceResult]] = {}
+        for svc, outcome in launches.items():
+            if isinstance(outcome, ServiceResult):
+                results.append(outcome)
+            else:
+                waits[svc.name] = functools.partial(
+                    svc.wait_ready,
+                    pid=outcome,
+                    cancelled=lambda: abandoned.is_set() or held.cancelled_by(),
+                )
+        if waits:
+            what = next(iter(waits)) if len(waits) == 1 else "the services"
+            held.phase(f"waiting for {what} to be healthy")
+            results.extend(
+                self._parallel(list(waits.values()), log, abort=abandoned.set)
+            )
+        self._emit_status(log)
+
+        failed = [ServiceResult(ok=False, message=m) for m in failures.values()]
+        outcome = _aggregate([*dict.fromkeys(failed), *results])
+        if not outcome.ok and (reason := held.cancelled_by()):
+            return ServiceResult(ok=False, message=f"cancelled by {reason}")
+        return outcome
+
+    def _preflight(
+        self, svc: HttpService, stopping: Sequence[ManagedService]
+    ) -> str | None:
+        """Why ``svc`` cannot start at all, before anything is prepared for it."""
+        if message := svc.port_taken():
+            return message
+        if isinstance(svc, FrontendService) and svc.port is not None:
+            sibling = self.frontend_preview if svc is self.frontend else self.frontend
+            if sibling not in stopping:
+                return svc.conflict()
+        return None
+
+    def _artifacts(
+        self, stage: staging.Stage, services: Sequence[HttpService]
+    ) -> dict[str, list[staging.Artifact]]:
+        """What each of ``services`` needs prepared, by service name."""
+        needs: dict[str, list[staging.Artifact]] = {}
+        for svc in services:
+            if isinstance(svc, BackendService):
+                needs[svc.name] = [
+                    staging.BackendPackages(self.config, stage, svc.log_path)
+                ]
+        frontends = [
+            svc
+            for svc in services
+            if isinstance(svc, FrontendService) and svc.port is not None
+        ]
+        if not frontends:
+            return needs
+        packages = staging.FrontendPackages(self.config, stage, frontends[0].log_path)
+        for svc in frontends:
+            assert svc.port is not None
+            needs[svc.name] = [packages]
+            if not self.config.frontend_dev:
+                needs[svc.name].append(
+                    staging.AppBuild(
+                        self.config,
+                        stage,
+                        svc.log_path,
+                        packages=packages,
+                        name=svc.name,
+                        variant=svc.variant,
+                        port=svc.port,
+                    )
+                )
+        return needs
+
+    # Both frontends share one root node_modules, so it is never replaced under
+    # one that stays running.
+    def _live_sibling(
+        self,
+        artifacts: Sequence[staging.Artifact],
+        stopping: Sequence[ManagedService],
+    ) -> str | None:
+        if not any(
+            isinstance(a, staging.FrontendPackages) and a.installed_at is not None
+            for a in artifacts
+        ):
+            return None
+        for sibling in (self.frontend, self.frontend_preview):
+            if sibling not in stopping and sibling.running:
+                return reinstall_refusal(sibling.name)
+        return None
+
+    def _nothing_restarted(
+        self, unmade: dict[str, str], services: Sequence[ManagedService]
+    ) -> ServiceResult:
+        reasons = "; ".join(dict.fromkeys(unmade.values()))
+        message = f"{reasons}; nothing was restarted"
+        if (
+            self.backend in services
+            and len(services) > 1
+            and staging.BackendPackages.key not in unmade
+        ):
+            message += "; waypointctl restart backend deploys the backend alone"
+        return ServiceResult(ok=False, message=message)
+
+    def _launch(
+        self, svc: HttpService, log: LogFn, keep_log_from: int
+    ) -> int | ServiceResult:
+        try:
+            return svc.launch(log, keep_log_from=keep_log_from)
+        except OSError as exc:
+            message = f"cannot start {svc.name}: {exc}"
+            log("stderr", message)
+            return ServiceResult(ok=False, message=message)
+
     def _emit_status(self, log: LogFn) -> None:
         for svc in self.services:
             log("stdout", _format_status(svc.status()))
@@ -138,16 +367,15 @@ class WaypointStack:
         if cf_status.state == "running":
             log("stdout", _format_status(cf_status))
 
-    def _stop_started(self, services: tuple[ManagedService, ...], log: LogFn) -> None:
-        for svc in services:
-            if svc.started_marker.exists():
-                svc.stop(log)
+    def _names(self, target: str) -> set[str]:
+        return {svc.name for svc in self.select(target) or ()}
 
     def _parallel(
         self,
-        services: tuple[ManagedService, ...],
-        method: str,
+        calls: Sequence[Callable[[LogFn], ServiceResult]],
         log: LogFn,
+        *,
+        abort: Callable[[], object] = lambda: None,
     ) -> tuple[ServiceResult, ...]:
         log_lock = threading.Lock()
 
@@ -155,11 +383,52 @@ class WaypointStack:
             with log_lock:
                 log(stream, line)
 
-        with ThreadPoolExecutor(max_workers=len(services)) as pool:
-            futures = [
-                pool.submit(getattr(svc, method), synced_log) for svc in services
-            ]
-            return tuple(f.result() for f in futures)
+        with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+            try:
+                futures = [pool.submit(call, synced_log) for call in calls]
+                return tuple(f.result() for f in futures)
+            except BaseException:
+                # Leaving the pool waits for the calls, so tell them to end first.
+                abort()
+                raise
+
+
+@contextlib.contextmanager
+def _signals_deferred() -> Iterator[None]:
+    """Hold termination signals back until the block is done.
+
+    Only the main thread receives them; in any other there is nothing to hold.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    received: list[int] = []
+    replaced = {
+        signum: signal.signal(signum, lambda number, _frame: received.append(number))
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        if signal.getsignal(signum) not in (signal.SIG_IGN, None)
+    }
+    try:
+        yield
+    finally:
+        for signum, handler in replaced.items():
+            signal.signal(signum, handler)
+        if received:
+            signal.raise_signal(received[0])
+
+
+def _tolerant(log: LogFn) -> LogFn:
+    """``log`` for work that goes on when the terminal or pipe it writes to is gone."""
+
+    def write(stream: str, line: str) -> None:
+        with contextlib.suppress(OSError):
+            log(stream, line)
+
+    return write
+
+
+def _size(path: Path) -> int:
+    return path.stat().st_size if path.exists() else 0
 
 
 def _aggregate(results: Iterable[ServiceResult]) -> ServiceResult:

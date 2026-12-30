@@ -33,6 +33,23 @@ def run_action(
     return ServiceResult(ok=False, message=f"unknown action: {action}")
 
 
+def claim_action(
+    stack: WaypointStack, action: str, target: str
+) -> Callable[[LogFn], ServiceResult]:
+    """Claim the lock ``action`` needs; the returned call performs it.
+
+    Raises `OperationBusy` for a start or restart while another runs, so a caller
+    can refuse before it acknowledges.
+    """
+    if action == "stop":
+        claim = stack.claim_stop(target)
+        return lambda log: stack.stop(log, target, claim)
+    held = stack.begin(action, target)
+    if action == "start":
+        return lambda log: stack.start(log, target, held)
+    return lambda log: stack.restart(target, log, held)
+
+
 def status_payload(stack: WaypointStack) -> list[dict[str, object]]:
     services = [_status_dict(svc) for svc in stack.services]
     caffeinate = stack.caffeinate.status()

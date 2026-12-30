@@ -31,6 +31,43 @@ waypointctl doctor
 If unset, waypointctl walks up from the current directory looking for
 `backend/`, `frontend/`, and `scripts/`.
 
+## Start and restart
+
+`start` and `restart` install and build what changed **while the running
+services keep serving**. A restart then switches over, and is down for about as
+long as the services take to start.
+
+- Only what the target needs is prepared: the backend's packages (`uv sync`),
+  the frontends' packages (`npm ci`) and each app's build. With nothing changed,
+  nothing is installed or built.
+- Preparation uses `.waypoint-stage-*/` in the checkout and
+  `backend/.venv-next-*/`. A package update needs disk room for a second
+  `node_modules` and backend environment while it runs. Replaced folders are
+  deleted in the background once the services are up. One that a failed switch
+  cannot put back stays in a `*-kept` folder, named in the error, until you
+  delete it.
+- A rebuilt backend environment holds the locked packages only. A linked one is
+  replaced where the link points. A mount point, a folder that is not a virtual
+  environment, or one in a folder that cannot be written is left to `uv run`,
+  which syncs it as the backend starts, within the health deadline.
+- A failed preparation is reported and exits 1. `restart` then changes nothing
+  and the running version stays up; `restart backend` deploys the backend alone
+  when only a page does not build. `start` starts whatever it could prepare.
+- A checkout that changes while it is being prepared is prepared again.
+- A service that is late or fails to start is reported (exit 1) and the others
+  stay up. A late one is left starting.
+
+One start or restart runs at a time per state directory; a second is refused
+with a message saying what is running. `stop` is always taken. A stop that
+touches a service of the running operation cancels the whole operation: what you
+asked to stop is stopped, and the operation changes nothing further. A `start`
+or `restart` still waiting for a cancelled one to end is cancelled by any stop.
+
+`status` shows what is running after the service lines, such as
+`operation: restart all: building frontend`, and why the last start or restart
+failed (`operation: restart all failed: ...`) until the next one or a full
+`stop`.
+
 ## State directory
 
 State (PID files, logs, default data dirs) lives under
@@ -38,7 +75,7 @@ State (PID files, logs, default data dirs) lives under
 
 ```
 ~/.waypoint/
-├── run/           waypointd.{sock,pid,identity}, {backend,frontend,frontend-preview,caffeinate}.{pid,identity,started-this-run}, {frontend,frontend-preview}.variant
+├── run/           waypointd.{sock,pid,identity}, {backend,frontend,frontend-preview,caffeinate}.{pid,identity}, {frontend,frontend-preview}.variant, operation.{lock,json,cancel}, services.lock
 ├── logs/          waypointd.log, backend.log, frontend.log, frontend-preview.log
 ├── tailscale/     Docker-backed tailnet state (per-profile dirs + `active-profile` marker)
 ├── backend-data/  (default; overridable via WAYPOINT_STACK_BACKEND_DATA_DIR)
@@ -76,7 +113,7 @@ are not supported.
 | `WAYPOINT_STACK_FRONTEND` | `v1` | App served on the frontend port: `v1` (`frontend/`) or `v2` (`frontend-v2/`). |
 | `WAYPOINT_STACK_FRONTEND_PREVIEW_PORT` | unset | Also serve the other app on this port as the `frontend-preview` service. Must differ from the backend and frontend ports. `waypointctl tailscale up` exposes it beside them. |
 | `WAYPOINT_STACK_FRONTEND_DEV` | `0` | When `1`, start the frontend app(s) in `npm run dev` mode. |
-| `WAYPOINT_STACK_START_TIMEOUT` | `30` | Seconds to wait for health probes. |
+| `WAYPOINT_STACK_START_TIMEOUT` | `30` | Seconds to wait for each started service's health probe. |
 | `WAYPOINT_STACK_UV_CACHE_DIR` | `<state-dir>/uv-cache` | Backend `UV_CACHE_DIR`. |
 | `WAYPOINT_STACK_FORCE_FRONTEND_BUILD` | `0` | When `1`, always rebuild the frontend app(s) before `npm run start`. |
 | `WAYPOINT_STACK_CAFFEINATE` | `1` | macOS only: hold a `caffeinate -i -s` for the lifetime of the stack. |
@@ -98,8 +135,6 @@ check. `status` shows which app each service is running (`variant=v1|v2`).
   `frontend-preview` targets only the preview, and `all` includes it.
 - Each app keeps its own build cache under its `.next/`, reused until its inputs
   or `WAYPOINT_STACK_BACKEND_PORT` change.
-- The preview is optional: if it fails to start, the error is reported and the
-  exit code is 1, but the backend and primary frontend keep running.
 - Both apps share one `node_modules`, so a command that would reinstall
   dependencies under a running frontend is refused; use `restart frontend`.
 
@@ -156,17 +191,18 @@ this case and refuses with a pointer to `waypointctl daemon start`.
 
 When `waypointd` is running, `restart` and `stop` are **deferred**:
 the daemon acknowledges the request, closes its end of the socket,
-and only then does the kill+start on a worker thread. The caller gets
+and only then does the work on a worker thread. The caller gets
 its exit code before the backend (and any process descended from it)
 is signalled, so a Waypoint-hosted agent can issue a restart and have
 its `subprocess.run` return cleanly before its own process tree is
 torn down.
 
 Side effect of deferral: deferred commands don't stream progress logs
-to the client. `restart`/`stop` reply `ok` immediately; the actual work
-is visible in the daemon's own log (`<state-dir>/logs/waypointd.log`).
-Use `waypointctl status` to inspect afterward. `start` and `status` stay
-synchronous and stream output as before.
+to the client. `restart`/`stop` reply `ok` as soon as they are taken (a
+restart during another operation is refused instead); the work is visible
+in the daemon's own log (`<state-dir>/logs/waypointd.log`), and its
+progress or failure in `waypointctl status`. `start` and `status` stay
+synchronous and stream output.
 
 `waypointd` reads its configuration (including `.env` and the variables above)
 once, when it starts; run `waypointctl daemon restart` after changing it.
@@ -180,7 +216,8 @@ because it stays on the wire across the kill.
 `waypointctl daemon stop` stops only the daemon; backend and frontend were
 spawned in their own sessions and keep running, so it doesn't bounce the
 stack (the CLI hints at `waypointctl stop` if you meant to bring those down
-too). It waits for the daemon to fully exit before returning — graceful
+too). A preparation in progress is cancelled, leaving the running services as
+they are. It waits for the daemon to fully exit before returning — graceful
 shutdown can take up to 30s while in-flight workers drain — so that
 `daemon stop && daemon start` reliably replaces the daemon instead of racing
 a half-exited one; pass `--no-wait` to skip the wait. To roll the daemon
@@ -232,7 +269,7 @@ pass it as `Authorization: Bearer <token>` on the rest.
 | `GET /` | — | The console page. |
 | `GET /health` | — | Liveness of the control plane itself. |
 | `POST /api/login` | password | `{password}` → `{token, expires_in}`. |
-| `GET /api/status` | token | → service status + in-flight/last `ops` per target. |
+| `GET /api/status` | token | → service status, in-flight/last `ops` per target, and `operation`. |
 | `GET /api/logs?target=&n=` | token | `target` = `backend`\|`frontend`\|`frontend-preview`, `n` lines → `{lines}`. |
 | `POST /api/action` | token | `{action: start\|stop\|restart, target: backend\|frontend\|frontend-preview\|all}` → `202`; async. |
 | `POST /api/redeploy` | token | `{channel: stable\|nightly\|current}` → `202`; async. |
@@ -246,10 +283,12 @@ curl -s "$host/api/action" -H "Authorization: Bearer $token" \
 ```
 
 Mutating calls return `202` and run in the background; poll `GET /api/status`
-and read the matching entry in `ops` for the outcome. `backend` and `frontend`
-run on independent lanes (so they can proceed at once); `frontend-preview` shares
-the frontend lane, an `all` action or a redeploy holds both lanes, and a busy
-lane rejects a conflicting call with `409`.
+and read the matching entry in `ops` for the outcome. A `stop` sent while its
+target has a running entry is listed as `stop-<target>`. `operation` is
+`{action, target, phase, error, ended}` for the running start or restart,
+however it was asked for, or else for the last one; `error` says why one failed.
+It is null before the first, after a full `stop`, and when one never finished. A start, restart or redeploy during another gets `409` with what is
+running; `stop` is always accepted.
 
 ## Logs
 

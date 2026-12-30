@@ -7,7 +7,6 @@ from waypointctl.paths import (
     pid_file_for,
     resolve_state_dir,
     resolve_waypoint_home,
-    started_marker_for,
     state_log_dir,
     state_run_dir,
     waypoint_log_path,
@@ -72,4 +71,3 @@ def test_state_paths_anchor_on_state_dir(
     assert waypoint_log_path() == root / "logs" / "waypointd.log"
     assert pid_file_for("backend") == root / "run" / "backend.pid"
     assert log_file_for("frontend") == root / "logs" / "frontend.log"
-    assert started_marker_for("backend") == root / "run" / "backend.started-this-run"

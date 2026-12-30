@@ -21,14 +21,7 @@ waypointctl restart all
 ```
 
 Avoid `--wait` from inside a hosted backend process unless the user understands
-the caller may be interrupted. Restart is non-blocking, so after it returns,
-verify by polling status until healthy (do **not** use `waypointctl logs` here —
-it blocks like `tail -f`; see `observe.md`):
-
-```bash
-for _ in $(seq 1 30); do
-  waypointctl status | grep -q 'health=healthy' && break
-  sleep 2
-done
-waypointctl status
-```
+the caller may be interrupted. Sessions keep running while the restart prepares
+and are interrupted at the switch. After it returns, verify with the polling loop
+in `lifecycle.md` (do **not** use `waypointctl logs` here — it blocks like
+`tail -f`; see `observe.md`).

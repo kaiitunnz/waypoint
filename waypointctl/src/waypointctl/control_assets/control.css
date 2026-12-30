@@ -182,6 +182,8 @@ pre#log:empty::before { content: "no output"; color: var(--ink-faint); }
 .toast .tmsg { color: var(--ink-dim); font-size: 11.5px; margin-top: 4px;
                white-space: pre-wrap; word-break: break-word;
                max-height: 8em; overflow: auto; }
+/* One line, so a running toast keeps its height from phase to phase. */
+.toast.run .tmsg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .toast .x { flex: none; background: none; border: none; color: var(--ink-faint);
             font-size: 18px; line-height: 1; padding: 0 2px; cursor: pointer; }
 .toast .x:hover { color: var(--ink); }

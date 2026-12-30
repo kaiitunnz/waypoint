@@ -1096,27 +1096,29 @@ verification](pending_asks.md#call-verification)):
   named. The ask then has that call's whole input.
 - A tool approval is verified only when the hook filed the call it names. A
   transcript record alone names a call without verifying it.
+- With two requests of one tool waiting, neither is confirmed until one is left:
+  the same request twice counts once. The count is over the filed requests of
+  the main thread, or of the subagents the dialog's heading can name, whatever
+  they ask. A "Tool use" heading (a web search, a subagent launch, an MCP tool)
+  does not say the tool, so any filed request counts for it. The dialog still
+  names the call that fits it.
 - A tool approval also carries, as `dialog_notes`, what the dialog says besides
   the call: the lines the call is not compared with, such as why Claude asks or
   that a path resolves through a symlink. An MCP server's description of the
   tool called is not one.
-- Commands, diffs and new files are compared line by line. A line number drawn
-  twice on one side, as Claude draws a line holding a break of its own such as a
-  carriage return, matches nothing, as does a diff with a numbered row outside
-  it. A run of whitespace within a line reads as one space, so its length is not
-  compared, nor is a run at a line's end or a command line's indentation. Words
-  are joined across wrapped rows without a space only where the upper row is
-  filled to the dialog's edge. Other tools' arguments are compared more loosely:
-  a line break reads as a space, and a wrap may or may not stand for one.
-- A call whose own text reads like what Claude draws for a character or a break
-  it does not print, such as `<U+202E>` or `[line break]`, is never named: a
-  dialog drawing that can be another call's.
+- Commands, diffs and new files are compared line by line. A run of whitespace
+  within a line reads as one space, so its length is not compared, nor is a run
+  at a line's end or a command line's indentation. Words are joined across
+  wrapped rows without a space only where the upper row is filled to the
+  dialog's edge. Other tools' arguments are compared more loosely: a line break
+  reads as a space, and a wrap may or may not stand for one.
 - Claude draws the `Bash command (unsandboxed)` heading only while sandboxing is
   on. It matches a call with `dangerouslyDisableSandbox`, and the plain heading
   one without.
 - A plan approval is verified when its text is the content of the plan file the
   dialog names and the hook filed its ExitPlanMode call: the newest for that
-  file, where all of them ask the same besides the plan's text. The card carries
+  file, where every filed ExitPlanMode request waiting asks the same besides the
+  plan's text. The card carries
   the call's whole input, such as the `allowedPrompts` the dialog does not draw.
   A footer too long for the pane cuts the path short, which the call completes.
   Without a call the card has the file's text only where the path is drawn
@@ -1131,10 +1133,8 @@ verification](pending_asks.md#call-verification)):
 - Some dialogs cannot be compared whole and stay unverified: on a pane too
   narrow for the heading; a request taller than the pane, whose heading scrolls
   away (on the 120x50 pane of a session, a new file of more than 37 lines, or an
-  edit replacing one line with more than 34); a `Write` of text with CRLF line
-  endings; and a wrapped line holding an emoji cluster (a joined emoji, a
-  variation selector, a keycap, a flag or a lone skin tone), whose width is not
-  known.
+  edit replacing one line with more than 34); and a `Write` of text with CRLF
+  line endings.
 - A call Waypoint saw answered, by a reply, by its dialog giving way to another,
   or by an empty composer, is not named again. After a request answered while no
   call was named, the first look that finds pending calls reading like it and made
@@ -1297,13 +1297,13 @@ readable by the user alone. A request can hold a command or a file's content.
 The workspace explorer never serves `.waypoint-private`. A launch keeps at most
 16 requests of 2 MiB each. A request is removed once Waypoint sees it answered,
 once a later dialog finds it stale, or when the pane stops, so one a person's
-own hook answers, or one answered while no call was named, can stay until then.
-The
-folder is removed when the session is terminated or deleted. A request that
-cannot be read whole is left out together with the rest, and the transcript
-stands alone, as it does while the folder holds 16, since an older one may be
-gone. A `PreToolUse` hook that rewrites a call leaves the transcript and
-the request disagreeing, so a dialog that both fit stays unverified.
+own hook answers, or one answered while no call was named, can stay until then,
+and while it stays no other request of its tool is confirmed. The folder is
+removed when the session is terminated or deleted. A request that cannot be read
+whole is left out together with the rest, and the transcript stands alone, as it
+does while the folder holds 16, since an older one may be gone. A `PreToolUse`
+hook that rewrites a call leaves the transcript and the request disagreeing, so
+a dialog that both fit stays unverified.
 
 ## The event envelope
 

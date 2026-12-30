@@ -76,7 +76,7 @@ whether the call they show is confirmed as the one a reply answers:
 
 | Field | Meaning |
 | --- | --- |
-| `call_verified` | `true`: the agent itself filed the request, and it is consistent with what the screen shows. An approval's `tool_name` and `tool_input` are the call's; a plan's `text` is the content of the plan file the screen names. `false`: the item is not confirmed, and what it shows may not be what a reply answers |
+| `call_verified` | `true`: the agent itself filed the request, it is consistent with what the screen shows, and no other request of its tool is waiting. An approval's `tool_name` and `tool_input` are the call's; a plan's `text` is the content of the plan file the screen names. `false`: the item is not confirmed, and what it shows may not be what a reply answers |
 | `tool_use_id` | The matched call's id, where the transcript holds the call; else null |
 | `subagent` | The type or name of the Claude subagent asking, when the request is one's |
 
@@ -94,6 +94,7 @@ For `claude_tty`
   [hook](coding_agent_plugins.md#the-permission-hook) has no verified item; its
   requests are decided on the session's page or in the terminal. An item whose
   call is read from the transcript alone still carries the call's input.
+- With two requests of one tool waiting, neither is confirmed until one is left.
 - Inputs the dialog does not draw, such as a Bash `timeout` or an `Agent`
   prompt, are not compared with the screen.
 - A reply is refused with `400` when the terminal no longer shows the request,
@@ -105,8 +106,8 @@ For `claude_tty`
 Each string in an `approval`'s `tool_input` longer than 2,000 characters is cut
 to 2,000 characters plus `…`, and `tool_input_truncated` is true. An approval's
 `summary`, each of its `dialog_notes`, and an item's `title` and `body`, are cut
-the same way, without setting that flag. The full input stays in the session transcript. Plan text and
-question prompts are never cut.
+the same way, without setting that flag. The full input stays in the session
+transcript. Plan text and question prompts are never cut.
 
 ## What stays listed
 

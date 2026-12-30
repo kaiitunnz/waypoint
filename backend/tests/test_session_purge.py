@@ -127,6 +127,39 @@ def test_a_purge_leaves_the_rollups_a_rebuild_would(tmp_path: Path) -> None:
 
 
 @pytest.mark.usefixtures("small_batches")
+def test_a_fact_revised_while_its_session_is_purged_leaves_no_rollup(
+    tmp_path: Path,
+) -> None:
+    storage = Storage(tmp_path / "waypoint.db")
+    _fill(storage, "gone")
+    _fill(storage, "kept")
+    revised: list[int] = []
+
+    def revise_the_last_day_once() -> bool:
+        if not revised:
+            # Another model and another day, for a fact no batch has taken yet.
+            fact = TurnFact(
+                fact_id="gone-t5",
+                source="codex",
+                session_id="gone",
+                occurred_at=_DAY_ONE + timedelta(days=5),
+                dims=_DIMS,
+                turn_kind=TurnKind.AGENT,
+                model_at_turn="gpt",
+                revision=2,
+            )
+            revised.append(storage.telemetry.ingest_facts([(fact, {})]))
+        return True
+
+    assert storage.telemetry.delete_session("gone", revise_the_last_day_once)
+
+    assert revised == [1]
+    purged = _rollups(storage)
+    storage.telemetry.rebuild_rollups_from_facts()
+    assert _rollups(storage) == purged
+
+
+@pytest.mark.usefixtures("small_batches")
 async def test_a_purge_cut_short_is_finished_at_the_next_start(tmp_path: Path) -> None:
     runtime = make_runtime(tmp_path, telemetry_enabled=True)
     add_session(runtime, "gone", status=SessionStatus.EXITED)

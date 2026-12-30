@@ -68,6 +68,8 @@ _RollupKey = tuple[str, str, str, str, str, str, int]
 # A rollup key without its day: (backend, model, repo, source, transport,
 # is_child).
 type _RollupDims = tuple[str, str, str, str, str, int]
+# A fact's primary key: (kind, source, fact_id).
+type _FactKey = tuple[str, str, str]
 
 
 def _rollup_dims(row: sqlite3.Row) -> _RollupDims:
@@ -487,33 +489,42 @@ class TelemetryStore:
         while True:
             with self._lock:
                 rows = self._conn.execute(
-                    """
-                    SELECT kind, source, fact_id, occurred_at, backend,
-                           COALESCE(model_at_turn, '') AS model,
-                           COALESCE(repo_name, '') AS repo_name,
-                           src_source, transport, is_child
-                    FROM telemetry_facts WHERE session_id = ?
-                    """,
+                    "SELECT kind, source, fact_id, occurred_at "
+                    "FROM telemetry_facts WHERE session_id = ?",
                     (session_id,),
                 ).fetchall()
             if not rows:
                 return True
-            by_day: defaultdict[str, list[sqlite3.Row]] = defaultdict(list)
+            by_day: defaultdict[str, list[_FactKey]] = defaultdict(list)
             for row in rows:
                 day = _day_key(datetime.fromisoformat(row["occurred_at"]))
-                by_day[day].append(row)
-            for day, facts in by_day.items():
+                by_day[day].append((row["kind"], row["source"], row["fact_id"]))
+            for facts in by_day.values():
                 for batch in batched(facts, _DELETE_FACT_BATCH):
-                    self._delete_facts(session_id, day, batch)
+                    self._delete_facts(session_id, batch)
                     if not go_on():
                         return False
 
-    def _delete_facts(
-        self, session_id: str, day: str, rows: Sequence[sqlite3.Row]
-    ) -> None:
-        ids = [(row["kind"], row["source"], row["fact_id"]) for row in rows]
-        keys = {_rollup_dims(row) for row in rows}
+    def _delete_facts(self, session_id: str, ids: Sequence[_FactKey]) -> None:
         with self._lock:
+            # A later revision may have moved a fact to another model or day
+            # since it was listed, so its rollups are read here.
+            stale: defaultdict[str, set[_RollupDims]] = defaultdict(set)
+            for fact in ids:
+                row = self._conn.execute(
+                    """
+                    SELECT occurred_at, backend,
+                           COALESCE(model_at_turn, '') AS model,
+                           COALESCE(repo_name, '') AS repo_name,
+                           src_source, transport, is_child
+                    FROM telemetry_facts
+                    WHERE kind = ? AND source = ? AND fact_id = ? AND session_id = ?
+                    """,
+                    (*fact, session_id),
+                ).fetchone()
+                if row is not None:
+                    day = _day_key(datetime.fromisoformat(row["occurred_at"]))
+                    stale[day].add(_rollup_dims(row))
             self._conn.executemany(
                 "DELETE FROM telemetry_fact_tag "
                 "WHERE kind = ? AND source = ? AND fact_id = ?",
@@ -524,7 +535,8 @@ class TelemetryStore:
                 "WHERE kind = ? AND source = ? AND fact_id = ? AND session_id = ?",
                 [(*fact, session_id) for fact in ids],
             )
-            self._recompute_rollup_day(day, keys)
+            for day, keys in stale.items():
+                self._recompute_rollup_day(day, keys)
             self._conn.commit()
 
     def get_meta(self, key: str) -> str | None:

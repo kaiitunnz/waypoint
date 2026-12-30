@@ -159,6 +159,23 @@ def test_a_fact_revised_while_its_session_is_purged_leaves_no_rollup(
     assert _rollups(storage) == purged
 
 
+async def test_a_delete_drops_the_facts_still_queued_for_the_session(
+    tmp_path: Path,
+) -> None:
+    runtime = make_runtime(tmp_path, telemetry_enabled=True)
+    ingester = runtime.telemetry_ingester
+    assert ingester is not None
+    for name in ("gone", "kept"):
+        add_session(runtime, name, status=SessionStatus.EXITED)
+        ingester.derive_from_session_created(runtime.get_session(name))
+
+    await runtime.delete("gone")
+    await ingester.stop()
+
+    assert _count(runtime.storage, "telemetry_facts", "gone") == 0
+    assert _count(runtime.storage, "telemetry_facts", "kept") == 1
+
+
 @pytest.mark.usefixtures("small_batches")
 async def test_a_purge_cut_short_is_finished_at_the_next_start(tmp_path: Path) -> None:
     runtime = make_runtime(tmp_path, telemetry_enabled=True)

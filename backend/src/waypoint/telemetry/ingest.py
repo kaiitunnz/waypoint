@@ -601,6 +601,12 @@ class TelemetryIngester:
                 {},
             )
 
+    def forget(self, session_id: str) -> None:
+        """Drop what is queued for a deleted session, whose facts are purged."""
+        self._queue = [
+            queued for queued in self._queue if queued[0].session_id != session_id
+        ]
+
     def _enqueue(self, fact: TelemetryFact, tags: Mapping[str, str]) -> None:
         self._queue.append((fact, dict(tags)))
         self._wake.set()

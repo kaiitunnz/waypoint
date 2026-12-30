@@ -4609,6 +4609,13 @@ class SessionRuntime:
                 session.worktree_path,
                 prune_branches=prune_branches,
             )
+        await self.purge_deleted_session(session_id)
+
+    async def purge_deleted_session(self, session_id: str) -> None:
+        """Purge what a session whose record is gone left behind, off the loop."""
+        # Drained after the purge, a queued fact would stay for good.
+        if self.telemetry_ingester is not None:
+            self.telemetry_ingester.forget(session_id)
         await run_cleanup(self._purge_leftovers, session_id)
 
     def _purge_leftovers(self, session_id: str) -> None:

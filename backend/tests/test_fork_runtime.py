@@ -21,6 +21,7 @@ from waypoint.backends.codex.forking import CodexCut
 from waypoint.events import (
     FORK_FAILED_METHOD,
     FORK_ORIGIN_METHOD,
+    FORK_SUMMARY_COMING_KEY,
     FORK_SUMMARY_METHOD,
 )
 from waypoint.runtime import SessionRuntime
@@ -41,6 +42,8 @@ class _Adapter(FakeCodexRuntimeAdapter):
         self.forks: list[dict[str, Any]] = []
         self.archived: list[str] = []
         self.compactions: list[str] = []
+        self.interrupts: list[str] = []
+        self.busy = False
 
     async def fork_session(self, *args: Any, **kwargs: Any) -> str:
         self.forks.append(kwargs)
@@ -50,7 +53,11 @@ class _Adapter(FakeCodexRuntimeAdapter):
         self.archived.append(session_id)
 
     def begin_compaction(self, session_id: str) -> None:
-        pass
+        if self.busy:
+            raise RuntimeError("codex is already compacting this thread")
+
+    async def interrupt(self, session_id: str) -> None:
+        self.interrupts.append(session_id)
 
     def abandon_compaction(self, session_id: str) -> None:
         pass
@@ -162,7 +169,6 @@ async def test_a_cut_fork_holds_only_what_it_keeps(
     assert len(structured) == 3 and "second" not in "".join(structured)
     assert Path(forked.raw_log_path).read_text() == ""
     assert forked.status == SessionStatus.IDLE
-    assert forked.pending_summary is None and not forked.summarizing
     assert runtime.storage.list_held_messages(forked.id) == []
     assert runtime.storage.open_question_events(forked.id) == []
     assert forked.context_usage is None and forked.session_token_usage is None
@@ -269,46 +275,59 @@ async def _summarizing_fork(
     return forked.id
 
 
+def _noted(runtime: SessionRuntime, session_id: str, method: str) -> list[str]:
+    return [
+        e.text
+        for e in _events(runtime, session_id)
+        if e.metadata.get("method") == method
+    ]
+
+
+def _summary_reads(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch, summary: str | None
+) -> None:
+    async def read(*args: Any) -> str | None:
+        return summary
+
+    monkeypatch.setattr(_codex_plugin(runtime), "compaction_summary", read)
+    monkeypatch.setattr(fork_summaries, "_READ_RETRY_SECONDS", ())
+
+
 @pytest.mark.asyncio
-async def test_sends_wait_for_a_new_summary(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("read", "noted"),
+    [
+        ("Fresh summary.", "Fresh summary."),
+        (None, "The summary was made, but Waypoint could not read it."),
+    ],
+)
+async def test_a_new_summary_is_noted_once_the_fork_has_compacted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    read: str | None,
+    noted: str,
 ) -> None:
     runtime, storage, adapter, _ = _setup(tmp_path)
-
-    async def summary(*args: Any) -> str:
-        return "Fresh summary."
-
-    monkeypatch.setattr(_codex_plugin(runtime), "compaction_summary", summary)
+    _summary_reads(runtime, monkeypatch, read)
     forked = await _summarizing_fork(runtime, adapter, focus="the tests")
 
-    assert runtime.get_session(forked).summarizing
     # The fork knows the whole conversation, and takes none of its events.
-    assert [e.text for e in _events(runtime, forked)][:2] == [
+    origin, command = _events(runtime, forked)[:2]
+    assert (origin.text, origin.metadata[FORK_SUMMARY_COMING_KEY]) == (
         "Forked from “Session”",
-        "/compact",
-    ]
-    with pytest.raises(HTTPException) as excinfo:
-        await runtime.handle_input(forked, SessionInputRequest(text="hello"))
-    assert excinfo.value.status_code == 409
-    held = await runtime.held.deliver(
-        forked, SessionInputRequest(text="from a peer"), HeldMessageOrigin.AGENT
+        True,
     )
-    assert adapter.inputs == []
+    assert command.text == "/compact"
+    assert runtime.get_session(forked).status == SessionStatus.RUNNING
+    assert _noted(runtime, forked, FORK_SUMMARY_METHOD) == []
 
     await runtime._record_system_event(
         forked, "Context compacted", status=SessionStatus.IDLE
     )
-    await _until(lambda: not runtime.get_session(forked).summarizing)
 
-    cards = [
-        e
-        for e in _events(runtime, forked)
-        if e.metadata.get("method") == FORK_SUMMARY_METHOD
-    ]
-    assert [c.text for c in cards] == ["Fresh summary."]
-    await _until(lambda: adapter.inputs == [(forked, "from a peer")])
+    await _until(lambda: _noted(runtime, forked, FORK_SUMMARY_METHOD) == [noted])
+    assert _noted(runtime, forked, FORK_FAILED_METHOD) == []
     assert storage.list_held_messages(forked) == []
-    assert held.id
 
 
 @pytest.mark.asyncio
@@ -324,27 +343,104 @@ async def test_a_turn_that_ends_without_the_compaction_fails_the_summary(
         "Error: Not enough messages to compact.",
         status=SessionStatus.IDLE,
     )
-    await _until(lambda: not runtime.get_session(forked).summarizing)
 
-    (failed,) = [
-        e
-        for e in _events(runtime, forked)
-        if e.metadata.get("method") == FORK_FAILED_METHOD
-    ]
-    assert failed.text == (
+    await _until(lambda: bool(_noted(runtime, forked, FORK_FAILED_METHOD)))
+    assert _noted(runtime, forked, FORK_FAILED_METHOD) == [
         "The summary could not be made: not enough messages to compact. This "
         "session knows the whole conversation of “Session”."
-    )
+    ]
     await runtime.handle_input(forked, SessionInputRequest(text="hello"))
     assert adapter.inputs == [(forked, "hello")]
 
 
 @pytest.mark.asyncio
-async def test_a_stop_gives_up_the_summary(tmp_path: Path) -> None:
+async def test_a_stop_gives_up_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fork_summaries, "_SETTLE_SECONDS", 0.01)
     runtime, storage, adapter, _ = _setup(tmp_path)
     forked = await _summarizing_fork(runtime, adapter)
 
-    await runtime.fork_summaries.interrupted(forked)
+    await runtime.interrupt(forked)
 
-    assert not runtime.get_session(forked).summarizing
-    assert any("it was interrupted" in e.text for e in _events(runtime, forked))
+    await _until(lambda: bool(_noted(runtime, forked, FORK_FAILED_METHOD)))
+    (why,) = _noted(runtime, forked, FORK_FAILED_METHOD)
+    assert "it was interrupted" in why
+
+
+@pytest.mark.asyncio
+async def test_a_command_the_agent_refuses_leaves_the_fork_and_says_why(
+    tmp_path: Path,
+) -> None:
+    runtime, storage, adapter, _ = _setup(tmp_path)
+    adapter.busy = True
+    await _say(runtime, "first")
+
+    forked = await runtime.fork_session(
+        "sess", SessionForkRequest(keep={"kind": "summary"})
+    )
+
+    assert _noted(runtime, forked.id, FORK_FAILED_METHOD) == [
+        "The summary could not be made: codex is already compacting this thread. "
+        "This session knows the whole conversation of “Session”."
+    ]
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_fork_stops_waiting_for_its_summary(tmp_path: Path) -> None:
+    runtime, storage, adapter, source = _setup(tmp_path)
+    forked = await _summarizing_fork(runtime, adapter)
+
+    await runtime.delete(forked, force=True)
+
+    assert not runtime.fork_summaries._tasks
+    assert [s.id for s in storage.list_sessions()] == [source]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_fork_leaves_the_sources_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, storage, adapter, source = _setup(tmp_path)
+    storage.update_session(source, worktree_path=str(tmp_path / "worktree"))
+    removed: list[str] = []
+    monkeypatch.setattr(
+        runtime, "_remove_worktree", lambda path, **kwargs: removed.append(path)
+    )
+
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(runtime, "record_fork_note", refuse)
+
+    with pytest.raises(RuntimeError):
+        await runtime.fork_session(source)
+
+    assert removed == []
+    assert [s.id for s in storage.list_sessions()] == [source]
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_request_does_not_stop_the_removal_of_a_failed_fork(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, storage, adapter, source = _setup(tmp_path)
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def fail_later(*args: Any, **kwargs: Any) -> None:
+        reached.set()
+        await release.wait()
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(runtime, "record_fork_note", fail_later)
+    request = asyncio.create_task(runtime.fork_session(source))
+    await reached.wait()
+
+    request.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    release.set()
+
+    await _until(lambda: [s.id for s in storage.list_sessions()] == [source])
+    await _until(lambda: not runtime._forks)
+    assert [p.name for p in runtime.settings.sessions_dir.iterdir()] == [source]

@@ -185,6 +185,7 @@ Properties of the channel — how the agent is driven.
 | `is_fallback_for_managed_launch` | `bool` | Marks the transport the runtime falls back to when a structured agent's adapter isn't ready (or it isn't structured). Exactly one registered plugin sets this — today only `tmux`. |
 | `supports_shell_commands` | `bool` | The transport implements `ShellCommands`, so the composer offers shell mode and `POST /api/sessions/{id}/shell` runs a command. |
 | `supports_switch_back_in_place` | `bool` | The transport implements `InPlaceSwitchBack`, so it [switches back to the chosen model](#in-place-switch-back-optional) without restarting the agent. |
+| `fork_keeps` | `tuple[str, ...]` | What a fork can keep of a conversation besides all and none of it: `through`, `compaction`. A transport that names any implements [`ForkPoints`](#forking-part-of-a-conversation-optional). |
 
 > Migrating plugins to declare the two halves directly (and a per-axis
 > registry) is a later phase. Today plugins declare one flat
@@ -774,9 +775,10 @@ from [`base.py`](../backend/src/waypoint/backends/base.py):
 compact_command: str                  # the message that starts a compaction, e.g. "/compact"
 compaction_note: str                  # what the transcript note of an ended compaction starts with
 self_compact_allow_rule: str | None   # the permission rule for a session's own self-compact command
+compact_takes_focus: bool             # whether text after the command says what the summary keeps
 ```
 
-The three are class attributes on the agent plugin, so one declaration covers
+They are class attributes on the agent plugin, so one declaration covers
 every transport the agent runs over. `self_compact_allow_rule` is a template with
 `{command}` for the command, or `None` for an agent without permission rules. An
 agent without the protocol cannot be compacted by a watch: `compact` refuses it.
@@ -798,6 +800,63 @@ The defaults are 30 s quiet and 5 s settle. `claude_cli` and `claude_tty` queue;
 `compaction = None`: its pane has no idle signal a watch can trust, so a watch
 never compacts it. Shared code reads both through
 `context_watch/capabilities.py` and never names a backend.
+
+### Forking part of a conversation (optional)
+
+A fork copies the whole conversation. `POST /api/sessions/{id}/fork` also takes
+`keep`, which makes the fork hold less:
+
+| `keep` | The fork's agent knows |
+|--------|------------------------|
+| `{"kind": "through", "sequence": n}` | Everything up to and including the turn that holds event `n`, and nothing after. |
+| `{"kind": "compaction"}` | What the last compaction left: its summary and the messages it kept. |
+| `{"kind": "summary", "focus": "..."}` | A summary made for the fork by the agent's compaction command. |
+
+Keeping nothing is `POST /api/sessions/{id}/clone`.
+`GET /api/sessions/{id}/fork-options` says which of `through`, `compaction` and
+`summary` the session offers. A client asks it before it sends `keep`.
+
+A transport opts in to `through` and `compaction` by naming them in
+`fork_keeps` and implementing `ForkPoints` from
+[`base.py`](../backend/src/waypoint/backends/base.py):
+
+- `fork_options(runtime, session)`: what can be kept. It is cheap enough for a
+  menu to ask, and starts no agent.
+- `plan_fork(runtime, session, keep)`: the source events the fork takes and the
+  agent's own cut, as a `ForkPlan`, before anything is made. A point it cannot
+  honour is a 409 that names it, never a whole fork.
+- `compaction_summary(runtime, session)`: the last compaction's summary.
+
+`fork_session(..., plan)` then makes the agent's conversation end where `plan`
+says, and removes what it made if it fails.
+
+The cut falls between whole turns.
+[`fork_points.py`](../backend/src/waypoint/fork_points.py) places the session's
+events on the agent's turns for every transport: by id, then the human's
+messages by their text in order, and the rest with their neighbours. The fork's
+events, attachments and structured log stop at the same place, and its raw log
+starts empty. Held and scheduled messages, context usage and launch folders are
+not copied, and the files in the folder stay as they are.
+
+A fork through a turn shows the history to there, then a note naming the
+message. A fork from a compaction shows a note, the summary, then the messages
+the compaction kept.
+
+- Claude, on both interfaces, resumes a copy of the transcript's first bytes
+  under a new thread id. Messages from before a `/clear` are not in the
+  conversation.
+- Codex forks through a turn with `thread/fork` `lastTurnId`, from Codex 0.143.0.
+  An older one, such as the bundled one, forks only the whole thread, so
+  `through` and `compaction` are not offered.
+- OpenCode forks before the message that follows the cut. Its copies have new
+  message ids, which the copied events take.
+
+A new summary needs no `ForkPoints`. It is offered where the agent implements
+`ContextCompaction` and the transport's `compaction` is set, with a focus where
+`compact_takes_focus`. The fork starts with the whole conversation and none of
+its events, is sent the compaction command, and notes the summary once it has
+compacted, or why there is none. A backend restart in between leaves that note
+out. The origin note carries `summary_coming` in its metadata.
 
 ### Shell commands (optional)
 

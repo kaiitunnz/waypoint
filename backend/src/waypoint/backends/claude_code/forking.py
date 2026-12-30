@@ -281,6 +281,8 @@ async def write_cut(
         copy = await writing
         await asyncio.to_thread(copy.remove)
         raise
+    except (OSError, TranscriptUnavailableError) as exc:
+        raise refused(f"cannot copy the conversation's transcript: {exc}") from exc
 
 
 def carried_state(session: SessionRecord) -> dict[str, int]:

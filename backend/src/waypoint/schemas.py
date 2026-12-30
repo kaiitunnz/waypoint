@@ -11,7 +11,6 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationInfo,
-    computed_field,
 )
 
 from waypoint.launch_env import LaunchEnv
@@ -592,18 +591,6 @@ class UsageDashboardResponse(BaseModel):
 AWAITING_ANSWER_KEY = "awaiting_answer"
 
 
-class PendingSummary(BaseModel):
-    """A fork waiting for the compaction that makes the summary it keeps. Its
-    sends wait until then."""
-
-    source_title: str
-    # The message that asks for the compaction.
-    command: str
-    requested_at: datetime
-    # Whether the command reached the agent.
-    delivered: bool = False
-
-
 class SessionRecord(BaseModel):
     id: str
     backend: BackendId
@@ -640,7 +627,6 @@ class SessionRecord(BaseModel):
     # Focus holds agent sends, scheduled firings, and board/inbox wakes as
     # ``HeldMessageRecord``s.
     focus: bool = False
-    pending_summary: PendingSummary | None = Field(default=None, exclude=True)
     # ``WAITING_INPUT`` because a finished turn left a question open with nothing
     # parking the turn: safe to message.
     awaiting_answer: bool = False
@@ -706,11 +692,6 @@ class SessionRecord(BaseModel):
     usage_limit_source: UsageLimitSource = "plugin"
     usage_provider_id: str | None = None
     usage_provider_account_key: str | None = None
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def summarizing(self) -> bool:
-        return self.pending_summary is not None
 
     @property
     def unread(self) -> bool:

@@ -85,6 +85,7 @@ def _runtime(session: SessionRecord) -> MagicMock:
     runtime.get_session.side_effect = store.get_session
     runtime._find_launch_target.return_value = None
     runtime._record_system_event = AsyncMock()
+    runtime.record_fork_note = AsyncMock()
     runtime._emit_adapter_event = AsyncMock()
     runtime.publish_token_usage_record = AsyncMock()
 

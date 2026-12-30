@@ -43,7 +43,7 @@ from waypoint.client import (
 )
 from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
 from waypoint.context_watch.texts import PROMPTS
-from waypoint.events import FORK_FAILED_METHOD
+from waypoint.events import FORK_FAILED_METHOD, FORK_SUMMARY_METHOD
 from waypoint.item_streams import (
     MERGE_LOCK_BUDGET,
     MERGES_ITEMS_HEALTH_KEY,
@@ -3905,8 +3905,10 @@ _DeriveMessageArgument = Annotated[
 ]
 
 
-# How long the CLI waits for a new summary, past the server's own deadline.
+# How long the CLI waits for a new summary, past the server's own deadline, and
+# for the note of one once the fork has stopped working.
 _SUMMARY_WAIT_SECONDS = 31 * 60
+_SUMMARY_NOTE_WAIT_SECONDS = 15.0
 _SUMMARY_POLL_SECONDS = 1.0
 
 
@@ -3960,19 +3962,30 @@ def _fork_keep(
     return {"kind": "summary", "focus": focus or ""}
 
 
-def _await_summary(client: WaypointClient, session: dict[str, Any]) -> dict[str, Any]:
-    """The session once its summary is made. Raises when it could not be."""
+def _await_summary(client: WaypointClient, session_id: str) -> None:
+    """Wait for a new fork's summary, as its page reports it. Raises when there
+    is none."""
     deadline = time.monotonic() + _SUMMARY_WAIT_SECONDS
-    while session.get("summarizing"):
-        if time.monotonic() > deadline:
-            raise WaypointError("the summary is still not made")
+    rested_at: float | None = None
+    while True:
+        events = client.get_events(session_id, messages=4).get("events", [])
+        for event in events:
+            method = event.get("metadata", {}).get("method")
+            if method == FORK_SUMMARY_METHOD:
+                return
+            if method == FORK_FAILED_METHOD:
+                raise WaypointError(str(event.get("text")))
+        now = time.monotonic()
+        if client.get_session(session_id).get("status") in ("starting", "running"):
+            rested_at = None
+        elif rested_at is None:
+            rested_at = now
+        # A server restarted in the middle notes nothing.
+        if now > deadline or (
+            rested_at is not None and now - rested_at > _SUMMARY_NOTE_WAIT_SECONDS
+        ):
+            raise WaypointError("the server did not report the summary")
         time.sleep(_SUMMARY_POLL_SECONDS)
-        session = client.get_session(session["id"])
-    events = client.get_events(session["id"], messages=4).get("events", [])
-    for event in events:
-        if event.get("metadata", {}).get("method") == FORK_FAILED_METHOD:
-            raise WaypointError(str(event.get("text")))
-    return session
 
 
 def _derive_session(
@@ -4001,7 +4014,7 @@ def _derive_session(
             return {"session": created}
         try:
             if keep is not None and keep["kind"] == "summary":
-                created = _await_summary(c, created)
+                _await_summary(c, created["id"])
             sent = c.send_input(
                 created["id"], message, sender_session_id=spawner_session_id
             )

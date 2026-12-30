@@ -236,6 +236,9 @@ class _Store:
     def get_session(self, session_id: str) -> SessionRecord | None:
         return self.session
 
+    def next_sequence(self, session_id: str) -> int:
+        return 1
+
     def set_state(self, **updates: str) -> None:
         state = {**self.session.transport_state, **updates}
         self.session = self.session.model_copy(update={"transport_state": state})
@@ -310,7 +313,12 @@ async def test_follow_clear_rebinds_after_the_old_tailer_drains(
     assert plugin.unsubmitted == {"s1": "a later message"}
     old_tailer.stop.assert_called_once_with()
     session = runtime.storage.session
-    assert session.transport_state == {"thread_id": CHILD, "tmux_pane": "%0"}
+    assert session.transport_state == {
+        "thread_id": CHILD,
+        "tmux_pane": "%0",
+        # Where the new conversation's events begin, which a fork reads.
+        "conversation_from_sequence": 1,
+    }
     assert session.context_usage is None
     # The old conversation's questions cannot be answered in the new one.
     runtime.questions.close_open.assert_awaited_once()

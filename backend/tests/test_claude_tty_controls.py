@@ -17,6 +17,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
+from waypoint.backends.base import ForkPlan
+from waypoint.backends.claude_code.forking import ClaudeCut
 from waypoint.backends.claude_code.model_fallback import (
     ModelSwitch,
     record_model_switch,
@@ -711,6 +713,7 @@ def _launch_runtime() -> tuple[MagicMock, dict[str, SessionRecord]]:
     runtime._command_for_backend.return_value = ["claude"]
     runtime._record_system_event = AsyncMock()
     runtime.clone_transcript = AsyncMock()
+    runtime.record_fork_note = AsyncMock()
     created: dict[str, SessionRecord] = {}
 
     def _store(record: SessionRecord) -> None:
@@ -859,7 +862,7 @@ async def test_fork_session_materializes_transcript_and_seeds_events(
         "high",
     ]
     assert captured["start_at_end"] is True
-    runtime.clone_transcript.assert_awaited_once_with("src", "fork-1")
+    runtime.clone_transcript.assert_awaited_once_with("src", "fork-1", None)
 
 
 @pytest.mark.asyncio
@@ -902,6 +905,94 @@ async def test_fork_session_falls_back_to_native_fork_without_transcript() -> No
     assert forked.transport_state["pre_plan_mode"] == "auto"
     assert captured["start_at_end"] is False
     runtime.clone_transcript.assert_not_awaited()
+
+
+def _cut_fork_source(tmp_path: Path) -> tuple[SessionRecord, Path, str]:
+    """A source whose transcript holds two turns, and the first turn's end."""
+    config_dir = str(tmp_path / "cfg")
+    source = _make_session(
+        session_id="src",
+        thread_id="thread-src",
+        launch_env={"CLAUDE_CONFIG_DIR": config_dir},
+    )
+    source.cwd = str(tmp_path / "work")
+    path = transcript_path(source.cwd, "thread-src", config_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    first = '{"type":"user","sessionId":"thread-src","uuid":"u1"}\n'
+    path.write_text(first + '{"type":"user","sessionId":"thread-src","uuid":"u2"}\n')
+    return source, path, first
+
+
+async def _cut_fork(
+    plugin: ClaudeTtyPlugin,
+    runtime: MagicMock,
+    source: SessionRecord,
+    length: int,
+) -> tuple[SessionRecord, ForkPlan]:
+    plan = ForkPlan(kind="through", sequences=frozenset({1}), cut=ClaudeCut(length))
+    forked = await plugin.fork_session(
+        runtime,
+        source,
+        new_session_id="fork-1",
+        title="forked",
+        raw_log=Path("/tmp/raw.log"),
+        structured_log=Path("/tmp/events.jsonl"),
+        plan=plan,
+    )
+    return forked, plan
+
+
+@pytest.mark.asyncio
+async def test_a_cut_fork_resumes_a_copy_that_ends_at_the_cut(tmp_path: Path) -> None:
+    plugin = ClaudeTtyPlugin()
+    captured = _stub_lifecycle(plugin)
+    runtime, _ = _launch_runtime()
+    source, path, first = _cut_fork_source(tmp_path)
+    before = path.read_bytes()
+
+    forked, plan = await _cut_fork(plugin, runtime, source, len(first))
+
+    thread_id = forked.transport_state["thread_id"]
+    assert path.with_name(f"{thread_id}.jsonl").read_text() == first
+    assert path.read_bytes() == before
+    built_args = runtime._command_for_backend.call_args.args[1]
+    assert built_args[:2] == ["--resume", thread_id]
+    assert "--fork-session" not in built_args
+    assert captured["start_at_end"] is True
+    runtime.clone_transcript.assert_awaited_once_with("src", "fork-1", plan)
+
+
+@pytest.mark.asyncio
+async def test_a_cut_fork_that_fails_leaves_no_copy_or_pane(tmp_path: Path) -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    plugin._cancel_tailer = AsyncMock()  # type: ignore[method-assign]
+    runtime, _ = _launch_runtime()
+    runtime.tmux.kill_session = AsyncMock()
+    runtime.record_fork_note = AsyncMock(side_effect=RuntimeError("boom"))
+    source, path, first = _cut_fork_source(tmp_path)
+
+    with pytest.raises(RuntimeError):
+        await _cut_fork(plugin, runtime, source, len(first))
+
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    runtime.tmux.kill_session.assert_awaited_once_with("fork-1")
+    plugin._cancel_tailer.assert_awaited_once_with("fork-1")
+
+
+@pytest.mark.asyncio
+async def test_a_cut_fork_is_never_made_whole_instead(tmp_path: Path) -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    runtime, _ = _launch_runtime()
+    source, path, first = _cut_fork_source(tmp_path)
+    path.unlink()
+
+    with pytest.raises(HTTPException) as excinfo:
+        await _cut_fork(plugin, runtime, source, len(first))
+
+    assert excinfo.value.status_code == 409
+    runtime.tmux.start_managed_session.assert_not_awaited()
 
 
 # ── list_threads dedup ────────────────────────────────────────────────────────

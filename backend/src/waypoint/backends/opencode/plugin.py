@@ -1481,11 +1481,11 @@ class OpenCodePlugin(DefaultLaunchContract):
         fork_id: str,
     ) -> None:
         """Give the fork's events the ids its copied messages have, so that a
-        later fork can place them."""
+        later fork can place them. The fork stands without them."""
         try:
             source = await adapter.get_session_messages(source_id)
             copied = await adapter.get_session_messages(fork_id)
-        except OpenCodeError:
+        except Exception:  # noqa: BLE001
             log.warning("cannot read the fork's messages", exc_info=True)
             return
         runtime.storage.rename_item_ids(
@@ -1518,7 +1518,8 @@ class OpenCodePlugin(DefaultLaunchContract):
     ) -> ForkPlan:
         read = await self._read_turns(runtime, session)
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
-        turn_map = map_events(
+        turn_map = await asyncio.to_thread(
+            map_events,
             events,
             read.turns,
             compaction=CompactionCommand(self.compact_command, self.compaction_note),

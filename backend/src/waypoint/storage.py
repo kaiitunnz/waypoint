@@ -791,7 +791,6 @@ class Storage:
         )
         self._ensure_column("sessions", "focus", "INTEGER NOT NULL DEFAULT 0")
         self._ensure_column("sessions", "awaiting_answer", "INTEGER NOT NULL DEFAULT 0")
-        self._ensure_column("sessions", "pending_summary", "TEXT")
         self._ensure_column("sessions", "task_dock_dismissed_sequence", "INTEGER")
         self._ensure_column("sessions", "read_at", "TEXT")
         # The session's newest task-list event, kept by a trigger so that rows from
@@ -4532,8 +4531,6 @@ class Storage:
         payload["context_watch"] = self.context_watches.summaries.get(payload["id"])
         payload["focus"] = bool(payload.get("focus", 0))
         payload["awaiting_answer"] = bool(payload.get("awaiting_answer", 0))
-        raw_summary = payload.get("pending_summary")
-        payload["pending_summary"] = json.loads(raw_summary) if raw_summary else None
         payload["launch_mode"] = payload.get("launch_mode") or "auto"
         raw_state = payload.pop("transport_state", None) or "{}"
         try:

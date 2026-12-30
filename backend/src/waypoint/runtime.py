@@ -96,7 +96,11 @@ from waypoint.backends.transcripts import (
 from waypoint.builtin_completions import waypoint_builtin_completions
 from waypoint.context_watch.capabilities import resolve_compaction
 from waypoint.context_watch.service import ContextWatchService
-from waypoint.events import FORK_ORIGIN_METHOD, FORK_SUMMARY_METHOD
+from waypoint.events import (
+    FORK_ORIGIN_METHOD,
+    FORK_SUMMARY_COMING_KEY,
+    FORK_SUMMARY_METHOD,
+)
 from waypoint.fork_points import refused
 from waypoint.fork_summaries import ForkSummaries
 from waypoint.git_meta import resolve_git_meta
@@ -682,6 +686,8 @@ class SessionRuntime:
         self.scheduler = Scheduler(self)
         self.held = HeldQueue(self)
         self.fork_summaries = ForkSummaries(self)
+        # Forks being made, which outlive the requests for them.
+        self._forks: set[asyncio.Task[SessionRecord]] = set()
         self.questions = PendingQuestionTracker(self)
         self.asks = PendingAskFeed(self)
         self.session_presence = SessionPresenceRegistry()
@@ -771,7 +777,6 @@ class SessionRuntime:
             )
         # Before any restore can finish and kick its session's held items.
         self.held.start()
-        await self.fork_summaries.start()
         # Before any restore can relaunch the assistant, so it reads them.
         if self.settings.assistant_backend() is not None:
             self._refresh_assistant_assets()
@@ -893,6 +898,9 @@ class SessionRuntime:
         # Context watches stop before anything on the way down writes statuses
         # or stops a queue they send through.
         await self.context_watch.stop()
+        for fork in self._forks:
+            fork.cancel()
+        await asyncio.gather(*self._forks, return_exceptions=True)
         await self.fork_summaries.stop()
         # Whatever delivers messages stops first: a cancelled restore hands its
         # session a deliverable status that nothing has restored.
@@ -2925,7 +2933,26 @@ class SessionRuntime:
         usage_selection = self._validate_inherited_usage_selection(session, "fork")
         # Before anything is made, so a point that cannot be honoured leaves nothing.
         plan, summary_command = await self._plan_fork(session, plugin, keep)
+        # On its own task, so that a cancelled request cannot stop a fork, or the
+        # removal of a failed one, half way.
+        fork = asyncio.create_task(
+            self._make_fork(
+                session, plugin, overrides, usage_selection, plan, summary_command
+            )
+        )
+        self._forks.add(fork)
+        fork.add_done_callback(self._forks.discard)
+        return await asyncio.shield(fork)
 
+    async def _make_fork(
+        self,
+        session: SessionRecord,
+        plugin: BackendPlugin,
+        overrides: SessionDeriveRequest,
+        usage_selection: UsageSelection,
+        plan: ForkPlan | None,
+        summary_command: str | None,
+    ) -> SessionRecord:
         new_session_id = self._generate_session_id(session.backend)
         session_dir = self._session_dir(new_session_id)
         raw_log = session_dir / "raw.log"
@@ -2964,14 +2991,12 @@ class SessionRuntime:
             new_session = await self._apply_usage_selection(
                 new_session, usage_selection
             )
-            if summary_command is not None:
-                await self.fork_summaries.begin(
-                    new_session_id, base_title, summary_command
-                )
-                new_session = self.get_session(new_session_id)
         except BaseException:
             await self._discard_fork(new_session_id)
             raise
+        if summary_command is not None:
+            await self.fork_summaries.begin(new_session_id, base_title, summary_command)
+            new_session = self.get_session(new_session_id)
         new_session = self._launched_read(new_session)
         self._warm_command_completions(new_session)
         await self.broadcast_session_list()
@@ -3037,10 +3062,11 @@ class SessionRuntime:
         """The notes above what a fork that keeps a summary takes."""
         name = f"Forked from “{source.title or source.id}”"
         notes: list[tuple[str, dict[str, Any]]] = []
+        metadata: dict[str, Any] = {"method": FORK_ORIGIN_METHOD}
         if plan.kind == "summary":
-            notes.append((name, {"method": FORK_ORIGIN_METHOD}))
+            metadata[FORK_SUMMARY_COMING_KEY] = True
+            notes.append((name, metadata))
         elif plan.kind == "compaction":
-            metadata: dict[str, Any] = {"method": FORK_ORIGIN_METHOD}
             if plan.compacted_at is not None:
                 metadata["compacted_at"] = plan.compacted_at.isoformat()
             notes.append((f"{name} · at its last compaction", metadata))
@@ -3217,7 +3243,6 @@ class SessionRuntime:
         """Run ``command`` for the human, as the agent's own ``!`` does."""
         session = self.require_drivable(session_id)
         transport = self._shell_transport(session)
-        self.fork_summaries.require_sendable(session, ShellInputRequest(text=command))
         if session.status in {SessionStatus.EXITED, SessionStatus.ERROR}:
             session = await self._reattach_session(session)
         return await self._run_shell(session, transport, command, None)
@@ -3278,9 +3303,6 @@ class SessionRuntime:
         session = prepared.session
         request = prepared.request
         attachments = prepared.attachments
-        self.fork_summaries.require_sendable(
-            self.storage.get_session(session.id) or session, request
-        )
         transport = self.transport_for(session)
         if isinstance(request, ShellInputRequest):
             try:
@@ -3608,7 +3630,6 @@ class SessionRuntime:
         await self._record_system_event(
             session.id, "Sent interrupt", status=SessionStatus.INTERRUPTED
         )
-        await self.fork_summaries.interrupted(session.id)
         return self.storage.update_session(session.id, status=SessionStatus.INTERRUPTED)
 
     async def resume(self, session_id: str) -> SessionRecord:
@@ -6825,7 +6846,9 @@ class SessionRuntime:
         )
         only: set[str] | None = None
         if plan is not None:
-            events = self.storage.list_events(target_session_id)
+            events = await asyncio.to_thread(
+                self.storage.list_events, target_session_id
+            )
             for event in events:
                 self._append_structured_log(target_session_id, event)
             only = _attachment_ids(events)

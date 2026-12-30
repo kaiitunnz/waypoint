@@ -119,6 +119,7 @@ def _runtime(*sessions: SessionRecord, **extra: Any) -> Any:
         _record_user_event=AsyncMock(),
         _emit_adapter_event=AsyncMock(),
         clone_transcript=AsyncMock(),
+        record_fork_note=AsyncMock(),
         get_session=lambda session_id: storage.sessions[session_id],
         broadcast_session_list=AsyncMock(),
         questions=MagicMock(reconcile=AsyncMock()),
@@ -1022,7 +1023,7 @@ async def test_fork_writes_the_modes_rules_and_keeps_plan_state(
         structured_log=tmp_path / "events.jsonl",
     )
 
-    runtime.clone_transcript.assert_awaited_once_with(session.id, "forked")
+    runtime.clone_transcript.assert_awaited_once_with(session.id, "forked", None)
     adapter.fork_session.assert_awaited_once_with("forked", "ses_parent", ASK)
     adapter.set_pre_plan_mode.assert_called_once_with("forked", "allow")
     assert forked.transport_state == {

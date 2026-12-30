@@ -89,36 +89,14 @@ class HeldQueue:
         self._retries.clear()
         await cancel_and_wait(*self._tasks)
 
-    async def enqueue(self, session_id: str, request: SessionInputRequest) -> None:
-        """Hold ``request`` to go out once the session can take it."""
-        await self._hold(session_id, request, HeldMessageOrigin.AGENT, HeldReason.IDLE)
-        self._auto_held.add(session_id)
-        self.kick(session_id)
-
-    async def drop_queued(self, session_id: str, text: str) -> None:
-        """Drop a held message that has not gone out, if one reads ``text``."""
-        for record in self._runtime.storage.list_held_messages(session_id):
-            if record.text == text and record.id not in self._dispatching:
-                if record.id in self._in_flight:
-                    self._cancelled.add(record.id)
-                elif self._runtime.storage.take_held_message(record.id):
-                    self._unpin(record)
-                    await self._publish(session_id)
-                return
-
     async def deliver(
         self,
         session_id: str,
         request: SessionInputRequest,
         origin: HeldMessageOrigin,
     ) -> SessionRecord | HeldMessageRecord:
-        session = self._runtime.get_session(session_id)
-        if session.focus:
+        if self._runtime.get_session(session_id).focus:
             return await self._hold(session_id, request, origin, HeldReason.FOCUS)
-        if self._runtime.fork_summaries.holds(session):
-            record = await self._hold(session_id, request, origin, HeldReason.IDLE)
-            self._auto_held.add(session_id)
-            return record
         wake = origin is HeldMessageOrigin.WAKE
         if self._runtime.restores.holds_sends(session_id):
             # No send lock: a send that reopened the session holds it until the
@@ -314,7 +292,6 @@ class HeldQueue:
             raise _not_found()
         self._unpin(record)
         await self._publish(record.session_id)
-        await self._runtime.fork_summaries.cancelled(record.session_id, record.text)
 
     async def cancel_all(self, session_id: str) -> None:
         self._runtime.get_session(session_id)
@@ -323,12 +300,9 @@ class HeldQueue:
             for held_id, owner in self._in_flight.items()
             if owner == session_id and held_id not in self._dispatching
         )
-        cancelled = self._runtime.storage.take_held_messages(session_id)
-        for record in cancelled:
+        for record in self._runtime.storage.take_held_messages(session_id):
             self._unpin(record)
         await self._publish(session_id)
-        for record in cancelled:
-            await self._runtime.fork_summaries.cancelled(session_id, record.text)
 
     def drain(self, session_ids: set[str]) -> None:
         """Deliver automatic items for sessions that reached a new state."""
@@ -396,10 +370,6 @@ class HeldQueue:
                 ):
                     break
                 session = current
-                if not self._runtime.fork_summaries.allows(
-                    session, held.text, held.shell
-                ):
-                    continue
                 if held.hold_reason is not HeldReason.DIALOG and not self._ready_for(
                     held, session
                 ):
@@ -510,9 +480,6 @@ class HeldQueue:
                 raise
             if record.id in self._cancelled:
                 self._unpin(record)
-                await self._runtime.fork_summaries.cancelled(
-                    record.session_id, record.text
-                )
                 return
             self._dispatching.add(record.id)
             started = datetime.now(UTC)

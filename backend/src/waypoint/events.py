@@ -25,6 +25,8 @@ SEQUENCE_REFERENCE_KEYS = (
 FORK_ORIGIN_METHOD = "waypoint.fork_origin"
 FORK_SUMMARY_METHOD = "waypoint.fork_summary"
 FORK_FAILED_METHOD = "waypoint.fork_failed"
+# On the origin note of a fork whose summary is still to come.
+FORK_SUMMARY_COMING_KEY = "summary_coming"
 # The kinds whose events a client coalesces by ``item_id``.
 ITEM_EVENT_KINDS = (EventKind.AGENT_OUTPUT, EventKind.TOOL_RESULT)
 

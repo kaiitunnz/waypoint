@@ -2832,3 +2832,49 @@ async def test_cancelled_resume_releases_its_thread_when_the_executor_is_full() 
 
     assert client.released.is_set()
     assert "sess" not in adapter._sessions
+
+
+class _ForkingClient(FakeCodexClient):
+    """An app server whose fork ends at ``forked_turns``."""
+
+    def __init__(self, forked_turns: list[str]) -> None:
+        super().__init__()
+        self.forked_turns = forked_turns
+
+    def thread_fork(self, thread_id: str, params: dict[str, Any]) -> Any:
+        self.calls.append(("thread_fork", (thread_id, params)))
+        return FakeStartResponse(FakeThread(id="thread-forked"))
+
+    def thread_read(self, thread_id: str, include_turns: bool = False) -> Any:
+        turns = [SimpleNamespace(id=turn) for turn in self.forked_turns]
+        return SimpleNamespace(thread=SimpleNamespace(turns=turns))
+
+    def thread_archive(self, thread_id: str) -> None:
+        self.calls.append(("thread_archive", (thread_id,)))
+
+
+@pytest.mark.asyncio
+async def test_a_fork_through_a_turn_names_it_and_is_read_back() -> None:
+    client = _ForkingClient(["t1", "t2"])
+    adapter = _adapter_for(client)
+
+    thread_id = await adapter.fork_session(
+        "sess", "/tmp/work", "thread-src", last_turn_id="t2"
+    )
+
+    assert thread_id == "thread-forked"
+    assert ("thread_fork", ("thread-src", {"lastTurnId": "t2"})) in client.calls
+    await adapter.terminate_session("sess")
+
+
+@pytest.mark.asyncio
+async def test_a_fork_that_kept_more_than_asked_is_archived_and_fails() -> None:
+    # An app server older than the parameter forks the whole thread.
+    client = _ForkingClient(["t1", "t2", "t3"])
+    adapter = _adapter_for(client)
+
+    with pytest.raises(RuntimeError, match="forked more"):
+        await adapter.fork_session("sess", "/tmp/work", "thread-src", last_turn_id="t2")
+
+    assert ("thread_archive", ("thread-forked",)) in client.calls
+    assert client.closed

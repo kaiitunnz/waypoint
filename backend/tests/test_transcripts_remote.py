@@ -597,3 +597,41 @@ def test_remote_script_ops_expand_tilde_against_the_running_host() -> None:
     payload_tilde = _dispatch_script("exists", ("~",))
     line_tilde = payload_tilde.decode().split(script_mod.SENTINEL, 1)[1]
     assert json.loads(line_tilde) == {"exists": True}
+
+
+# ── cutting a fork's copy ─────────────────────────────────────────────
+
+
+def test_remote_copy_prefix_writes_the_first_bytes_and_remove_takes_them(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    source, copy = tmp_path / "source.jsonl", tmp_path / "copy.jsonl"
+    source.write_bytes(b"one\ntwo\n")
+    fs = RemoteTranscriptFilesystem(_launch_target())
+
+    fs.copy_prefix(str(source), str(copy), 4)
+
+    assert copy.read_bytes() == b"one\n"
+    assert source.read_bytes() == b"one\ntwo\n"
+    fs.remove(str(copy))
+    assert not copy.exists()
+
+
+def test_remote_last_compaction_reads_the_transcript_on_the_host(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    transcript = tmp_path / "transcript.jsonl"
+    record = {
+        "type": "system",
+        "subtype": "compact_boundary",
+        "timestamp": "2026-12-30T10:00:00.000Z",
+    }
+    transcript.write_text(json.dumps(record) + "\n")
+    fs = RemoteTranscriptFilesystem(_launch_target())
+
+    assert fs.last_compaction(str(transcript)) == "2026-12-30T10:00:00.000Z"
+    transcript.write_text('{"type":"user"}\n')
+    assert fs.last_compaction(str(transcript)) is None
+    # A transcript the host cannot read is not one without a compaction.
+    with pytest.raises(TranscriptUnavailableError):
+        fs.last_compaction(str(tmp_path / "none.jsonl"))

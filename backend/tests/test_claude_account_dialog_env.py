@@ -106,6 +106,7 @@ def tty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Tty:
     runtime.tmux.pipe_output = AsyncMock()
     runtime.tmux.resize_window = AsyncMock()
     runtime._record_system_event = AsyncMock()
+    runtime.record_fork_note = AsyncMock()
     runtime.storage.list_sessions.return_value = []
     runtime.drop_pending_approval = AsyncMock()
     return _Tty(plugin, runtime, commands)

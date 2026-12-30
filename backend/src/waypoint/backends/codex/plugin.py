@@ -1225,7 +1225,8 @@ class CodexPlugin(DefaultLaunchContract):
                 compacted_at=datetime.fromtimestamp(started, UTC) if started else None,
             )
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
-        turn_map = map_events(
+        turn_map = await asyncio.to_thread(
+            map_events,
             events,
             forking.agent_turns(turns),
             compaction=CompactionCommand(self.compact_command, self.compaction_note),

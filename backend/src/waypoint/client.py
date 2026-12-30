@@ -751,7 +751,12 @@ class WaypointClient:
         if tags:
             body["tags"] = tags
         data: dict[str, Any] = self._request(
-            "POST", f"/api/sessions/{session_id}/{action}", json=body
+            "POST",
+            f"/api/sessions/{session_id}/{action}",
+            json=body,
+            # A fork that keeps part of a conversation reads it first, and one
+            # that keeps a new summary sends the agent a message.
+            timeout=_SEND_TIMEOUT_SECONDS,
         ).json()["session"]
         return data
 

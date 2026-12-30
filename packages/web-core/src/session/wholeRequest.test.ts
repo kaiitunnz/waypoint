@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ev } from "../test-helpers";
 import type { EventRecord } from "../types";
-import { approvalCard, requestText, shownRequest, titlingSummary } from "./wholeRequest";
+import { approvalCard, cardWarnings, requestText, shownRequest, titlingSummary } from "./wholeRequest";
 
 const ownInput = { cwd: "/w", fromScreen: false };
 const screen = { cwd: "/w", fromScreen: true };
@@ -37,6 +37,42 @@ describe("a request read off the screen", () => {
       const request = approve("ExitPlanMode", { plan: text }, { interaction: { kind: "plan_approval" } });
       expect(shownRequest(request, screen)).toMatchObject({ unverified: true, whole: false, warnings: unverified, lockNote: null });
     }
+  });
+
+  it("is decided like any other once its call is confirmed", () => {
+    const request = approve("Bash", { command: "ls" }, { call_verified: true, summary: "List the files" });
+    const shown = shownRequest(request, screen);
+    expect(shown).toMatchObject({ unverified: false, whole: true, warnings: [], summary: "List the files", lockNote: null });
+    expect(shown.fields).not.toHaveProperty("call_verified");
+    for (const unconfirmed of [false, null, "true", undefined]) {
+      expect(shownRequest(approve("Bash", { command: "ls" }, { call_verified: unconfirmed }), screen).whole).toBe(false);
+    }
+  });
+
+  it("keeps every other lock and warning once confirmed", () => {
+    const confirmed = (tool: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      shownRequest(approve(tool, input, { call_verified: true, ...extra }), screen);
+    // A confirmed request carries its whole input, so the checks see what the screen does not draw.
+    expect(confirmed("Bash", { command: "ls", dangerouslyDisableSandbox: true }).warnings).toEqual([
+      "Runs outside the sandbox",
+    ]);
+    expect(confirmed("Bash", { command: "ls \u202e# x" }).warnings).toEqual(["Hidden or direction-changing characters"]);
+    expect(confirmed("Bash", { command: " " })).toMatchObject({ whole: false, lockNote: "The whole request isn't available here" });
+    // A plan mode left without a plan has no text to decide on.
+    const exit = confirmed("ExitPlanMode", { plan: "" }, { interaction: { kind: "plan_approval" } });
+    expect(exit).toMatchObject({ whole: false, lockNote: "No plan text" });
+    // The permissions a plan asks for, which its dialog does not draw.
+    const allowedPrompts = [{ tool: "Bash", prompt: "run the tests" }];
+    expect(
+      confirmed("ExitPlanMode", { plan: "# Do it", allowedPrompts }, { interaction: { kind: "plan_approval" } }),
+    ).toMatchObject({ warnings: ["Extra permissions or network access"], whole: true });
+    expect(confirmed("Edit", { file_path: "/w/a.txt", old_string: "a", new_string: "b" }).whole).toBe(false);
+    expect(confirmed("NotebookEdit", { notebook_path: "/w/a.ipynb", new_source: "x" }).whole).toBe(false);
+    const preview = { phase: "proposed", truncated: false, files: [{ path: "a.txt", diff: "@@ -1 +1 @@\n-a\n+b\n" }] };
+    expect(confirmed("Edit", { file_path: "/w/a.txt" }, { diff_preview: preview })).toMatchObject({
+      body: { kind: "diff" },
+      whole: true,
+    });
   });
 
   it("is otherwise as the agent gave it", () => {
@@ -287,9 +323,10 @@ describe("the summary that titles an approval", () => {
     expect(approvalCard(approve("Bash", bash), "/w")).toMatchObject({ title: { text: "Approve Bash command", marked: false }, agentType: null });
   });
 
-  it("gives way for an unverified call, with the agent's words nowhere in the title", () => {
-    const card = approvalCard(described("Bash", bash, "Run the tests", { call_verified: false }), "/w");
-    expect(card.title).toEqual({ text: "Approve Bash command", marked: false });
+  it("titles an unverified call's card in its session, and no list", () => {
+    const request = described("Bash", bash, "Run the tests", { call_verified: false });
+    expect(approvalCard(request, "/w").title).toEqual({ text: "Run the tests", marked: true });
+    expect(titlingSummary(request.metadata, "/w")).toBeNull();
   });
 
   it.each([
@@ -331,12 +368,45 @@ describe("the summary that titles an approval", () => {
     expect(approvalCard(approve(tool, task), "/w").agentType).toBeNull();
   });
 
-  it("stands on a verified call read off the screen, whose request stays locked", () => {
+  it("stands on a verified call read off the screen", () => {
     const request = described("Bash", bash, "Run the tests", { call_verified: true });
-    expect(shownRequest(request, screen)).toMatchObject({ summary: "Run the tests", unverified: true, whole: false });
+    expect(shownRequest(request, screen)).toMatchObject({ summary: "Run the tests", unverified: false, whole: true });
   });
 
   it("keeps the summary out of the request's listed fields", () => {
     expect(shownRequest(described("Bash", bash, "Run the tests"), ownInput).fields).not.toHaveProperty("summary");
+  });
+});
+
+describe("what the agent's prompt says besides the call", () => {
+  const note = "a.txt resolves through a symlink to /etc/a.txt";
+  const unverified = "This call can't be verified from here";
+  const hidden = "Hidden or direction-changing characters";
+  const bash = { command: "echo hello > a.txt" };
+  const noted = (extra: Record<string, unknown> = {}) =>
+    approve("Bash", bash, { call_verified: true, dialog_notes: [note], summary: "Say hello", ...extra });
+
+  it("is a warning, and not one of the request's fields", () => {
+    const shown = shownRequest(noted(), screen);
+    expect(shown).toMatchObject({ unverified: false, whole: true, warnings: [note], summary: null });
+    expect(shown.fields).not.toHaveProperty("dialog_notes");
+    expect(titlingSummary(noted().metadata, "/w")).toBeNull();
+  });
+
+  it("is kept where the call is not verified", () => {
+    expect(shownRequest(noted({ call_verified: false }), screen).warnings).toEqual([unverified, note]);
+    expect(cardWarnings(noted({ call_verified: false }), true)).toEqual([unverified, note]);
+  });
+
+  it("is all the session's own card warns of where the call is verified", () => {
+    expect(cardWarnings(noted(), true)).toEqual([note]);
+    expect(cardWarnings(approve("Bash", bash, { call_verified: true }), true)).toEqual([]);
+    expect(cardWarnings(approve("Bash", bash), false)).toEqual([]);
+  });
+
+  it("is checked for hidden characters", () => {
+    const spoofed = noted({ dialog_notes: ["a\u202etxt.exe is a sensitive file"] });
+    expect(shownRequest(spoofed, screen).warnings).toContain(hidden);
+    expect(cardWarnings(spoofed, true)).toContain(hidden);
   });
 });

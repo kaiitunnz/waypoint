@@ -48,6 +48,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from waypoint.backends.claude_code.edit_preview import EDIT_TOOLS
 from waypoint.backends.claude_code.normalize import (
     TASK_TOOL_NAMES,
     TaskListTracker,
@@ -88,8 +89,6 @@ from waypoint.backends.diff_preview import (
 from waypoint.backends.events import SENT_FILES_TOOL, set_summary
 from waypoint.backends.pane_text import compact_as_typed, strip_whitespace
 from waypoint.schemas import EventKind, SessionStatus
-
-FILE_EDIT_TOOL_NAMES: frozenset[str] = frozenset({"Edit", "Write", "MultiEdit"})
 
 # The Claude CLI stamps locally-fabricated (non-model) messages with this model
 # id. It covers useful synthetic messages too (API-error notices, interrupted
@@ -343,7 +342,7 @@ class TranscriptNormalizer:
                         )
                     )
                     continue
-                if tool_name in FILE_EDIT_TOOL_NAMES and tool_use_id:
+                if tool_name in EDIT_TOOLS and tool_use_id:
                     self._file_edit_tool_use_ids.add(tool_use_id)
                 input_text = json.dumps(block.get("input") or {}, indent=2)
                 call_metadata: dict[str, Any] = {

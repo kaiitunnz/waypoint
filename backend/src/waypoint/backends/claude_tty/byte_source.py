@@ -32,12 +32,15 @@ import json
 import logging
 import os
 import posixpath
+import stat
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
+from waypoint.backends import transcript_fs_remote_script as host_fs
 from waypoint.backends.claude_code.session_folder import launch_folder
 from waypoint.backends.claude_code.thread_copies import (
     CopyCandidate,
@@ -54,6 +57,8 @@ from waypoint.backends.claude_code.threads import (
     local_claude_thread_artifacts,
 )
 from waypoint.backends.transcript_fs_remote import (
+    FileEntry,
+    FolderListing,
     RemoteMissing,
     RemoteRead,
     RemoteStat,
@@ -199,14 +204,6 @@ class TranscriptRead:
 
 
 @dataclass(frozen=True)
-class Tail:
-    """The end of a file. ``truncated`` says earlier bytes were left out."""
-
-    data: bytes
-    truncated: bool = False
-
-
-@dataclass(frozen=True)
 class FileChunk:
     """Bytes read from an offset, with the file's size and ``(device, inode)``."""
 
@@ -224,6 +221,10 @@ class SubagentTranscript:
     # The transcript's size and modification time when it was listed.
     version: tuple[int, int] = (0, 0)
 
+    def may_be_asking(self, agent: str) -> bool:
+        """Whether a dialog naming ``agent``, by type or name, may be this one's."""
+        return not self.finished and agent in (self.agent_type, self.name)
+
 
 def _subagent(path: str, meta: bytes, version: tuple[int, int]) -> SubagentTranscript:
     try:
@@ -240,6 +241,23 @@ def _subagent(path: str, meta: bytes, version: tuple[int, int]) -> SubagentTrans
         finished=fields.get("finished") is True,
         version=version,
     )
+
+
+class FileStamp(NamedTuple):
+    """A file's size and modification time, to tell that it may have changed."""
+
+    size: int
+    mtime_ns: int
+
+
+# Lists a session's subagent transcripts, as ``TranscriptTreeReader`` does.
+type SubagentListing = Callable[[], list[SubagentTranscript] | None]
+
+
+class Absent(Enum):
+    """The host answered, and there is no file."""
+
+    ABSENT = "absent"
 
 
 def _meta_path(transcript: str) -> str:
@@ -261,7 +279,8 @@ class TranscriptByteSource(Protocol):
 
 
 class TranscriptTreeReader(Protocol):
-    """Reads of the files around a session's transcript. None of them raise."""
+    """Reads of files on a session's host, and removal of the requests Waypoint's
+    hook filed there. None of them raise."""
 
     def transcript_file(self) -> str | None:
         """The path of the session's transcript, or None when it can't be
@@ -271,11 +290,6 @@ class TranscriptTreeReader(Protocol):
     def list_subagents(self) -> list[SubagentTranscript] | None:
         """The transcript's subagent transcripts, or None when they can't all
         be listed."""
-        ...
-
-    def read_tail(self, path: str, limit: int) -> Tail | None:
-        """The last ``limit`` bytes of a file on the session's host, or None
-        when it can't be read."""
         ...
 
     def file_size(self, path: str) -> int | None:
@@ -291,6 +305,24 @@ class TranscriptTreeReader(Protocol):
     def home_dir(self) -> str | None:
         """The home directory on the session's host, or None when it can't be
         asked."""
+        ...
+
+    def list_folder(self, path: str) -> FolderListing | None:
+        """A folder's files, empty when there is no folder, or None when it
+        can't be asked."""
+        ...
+
+    def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
+        """A whole file's bytes; ``Absent.ABSENT`` when there is none; None when it
+        can't be read, is not a regular file or is longer than ``limit``."""
+        ...
+
+    def file_stamp(self, path: str) -> FileStamp | None:
+        """A file's stamp, or None when there is no file or it can't be asked."""
+        ...
+
+    def remove_files(self, paths: Sequence[str]) -> None:
+        """Remove the files that are there. Blocking."""
         ...
 
 
@@ -398,15 +430,6 @@ class LocalTranscriptByteSource:
         except (OSError, RuntimeError):
             return None
 
-    def read_tail(self, path: str, limit: int) -> Tail | None:
-        try:
-            with Path(path).expanduser().open("rb") as fh:
-                start = max(0, os.fstat(fh.fileno()).st_size - limit)
-                fh.seek(start)
-                return Tail(fh.read(limit), truncated=start > 0)
-        except (OSError, RuntimeError):
-            return None
-
     def read_range(self, path: str, offset: int, limit: int) -> FileChunk | None:
         try:
             with Path(path).expanduser().open("rb") as fh:
@@ -415,6 +438,41 @@ class LocalTranscriptByteSource:
                 return FileChunk(fh.read(limit), st.st_size, _stat_identity(st))
         except (OSError, RuntimeError):
             return None
+
+    def list_folder(self, path: str) -> FolderListing | None:
+        try:
+            files = host_fs.list_folder(os.path.expanduser(path))
+        except OSError:
+            return None
+        return FolderListing([FileEntry(*f) for f in files or []], time.time())
+
+    def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
+        target = os.path.expanduser(path)
+        try:
+            # Looked at first: opening a pipe or a device can block for good.
+            st = os.stat(target)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+                return None
+            with open(target, "rb") as fh:
+                data = fh.read(limit + 1)
+        except FileNotFoundError:
+            return Absent.ABSENT
+        except OSError:
+            return None
+        return data if len(data) <= limit else None
+
+    def file_stamp(self, path: str) -> FileStamp | None:
+        try:
+            st = os.stat(os.path.expanduser(path))
+        except OSError:
+            return None
+        return FileStamp(st.st_size, st.st_mtime_ns)
+
+    def remove_files(self, paths: Sequence[str]) -> None:
+        try:
+            host_fs.remove_files([os.path.expanduser(path) for path in paths])
+        except OSError:
+            log.warning("could not remove files", exc_info=True)
 
     def _locate(self, force: bool) -> os.stat_result | None:
         """Stat the transcript, searching for it when the known path lost it.
@@ -659,15 +717,6 @@ class RemoteClaudeTranscriptByteSource:
         chunk = self.read_range(path, 0, 0)
         return None if chunk is None else chunk.size
 
-    def read_tail(self, path: str, limit: int) -> Tail | None:
-        # Sized first, so a long file's head is not downloaded to be dropped.
-        if (size := self.file_size(path)) is None:
-            return None
-        start = max(0, size - limit)
-        if (chunk := self.read_range(path, start, limit)) is None:
-            return None
-        return Tail(chunk.data, truncated=start > 0)
-
     def read_range(self, path: str, offset: int, limit: int) -> FileChunk | None:
         try:
             read = self._fs.read_range(path, offset, limit)
@@ -677,6 +726,46 @@ class RemoteClaudeTranscriptByteSource:
         if not isinstance(read, RemoteRead):
             return None
         return FileChunk(read.data, read.size, read.identity)
+
+    def list_folder(self, path: str) -> FolderListing | None:
+        try:
+            folder = self._fs.list_folder(path)
+        except Exception:
+            self._warn_once("folder", "remote folder listing failed")
+            return None
+        if isinstance(folder, RemoteMissing):
+            return FolderListing([], time.time())
+        return folder
+
+    def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
+        try:
+            read = self._fs.read_range(path, 0, limit + 1)
+        except Exception:
+            self._warn_once("tail", "remote file read failed")
+            return None
+        if isinstance(read, RemoteMissing):
+            return Absent.ABSENT
+        if not isinstance(read, RemoteRead) or read.size > limit:
+            return None
+        return read.data if len(read.data) <= limit else None
+
+    def file_stamp(self, path: str) -> FileStamp | None:
+        try:
+            read = self._fs.read_range(path, 0, 0)
+        except Exception:
+            self._warn_once("tail", "remote file read failed")
+            return None
+        if not isinstance(read, RemoteRead):
+            return None
+        return FileStamp(read.size, read.mtime_ns)
+
+    def remove_files(self, paths: Sequence[str]) -> None:
+        if not paths:
+            return
+        try:
+            self._fs.remove_files(list(paths))
+        except Exception:
+            self._warn_once("remove", "remote file removal failed")
 
     def _read(self, offset: int, metadata_only: bool) -> TranscriptRead:
         if self._path is None:

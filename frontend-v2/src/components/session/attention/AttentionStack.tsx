@@ -2,7 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { approvalDecisionsFor, supportsApprovalNote, type BackendCatalog } from "@waypoint/web-core/backends";
+import {
+  approvalDecisionsFor,
+  readsDialogsFromScreen,
+  supportsApprovalNote,
+  type BackendCatalog,
+} from "@waypoint/web-core/backends";
 import type { PlanViewModel } from "@waypoint/web-core/events";
 import { buildMessageQueue } from "@waypoint/web-core/session/messageQueue";
 import { offersSwitchBack } from "@waypoint/web-core/session/modelFallback";
@@ -85,6 +90,7 @@ export function AttentionStack({
         approvals={approvals}
         decisions={approvalDecisionsFor(session.backend, catalog)}
         supportsNote={supportsApprovalNote(session.backend, catalog)}
+        fromScreen={readsDialogsFromScreen(session.transport, catalog)}
       />
     ) : plan ? (
       <PlanApprovalDock plan={plan} onSession={onSession} />

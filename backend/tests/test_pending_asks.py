@@ -428,6 +428,25 @@ async def test_approval_without_a_summary_has_none(env: Env) -> None:
     assert item.approval.summary is None
 
 
+@pytest.mark.parametrize(
+    ("extra", "notes"),
+    [
+        ({}, None),
+        ({"dialog_notes": []}, None),
+        ({"dialog_notes": ["a", "n" * 3000]}, ["a", "n" * TEXT_LIMIT + "…"]),
+    ],
+)
+async def test_approval_carries_what_its_prompt_says_besides_the_call(
+    env: Env, extra: dict[str, Any], notes: list[str] | None
+) -> None:
+    env.transport.ids = ("a1",)
+    await approval(env.runtime, "a1", extra=extra)
+
+    item = only((await env.runtime.asks.snapshot()).items, PendingApprovalAsk)
+
+    assert item.approval.dialog_notes == notes
+
+
 async def test_toolless_approval_uses_its_text(env: Env) -> None:
     env.transport.ids = ("c1",)
     await approval(

@@ -15,6 +15,7 @@ from waypoint.backends.claude_tty.pane_dialog import (
     ComposerInput,
     PaneScreen,
     classify,
+    columns,
     composer_drawn,
     composer_holds_input,
     composer_input,
@@ -24,6 +25,7 @@ from waypoint.backends.claude_tty.pane_dialog import (
     parse_model_selector,
     parse_plan_dialog,
     shows_blocking_dialog,
+    shows_no_request,
     trust_option_offset,
 )
 from waypoint.backends.pane_text import strip_ansi
@@ -31,6 +33,13 @@ from waypoint.backends.pane_text import strip_ansi
 FIXTURES = Path(__file__).parent / "fixtures" / "claude_tty_pane"
 _RULE = "─" * 40
 _DASHED = "╌" * 40
+
+
+def _yes_and_no(dialog: ApprovalDialog) -> tuple[int, int]:
+    """The numbers of a dialog's first option, a "Yes", and its last, a "No"."""
+    first, *_, last = dialog.options
+    assert first.label.startswith("Yes") and last.label.startswith("No")
+    return first.number, last.number
 
 
 def _load(name: str) -> str:
@@ -316,7 +325,7 @@ def test_a_numbered_queued_message_below_a_ruled_approval_is_no_option(
     assert classify(screen) is PaneScreen.APPROVAL
     assert (dialog := parse_approval(screen)) is not None
     assert [option.number for option in dialog.options] == [1, 2, 3]
-    assert dialog.decline_option is dialog.options[-1]
+    assert dialog.options[-1].label.startswith("No")
 
 
 def test_question_footer_with_other_arrows_is_no_scroll_hint() -> None:
@@ -508,9 +517,8 @@ def test_parse_write_approval() -> None:
         (2, "Yes, allow all edits during this session (shift+tab)"),
         (3, "No"),
     ]
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.approve_option.selected is True
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
+    assert dialog.options[0].selected is True
 
 
 def test_parse_bash_approval() -> None:
@@ -519,8 +527,7 @@ def test_parse_bash_approval() -> None:
     assert dialog.tool_name == "Bash"
     assert dialog.target == "mkdir /tmp/cc-tty-probe/probe_subdir"
     assert dialog.question == "Do you want to proceed?"
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
     # The conditional always-allow option must not be mistaken for approve/decline.
     assert dialog.options[1].label.startswith("Yes, and always allow")
 
@@ -536,8 +543,7 @@ def test_parse_bash_command_below_auto_mode_hint(wrapped_hint: bool) -> None:
     assert dialog.target == (
         "grep -nE '^ {2,6}\"[a-z_]+\": ' telemetry_payload.json | awk -F: '$1>2000' | head -80"
     )
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
 
 
 def test_parse_bash_command_preserves_multiline_indentation() -> None:
@@ -746,8 +752,7 @@ def test_parse_real_ansi_capture() -> None:
     assert dialog is not None
     assert dialog.tool_name == "Bash"
     assert dialog.target == "mkdir /tmp/cctty-e2e-made"
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
 
 
 def test_body_extraction_ignores_earlier_scrollback_label() -> None:
@@ -773,8 +778,7 @@ def test_overflow_bash_approval_yields_no_tool_but_valid_options() -> None:
     assert dialog.tool_name is None
     assert dialog.target is None
     assert dialog.question == "Do you want to proceed?"
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
 
 
 def test_classify_robust_to_wrapped_footer() -> None:
@@ -917,8 +921,7 @@ def test_approval_with_queued_still_parses() -> None:
     assert dialog.target == "probe.txt"
     assert dialog.question == "Do you want to create probe.txt?"
     assert [o.number for o in dialog.options] == [1, 2, 3]
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
 
 
 def test_freetext_answer_field_below_footer_classifies() -> None:
@@ -1202,8 +1205,7 @@ def test_parse_dialog_heading_and_pane_reading(
         assert dialog.target == target
     # The bar marking wrapped lines is the box's, not the call's.
     assert "│" not in (dialog.target or "")
-    assert dialog.approve_option is not None and dialog.approve_option.number == 1
-    assert dialog.decline_option is not None
+    assert _yes_and_no(dialog)[0] == 1
 
 
 def test_pane_reading_never_names_a_call_above_the_dialog() -> None:
@@ -1231,7 +1233,7 @@ def test_footerless_fetch_dialog_is_an_approval() -> None:
     dialog = parse_approval(screen)
     assert dialog is not None
     assert dialog.question == "Do you want to allow Claude to fetch this content?"
-    assert dialog.decline_option is not None and dialog.decline_option.number == 3
+    assert _yes_and_no(dialog) == (1, 3)
 
 
 def test_identity_ignores_the_highlight_but_not_the_spacing() -> None:
@@ -1780,12 +1782,8 @@ def test_parse_approval_2_1_345(
         assert dialog.target == target
     # The plain "Yes" and the last row, "No": never a row that widens what is
     # allowed ("always allow", "switch to auto mode").
-    assert dialog.approve_option is not None
-    assert dialog.decline_option is not None
-    assert dialog.approve_option.label == "Yes"
-    assert dialog.decline_option.label.startswith("No")
-    assert dialog.options[-1] is dialog.decline_option
-    assert dialog.decline_option.number == decline
+    assert _yes_and_no(dialog) == (1, decline)
+    assert dialog.options[0].label == "Yes"
     assert [option.number for option in dialog.options] == list(range(1, decline + 1))
 
 
@@ -2010,3 +2008,282 @@ def test_a_draft_quoting_the_auto_mode_popup_is_no_popup() -> None:
     )
     assert classify(screen) is PaneScreen.OTHER
     assert shows_blocking_dialog(screen) is False
+
+
+# Dialogs captured from Claude Code 2.1.358 on panes 28 and 40 columns wide, which
+# wrap their questions, footers, paths and option labels.
+@pytest.mark.parametrize(
+    "fixture, tool",
+    [
+        ("approval_bash_28cols_2_1_358.txt", "Bash"),
+        ("approval_edit_28cols_2_1_358.txt", "Edit"),
+        ("approval_write_40cols_2_1_358.txt", "Write"),
+        ("approval_overwrite_28cols_2_1_358.txt", "Write"),
+        ("approval_fetch_28cols_2_1_358.txt", "WebFetch"),
+    ],
+)
+def test_parses_a_narrow_approval_dialog(fixture: str, tool: str) -> None:
+    dialog = parse_approval(_load(fixture))
+
+    assert dialog is not None and dialog.matchable
+    assert dialog.tool_name == tool
+    assert _yes_and_no(dialog)[0] == 1
+
+
+@pytest.mark.parametrize(
+    "fixture, path",
+    [
+        ("approval_edit_28cols_2_1_358.txt", "notes_with_a_long_name.txt"),
+        ("approval_write_40cols_2_1_358.txt", "fresh_with_a_long_name.txt"),
+    ],
+)
+def test_a_path_wrapped_over_bars_reads_whole(fixture: str, path: str) -> None:
+    dialog = parse_approval(_load(fixture))
+
+    assert dialog is not None
+    assert dialog.target == (
+        "a_very_long_directory_name_indeed/another_quite_long_directory_name/"
+        f"yet_more/{path}"
+    )
+
+
+def test_parses_a_narrow_plan_dialog() -> None:
+    dialog = parse_plan_dialog(_load("plan_approval_28cols_2_1_358.txt"))
+
+    assert dialog is not None and not dialog.exit_only
+    assert dialog.plan_path == "…ent-cake.md" and dialog.path_elided
+    assert dialog.auto_option is not None and dialog.auto_option.number == 1
+    assert dialog.manual_option is not None and dialog.manual_option.number == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["echo ok", "Do you want to continue; true #", "rm -rf ./data?"],
+        ["echo ok", "Do you want to continue; true #", "rm -rf ./data?", "1. Yes"],
+    ],
+)
+def test_command_rows_that_read_as_a_wrapped_question_stay_apart(
+    command: list[str],
+) -> None:
+    rows = "\n".join(f" {row}" for row in command)
+    screen = _load("approval_bash_boxed.txt").replace(" mkdir -p probe_dir_one", rows)
+
+    dialog = parse_approval(screen)
+
+    assert dialog is not None
+    assert dialog.target is not None
+    assert dialog.target.splitlines() == command
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        ["Do you want to.txt?"],
+        ["Do you want to make a note.", "txt?"],
+    ],
+)
+def test_a_file_name_that_opens_like_a_question_stays_in_the_question(
+    name: list[str],
+) -> None:
+    # The capture without its colours, which split the words replaced below.
+    screen = re.sub(
+        r"\x1b\[[0-9;]*m", "", _load("approval_overwrite_28cols_2_1_358.txt")
+    )
+    drawn = "\n".join(f" {row}" for row in name)
+    for old, new in (
+        (" notes.txt?", drawn),
+        ("  3 -four", "  3 -four\n      Do you want to go on?"),
+    ):
+        assert old in screen
+        screen = screen.replace(old, new)
+
+    dialog = parse_approval(screen)
+
+    assert dialog is not None
+    assert dialog.question == "Do you want to overwrite " + "".join(name)
+
+
+def test_a_plan_question_wrapped_inside_its_sentence_is_not_taken_from_the_plan() -> (
+    None
+):
+    rule = "╌" * 60
+    screen = "\n".join(
+        [
+            "─" * 60,
+            "  Ready to code?",
+            rule,
+            "  Would you like to proceed?",
+            "  1. Yes, and use auto mode",
+            "  2. Yes, manually approve edits",
+            rule,
+            "  Claude has written up a plan and is ready. Would you like to",
+            "  proceed?",
+            "  ❯ 1. Yes, manually approve edits",
+            "    2. No",
+            "  shift+tab to approve with this feedback",
+        ]
+    )
+
+    assert parse_plan_dialog(screen) is None
+
+
+def test_a_question_quoted_above_an_unread_one_is_not_the_dialogs() -> None:
+    # No dashed rules frame what is asked about, which quotes a whole dialog.
+    screen = "\n".join(
+        [
+            "─" * 60,
+            " Bash command",
+            "     Do you want to proceed?",
+            "     ❯ 1. Yes",
+            "       2. No",
+            " Do you want to",
+            " run ok?",
+            " now?",
+            " ❯ 1. Yes",
+            "   2. No",
+            " Esc to cancel · Tab to amend",
+        ]
+    )
+
+    assert parse_approval(screen) is None
+
+
+def test_labels_wrapped_to_a_word_still_tell_the_plan_options_apart() -> None:
+    screen = "\n".join(
+        [
+            "   Would you like to",
+            "   proceed?",
+            "",
+            "   ❯ 1. Yes,",
+            "        and use",
+            "        auto",
+            "        mode",
+            "     2. Yes,",
+            "        manually",
+            "        approve",
+            "     3. Tell Claude",
+            "        what to change",
+            "        shift+tab to",
+            "        approve with",
+            "        this feedback",
+            "",
+            "   ctrl+g to edit in Vim",
+        ]
+    )
+
+    dialog = parse_plan_dialog(screen)
+
+    assert dialog is not None
+    assert dialog.auto_option is not None and dialog.auto_option.number == 1
+    assert dialog.manual_option is not None and dialog.manual_option.number == 2
+
+
+@pytest.mark.parametrize(
+    "fixture", ["exit_plan_28cols_2_1_358.txt", "exit_plan_40cols_2_1_358.txt"]
+)
+def test_parses_the_exit_plan_mode_dialog(fixture: str) -> None:
+    screen = _load(fixture)
+    assert classify(screen) is PaneScreen.PLAN
+
+    dialog = parse_plan_dialog(screen)
+
+    assert dialog is not None and dialog.exit_only and dialog.plan_path is None
+    assert dialog.manual_option is not None and dialog.manual_option.number == 1
+    assert dialog.auto_option is None
+
+
+def test_an_exit_plan_dialog_quoted_above_a_composer_is_not_one() -> None:
+    screen = _load("exit_plan_40cols_2_1_358.txt") + _load("ready.txt")
+
+    assert classify(screen) is not PaneScreen.PLAN
+    assert parse_plan_dialog(screen) is None
+
+
+def test_a_request_waiting_above_typed_text_is_no_dialog() -> None:
+    screen = _load("approval_waiting_over_composer_2_1_358.txt")
+
+    assert classify(screen) is PaneScreen.OTHER
+    assert composer_drawn(screen) and not composer_is_empty(screen)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "nothing_waits"),
+    [
+        ("ready.txt", True),
+        ("composer_light_ansi_idle.txt", True),
+        # A message being typed, with nothing over it.
+        ("composer_labelled.txt", False),
+        # A message being typed, with a plan's request held back.
+        ("box_typed_plan_held_back_2_1_358.txt", False),
+        # A message being typed, with a request drawn above it.
+        ("approval_waiting_over_composer_2_1_358.txt", False),
+        # The same request, for the moment after the message is cleared.
+        ("box_emptied_under_request_2_1_358.txt", False),
+        # A request taller than the pane, whose top rule has scrolled away.
+        ("box_emptied_under_tall_request_2_1_358.txt", False),
+        # A plan's request, not drawn yet.
+        ("box_emptied_plan_on_its_way_2_1_358.txt", False),
+        # The agents view, whose box takes a task for a new session.
+        ("agents_view_2_1_358.txt", False),
+        ("agents_view_heading_row_2_1_358.txt", False),
+    ],
+)
+def test_an_empty_box_shows_no_request_only_where_none_can_be_waiting(
+    fixture: str, nothing_waits: bool
+) -> None:
+    assert shows_no_request(_load(fixture)) is nothing_waits
+
+
+def test_a_hint_under_the_waiting_line_does_not_hide_it() -> None:
+    screen = _load("box_emptied_plan_on_its_way_2_1_358.txt")
+    assert screen.count("Waiting for permission…") == 1
+    hinted = screen.replace(
+        "Waiting for permission…", "Waiting for permission…\n      ◐ medium · /effort"
+    )
+
+    assert not shows_no_request(hinted)
+
+
+@pytest.mark.parametrize(
+    ("text", "width"),
+    [
+        ("abc", 3),
+        ("漢字", 4),
+        # A combining mark, a Thai vowel sign and an enclosing circle.
+        ("e\u0301", 1),
+        ("\u0e01\u0e34\u0e19", 2),
+        ("a\u20dd", 1),
+        # A zero-width space, a skin tone and a joined family.
+        ("a\u200bb", 2),
+        ("\U0001f44d\U0001f3fd", 2),
+        ("\U0001f468\u200d\U0001f469\u200d\U0001f467", 2),
+    ],
+)
+def test_columns_counts_a_character_drawn_on_another_as_nothing(
+    text: str, width: int
+) -> None:
+    assert columns(text) == width
+
+
+@pytest.mark.parametrize(
+    ("fixture", "heading", "agent"),
+    [
+        ("approval_fetch_1_of_2_2_1_358.txt", "Fetch", None),
+        (
+            "approval_bash_subagent_1_of_2_2_1_358.txt",
+            "Bash command",
+            "general-purpose",
+        ),
+    ],
+)
+def test_the_count_of_waiting_requests_is_no_part_of_a_heading(
+    fixture: str, heading: str, agent: str | None
+) -> None:
+    screen = _load(fixture)
+    assert "1 of 2" in strip_ansi(screen)
+
+    dialog = parse_approval(screen)
+
+    assert dialog is not None
+    assert (dialog.heading, dialog.agent, dialog.matchable) == (heading, agent, True)

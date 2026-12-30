@@ -637,6 +637,8 @@ reads only the backend-neutral parts:
   `body`; one with an empty body is listed as a plain approval.
 - `metadata["tool_name"]` / `metadata["tool_input"]`, both optional.
 - `metadata["summary"]`, optional: the call's [summary](#call-summaries).
+- `metadata["dialog_notes"]`, optional, on a tool approval: a list of strings the
+  agent's prompt says besides the call.
 - `metadata["call_verified"]`, `metadata["tool_use_id"]` and
   `metadata["subagent"]`, set by a transport that reads dialogs off a screen
   ([call verification](pending_asks.md#call-verification)). Its replies must
@@ -1087,9 +1089,24 @@ about when that is certain ([call
 verification](pending_asks.md#call-verification)):
 
 - The candidates are the pending calls of the main transcript, or of the named
-  subagent's. A tool approval is verified when those consistent with everything
-  the dialog draws are a single call, or identical calls of one transcript, of
-  which the oldest is named. `tool_input` is that call's whole input.
+  subagent's, together with the requests the [permission
+  hook](#the-permission-hook) filed. A record and a request of one call count
+  once. A dialog names a call when those consistent with everything it draws are
+  a single call, or identical calls of one transcript, of which the oldest is
+  named. The ask then has that call's whole input.
+- A tool approval is verified only when the hook filed the call it names. A
+  transcript record alone names a call without verifying it.
+- With two requests of one tool waiting, neither is confirmed until one is left:
+  the same request twice counts once. The count is over the filed requests of
+  the main thread, or of the subagents the dialog's heading can name, whatever
+  they ask. A "Tool use" heading (a web search, a subagent launch, an MCP tool)
+  does not say the tool, so any filed request counts for it. The dialog still
+  names the call that fits it.
+- A tool approval also carries, as `dialog_notes`, what the dialog says besides
+  the call: the lines the call is not compared with, such as why Claude asks or
+  that a path resolves through a symlink. An MCP server's description of the
+  tool called, a Skill's own description between the dialog's rules, and the
+  footer, its "One-time Yes only: …" included, are not notes.
 - Commands, diffs and new files are compared line by line. A run of whitespace
   within a line reads as one space, so its length is not compared, nor is a run
   at a line's end or a command line's indentation. Words are joined across
@@ -1100,20 +1117,35 @@ verification](pending_asks.md#call-verification)):
   on. It matches a call with `dangerouslyDisableSandbox`, and the plain heading
   one without.
 - A plan approval is verified when its text is the content of the plan file the
-  dialog names. A footer too long for the pane cuts the path short, which the
-  pending ExitPlanMode call completes. Without that call, or with an unreadable
-  file, the card has no text.
-- A call Claude has not written to its transcript while the dialog is up, which
-  is common on the main thread, stays unverified. So does a dialog on a pane too
-  narrow for its heading to be read whole.
-- A call Waypoint saw answered, by a reply or by its dialog closing or giving
-  way to another, is not named again. After a request answered while unverified,
-  the first look that finds pending calls reading like it and made before the
-  answer, by their transcript timestamps, excludes those calls, and the request
-  is then forgotten.
+  dialog names and the hook filed its ExitPlanMode call: the newest for that
+  file, where every filed ExitPlanMode request waiting asks the same besides the
+  plan's text. The card carries
+  the call's whole input, such as the `allowedPrompts` the dialog does not draw.
+  A footer too long for the pane cuts the path short, which the call completes.
+  Without a call the card has the file's text only where the path is drawn
+  whole, and with an unreadable file it has no text. Claude's "Exit plan mode?"
+  dialog, raised when plan mode is left without a plan file, is a plan approval
+  without text, verified by its filed ExitPlanMode call; approving it returns to
+  `default`.
+- A named `Edit`, `MultiEdit` or `Write` carries the diff of the change to
+  the file as it is on the session's host, and none when the file cannot be read
+  whole as text. When the file changes while the card is open, the card is
+  raised again, and a reply to the old one is refused.
+- Some dialogs cannot be compared whole and stay unverified: on a pane too
+  narrow for the heading; a request taller than the pane, whose heading scrolls
+  away (on the 120x50 pane of a session, a new file of more than 37 lines, or an
+  edit replacing one line with more than 34); a `Write` of text with CRLF line
+  endings, or to a relative path; an `Edit` with an empty `old_string`; and a
+  path so long that Claude draws part of it as `[+N chars]`.
+- A call Waypoint saw answered, by a reply or by an input box that stayed empty,
+  is not named again, nor is one known only from its record once another dialog follows its
+  own. After a request answered while no call was named, the first look that
+  finds records reading like it and made before the answer, by their timestamps,
+  excludes them, and the request is then forgotten.
 
-A reply presses the option's digit only while the pane still shows the request,
-and messages are typed only while the composer is drawn.
+Approving presses the digit of the Yes option and declining presses Esc, only
+while the pane still shows the request. Messages are typed only while the
+composer is drawn.
 
 When Claude's safeguards flag a message, Claude Code either switches models by
 itself or opens a dialog: a "Model switch" popup the first time, and "Session
@@ -1248,6 +1280,49 @@ on a denied tool, and emits a synthetic tool_result so the card resolves to
 answered. Cancelling that card sends nothing to the pane and marks the session
 idle when nothing else waits on the human.
 
+### The permission hook
+
+A `claude_tty` launch loads a plugin named `waypoint-approvals` with
+`--plugin-dir`, which holds a `PermissionRequest` command hook. Claude lists it
+under `/plugin` and `/hooks`. The hook files each request's JSON and prints
+nothing, so it neither decides nor changes the dialog. Claude runs it beside the
+person's own hooks, and their settings files and `--settings` stay as they are.
+A launch adds it for Claude Code 2.1.0 or newer. An older CLI, an SSH host whose
+`claude --version` cannot be read, and a hook that cannot be written leave the
+session without it, and `disableAllHooks` or a managed-only hook policy silences
+it. Claude reads the hook at startup, and again on `/reload-plugins`.
+
+The plugin and the requests sit in
+`<data dir>/sessions/<session>/.waypoint-private/claude-hook/`, or in
+`~/.waypoint/.waypoint-private/claude-hook/<session>/` on an SSH session's host,
+readable by the user alone. A request can hold a command or a file's content.
+The workspace explorer never serves `.waypoint-private`. A launch keeps at most
+16 requests of 2 MiB each. Waypoint removes a request once it replies to it,
+once the input box has stayed empty for about 5 seconds after it, or when the
+pane stops. The box counts only while it is the session's own and nothing over
+it is a request, drawn there or still on its way: a message being typed or just
+cleared, and the agents view (`←`), prove nothing. Nor does the box answer a
+request while the transcript of the thread that asked shows a call of its tool,
+made by then, without a result, or cannot be read; a subagent's, which can
+record a call late, also has to show another message or an interrupt since. A
+background subagent's dialog is drawn only once every permission hook has
+finished, so its request can wait with nothing on screen, and it lives on
+through `/clear`, so its request is checked against the conversation it names.
+Another dialog following a request removes nothing. One answered at the
+terminal, by a person's own hook or while no call was named can so stay until
+the box has next been empty for those seconds, longer while its call runs, and
+until the launch ends where its subagent was stopped, and while it stays no
+other request of its tool is confirmed. A main-thread request whose call is not
+recorded yet can be taken as answered by another conversation's input box, and
+stays unverified. While a subagent's request from before a `/clear` waits and
+that subagent has written nothing since, no subagent's request is verified. The
+folder is removed when the session is terminated or deleted. A request that
+cannot be read whole is left out together with the rest, until the launch ends,
+and the transcript stands alone, as it does while the folder holds 16, since an
+older one may be gone. A `PreToolUse` hook that rewrites a call leaves the
+transcript and the request disagreeing, so a dialog that both fit stays
+unverified.
+
 ## The event envelope
 
 Every persisted event carries `metadata.version: 1` (stamped in
@@ -1335,8 +1410,8 @@ can run other programs (`awk`, `rg --pre`).
 A transport that reads dialogs off a screen sets it only for a call it matched.
 Clients treat it as untrusted agent text: it titles an approval only where
 [`session/wholeRequest`](../packages/web-core/src/session/wholeRequest.ts) finds
-the call verified, no hidden or direction-changing characters in the request, and
-nothing asked beyond the call. A list or card judges only what the
+no hidden or direction-changing characters in the request, nothing asked beyond
+the call and no `dialog_notes`, and, away from its session, the call verified. A list or card judges only what the
 [pending ask](pending_asks.md#bounded-payloads) carries: `summary` and
 `tool_input` with their long strings cut, and no `request`. A backend whose
 request can ask for more anywhere but the `tool_input` keys

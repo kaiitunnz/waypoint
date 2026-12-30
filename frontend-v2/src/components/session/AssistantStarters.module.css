@@ -1,0 +1,49 @@
+/* At the end of the transcript, where the first reply will be. */
+.starters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 560px;
+  margin-top: auto;
+  padding: 16px 0;
+}
+
+.intro {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--r-bubble);
+  background: var(--bubble);
+  font-size: var(--f-bubble);
+  line-height: var(--lh-bubble);
+  color: var(--text);
+}
+
+.prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-bubble);
+  background: transparent;
+  font-size: var(--f-body);
+  color: var(--text);
+  text-align: left;
+}
+
+.prompt > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .prompt:hover {
+    background: var(--fill-quiet);
+  }
+}
+
+.prompt:active {
+  background: var(--fill-raised);
+}

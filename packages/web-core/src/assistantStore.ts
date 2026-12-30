@@ -1,5 +1,4 @@
-// The assistant as one page knows it: what `/api/me` says, the lifecycle calls, and when to read it
-// again. Its session changes under a page on clear, switch and attach, from this window or another.
+// Clear, switch and attach change the assistant's session id, from this window or another.
 import { assistantMoved, assistantRowIds, assistantThreadOption, type AssistantThreadCalls, type BackendThreadSummary } from "./assistant";
 import { attachAssistant, fetchBackendThreads, fetchMe, isAuthError, reattachAssistant, resetAssistant, terminateAssistant } from "./api";
 import type { AssistantAttachRequest, AssistantResetRequest, AssistantSummary, AssistantThreadOption, Backend, BackendDescriptor, SessionRecord } from "./types";
@@ -72,7 +71,6 @@ export class AssistantStore implements AssistantThreadCalls {
     }
   }
 
-  // Reads again when the live session list names another assistant than the one known.
   noteLiveSessions = (sessions: readonly Pick<SessionRecord, "id" | "source">[] | null): void => {
     if (sessions === null || this.state.load === "loading") return;
     const rows = assistantRowIds(sessions);

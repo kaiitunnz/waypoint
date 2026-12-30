@@ -1,17 +1,12 @@
 "use client";
 
-import { ASSISTANT_MARK } from "@waypoint/web-core/assistant";
+import { ASSISTANT_CONFIG_EXAMPLE, ASSISTANT_MARK } from "@waypoint/web-core/assistant";
 import type { AssistantLoad } from "@waypoint/web-core/assistantStore";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { PageHeader } from "@/components/ui/PageHeader";
 
-import styles from "./AssistantState.module.css";
-
-const EXAMPLE = `assistant:
-  backend: claude_code
-  model: opus
-  permission_mode: bypassPermissions`;
+import styles from "./AssistantPlaceholder.module.css";
 
 function Mark() {
   return (
@@ -21,8 +16,7 @@ function Mark() {
   );
 }
 
-// The page while it has no conversation to show.
-export function AssistantState({ load, onRetry }: { load: Exclude<AssistantLoad, "ready">; onRetry: () => void }) {
+export function AssistantPlaceholder({ load, onRetry }: { load: Exclude<AssistantLoad, "ready">; onRetry: () => void }) {
   return (
     <>
       <PageHeader title="Assistant" back={{ href: "/", label: "Sessions" }} />
@@ -39,7 +33,7 @@ export function AssistantState({ load, onRetry }: { load: Exclude<AssistantLoad,
             <p className={styles.detail}>
               Add an <code>assistant</code> block to <code>waypoint.yaml</code> on the host and restart the backend.
             </p>
-            <pre className={styles.example}>{EXAMPLE}</pre>
+            <pre className={styles.example}>{ASSISTANT_CONFIG_EXAMPLE}</pre>
           </>
         ) : null}
         {load === "error" ? (

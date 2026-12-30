@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AssistantMark } from "@/components/AssistantMark";
 import { AssistantControls, SessionDetail } from "@/components/SessionDetail";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { assistantSettingsSource } from "@waypoint/web-core/assistant";
+import { ASSISTANT_CONFIG_EXAMPLE, assistantSettingsSource } from "@waypoint/web-core/assistant";
 import { buildCatalog, humaniseBackend, transportPresentation } from "@waypoint/web-core/backends";
 import { copyText } from "@waypoint/web-core/clipboard";
 import { useCopied } from "@waypoint/web-core/hooks/use-copied";
@@ -76,10 +76,8 @@ export default function AssistantPage() {
     if (!currentHost || !currentToken) router.replace("/");
   }, [router]);
 
-  // Switching backend / clearing context changes the session id, which remounts
-  // SessionDetail via its key; terminate / reattach keep the id and just refresh
-  // the banner. A failed switch / terminate / reattach surfaces in the composer's
-  // lifecycle footer.
+  // A failed switch, terminate or reattach surfaces in the composer's lifecycle
+  // footer.
   const {
     status: state,
     assistant,
@@ -193,10 +191,7 @@ export default function AssistantPage() {
           <details className="assistant-snippet-details">
             <summary>Show config example</summary>
             <pre className="assistant-snippet">
-              <code>{`assistant:
-  backend: claude_code
-  model: opus
-  permission_mode: bypassPermissions`}</code>
+              <code>{ASSISTANT_CONFIG_EXAMPLE}</code>
             </pre>
           </details>
         </section>

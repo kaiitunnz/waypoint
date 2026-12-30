@@ -204,10 +204,11 @@ describe("commandPool", () => {
   const fork = command({ id: "f", name: "fork", dispatch: "frontend_control" });
 
   it("adds the local /new where control commands act", () => {
-    expect(commandPool([agent], [SLASH_NEW_FALLBACK], true).map((entry) => entry.name)).toEqual(["compact", "new"]);
+    expect(commandPool([agent], true).map((entry) => entry.name)).toEqual(["compact", "new"]);
+    expect(commandPool([SLASH_NEW_FALLBACK], true).map((entry) => entry.name)).toEqual(["new"]);
   });
 
   it("offers none of Waypoint's where they go to the agent as text", () => {
-    expect(commandPool([agent, fork, SLASH_NEW_FALLBACK], [SLASH_NEW_FALLBACK], false).map((entry) => entry.name)).toEqual(["compact"]);
+    expect(commandPool([agent, fork], false).map((entry) => entry.name)).toEqual(["compact"]);
   });
 });

@@ -31,10 +31,6 @@ export interface MenuAction extends InspectorAction {
   id: MenuActionId;
 }
 
-export function sessionEndAction(session: Pick<SessionRecord, "status">): "terminate" | "delete" {
-  return session.status === "exited" ? "delete" : "terminate";
-}
-
 export interface InspectorActionOptions {
   surface: "pane" | "sheet";
   session: Pick<SessionRecord, "status" | "pinned_at">;
@@ -57,7 +53,7 @@ export interface InspectorFoot {
   reconnect: InspectorAction | null;
   // The assistant's Clear context.
   clear: MenuAction | null;
-  // Terminate or Delete; the stopped assistant has neither.
+  // Terminate or Delete; an exited assistant has neither.
   end: MenuAction | null;
 }
 
@@ -83,8 +79,9 @@ export function canReconnect(session: Pick<SessionRecord, "status">, dormant: bo
 // agent can, is never deleted, and can always be replaced.
 function lifecycle(session: Pick<SessionRecord, "status">, dormant: boolean, assistant: AssistantRules | undefined): InspectorFoot {
   const reconnect = canReconnect(session, dormant, assistant) ? RECONNECT_ACTION : null;
-  if (!assistant) return { reconnect, clear: null, end: sessionEndAction(session) === "delete" ? DELETE : TERMINATE };
-  return { reconnect, clear: CLEAR_ACTION, end: session.status === "exited" ? null : TERMINATE };
+  const exited = session.status === "exited";
+  if (!assistant) return { reconnect, clear: null, end: exited ? DELETE : TERMINATE };
+  return { reconnect, clear: CLEAR_ACTION, end: exited ? null : TERMINATE };
 }
 
 const present = <Action extends InspectorAction>(actions: (Action | null)[]): Action[] => actions.filter((action): action is Action => action !== null);

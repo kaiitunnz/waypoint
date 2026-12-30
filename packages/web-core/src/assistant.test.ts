@@ -98,7 +98,7 @@ describe("lifecycleQuestion", () => {
   it("asks before clearing, terminating and reconnecting", () => {
     expect(lifecycleQuestion("clear", true)).toMatchObject({ confirmLabel: "Clear context", tone: "primary" });
     expect(lifecycleQuestion("terminate", true)).toMatchObject({ confirmLabel: "Terminate", tone: "danger", detail: expect.stringContaining("reconnect") });
-    expect(lifecycleQuestion("terminate", false).detail).toContain("Clear context");
+    expect(lifecycleQuestion("terminate", false).detail).toContain("can't be resumed");
     expect(lifecycleQuestion("reconnect", true)).toMatchObject({ confirmLabel: "Reconnect", tone: "primary" });
   });
 });

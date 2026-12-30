@@ -18,7 +18,12 @@ import type {
 
 export const ASSISTANT_MARK = "⁂";
 
-// The prompts an empty conversation offers; each is sent as it is.
+// A `waypoint.yaml` block that sets up the assistant.
+export const ASSISTANT_CONFIG_EXAMPLE = `assistant:
+  backend: claude_code
+  model: opus
+  permission_mode: bypassPermissions`;
+
 export const ASSISTANT_STARTER_PROMPTS: readonly string[] = [
   "List my Waypoint sessions and their status",
   "What's using CPU and memory on this host right now?",
@@ -57,14 +62,12 @@ export function assistantRowIds(sessions: readonly Pick<SessionRecord, "id" | "s
   return sessions.filter((session) => session.source === "assistant").map((session) => session.id);
 }
 
-// Whether a list disagrees with the session known to be the assistant, so it is worth reading again.
 export function assistantMoved(current: string | null, rows: readonly string[]): boolean {
   if (current === null) return rows.length > 0;
   return !rows.includes(current) || rows.some((id) => id !== current);
 }
 
-// The starter prompts show while nothing has been said to an assistant that can take one. The
-// agent's own launch notes are not conversation.
+// The agent's launch notes are not conversation.
 export function offersStarterPrompts(
   session: Pick<SessionRecord, "status"> | null,
   thread: { loaded: boolean; events: readonly EventRecord[]; hasOlder: boolean; pending: number },
@@ -73,20 +76,17 @@ export function offersStarterPrompts(
   return !thread.events.some((event) => event.kind === "user_input" || event.kind === "agent_output" || event.kind === "tool_call");
 }
 
-// A thread can be resumed where the agent can list its threads and import one.
 export function canResumeAssistantThread(backends: readonly BackendDescriptor[], backend: Backend): boolean {
   const capabilities = backends.find((descriptor) => descriptor.id === backend)?.capabilities;
   return Boolean(capabilities?.supports_thread_discovery && capabilities.supports_thread_import);
 }
 
-// The calls the settings form makes.
 export interface AssistantThreadCalls {
   reset: (request?: AssistantResetRequest) => Promise<AssistantSummary | null>;
   attach: (request: AssistantAttachRequest) => Promise<AssistantSummary | null>;
   listThreads: (backend: Backend, accountProfileId: string | null) => Promise<AssistantThreadOption[]>;
 }
 
-// The assistant's side of the settings form.
 export function assistantSettingsSource(
   actions: AssistantThreadCalls,
   backends: BackendDescriptor[],
@@ -105,7 +105,6 @@ export function assistantSettingsSource(
   };
 }
 
-// What a confirmation asks, before an action that stops, revives or replaces the conversation.
 export interface AssistantQuestion {
   title: string;
   detail: string;
@@ -117,7 +116,6 @@ const LIFECYCLE = ["clear", "terminate", "reconnect"] as const;
 
 export type AssistantAction = (typeof LIFECYCLE)[number];
 
-// Whether a screen's action is one the assistant takes through its own calls, asking first.
 export function isAssistantAction(id: string): id is AssistantAction {
   return (LIFECYCLE as readonly string[]).includes(id);
 }
@@ -131,7 +129,7 @@ export function lifecycleQuestion(action: AssistantAction, supportsReattach: boo
     case "terminate":
       return {
         title: "Terminate the assistant?",
-        detail: supportsReattach ? "You can reconnect later to resume this conversation." : "Clear context then starts a new conversation.",
+        detail: supportsReattach ? "You can reconnect later to resume this conversation." : "This conversation can't be resumed.",
         confirmLabel: "Terminate",
         tone: "danger",
       };
@@ -149,8 +147,6 @@ export function replacementQuestion(
   return { title: `Switch to ${to}?`, detail: `This starts a new conversation. ${ASSISTANT_KEPT}`, confirmLabel: "Switch", tone: "primary" };
 }
 
-// The line above the composer while the assistant is not running, with the one action that brings a
-// conversation back.
 export function assistantStrip(status: SessionStatus, supportsReattach: boolean): { label: string; action: typeof CLEAR_ACTION | typeof RECONNECT_ACTION } | null {
   if (!isExitedSession({ status })) return null;
   return { label: status === "error" ? "Assistant in error" : "Assistant exited", action: supportsReattach ? RECONNECT_ACTION : CLEAR_ACTION };

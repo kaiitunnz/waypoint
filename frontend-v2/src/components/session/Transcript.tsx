@@ -39,22 +39,24 @@ interface TranscriptProps {
   reveal?: { toolUseId: string; seq: number } | null;
   // Whether the card was on the page.
   onRevealed?: (found: boolean) => void;
-  // Takes the place of the empty state.
-  empty?: ReactNode;
+  // Shown in place of the turns and the empty state, while nothing has been said.
+  opening?: ReactNode;
 }
 
 // Frames to wait for a card that is still rendering.
 const REVEAL_FRAMES = 60;
 const FLASH_MS = 2000;
+// One array, so an opening does not read as new turns.
+const NO_TURNS: TranscriptTurn[] = [];
 
 export function Transcript({
-  turns,
+  turns: conversation,
   status,
   loading,
   hasOlder,
   loadingOlder,
   onLoadOlder,
-  hiddenCount,
+  hiddenCount: hidden,
   onShowAll,
   jumps,
   onFollow,
@@ -62,8 +64,10 @@ export function Transcript({
   runningTurn,
   reveal,
   onRevealed,
-  empty,
+  opening,
 }: TranscriptProps) {
+  const turns = opening ? NO_TURNS : conversation;
+  const hiddenCount = opening ? 0 : hidden;
   const covered = useViewerOpen();
   const {
     scroller,
@@ -134,7 +138,7 @@ export function Transcript({
               <WorkingRow turn={runningTurn} />
               {/* The working row already says the agent is at work. */}
               {!loading && turns.length === 0 && pending.length === 0 && (hiddenCount > 0 || !runningTurn) ? (
-                empty ?? <EmptyTranscript status={status} hiddenCount={hiddenCount} onShowAll={onShowAll} />
+                opening ?? <EmptyTranscript status={status} hiddenCount={hiddenCount} onShowAll={onShowAll} />
               ) : null}
             </div>
           </TranscriptHoldProvider>

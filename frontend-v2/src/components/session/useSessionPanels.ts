@@ -17,7 +17,7 @@ let refocus: SidePanel | null = null;
 // as drawers they are open only until closed. A wide pane can fold the rail's column away
 // (`railFolded`): the rail is then a drawer, opened by its toggle, and the person's own choice for
 // the column is kept for when there is room again.
-export function useSessionPanels(railFolded = false) {
+export function useSessionPanels(railFolded = false, hasRail = true) {
   const pointer = usePointerUI();
   const multiColumn = useMultiColumn();
   const mode = sidePanelMode(pointer, multiColumn);
@@ -25,6 +25,7 @@ export function useSessionPanels(railFolded = false) {
   const paneColumn = usePanelOpen("waypoint-session-pane", PANE_AUTO_QUERY);
   const [drawer, setDrawer] = useState<SidePanel | null>(null);
   const foldedRail = mode === "columns" && railFolded;
+  const railChosen = hasRail && railColumn[0];
   // A window widened past the drawers must not bring one back when narrowed again; a folded rail's
   // drawer ends with the fold.
   if (drawer !== null && mode !== "drawers" && !(foldedRail && drawer === "rail")) setDrawer(null);
@@ -42,9 +43,9 @@ export function useSessionPanels(railFolded = false) {
 
   return {
     mode,
-    rail: control("rail", railColumn),
+    rail: control("rail", [railChosen, railColumn[1]]),
     // Whether the rail's column is open by the person's choice, folded away or not.
-    railColumnOpen: railColumn[0],
+    railColumnOpen: railChosen,
     pane: control("pane", paneColumn),
     drawer,
     closeDrawer: () => setDrawer(null),

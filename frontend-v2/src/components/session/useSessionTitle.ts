@@ -11,22 +11,18 @@ export interface SessionTitleSource {
   rename: (session: SessionRecord, title: string) => Promise<void>;
 }
 
-interface Options extends SessionTitleSource {
-  // The screen has a heading of its own, so the title is neither edited nor made the document's.
-  fixed?: boolean;
-}
-
-// For the header that shows the title: its draft stays there, so typing renders the header alone.
-export function useSessionTitle({ session, agentName, rename, fixed = false }: Options) {
-  const edit = useTitleEdit(fixed ? null : session, rename);
+// For the header that shows the title: its draft stays there, so typing renders the header alone. A header with a
+// heading of its own passes no session, so no title is edited or made the document's.
+export function useSessionTitle({ session, agentName, rename }: SessionTitleSource) {
+  const edit = useTitleEdit(session, rename);
   const title = edit?.title;
   useEffect(() => {
-    if (!session || fixed) return;
+    if (!session) return;
     const previous = document.title;
     document.title = `${agentName} · ${title}`;
     return () => {
       document.title = previous;
     };
-  }, [session, title, agentName, fixed]);
+  }, [session, title, agentName]);
   return { title: title || "Session", edit };
 }

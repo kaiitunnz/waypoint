@@ -12,9 +12,10 @@ import { openComposer } from "../session/returnedInput";
 // the field again for another session. A change costs a ref write and a timer reset, with no storage; the
 // store is written after a pause, when the field is left, when the page is hidden and on `pagehide` (iOS
 // drops a background app without warning). `hold` and `release` bracket a send: its text stays out of
-// storage while it is out, and `release` says whether it went (see `DraftWriter`). `storeKey` keeps the text under
-// another name than the session, so it stays in the field when the session behind it is replaced.
-export function useSessionDraft(host: string, sessionId: string, storeKey: string = sessionId) {
+// storage while it is out, and `release` says whether it went (see `DraftWriter`). A `draftName` keeps the text
+// under another name than the session, so it stays in the field when the session behind it is replaced.
+export function useSessionDraft(host: string, sessionId: string, draftName: string | null) {
+  const storeKey = draftName ?? sessionId;
   const [draft, setDraft] = useState(() => openingDraft(draftStore, host, sessionId, storeKey));
   const latest = useRef(draft);
   const writer = useRef<DraftWriter | null>(null);

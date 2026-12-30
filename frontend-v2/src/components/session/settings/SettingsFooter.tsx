@@ -18,7 +18,7 @@ interface SettingsFooterProps {
 
 export function SettingsFooter({ controller, onDone, onApply, applyRef }: SettingsFooterProps) {
   const { loading, applying, applyFailure, plan, applyDisabled } = controller;
-  // A replacement's warning is in this app's word for a stopped session.
+  // The plan's warning says "stopped"; v2 says "exited".
   const warnings = plan.kind === "assistant-replace" ? [ASSISTANT_KEPT] : plan.warnings;
   return (
     <div className={styles.footer}>

@@ -3,12 +3,12 @@
 import type { ReactNode } from "react";
 
 import { isAssistantAction, type AssistantAction } from "@waypoint/web-core/assistant";
-import { sessionMenuActions, type AssistantRules, type MenuAction } from "@waypoint/web-core/session/inspectorActions";
+import { sessionMenuActions, type AssistantRules, type MenuAction, type MenuActionId } from "@waypoint/web-core/session/inspectorActions";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { MenuButton, type MenuButtonItem, type MenuButtonProps } from "@/components/ui/MenuButton";
 
-export type SessionAction = "pin" | "unpin" | "rename" | "settings" | "terminate" | "delete";
+export type SessionAction = Exclude<MenuActionId, "clear">;
 
 export interface ScreenAction extends MenuButtonItem {
   run: () => void;

@@ -20,7 +20,7 @@ interface StarterSendOptions {
   onPending: OptimisticSends["add"];
 }
 
-// Sends a starter prompt as it is, once: its button goes with the empty thread, and a second tap before that is dropped.
+// A second tap while a send is out is dropped.
 export function useStarterSend({ host, token, sessionId, session, catalog, onPending }: StarterSendOptions): (text: string) => void {
   const { toast } = useToast();
   const inFlight = useRef(false);

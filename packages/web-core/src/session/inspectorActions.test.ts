@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canReconnect, inspectorActions, sessionEndAction, sessionMenuActions, type InspectorActionOptions } from "./inspectorActions";
+import { canReconnect, inspectorActions, sessionMenuActions, type InspectorActionOptions } from "./inspectorActions";
 
 const options = (overrides: Partial<InspectorActionOptions> = {}): InspectorActionOptions => ({
   surface: "sheet",
@@ -17,11 +17,12 @@ const exited = { status: "exited", pinned_at: null } as const;
 const tiles = (overrides?: Partial<InspectorActionOptions>) => inspectorActions(options(overrides)).tiles;
 const ids = (overrides?: Partial<InspectorActionOptions>) => tiles(overrides).map((action) => action.id);
 
-describe("sessionEndAction", () => {
-  it("terminates a live session and deletes a stopped one", () => {
-    expect(sessionEndAction({ status: "running" })).toBe("terminate");
-    expect(sessionEndAction({ status: "error" })).toBe("terminate");
-    expect(sessionEndAction({ status: "exited" })).toBe("delete");
+describe("the end of an ordinary session", () => {
+  it("terminates a live or errored one and deletes a stopped one", () => {
+    const end = (status: "running" | "error" | "exited") => sessionMenuActions({ status, pinned_at: null }).tail.map((action) => action.id);
+    expect(end("running")).toEqual(["terminate"]);
+    expect(end("error")).toEqual(["terminate"]);
+    expect(end("exited")).toEqual(["delete"]);
   });
 });
 

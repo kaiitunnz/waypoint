@@ -13,10 +13,9 @@ import { SessionPresence } from "@/components/shell/SessionPresence";
 import { handleAuthFailure } from "@/lib/auth";
 import { useSessionsData, useShellData } from "@/lib/shell-data";
 
-import { AssistantState } from "./AssistantState";
+import { AssistantPlaceholder } from "./AssistantPlaceholder";
 
-// The session screen of the Personal Assistant, whose session changes under the page on clear, switch and
-// attach. The page follows it through the live list and on the window's return, and remounts the screen.
+// Clear, switch and attach change the assistant's session id, so the screen is keyed by it.
 export function AssistantPage({ initialView }: { initialView: SessionView }) {
   const { host, token, catalog } = useShellData();
   const { sessions } = useSessionsData();
@@ -49,5 +48,5 @@ export function AssistantPage({ initialView }: { initialView: SessionView }) {
       </>
     );
   }
-  return <AssistantState load={status === "ready" ? "loading" : status} onRetry={() => void reload()} />;
+  return <AssistantPlaceholder load={status === "ready" ? "loading" : status} onRetry={() => void reload()} />;
 }

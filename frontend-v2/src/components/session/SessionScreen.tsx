@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { postAction } from "@waypoint/web-core/api";
-import { isAssistantAction, offersStarterPrompts } from "@waypoint/web-core/assistant";
+import { assistantStrip, isAssistantAction, offersStarterPrompts } from "@waypoint/web-core/assistant";
 import { useTerminalPane } from "@waypoint/web-core/hooks/useTerminalPane";
 import {
   fidelityFor,
@@ -29,7 +29,6 @@ import { canReconnect, inspectorActions, type InspectorActionId } from "@waypoin
 import { assistantRedirect, screenChrome } from "@waypoint/web-core/session/screenChrome";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deriveTranscript, TRANSCRIPT_DENSITIES, type TranscriptDensity } from "@waypoint/web-core/session/transcriptView";
-import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 import { workingStep } from "@waypoint/web-core/session/workingRow";
 import { agentLabel, agentModelLabel, sessionStanding } from "@waypoint/web-core/sessionPresentation";
 import type { SessionRecord } from "@waypoint/web-core/types";
@@ -87,9 +86,6 @@ import { ViewSwitch, type SessionView } from "./ViewSwitch";
 
 const isNarrowHeader = (width: number) => width < COMPACT_HEADER_WIDTH;
 
-// A transcript with nothing to show, kept as one array.
-const NO_TURNS: TranscriptTurn[] = [];
-
 // Where the focus returns when the new-session form closes and its button went with a drawer or the sheet: the
 // rail's toggle on a pointer, the ⋯ button on touch.
 const afterNewSession = () => panelToggle("rail") ?? document.querySelector<HTMLElement>("[data-session-details]");
@@ -98,7 +94,6 @@ interface SessionScreenProps {
   id: string;
   // The view asked for on arrival; a session without it shows its own.
   initialView: SessionView;
-  // The Personal Assistant's side, on its page alone.
   assistant?: AssistantSide;
 }
 
@@ -107,7 +102,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
   const pointer = usePointerUI();
   // A wide pane folds the rail's column away; the fold is decided below, once the pane is known.
   const [railFolded, setRailFolded] = useState(false);
-  const panels = useSessionPanels(railFolded);
+  const panels = useSessionPanels(railFolded, chrome.rail);
   const [measureConversation, narrowHeader] = useElementWidth(isNarrowHeader, false);
   const router = useRouter();
   const { host, token } = useShellData();
@@ -185,8 +180,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
       setReconnecting(false);
     }
   }, [assistantReattach, reattach, id]);
-  // The assistant's screen asks before it clears, stops or reconnects.
-  const { ask, dialog: assistantDialog } = useAssistantConfirm(assistant && { ...assistant, reattach: reconnect });
+  const { ask, dialog: assistantDialog } = useAssistantConfirm(assistant, reconnect);
   // Reconnect by hand. A send or an answer revives the assistant without asking, as any session.
   const reconnectByHand = useCallback(() => {
     if (assistant) ask("reconnect");
@@ -204,7 +198,6 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
 
   useSessionNotices({ host, token, session, modelNotice: stream.modelNotice, clipboard: stream.clipboard });
 
-  // The assistant's session has a page of its own, so the session's route gives way to it.
   const redirect = assistant ? null : assistantRedirect(session ?? feed.sessions?.find((item) => item.id === id) ?? null, initialView);
   useEffect(() => {
     if (redirect) router.replace(redirect);
@@ -327,10 +320,11 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
   const focus = useSessionFocus({ host, token, sessionId: id, session, onSession: stream.setSession });
   const reconnectAction = reconnectable ? { busy: reconnecting, run: reconnectByHand } : null;
   const sendStarter = useStarterSend({ host, token, sessionId: id, session, catalog, onPending: optimistic.add });
-  // The assistant's starter prompts take the place of its launch notes.
   const offerStarters =
     assistant !== undefined &&
     offersStarterPrompts(session, { loaded: stream.loaded, events: rendered, hasOlder: shown.hasOlder, pending: optimistic.pending.length });
+  const stopped = assistant && session ? assistantStrip(session.status, assistant.supportsReattach) : null;
+  const stoppedStrip = stopped ? <AssistantStrip strip={stopped} onAction={ask} /> : null;
   const resumeTerminal = async () => {
     try {
       await postAction(host, token, id, "resume");
@@ -357,7 +351,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
   const terminalMenu = <ActionMenu label="Terminal actions" title="Terminal" subtitle={agent} items={menus.terminal} />;
   const terminalViewRef = useRef<HTMLElement>(null);
   const columns = panels.mode === "columns";
-  const railColumn = chrome.rail && panels.rail.inColumn;
+  const railColumn = panels.rail.inColumn;
   const sidePane: PanelControl =
     columns && terminalView
       ? {
@@ -369,7 +363,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
       : panels.pane;
   const paneColumn = sidePane.inColumn;
   const paneWide = isWidePaneTab(paneTab);
-  const railColumnOpen = chrome.rail && panels.railColumnOpen;
+  const { railColumnOpen } = panels;
   // The rail folds by how much of the screen the open pane leaves the conversation, judged where the screen is measured.
   const railFoldsAt = useCallback(
     (screenWidth: number) =>
@@ -435,7 +429,6 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
     if (!session) return;
     // A dialog opens over the screen, not over the sheet it came from.
     if (surface === "sheet") setSheetOpen(false);
-    // The assistant's screen stops, revives and replaces its session by its own calls, asking first.
     if (assistant && isAssistantAction(action)) {
       ask(action);
       return;
@@ -560,14 +553,14 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
     />
   ) : (
     <Transcript
-      turns={offerStarters ? NO_TURNS : turns}
-      empty={offerStarters ? <AssistantStarters onSend={sendStarter} /> : undefined}
+      turns={turns}
+      opening={offerStarters ? <AssistantStarters onSend={sendStarter} /> : undefined}
       status={session?.status ?? null}
       loading={stream.loading || rendered !== events}
       hasOlder={shown.hasOlder}
       loadingOlder={shown.loadingOlder}
       onLoadOlder={stream.loadOlder}
-      hiddenCount={offerStarters ? 0 : transcript.hiddenCount}
+      hiddenCount={transcript.hiddenCount}
       onShowAll={() => setDensity("full")}
       jumps={shown.jumps}
       onFollow={stream.setFollowing}
@@ -635,27 +628,21 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
                 {body}
                 <SessionFooter
                   dock={
-                    session ? (
-                      <>
-                        {composing ? (
-                          <AttentionStack
-                            session={session}
-                            catalog={catalog}
-                            approvals={approvals}
-                            plan={dockedPlan?.plan ?? null}
-                            pendingQuestions={pendingQuestions}
-                            heldMessages={stream.heldMessages}
-                            scheduled={scheduled}
-                            sideQuestions={stream.sideQuestions}
-                            sideQuestionArrivals={stream.sideQuestionArrivals}
-                            onSession={stream.setSession}
-                            onRevealQuestion={revealQuestion}
-                          />
-                        ) : null}
-                        {assistant ? (
-                          <AssistantStrip status={session.status} supportsReattach={assistant.supportsReattach} onAction={ask} />
-                        ) : null}
-                      </>
+                    session && (composing || stoppedStrip) ? (
+                      <AttentionStack
+                        session={session}
+                        catalog={catalog}
+                        approvals={approvals}
+                        plan={dockedPlan?.plan ?? null}
+                        pendingQuestions={pendingQuestions}
+                        heldMessages={stream.heldMessages}
+                        scheduled={scheduled}
+                        sideQuestions={stream.sideQuestions}
+                        sideQuestionArrivals={stream.sideQuestionArrivals}
+                        onSession={stream.setSession}
+                        onRevealQuestion={revealQuestion}
+                        strip={stoppedStrip}
+                      />
                     ) : null
                   }
                   keys={terminalView && terminal.keyInjection ? <TerminalKeys input={terminal.input} /> : null}
@@ -699,7 +686,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
                 />
               </section>
               {paneColumn ? <SidePane {...paneProps} column /> : null}
-              {chrome.rail && panels.drawer === "rail" ? (
+              {panels.drawer === "rail" ? (
                 <SideDrawer side="left" label="Sessions" onClose={panels.closeDrawer}>
                   <SessionRail
                     currentId={id}

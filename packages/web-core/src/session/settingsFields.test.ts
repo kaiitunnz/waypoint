@@ -175,7 +175,7 @@ describe("account profile", () => {
 describe("a staged assistant replacement", () => {
   const work = [{ id: "work", label: "Work", config_dir_key: "K" }];
   const current = launchSettings({ account_profiles: [{ id: "old", label: "Old", config_dir_key: "K" }], supports_account_profile_with_restart: false });
-  const staged = (profiles = work) => gates({ launchSettings: current, replacement: { profiles }, isAssistant: true });
+  const staged = (profiles = work) => gates({ launchSettings: current, replacementProfiles: profiles, isAssistant: true });
 
   it("lists the new agent's profiles, whether or not this one switches profile", () => {
     expect(staged().accountProfiles).toEqual(work);
@@ -189,7 +189,7 @@ describe("a staged assistant replacement", () => {
   });
 
   it("leaves the session's own fields without one", () => {
-    const gate = gates({ launchSettings: current, replacement: null });
+    const gate = gates({ launchSettings: current, replacementProfiles: null });
     expect(gate.accountProfiles).toEqual(current.account_profiles);
     expect(gate.showModel).toBe(true);
   });

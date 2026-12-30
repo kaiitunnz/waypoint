@@ -1,18 +1,17 @@
 import { ASSISTANT_MARK } from "../assistant";
 
-export interface ScreenHeading {
+export interface FixedHeading {
   mark: string;
   title: string;
 }
 
-// What the session screen's own chrome offers, by whose screen it is. The assistant's is a page of
-// its own, not one session among the others.
+// The assistant's screen is a page of its own, not one session among the others.
 export interface ScreenChrome {
   // Shown in place of the session's title, which then neither renames nor switches sessions.
-  heading: ScreenHeading | null;
+  heading: FixedHeading | null;
   // The session rail and its toggle.
   rail: boolean;
-  // `/new` and `/fork` open another session; elsewhere they go to the agent as text.
+  // Whether `/new` and `/fork` run as Waypoint's; else the agent gets them as text.
   controlCommands: boolean;
   // The composer's placeholder, or null for "Reply to <agent>".
   placeholder: string | null;

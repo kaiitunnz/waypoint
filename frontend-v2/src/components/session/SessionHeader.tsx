@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 
 import type { TitleEditControls } from "@waypoint/web-core/hooks/useTitleEdit";
-import type { ScreenHeading as Heading } from "@waypoint/web-core/session/screenChrome";
+import type { FixedHeading } from "@waypoint/web-core/session/screenChrome";
 import type { SessionStanding } from "@waypoint/web-core/sessionPresentation";
 
 import { GlassBar } from "@/components/ui/GlassBar";
@@ -27,7 +27,7 @@ interface SessionHeaderProps extends SessionTitleSource {
   density: ReactNode;
   overflow: ReactNode;
   // Takes the title's place.
-  heading: Heading | null;
+  heading: FixedHeading | null;
 }
 
 interface EditableTitleProps {
@@ -73,14 +73,14 @@ function EditableTitle({ title, edit, onSwitch }: EditableTitleProps) {
 }
 
 export function SessionHeader({ session, agentName, rename, standing, agent, onSwitch, rail, pane, view, density, overflow, heading }: SessionHeaderProps) {
-  const { title, edit } = useSessionTitle({ session, agentName, rename, fixed: Boolean(heading) });
+  const { title, edit } = useSessionTitle({ session: heading ? null : session, agentName, rename });
   return (
     <GlassBar>
       <div className={styles.bar}>
         {rail ? <PanelButton panel="rail" control={rail} inHeader /> : null}
         <div className={styles.ttl}>
           {heading ? (
-            <ScreenHeading {...heading} />
+            <ScreenHeading {...heading} nameClass={styles.name} />
           ) : edit ? (
             <EditableTitle title={title} edit={edit} onSwitch={onSwitch} />
           ) : (

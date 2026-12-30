@@ -501,20 +501,13 @@ export function useSessionSettings(
         (assistantThreadId !== null && assistantThreadId.length > 0)),
   );
   const launchFieldsDisabledReason = useMemo(() => {
-    if (launchFieldsAvailable) {
-      if (assistantReplacementStaged) {
-        return "Advanced launch settings can't be changed while switching the assistant's agent or interface.";
-      }
-      return null;
-    }
-    if (!launchSettings) return null;
+    if (launchFieldsAvailable || !launchSettings) return null;
     if (session?.source === "attached_tmux") {
       return "Waypoint doesn't own this attached tmux process, so its launch settings can't be edited.";
     }
     return `${backend ?? "This backend"} doesn't support restart-applied launch settings.`;
   }, [
     launchFieldsAvailable,
-    assistantReplacementStaged,
     launchSettings,
     session,
     backend,
@@ -551,11 +544,14 @@ export function useSessionSettings(
     return { envSet, envUnset };
   }, [existingEnv, newEnv, hiddenEnvKeys]);
 
-  // Its agent may not be the one whose launch settings are loaded.
-  const replacement =
-    assistantReplacementStaged && session
-      ? assistantReplacement(session, { backend: assistantBackend, transport: assistantTransport, threadId: assistantThreadId, accountProfileId }, catalog)
-      : null;
+  const replacement = useMemo(
+    () =>
+      assistantReplacementStaged && session
+        ? assistantReplacement(session, { backend: assistantBackend, transport: assistantTransport, threadId: assistantThreadId, accountProfileId }, catalog)
+        : null,
+    [assistantReplacementStaged, session, assistantBackend, assistantTransport, assistantThreadId, accountProfileId, catalog],
+  );
+  // The replacement's agent may not be the one whose launch settings are loaded.
   const usageSelection = stagedUsageSelection(
     session,
     usagePick,
@@ -753,15 +749,14 @@ export function useSessionSettings(
       // 2. Assistant replacement takes the place of the launch/tune steps: a
       //    native-thread adoption when a thread is staged, otherwise an
       //    agent/interface switch. Both create a fresh assistant and remount.
-      if (assistantReplacementStaged) {
+      if (replacement) {
         if (!assistantControls) {
           throw new Error("assistant controls unavailable");
         }
-        const target = assistantReplacement(session, { backend: assistantBackend, transport: assistantTransport, threadId: assistantThreadId, accountProfileId }, catalog);
-        if (target.threadId) {
-          await assistantControls.onAttachThread(target.backend, target.threadId, target.accountProfileId, usage.carried);
+        if (replacement.threadId) {
+          await assistantControls.onAttachThread(replacement.backend, replacement.threadId, replacement.accountProfileId, usage.carried);
         } else {
-          await assistantControls.onSwitchBackend(target.backend, target.transport, target.accountProfileId, usage.carried);
+          await assistantControls.onSwitchBackend(replacement.backend, replacement.transport, replacement.accountProfileId, usage.carried);
         }
         return true;
       }
@@ -865,10 +860,8 @@ export function useSessionSettings(
     titleChanged,
     title,
     assistantReplacementStaged,
+    replacement,
     assistantControls,
-    assistantBackend,
-    assistantTransport,
-    assistantThreadId,
     accountProfileId,
     restartLaunchChanged,
     transportChanged,

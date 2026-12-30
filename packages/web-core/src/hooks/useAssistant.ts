@@ -18,7 +18,7 @@ export interface Assistant extends Pick<AssistantStore, "refresh" | "reset" | "a
   status: AssistantLoad;
   assistant: AssistantSummary | null;
   backends: BackendDescriptor[];
-  // Reads it again from the loading state, as a failed read's Retry does.
+  // Reads it again, showing the loading state.
   reload: () => Promise<void>;
 }
 

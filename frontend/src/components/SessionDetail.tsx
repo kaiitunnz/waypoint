@@ -77,7 +77,10 @@ import {
 } from "@waypoint/web-core/session/modelFallback";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { agentLabel } from "@waypoint/web-core/sessionPresentation";
-import { ASSISTANT_STARTER_PROMPTS } from "@waypoint/web-core/assistant";
+import {
+  ASSISTANT_STARTER_PROMPTS,
+  canResumeAssistantThread,
+} from "@waypoint/web-core/assistant";
 import { deliverInput, submitTerminalMessage, type TerminalSubmitResult } from "@waypoint/web-core/sessionDelivery";
 import { SEND_MODES, type SendMode } from "@waypoint/web-core/session/sendModes";
 import {
@@ -2558,14 +2561,10 @@ const ReplyComposer = memo(function ReplyComposer({
     )?.label ?? "Default account";
   const showAssistantTargetProfilePicker =
     Boolean(assistantOps && session) && assistantTargetProfiles.length > 0;
-  const assistantTargetCaps =
-    assistantOps && assistantTargetBackend
-      ? assistantOps.backends.find((b) => b.id === assistantTargetBackend)
-          ?.capabilities
-      : undefined;
   const assistantCanAttach = Boolean(
-    assistantTargetCaps?.supports_thread_discovery &&
-      assistantTargetCaps?.supports_thread_import,
+    assistantOps &&
+      assistantTargetBackend &&
+      canResumeAssistantThread(assistantOps.backends, assistantTargetBackend),
   );
   // Agent-primary list, folding out the tmux/tty wrappers and the managed
   // fallback, plus the transports the staged agent can run over.

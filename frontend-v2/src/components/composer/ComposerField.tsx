@@ -60,7 +60,7 @@ export function useComposerField({
 }: FieldOptions) {
   const { host, token } = useShellData();
   const { toast } = useToast();
-  const stored = useSessionDraft(host, sessionId, draftName ?? sessionId);
+  const stored = useSessionDraft(host, sessionId, draftName);
   const { draft, setDraft } = stored;
   // Shell mode is the `!` the field starts with, so the unsent draft keeps it. The field shows the
   // command without it.

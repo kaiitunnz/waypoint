@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 
 import { useLongPress } from "@waypoint/web-core/hooks/useLongPress";
 import type { TitleEditControls } from "@waypoint/web-core/hooks/useTitleEdit";
-import type { ScreenHeading as Heading } from "@waypoint/web-core/session/screenChrome";
+import type { FixedHeading } from "@waypoint/web-core/session/screenChrome";
 import type { SessionStanding } from "@waypoint/web-core/sessionPresentation";
 
 import { Badge } from "@/components/ui/Badge";
@@ -32,7 +32,7 @@ interface SessionBarProps extends SessionTitleSource {
   view: ReactNode;
   overflow: ReactNode;
   // Takes the title's place.
-  heading: Heading | null;
+  heading: FixedHeading | null;
 }
 
 interface TitleProps {
@@ -82,7 +82,7 @@ function Title({ title, standing, agent, edit, onSwitch }: TitleProps) {
 
 // Touch has no nav rail, so this header holds the way back.
 export function SessionBar({ session, agentName, rename, standing, agent, othersNeedYou, onSwitch, rail, pane, view, overflow, heading }: SessionBarProps) {
-  const { title, edit } = useSessionTitle({ session, agentName, rename, fixed: Boolean(heading) });
+  const { title, edit } = useSessionTitle({ session: heading ? null : session, agentName, rename });
   return (
     <GlassBar>
       {rail ? <PanelButton panel="rail" control={rail} inHeader /> : null}
@@ -96,7 +96,7 @@ export function SessionBar({ session, agentName, rename, standing, agent, others
       </Link>
       {heading ? (
         <div className={styles.title}>
-          <ScreenHeading {...heading} />
+          <ScreenHeading {...heading} nameClass={styles.name} />
           {standing ? <SessionStatusLine standing={standing} agent={agent} className={styles.sub} /> : null}
         </div>
       ) : (

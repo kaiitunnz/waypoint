@@ -6,7 +6,6 @@ import { Icon } from "@/components/ui/Icon";
 
 import styles from "./AssistantStarters.module.css";
 
-// An empty conversation with the assistant: what it is for, and four prompts that send on a tap.
 export function AssistantStarters({ onSend }: { onSend: (text: string) => void }) {
   return (
     <div className={styles.starters}>

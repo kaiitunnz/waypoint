@@ -17,8 +17,7 @@ import {
   type UsageLimitSourceValue,
 } from "../usageLimitSource";
 
-// The interface an assistant replacement starts on: the one staged, else the session's own, else, for
-// another agent, that agent's default.
+// The staged interface, else the session's own for the same agent, else the new agent's default.
 export function replacementTransport(
   session: Pick<SessionRecord, "backend" | "transport">,
   backend: Backend,
@@ -29,8 +28,8 @@ export function replacementTransport(
   return backend === session.backend ? session.transport : (defaultTransportFor(backend, catalog) ?? session.transport);
 }
 
-// What a staged replacement of the assistant starts: the agent, interface and account of the new
-// conversation, and the thread it adopts, which runs on its own interface.
+// A staged replacement of the assistant. An adopted thread runs on its own interface, so `transport`
+// applies only without `threadId`.
 export interface AssistantReplacement {
   backend: Backend;
   transport: string;

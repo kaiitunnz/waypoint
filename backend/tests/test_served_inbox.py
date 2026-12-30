@@ -95,6 +95,18 @@ async def _post(client: httpx.AsyncClient, *blocks: dict[str, Any]) -> Any:
     return response.json()["item"]
 
 
+async def _reply(
+    client: httpx.AsyncClient, item: Any, *attachments: dict[str, Any]
+) -> Any:
+    """The item's blocks once ``attachments`` are replied on its first one."""
+    response = await client.post(
+        f"/api/inbox/{item['id']}/blocks/{item['blocks'][0]['id']}",
+        json={"reply": {"attachments": attachments}},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["item"]["blocks"]
+
+
 async def _old_item(app: Any, client: httpx.AsyncClient, *refs: tuple[str, str]) -> Any:
     """An item whose rows and uploads hold no sizes."""
     item = await _post(client, *(_block(*ref) for ref in refs))
@@ -123,11 +135,8 @@ async def test_reply_records_sizes(tmp_path: Path) -> None:
     async with _client(app, token) as client:
         item = await _post(client, {"type": "markdown", "text": "t"})
         sent = {"session_id": "s1", "attachment_id": shot, "width": 1, "height": 1}
-        response = await client.post(
-            f"/api/inbox/{item['id']}/blocks/{item['blocks'][0]['id']}",
-            json={"reply": {"attachments": [sent]}},
-        )
-    (ref,) = response.json()["item"]["blocks"][0]["reply"]["attachments"]
+        blocks = await _reply(client, item, sent)
+    (ref,) = blocks[0]["reply"]["attachments"]
     assert _size(ref) == (30, 60)
     (stored,) = json.loads(_rows(app)[0])[0]["reply"]["attachments"]
     assert _size(stored) == (30, 60)
@@ -147,11 +156,8 @@ async def test_a_reply_ref_that_does_not_resolve_keeps_nothing_sent(
     }
     async with _client(app, token) as client:
         item = await _post(client, {"type": "markdown", "text": "t"})
-        response = await client.post(
-            f"/api/inbox/{item['id']}/blocks/{item['blocks'][0]['id']}",
-            json={"reply": {"attachments": [sent]}},
-        )
-    (ref,) = response.json()["item"]["blocks"][0]["reply"]["attachments"]
+        blocks = await _reply(client, item, sent)
+    (ref,) = blocks[0]["reply"]["attachments"]
     assert (ref["filename"], ref["kind"], *_size(ref)) == (None, None, None, None)
     (stored,) = json.loads(_rows(app)[0])[0]["reply"]["attachments"]
     assert _size(stored) == (None, None)
@@ -167,18 +173,10 @@ async def test_shown_pictures_are_sized_before_replied_ones(
         item = await _post(
             client, {"type": "markdown", "text": "t"}, _block("s1", shown)
         )
-        url = f"/api/inbox/{item['id']}"
-        response = await client.post(
-            f"{url}/blocks/{item['blocks'][0]['id']}",
-            json={
-                "reply": {
-                    "attachments": [{"session_id": "s1", "attachment_id": replied}]
-                }
-            },
-        )
-        _make_old(app, item["id"], response.json()["item"]["blocks"])
+        sent = {"session_id": "s1", "attachment_id": replied}
+        _make_old(app, item["id"], await _reply(client, item, sent))
         monkeypatch.setattr("waypoint.served_inbox.MAX_HEADER_READS", 1)
-        served = (await client.get(url)).json()["item"]["blocks"]
+        served = (await client.get(f"/api/inbox/{item['id']}")).json()["item"]["blocks"]
     assert _size(served[1]["ref"]) == (40, 20)
     (ref,) = served[0]["reply"]["attachments"]
     assert _size(ref) == (None, None)
@@ -189,16 +187,10 @@ async def test_old_reply_is_served_sized_and_left_as_stored(tmp_path: Path) -> N
     shot = _save(app, "s1", picture(30, 60))
     async with _client(app, token) as client:
         item = await _post(client, {"type": "markdown", "text": "t"})
-        url = f"/api/inbox/{item['id']}"
-        replied = await client.post(
-            f"{url}/blocks/{item['blocks'][0]['id']}",
-            json={
-                "reply": {"attachments": [{"session_id": "s1", "attachment_id": shot}]}
-            },
-        )
-        _make_old(app, item["id"], replied.json()["item"]["blocks"])
+        sent = {"session_id": "s1", "attachment_id": shot}
+        _make_old(app, item["id"], await _reply(client, item, sent))
         before = _rows(app)
-        served = (await client.get(url)).json()["item"]
+        served = (await client.get(f"/api/inbox/{item['id']}")).json()["item"]
     (ref,) = served["blocks"][0]["reply"]["attachments"]
     assert _size(ref) == (30, 60)
     assert _rows(app) == before

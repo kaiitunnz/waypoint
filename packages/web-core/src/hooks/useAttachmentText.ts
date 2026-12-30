@@ -20,7 +20,6 @@ export function failedRead(reason: unknown): AttachmentText | null {
   return { status: "error", message: reason instanceof Error ? reason.message : "failed to read the file" };
 }
 
-// Reads the part of a stored text file that shows in place.
 export function readAttachmentText(host: string, token: string, sessionId: string, attachmentId: string, signal: AbortSignal) {
   return fetchAttachmentPreview(host, token, sessionId, attachmentId, { maxBytes: TEXT_VIEW_MAX_BYTES, signal });
 }

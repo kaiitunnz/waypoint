@@ -5,7 +5,7 @@ import asyncio
 import json
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 import pytest
@@ -120,14 +120,44 @@ async def test_reply_records_sizes(tmp_path: Path) -> None:
     shot = _save(app, "s1", picture(30, 60))
     async with _client(app, token) as client:
         item = await _post(client, {"type": "markdown", "text": "t"})
+        sent = {"session_id": "s1", "attachment_id": shot, "width": 1, "height": 1}
         response = await client.post(
             f"/api/inbox/{item['id']}/blocks/{item['blocks'][0]['id']}",
+            json={"reply": {"attachments": [sent]}},
+        )
+    (ref,) = response.json()["item"]["blocks"][0]["reply"]["attachments"]
+    assert _size(ref) == (30, 60)
+    (stored,) = json.loads(_rows(app)[0])[0]["reply"]["attachments"]
+    assert _size(stored) == (30, 60)
+
+
+async def test_old_reply_is_served_sized_and_left_as_stored(tmp_path: Path) -> None:
+    app, token = _app(tmp_path)
+    shot = _save(app, "s1", picture(30, 60))
+    storage = app.state.context.runtime.storage
+    async with _client(app, token) as client:
+        item = await _post(client, {"type": "markdown", "text": "t"})
+        url = f"/api/inbox/{item['id']}"
+        replied = await client.post(
+            f"{url}/blocks/{item['blocks'][0]['id']}",
             json={
                 "reply": {"attachments": [{"session_id": "s1", "attachment_id": shot}]}
             },
         )
-    (ref,) = response.json()["item"]["blocks"][0]["reply"]["attachments"]
+        blocks = replied.json()["item"]["blocks"]
+        (ref,) = blocks[0]["reply"]["attachments"]
+        del ref["width"], ref["height"]
+        storage.connection.execute(
+            "UPDATE inbox_items SET blocks = ? WHERE id = ?",
+            (json.dumps(blocks), item["id"]),
+        )
+        storage.connection.commit()
+        _unsize(app, "s1", shot)
+        before = _rows(app)
+        served = (await client.get(url)).json()["item"]
+    (ref,) = served["blocks"][0]["reply"]["attachments"]
     assert _size(ref) == (30, 60)
+    assert _rows(app) == before
 
 
 @pytest.mark.parametrize("route", ["get", "list", "read", "submit"])
@@ -153,10 +183,7 @@ async def test_old_item_is_served_sized_and_left_as_stored(
             )
             served = response.json()["item"]
     assert _size(served["blocks"][0]["ref"]) == (40, 20)
-    stored = json.loads(_rows(app)[0])
-    assert "width" not in stored[0]["ref"] or stored[0]["ref"]["width"] is None
-    if route in ("get", "list", "submit"):
-        assert _rows(app) == before
+    assert _rows(app) == before
 
 
 def test_socket_frames_are_served_sized(tmp_path: Path) -> None:
@@ -230,21 +257,31 @@ def test_store_sizes_refs_of_several_sessions(tmp_path: Path) -> None:
     }
 
 
-def _hold_sizing(app: Any, monkeypatch: pytest.MonkeyPatch) -> threading.Event:
-    """Keep the first sizing read in its thread until the returned event is set."""
+class _Held(NamedTuple):
+    # Set once the first sizing read is under way.
+    entered: threading.Event
+    # Set to let that read go on.
+    release: threading.Event
+
+
+def _hold_sizing(app: Any, monkeypatch: pytest.MonkeyPatch) -> _Held:
+    """Keep the first sizing read in its thread until ``release`` is set."""
     store = app.state.context.runtime.attachments
     read = store.picture_sizes_of
-    release = threading.Event()
-    held: list[bool] = []
+    held = _Held(threading.Event(), threading.Event())
 
     def slow(*args: Any) -> Any:
-        if not held:
-            held.append(True)
-            assert release.wait(10)
+        if not held.entered.is_set():
+            held.entered.set()
+            assert held.release.wait(10)
         return read(*args)
 
     monkeypatch.setattr(store, "picture_sizes_of", slow)
-    return release
+    return held
+
+
+async def _reached(event: threading.Event) -> None:
+    assert await asyncio.to_thread(event.wait, 10)
 
 
 def _frames(queue: "asyncio.Queue[dict[str, Any]]") -> list[dict[str, Any]]:
@@ -261,13 +298,13 @@ async def test_a_newer_submit_is_never_followed_by_an_older_frame(
         item = await _old_item(app, client, ("s1", shot))
         queue = runtime.broadcast.subscribe_inbox(item["id"])
         url = f"/api/inbox/{item['id']}/blocks/{item['blocks'][0]['id']}"
-        release = _hold_sizing(app, monkeypatch)
+        held = _hold_sizing(app, monkeypatch)
         first = asyncio.create_task(
             client.post(url, json={"reply": {"notes": "first"}})
         )
-        await asyncio.sleep(0.05)
+        await _reached(held.entered)
         await client.post(url, json={"reply": {"notes": "second"}})
-        release.set()
+        held.release.set()
         await first
     notes = [f["item"]["blocks"][0]["reply"]["notes"] for f in _frames(queue)]
     assert notes == ["second", "second"]
@@ -282,11 +319,11 @@ async def test_a_read_held_on_sizing_returns_what_is_stored_after_it(
     async with _client(app, token) as client:
         item = await _old_item(app, client, ("s1", shot))
         url = "/api/inbox" if route == "list" else f"/api/inbox/{item['id']}"
-        release = _hold_sizing(app, monkeypatch)
+        held = _hold_sizing(app, monkeypatch)
         read = asyncio.create_task(client.get(url))
-        await asyncio.sleep(0.05)
+        await _reached(held.entered)
         await client.delete(f"/api/inbox/{item['id']}")
-        release.set()
+        held.release.set()
         response = await read
     if route == "list":
         assert response.json()["items"] == []
@@ -303,16 +340,16 @@ async def test_no_frame_follows_the_deletion_of_an_item(
     async with _client(app, token) as client:
         item = await _old_item(app, client, ("s1", shot))
         queue = runtime.broadcast.subscribe_inbox(item["id"])
-        release = _hold_sizing(app, monkeypatch)
+        held = _hold_sizing(app, monkeypatch)
         submit = asyncio.create_task(
             client.post(
                 f"/api/inbox/{item['id']}/blocks/{item['blocks'][0]['id']}",
                 json={"reply": {"notes": "n"}},
             )
         )
-        await asyncio.sleep(0.05)
+        await _reached(held.entered)
         await client.delete(f"/api/inbox/{item['id']}")
-        release.set()
+        held.release.set()
         response = await submit
     assert response.status_code == 200
     assert [frame["deleted"] for frame in _frames(queue)] == [True]

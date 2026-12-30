@@ -13,20 +13,59 @@ from waypoint.schemas import (
     InboxAttachmentRef,
     InboxBlock,
     InboxItem,
+    InboxListResponse,
+    InboxStatus,
 )
 from waypoint.served_events import MAX_HEADER_READS
+from waypoint.storage import Storage
 
-Sizes = Mapping[tuple[str, str], PictureSize]
+type _Sizes = Mapping[tuple[str, str], PictureSize]
 
 
 class ServedInbox:
-    def __init__(self, attachments: AttachmentStore) -> None:
+    """Reads inbox items from storage as a client gets them.
+
+    A client puts what it is given over what it holds, so an item that had to wait
+    for sizes is read from storage again before it is returned.
+    """
+
+    def __init__(self, storage: Storage, attachments: AttachmentStore) -> None:
+        self._storage = storage
         self._attachments = attachments
 
-    async def sizes(self, items: list[InboxItem]) -> Sizes | None:
+    async def get(self, item_id: str) -> InboxItem | None:
+        if (item := self._storage.get_inbox_item(item_id)) is None:
+            return None
+        if (sizes := await self._read_sizes([item])) is None:
+            return item
+        current = self._storage.get_inbox_item(item_id)
+        return None if current is None else _with_sizes(current, sizes)
+
+    async def page(
+        self,
+        *,
+        status: InboxStatus | None,
+        query: str | None,
+        limit: int,
+        cursor: str | None,
+    ) -> InboxListResponse:
+        def read() -> InboxListResponse:
+            items, has_more, next_cursor = self._storage.list_inbox_items(
+                status=status, query=query, limit=limit, cursor=cursor
+            )
+            return InboxListResponse(items=items, has_more=has_more, cursor=next_cursor)
+
+        page = read()
+        if (sizes := await self._read_sizes(page.items)) is None:
+            return page
+        page = read()
+        items = [_with_sizes(item, sizes) for item in page.items]
+        return page.model_copy(update={"items": items})
+
+    async def _read_sizes(self, items: list[InboxItem]) -> _Sizes | None:
         """The sizes the files give for the picture refs of ``items`` that have
         none. ``None`` where no ref is without one: only then has nothing been
-        awaited, so otherwise what the caller read may have changed."""
+        awaited."""
         unsized = [
             (ref.session_id, ref.attachment_id)
             for item in items
@@ -38,10 +77,6 @@ class ServedInbox:
         return await asyncio.to_thread(
             self._attachments.picture_sizes_of, unsized, MAX_HEADER_READS
         )
-
-    def apply(self, item: InboxItem, sizes: Sizes | None) -> InboxItem:
-        """``item`` with ``sizes`` on the refs that have none."""
-        return _with_sizes(item, sizes) if sizes else item
 
 
 def _refs(item: InboxItem) -> Iterator[InboxAttachmentRef]:
@@ -60,7 +95,7 @@ def _is_unsized_picture(ref: InboxAttachmentRef) -> bool:
     )
 
 
-def _with_sizes(item: InboxItem, sizes: Sizes) -> InboxItem:
+def _with_sizes(item: InboxItem, sizes: _Sizes) -> InboxItem:
     def sized(ref: InboxAttachmentRef) -> InboxAttachmentRef:
         size = sizes.get((ref.session_id, ref.attachment_id))
         if size is None or not _is_unsized_picture(ref):

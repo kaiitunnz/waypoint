@@ -631,7 +631,7 @@ class SessionRuntime:
             storage, self.registry, self.attachments, settings
         )
         self.served_events = ServedEvents(storage, self.tool_pictures, self.attachments)
-        self.served_inbox = ServedInbox(self.attachments)
+        self.served_inbox = ServedInbox(storage, self.attachments)
         # Generic telemetry fact ingestion (CONTRACT.md §3). ``None`` when
         # telemetry is disabled; otherwise the runtime feeds it from its
         # event/session-update/token-ledger seams and owns its drain + prune.
@@ -4675,20 +4675,8 @@ class SessionRuntime:
     # ───────────────────────────── Inbox ─────────────────────────────
 
     def _enrich_inbox_ref(self, ref: InboxAttachmentRef) -> InboxAttachmentRef:
-        # Denormalize the display name/kind from the resolved spec so the UI
-        # renders it inline (no per-session lookup). Backend-authoritative:
-        # overwrite whatever the client sent, and clear both fields when the
-        # attachment can't be resolved so a bogus ref can't carry a fake label.
         match = self.attachments.resolve(ref.session_id, ref.attachment_id)
-        spec = match[0] if match is not None else None
-        return ref.model_copy(
-            update={
-                "filename": spec.filename if spec else None,
-                "kind": spec.kind if spec else None,
-                "width": spec.width if spec else None,
-                "height": spec.height if spec else None,
-            }
-        )
+        return ref.described_by(match[0] if match is not None else None)
 
     def _notification_suppression_reason(
         self, intent: NotificationIntent
@@ -4786,8 +4774,7 @@ class SessionRuntime:
     def _resolve_outbound_inbox_ref(
         self, ref: InboxAttachmentRef
     ) -> InboxAttachmentRef:
-        # An outbound display attachment must resolve at post time; denormalize
-        # filename/kind from the spec for inline rendering.
+        # An outbound display attachment must resolve at post time.
         match = self.attachments.resolve(ref.session_id, ref.attachment_id)
         if match is None:
             raise HTTPException(
@@ -4797,25 +4784,10 @@ class SessionRuntime:
                     f"{ref.session_id}/{ref.attachment_id}"
                 ),
             )
-        spec = match[0]
-        return ref.model_copy(
-            update={
-                "filename": spec.filename,
-                "kind": spec.kind,
-                "width": spec.width,
-                "height": spec.height,
-            }
-        )
+        return ref.described_by(match[0])
 
     async def get_inbox_item(self, item_id: str) -> InboxItem | None:
-        # Here and in the list, what had to wait for sizes is read again: clients
-        # put it over newer frames otherwise.
-        if (item := self.storage.get_inbox_item(item_id)) is None:
-            return None
-        if (sizes := await self.served_inbox.sizes([item])) is None:
-            return item
-        current = self.storage.get_inbox_item(item_id)
-        return None if current is None else self.served_inbox.apply(current, sizes)
+        return await self.served_inbox.get(item_id)
 
     async def list_inbox_items(
         self,
@@ -4825,18 +4797,9 @@ class SessionRuntime:
         limit: int = 20,
         cursor: str | None = None,
     ) -> InboxListResponse:
-        def read() -> InboxListResponse:
-            items, has_more, next_cursor = self.storage.list_inbox_items(
-                status=status, query=query, limit=limit, cursor=cursor
-            )
-            return InboxListResponse(items=items, has_more=has_more, cursor=next_cursor)
-
-        page = read()
-        if (sizes := await self.served_inbox.sizes(page.items)) is None:
-            return page
-        page = read()
-        items = [self.served_inbox.apply(item, sizes) for item in page.items]
-        return page.model_copy(update={"items": items})
+        return await self.served_inbox.page(
+            status=status, query=query, limit=limit, cursor=cursor
+        )
 
     async def submit_inbox_block(
         self,
@@ -4945,12 +4908,10 @@ class SessionRuntime:
         # per-item stream so a connected ``inbox wait`` resumes. ``wake=False``
         # publishes the refresh without waking the owner (a plain read).
         # Returns the item as published.
-        sizes = await self.served_inbox.sizes([item])
-        # Sizing can wait, and clients apply frames as they come: publish the row
-        # as it is now, with no further wait, and nothing for one deleted
-        # meanwhile.
-        if (current := self.storage.get_inbox_item(item.id)) is not None:
-            item = self.served_inbox.apply(current, sizes)
+        # Clients apply frames as they come, so nothing may wait between this read
+        # and the frame. An item deleted meanwhile gets none.
+        if (current := await self.served_inbox.get(item.id)) is not None:
+            item = current
             await self.broadcast.publish(
                 SessionEnvelope(
                     type="inbox_update",

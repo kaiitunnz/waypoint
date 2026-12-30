@@ -2210,6 +2210,18 @@ class InboxAttachmentRef(BaseModel):
     width: int | None = None
     height: int | None = None
 
+    def described_by(self, spec: AttachmentSpec | None) -> Self:
+        """The ref as ``spec`` describes it, over whatever the client sent. An
+        attachment that is gone leaves those fields empty."""
+        return self.model_copy(
+            update={
+                "filename": spec.filename if spec else None,
+                "kind": spec.kind if spec else None,
+                "width": spec.width if spec else None,
+                "height": spec.height if spec else None,
+            }
+        )
+
 
 class InboxQuestionOption(BaseModel):
     label: str

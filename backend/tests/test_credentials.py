@@ -29,6 +29,8 @@ _NAMES = (
     "WAYPOINT_PASSWORD",
     "WAYPOINT_TOKEN",
     "WAYPOINT_TELEGRAM_BOT_TOKEN",
+    "LUMID_TOKENS",
+    "TS_AUTHKEY",
     "OTHER_BOT_TOKEN",
 )
 
@@ -62,11 +64,17 @@ def test_a_bot_token_env_that_names_no_variable_is_refused(name: str) -> None:
 
 
 @pytest.mark.usefixtures("exported")
-def test_the_credentials_leave_the_environment(tmp_path: Path) -> None:
+def test_the_credentials_leave_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_API_KEY", "made-up-agent-key")
+
     credentials = Credentials.capture(_settings(tmp_path))
 
     assert set(_NAMES) <= set(credentials.names)
     assert not set(_NAMES) & set(os.environ)
+    # An agent's own key, with no provider entry naming it.
+    assert os.environ["OPENCODE_API_KEY"] == "made-up-agent-key"
     assert credentials.get("OTHER_BOT_TOKEN") == "made-up-other_bot_token"
 
 

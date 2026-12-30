@@ -20,7 +20,13 @@ _OCGO = "OPENCODE_API_KEY"
 _DISABLED = "CANARY_DISABLED"
 _UNRELATED = "CANARY_UNRELATED"
 # Waypoint's own names, taken whatever is configured.
-_OWN = ("WAYPOINT_PASSWORD", "WAYPOINT_TOKEN", "WAYPOINT_TELEGRAM_BOT_TOKEN")
+_OWN = (
+    "WAYPOINT_PASSWORD",
+    "WAYPOINT_TOKEN",
+    "WAYPOINT_TELEGRAM_BOT_TOKEN",
+    "LUMID_TOKENS",
+    "TS_AUTHKEY",
+)
 
 
 def _settings(tmp_path: Path) -> Settings:

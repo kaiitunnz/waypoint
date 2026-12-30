@@ -1,4 +1,4 @@
-"""Waypoint's own credentials, and the tokens it is configured with.
+"""Waypoint's own secrets, and the tokens it is configured with.
 
 The runtime takes them out of ``os.environ`` at startup, so nothing it starts
 inherits them, and hands them to what needs one. A tmux server that was already
@@ -18,9 +18,14 @@ from waypoint.settings import Settings
 PASSWORD_ENV = "WAYPOINT_PASSWORD"
 # A token the CLI takes in place of signing in.
 TOKEN_ENV = "WAYPOINT_TOKEN"
-# The documented name of the Telegram bot token variable, taken even with no
-# channel configured.
-TELEGRAM_TOKEN_ENV = "WAYPOINT_TELEGRAM_BOT_TOKEN"
+# Documented names for Waypoint's own use of ``.env``, taken even where nothing
+# is configured to read them. ``OPENCODE_API_KEY`` is not one, as OpenCode signs
+# in with it.
+DOCUMENTED_SECRET_ENVS = (
+    "WAYPOINT_TELEGRAM_BOT_TOKEN",
+    "LUMID_TOKENS",
+    "TS_AUTHKEY",
+)
 
 
 class Credentials:
@@ -37,7 +42,7 @@ class Credentials:
                 [
                     PASSWORD_ENV,
                     TOKEN_ENV,
-                    TELEGRAM_TOKEN_ENV,
+                    *DOCUMENTED_SECRET_ENVS,
                     *settings.notification_token_envs(),
                     *settings.usage_provider_token_envs(),
                 ]

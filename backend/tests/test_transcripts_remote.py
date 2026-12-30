@@ -757,6 +757,25 @@ async def test_a_claude_fork_over_ssh_copies_beside_the_source_on_the_host(
     assert await copy("whole", forking.ClaudeCut(None)) == b"".join(records)
 
 
+def test_a_terminal_forks_whole_copy_over_ssh_ends_at_a_line(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    project = tmp_path / "config" / "projects" / "-repo-app"
+    project.mkdir(parents=True)
+    record = b'{"type":"user","uuid":"a","parentUuid":null}\n'
+    (project / f"{TID}.jsonl").write_bytes(record + b'{"type":"assistant","uu')
+    session = _session("claude_code").model_copy(
+        update={"launch_target_id": "remote-1"}
+    )
+
+    copy = ClaudeTtyPlugin()._copy_transcript(
+        session, TID, "new-thread", str(tmp_path / "config"), _launch_target()
+    )
+
+    assert copy is not None and copy.path == str(project / "new-thread.jsonl")
+    assert Path(copy.path).read_bytes() == record
+
+
 def _hook_root(tmp_path: Path) -> Path:
     return tmp_path / ".waypoint" / ".waypoint-private" / "claude-hook" / "s1"
 

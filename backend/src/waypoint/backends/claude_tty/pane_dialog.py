@@ -24,9 +24,9 @@ import hashlib
 import re
 import unicodedata
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from textwrap import dedent
 from typing import Any, NamedTuple, Self
 
@@ -1015,6 +1015,28 @@ def _parse_options(lines: list[str]) -> list[DialogOption]:
     return options
 
 
+def _parse_wrapped_options(lines: list[str]) -> list[DialogOption]:
+    """``_parse_options`` for a dialog whose labels a narrow pane wraps: a row
+    indented to the label's column goes on it. A label is how a plan's options
+    are told apart."""
+    options: list[DialogOption] = []
+    column: int | None = None
+    for line in lines:
+        if match := _OPTION_RE.match(line):
+            options.extend(_parse_options([line]))
+            column = match.start(3)
+        elif (
+            column is not None
+            and line.strip()
+            and len(line) - len(line.lstrip()) >= column
+        ):
+            label = f"{options[-1].label} {line.strip()}"
+            options[-1] = replace(options[-1], label=label)
+        else:
+            column = None
+    return options
+
+
 def parse_approval(screen: str) -> ApprovalDialog | None:
     """Parse a tool-permission dialog, or None if the screen is not one."""
     screen = _strip_ansi(screen)
@@ -1138,7 +1160,7 @@ def parse_plan_dialog(screen: str) -> PlanDialog | None:
     if not _asks_plan(lines) and _asks_exit_plan(lines):
         title = _last_index(lines, _EXIT_PLAN_RE.match)
         assert title is not None
-        options = _numbered_run(_parse_options(lines[title + 1 :]))
+        options = _numbered_run(_parse_wrapped_options(lines[title + 1 :]))
         return PlanDialog(options=options, plan_path=None, exit_only=True)
     if (question_idx := _last_index(lines, _PLAN_QUESTION_RE.search)) is None:
         return None
@@ -1150,7 +1172,7 @@ def parse_plan_dialog(screen: str) -> PlanDialog | None:
     footer_idx = _first_index(
         lines, lambda line: _shows_any(line, _PLAN_FOOTER), question_idx
     )
-    options = _parse_options(lines[question_idx + 1 : footer_idx])
+    options = _parse_wrapped_options(lines[question_idx + 1 : footer_idx])
 
     # Below the sub-hint, where a long path wraps onto the following lines.
     below = lines[footer_idx + 1 if footer_idx < len(lines) else question_idx + 1 :]
@@ -1195,6 +1217,15 @@ def _extract_bash_command(header: list[str], body: list[str] | None) -> str | No
     return next((line.strip() for line in header if line.strip()), None)
 
 
+def _header_path(header: list[str]) -> str | None:
+    """The path under a file dialog's title. A narrow pane wraps it over rows it
+    marks with a bar."""
+    rows = [line for line in header if line.strip()]
+    if not rows or unboxed(rows[0]) == rows[0]:
+        return rows[0].strip() if rows else None
+    return joined([unboxed(r) for r in takewhile(lambda r: unboxed(r) != r, rows)])
+
+
 def _read_tool_target(
     heading: str | None, header: list[str], body: list[str] | None, question: str
 ) -> tuple[str | None, str | None]:
@@ -1209,7 +1240,7 @@ def _read_tool_target(
             case "Bash":
                 return "Bash", _extract_bash_command(header, body)
             case "Write" | "Edit" as tool:
-                return tool, next((s.strip() for s in header if s.strip()), None)
+                return tool, _header_path(header)
             case "NotebookEdit":
                 path = next(
                     (

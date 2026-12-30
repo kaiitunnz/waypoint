@@ -1,0 +1,50 @@
+
+           [1mClaude Code
+[0m[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [38;5;248mv2.1.358
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248mAPI Usage Billing
+[39m           [38;5;248m/…/probe/rep
+
+
+[48;5;236m❯ [38;5;231mgo:plan-nofile[39m            
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;153m[49m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m   [1m[38;5;153mExit plan mode?
+
+[0m   Claude wants to exit
+   plan mode
+
+   [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes, and switch 
+[39m        [38;5;153mto [1mdefault (ask 
+[0m        [1m[38;5;153meach time)[0m[38;5;153m for 
+[39m        [38;5;153mthis session[39m      
+     [38;5;248m2. [39mNo                  
+
+   [38;5;248menter to confirm · esc[39m   
+   [38;5;248mto cancel[39m              

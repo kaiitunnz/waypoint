@@ -2010,3 +2010,108 @@ def test_a_draft_quoting_the_auto_mode_popup_is_no_popup() -> None:
     )
     assert classify(screen) is PaneScreen.OTHER
     assert shows_blocking_dialog(screen) is False
+
+
+# Dialogs captured from Claude Code 2.1.358 on panes 28 and 40 columns wide, which
+# wrap their questions, footers, paths and option labels.
+@pytest.mark.parametrize(
+    "fixture, tool",
+    [
+        ("approval_bash_28cols_2_1_358.txt", "Bash"),
+        ("approval_edit_28cols_2_1_358.txt", "Edit"),
+        ("approval_write_40cols_2_1_358.txt", "Write"),
+        ("approval_overwrite_28cols_2_1_358.txt", "Write"),
+        ("approval_fetch_28cols_2_1_358.txt", "WebFetch"),
+    ],
+)
+def test_parses_a_narrow_approval_dialog(fixture: str, tool: str) -> None:
+    dialog = parse_approval(_load(fixture))
+
+    assert dialog is not None and dialog.matchable
+    assert dialog.tool_name == tool
+    assert dialog.approve_option is not None and dialog.approve_option.number == 1
+    assert dialog.decline_option is not None
+
+
+@pytest.mark.parametrize(
+    "fixture, path",
+    [
+        ("approval_edit_28cols_2_1_358.txt", "notes_with_a_long_name.txt"),
+        ("approval_write_40cols_2_1_358.txt", "fresh_with_a_long_name.txt"),
+    ],
+)
+def test_a_path_wrapped_over_bars_reads_whole(fixture: str, path: str) -> None:
+    dialog = parse_approval(_load(fixture))
+
+    assert dialog is not None
+    assert dialog.target == (
+        "a_very_long_directory_name_indeed/another_quite_long_directory_name/"
+        f"yet_more/{path}"
+    )
+
+
+def test_parses_a_narrow_plan_dialog() -> None:
+    dialog = parse_plan_dialog(_load("plan_approval_28cols_2_1_358.txt"))
+
+    assert dialog is not None and not dialog.exit_only
+    assert dialog.plan_path == "…ent-cake.md" and dialog.path_elided
+    assert dialog.auto_option is not None and dialog.auto_option.number == 1
+    assert dialog.manual_option is not None and dialog.manual_option.number == 2
+
+
+def test_labels_wrapped_to_a_word_still_tell_the_plan_options_apart() -> None:
+    screen = "\n".join(
+        [
+            "   Would you like to",
+            "   proceed?",
+            "",
+            "   ❯ 1. Yes,",
+            "        and use",
+            "        auto",
+            "        mode",
+            "     2. Yes,",
+            "        manually",
+            "        approve",
+            "     3. Tell Claude",
+            "        what to change",
+            "        shift+tab to",
+            "        approve with",
+            "        this feedback",
+            "",
+            "   ctrl+g to edit in Vim",
+        ]
+    )
+
+    dialog = parse_plan_dialog(screen)
+
+    assert dialog is not None
+    assert dialog.auto_option is not None and dialog.auto_option.number == 1
+    assert dialog.manual_option is not None and dialog.manual_option.number == 2
+
+
+@pytest.mark.parametrize(
+    "fixture", ["exit_plan_28cols_2_1_358.txt", "exit_plan_40cols_2_1_358.txt"]
+)
+def test_parses_the_exit_plan_mode_dialog(fixture: str) -> None:
+    screen = _load(fixture)
+    assert classify(screen) is PaneScreen.PLAN
+
+    dialog = parse_plan_dialog(screen)
+
+    assert dialog is not None and dialog.exit_only and dialog.plan_path is None
+    assert dialog.manual_option is not None and dialog.manual_option.number == 1
+    assert dialog.auto_option is None
+
+
+def test_an_exit_plan_dialog_quoted_above_a_composer_is_not_one() -> None:
+    screen = _load("exit_plan_40cols_2_1_358.txt") + _load("ready.txt")
+
+    assert classify(screen) is not PaneScreen.PLAN
+    assert parse_plan_dialog(screen) is None
+
+
+def test_a_request_waiting_above_typed_text_is_no_dialog() -> None:
+    screen = _load("approval_waiting_over_composer_2_1_358.txt")
+
+    assert classify(screen) is PaneScreen.OTHER
+    assert composer_drawn(screen) and not composer_is_empty(screen)

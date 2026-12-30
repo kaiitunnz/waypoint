@@ -1,0 +1,50 @@
+
+[38;5;248m  ⎿  /plan to preview[39m 
+[38;5;153m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m   [1m[38;5;153mReady to code?[0m  
+   [38;5;248mHere is Claude's plan:[39m   
+                       
+  [38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m   [1;3;4mProbe plan
+
+[0m   - step one
+   - step two 
+  [38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[39m  [38;5;153m────────────────────────
+[39m   Would you like to
+   proceed?
+
+   [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes, and use auto
+[39m        [38;5;153mmode
+[39m     [38;5;248m2. [39mYes, manually
+        approve edits
+     [38;5;248m3. Tell Claude what 
+[39m        [38;5;248mto change
+[39m        [38;5;248mshift+tab to 
+[39m        [38;5;248mapprove with this
+[39m        [38;5;248mfeedback[39m          
+
+   [38;5;248mctrl+g to edit in Vim 
+[39m   [38;5;248m· …ent-cake.md · esc [39m    
+   [38;5;248mto cancel[39m              

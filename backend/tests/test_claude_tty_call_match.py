@@ -6,7 +6,11 @@ from typing import Any
 import pytest
 
 from claude_tty_transcripts import FETCH_INPUT, FIXTURES, SUBAGENT_COMMAND
-from waypoint.backends.claude_tty.call_match import match_call, match_plan_call
+from waypoint.backends.claude_tty.call_match import (
+    match_call,
+    match_exit_plan_call,
+    match_plan_call,
+)
 from waypoint.backends.claude_tty.pane_dialog import ApprovalDialog, parse_approval
 from waypoint.backends.claude_tty.pending_calls import PendingCall
 
@@ -846,3 +850,87 @@ def test_plan_call_rejects_a_path_that_is_not_its_own(
 def test_plan_path_cut_short_names_no_call_when_two_fit() -> None:
     other = _plan_call("/home/probe/.claude-b/plans/make-a-plan-0000.md", "p2")
     assert match_plan_call([_plan_call(), other], "…ke-a-plan-0000.md") is None
+
+
+# The folder the 2.1.358 captures on narrow panes ran in.
+NARROW_CWD = "/tmp/probe/sample/workspace/project/rep"
+_LONG = (
+    f"{NARROW_CWD}/a_very_long_directory_name_indeed/"
+    "another_quite_long_directory_name/yet_more"
+)
+SHOWN_NARROW: list[tuple[str, str, dict[str, Any]]] = [
+    (
+        "approval_bash_28cols_2_1_358.txt",
+        "Bash",
+        {"command": f"touch {NARROW_CWD}/made-bash", "description": "Make a file"},
+    ),
+    (
+        "approval_edit_28cols_2_1_358.txt",
+        "Edit",
+        {
+            "file_path": f"{_LONG}/notes_with_a_long_name.txt",
+            "old_string": "two",
+            "new_string": "TWO",
+        },
+    ),
+    (
+        "approval_write_40cols_2_1_358.txt",
+        "Write",
+        {
+            "file_path": f"{_LONG}/fresh_with_a_long_name.txt",
+            "content": "alpha\nbeta\n",
+        },
+    ),
+    (
+        "approval_overwrite_28cols_2_1_358.txt",
+        "Write",
+        {"file_path": f"{NARROW_CWD}/notes.txt", "content": "one\nthree\n"},
+    ),
+    (
+        "approval_fetch_28cols_2_1_358.txt",
+        "WebFetch",
+        {"url": "https://example.com/probe", "prompt": "Summarise"},
+    ),
+]
+
+
+@pytest.mark.parametrize("fixture, name, tool_input", SHOWN_NARROW)
+def test_a_narrow_dialog_matches_the_call_it_shows(
+    fixture: str, name: str, tool_input: dict[str, Any]
+) -> None:
+    call = PendingCall("t1", name, tool_input, NARROW_CWD)
+
+    assert match_call(_dialog(fixture), [call]) is call
+
+
+def _plan(name: str | None, tool_use_id: str, made_at: float) -> PendingCall:
+    tool_input = {"planFilePath": name} if name else {}
+    return PendingCall(tool_use_id, "ExitPlanMode", tool_input, made_at=made_at)
+
+
+def test_several_requests_for_one_plan_file_name_the_newest() -> None:
+    first = _plan("/h/.claude/plans/a.md", "first", 1.0)
+    second = _plan("/h/.claude/plans/a.md", "second", 2.0)
+
+    assert match_plan_call([second, first], "/h/.claude/plans/a.md") is second
+
+
+def test_a_cut_path_two_plan_files_could_be_names_neither() -> None:
+    calls = [
+        _plan("/h/one/.claude/plans/a.md", "one", 1.0),
+        _plan("/h/two/.claude/plans/a.md", "two", 2.0),
+    ]
+
+    assert match_plan_call(calls, "…/plans/a.md") is None
+
+
+def test_the_exit_plan_mode_dialog_is_about_the_newest_plan_without_a_file() -> None:
+    calls = [
+        _plan("/h/.claude/plans/a.md", "with-file", 3.0),
+        _plan(None, "old", 1.0),
+        _plan(None, "new", 2.0),
+    ]
+
+    assert match_exit_plan_call(calls) is calls[2]
+    assert match_exit_plan_call(calls, excluded={"new"}) is calls[1]
+    assert match_exit_plan_call(calls[:1]) is None

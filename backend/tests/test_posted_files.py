@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 from claude_tty_transcripts import FedSource, jsonl, use
+from cli_harness import run_cli
 from cli_output import error_text
 from picture_files import picture
 from waypoint import attachments as attachments_module
@@ -29,8 +29,6 @@ from waypoint.backends.claude_tty.plugin import (
 )
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.backends.opencode.plugin import OpenCodePlugin
-from waypoint.cli import app as cli_app
-from waypoint.client import WaypointClient
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import EventRecord, SessionRecord, SessionSource, SessionStatus
 from waypoint.settings import Settings
@@ -764,20 +762,14 @@ def _run_cli(
     *args: str,
     env: dict[str, str] | None = None,
 ) -> Any:
-    def client(settings: Settings, **_: object) -> WaypointClient:
-        http = httpx.Client(
-            transport=httpx.MockTransport(server.handler), base_url="http://t"
-        )
-        return WaypointClient(settings, token="t", client=http)
-
-    monkeypatch.setattr("waypoint.cli.WaypointClient", client)
-    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
-    for name, value in (env or {}).items():
-        monkeypatch.setenv(name, value)
-    config = tmp_path / "waypoint.yaml"
-    config.write_text(f"data_dir: {tmp_path / 'cli-data'}\n")
-    return CliRunner().invoke(
-        cli_app, ["--config", str(config), "sessions", "post-files", *args]
+    return run_cli(
+        tmp_path,
+        monkeypatch,
+        server.handler,
+        "sessions",
+        "post-files",
+        *args,
+        env=env,
     )
 
 

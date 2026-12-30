@@ -7,11 +7,9 @@ from typing import Any, get_args, get_type_hints
 import httpx
 import pytest
 import typer
-from typer.testing import CliRunner
 
+from cli_harness import run_cli
 from waypoint.cli import app
-from waypoint.client import WaypointClient
-from waypoint.settings import Settings
 
 _SHELL = {"OPENCODE_SESSION_ID": "ses_root"}
 
@@ -39,18 +37,7 @@ def _run(
     env: dict[str, str],
 ) -> _Server:
     server = _Server()
-
-    def client(settings: Settings, **_: object) -> WaypointClient:
-        http = httpx.Client(
-            transport=httpx.MockTransport(server.handler), base_url="http://t"
-        )
-        return WaypointClient(settings, token="t", client=http)
-
-    monkeypatch.setattr("waypoint.cli.WaypointClient", client)
-    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
-    config = tmp_path / "waypoint.yaml"
-    config.write_text(f"data_dir: {tmp_path / 'data'}\n")
-    result = CliRunner().invoke(app, ["--config", str(config), *args], env=env)
+    result = run_cli(tmp_path, monkeypatch, server.handler, *args, env=env)
     assert result.exit_code == 0, result.output
     return server
 

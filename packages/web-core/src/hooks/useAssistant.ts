@@ -25,6 +25,7 @@ export interface Assistant extends Pick<AssistantStore, "refresh" | "reset" | "a
 export function useAssistant({ host, token, onAuthFailure, sessions = null }: UseAssistantParams): Assistant {
   const store = useMemo(() => new AssistantStore(host, token, onAuthFailure), [host, token, onAuthFailure]);
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);
+  useEffect(() => store.connect(), [store]);
   useEffect(() => {
     if (host && token) void store.load();
   }, [store, host, token]);

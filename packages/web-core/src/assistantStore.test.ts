@@ -255,6 +255,55 @@ describe("lifecycle calls that overlap", () => {
   });
 });
 
+describe("a store whose page is gone", () => {
+  it("reports no late auth failure", async () => {
+    const { store: assistant, onAuthFailure } = await loaded("a1", "gone-auth");
+    const close = assistant.connect();
+    const fail: ((error: Error) => void)[] = [];
+    const rejects = () => new Promise<never>((_, reject) => fail.push(reject));
+    vi.mocked(fetchMe).mockImplementationOnce(rejects);
+    vi.mocked(resetAssistant).mockImplementationOnce(rejects);
+    vi.mocked(fetchBackendThreads).mockImplementationOnce(rejects);
+    const reading = assistant.refresh();
+    const resetting = assistant.reset();
+    const listing = assistant.listThreads("codex", null);
+    close();
+    fail.forEach((reject) => reject(authError()));
+    await reading;
+    await expect(resetting).resolves.toBeNull();
+    await expect(listing).rejects.toThrow("signed out");
+    expect(onAuthFailure).not.toHaveBeenCalled();
+  });
+
+  it("sets nothing from a late answer", async () => {
+    const { store: assistant } = await loaded("a1", "gone-answer");
+    const close = assistant.connect();
+    let read: (value: MeResponse) => void = () => undefined;
+    vi.mocked(fetchMe).mockReturnValueOnce(new Promise<MeResponse>((resolve) => (read = resolve)));
+    const answer = hold("reset");
+    const reading = assistant.refresh();
+    const resetting = assistant.reset();
+    const seen = vi.fn();
+    assistant.subscribe(seen);
+    close();
+    read(me(summary("a2")));
+    answer("a2");
+    await reading;
+    await resetting;
+    expect(seen).not.toHaveBeenCalled();
+    expect(assistant.getState().assistant?.session_id).toBe("a1");
+  });
+
+  it("is heard again once connected again, as on a double mount", async () => {
+    const { store: assistant } = store();
+    assistant.connect()();
+    assistant.connect();
+    vi.mocked(fetchMe).mockResolvedValueOnce(me(summary("a1")));
+    await assistant.load();
+    expect(assistant.getState().load).toBe("ready");
+  });
+});
+
 describe("a late lifecycle answer", () => {
   it("does not leave the page on the conversation the list has moved from", async () => {
     const { store: assistant } = await loaded("a1", "late");

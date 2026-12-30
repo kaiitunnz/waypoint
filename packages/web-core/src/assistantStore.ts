@@ -34,6 +34,8 @@ export class AssistantStore implements AssistantThreadCalls {
   private adoptions = 0;
   // The last disagreement between the list and the summary that was followed up.
   private followed = "";
+  // A store whose page is gone sets nothing, and a late sign-out answer must not end a newer login.
+  private closed = false;
 
   constructor(
     private readonly host: string,
@@ -43,6 +45,14 @@ export class AssistantStore implements AssistantThreadCalls {
 
   getState = (): AssistantState => this.state;
 
+  // Returns what closes it again. React runs an effect, its cleanup and the effect again in development.
+  connect = (): (() => void) => {
+    this.closed = false;
+    return () => {
+      this.closed = true;
+    };
+  };
+
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => {
@@ -51,6 +61,7 @@ export class AssistantStore implements AssistantThreadCalls {
   };
 
   private set(next: AssistantState) {
+    if (this.closed) return;
     const replacement = replacements.get(this.host);
     if (replacement && next.assistant && next.assistant.session_id !== replacement.from) replacements.delete(this.host);
     this.state = next;
@@ -67,7 +78,7 @@ export class AssistantStore implements AssistantThreadCalls {
     const reading = ++this.reads;
     const adopted = this.adoptions;
     if (!quiet) this.set({ ...this.state, load: "loading" });
-    const stale = () => reading !== this.reads || adopted !== this.adoptions;
+    const stale = () => this.closed || reading !== this.reads || adopted !== this.adoptions;
     try {
       const me = await fetchMe(this.host, this.token);
       if (stale()) return;
@@ -95,6 +106,10 @@ export class AssistantStore implements AssistantThreadCalls {
     if (assistantMoved(current, rows)) void this.refresh();
   };
 
+  private signedOut() {
+    if (!this.closed) this.onAuthFailure();
+  }
+
   // Adopts the summary a lifecycle call returns. An auth failure answers null; any other is thrown, as is a
   // call that has to wait.
   private async act(call: LifecycleCall, run: () => Promise<AssistantSummary>): Promise<AssistantSummary | null> {
@@ -112,7 +127,7 @@ export class AssistantStore implements AssistantThreadCalls {
       return assistant;
     } catch (error) {
       if (isAuthError(error)) {
-        this.onAuthFailure();
+        this.signedOut();
         return null;
       }
       throw error;
@@ -132,7 +147,7 @@ export class AssistantStore implements AssistantThreadCalls {
       const threads = await fetchBackendThreads<BackendThreadSummary>(this.host, this.token, backend, { accountProfileId });
       return threads.map(assistantThreadOption);
     } catch (error) {
-      if (isAuthError(error)) this.onAuthFailure();
+      if (isAuthError(error)) this.signedOut();
       throw error;
     }
   };

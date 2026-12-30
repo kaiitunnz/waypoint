@@ -67,6 +67,7 @@ class RemoteRead:
     size: int
     device: int
     inode: int
+    mtime_ns: int = 0
 
     @property
     def identity(self) -> tuple[int, int]:
@@ -228,11 +229,13 @@ class RemoteTranscriptFilesystem:
         size = result.get("size")
         device = result.get("device")
         inode = result.get("inode")
+        mtime_ns = result.get("mtime_ns")
         data_b64 = result.get("data_b64")
         if (
             not isinstance(size, int)
             or not isinstance(device, int)
             or not isinstance(inode, int)
+            or not isinstance(mtime_ns, int)
             or not isinstance(data_b64, str)
         ):
             return None
@@ -240,7 +243,13 @@ class RemoteTranscriptFilesystem:
             data = base64.b64decode(data_b64, validate=True)
         except (binascii.Error, ValueError):
             return None
-        return RemoteRead(data=data[:limit], size=size, device=device, inode=inode)
+        return RemoteRead(
+            data=data[:limit],
+            size=size,
+            device=device,
+            inode=inode,
+            mtime_ns=mtime_ns,
+        )
 
     # -- mutating ops: raise on any failure, transport or remote
 

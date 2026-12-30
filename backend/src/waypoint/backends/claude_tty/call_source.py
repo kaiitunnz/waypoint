@@ -2,16 +2,18 @@
 
 :class:`CombinedCalls` reads the transcripts' pending calls and the permission
 hook's filed requests as one set of candidates, and ``call_match`` names a call
-only when every candidate the dialog fits is the same call, so a request and a
-record that disagree while both fit leave the dialog unnamed. The hook's folder
-is the session user's to write, as its transcripts are: a forged request beside
-the real one makes the two disagree.
+only when every candidate the dialog fits is the same call. Only a filed request
+confirms the ask it is named for (:attr:`PendingCall.filed`): the transcripts
+can name a call, disagree with a request, give it its id and tell that it was
+answered. The hook's folder is the session user's to write, as its transcripts
+are: a forged request beside the real one makes the two disagree.
 """
 
 import threading
 from collections import deque
 from collections.abc import Container
 from dataclasses import replace
+from functools import cache
 from typing import NamedTuple, Protocol
 
 from waypoint.backends.claude_tty.hook_calls import HookCalls
@@ -116,8 +118,11 @@ class CombinedCalls:
         self, agent: str | None, excluded: Container[str] = ()
     ) -> list[PendingCall]:
         self.flush()
-        records = self._transcript.candidates(agent)
-        filed = self._hooks.pending(agent)
+        # One listing for both sources, made when either first asks. The hook's
+        # requests are read first, so it is no older than they are.
+        subagents = cache(self._transcript.list_subagents)
+        filed = self._hooks.pending(agent, subagents)
+        records = self._transcript.candidates(agent, subagents)
         with self._lock:
             self._readable = records is not None and filed is not None
             records = [

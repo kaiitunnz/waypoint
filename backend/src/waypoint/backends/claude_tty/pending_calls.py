@@ -14,7 +14,11 @@ from datetime import datetime
 from typing import Any
 
 from waypoint.backends.claude_code.normalize import iter_content_blocks
-from waypoint.backends.claude_tty.byte_source import TranscriptTreeReader
+from waypoint.backends.claude_tty.byte_source import (
+    SubagentListing,
+    SubagentTranscript,
+    TranscriptTreeReader,
+)
 
 # What is first read of a transcript. A pending call's own record has to fit in it.
 _FIRST_WINDOW = 4 * 1024 * 1024
@@ -46,6 +50,12 @@ class PendingCall:
     def key(self) -> str:
         """What the call is known by from the first time it is seen."""
         return self.request_file or self.tool_use_id or ""
+
+    @property
+    def filed(self) -> bool:
+        """Whether Claude's hook filed the request. Only a filed one confirms an
+        ask: a transcript record can be of another call than the one asking."""
+        return self.request_file is not None
 
     def known_as(self, ids: Container[str]) -> bool:
         """Whether either of the call's names is in ``ids``."""
@@ -209,23 +219,30 @@ class TranscriptCalls:
         # A poll and a reply's check can look at once, each from its own thread.
         self._lock = threading.Lock()
 
-    def candidates(self, agent: str | None) -> list[PendingCall] | None:
+    def list_subagents(self) -> list[SubagentTranscript] | None:
+        return self._reader.list_subagents()
+
+    def candidates(
+        self, agent: str | None, subagents: SubagentListing | None = None
+    ) -> list[PendingCall] | None:
         """The transcripts' pending calls of ``agent``, oldest first; None when
-        they can't all be read."""
+        they can't all be read. ``subagents`` lists them where the caller has."""
         with self._lock:
-            calls = self._pending(agent)
+            calls = self._pending(agent, subagents or self.list_subagents)
         if not calls:
             return calls
         home = self._reader.home_dir()
         return [replace(call, home=home) for call in calls]
 
-    def _pending(self, agent: str | None) -> list[PendingCall] | None:
+    def _pending(
+        self, agent: str | None, list_subagents: SubagentListing
+    ) -> list[PendingCall] | None:
         if agent is None:
             path = self._reader.transcript_file()
             if path is None or not self._main.read(self._reader, path):
                 return None
             return self._main.calls
-        if (subagents := self._reader.list_subagents()) is None:
+        if (subagents := list_subagents()) is None:
             return None
         calls: list[PendingCall] = []
         for subagent in subagents:

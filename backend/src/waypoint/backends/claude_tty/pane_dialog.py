@@ -157,6 +157,8 @@ _DASHED_RULE_RE = re.compile(r"[╌─]{20,}")
 # The hint a heading line ends with, right-aligned, where the footer has no room
 # for it.
 _REPORT_HINT_RE = re.compile(rf"\s{{2,}}{re.escape(_HINT_REPORT)}\s*$", re.I)
+# "1 of 2", right-aligned on a heading line while more requests wait.
+_COUNTER_RE = re.compile(r"\s{2,}\d+ of \d+\s*$")
 # Where a subagent's suffix starts on the heading line, and the suffix whole.
 _AGENT_MARK_RE = re.compile(r"(?<= )·(?= from\b|$)")
 _AGENT_SUFFIX_RE = re.compile(r"· from the (.+?) agent")
@@ -174,6 +176,14 @@ _AUTO_MODE_TIP = (
 )
 # The indent of an option's wrapped label or description.
 _OPTION_DETAIL_INDENT = " " * 5
+# Characters with no column of their own: marks on the character before, and
+# format characters.
+_ZERO_WIDTH_CATEGORIES = frozenset({"Mn", "Me", "Cf"})
+# The skin tones an emoji takes.
+_EMOJI_MODIFIERS = range(0x1F3FB, 0x1F400)
+_ZERO_WIDTH_JOINER = "\u200d"
+# The columns a dialog can leave clear at the right where it wraps prose.
+_PROSE_MARGIN = 4
 
 
 def digest(data: str | bytes) -> str:
@@ -247,15 +257,20 @@ def unboxed(line: str) -> str:
 
 
 def columns(text: str) -> int:
-    """The terminal columns ``text`` takes."""
-    return sum(
-        (
-            2
-            if unicodedata.east_asian_width(char) in "WF"
-            else 0 if unicodedata.combining(char) else 1
-        )
-        for char in text
-    )
+    """The terminal columns ``text`` takes, erring low: a row counted wider than
+    drawn reads as full, and is joined to the next without its space."""
+    total, previous = 0, ""
+    for char in text:
+        category = unicodedata.category(char)
+        # An emoji joined to the one before is drawn as part of it.
+        if not (
+            category in _ZERO_WIDTH_CATEGORIES
+            or ord(char) in _EMOJI_MODIFIERS
+            or (previous == _ZERO_WIDTH_JOINER and category == "So")
+        ):
+            total += 2 if unicodedata.east_asian_width(char) in "WF" else 1
+        previous = char
+    return total
 
 
 def wraps(line: str, below: str, width: int) -> bool:
@@ -263,6 +278,31 @@ def wraps(line: str, below: str, width: int) -> bool:
     its first word did not fit."""
     words = unboxed(below).split()
     return bool(words) and columns(line.rstrip()) + 1 + columns(words[0]) >= width
+
+
+def unwrapped(rows: Iterable[str], width: int) -> list[str]:
+    """A dialog's ``rows`` as the lines of prose it wrapped, without their bars:
+    a row goes on in the next where that one's first word did not fit, and is all
+    barred or all not."""
+    lines: list[str] = []
+    above: str | None = None
+    for row in rows:
+        if not (text := unboxed(row).strip()):
+            above = None
+            continue
+        if (
+            above is not None
+            and (unboxed(above) == above) == (unboxed(row) == row)
+            and width
+            and wraps(above, row, width - _PROSE_MARGIN)
+        ):
+            # A row filled to the pane's edge cut its word in two.
+            cut = columns(above.rstrip()) >= width - 1
+            lines[-1] += ("" if cut else " ") + text
+        else:
+            lines.append(text)
+        above = row
+    return lines
 
 
 @dataclass
@@ -314,7 +354,7 @@ class ApprovalDialog:
                     rows[-1] = rows[-1].removesuffix(")")
                 return rows
             case "NotebookEdit":
-                return [unboxed(line) for line in _notebook_path_rows(self.header)]
+                return [unboxed(line) for line in notebook_path_rows(self.header)]
             case _:
                 return [unboxed(line) for line in self.header]
 
@@ -1118,6 +1158,7 @@ def _read_heading(lines: list[str], start: int) -> tuple[str, str | None, int, b
     without one is the call's, which the model wrote.
     """
     first = _REPORT_HINT_RE.sub("", lines[start]).rstrip()
+    first = _COUNTER_RE.sub("", first)
     if (mark := _AGENT_MARK_RE.search(first)) is None:
         below = lines[start + 1].strip() if start + 1 < len(lines) else ""
         # A suffix on a line of its own is no known layout.
@@ -1251,7 +1292,7 @@ def _header_path(header: list[str]) -> str | None:
     return joined([unboxed(r) for r in takewhile(lambda r: unboxed(r) != r, rows)])
 
 
-def _notebook_path_rows(header: list[str]) -> list[str]:
+def notebook_path_rows(header: list[str]) -> list[str]:
     """The header rows above the last that reads as the change made: a folder's
     name can read as one too."""
     return header[: _last_index(header, _NOTEBOOK_CHANGE_RE.match)]
@@ -1273,7 +1314,7 @@ def _read_tool_target(
             case "Write" | "Edit" as tool:
                 return tool, _header_path(header)
             case "NotebookEdit":
-                return "NotebookEdit", joined(_notebook_path_rows(header))
+                return "NotebookEdit", joined(notebook_path_rows(header))
             case "Read":
                 call = joined(body or [])
                 return "Read", call.removeprefix("Read(").removesuffix(")")

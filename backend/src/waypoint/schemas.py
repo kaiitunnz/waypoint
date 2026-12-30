@@ -1452,6 +1452,8 @@ class PendingAskApproval(BaseModel):
     subagent: str | None = None
     # The agent's description of the call.
     summary: str | None = None
+    # What the agent's prompt says besides the call, such as why it asks.
+    dialog_notes: list[str] | None = None
 
 
 class PendingAskPlan(BaseModel):

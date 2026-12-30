@@ -8,7 +8,11 @@ from typing import Any, NamedTuple
 
 from waypoint.backends.claude_code.edit_preview import EDIT_TOOLS, edit_preview
 from waypoint.backends.claude_tty import pane_dialog
-from waypoint.backends.claude_tty.byte_source import Absent, TranscriptTreeReader
+from waypoint.backends.claude_tty.byte_source import (
+    Absent,
+    FileStamp,
+    TranscriptTreeReader,
+)
 from waypoint.backends.claude_tty.pending_calls import PendingCall
 from waypoint.backends.diff_preview import DEFAULT_MAX_FILE_BYTES
 
@@ -23,6 +27,8 @@ class DiffBasis(NamedTuple):
     path: str
     # A digest of its bytes then; None when it wasn't there.
     digest: str | None
+    # Its stamp from before they were read; None when it couldn't be asked.
+    stamp: FileStamp | None = None
 
 
 def expand_home(reader: TranscriptTreeReader, path: str | None) -> str | None:
@@ -66,6 +72,7 @@ def read_diff(
         if not call.cwd:
             return None, None
         target = posixpath.join(call.cwd, path)
+    stamp = reader.file_stamp(target)
     data = reader.read_whole(target, DEFAULT_MAX_FILE_BYTES)
     if data is Absent.ABSENT:
         # Only a new file has no old text; anything else was read wrong.
@@ -80,14 +87,30 @@ def read_diff(
         return None, None
     return (
         edit_preview(call.name, call.input, path, text.replace("\r\n", "\n")),
-        DiffBasis(target, pane_dialog.digest(data)),
+        DiffBasis(target, pane_dialog.digest(data), stamp),
     )
 
 
-def file_changed(reader: TranscriptTreeReader, basis: DiffBasis | None) -> bool | None:
+def file_changed(
+    reader: TranscriptTreeReader,
+    basis: DiffBasis | None,
+    *,
+    trust_stamp: bool = False,
+) -> bool | None:
     """Whether the file behind a card's diff has changed; None when it can't be
-    read now."""
+    read now.
+
+    With ``trust_stamp``, a file whose size and modification time are those of
+    the diff's is taken as unchanged without reading it. Anyone who can write the
+    file can restore both, so a reply's check reads it.
+    """
     if basis is None:
+        return False
+    if (
+        trust_stamp
+        and basis.stamp is not None
+        and reader.file_stamp(basis.path) == basis.stamp
+    ):
         return False
     data = reader.read_whole(basis.path, DEFAULT_MAX_FILE_BYTES)
     if data is None:

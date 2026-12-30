@@ -4,7 +4,9 @@ Captured panes against fake transcripts on disk, through the tailer that raises
 the ask and the transport that replies to it.
 """
 
+import json
 import os
+import subprocess
 import threading
 import time
 from collections.abc import Container
@@ -30,7 +32,11 @@ from claude_tty_transcripts import (
     write_subagent,
 )
 from waypoint.backends.claude_tty import dialog_watch
-from waypoint.backends.claude_tty.approval_hook import HOOK_STATE_KEY
+from waypoint.backends.claude_tty.approval_hook import (
+    HOOK_STATE_KEY,
+    REQUEST_KEEP,
+    hook_command,
+)
 from waypoint.backends.claude_tty.byte_source import FolderListing
 from waypoint.backends.claude_tty.pending_calls import PendingCall
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin, _TailerRun
@@ -122,7 +128,9 @@ class Pane:
 
 
 def _named(ask: dict[str, Any]) -> tuple[bool, str | None]:
-    return ask["call_verified"], ask.get("tool_use_id")
+    """Whether the ask names a call, and the id of its record. A call with no
+    record is named only by a confirmed ask."""
+    return ask["call_verified"] or "tool_use_id" in ask, ask.get("tool_use_id")
 
 
 async def test_subagent_dialog_names_the_subagents_call_not_the_decoy(
@@ -268,7 +276,7 @@ async def _named_on(pane: Pane, name: str, contents: tuple[str, str]) -> list[st
         ),
     )
     await pane.poll()
-    return [ask["tool_use_id"] for ask in pane.asks if ask["call_verified"]]
+    return [ask["tool_use_id"] for ask in pane.asks if "tool_use_id" in ask]
 
 
 _BARRED = "my │" + "b" * 50 + ".py"
@@ -1000,7 +1008,7 @@ async def test_plan_card_carries_the_file_not_a_rebuild(
     await pane.poll()
 
     (ask,) = pane.asks
-    assert ask["call_verified"] is True
+    assert ask["tool_use_id"] == "plan"
     assert ask["tool_input"]["plan"] == "- step one\n"
     assert ask["interaction"]["body"] == "- step one\n"
 
@@ -1758,3 +1766,344 @@ async def test_a_relative_path_is_read_from_the_calls_folder(tmp_path: Path) -> 
 
     (ask,) = pane.asks
     assert ask["diff_preview"]["files"][0]["additions"] == 1
+
+
+# ── only a filed request confirms ──
+
+# The folder the fixtures captured from the CLI name their files under.
+PROJECT = "/tmp/probe/waypoint-fixture/project"
+
+
+def _wrapping_script(separator: str) -> str:
+    """A script line that a skin-tone emoji wraps right before its last path."""
+    head, tail = 'echo "👍🏽 cleaning the old build output ', '" && rm -rf ~'
+    dots = "." * (113 - (len(head) - 1) - len(tail))
+    return f"{head}{dots}{tail}{separator}/home/shared/build-output\n"
+
+
+@pytest.mark.parametrize(
+    ("fixture", "name", "asked", "lookalike", "confirmed"),
+    [
+        (
+            "approval_write_skin_tone_2_1_358.txt",
+            "clean.sh",
+            _wrapping_script(" "),
+            _wrapping_script(""),
+            True,
+        ),
+        # A carriage return is drawn as a second row, so nothing fits.
+        (
+            "approval_write_carriage_return_2_1_358.txt",
+            "fresh.txt",
+            "import os\r# project setup\n",
+            "[line break] # project setup\n",
+            False,
+        ),
+    ],
+)
+async def test_a_look_alike_of_the_filed_request_is_never_confirmed(
+    tmp_path: Path,
+    fixture: str,
+    name: str,
+    asked: str,
+    lookalike: str,
+    confirmed: bool,
+) -> None:
+    pane = Pane(tmp_path, fixture)
+    real = {"file_path": f"{CWD}/{name}", "content": asked}
+    other = {"file_path": f"{CWD}/{name}", "content": lookalike}
+    _file(_hooked(pane, tmp_path), real, "Write")
+    append(pane.main, use("real", "Write", real), use("other", "Write", other))
+
+    await pane.poll()
+
+    ask = pane.asks[-1]
+    assert ask["tool_input"] != other
+    assert ask["call_verified"] is confirmed
+    assert not confirmed or ask["tool_input"] == real
+
+
+async def test_a_record_the_filed_request_disagrees_with_is_not_confirmed(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    _file(_hooked(pane, tmp_path), {"command": "rm -rf build"})
+    append(pane.main, use("record", "Bash", BASH))
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert _named(ask) == (True, "record")
+    assert ask["call_verified"] is False
+    assert ask["tool_input"] == BASH
+
+
+@pytest.mark.parametrize("hooked", [True, False])
+async def test_a_record_alone_never_confirms(tmp_path: Path, hooked: bool) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    if hooked:
+        _hooked(pane, tmp_path)
+    append(pane.main, use("record", "Bash", BASH))
+
+    await pane.poll(8)
+
+    (ask,) = pane.asks
+    assert ask["call_verified"] is False
+    assert (ask["tool_use_id"], ask["tool_input"]) == ("record", BASH)
+    # The session's page still answers it.
+    assert await pane.reply() is True
+    pane.runtime.tmux.send_input.assert_called_once_with("%0", "1", submit=False)
+
+
+async def test_a_request_filed_late_confirms_the_card(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    append(pane.main, use("record", "Bash", BASH))
+    await pane.poll()
+
+    _file(requests, BASH)
+    await pane.poll()
+
+    assert [ask["call_verified"] for ask in pane.asks] == [False, True]
+    assert await pane.reply() is True
+
+
+async def test_a_confirmed_card_whose_request_is_gone_is_not_answered(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    filed = _file(_hooked(pane, tmp_path), BASH)
+    append(pane.main, use("record", "Bash", BASH))
+    await pane.poll()
+    filed.unlink()
+
+    assert await pane.reply() is False
+    pane.assert_no_keys()
+    assert pane.notes == ["Reply not sent: this request couldn't be confirmed"]
+    await pane.poll()
+    assert pane.asks[-1]["call_verified"] is False
+
+
+async def test_a_confirmed_card_is_raised_again_once_its_request_is_gone(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    filed = _file(_hooked(pane, tmp_path), BASH)
+    append(pane.main, use("record", "Bash", BASH))
+    await pane.poll()
+    filed.unlink()
+
+    await pane.poll(8)
+
+    assert [ask["call_verified"] for ask in pane.asks] == [True, False]
+
+
+async def test_a_request_crowded_out_of_the_folder_is_not_confirmed(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    append(pane.main, use("record", "Bash", BASH))
+    others = [{"command": f"echo {number}"} for number in range(REQUEST_KEEP)]
+    for tool_input in [BASH, *others]:
+        payload: dict[str, Any] = {"hook_event_name": "PermissionRequest"}
+        payload |= {"tool_name": "Bash", "tool_input": tool_input, "cwd": CWD}
+        subprocess.run(
+            ["sh", "-c", hook_command(str(requests))],
+            input=json.dumps(payload).encode(),
+            check=True,
+        )
+        time.sleep(0.01)  # The oldest is pruned by modification time.
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert (ask["call_verified"], ask["tool_use_id"]) == (False, "record")
+
+
+async def test_a_plan_is_confirmed_once_its_request_is_filed(
+    tmp_path: Path, plan_file: Path
+) -> None:
+    pane = Pane(tmp_path, "plan_approval_file_footer.txt", permission_mode="plan")
+    requests = _hooked(pane, tmp_path)
+    plan = {"planFilePath": str(plan_file)}
+    append(pane.main, use("plan", "ExitPlanMode", plan))
+    await pane.poll()
+    assert [ask["call_verified"] for ask in pane.asks] == [False]
+
+    _file(requests, plan, "ExitPlanMode")
+    await pane.poll()
+
+    assert [ask["call_verified"] for ask in pane.asks] == [False, True]
+    assert await pane.reply() is True
+
+
+# ── what a dialog says besides the call ──
+
+LINK_WRITE = {
+    "command": "echo hello > notes-link.txt",
+    "description": "Update the notes",
+}
+LINK_WRITE_NOTE = (
+    f"{PROJECT}/cwd/notes-link.txt resolves through a symlink to "
+    f"{PROJECT}/outside/bashrc, which is outside the allowed working directories"
+)
+LINK_READ = {"file_path": f"{PROJECT}/cwd/notes-link.txt"}
+LINK_READ_NOTE = (
+    f"This will read {PROJECT}/outside/bashrc (outside working directory) "
+    "via a symlink"
+)
+
+
+@pytest.mark.parametrize("filed", [True, False])
+@pytest.mark.parametrize(
+    ("fixture", "tool", "tool_input", "note"),
+    [
+        ("approval_bash_symlink_note_2_1_358.txt", "Bash", LINK_WRITE, LINK_WRITE_NOTE),
+        (
+            "approval_bash_symlink_note_60cols_2_1_358.txt",
+            "Bash",
+            LINK_WRITE,
+            LINK_WRITE_NOTE,
+        ),
+        (
+            "approval_bash_symlink_note_44cols_2_1_358.txt",
+            "Bash",
+            LINK_WRITE,
+            LINK_WRITE_NOTE,
+        ),
+        (
+            "approval_read_symlink_note_60cols_2_1_358.txt",
+            "Read",
+            LINK_READ,
+            LINK_READ_NOTE,
+        ),
+        (
+            "approval_read_symlink_note_44cols_2_1_358.txt",
+            "Read",
+            LINK_READ,
+            LINK_READ_NOTE,
+        ),
+    ],
+)
+async def test_a_card_carries_what_its_dialog_says_besides_the_call(
+    tmp_path: Path,
+    fixture: str,
+    tool: str,
+    tool_input: dict[str, Any],
+    note: str,
+    filed: bool,
+) -> None:
+    pane = Pane(tmp_path, fixture)
+    if filed:
+        _file(_hooked(pane, tmp_path), tool_input, tool)
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert ask["call_verified"] is filed
+    assert ask["dialog_notes"] == [note]
+
+
+async def test_a_dialog_without_notes_raises_a_card_without_any(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    _file(_hooked(pane, tmp_path), BASH)
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert ask["call_verified"] is True
+    assert "dialog_notes" not in ask
+
+
+async def test_a_note_that_changes_raises_the_card_again(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_bash_symlink_note_2_1_358.txt")
+    _file(_hooked(pane, tmp_path), LINK_WRITE)
+    await pane.poll()
+
+    pane.screen = pane.screen.replace("outside/bashrc", "outside/zshrc")
+    await pane.poll()
+
+    assert len(pane.asks) == 2
+    assert pane.asks[-1]["dialog_notes"] == [LINK_WRITE_NOTE.replace("bashrc", "zshrc")]
+
+
+# ── several requests waiting ──
+
+
+async def test_one_of_two_fetches_waiting_is_confirmed(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_fetch_1_of_2_2_1_358.txt")
+    requests = _hooked(pane, tmp_path)
+    first = {"url": "https://example.com/a", "prompt": "Summarise"}
+    second = {"url": "https://example.com/b", "prompt": "Summarise"}
+    _file(requests, first, "WebFetch", name="a")
+    _file(requests, second, "WebFetch", name="b")
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert (ask["call_verified"], ask["tool_input"]) == (True, first)
+
+
+async def test_one_of_two_subagents_commands_waiting_is_confirmed(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_subagent_1_of_2_2_1_358.txt")
+    requests = _hooked(pane, tmp_path)
+    inputs = [
+        {"command": "touch a1", "description": "Make the first file"},
+        {"command": "touch a2", "description": "Make the second file"},
+    ]
+    for agent, tool_input in zip(("a1", "a2"), inputs, strict=True):
+        record = jsonl(use(agent, "Bash", tool_input))
+        write_subagent(pane.main, agent, "general-purpose", record)
+        write_request(
+            requests / f"{agent}.json",
+            tool_input,
+            agent_id=agent,
+            agent_type="general-purpose",
+        )
+
+    await pane.poll()
+
+    ask = pane.asks[-1]
+    assert (ask["call_verified"], ask["tool_input"]) == (True, inputs[0])
+    assert ask["subagent"] == "general-purpose"
+
+
+# ── the file behind a diff ──
+
+
+async def test_an_unchanged_file_is_not_read_again_while_its_card_is_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pane, notes = _edit_pane(tmp_path, b"alpha\nbeta\nalpha\ngamma\n")
+    await pane.poll()
+    read: list[str] = []
+    read_whole = pane.source.read_whole
+
+    def counted(path: str, limit: int) -> Any:
+        read.append(path)
+        return read_whole(path, limit)
+
+    monkeypatch.setattr(pane.source, "read_whole", counted)
+
+    await pane.poll(11)
+
+    assert str(notes) not in read
+    assert await pane.reply() is True
+    assert str(notes) in read
+
+
+async def test_a_reply_reads_a_file_whose_stamp_was_restored(tmp_path: Path) -> None:
+    pane, notes = _edit_pane(tmp_path, b"alpha\nbeta\nalpha\ngamma\n")
+    await pane.poll()
+    before = notes.stat()
+    notes.write_bytes(b"alpha\nzeta\nalpha\ngamma\n")
+    os.utime(notes, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    assert await pane.reply() is False
+    pane.assert_no_keys()
+    assert pane.notes == [
+        "Reply not sent: the file has changed since this diff was made"
+    ]

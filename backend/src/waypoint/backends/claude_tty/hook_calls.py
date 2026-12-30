@@ -20,6 +20,7 @@ from waypoint.backends.claude_tty.approval_hook import (
 )
 from waypoint.backends.claude_tty.byte_source import (
     Absent,
+    SubagentListing,
     SubagentTranscript,
     TranscriptTreeReader,
 )
@@ -62,14 +63,19 @@ class HookCalls:
         listing told it; this host's before one."""
         return time.time() + self._offset
 
-    def pending(self, agent: str | None) -> list[PendingCall] | None:
+    def pending(
+        self, agent: str | None, subagents: SubagentListing | None = None
+    ) -> list[PendingCall] | None:
         """The requests waiting from ``agent``, oldest first; None when they
         can't all be read, since a partial set could make one look like the
-        only one. A launch without the hook has none."""
+        only one. A launch without the hook has none. ``subagents`` lists the
+        subagent transcripts where the caller has."""
         with self._lock:
-            return self._pending(agent)
+            return self._pending(agent, subagents or self._reader.list_subagents)
 
-    def _pending(self, agent: str | None) -> list[PendingCall] | None:
+    def _pending(
+        self, agent: str | None, list_subagents: SubagentListing
+    ) -> list[PendingCall] | None:
         if (folder := self._folder()) is None:
             return []
         requests = posixpath.join(folder, REQUESTS_FOLDER)
@@ -103,7 +109,7 @@ class HookCalls:
                 if agent is None:
                     continue
                 if subagents is None:
-                    subagents = self._reader.list_subagents()
+                    subagents = list_subagents()
                 if subagents is None:
                     return None
                 subagent = next(

@@ -15,6 +15,7 @@ Verifies:
 import json
 import time
 from collections.abc import Container
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -104,6 +105,11 @@ class _ScriptedSource(NoTranscriptTree):
         if self._reads:
             return self._reads.pop(0)
         return TranscriptRead(observed=False)
+
+
+def _filed(call: PendingCall) -> PendingCall:
+    """``call`` as the permission hook's request of it names it."""
+    return replace(call, request_file=f"/hook/requests/{call.tool_use_id}.json")
 
 
 class _Calls:
@@ -258,7 +264,7 @@ async def test_stable_plan_dialog_emits_exit_plan_approval(plan_file: Path) -> N
         {"planFilePath": str(plan_file)},
         home=str(plan_file.parents[2]),
     )
-    tailer = _make_tailer(plugin, runtime, calls=_Calls(call))
+    tailer = _make_tailer(plugin, runtime, calls=_Calls(_filed(call)))
 
     await tailer.dialogs.poll()  # tick 1: debounce
     runtime._emit_adapter_event.assert_not_called()
@@ -352,6 +358,7 @@ async def test_auto_hint_dialog_surfaces_command_not_tip(recorded: bool) -> None
             else []
         ),
     )
+    calls.calls = [_filed(call) for call in calls.calls]
     tailer = _make_tailer(plugin, runtime, calls=calls)
     await tailer.dialogs.poll()
     await tailer.dialogs.poll()
@@ -1568,7 +1575,8 @@ async def test_bash_approval_2_1_345_names_its_call() -> None:
     )
 
     meta = runtime._emit_adapter_event.call_args.args[3]
-    assert meta["call_verified"] is True
+    # A record alone names the call without confirming it.
+    assert meta["call_verified"] is False
     assert meta["tool_use_id"] == "tu-bash"
     assert meta["summary"] == "Create probe_subdir directory in work folder"
     assert plugin._pending_approvals["sess-1"].signature == "call:tu-bash"
@@ -1585,7 +1593,8 @@ async def test_fetch_approval_2_1_345_names_its_subagent_call() -> None:
         },
     )
     _, runtime, _ = await _surface_2_1_345(
-        "approval_fetch_subagent_2_1_345.txt", calls=_Calls(call, agent="web-fetch")
+        "approval_fetch_subagent_2_1_345.txt",
+        calls=_Calls(_filed(call), agent="web-fetch"),
     )
 
     meta = runtime._emit_adapter_event.call_args.args[3]
@@ -1611,8 +1620,13 @@ def _plan_call(tmp_path: Path, slug: str) -> PendingCall:
     plan = tmp_path / ".claude" / "plans" / f"{slug}.md"
     plan.parent.mkdir(parents=True)
     plan.write_text("# Plan\n\nAdd hello.txt")
-    return PendingCall(
-        "toolu_plan", "ExitPlanMode", {"planFilePath": str(plan)}, home=str(tmp_path)
+    return _filed(
+        PendingCall(
+            "toolu_plan",
+            "ExitPlanMode",
+            {"planFilePath": str(plan)},
+            home=str(tmp_path),
+        )
     )
 
 

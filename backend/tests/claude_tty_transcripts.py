@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 from waypoint.backends.claude_tty.byte_source import (
     Absent,
     FileChunk,
+    FileStamp,
     FolderListing,
     LocalTranscriptByteSource,
     SubagentTranscript,
@@ -249,6 +250,9 @@ class NoTranscriptTree:
         return None
 
     def list_folder(self, path: str) -> FolderListing | None:
+        return None
+
+    def file_stamp(self, path: str) -> FileStamp | None:
         return None
 
     def read_whole(self, path: str, limit: int) -> bytes | Absent | None:

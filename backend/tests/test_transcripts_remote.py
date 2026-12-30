@@ -517,6 +517,17 @@ def test_remote_read_range_metadata_only_with_zero_limit(
     assert read.size == 10
 
 
+def test_remote_read_range_reports_the_modification_time(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    target = tmp_path / "t.jsonl"
+    target.write_bytes(b"0123456789")
+    fs = RemoteTranscriptFilesystem(_launch_target())
+    read = fs.read_range(str(target), 0, 0)
+    assert isinstance(read, RemoteRead)
+    assert read.mtime_ns == target.stat().st_mtime_ns
+
+
 def test_remote_read_range_offset_past_eof_returns_empty(
     tmp_path: Path, fake_remote: _FakeRemote
 ) -> None:

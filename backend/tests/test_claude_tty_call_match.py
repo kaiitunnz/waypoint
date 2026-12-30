@@ -7,6 +7,7 @@ import pytest
 
 from claude_tty_transcripts import FETCH_INPUT, FIXTURES, SUBAGENT_COMMAND
 from waypoint.backends.claude_tty.call_match import (
+    dialog_notes,
     match_call,
     match_exit_plan_call,
     match_plan_call,
@@ -952,3 +953,131 @@ def test_plan_calls_asking_for_different_things_name_neither() -> None:
     assert match_plan_call([plain, reworded], path) is reworded
     bare = [call("a", 1.0), call("b", 2.0, allowedPrompts=prompts)]
     assert match_exit_plan_call(bare) is None
+
+
+# The captured two-hunk overwrite of a 120-line file, whose hunks pad their line
+# numbers to different widths.
+def _rows(changed: dict[int, str]) -> str:
+    return "".join(f"row {changed.get(i, i)}\n" for i in range(1, 121))
+
+
+@pytest.mark.parametrize(
+    ("changed", "matches"),
+    [
+        ({9: "nine", 101: "hundred-one"}, True),
+        ({9: "nine", 101: "another"}, False),
+        ({9: "nine"}, False),
+    ],
+)
+def test_every_hunk_of_a_diff_is_compared(
+    changed: dict[int, str], matches: bool
+) -> None:
+    dialog = _dialog("approval_overwrite_two_hunk_widths_2_1_358.txt")
+    path = "/tmp/probe/repo/long.txt"
+    call = _call("Write", {"file_path": path, "content": _rows(changed)})
+
+    assert (match_call(dialog, [call]) is not None) is matches
+
+
+@pytest.mark.parametrize(
+    ("fixture", "row", "name", "tool_input"),
+    [
+        (
+            "approval_write.txt",
+            "  1 waypoint-probe",
+            "Write",
+            {"file_path": "/tmp/probe/repo/probe_out.txt", "content": "x\n"},
+        ),
+        (
+            "approval_overwrite.txt",
+            "  1 +replaced",
+            "Write",
+            {"file_path": "/tmp/probe/repo/notes.txt", "content": "x\n"},
+        ),
+        (
+            "approval_edit.txt",
+            " 2 +BETA",
+            "Edit",
+            {
+                "file_path": "/tmp/probe/repo/notes.txt",
+                "old_string": "beta",
+                "new_string": "x",
+            },
+        ),
+    ],
+)
+def test_a_line_number_drawn_twice_matches_nothing(
+    fixture: str, row: str, name: str, tool_input: dict[str, Any]
+) -> None:
+    number = row.split()[0]
+    marker = row.split()[1][0] if row.split()[1][0] == "+" else " "
+    again = f"{row[: row.index(number)]}{number} {marker}x".replace("  x", " x")
+    screen = (FIXTURES / fixture).read_text()
+    assert row in screen
+    dialog = parse_approval(screen.replace(row, f"{row}\n{again}"))
+    assert dialog is not None
+
+    assert match_call(dialog, [_call(name, tool_input)]) is None
+
+
+LINK_PROJECT = "/tmp/probe/waypoint-fixture/project"
+
+
+@pytest.mark.parametrize(
+    ("fixture", "call", "notes"),
+    [
+        ("approval_bash_boxed.txt", None, []),
+        ("approval_edit.txt", None, []),
+        (
+            "approval_edit_replace_all.txt",
+            None,
+            [
+                "The diff doesn't show all of what this edit changes: "
+                "2 places in the file."
+            ],
+        ),
+        (
+            "approval_bash_unsandboxed.txt",
+            None,
+            [
+                "mkdir in '/tmp/probe/repo/probe_dds3' needs approval. The path is "
+                "inside the working directories for this session, and Claude Code "
+                "asks before a shell command creates, changes or removes files there."
+            ],
+        ),
+        (
+            "approval_fetch_28cols_2_1_358.txt",
+            None,
+            ["Claude wants to fetch content from example.com"],
+        ),
+        (
+            "approval_fetch_28cols_2_1_358.txt",
+            _call("WebFetch", {"url": "https://example.com/probe"}),
+            [],
+        ),
+        (
+            "approval_websearch.txt",
+            _call("WebSearch", {"query": "tmux capture-pane docs"}),
+            [],
+        ),
+        (
+            "approval_skill.txt",
+            _call("Skill", {"skill": "probe-skill"}),
+            ["Rule Skill from command line arguments says to ask."],
+        ),
+        (
+            "approval_agent.txt",
+            _call("Agent", {"description": "Say hello greeting"}),
+            ["Rule Agent from command line arguments says to ask."],
+        ),
+        (
+            "approval_mcp.txt",
+            None,
+            ["About the probe — Remember Note Tool:", "Store a probe note"],
+        ),
+    ],
+)
+def test_the_notes_are_what_a_dialog_says_besides_the_call(
+    fixture: str, call: PendingCall | None, notes: list[str]
+) -> None:
+    assert dialog_notes(_dialog(fixture), call) == notes

@@ -25,7 +25,7 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
                  "boundary": int | null}, ...]}
     {"offset": int | null}                      # copy_boundary
     {"size": int, "device": int, "inode": int,  # read_range
-     "data_b64": str} | {"missing": true} | {"error": str}
+     "mtime_ns": int, "data_b64": str} | {"missing": true} | {"error": str}
     {"files": [[str, int, int], ...], "now": float}  # list_folder: name, size,
       | {"missing": true} | {"error": str}           # mtime_ns
 
@@ -624,6 +624,7 @@ def op_read_range(path, offset, limit):
             "size": st.st_size,
             "device": st.st_dev,
             "inode": st.st_ino,
+            "mtime_ns": st.st_mtime_ns,
             "data_b64": base64.b64encode(data).decode("ascii"),
         }
     )

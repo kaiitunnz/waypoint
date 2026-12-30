@@ -4,9 +4,9 @@ still answers them.
 The TUI has no approval channel, so a permission or plan dialog is read off the
 pane. The pane only shows it: the call it asks about is looked up in the
 requests Claude's permission hook filed and in the transcripts
-(``call_source``) and named when ``call_match`` is certain of it. Such an ask
-has ``call_verified`` true and the call's full input; any other carries the
-pane's reading.
+(``call_source``) and named when ``call_match`` is certain of it. An ask that
+names a call has its full input; ``call_verified`` is true only where that call
+is a filed request. Any other ask carries the pane's reading.
 
 A request is taken as answered, so that its call is not named again, only on
 evidence that it was: a reply's key, another dialog, or an empty composer. A
@@ -29,6 +29,7 @@ from waypoint.backends.claude_tty.byte_source import TranscriptTreeReader
 from waypoint.backends.claude_tty.call_match import (
     NEW_FILE_HEADINGS,
     calls_shown,
+    dialog_notes,
     match_call,
     match_exit_plan_call,
     match_plan_call,
@@ -178,10 +179,19 @@ def _plan_identity(dialog: pane_dialog.PlanDialog, path: str | None) -> str:
 
 
 def _is_card_call(current: PendingCall | None, shown: PendingCall | None) -> bool:
-    """Whether the call asking now is the one a card showed, or both are none."""
+    """Whether the call asking now is the one a card showed, or both are none,
+    and a card that was confirmed still is."""
     if current is None or shown is None:
         return current is shown
-    return current.same_request(shown)
+    return current.same_request(shown) and (current.filed or not shown.filed)
+
+
+def _would_name(current: PendingCall | None, shown: PendingCall | None) -> bool:
+    """Whether a card showing ``shown`` says less than one would for ``current``,
+    found by looking again: a call where it had none, or a confirmed one."""
+    if current is None:
+        return False
+    return shown is None or (current.filed and not shown.filed)
 
 
 def _plan_approve_option(
@@ -587,20 +597,22 @@ class DialogWatcher:
         """Why the open card for the dialog on screen needs raising again, as the
         note closing it; None while it stands."""
         shown.polls += 1
-        if (call := shown.pending.call) is None:
-            # A record written late can still name an unverified card.
-            if shown.polls <= _REMATCH_POLLS and await self._match(dialog):
+        call = shown.pending.call
+        # A request or a record written late can still name or confirm the card.
+        if (call is None or not call.filed) and shown.polls <= _REMATCH_POLLS:
+            if _would_name(await self._match(dialog), call):
                 return _UPDATED_NOTE
-            return None
-        if shown.polls % _RESOLVED_CHECK_POLLS:
+        if call is None or shown.polls % _RESOLVED_CHECK_POLLS:
             return None
         # A resolved call's dialog is gone, so this one asks about another.
         if await asyncio.to_thread(self._calls.is_resolved, call):
             return _DIALOG_CLOSED_NOTE
         # A file that can't be read now says nothing of the card either way.
-        if await asyncio.to_thread(file_changed, self._source, shown.pending.basis):
+        if await asyncio.to_thread(
+            file_changed, self._source, shown.pending.basis, trust_stamp=True
+        ):
             return _UPDATED_NOTE
-        if call.request_file is None:
+        if not call.filed:
             return None
         # A request filed since may read the same: the card names its call only
         # while every candidate that fits the dialog is that call.
@@ -651,9 +663,12 @@ class DialogWatcher:
         # After the last read: a reply can land while the host is asked.
         if self._overtaken(entry):
             return
+        notes = dialog_notes(dialog, call)
         signature = f"call:{call.key}" if call else f"pane:{dialog.identity}"
         if basis is not None:
             signature += f":{basis.digest}"
+        if notes:
+            signature += f":{pane_dialog.digest(chr(10).join(notes))}"
         if shown is not None and card_open and shown.pending.signature == signature:
             # The same request drawn differently, as after a resize.
             shown.pending.identity = dialog.identity
@@ -678,9 +693,10 @@ class DialogWatcher:
             await self._emit_card(
                 pending,
                 tool_input,
-                verified=call is not None,
+                verified=call is not None and call.filed,
                 subagent=dialog.agent,
                 diff_preview=preview,
+                notes=notes,
             )
 
     # ── plan approvals ──
@@ -695,8 +711,9 @@ class DialogWatcher:
 
         The card's plan is the text of the file the dialog's footer names, and
         the rest of its input is the call's, which the dialog does not draw: the
-        card is verified only with both, or, for "Exit plan mode?", which has no
-        file, with its call. Decline sends Esc, which keeps plan mode.
+        card is verified only with that text and a filed call, or, for "Exit plan
+        mode?", which has no file, with its filed call. Decline sends Esc, which
+        keeps plan mode.
         """
         dialog = pane_dialog.parse_plan_dialog(snapshot)
         approval = _plan_approve_option(session, dialog) if dialog else None
@@ -747,8 +764,10 @@ class DialogWatcher:
                 self._drop_request(shown.pending)  # the same request, read anew
         closing_note = _UPDATED_NOTE if same_dialog else _DIALOG_CLOSED_NOTE
         if await self._register(pending, closing_note):
-            verified = call is not None and (
-                dialog.exit_only or plan.content is not None
+            verified = (
+                call is not None
+                and call.filed
+                and (dialog.exit_only or plan.content is not None)
             )
             await self._emit_card(pending, tool_input, verified=verified)
 
@@ -762,13 +781,12 @@ class DialogWatcher:
             # lose the text.
             return plan.content is not None
         shown.polls += 1
-        if (call := shown.pending.call) is None:
-            # A record written late can still name the call.
-            return (
-                shown.polls <= _REMATCH_POLLS
-                and await self._plan_call(dialog) is not None
-            )
-        if shown.polls % _RESOLVED_CHECK_POLLS:
+        call = shown.pending.call
+        # A request or a record written late can still name or confirm the card.
+        if (call is None or not call.filed) and shown.polls <= _REMATCH_POLLS:
+            if _would_name(await self._plan_call(dialog), call):
+                return True
+        if call is None or shown.polls % _RESOLVED_CHECK_POLLS:
             return False
         current = await self._plan_call(dialog)
         return self._calls.readable() and not _is_card_call(current, call)
@@ -907,6 +925,7 @@ class DialogWatcher:
         verified: bool,
         subagent: str | None = None,
         diff_preview: dict[str, Any] | None = None,
+        notes: list[str] | None = None,
     ) -> None:
         payload = {"tool_name": pending.tool_name, "tool_input": tool_input}
         text = format_approval_text(payload)
@@ -935,6 +954,8 @@ class DialogWatcher:
             metadata["subagent"] = subagent
         if diff_preview is not None:
             metadata["diff_preview"] = diff_preview
+        if notes:
+            metadata["dialog_notes"] = notes
         if pending.call is not None:
             if pending.call.tool_use_id is not None:
                 metadata["tool_use_id"] = pending.call.tool_use_id

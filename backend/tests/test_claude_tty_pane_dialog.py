@@ -15,6 +15,7 @@ from waypoint.backends.claude_tty.pane_dialog import (
     ComposerInput,
     PaneScreen,
     classify,
+    columns,
     composer_drawn,
     composer_holds_input,
     composer_input,
@@ -2203,3 +2204,47 @@ def test_a_request_waiting_above_typed_text_is_no_dialog() -> None:
 
     assert classify(screen) is PaneScreen.OTHER
     assert composer_drawn(screen) and not composer_is_empty(screen)
+
+
+@pytest.mark.parametrize(
+    ("text", "width"),
+    [
+        ("abc", 3),
+        ("漢字", 4),
+        # A combining mark, a Thai vowel sign and an enclosing circle.
+        ("e\u0301", 1),
+        ("\u0e01\u0e34\u0e19", 2),
+        ("a\u20dd", 1),
+        # A zero-width space, a skin tone and a joined family.
+        ("a\u200bb", 2),
+        ("\U0001f44d\U0001f3fd", 2),
+        ("\U0001f468\u200d\U0001f469\u200d\U0001f467", 2),
+    ],
+)
+def test_columns_counts_a_character_drawn_on_another_as_nothing(
+    text: str, width: int
+) -> None:
+    assert columns(text) == width
+
+
+@pytest.mark.parametrize(
+    ("fixture", "heading", "agent"),
+    [
+        ("approval_fetch_1_of_2_2_1_358.txt", "Fetch", None),
+        (
+            "approval_bash_subagent_1_of_2_2_1_358.txt",
+            "Bash command",
+            "general-purpose",
+        ),
+    ],
+)
+def test_the_count_of_waiting_requests_is_no_part_of_a_heading(
+    fixture: str, heading: str, agent: str | None
+) -> None:
+    screen = _load(fixture)
+    assert "1 of 2" in strip_ansi(screen)
+
+    dialog = parse_approval(screen)
+
+    assert dialog is not None
+    assert (dialog.heading, dialog.agent, dialog.matchable) == (heading, agent, True)

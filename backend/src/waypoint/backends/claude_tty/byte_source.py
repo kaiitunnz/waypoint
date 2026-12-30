@@ -38,7 +38,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from waypoint.backends import transcript_fs_remote_script as host_fs
 from waypoint.backends.claude_code.session_folder import launch_folder
@@ -243,6 +243,17 @@ def _subagent(path: str, meta: bytes, version: tuple[int, int]) -> SubagentTrans
     )
 
 
+class FileStamp(NamedTuple):
+    """A file's size and modification time, to tell that it may have changed."""
+
+    size: int
+    mtime_ns: int
+
+
+# Lists a session's subagent transcripts, as ``TranscriptTreeReader`` does.
+type SubagentListing = Callable[[], list[SubagentTranscript] | None]
+
+
 class Absent(Enum):
     """The host answered, and there is no file."""
 
@@ -304,6 +315,10 @@ class TranscriptTreeReader(Protocol):
     def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
         """A whole file's bytes; ``Absent.ABSENT`` when there is none; None when it
         can't be read, is not a regular file or is longer than ``limit``."""
+        ...
+
+    def file_stamp(self, path: str) -> FileStamp | None:
+        """A file's stamp, or None when there is no file or it can't be asked."""
         ...
 
     def remove_files(self, paths: Sequence[str]) -> None:
@@ -445,6 +460,13 @@ class LocalTranscriptByteSource:
         except OSError:
             return None
         return data if len(data) <= limit else None
+
+    def file_stamp(self, path: str) -> FileStamp | None:
+        try:
+            st = os.stat(os.path.expanduser(path))
+        except OSError:
+            return None
+        return FileStamp(st.st_size, st.st_mtime_ns)
 
     def remove_files(self, paths: Sequence[str]) -> None:
         try:
@@ -726,6 +748,16 @@ class RemoteClaudeTranscriptByteSource:
         if not isinstance(read, RemoteRead) or read.size > limit:
             return None
         return read.data if len(read.data) <= limit else None
+
+    def file_stamp(self, path: str) -> FileStamp | None:
+        try:
+            read = self._fs.read_range(path, 0, 0)
+        except Exception:
+            self._warn_once("tail", "remote file read failed")
+            return None
+        if not isinstance(read, RemoteRead):
+            return None
+        return FileStamp(read.size, read.mtime_ns)
 
     def remove_files(self, paths: Sequence[str]) -> None:
         if not paths:

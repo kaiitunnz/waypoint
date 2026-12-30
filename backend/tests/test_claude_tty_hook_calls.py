@@ -204,6 +204,25 @@ def test_a_subagents_request_is_its_alone(tmp_path: Path) -> None:
     assert call.transcript == str(path)
 
 
+def test_one_look_lists_the_subagents_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = Host(tmp_path)
+    write_subagent(host.main, "a1", "general-purpose", jsonl(use("sub", "Bash", BASH)))
+    host.file("a", agent_id="a1", agent_type="general-purpose")
+    listed: list[None] = []
+    list_subagents = host.source.list_subagents
+
+    def counted() -> Any:
+        listed.append(None)
+        return list_subagents()
+
+    monkeypatch.setattr(host.source, "list_subagents", counted)
+
+    assert _ids(host.look("general-purpose")) == [("sub", "a.json")]
+    assert len(listed) == 1
+
+
 def test_a_finished_subagents_request_is_dropped(tmp_path: Path) -> None:
     host = Host(tmp_path)
     write_subagent(host.main, "a1", "general-purpose", b"", meta={"finished": True})

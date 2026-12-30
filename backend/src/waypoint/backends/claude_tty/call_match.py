@@ -25,7 +25,9 @@ from waypoint.backends.claude_tty.pane_dialog import (
     ApprovalDialog,
     columns,
     joined,
+    notebook_path_rows,
     unboxed,
+    unwrapped,
     wraps,
 )
 from waypoint.backends.claude_tty.pending_calls import PendingCall
@@ -41,6 +43,10 @@ _FILE_HEADINGS: dict[str, frozenset[str]] = {
 }
 # A dialog's headings for a file that is not there yet.
 NEW_FILE_HEADINGS = frozenset({"Create file", "Write file"})
+# The headings whose body is a diff of the file.
+_DIFF_HEADINGS = frozenset({"Overwrite file", "Edit file", "Update file"})
+# The dialog's pointer to the command that changes a permission rule.
+_RULES_HINT = "/permissions to update rules"
 # How a notebook dialog words each ``edit_mode``.
 _NOTEBOOK_CHANGES = {
     "replace": "Replace cell contents",
@@ -175,6 +181,61 @@ def _consistent(dialog: ApprovalDialog, call: PendingCall) -> bool:
     if skill := SKILL_HEADING_RE.match(heading):
         return call.name == "Skill" and call.input.get("skill") == skill.group(1)
     return False
+
+
+# ── what the dialog says besides the call ──
+
+
+def dialog_notes(dialog: ApprovalDialog, call: PendingCall | None) -> list[str]:
+    """What ``dialog`` says besides the call it asks about, such as why Claude
+    asks: the lines no call is compared with, in Claude's words, joined where
+    they wrap. ``call`` is None where the dialog names none.
+
+    Claude's own sentence about the tool is left out where it says what ``call``
+    does. The auto-mode tip and hints about keys and commands are not notes.
+    """
+    heading = dialog.heading or ""
+    header = dialog.described_header
+    above: list[str] = []
+    below: list[str] = []
+    if heading == "Read file":
+        above = header
+    elif heading == "Edit notebook":
+        above = header[len(notebook_path_rows(header)) + 1 :]
+    elif heading == "Fetch" or SKILL_HEADING_RE.match(heading):
+        above = header
+    elif heading == TOOL_USE_HEADING and not joined(header).endswith("(MCP)"):
+        above = header
+    elif heading in _DIFF_HEADINGS:
+        below = _outside_diff(dialog.body or [])
+    stock = None if call is None else _stock_sentence(call)
+    return [
+        note
+        for note in (
+            *unwrapped(above, dialog.width),
+            *unwrapped(below, dialog.width),
+            *unwrapped(dialog.extra, dialog.width),
+        )
+        if note != _RULES_HINT and _words(note) != stock
+    ]
+
+
+def _stock_sentence(call: PendingCall) -> str | None:
+    """What a dialog says of ``call``'s tool whatever the reason it asks."""
+    match call.name:
+        case "WebFetch":
+            host = urlsplit(str(call.input.get("url"))).hostname
+            return f"Claude wants to fetch content from {host}"
+        case "WebSearch":
+            return _words(
+                f"Claude wants to search the web for: {call.input.get('query')}"
+            )
+        case "Agent" | "Task":
+            return "Launch a new agent"
+        case "Skill":
+            return "Claude may use instructions, code, or files from this Skill."
+        case _:
+            return None
 
 
 # ── wrapped text ──
@@ -419,7 +480,11 @@ def _new_file_matches(body: list[str], content: str, width: int, margin: int) ->
             current.append((line, line[gutter:]))
         elif numbered := _NUMBERED_RE.match(line.rstrip()):
             gutter = numbered.end(1) + 1
-            current = shown[int(numbered.group(1))] = [(line, numbered.group(2) or "")]
+            # Claude draws a line holding a break of its own, such as a carriage
+            # return, as a further row under its number.
+            if (number := int(numbered.group(1))) in shown:
+                return False
+            current = shown[number] = [(line, numbered.group(2) or "")]
         elif line.strip():
             return not content.strip()
     lines = content.splitlines() if content.strip() else []
@@ -432,18 +497,23 @@ def _new_file_matches(body: list[str], content: str, width: int, margin: int) ->
 type _DiffEntry = tuple[int, str, list[tuple[str, str]]]
 
 
-def _diff_entries(body: list[str]) -> list[_DiffEntry]:
+def _diff_entries(body: list[str], others: list[str] | None = None) -> list[_DiffEntry]:
     """``(line number, marker, rows)`` for each line of a diff, as ``_unwrap``
     takes its rows.
 
     A long line goes on below with its marker repeated in the same column. Any
-    other line is the dialog's own, such as a note that the diff is partial.
+    other line is the dialog's own, such as a note that the diff is partial, and
+    is added to ``others``.
     """
     entries: list[_DiffEntry] = []
-    # Where the markers stand, the same on every line of one diff.
+    # Where the markers stand, the same on every line of one hunk.
     column = 0
     for line in body:
-        if line.strip() in _HUNK_BREAKS or line.strip().startswith(_NO_NEWLINE):
+        if line.strip() in _HUNK_BREAKS:
+            # Each hunk pads its line numbers to its own width.
+            column = 0
+            continue
+        if line.strip().startswith(_NO_NEWLINE):
             continue
         text = line.rstrip()
         match = _DIFF_LINE_RE.match(text)
@@ -458,10 +528,30 @@ def _diff_entries(body: list[str]) -> list[_DiffEntry]:
             # An empty context line has nothing after its number.
             rows = [(line, numbered.group(2) or "")]
             entries.append((int(numbered.group(1)), " ", rows))
-        elif entries and line[:column].isspace():
-            if line[column : column + 1] == entries[-1][1]:
-                entries[-1][2].append((line, line[column + 1 :]))
+        elif (
+            entries
+            and line[:column].isspace()
+            and line[column : column + 1] == entries[-1][1]
+        ):
+            entries[-1][2].append((line, line[column + 1 :]))
+        elif others is not None:
+            others.append(line)
     return entries
+
+
+def _outside_diff(body: list[str]) -> list[str]:
+    """The lines of a diff dialog's body that are no part of the diff."""
+    others: list[str] = []
+    _diff_entries(body, others)
+    return others
+
+
+def _redraws_a_line(entries: list[_DiffEntry]) -> bool:
+    """Whether a diff draws two rows under one line number of one side, as Claude
+    does for a line holding a break of its own."""
+    new = [number for number, marker, _ in entries if marker != "-"]
+    old = [number for number, marker, _ in entries if marker == "-"]
+    return len(set(new)) < len(new) or len(set(old)) < len(old)
 
 
 def _overwrite_matches(body: list[str], content: str, width: int) -> bool:
@@ -469,6 +559,8 @@ def _overwrite_matches(body: list[str], content: str, width: int) -> bool:
     and nothing left out where a diff would have shown it."""
     lines = content.splitlines()
     entries = _diff_entries(body)
+    if _redraws_a_line(entries):
+        return False
     new = [entry for entry in entries if entry[1] != "-"]
     if not new:
         return not content.strip()
@@ -499,7 +591,7 @@ def _edits_match(body: list[str], edits: list[Any], width: int) -> bool:
     """Whether making ``edits`` to what the diff removes from gives what it adds,
     line for line, so the diff shows these edits and no other change."""
     entries = _diff_entries(body)
-    if all(marker == " " for _, marker, _ in entries):
+    if all(marker == " " for _, marker, _ in entries) or _redraws_a_line(entries):
         return False
     text = _side(entries, "+", width)
     for edit in edits:

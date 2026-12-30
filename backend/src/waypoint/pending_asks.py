@@ -122,6 +122,14 @@ def _call_identity(event: EventRecord) -> dict[str, Any]:
     }
 
 
+def _dialog_notes(event: EventRecord) -> list[str] | None:
+    """What the agent's prompt says besides the call, cut for the wire."""
+    notes = event.metadata.get("dialog_notes")
+    if not isinstance(notes, list):
+        return None
+    return [_cut(note) for note in notes if isinstance(note, str)] or None
+
+
 def _distinct_body(title: str, text: str | None) -> str | None:
     """``text`` cut for the wire, or ``None`` when it is empty or repeats the
     already cut ``title``."""
@@ -179,6 +187,7 @@ def _approval_ask(
             supports_note=capabilities.supports_approval_note,
             subagent=_text(event.metadata.get("subagent")),
             summary=_cut(summary) if summary else None,
+            dialog_notes=_dialog_notes(event),
             **_call_identity(event),
         ),
     )

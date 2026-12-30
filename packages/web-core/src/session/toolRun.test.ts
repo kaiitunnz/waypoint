@@ -575,6 +575,11 @@ describe("describeCall output of other tools", () => {
       only(codexItem("tool_call", "app:find", "dynamicToolCall", {}, "app:find"), codexItem("tool_result", "app:find", "dynamicToolCall", items, "app:find"))
         ?.reply,
     ).toEqual(output("one\n[inputImage]"));
+    const sound = { contentItems: [{ type: "inputAudio", audioUrl: "data:audio/wav;base64,UklGR" }] };
+    expect(
+      only(codexItem("tool_call", "app:say", "dynamicToolCall", {}, "app:say"), codexItem("tool_result", "app:say", "dynamicToolCall", sound, "app:say"))
+        ?.reply,
+    ).toEqual(output("[inputAudio]"));
   });
 
   it("names the media of a failed result too", () => {

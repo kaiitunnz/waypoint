@@ -155,7 +155,7 @@ export function subagentRequestForEvent(event: EventRecord): { prompt: string | 
   };
 }
 
-const carriesBytes = (block: Record<string, unknown>) => "source" in block || "data" in block || "imageUrl" in block;
+const carriesBytes = (block: Record<string, unknown>) => "source" in block || "data" in block || "imageUrl" in block || "audioUrl" in block;
 
 const blockKind = (block: Record<string, unknown>): string => `[${block.type}]`;
 

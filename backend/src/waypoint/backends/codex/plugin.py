@@ -115,6 +115,17 @@ def _event_thread_id(event: EventRecord) -> str | None:
     return thread_id if isinstance(thread_id, str) and thread_id else None
 
 
+def _local_codex_home(config_dir: str | None) -> Path:
+    return Path(config_dir or os.environ.get("CODEX_HOME") or "~/.codex").expanduser()
+
+
+def _has_rollout(sessions_dir: Path, suffix: str) -> bool:
+    return sessions_dir.is_dir() and any(
+        entry.name.endswith(suffix)
+        for entry in sessions_dir.glob("*/*/*/rollout-*.jsonl")
+    )
+
+
 _PLAN_PREFIX = "plan: "
 _DEFAULT_SEED_NOTES = {"CLI OAuth", "remote OAuth"}
 
@@ -476,16 +487,9 @@ class CodexPlugin(DefaultLaunchContract):
         _ = cwd
         needle = f"-{thread_id}.jsonl"
         if launch_target is None:
-            home = Path(
-                config_dir or os.environ.get("CODEX_HOME") or "~/.codex"
-            ).expanduser()
-            sessions_dir = home / "sessions"
-            if not sessions_dir.is_dir():
-                return False
-            return any(
-                entry.name.endswith(needle)
-                for entry in sessions_dir.glob("*/*/*/rollout-*.jsonl")
-            )
+            # The walk covers every rollout the home holds: off the event loop.
+            sessions_dir = _local_codex_home(config_dir) / "sessions"
+            return await asyncio.to_thread(_has_rollout, sessions_dir, needle)
         root = (
             shlex.quote(config_dir) if config_dir else '"${CODEX_HOME:-$HOME/.codex}"'
         )
@@ -512,10 +516,7 @@ class CodexPlugin(DefaultLaunchContract):
                 self.id, launch_target, account_profile_id
             )
             config_dir = config_dir_for(self.capabilities, env)
-            home = Path(
-                config_dir or os.environ.get("CODEX_HOME") or "~/.codex"
-            ).expanduser()
-            sessions_dir = home / "sessions"
+            sessions_dir = _local_codex_home(config_dir) / "sessions"
             if not sessions_dir.is_dir():
                 return False
             for entry in sessions_dir.glob("*/*/*/rollout-*.jsonl"):
@@ -901,6 +902,16 @@ class CodexPlugin(DefaultLaunchContract):
             event.metadata.get("item_type") == "plan"
             or event.metadata.get("plan_decision") is not None
         )
+
+    def restore_lane(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> str | None:
+        # App-servers of one Codex home that start at once race on its state
+        # databases. Each launch target has its own homes.
+        home = config_dir_for(self.capabilities, session.launch_env)
+        if session.launch_target_id is None:
+            home = str(_local_codex_home(home))
+        return f"codex:{session.launch_target_id or ''}:{home or ''}"
 
     def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark:
         return stream_mark(metadata)

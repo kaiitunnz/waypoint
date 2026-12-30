@@ -1502,9 +1502,10 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         needle = f"{thread_id}.jsonl"
         if launch_target is None:
             projects = claude_projects_root(config_dir)
-            if not projects.is_dir():
-                return False
-            return any(projects.glob(f"*/{needle}"))
+            # A look into every project directory: off the event loop.
+            return await asyncio.to_thread(
+                lambda: projects.is_dir() and any(projects.glob(f"*/{needle}"))
+            )
         # A remote CLAUDE_CONFIG_DIR (unusual, but honor it) roots the search;
         # otherwise the shell expands the default ``$HOME/.claude``. ``$HOME``
         # / ``$CLAUDE_CONFIG_DIR`` stay outside the quoted needle so the remote

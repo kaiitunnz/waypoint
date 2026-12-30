@@ -911,3 +911,122 @@ async def test_a_restart_stops_a_delivery_already_under_way(
         assert sent == ["one"]
         assert held_texts(runtime.storage, "s1") == ["two"]
         await cancel_and_wait(*requests)
+
+
+def _stub_lanes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sessions named ``one-*`` share a lane; every other restores beside them."""
+    monkeypatch.setattr(
+        get_registry().for_transport("codex_app_server"),
+        "restore_lane",
+        lambda _runtime, session: "one" if session.id.startswith("one") else None,
+        raising=False,
+    )
+
+
+def _timed(log: list[str], releases: dict[str, asyncio.Event]) -> dict[str, Restore]:
+    """Restores that log their start and end, each held until released."""
+
+    def restore_for(session_id: str) -> Restore:
+        async def restore(runtime: SessionRuntime, session: SessionRecord) -> None:
+            log.append(f"+{session_id}")
+            await releases[session_id].wait()
+            await restore_idle(runtime, session)
+            log.append(f"-{session_id}")
+
+        return restore
+
+    return {session_id: restore_for(session_id) for session_id in releases}
+
+
+async def test_boot_restores_of_one_lane_run_one_after_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    releases = {name: asyncio.Event() for name in ("one-a", "one-b", "other")}
+    for name in releases:
+        add_session(runtime, name)
+    _stub_lanes(monkeypatch)
+    log: list[str] = []
+    stub_restores(monkeypatch, _timed(log, releases))
+
+    async with started(runtime):
+        await until(lambda: "+other" in log and len(log) == 2)
+        (first,) = [name for name in ("one-a", "one-b") if f"+{name}" in log]
+        (queued,) = {"one-a", "one-b"} - {first}
+        # The one waiting is held as a restore in progress.
+        assert runtime.restores.is_restoring(queued)
+        assert stored(runtime, queued).status == SessionStatus.STARTING
+        releases[first].set()
+        await until(lambda: f"+{queued}" in log)
+        assert log.index(f"-{first}") < log.index(f"+{queued}")
+        for release in releases.values():
+            release.set()
+        await until(lambda: stored(runtime, queued).status == SessionStatus.IDLE)
+
+
+async def test_the_time_bound_starts_with_the_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path, session_restore_timeout_seconds=0.6)
+    add_session(runtime, "one-a")
+    add_session(runtime, "one-b")
+    _stub_lanes(monkeypatch)
+
+    async def slow(runtime: SessionRuntime, session: SessionRecord) -> None:
+        await asyncio.sleep(0.4)
+        await restore_idle(runtime, session)
+
+    stub_restores(monkeypatch, {"one-a": slow, "one-b": slow})
+
+    async with started(runtime):
+        # Together they take longer than the bound each has.
+        await until(
+            lambda: all(
+                stored(runtime, name).status == SessionStatus.IDLE
+                for name in ("one-a", "one-b")
+            )
+        )
+        assert "Could not restore" not in notes(runtime, "one-a")
+        assert "Could not restore" not in notes(runtime, "one-b")
+
+
+async def test_a_session_closed_while_it_waits_its_turn_never_restores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    add_session(runtime, "one-a")
+    add_session(runtime, "one-b")
+    _stub_lanes(monkeypatch)
+    log: list[str] = []
+    releases = {name: asyncio.Event() for name in ("one-a", "one-b")}
+    stub_restores(monkeypatch, _timed(log, releases))
+
+    async with started(runtime):
+        await until(lambda: len(log) == 1)
+        (queued,) = {"one-a", "one-b"} - {log[0].removeprefix("+")}
+        async with asyncio.timeout(2):
+            await runtime.terminate(queued)
+        releases[log[0].removeprefix("+")].set()
+        await until(lambda: len(log) == 2)
+        await asyncio.sleep(0.05)
+        assert f"+{queued}" not in log
+        assert stored(runtime, queued).status == SessionStatus.EXITED
+
+
+async def test_stopping_gives_a_waiting_session_its_status_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    add_session(runtime, "one-a", status=SessionStatus.WAITING_INPUT)
+    add_session(runtime, "one-b", status=SessionStatus.WAITING_INPUT)
+    _stub_lanes(monkeypatch)
+    stub_restores(monkeypatch, {"one-a": hang, "one-b": hang})
+
+    async with started(runtime):
+        await until(lambda: runtime.restores.is_restoring("one-b"))
+
+    reopened = Storage(runtime.settings.database_path)
+    for name in ("one-a", "one-b"):
+        session = reopened.get_session(name)
+        assert session is not None
+        assert session.status == SessionStatus.WAITING_INPUT

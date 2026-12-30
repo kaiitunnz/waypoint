@@ -55,6 +55,7 @@ from waypoint.backends.base import (
     DefaultConfigDirProviding,
     FreshThreadRestarting,
     InPlaceSwitchBack,
+    RestoreLanes,
     ShellCommands,
     ShellOutputUnavailable,
     SwitchBackOutcome,
@@ -3285,9 +3286,14 @@ class SessionRuntime:
     async def _restore_session_and_warm_completions(
         self, plugin: Any, session: SessionRecord
     ) -> None:
+        lane = (
+            plugin.restore_lane(self, session)
+            if isinstance(plugin, RestoreLanes)
+            else None
+        )
         try:
             async with self._keep_read(session.id):
-                await self.restores.run(session, plugin.restore_session)
+                await self.restores.run(session, plugin.restore_session, lane)
         except HTTPException:
             # Closed or deleted: start nothing for this session.
             return

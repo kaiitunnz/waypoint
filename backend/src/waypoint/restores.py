@@ -42,7 +42,6 @@ class RestoreCancelled(HTTPException):
 
 @dataclass
 class _Restore:
-    call: asyncio.Task[None]
     # Asks for the call to be stopped.
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     # Set once this restore writes nothing more.
@@ -68,6 +67,8 @@ class RestoreCoordinator:
         self._teardowns: dict[str, asyncio.Task[None]] = {}
         # Restarts waiting on one of those, each with the event that stops them.
         self._awaiting_teardown: dict[str, asyncio.Event] = {}
+        # Held by the restore whose turn it is in each lane.
+        self._lanes: dict[str, asyncio.Lock] = {}
 
     def spawn_boot(self, session_id: str, boot: Coroutine[Any, Any, None]) -> None:
         task = asyncio.create_task(boot, name=f"restore-{session_id}")
@@ -179,10 +180,11 @@ class RestoreCoordinator:
             )
 
     async def run(
-        self, session: SessionRecord, restore: Restore
+        self, session: SessionRecord, restore: Restore, lane: str | None = None
     ) -> BaseException | None:
         """Restore ``session``, the record as read before any status write, and
-        return the failure noted on it.
+        return the failure noted on it. A restore without a terminal pane first
+        waits for the others in its ``lane``.
 
         Raises ``RestoreCancelled`` when the session is being closed or the
         backend is stopping, and 404 when it has been deleted."""
@@ -196,7 +198,7 @@ class RestoreCoordinator:
             # The restore has its own bound.
             deadline.reschedule(None)
         if self._is_bounded(session):
-            return await self._run_bounded(session, restore)
+            return await self._run_bounded(session, restore, lane)
         try:
             await restore(self._runtime, session)
         except Exception as exc:
@@ -223,36 +225,41 @@ class RestoreCoordinator:
         return not plugin.capabilities.has_terminal_pane
 
     async def _run_bounded(
-        self, session: SessionRecord, restore: Restore
+        self, session: SessionRecord, restore: Restore, lane: str | None
     ) -> BaseException | None:
         previous = session
         if previous.status is SessionStatus.STARTING:
             # Left behind by a process that stopped mid-restore.
             previous = previous.model_copy(update={"status": SessionStatus.IDLE})
         self._runtime.storage.update_session(session.id, status=SessionStatus.STARTING)
-        entry = _Restore(
-            asyncio.create_task(
-                restore(self._runtime, session), name=f"restore-call-{session.id}"
-            )
-        )
-        entry.call.add_done_callback(_consume_result)
+        entry = _Restore()
         self._restoring[session.id] = entry
+        call: asyncio.Task[None] | None = None
+        timed_out = False
         try:
             self._runtime._publish_session_state(session.id)
-            await _wait_for_end(entry.call, entry.stop, self._timeout)
-            timed_out = not entry.call.done() and not entry.stop.is_set()
-            if not entry.call.done():
-                await _abandon(entry.call)
+            async with self._lane_turn(lane, entry.stop):
+                if not entry.stop.is_set():
+                    call = asyncio.create_task(
+                        restore(self._runtime, session),
+                        name=f"restore-call-{session.id}",
+                    )
+                    call.add_done_callback(_consume_result)
+                    # The bound is on the restore, not on the wait for its turn.
+                    await _wait_for_end(call, entry.stop, self._timeout)
+                    timed_out = not call.done() and not entry.stop.is_set()
+                    if not call.done():
+                        await _abandon(call)
             if entry.superseded:
                 raise RestoreCancelled
             failure: BaseException | None
             if timed_out:
                 failure = TimeoutError(f"timed out after {self._timeout:g}s")
-            elif entry.stop.is_set() or entry.call.cancelled():
+            elif call is None or entry.stop.is_set() or call.cancelled():
                 self._write_back(previous)
                 raise RestoreCancelled
             else:
-                failure = entry.call.exception()
+                failure = call.exception()
             if failure is None:
                 self._write_back(previous)
             else:
@@ -260,7 +267,8 @@ class RestoreCoordinator:
                 await self._note_failure(session.id, failure, SessionStatus.ERROR)
             return failure
         except asyncio.CancelledError:
-            await _abandon(entry.call)
+            if call is not None:
+                await _abandon(call)
             if not entry.superseded:
                 self._write_back(previous)
             raise
@@ -269,6 +277,31 @@ class RestoreCoordinator:
             if not entry.superseded:
                 self._restoring.pop(session.id, None)
             entry.settled.set()
+
+    @asynccontextmanager
+    async def _lane_turn(
+        self, lane: str | None, stop: asyncio.Event
+    ) -> AsyncIterator[None]:
+        """Hold ``lane`` for the block, once the restores ahead in it are done. A
+        stop ends the wait early, so the block checks ``stop`` before it starts."""
+        if lane is None:
+            yield
+            return
+        lock = self._lanes.setdefault(lane, asyncio.Lock())
+        turn = asyncio.create_task(lock.acquire())
+        try:
+            await _wait_for_end(turn, stop, None)
+            yield
+        finally:
+
+            def release(acquired: asyncio.Task[Any]) -> None:
+                if not acquired.cancelled():
+                    lock.release()
+
+            # Without awaiting, which a cancellation could cut short. A cancel
+            # that loses to the acquire still releases what it got.
+            turn.cancel()
+            turn.add_done_callback(release)
 
     def _write_back(self, previous: SessionRecord) -> None:
         """Replace the ``starting`` placeholder when the restore wrote no status."""
@@ -297,7 +330,7 @@ class RestoreCoordinator:
 
 
 async def _wait_for_end(
-    call: asyncio.Task[None], stop: asyncio.Event, timeout: float
+    call: asyncio.Task[Any], stop: asyncio.Event, timeout: float | None
 ) -> None:
     """Wait until the call ends, a stop is asked for, or ``timeout`` passes."""
     stopping = asyncio.create_task(stop.wait())

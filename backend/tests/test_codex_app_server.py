@@ -15,6 +15,7 @@ from openai_codex.client import CodexClient
 from openai_codex.errors import (
     InvalidRequestError,
     MethodNotFoundError,
+    TransportClosedError,
 )
 from openai_codex.generated.v2_all import AgentMessageThreadItem
 
@@ -2945,3 +2946,89 @@ async def test_a_diff_for_an_ended_turn_is_stored_as_it_comes() -> None:
 
     _assert_latest(emitted)
     await adapter.terminate_session("sess")
+
+
+class DyingServer(FakeCodexClient):
+    """An app-server that exits as it starts, as one of two starting at once on a
+    Codex home can."""
+
+    def initialize(self) -> None:
+        raise TransportClosedError("Codex process closed stdout. stderr_tail=")
+
+
+@pytest.fixture
+def no_restart_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(adapter_module, "_RESTART_DELAY_SECONDS", 0.0)
+
+
+def _adapter_over(*clients: FakeCodexClient) -> CodexAppServerAdapter:
+    remaining = iter(clients)
+
+    async def emit(*_args: Any) -> None:
+        return None
+
+    return CodexAppServerAdapter(
+        emit, client_factory=lambda *_: cast(CodexClient, next(remaining))
+    )
+
+
+@pytest.mark.usefixtures("no_restart_delay")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["start", "restore", "fork"])
+async def test_an_app_server_that_dies_starting_is_started_once_more(
+    action: str,
+) -> None:
+    dying, sound = DyingServer(), FakeCodexClient()
+    sound.thread_fork = lambda *_: FakeStartResponse(FakeThread(id="forked"))  # type: ignore[attr-defined]
+    adapter = _adapter_over(dying, sound)
+
+    match action:
+        case "start":
+            await adapter.start_session("sess", "/tmp/work")
+        case "restore":
+            await adapter.restore_session("sess", "/tmp/work", "thread-9")
+        case "fork":
+            await adapter.fork_session("sess", "/tmp/work", "thread-9")
+
+    assert adapter._sessions["sess"].client is sound
+    await adapter.terminate_session("sess")
+
+
+@pytest.mark.usefixtures("no_restart_delay")
+@pytest.mark.asyncio
+async def test_a_second_death_is_reported() -> None:
+    adapter = _adapter_over(DyingServer(), DyingServer(), FakeCodexClient())
+
+    with pytest.raises(TransportClosedError):
+        await adapter.restore_session("sess", "/tmp/work", "thread-9")
+
+    assert "sess" not in adapter._sessions
+
+
+@pytest.mark.usefixtures("no_restart_delay")
+@pytest.mark.asyncio
+async def test_a_server_that_dies_resuming_is_started_once_more() -> None:
+    class DiesResuming(FakeCodexClient):
+        def thread_resume(self, thread_id: str) -> dict[str, Any]:
+            raise BrokenPipeError
+
+    dying, sound = DiesResuming(), FakeCodexClient()
+    adapter = _adapter_over(dying, sound)
+
+    await adapter.restore_session("sess", "/tmp/work", "thread-9")
+
+    assert dying.closed
+    assert adapter._sessions["sess"].client is sound
+    await adapter.terminate_session("sess")
+
+
+@pytest.mark.asyncio
+async def test_other_failures_are_not_retried() -> None:
+    class Refuses(FakeCodexClient):
+        def thread_resume(self, thread_id: str) -> dict[str, Any]:
+            raise RuntimeError("no such thread")
+
+    adapter = _adapter_over(Refuses(), FakeCodexClient())
+
+    with pytest.raises(RuntimeError, match="no such thread"):
+        await adapter.restore_session("sess", "/tmp/work", "thread-9")

@@ -347,6 +347,18 @@ class ResultPictures(Protocol):
 
 
 @runtime_checkable
+class RestoreLanes(Protocol):
+    """An agent some of whose sessions cannot be started side by side."""
+
+    def restore_lane(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> str | None:
+        """The boot restores that answer one lane run one after another; ``None``
+        restores beside every other. Restores without a terminal pane only."""
+        ...
+
+
+@runtime_checkable
 class ShellSessionLookup(Protocol):
     """An agent whose sessions share one process, so their shells name the
     agent's own session id (``shell_session_env_var``) and not Waypoint's."""

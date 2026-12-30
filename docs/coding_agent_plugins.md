@@ -346,7 +346,11 @@ A restore depends on the driver's `has_terminal_pane`:
   and wakes are held until the session can take them, from before a reconnect or
   settings change stops the old process. The same timeout bounds stopping that
   process; a later restart waits for a stop still running, or returns `409`.
-  Terminate and delete cancel the restore.
+  Terminate and delete cancel the restore. A plugin that cannot start some of
+  these sessions side by side implements `RestoreLanes.restore_lane`: the boot
+  restores that answer one lane run one after another, shown `starting` while
+  they wait, and the timeout starts with each one's turn. Codex answers its
+  Codex home on each launch target.
 - **Terminal pane** (tmux, `claude_tty`). The session keeps its status, and the
   restore is unbounded and cannot be cancelled. A transport's `ready_for_input`
   holds a release back while its pane boots, which `claude_tty` reads from the
@@ -359,6 +363,9 @@ messages held for it go out in order after a successful reconnect. An agent or
 scheduled send to an exited session that still holds messages reopens it and
 goes after them. A held message whose send fails as a restart begins is sent
 again, so the agent can receive it twice.
+
+A Codex app-server that exits while it starts or binds its thread, as one of two
+starting at once on a home can, is started once more.
 
 A plugin that raises in `setup`, `transport_view` or `register_routes` is
 unavailable, as is a backend or transport no plugin provides. It is logged by

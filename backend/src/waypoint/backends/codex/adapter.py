@@ -10,11 +10,12 @@ from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from uuid import uuid4
 
 from openai_codex.client import CodexClient, CodexConfig, _resolve_codex_bin
-from openai_codex.errors import InvalidRequestError
+from openai_codex.errors import InvalidRequestError, TransportClosedError
 from openai_codex.generated.v2_all import (
     ModelListResponse,
     SkillsListResponse,
@@ -84,6 +85,8 @@ log = logging.getLogger("waypoint.codex")
 COMPACTION_TURN_TIMEOUT_SECONDS = 10.0
 # How long a turn the server opened waits for the stream of the turn it follows.
 _STREAM_END_WAIT_SECONDS = 5.0
+# Lets the app-server that won a start race finish with the Codex home.
+_RESTART_DELAY_SECONDS = 1.0
 # What the app server answers a steer into a turn that has ended.
 _NO_ACTIVE_TURN = "no active turn to steer"
 
@@ -315,13 +318,6 @@ class CodexAppServerAdapter:
             tuple(config_overrides or []),
             launch_env or {},
         )
-        state = await self._spawn_session(
-            session_id,
-            cwd,
-            client_factory_override=effective_factory,
-            model=model,
-            effort=effort,
-        )
         thread_params: dict[str, Any] = {"cwd": cwd}
         if model:
             thread_params["model"] = model
@@ -329,8 +325,13 @@ class CodexAppServerAdapter:
             # Codex SDK accepts the level under thread `config` per
             # `model_reasoning_effort`; this seeds the thread default.
             thread_params["config"] = {"model_reasoning_effort": effort}
-        started = await self._open_thread(
-            state, state.client.thread_start, thread_params
+        state, started = await self._start_server(
+            session_id,
+            cwd,
+            lambda client: partial(client.thread_start, thread_params),
+            client_factory_override=effective_factory,
+            model=model,
+            effort=effort,
         )
         state.thread_id = started.thread.id
         state.model = model or getattr(started, "model", None)
@@ -355,15 +356,15 @@ class CodexAppServerAdapter:
             tuple(config_overrides or []),
             launch_env or {},
         )
-        state = await self._spawn_session(
+        state, resumed = await self._start_server(
             session_id,
             cwd,
+            lambda client: partial(client.thread_resume, thread_id),
             thread_id=thread_id,
             client_factory_override=effective_factory,
             model=model,
             effort=effort,
         )
-        resumed = await self._open_thread(state, state.client.thread_resume, thread_id)
         state.model = model or getattr(resumed, "model", None)
         self._start_notification_pump(state)
 
@@ -385,20 +386,18 @@ class CodexAppServerAdapter:
             tuple(config_overrides or []),
             launch_env or {},
         )
-        state = await self._spawn_session(
-            session_id,
-            cwd,
-            client_factory_override=effective_factory,
-            model=model,
-            effort=effort,
-        )
         fork_params: dict[str, Any] = {}
         if model:
             fork_params["model"] = model
         if effort:
             fork_params["config"] = {"model_reasoning_effort": effort}
-        forked = await self._open_thread(
-            state, state.client.thread_fork, thread_id, fork_params
+        state, forked = await self._start_server(
+            session_id,
+            cwd,
+            lambda client: partial(client.thread_fork, thread_id, fork_params),
+            client_factory_override=effective_factory,
+            model=model,
+            effort=effort,
         )
         state.thread_id = forked.thread.id
         state.model = model or getattr(forked, "model", None)
@@ -429,6 +428,43 @@ class CodexAppServerAdapter:
         if state is None:
             return
         await self._refresh_rate_limit_usage(state)
+
+    async def _start_server(
+        self,
+        session_id: str,
+        cwd: str,
+        bind: Callable[[CodexClient], Callable[[], Any]],
+        *,
+        thread_id: str = "",
+        client_factory_override: ClientFactory | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> tuple[CodexSessionState, Any]:
+        """Start an app-server and bind it to its thread with ``bind``, once more
+        if the server dies on the way: two starting at once on one Codex home can
+        race on its state databases, and one exits."""
+        attempts = 2
+        while True:
+            attempts -= 1
+            try:
+                state = await self._spawn_session(
+                    session_id,
+                    cwd,
+                    thread_id=thread_id,
+                    client_factory_override=client_factory_override,
+                    model=model,
+                    effort=effort,
+                )
+                return state, await self._open_thread(state, bind(state.client))
+            except (TransportClosedError, BrokenPipeError):
+                if not attempts:
+                    raise
+                log.warning(
+                    "codex app-server exited while starting; starting it again",
+                    exc_info=True,
+                    extra={"session_id": session_id},
+                )
+                await asyncio.sleep(_RESTART_DELAY_SECONDS)
 
     async def _spawn_session(
         self,

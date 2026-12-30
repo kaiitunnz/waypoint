@@ -250,7 +250,10 @@ async def test_a_failed_fork_leaves_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime, storage, adapter, source = _setup(tmp_path)
-    first = await _say(runtime, "first")
+    kept = runtime.attachments.save(
+        source, data=b"kept", filename="a.txt", content_type=None
+    )
+    first = await _say(runtime, "first", attachments=[kept.model_dump(mode="json")])
     _plan_fork(
         _codex_plugin(runtime),
         monkeypatch,
@@ -271,8 +274,10 @@ async def test_a_failed_fork_leaves_nothing(
     assert [p.name for p in runtime.settings.sessions_dir.iterdir()] == [source]
     (archived,) = adapter.archived
     assert set(adapter.terminate_calls) == {archived}
-    # The events copied before it failed are gone too.
+    # What was copied before it failed is gone too.
     assert storage.list_events(archived) == []
+    assert runtime.attachments.resolve(archived, kept.id) is None
+    assert runtime.attachments.resolve(source, kept.id) is not None
     assert storage.sessions_to_purge() == []
 
 

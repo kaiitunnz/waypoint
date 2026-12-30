@@ -632,6 +632,21 @@ async def test_fork_copies_a_moved_transcript_beside_it(tmp_path: Path) -> None:
     assert (moved.parent / f"{NEW_TID}.jsonl").read_text() == moved.read_text()
 
 
+def test_fork_copy_leaves_out_a_record_still_being_written(tmp_path: Path) -> None:
+    config_dir = tmp_path / "cfg"
+    source = transcript_path(str(tmp_path), TID, str(config_dir))
+    _append(source, _assistant("one"))
+    written = source.read_bytes()
+    with source.open("ab") as handle:
+        handle.write(b'{"type":"assistant","uu')
+
+    assert ClaudeTtyPlugin()._copy_transcript(
+        _session(str(tmp_path)), TID, NEW_TID, str(config_dir), None
+    )
+
+    assert (source.parent / f"{NEW_TID}.jsonl").read_bytes() == written
+
+
 async def test_fork_with_no_folder_left_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -25,7 +25,6 @@ Output is read by a transcript tailer over ``~/.claude/projects/<cwd>/
 import asyncio
 import json
 import logging
-import posixpath
 import shutil
 import uuid
 from collections.abc import Callable, Coroutine, Mapping
@@ -1720,20 +1719,18 @@ class ClaudeTtyPlugin:
             src = find_local_transcript(session.cwd, src_thread_id, config_dir)
             if src is None:
                 return None
-            # ``--resume`` finds the copy by id from any folder.
-            dst = src.parent / f"{new_thread_id}.jsonl"
-            shutil.copy2(src, dst)
-            return forking.TranscriptFile(str(dst), None)
-        fs = RemoteTranscriptFilesystem(launch_target)
-        config_root = resolve_remote_config_root(config_dir, launch_folder(session), fs)
-        matches = fs.glob_artifacts(session, self, config_root)
-        if len(matches) != 1:
-            return None
-        dst_remote = posixpath.join(
-            posixpath.dirname(matches[0]), f"{new_thread_id}.jsonl"
-        )
-        fs.copy_file(matches[0], dst_remote, 0o600)
-        return forking.TranscriptFile(dst_remote, launch_target)
+            source = forking.TranscriptFile(str(src), None)
+        else:
+            fs = RemoteTranscriptFilesystem(launch_target)
+            config_root = resolve_remote_config_root(
+                config_dir, launch_folder(session), fs
+            )
+            matches = fs.glob_artifacts(session, self, config_root)
+            if len(matches) != 1:
+                return None
+            source = forking.TranscriptFile(matches[0], launch_target)
+        # ``--resume`` finds the copy by id from any folder.
+        return source.copy_as(new_thread_id, forking.ClaudeCut(None))
 
     # ── Control swaps (restart-with-resume) ──────────────────────────────────
 

@@ -28,6 +28,9 @@ _PAGE_SANDBOX = (
     "allow-popups-to-escape-sandbox allow-downloads"
 )
 
+# One audio or video type, whole: a list or a ``+xml`` suffix does not match.
+_PLAYABLE = re.compile(r"(?:audio|video)/[a-z0-9._-]+(?:;[^,]*)?")
+
 KEY_LIFETIME_SECONDS = 24 * 60 * 60
 _SECRET_BYTES = 32
 
@@ -46,8 +49,14 @@ def served_file_headers(media_type: str) -> dict[str, str]:
     """
     headers = {"X-Content-Type-Options": "nosniff"}
     # The whole value, as a browser takes the last of a comma-joined one.
-    if media_type.strip().lower() != "application/pdf":
-        headers["Content-Security-Policy"] = "sandbox"
+    value = media_type.strip().lower()
+    if value == "application/pdf":
+        return headers
+    # Chromium shows audio or video opened from its link in a page of its own,
+    # which fetches the file again: an opaque origin is refused it.
+    headers["Content-Security-Policy"] = (
+        "sandbox allow-same-origin" if _PLAYABLE.fullmatch(value) else "sandbox"
+    )
     return headers
 
 

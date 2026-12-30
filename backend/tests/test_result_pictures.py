@@ -1074,17 +1074,19 @@ async def test_no_thumbnail_is_a_404(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "mime",
+    ("mime", "policy"),
     [
-        "text/xml",
-        "application/rss+xml",
-        "multipart/x-mixed-replace; boundary=x",
-        "application/pdf, text/html",
-        "video/mp4",
-        "application/octet-stream",
+        ("text/xml", "sandbox"),
+        ("application/rss+xml", "sandbox"),
+        ("multipart/x-mixed-replace; boundary=x", "sandbox"),
+        ("application/pdf, text/html", "sandbox"),
+        ("video/mp4", "sandbox allow-same-origin"),
+        ("application/octet-stream", "sandbox"),
     ],
 )
-async def test_an_uploaded_file_cannot_act_as_a_page(tmp_path: Path, mime: str) -> None:
+async def test_an_uploaded_file_cannot_act_as_a_page(
+    tmp_path: Path, mime: str, policy: str
+) -> None:
     app, runtime, token = _app(tmp_path)
     _session(runtime, tmp_path)
     spec = runtime.attachments.save("s1", data=b"x", filename="f", content_type=mime)
@@ -1094,7 +1096,7 @@ async def test_an_uploaded_file_cannot_act_as_a_page(tmp_path: Path, mime: str) 
             f"/api/sessions/s1/attachments/{spec.id}?token={token}"
         )
 
-    assert response.headers["content-security-policy"] == "sandbox"
+    assert response.headers["content-security-policy"] == policy
     assert response.headers["x-content-type-options"] == "nosniff"
 
 

@@ -168,6 +168,15 @@ def test_only_an_exact_pdf_type_is_left_unsandboxed() -> None:
         assert served_file_headers(mime)["Content-Security-Policy"] == "sandbox"
 
 
+def test_audio_and_video_keep_their_origin_so_a_browser_can_play_them() -> None:
+    for mime in ("video/webm", "audio/mpeg", "Video/MP4", "audio/webm;codecs=opus"):
+        assert served_file_headers(mime)["Content-Security-Policy"] == (
+            "sandbox allow-same-origin"
+        ), mime
+    for mime in ("video/x+xml", "video/webm, text/html", "video/webm;a=1, text/html"):
+        assert served_file_headers(mime)["Content-Security-Policy"] == "sandbox", mime
+
+
 def test_logged_addresses_carry_no_credential() -> None:
     record = logging.LogRecord(
         "uvicorn.access",

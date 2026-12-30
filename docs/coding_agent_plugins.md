@@ -1400,7 +1400,8 @@ the files. The event is stored either way.
 
 The attachment and workspace raw routes take the token in the address, so
 nothing they serve there can run: every type but `application/pdf` carries
-`Content-Security-Policy: sandbox`.
+`Content-Security-Policy: sandbox`. Audio and video add `allow-same-origin`,
+which a browser's player needs to load them.
 
 An HTML or XHTML file keeps its scripts. A request for one with the token is
 redirected to an address that holds a key for that one file instead, and is

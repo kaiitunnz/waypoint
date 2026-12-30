@@ -1,5 +1,5 @@
 import json
-import socket
+import os
 import threading
 import urllib.error
 import urllib.request
@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from waypointctl import commands
 from waypointctl.config import StackConfig
 from waypointctl.control import ControlServer
 from waypointctl.services import ServiceResult, ServiceStatus
@@ -16,36 +17,27 @@ from waypointctl.stack import WaypointStack
 
 
 class _StubService:
+    log_path = Path(os.devnull)
+
     def __init__(self, name: str, state: str = "running") -> None:
         self.name = name
         self.state = state
-        self.optional = False
         self.configured = True
         self.conflict = lambda: None
         self.running = False
         self.calls: list[str] = []
-        self.started_marker_value = False
 
-    @property
-    def started_marker(self):  # type: ignore[no-untyped-def]
-        class _Marker:
-            def __init__(self, parent: "_StubService") -> None:
-                self.parent = parent
+    def port_taken(self) -> str | None:
+        return None
 
-            def exists(self) -> bool:
-                return self.parent.started_marker_value
-
-            def unlink(self, missing_ok: bool = False) -> None:
-                self.parent.started_marker_value = False
-
-        return _Marker(self)
-
-    def start(self, log):  # type: ignore[no-untyped-def]
+    def launch(self, log, *, keep_log_from=None):  # type: ignore[no-untyped-def]
         log("stdout", f"start {self.name}")
         self.calls.append("start")
         self.state = "running"
-        self.started_marker_value = True
         return ServiceResult(ok=True)
+
+    def start(self, log):  # type: ignore[no-untyped-def]
+        return self.launch(log)
 
     def stop(self, log):  # type: ignore[no-untyped-def]
         log("stdout", f"stop {self.name}")
@@ -95,15 +87,9 @@ def _build_stack(tmp_path: Path, preview: bool = False) -> WaypointStack:
 PASSWORD = "s3cret"
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 def _serve(stack: WaypointStack, password: str | None) -> tuple[ControlServer, int]:
-    port = _free_port()
-    server = ControlServer(("127.0.0.1", port), stack, password)
+    server = ControlServer(("127.0.0.1", 0), stack, password)
+    port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
     thread.start()
     return server, port
@@ -284,60 +270,118 @@ def test_action_restart_runs_async_and_records_op(
     assert server.stack.frontend.calls == ["stop", "start"]  # type: ignore[attr-defined]
 
 
-def test_same_lane_conflicts_but_other_lane_runs(
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/action", {"action": "restart", "target": "backend"}),
+        ("/api/action", {"action": "start", "target": "frontend"}),
+        ("/api/redeploy", {"channel": "current"}),
+    ],
+)
+def test_a_start_or_restart_during_another_is_refused_with_what_runs(
+    control: tuple[ControlServer, int, str], path: str, body: dict[str, str]
+) -> None:
+    server, port, password = control
+    token = _login(port, password)
+    held = server.stack.begin("restart", "all")
+    held.phase("building frontend")
+
+    status, response = _request(port, path, "POST", token=token, body=body)
+
+    assert status == 409
+    assert "restart all is already running (building frontend)" in response["error"]
+    held.finish()
+    assert server.ops_snapshot() == []
+
+
+def test_a_redeploy_that_may_be_stuck_is_refused_with_the_way_out(
+    control: tuple[ControlServer, int, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, port, password = control
+    token = _login(port, password)
+    release = threading.Event()
+    monkeypatch.setattr(
+        "waypointctl.control.run_update", lambda *_args, **_kwargs: release.wait(10)
+    )
+    _request(port, "/api/redeploy", "POST", token=token, body={"channel": "stable"})
+
+    status, body = _request(
+        port,
+        "/api/action",
+        "POST",
+        token=token,
+        body={"action": "restart", "target": "all"},
+    )
+    release.set()
+    server.join_op(timeout=10)
+
+    assert status == 409
+    assert "run waypointctl daemon restart if it is stuck" in body["error"]
+
+
+def test_a_stop_is_taken_while_an_operation_runs(
     control: tuple[ControlServer, int, str],
 ) -> None:
     server, port, password = control
     token = _login(port, password)
-    # Hold the backend lane to simulate a backend op already in flight.
-    assert server._lane_locks["backend"].acquire(blocking=False)
-    try:
-        # Same lane is refused...
-        status, _ = _request(
-            port,
-            "/api/action",
-            "POST",
-            token=token,
-            body={"action": "restart", "target": "backend"},
-        )
-        assert status == 409
-        # ...while the independent frontend lane still runs.
-        status, _ = _request(
-            port,
-            "/api/action",
-            "POST",
-            token=token,
-            body={"action": "restart", "target": "frontend"},
-        )
-        assert status == 202
-        server.join_op(timeout=5)
-        assert server.stack.frontend.calls == ["stop", "start"]  # type: ignore[attr-defined]
-    finally:
-        server._lane_locks["backend"].release()
+    held = server.stack.begin("restart", "all")
+
+    status, _ = _request(
+        port,
+        "/api/action",
+        "POST",
+        token=token,
+        body={"action": "stop", "target": "frontend"},
+    )
+    server.join_op(timeout=5)
+
+    assert status == 202
+    assert server.stack.frontend.calls == ["stop"]  # type: ignore[attr-defined]
+    assert held.cancelled_by() == "stop frontend"
+    _, body = _request(port, "/api/status", token=token)
+    assert body["operation"]["action"] == "restart"
+    held.finish()
+    _, body = _request(port, "/api/status", token=token)
+    assert body["operation"]["ended"] is True and body["operation"]["error"] is None
 
 
-def test_all_conflicts_with_a_held_lane(
+def test_status_reports_an_operation_that_ended_during_the_probes_as_ended(
+    control: tuple[ControlServer, int, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, port, password = control
+    token = _login(port, password)
+    held = server.stack.begin("restart", "all")
+
+    def finish_while_probing(_stack: object) -> list[object]:
+        held.finish()
+        return []
+
+    monkeypatch.setattr(commands, "status_payload", finish_while_probing)
+
+    _, body = _request(port, "/api/status", token=token)
+
+    assert body["operation"]["ended"] is True
+
+
+def test_a_stop_keeps_the_record_of_the_operation_it_cuts_into(
     control: tuple[ControlServer, int, str],
 ) -> None:
     server, port, password = control
     token = _login(port, password)
-    # An `all`/redeploy op needs both lanes, so a single held lane blocks it.
-    assert server._lane_locks["frontend"].acquire(blocking=False)
-    try:
-        status, _ = _request(
-            port,
-            "/api/action",
-            "POST",
-            token=token,
-            body={"action": "restart", "target": "all"},
-        )
-        assert status == 409
-        status, _ = _request(
-            port, "/api/redeploy", "POST", token=token, body={"channel": "current"}
-        )
-        assert status == 409
-    finally:
-        server._lane_locks["frontend"].release()
+    server._set_op("frontend", "restart", "frontend", "running", "")
+
+    _request(
+        port,
+        "/api/action",
+        "POST",
+        token=token,
+        body={"action": "stop", "target": "frontend"},
+    )
+    server.join_op(timeout=5)
+
+    ops = {op["key"]: op for op in server.ops_snapshot()}
+    assert ops["frontend"]["action"] == "restart"
+    assert ops["stop-frontend"]["state"] == "ok"
 
 
 # ── redeploy ─────────────────────────────────────────────────────────────
@@ -392,6 +436,28 @@ def test_redeploy_update_channel_fails_safe_outside_git(
     assert ops["all"]["action"] == "redeploy" and ops["all"]["target"] == channel
     assert ops["all"]["state"] == "failed"
     assert server.stack.frontend.calls == []  # type: ignore[attr-defined]
+    assert body["operation"]["action"] == "redeploy"
+    assert body["operation"]["error"].startswith("update failed: ")
+
+
+def test_a_full_stop_during_a_redeploy_update_leaves_no_failure(
+    control: tuple[ControlServer, int, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, port, password = control
+    token = _login(port, password)
+
+    def stopped_while_updating(_home: Path, **_kwargs: object) -> None:
+        server.stack.stop(lambda *_: None)
+        raise RuntimeError("the checkout went away")
+
+    monkeypatch.setattr("waypointctl.control.run_update", stopped_while_updating)
+
+    _request(port, "/api/redeploy", "POST", token=token, body={"channel": "stable"})
+    server.join_op(timeout=10)
+
+    _, body = _request(port, "/api/status", token=token)
+    assert body["ops"][0]["state"] == "failed"
+    assert body["operation"] is None
 
 
 # ── frontend preview ─────────────────────────────────────────────────────
@@ -431,25 +497,6 @@ def test_preview_action_runs_only_the_preview(
     assert server.stack.frontend.calls == []  # type: ignore[attr-defined]
     _, body = _request(port, "/api/status", token=token)
     assert {op["key"] for op in body["ops"]} == {"frontend-preview"}
-
-
-def test_preview_shares_the_frontend_lane(
-    control_with_preview: tuple[ControlServer, int, str],
-) -> None:
-    server, port, password = control_with_preview
-    token = _login(port, password)
-    assert server._lane_locks["frontend"].acquire(blocking=False)
-    try:
-        status, _ = _request(
-            port,
-            "/api/action",
-            "POST",
-            token=token,
-            body={"action": "restart", "target": "frontend-preview"},
-        )
-        assert status == 409
-    finally:
-        server._lane_locks["frontend"].release()
 
 
 def test_action_on_an_unconfigured_preview_is_rejected(

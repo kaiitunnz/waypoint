@@ -2,6 +2,7 @@ import http.client
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 
 from waypointctl.process import is_service_running
 
@@ -13,10 +14,11 @@ def wait_for_http(
     pid: int | None = None,
     poll_interval_seconds: float = 1.0,
     request_timeout_seconds: float = 2.0,
+    cancelled: Callable[[], object] = lambda: False,
 ) -> bool:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        if pid is not None and not is_service_running(pid):
+        if cancelled() or (pid is not None and not is_service_running(pid)):
             return False
         if http_ok(url, timeout_seconds=request_timeout_seconds):
             return True

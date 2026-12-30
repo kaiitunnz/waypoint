@@ -18,17 +18,17 @@ from waypointctl.process import (
 _spawned: dict[int, subprocess.Popen[bytes]] = {}
 
 
-def spawn_detached(
+def popen_logged(
     argv: list[str],
     *,
     cwd: Path,
     env: dict[str, str],
     log_path: Path,
-) -> int:
-    _reap_stopped()
+) -> subprocess.Popen[bytes]:
+    """Start ``argv`` in a session of its own, appending its output to ``log_path``."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as log_file:
-        proc = subprocess.Popen(
+        return subprocess.Popen(
             argv,
             cwd=cwd,
             env=env,
@@ -37,6 +37,17 @@ def spawn_detached(
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
+
+
+def spawn_detached(
+    argv: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    log_path: Path,
+) -> int:
+    _reap_stopped()
+    proc = popen_logged(argv, cwd=cwd, env=env, log_path=log_path)
     # Without /proc an exited child reads as running, so nothing would reap it.
     if can_read_process_state():
         _spawned[proc.pid] = proc

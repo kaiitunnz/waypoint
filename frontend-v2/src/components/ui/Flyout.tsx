@@ -19,7 +19,7 @@ interface FlyoutProps {
   label?: string;
   subtitle?: ReactNode;
   width?: number;
-  align?: "left" | "right";
+  align?: "left" | "right" | "auto";
   side?: "bottom" | "top";
   // Lets a pointer client resize the popover; a sheet has one size.
   resizeKey?: string;

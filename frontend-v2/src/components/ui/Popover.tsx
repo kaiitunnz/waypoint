@@ -21,7 +21,9 @@ interface PopoverProps {
   anchorRef?: RefObject<HTMLElement | null>;
   label: string;
   width?: number;
-  align?: "left" | "right";
+  // `auto` takes the left edge for a panel wider than what it is placed against, where
+  // there is room to its right, and the right edge otherwise.
+  align?: "left" | "right" | "auto";
   // `top` for a trigger near the bottom edge.
   side?: "bottom" | "top";
   // The storage key that lets a person resize the panel and keeps their size.
@@ -46,10 +48,10 @@ export function Popover({
 }: PopoverProps) {
   const panel = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const anchor = usePopoverAnchor(anchorRef ?? triggerRef, open, align, { gap: 8 }, side === "top" ? "rise" : "dropdown");
+  const anchor = usePopoverAnchor(anchorRef ?? triggerRef, open, align, { gap: 8, panelWidth: width }, side === "top" ? "rise" : "dropdown");
   usePopoverDismiss(open, onOpenChange, triggerRef, panel, triggerRef, { keepOutsideFocus: !autoFocus });
   // The free edges are the ones away from the trigger.
-  const direction = { width: align === "right" ? -1 : 1, height: side === "top" ? -1 : 1 } as const;
+  const direction = { width: anchor.side === "right" ? -1 : 1, height: side === "top" ? -1 : 1 } as const;
   const placed = open && anchor.style !== null;
   const { style: sized, resizable, custom, rendered, startResize, onResizeKey, reset } = useResizablePopover({
     storageKey: resizeKey ?? "",

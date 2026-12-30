@@ -8,6 +8,8 @@ import {
   useState,
 } from "react";
 
+import { popoverSide, type PopoverSide } from "../popoverSize";
+
 // Where the popover is pinned relative to its trigger. ``dropdown`` drops the
 // panel just below the trigger and is portaled to ``document.body`` with
 // ``position: fixed``, so an ``overflow: hidden`` ancestor of the trigger can't
@@ -26,6 +28,8 @@ interface PopoverAnchorOptions {
   deferBelow?: number;
   // Minimum inset kept between the panel and every visual-viewport edge.
   margin?: number;
+  // The panel's width, which an `auto` alignment compares with the trigger's.
+  panelWidth?: number;
 }
 
 // The space available for the panel to grow into, measured from its fixed
@@ -45,9 +49,11 @@ export interface PopoverAnchor {
   style: CSSProperties | null;
   // Placement-aware growth bounds; null when closed or deferred.
   bounds: PopoverBounds | null;
+  // The trigger edge the panel is pinned to.
+  side: PopoverSide;
 }
 
-const CLOSED: PopoverAnchor = { style: null, bounds: null };
+const CLOSED: PopoverAnchor = { style: null, bounds: null, side: "left" };
 
 // Usable minimums the panel may shrink to before the available viewport is the
 // tighter constraint; kept in sync with the RFC's proposed initial bounds.
@@ -64,8 +70,8 @@ const MIN_HEIGHT = 240;
 export function usePopoverAnchor(
   triggerRef: RefObject<HTMLElement | null>,
   open: boolean,
-  align: "left" | "right",
-  { gap = 10, deferBelow, margin = 8 }: PopoverAnchorOptions = {},
+  align: PopoverSide | "auto",
+  { gap = 10, deferBelow, margin = 8, panelWidth = 0 }: PopoverAnchorOptions = {},
   placement: PopoverPlacement = "dropdown",
 ): PopoverAnchor {
   const [anchor, setAnchor] = useState<PopoverAnchor>(CLOSED);
@@ -92,6 +98,11 @@ export function usePopoverAnchor(
     const triggerRight = visualLeft + rect.right;
     const triggerBottom = visualTop + rect.bottom;
 
+    const side =
+      align === "auto"
+        ? popoverSide({ left: triggerLeft, width: rect.width }, panelWidth, visualRight - margin)
+        : align;
+
     let availableWidth: number;
     let availableHeight: number;
     let style: CSSProperties | null;
@@ -110,7 +121,7 @@ export function usePopoverAnchor(
           ? { position: "fixed", bottom: window.innerHeight - rect.top + gap, top: "auto" }
           : { position: "fixed", top: rect.bottom + gap, bottom: "auto" };
       style =
-        align === "right"
+        side === "right"
           ? {
               ...common,
               right: Math.max(margin, window.innerWidth - rect.right),
@@ -118,7 +129,7 @@ export function usePopoverAnchor(
             }
           : { ...common, left: Math.max(margin, rect.left), right: "auto" };
       availableWidth =
-        align === "right"
+        side === "right"
           ? triggerRight - visualLeft - margin
           : visualRight - triggerLeft - margin;
       availableHeight =
@@ -131,6 +142,7 @@ export function usePopoverAnchor(
     const maxHeight = Math.max(0, Math.round(availableHeight));
     setAnchor({
       style,
+      side,
       bounds: {
         maxWidth,
         maxHeight,
@@ -138,7 +150,7 @@ export function usePopoverAnchor(
         minHeight: Math.min(MIN_HEIGHT, maxHeight),
       },
     });
-  }, [triggerRef, align, gap, deferBelow, margin, placement]);
+  }, [triggerRef, align, gap, deferBelow, margin, panelWidth, placement]);
 
   useLayoutEffect(() => {
     if (!open) {

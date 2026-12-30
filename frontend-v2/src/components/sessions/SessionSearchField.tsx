@@ -102,7 +102,7 @@ export function SessionSearchField({ value, onChange, inputRef, className, ...re
         triggerRef={help}
         anchorRef={wrap}
         title="Search syntax"
-        align="right"
+        align="auto"
         width={480}
         autoFocus={false}
         flush

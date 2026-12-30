@@ -482,12 +482,9 @@ def test_a_forged_sidecar_cannot_reach_outside_the_session(tmp_path: Path) -> No
         "kind": "file",
         "stored_name": "../../secret",
     }
-    store.save(
-        "a",
-        data=json.dumps(sidecar).encode(),
-        filename=f"{forged}.json",
-        content_type=None,
-    )
+    # An upload is renamed, so this is a file already stored under that name.
+    store.save("a", data=b"x", filename="x.txt", content_type=None)
+    (tmp_path / "attachments" / "a" / f"{forged}.json").write_text(json.dumps(sidecar))
 
     assert store.resolve("a", forged) is None
     store.copy_session("a", "b")

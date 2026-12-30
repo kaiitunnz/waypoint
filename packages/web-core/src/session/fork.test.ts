@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { EventKind, EventRecord, ForkOptions } from "../types";
+import type { EventKind, EventRecord, ForkEnd, ForkOptions } from "../types";
 import {
   defaultForkStart,
   forkEndRows,
@@ -10,8 +10,11 @@ import {
   forkPoints,
   forkPointsAt,
   forkStartChoices,
+  forkStartMessages,
   forkableMessages,
   isSummarizing,
+  keptForkStart,
+  olderForkStarts,
 } from "./fork";
 import { buildTranscriptItems } from "./transcript";
 
@@ -28,7 +31,7 @@ const said = (text: string, metadata?: Record<string, unknown>) => event("user_i
 const reply = (text: string) => event("agent_output", text);
 const origin = (coming = false) => event("system_note", "Forked from “A”", { method: "waypoint.fork_origin", ...(coming && { summary_coming: true }) });
 
-const all: ForkOptions = { messages: { from_sequence: 1 }, compaction: { at: "2026-01-01T00:00:10Z", ends: true }, summary: { focus: true } };
+const all: ForkOptions = { messages: { from_sequence: 1, start: true }, compaction: { at: "2026-01-01T00:00:10Z", ends: true }, summary: { focus: true } };
 const none: ForkOptions = { messages: null, compaction: null, summary: null };
 const at = (seconds: number, record: EventRecord): EventRecord => ({ ...record, ts: `2026-01-01T00:00:${String(seconds).padStart(2, "0")}Z` });
 
@@ -38,16 +41,60 @@ describe("where a fork can start", () => {
   const events = [before, after];
 
   it("offers the last compaction for an end after it, and selects it there", () => {
-    expect(forkStartChoices(all, null, events)).toEqual(["beginning", "compaction", "summary"]);
+    expect(forkStartChoices(all, null, events)).toEqual(["beginning", "compaction", "summary", "nothing"]);
     expect(defaultForkStart(all, { kind: "through", sequence: after.sequence }, events)).toBe("compaction");
     expect(defaultForkStart(all, { kind: "compaction" }, events)).toBe("compaction");
-    expect(forkStartChoices(all, { kind: "through", sequence: before.sequence }, events)).toEqual(["beginning", "summary"]);
+    expect(forkStartChoices(all, { kind: "through", sequence: before.sequence }, events)).toEqual(["beginning", "summary", "nothing"]);
     expect(defaultForkStart(all, { kind: "before", sequence: before.sequence }, events)).toBe("beginning");
   });
 
-  it("is the beginning alone where the session offers nothing else", () => {
-    expect(forkStartChoices(none, null, events)).toEqual(["beginning"]);
-    expect(forkStartChoices(null, null, events)).toEqual(["beginning"]);
+  it("is the beginning or nothing where the session offers no other", () => {
+    expect(forkStartChoices(none, null, events)).toEqual(["beginning", "nothing"]);
+    expect(forkStartChoices(null, null, events)).toEqual(["beginning", "nothing"]);
+  });
+});
+
+describe("the messages a fork can start at", () => {
+  const events = [at(2, said("one")), at(5, said("two")), at(15, said("three")), reply("ok"), at(20, said("four"))];
+  const [one, two, three, , four] = events;
+  const listed = (options: ForkOptions, end: ForkEnd | null) => forkStartMessages(options, end, events).map((point) => point.text);
+
+  it("come after the last compaction, for an end after it", () => {
+    expect(listed(all, null)).toEqual(["four", "three"]);
+    expect(listed(all, { kind: "through", sequence: four.sequence })).toEqual(["four", "three"]);
+    expect(listed(all, { kind: "before", sequence: four.sequence })).toEqual(["three"]);
+    expect(listed(all, { kind: "before", sequence: three.sequence })).toEqual([]);
+    expect(listed(all, { kind: "compaction" })).toEqual([]);
+  });
+
+  it("stand before an earlier end", () => {
+    expect(listed(all, { kind: "through", sequence: two.sequence })).toEqual(["two", "one"]);
+    expect(listed(all, { kind: "before", sequence: two.sequence })).toEqual(["one"]);
+  });
+
+  it("are all of them without a compaction, or with one of unknown time", () => {
+    expect(listed({ ...all, compaction: null }, null)).toEqual(["four", "three", "two", "one"]);
+    expect(listed({ ...all, compaction: { at: null, ends: false } }, null)).toEqual(["four", "three", "two", "one"]);
+  });
+
+  it("are none where the session starts no fork at a message", () => {
+    expect(listed({ ...all, messages: { from_sequence: 1, start: false } }, null)).toEqual([]);
+    expect(listed(none, null)).toEqual([]);
+  });
+
+  it("may go further back until one from before the compaction is held", () => {
+    expect(olderForkStarts(all, null, events)).toBe(false);
+    expect(olderForkStarts(all, null, events.slice(2))).toBe(true);
+    expect(olderForkStarts(all, { kind: "through", sequence: two.sequence }, events)).toBe(true);
+    expect(olderForkStarts(all, { kind: "compaction" }, events)).toBe(false);
+    expect(olderForkStarts(none, null, events)).toBe(false);
+  });
+
+  it("stay chosen while the end takes them", () => {
+    expect(keptForkStart(three.sequence, all, null, events)).toBe(three.sequence);
+    expect(keptForkStart(three.sequence, all, { kind: "through", sequence: one.sequence }, events)).toBe("beginning");
+    expect(keptForkStart("nothing", all, { kind: "through", sequence: one.sequence }, events)).toBe("nothing");
+    expect(keptForkStart("compaction", all, { kind: "through", sequence: one.sequence }, events)).toBe("beginning");
   });
 });
 
@@ -57,6 +104,7 @@ describe("what a fork asks for", () => {
     expect(forkPoints("compaction", { kind: "compaction" }, all)).toEqual({ start: { kind: "compaction" }, end: { kind: "compaction" } });
     expect(forkPoints("summary", null, all, " the tests ")).toEqual({ start: { kind: "summary", focus: "the tests" } });
     expect(forkPoints("summary", null, { ...all, summary: { focus: false } }, "x")).toEqual({ start: { kind: "summary", focus: "" } });
+    expect(forkPoints(7, { kind: "through", sequence: 9 }, all)).toEqual({ start: { kind: "message", sequence: 7 }, end: { kind: "through", sequence: 9 } });
   });
 
   it("from a message's menu, starts where the dialog would", () => {
@@ -65,6 +113,7 @@ describe("what a fork asks for", () => {
 
     expect(forkPointsAt("through", early.sequence, all, [early, late])).toEqual({ end: { kind: "through", sequence: early.sequence } });
     expect(forkPointsAt("before", late.sequence, all, [early, late])).toEqual({ start: { kind: "compaction" }, end: { kind: "before", sequence: late.sequence } });
+    expect(forkPointsAt("from", late.sequence, all, [early, late])).toEqual({ start: { kind: "message", sequence: late.sequence } });
   });
 });
 
@@ -75,7 +124,7 @@ describe("the messages a fork can be cut at", () => {
     const answer = reply("one");
     const note = event("system_note", "Turn complete");
     const events = [early, first, answer, note];
-    const options = { ...all, messages: { from_sequence: first.sequence } };
+    const options = { ...all, messages: { from_sequence: first.sequence, start: false } };
 
     expect([...forkableMessages(events, options)]).toEqual([first.sequence, answer.sequence]);
     expect(forkableMessages(events, none).size).toBe(0);

@@ -8,12 +8,17 @@ const SUMMARY_METHOD = "waypoint.fork_summary";
 const FAILED_METHOD = "waypoint.fork_failed";
 const COMPACT_COMMAND = "/compact";
 
-export type ForkStartChoice = "beginning" | "compaction" | "summary";
+// A start that is not a message. "nothing" keeps none of the conversation: a clone.
+export type ForkStartChoice = "beginning" | "compaction" | "summary" | "nothing";
+
+// Where a fork starts: a choice, or the sequence of one of the human's messages.
+export type ForkFrom = ForkStartChoice | number;
 
 export const FORK_START_LABELS: Record<ForkStartChoice, string> = {
   beginning: "Beginning",
   compaction: "Last compaction",
   summary: "New summary",
+  nothing: "Nothing",
 };
 
 export const FORK_END_NOW_LABEL = "Now";
@@ -84,37 +89,81 @@ function cameAfter(ts: string, at: string | null): boolean {
   return at !== null && Date.parse(ts) > Date.parse(at);
 }
 
-// The starts to list for a fork that ends at ``end``, ``null`` for now. The last compaction is
-// one only for an end after it.
+// Whether a fork ending at ``end``, ``null`` for now, keeps anything the last compaction does
+// not already sum up: it ends at it or after it.
+function reachesCompaction(at: string | null, end: ForkEnd | null, events: EventRecord[]): boolean {
+  if (!end || end.kind === "compaction") return true;
+  const message = events.find((event) => event.sequence === end.sequence);
+  return message !== undefined && cameAfter(message.ts, at);
+}
+
+// The named starts to list for a fork that ends at ``end``. The last compaction is one only
+// for an end after it.
 export function forkStartChoices(options: ForkOptions | null, end: ForkEnd | null, events: EventRecord[]): ForkStartChoice[] {
   const compaction = options?.compaction;
-  let fromCompaction = Boolean(compaction);
-  if (compaction && end && end.kind !== "compaction") {
-    const message = events.find((event) => event.sequence === end.sequence);
-    fromCompaction = message !== undefined && cameAfter(message.ts, compaction.at);
-  }
-  return ["beginning", ...(fromCompaction ? (["compaction"] as const) : []), ...(options?.summary ? (["summary"] as const) : [])];
+  return [
+    "beginning",
+    ...(compaction && reachesCompaction(compaction.at, end, events) ? (["compaction"] as const) : []),
+    ...(options?.summary ? (["summary"] as const) : []),
+    "nothing",
+  ];
+}
+
+// The messages a fork that ends at ``end`` can start at, the newest first: none past the end,
+// and, for an end after the last compaction, none before it. A compaction with no time could be
+// anywhere; the server checks the start against it.
+export function forkStartMessages(options: ForkOptions | null, end: ForkEnd | null, events: EventRecord[]): ForkPoint[] {
+  if (!options?.messages?.start || end?.kind === "compaction") return [];
+  const at = options.compaction?.at ?? null;
+  const since = at !== null && reachesCompaction(at, end, events) ? at : null;
+  return forkMessages(events, options).filter(
+    (point) =>
+      (!end || (end.kind === "through" ? point.sequence <= end.sequence : point.sequence < end.sequence)) &&
+      (since === null || cameAfter(point.ts, since)),
+  );
+}
+
+// Whether messages older than those held could add a start: after the last compaction none can,
+// once one from before it is held.
+export function olderForkStarts(options: ForkOptions | null, end: ForkEnd | null, events: EventRecord[]): boolean {
+  if (!options?.messages?.start || end?.kind === "compaction") return false;
+  const at = options.compaction?.at ?? null;
+  const oldest = events[0];
+  return at === null || !oldest || !reachesCompaction(at, end, events) || cameAfter(oldest.ts, at);
 }
 
 export function defaultForkStart(options: ForkOptions | null, end: ForkEnd | null, events: EventRecord[]): ForkStartChoice {
   return forkStartChoices(options, end, events).includes("compaction") ? "compaction" : "beginning";
 }
 
+// ``from`` while an end at ``end`` still takes it, else where the dialog starts.
+export function keptForkStart(from: ForkFrom, options: ForkOptions | null, end: ForkEnd | null, events: EventRecord[]): ForkFrom {
+  const offered =
+    typeof from === "number"
+      ? forkStartMessages(options, end, events).some((point) => point.sequence === from)
+      : forkStartChoices(options, end, events).includes(from);
+  return offered ? from : defaultForkStart(options, end, events);
+}
+
 // The request's points; none is a fork of everything. ``focus`` goes only to a summary that
-// takes one.
-export function forkPoints(start: ForkStartChoice, end: ForkEnd | null, options: ForkOptions | null, focus = ""): ForkPoints | undefined {
+// takes one. "Nothing" is no fork: its caller clones the session.
+export function forkPoints(from: Exclude<ForkFrom, "nothing">, end: ForkEnd | null, options: ForkOptions | null, focus = ""): ForkPoints | undefined {
   const points: ForkPoints = {};
-  if (start === "compaction") points.start = { kind: "compaction" };
-  if (start === "summary") points.start = { kind: "summary", focus: options?.summary?.focus ? focus.trim() : "" };
+  if (typeof from === "number") points.start = { kind: "message", sequence: from };
+  if (from === "compaction") points.start = { kind: "compaction" };
+  if (from === "summary") points.start = { kind: "summary", focus: options?.summary?.focus ? focus.trim() : "" };
   if (end) points.end = end;
   return points.start || points.end ? points : undefined;
 }
 
-// What a message's own menu asks for: its turn as the end ("through"), or the turns before it
-// ("before", to edit the message in a fork), starting where the dialog would.
-export function forkPointsAt(kind: "through" | "before", sequence: number, options: ForkOptions | null, events: EventRecord[]): ForkPoints | undefined {
+// What a message's own menu asks for: its turn and what follows ("from"), or its turn as the
+// end ("through") or the turns before it ("before", to edit the message in a fork), both
+// starting where the dialog would.
+export function forkPointsAt(kind: "from" | "through" | "before", sequence: number, options: ForkOptions | null, events: EventRecord[]): ForkPoints | undefined {
+  if (kind === "from") return forkPoints(sequence, null, options);
   const end: ForkEnd = { kind, sequence };
-  return forkPoints(defaultForkStart(options, end, events), end, options);
+  const from = defaultForkStart(options, end, events);
+  return forkPoints(from === "nothing" ? "beginning" : from, end, options);
 }
 
 export type ForkNoteKind = "origin" | "summary" | "failed";

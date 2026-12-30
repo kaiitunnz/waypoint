@@ -238,7 +238,7 @@ export interface AssistantSettingsSource {
 }
 
 // Where a fork's conversation starts, when that is not the beginning.
-export type ForkStart = { kind: "compaction" } | { kind: "summary"; focus: string };
+export type ForkStart = { kind: "compaction" } | { kind: "summary"; focus: string } | { kind: "message"; sequence: number };
 
 // Where it ends, when that is not now.
 export type ForkEnd = { kind: "through"; sequence: number } | { kind: "before"; sequence: number } | { kind: "compaction" };
@@ -250,8 +250,8 @@ export interface ForkPoints {
 
 // What a session offers besides the beginning and now; ``null`` is not offered.
 export interface ForkOptions {
-  // Messages can end the fork, from this event on.
-  messages: { from_sequence: number } | null;
+  // Messages can end the fork, from this event on, and start it where ``start`` is true.
+  messages: { from_sequence: number; start: boolean } | null;
   // The last compaction, which can start a fork and may end one.
   compaction: { at: string | null; ends: boolean } | null;
   summary: { focus: boolean } | null;

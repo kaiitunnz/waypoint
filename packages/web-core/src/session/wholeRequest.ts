@@ -24,7 +24,8 @@ export interface ShownRequest {
   summary: string | null;
   // Every field of the request, shown raw below the view.
   fields: Record<string, unknown>;
-  // What the request asks for beyond the call it names, or why it cannot be decided.
+  // What the request asks for beyond the call it names and what the agent's prompt
+  // adds, or why it cannot be decided.
   warnings: string[];
   // Read off the agent's screen, so what it names may not be what is asked.
   unverified: boolean;
@@ -135,7 +136,8 @@ function requestWarnings(metadata: Record<string, unknown> | undefined, cwd: str
 // ─── Title ───
 
 // The call's summary, where nothing in the request speaks against it: it asks for
-// nothing beyond itself and holds no text that reads other than it is.
+// nothing beyond itself, holds no text that reads other than it is, and its
+// agent's prompt adds no note.
 function plainSummary(metadata: Record<string, unknown> | undefined, cwd: string): string | null {
   const summary = metadata?.summary;
   if (typeof summary !== "string" || !summary) return null;
@@ -284,7 +286,7 @@ export function shownRequest(request: EventRecord, session: AskSession): ShownRe
   const body = requestedBody(request, summary !== null);
   const fields = requestFields(request);
   if (unconfirmedScreenDialog(request.metadata, session.fromScreen)) {
-    const warnings = [UNVERIFIED, ...noteWarnings(request.metadata)];
+    const warnings = cardWarnings(request, session.fromScreen);
     return { body, summary, fields, warnings, unverified: true, whole: false, lockNote: null };
   }
   const lockNote = lockReason(body, asRecord(request.metadata?.tool_input), readToolName(request));

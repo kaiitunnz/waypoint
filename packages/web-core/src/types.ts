@@ -744,7 +744,8 @@ export interface PendingAskApproval {
   tool_input_truncated: boolean;
   decisions: string[];
   supports_note: boolean;
-  // Whether the request names the call it answers; null when its transport's always do.
+  // Whether the call shown is confirmed as what a reply answers; null when its
+  // transport's always are.
   call_verified?: boolean | null;
   // The agent's description of the call.
   summary?: string | null;
@@ -760,7 +761,8 @@ export interface PendingAskPlan {
   decisions: string[];
   supports_note: boolean;
   resolve_via: "approve" | "approve_plan";
-  // Whether the request names the call it answers; null when its transport's always do.
+  // Whether the call shown is confirmed as what a reply answers; null when its
+  // transport's always are.
   call_verified?: boolean | null;
 }
 

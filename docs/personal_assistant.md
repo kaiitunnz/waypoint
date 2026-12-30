@@ -49,11 +49,12 @@ inspection is unaffected.
 ## Lifecycle
 
 - The assistant is set up in the background. Until that finishes, attach and
-  reconnect return `409`. Once a new thread is launching, so do reset and
-  terminate, and messages to the thread being replaced.
+  reconnect return `409`. Once the setup is launching a new
+  thread, so do reset and terminate, and messages to the thread being replaced.
 - Reset, attach, terminate and reattach run one after another, each on the thread
-  that is current when its turn comes. Attach imports its thread before taking
-  its turn. A reset gives a new thread without a terminal pane
+  that is current when its turn comes. An attach holds up none of them while it
+  imports its thread, and terminate cancels a reattach's restore as it does any
+  session's. A reset gives a new thread without a terminal pane
   `session_restore_timeout_seconds` to start, then returns `504` and leaves the
   assistant as it was.
 - On startup the runtime refreshes the assistant workspace asset links, then
@@ -174,7 +175,8 @@ Sessions do not inherit `WAYPOINT_PASSWORD`, `WAYPOINT_TOKEN`,
 the backend takes them out of its environment at startup, and a session's CLI
 signs in with the token file. A session's own launch environment can still set
 one. This stops inheritance only: an agent runs as the same user, so it can
-still read `.env`, `waypoint.yaml` and the token file.
+still read `.env`, `waypoint.yaml`, the token file and the backend's initial
+environment.
 
 ## Security
 

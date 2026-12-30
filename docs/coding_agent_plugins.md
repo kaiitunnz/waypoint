@@ -348,11 +348,11 @@ A restore depends on the driver's `has_terminal_pane`:
   settings change stops the old process. The same timeout bounds stopping that
   process; a later restart waits for a stop still running, or returns `409`.
   Terminate and delete cancel the restore. A plugin that cannot start some of
-  these sessions side by side implements `RestoreLanes.restore_lane`: the boot
-  restores that answer one lane run one after another, shown `starting` while
-  they wait, and the timeout starts with each one's turn. On an SSH target, once
-  one times out the rest of its lane restore side by side. Codex answers its
-  Codex home on each launch target.
+  these sessions side by side implements `RestoreLanes.restore_lane`. Boot
+  restores with the same lane run one after another, and each one's timeout
+  starts with its turn. On an SSH target, once one times out, the rest of its
+  lane restore side by side. Codex uses one lane per Codex home on each launch
+  target.
 - **Terminal pane** (tmux, `claude_tty`). The session keeps its status, and the
   restore is unbounded and cannot be cancelled. A transport's `ready_for_input`
   holds a release back while its pane boots, which `claude_tty` reads from the
@@ -366,8 +366,8 @@ scheduled send to an exited session that still holds messages reopens it and
 goes after them. A held message whose send fails as a restart begins is sent
 again, so the agent can receive it twice.
 
-A Codex app-server that exits while it starts or binds its thread, as one of two
-starting at once on a home can, is started once more.
+A Codex app-server that exits while it starts or binds its thread is started
+once more, unless the session is terminated.
 
 A plugin that raises in `setup`, `transport_view` or `register_routes` is
 unavailable, as is a backend or transport no plugin provides. It is logged by
@@ -830,7 +830,7 @@ stream will not, or may not, show it raises `ShellOutputUnavailable`: the call
 succeeds, and the runtime notes it. An exited session is reattached as `/input`
 does.
 
-A request with `sender_session_id` (the CLI stamps `$WAYPOINT_SESSION_ID`) is
+A request with `sender_session_id` (the CLI stamps the caller's session id) is
 delivered through the held queue as an agent's message is, with a held record
 that has `shell` set and the command as its `text`: Focus, a dialog or a restore
 hold it, and a release delivers it as a command. The message the runtime records
@@ -1053,8 +1053,7 @@ password Waypoint generates. A 1.x server is refused with an upgrade message.
   environment. A custom `--server` argument conflicts with it.
 - Sessions share a server, so its shells have no `WAYPOINT_SESSION_ID`. The
   CLI finds the Waypoint session from `OPENCODE_SESSION_ID`, in a subagent's
-  shell too, for `post-files`, `--mine` and every option that defaults to the
-  caller's session.
+  shell too, for every command that defaults to the caller's own session.
 - A local server stops with the backend, including when the backend is killed
   without a clean shutdown (Linux). A server spawn gets the same by passing
   `die_with_parent()` from `waypoint.process_lifetime` as its `preexec_fn`.
@@ -1411,7 +1410,7 @@ served `sandbox allow-scripts` (with forms, dialogs, new tabs and downloads) in
 an origin of its own. The page cannot call the API, and `localStorage` and
 cookies are not available to it. A key opens its own file for 24 hours and
 grants nothing else; reopen the file from Waypoint for a new one. A client that
-fetches a file follows the redirect. The server's log shows neither the token
+fetches an HTML file must follow the redirect. The server's log shows neither the token
 nor a key.
 
 ### Visibility

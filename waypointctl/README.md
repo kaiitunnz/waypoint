@@ -234,9 +234,9 @@ restarted this way takes no variable exported in the session: set it in `.env`,
 or restart from a shell outside a session.
 
 `daemon start` inside a session, and `daemon restart` there with no daemon that
-can re-execute itself, start the daemon from the session's environment without
-those variables, which can still carry the session's other variables, such as an
-account profile's config directory. Without a daemon, `start` and `restart`
+can re-execute itself, start the daemon from the session's environment minus
+those variables. Other variables the session set, such as an account profile's
+config directory, stay. Without a daemon, `start` and `restart`
 start the services from the calling shell's environment, session variables
 included.
 

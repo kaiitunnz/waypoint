@@ -1105,7 +1105,8 @@ verification](pending_asks.md#call-verification)):
 - A tool approval also carries, as `dialog_notes`, what the dialog says besides
   the call: the lines the call is not compared with, such as why Claude asks or
   that a path resolves through a symlink. An MCP server's description of the
-  tool called is not one.
+  tool called, a Skill's own description between the dialog's rules, and the
+  footer, its "One-time Yes only: …" included, are not notes.
 - Commands, diffs and new files are compared line by line. A run of whitespace
   within a line reads as one space, so its length is not compared, nor is a run
   at a line's end or a command line's indentation. Words are joined across
@@ -1133,10 +1134,11 @@ verification](pending_asks.md#call-verification)):
 - Some dialogs cannot be compared whole and stay unverified: on a pane too
   narrow for the heading; a request taller than the pane, whose heading scrolls
   away (on the 120x50 pane of a session, a new file of more than 37 lines, or an
-  edit replacing one line with more than 34); and a `Write` of text with CRLF
-  line endings.
-- A call Waypoint saw answered, by a reply or by an empty composer, is not named
-  again, nor is one known only from its record once another dialog follows its
+  edit replacing one line with more than 34); a `Write` of text with CRLF line
+  endings, or to a relative path; an `Edit` with an empty `old_string`; and a
+  path so long that Claude draws part of it as `[+N chars]`.
+- A call Waypoint saw answered, by a reply or by an input box that stayed empty,
+  is not named again, nor is one known only from its record once another dialog follows its
   own. After a request answered while no call was named, the first look that
   finds records reading like it and made before the answer, by their timestamps,
   excludes them, and the request is then forgotten.
@@ -1296,15 +1298,18 @@ The plugin and the requests sit in
 readable by the user alone. A request can hold a command or a file's content.
 The workspace explorer never serves `.waypoint-private`. A launch keeps at most
 16 requests of 2 MiB each. Waypoint removes a request once it replies to it,
-once the input box shows empty after it, or when the pane stops. Another dialog
-following it removes nothing, so one answered at the terminal, by a person's own
-hook or while no call was named can stay until the input box is next empty, and
-while it stays no other request of its tool is confirmed. The folder is removed
-when the session is terminated or deleted. A request that cannot be read whole
-is left out together with the rest, and the transcript stands alone, as it does
-while the folder holds 16, since an older one may be gone. A `PreToolUse` hook
-that rewrites a call leaves the transcript and the request disagreeing, so a
-dialog that both fit stays unverified.
+once the input box has stayed empty for about 5 seconds after it, or when the
+pane stops. The box counts only while it is the session's own and nothing over it
+is a request, drawn there or still on its way: a message being typed or just
+cleared, and the agents view (`←`), prove nothing. Another dialog following a
+request removes nothing, so one answered at the terminal, by a person's own hook
+or while no call was named can stay until the box has next been empty for those
+seconds, and while it stays no other request of its tool is confirmed. The folder
+is removed when the session is terminated or deleted. A request that cannot be
+read whole is left out together with the rest, and the transcript stands alone,
+as it does while the folder holds 16, since an older one may be gone. A
+`PreToolUse` hook that rewrites a call leaves the transcript and the request
+disagreeing, so a dialog that both fit stays unverified.
 
 ## The event envelope
 

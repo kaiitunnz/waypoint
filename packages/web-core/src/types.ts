@@ -758,6 +758,8 @@ export interface PendingAskPlan {
   decisions: string[];
   supports_note: boolean;
   resolve_via: "approve" | "approve_plan";
+  // Whether the request names the call it answers; null when its transport's always do.
+  call_verified?: boolean | null;
 }
 
 export interface PendingAskBase {

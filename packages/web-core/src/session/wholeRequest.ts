@@ -74,6 +74,7 @@ function requestedBody(event: EventRecord, summarized: boolean): ApprovalBody {
 const ENVELOPE = new Set([
   "approval",
   "approval_id",
+  "call_verified",
   "dialog_signature",
   "diff_preview",
   "interaction",
@@ -244,14 +245,19 @@ export function shownPlan(plan: string): ShownRequest {
 
 const UNVERIFIED = "This call can't be verified from here";
 
-// A pending request as read from its transcript. A dialog read off the screen may name
-// another call than the one a reply would answer, and its plan, rebuilt from the
-// transcript, may differ from the one it shows, so neither is decided.
+// Whether a request is only a reading of the agent's screen, so what it names may not be
+// what a reply would answer. `request` is the event's metadata or a pending ask's
+// payload; `fromScreen` is `readsDialogsFromScreen` of its session.
+export const unconfirmedScreenDialog = (request: { call_verified?: unknown } | undefined, fromScreen: boolean) =>
+  fromScreen && request?.call_verified !== true;
+
+// A pending request as read from its transcript. One that is only a reading of the
+// screen is not decided, whatever it names.
 export function shownRequest(request: EventRecord, session: AskSession): ShownRequest {
   const summary = titlingSummary(request.metadata, session.cwd);
   const body = requestedBody(request, summary !== null);
   const fields = requestFields(request);
-  if (session.fromScreen) {
+  if (unconfirmedScreenDialog(request.metadata, session.fromScreen)) {
     return { body, summary, fields, warnings: [UNVERIFIED], unverified: true, whole: false, lockNote: null };
   }
   const lockNote = lockReason(body, asRecord(request.metadata?.tool_input), readToolName(request));

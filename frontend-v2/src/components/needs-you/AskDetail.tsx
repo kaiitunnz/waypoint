@@ -7,7 +7,7 @@ import { useApprovalRequest } from "@waypoint/web-core/hooks/useApprovalRequest"
 import { useAskQuestionState, type AskQuestionController } from "@waypoint/web-core/hooks/useAskQuestionState";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { askUserQuestions } from "@waypoint/web-core/needsYou";
-import { answersScreenDialog, askTitle, decideAsk, decisionView } from "@waypoint/web-core/pendingAskActions";
+import { askTitle, decideAsk, decisionView, needsTerminal } from "@waypoint/web-core/pendingAskActions";
 import { approvalCopyText } from "@waypoint/web-core/session/approvals";
 import { askFormView } from "@waypoint/web-core/session/askQuestion";
 import { formatSessionTime } from "@waypoint/web-core/sessionPresentation";
@@ -168,8 +168,8 @@ function AskView({ ask }: { ask: PendingAsk }) {
   const agent = humaniseBackend(ask.session_backend, catalog);
   const askSession = useAskSessions();
   const session = askSession(ask.session_id);
-  // An approval read off the screen is not decided here.
-  const terminal = ask.kind !== "question" && answersScreenDialog(ask, session.fromScreen);
+  // An approval that is only a reading of the screen is not decided here.
+  const terminal = ask.kind !== "question" && needsTerminal(ask, session.fromScreen);
   const href = terminal ? sessionTerminalHref(ask.session_id) : sessionHref(ask.session_id);
   const source = (
     <SourceLine

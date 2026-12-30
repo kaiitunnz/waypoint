@@ -9,6 +9,7 @@ import {
   shownPlan,
   shownRequest,
   titlingSummary,
+  unconfirmedScreenDialog,
   type AskSession,
   type ShownRequest,
 } from "./session/wholeRequest";
@@ -219,7 +220,7 @@ const PLAIN_COMMAND = /^[\x20-\x7e\n\t]*$/;
 // ask carries whole, with nothing else of consequence, and whose command lists whole.
 // `fromScreen` is `readsDialogsFromScreen` of the ask's session.
 export function inlineCommand(ask: PendingAsk, fromScreen: boolean): string | null {
-  if (ask.kind !== "approval" || fromScreen) return null;
+  if (ask.kind !== "approval" || unconfirmedScreenDialog(ask.approval, fromScreen)) return null;
   const { tool_name: tool, tool_input: input, tool_input_truncated: cut } = ask.approval;
   if (normalizeToolName(tool) !== "Bash" || !input || cut) return null;
   if (!Object.keys(input).every((key) => INLINE_INPUT.has(key))) return null;
@@ -236,10 +237,12 @@ export type ApprovalRequest = { status: "loading" } | { status: "failed" } | ({ 
 // A plan from Waypoint's own plan mode has no call, and no dialog, behind it.
 const isOwnPlan = (ask: PendingPlanAsk) => ask.plan.resolve_via === "approve_plan";
 
-// Whether a reply to the approval answers a dialog read off the screen. `fromScreen` is
+// Whether the approval is decided only at the terminal. `fromScreen` is
 // `readsDialogsFromScreen` of the ask's session.
-export const answersScreenDialog = (ask: PendingApprovalAsk | PendingPlanAsk, fromScreen: boolean) =>
-  fromScreen && !(ask.kind === "plan_approval" && isOwnPlan(ask));
+export function needsTerminal(ask: PendingApprovalAsk | PendingPlanAsk, fromScreen: boolean): boolean {
+  if (ask.kind === "approval") return unconfirmedScreenDialog(ask.approval, fromScreen);
+  return !isOwnPlan(ask) && unconfirmedScreenDialog(ask.plan, fromScreen);
+}
 
 // A request is shown from its transcript. A plan's text travels in its ask, and is all
 // of one from Waypoint's own plan mode.

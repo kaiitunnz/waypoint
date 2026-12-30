@@ -4,7 +4,6 @@ import * as api from "./api";
 import { openComposer } from "./session/returnedInput";
 import {
   answerQuestion,
-  answersScreenDialog,
   approvalRequest,
   buildAnswer,
   decideAsk,
@@ -12,6 +11,7 @@ import {
   askTitle,
   decisionView,
   inlineCommand,
+  needsTerminal,
   emptyPicks,
   isAnswerable,
   isAgentNotReady,
@@ -202,8 +202,25 @@ describe("deciding outside the detail", () => {
     }
   });
 
-  it("opens a command read off the screen, which may not be the one asked", () => {
-    expect(inlineCommand(approval("Bash", { command: "ls" }), true)).toBeNull();
+  // A request read off the screen, confirmed or not.
+  const read = (call_verified: boolean | null, extra: Record<string, unknown> = {}, cut = false) => {
+    const ask = approval("Bash", { command: "ls", ...extra }, cut);
+    ask.approval.call_verified = call_verified;
+    return ask;
+  };
+
+  it("opens a command read off the screen that may not be the one asked", () => {
+    for (const ask of [approval("Bash", { command: "ls" }), read(false), read(null)]) {
+      expect(inlineCommand(ask, true)).toBeNull();
+    }
+  });
+
+  it("decides a screen request whose call is confirmed, and locks it as any other", () => {
+    expect(inlineCommand(read(true), true)).toBe("ls");
+    for (const extra of [{ dangerouslyDisableSandbox: true }, { workdir: "/etc" }, { command: "ls \u202e" }]) {
+      expect([extra, inlineCommand(read(true, extra), true)]).toEqual([extra, null]);
+    }
+    expect(inlineCommand(read(true, {}, true), true)).toBeNull();
   });
 
   it("opens everything else", () => {
@@ -308,11 +325,16 @@ describe("deciding outside the detail", () => {
     expect(approvalRequest(plan(" ", "approve_plan"), null, session)).toMatchObject({ whole: false, lockNote: "No plan text" });
   });
 
-  it("answers a screen dialog for any approval read off one, but Waypoint's own plan", () => {
-    expect(answersScreenDialog(approval("Bash", { command: "ls" }), true)).toBe(true);
-    expect(answersScreenDialog(plan("# Plan", "approve"), true)).toBe(true);
-    expect(answersScreenDialog(plan("# Plan", "approve_plan"), true)).toBe(false);
-    expect(answersScreenDialog(approval("Bash", { command: "ls" }), false)).toBe(false);
+  it("sends to the terminal what was only read off a screen, but Waypoint's own plan", () => {
+    expect(needsTerminal(approval("Bash", { command: "ls" }), true)).toBe(true);
+    expect(needsTerminal(plan("# Plan", "approve"), true)).toBe(true);
+    expect(needsTerminal(plan("# Plan", "approve_plan"), true)).toBe(false);
+    expect(needsTerminal(approval("Bash", { command: "ls" }), false)).toBe(false);
+    expect(needsTerminal(read(false), true)).toBe(true);
+    expect(needsTerminal(read(true), true)).toBe(false);
+    const confirmed = plan("# Plan", "approve");
+    confirmed.plan.call_verified = true;
+    expect(needsTerminal(confirmed, true)).toBe(false);
   });
 
   it("leaves a plan read off the screen undecided, whatever its ask carries", () => {
@@ -325,6 +347,23 @@ describe("deciding outside the detail", () => {
       unverified: true,
       whole: false,
     });
+  });
+
+  it("decides a confirmed plan read off the screen, unless it has no text", () => {
+    const request = ev(1, "approval_request", "Approve plan", {
+      tool_name: "ExitPlanMode",
+      tool_input: { plan: "# Plan" },
+      call_verified: true,
+      interaction: { kind: "plan_approval" },
+    });
+    const screen = { cwd: "/w", fromScreen: true };
+    expect(approvalRequest(plan("# Plan", "approve"), request, screen)).toMatchObject({
+      unverified: false,
+      body: { kind: "plan", plan: "# Plan" },
+      warnings: [],
+      whole: true,
+    });
+    expect(approvalRequest(plan("", "approve"), request, screen)).toMatchObject({ whole: false, lockNote: "No plan text" });
   });
 });
 

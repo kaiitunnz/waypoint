@@ -39,6 +39,37 @@ describe("a request read off the screen", () => {
     }
   });
 
+  it("is decided like any other once its call is confirmed", () => {
+    const request = approve("Bash", { command: "ls" }, { call_verified: true, summary: "List the files" });
+    const shown = shownRequest(request, screen);
+    expect(shown).toMatchObject({ unverified: false, whole: true, warnings: [], summary: "List the files", lockNote: null });
+    expect(shown.fields).not.toHaveProperty("call_verified");
+    for (const unconfirmed of [false, null, "true", undefined]) {
+      expect(shownRequest(approve("Bash", { command: "ls" }, { call_verified: unconfirmed }), screen).whole).toBe(false);
+    }
+  });
+
+  it("keeps every other lock and warning once confirmed", () => {
+    const confirmed = (tool: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      shownRequest(approve(tool, input, { call_verified: true, ...extra }), screen);
+    // The input the hook gave is whole, so the checks see what the screen does not draw.
+    expect(confirmed("Bash", { command: "ls", dangerouslyDisableSandbox: true }).warnings).toEqual([
+      "Runs outside the sandbox",
+    ]);
+    expect(confirmed("Bash", { command: "ls \u202e# x" }).warnings).toEqual(["Hidden or direction-changing characters"]);
+    expect(confirmed("Bash", { command: " " })).toMatchObject({ whole: false, lockNote: "The whole request isn't available here" });
+    // A plan mode left without a plan has no text to decide on.
+    const exit = confirmed("ExitPlanMode", { plan: "" }, { interaction: { kind: "plan_approval" } });
+    expect(exit).toMatchObject({ whole: false, lockNote: "No plan text" });
+    expect(confirmed("Edit", { file_path: "/w/a.txt", old_string: "a", new_string: "b" }).whole).toBe(false);
+    expect(confirmed("NotebookEdit", { notebook_path: "/w/a.ipynb", new_source: "x" }).whole).toBe(false);
+    const preview = { phase: "proposed", truncated: false, files: [{ path: "a.txt", diff: "@@ -1 +1 @@\n-a\n+b\n" }] };
+    expect(confirmed("Edit", { file_path: "/w/a.txt" }, { diff_preview: preview })).toMatchObject({
+      body: { kind: "diff" },
+      whole: true,
+    });
+  });
+
   it("is otherwise as the agent gave it", () => {
     expect(asAsked(approve("Bash", { command: "ls" }))).toMatchObject({ unverified: false, whole: true, warnings: [] });
   });
@@ -331,9 +362,9 @@ describe("the summary that titles an approval", () => {
     expect(approvalCard(approve(tool, task), "/w").agentType).toBeNull();
   });
 
-  it("stands on a verified call read off the screen, whose request stays locked", () => {
+  it("stands on a verified call read off the screen", () => {
     const request = described("Bash", bash, "Run the tests", { call_verified: true });
-    expect(shownRequest(request, screen)).toMatchObject({ summary: "Run the tests", unverified: true, whole: false });
+    expect(shownRequest(request, screen)).toMatchObject({ summary: "Run the tests", unverified: false, whole: true });
   });
 
   it("keeps the summary out of the request's listed fields", () => {

@@ -21,6 +21,12 @@ const ALIASES: Record<string, string> = {
   status: "search_status",
 };
 
+// The session field a `name:` in a query reads.
+export function searchFieldName(name: string): string {
+  const field = name.toLowerCase();
+  return Object.hasOwn(ALIASES, field) ? ALIASES[field] : field;
+}
+
 export function parseQuery(query: string): ParsedQuery {
   const groups: ParsedQuery = [];
   let currentGroup: SearchGroup = [];

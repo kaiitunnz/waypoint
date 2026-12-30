@@ -570,6 +570,8 @@ class SessionRuntime:
         # switch is a terminate→restore sequence that must not interleave with
         # another switch/reattach/terminate on the same session).
         self._session_locks: dict[str, asyncio.Lock] = {}
+        # Sessions being deleted, until their row is gone.
+        self._deleting: set[str] = set()
         # Thumbnails being written, which later requests for one of them await.
         self._thumbnail_jobs: dict[tuple[str, str, int], asyncio.Task[Path | None]] = {}
         # Resolved remote ``$HOME`` (or ``~user``) per (target id, tilde prefix),
@@ -2804,7 +2806,10 @@ class SessionRuntime:
         )
         # A reset that failed during the import has restarted the setup.
         async with self._assistant_lock, self.assistant_boot.replacing():
-            if self.storage.get_session(imported.id) is None:
+            if (
+                imported.id in self._deleting
+                or self.storage.get_session(imported.id) is None
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="the thread was deleted while it was being attached",
@@ -4550,30 +4555,12 @@ class SessionRuntime:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="the assistant session cannot be deleted",
             )
-        if session.status != SessionStatus.EXITED:
-            if force:
-                # Last-resort path for sessions whose adapter is wedged
-                # (e.g. SSH stuck and the plugin's terminate path can't
-                # complete). Best-effort terminate, then drop the row no
-                # matter what.
-                with suppress(Exception):
-                    await self.terminate(session_id)
-            else:
-                await self.terminate(session_id)
-        # terminate() covers the non-EXITED path; cover the already-EXITED
-        # case (natural exit never called terminate()) here.
-        await self._cancel_context_usage_source(session_id)
-        self._close_structured_log(session_id)
-        self.questions.forget(session_id)
         plugin = self.availability.driver(session)
-        # Optional async cleanup hook; not part of the BackendPlugin protocol.
-        # Run it BEFORE deleting the row so it can read fresh side-question state
-        # under lock and honor a concurrent fork-promotion that claimed an aside
-        # (and now owns its fork thread) rather than deleting that fork file.
-        cleanup = getattr(plugin, "cleanup_side_questions_on_delete", None)
-        if cleanup is not None and asyncio.iscoroutinefunction(cleanup):
-            await cleanup(self, session)
-        self.storage.delete_session_record(session_id)
+        self._deleting.add(session_id)
+        try:
+            await self._delete_row(session, plugin, force=force)
+        finally:
+            self._deleting.discard(session_id)
         # Marked once the row is gone, so the next flush drops the session.
         self.asks.mark_dirty(session_id)
         # If this session ran `manager init` for any project(s), it owns those
@@ -4605,6 +4592,35 @@ class SessionRuntime:
                 prune_branches=prune_branches,
             )
         await self.purge_deleted_session(session_id)
+
+    async def _delete_row(
+        self, session: SessionRecord, plugin: BackendPlugin | None, *, force: bool
+    ) -> None:
+        """Stop a session being deleted and drop its row."""
+        session_id = session.id
+        if session.status != SessionStatus.EXITED:
+            if force:
+                # Last-resort path for sessions whose adapter is wedged
+                # (e.g. SSH stuck and the plugin's terminate path can't
+                # complete). Best-effort terminate, then drop the row no
+                # matter what.
+                with suppress(Exception):
+                    await self.terminate(session_id)
+            else:
+                await self.terminate(session_id)
+        # terminate() covers the non-EXITED path; cover the already-EXITED
+        # case (natural exit never called terminate()) here.
+        await self._cancel_context_usage_source(session_id)
+        self._close_structured_log(session_id)
+        self.questions.forget(session_id)
+        # Optional async cleanup hook; not part of the BackendPlugin protocol.
+        # Run it BEFORE deleting the row so it can read fresh side-question state
+        # under lock and honor a concurrent fork-promotion that claimed an aside
+        # (and now owns its fork thread) rather than deleting that fork file.
+        cleanup = getattr(plugin, "cleanup_side_questions_on_delete", None)
+        if cleanup is not None and asyncio.iscoroutinefunction(cleanup):
+            await cleanup(self, session)
+        self.storage.delete_session_record(session_id)
 
     async def purge_deleted_session(self, session_id: str) -> None:
         """Purge what a session whose record is gone left behind, off the loop."""

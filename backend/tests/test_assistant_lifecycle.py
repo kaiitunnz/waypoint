@@ -405,14 +405,18 @@ async def test_a_terminate_sees_a_reconnect_s_hung_stop_through(
     await until(lambda: stored(runtime, "assistant").status == SessionStatus.EXITED)
 
 
+@pytest.mark.parametrize("delete_ends_first", [True, False])
 async def test_an_attach_of_a_thread_deleted_meanwhile_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delete_ends_first: bool
 ) -> None:
     runtime = assistant_runtime(tmp_path, monkeypatch)
     launches = Launches(runtime, monkeypatch)
     imported = asyncio.Event()
     imported.set()
     stub_import(runtime, monkeypatch, imported)
+    release, _ = hang_stopping(runtime, monkeypatch, "adopted")
+    if delete_ends_first:
+        release.set()
 
     reset = asyncio.create_task(runtime.reset_assistant())
     await settle()
@@ -420,11 +424,14 @@ async def test_an_attach_of_a_thread_deleted_meanwhile_is_refused(
         runtime.attach_assistant(backend="codex", thread_id="t")
     )
     await settle()
-    await runtime.delete("adopted")
+    delete = asyncio.create_task(runtime.delete("adopted"))
+    await settle()
     await launches.finish(1)
     async with asyncio.timeout(5):
         await reset
         await assert_refused(attach, 409, "deleted while it was being attached")
+        release.set()
+        await delete
 
     assert_one_assistant(runtime, "fresh-1", stopped={"assistant"})
 
@@ -494,3 +501,60 @@ async def test_an_attach_stops_the_setup_a_failed_reset_restarted(
         await setup_over(runtime)
 
         assert_one_assistant(runtime, "adopted", stopped={"assistant"})
+
+
+async def test_a_refused_attach_leaves_the_setup_to_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, release = restoring_pane_assistant(tmp_path, monkeypatch)
+    launches = Launches(runtime, monkeypatch)
+    imported = asyncio.Event()
+    imported.set()
+    stub_import(runtime, monkeypatch, imported)
+
+    async with started(runtime):
+        reset = asyncio.create_task(runtime.reset_assistant())
+        await until(lambda: len(launches.gates) == 1)
+        attach = asyncio.create_task(
+            runtime.attach_assistant(backend="codex", thread_id="t")
+        )
+        await settle()
+        await runtime.delete("adopted")
+        await launches.finish(1, succeeds=False)
+        with pytest.raises(RuntimeError):
+            await reset
+        await assert_refused(attach, 409, "deleted while it was being attached")
+
+        task = runtime.assistant_boot._task
+        assert task is not None and not task.done()
+        release.set()
+        await setup_over(runtime)
+
+
+async def test_a_terminate_ends_the_thread_though_the_stop_before_it_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(
+        tmp_path, monkeypatch, session_restore_timeout_seconds=0.5
+    )
+    release = asyncio.Event()
+    stops: list[None] = []
+
+    async def terminate_session(*_: object) -> None:
+        stops.append(None)
+        if len(stops) == 1:
+            await release.wait()
+            raise RuntimeError("cannot stop")
+
+    monkeypatch.setattr(
+        get_registry().for_transport("codex_app_server"),
+        "terminate_session",
+        terminate_session,
+    )
+    await assert_refused(runtime.reattach_assistant(), 504, "timed out")
+
+    terminate = asyncio.create_task(runtime.terminate_assistant())
+    await settle()
+    release.set()
+
+    assert (await terminate).status == SessionStatus.EXITED

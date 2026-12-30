@@ -104,7 +104,14 @@ export interface AssistantQuestion {
   tone: "danger" | "primary";
 }
 
-export type AssistantAction = "clear" | "terminate" | "reconnect";
+const LIFECYCLE = ["clear", "terminate", "reconnect"] as const;
+
+export type AssistantAction = (typeof LIFECYCLE)[number];
+
+// Whether a screen's action is one the assistant takes through its own calls, asking first.
+export function isAssistantAction(id: string): id is AssistantAction {
+  return (LIFECYCLE as readonly string[]).includes(id);
+}
 
 const KEPT = "The current conversation is kept as an exited session.";
 

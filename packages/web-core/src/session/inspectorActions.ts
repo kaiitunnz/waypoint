@@ -23,6 +23,13 @@ export interface InspectorAction {
   tone?: "danger";
 }
 
+// The actions a session menu can hold, besides the screen's own.
+export type MenuActionId = Extract<InspectorActionId, "pin" | "unpin" | "rename" | "settings" | "clear" | "terminate" | "delete">;
+
+export interface MenuAction extends InspectorAction {
+  id: MenuActionId;
+}
+
 export function sessionEndAction(session: Pick<SessionRecord, "status">): "terminate" | "delete" {
   return session.status === "exited" ? "delete" : "terminate";
 }
@@ -48,9 +55,9 @@ export interface AssistantRules {
 export interface InspectorFoot {
   reconnect: InspectorAction | null;
   // The assistant's Clear context.
-  clear?: InspectorAction;
+  clear?: MenuAction;
   // Terminate or Delete; the stopped assistant has neither.
-  end: InspectorAction | null;
+  end: MenuAction | null;
 }
 
 export interface InspectorActions {
@@ -60,10 +67,10 @@ export interface InspectorActions {
   foot: InspectorFoot | null;
 }
 
-const CLEAR: InspectorAction = { id: "clear", label: "Clear context" };
+const CLEAR: MenuAction = { id: "clear", label: "Clear context" };
 const RECONNECT: InspectorAction = { id: "reconnect", label: "Reconnect" };
-const TERMINATE: InspectorAction = { id: "terminate", label: "Terminate", tone: "danger" };
-const DELETE: InspectorAction = { id: "delete", label: "Delete", tone: "danger" };
+const TERMINATE: MenuAction = { id: "terminate", label: "Terminate", tone: "danger" };
+const DELETE: MenuAction = { id: "delete", label: "Delete", tone: "danger" };
 
 // Stopping, reviving and replacing the session. The assistant's thread is revived only where its
 // agent can, is never deleted, and can always be replaced.
@@ -79,7 +86,7 @@ function lifecycle(session: Pick<SessionRecord, "status">, dormant: boolean, ass
   };
 }
 
-const present = (actions: (InspectorAction | null)[]): InspectorAction[] => actions.filter((action): action is InspectorAction => action !== null);
+const present = <Action extends InspectorAction>(actions: (Action | null)[]): Action[] => actions.filter((action): action is Action => action !== null);
 
 export function inspectorActions(options: InspectorActionOptions): InspectorActions {
   const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles, assistant } = options;
@@ -106,11 +113,9 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
 export function sessionMenuActions(
   session: Pick<SessionRecord, "status" | "pinned_at">,
   assistant?: AssistantRules,
-): { lead: InspectorAction[]; tail: InspectorAction[] } {
-  const settings: InspectorAction = { id: "settings", label: "Settings…" };
+): { lead: MenuAction[]; tail: MenuAction[] } {
+  const settings: MenuAction = { id: "settings", label: "Settings…" };
+  const pin: MenuAction = session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" };
   const { clear, end } = lifecycle(session, false, assistant);
-  const lead = assistant
-    ? [settings]
-    : [session.pinned_at ? { id: "unpin" as const, label: "Unpin" } : { id: "pin" as const, label: "Pin" }, { id: "rename" as const, label: "Rename" }, settings];
-  return { lead, tail: present([clear ?? null, end]) };
+  return { lead: assistant ? [settings] : [pin, { id: "rename", label: "Rename" }, settings], tail: present([clear ?? null, end]) };
 }

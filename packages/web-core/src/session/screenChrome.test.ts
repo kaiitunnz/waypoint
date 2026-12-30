@@ -3,12 +3,12 @@ import { describe, expect, it } from "vitest";
 import { assistantRedirect, screenChrome } from "./screenChrome";
 
 describe("screenChrome", () => {
-  it("leaves a session its title, switcher, rail and control commands", () => {
-    expect(screenChrome(false)).toEqual({ fixedTitle: null, switcher: true, rail: true, controlCommands: true, placeholder: null, newSessionFromHere: true, draftKey: null });
+  it("leaves a session its title, rail and control commands", () => {
+    expect(screenChrome(false)).toEqual({ heading: null, rail: true, controlCommands: true, placeholder: null, newSessionFromHere: true, draftKey: null });
   });
 
-  it("gives the assistant a fixed title and none of the others", () => {
-    expect(screenChrome(true)).toEqual({ fixedTitle: "Assistant", switcher: false, rail: false, controlCommands: false, placeholder: "Ask your assistant", newSessionFromHere: false, draftKey: "assistant" });
+  it("gives the assistant a fixed heading, its own draft, and none of the others", () => {
+    expect(screenChrome(true)).toEqual({ heading: { mark: "⁂", title: "Assistant" }, rail: false, controlCommands: false, placeholder: "Ask your assistant", newSessionFromHere: false, draftKey: "assistant" });
   });
 });
 

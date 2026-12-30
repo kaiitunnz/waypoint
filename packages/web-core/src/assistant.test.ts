@@ -8,6 +8,7 @@ import {
   assistantThreadIsEmpty,
   assistantThreadOption,
   canResumeAssistantThread,
+  isAssistantAction,
   lifecycleQuestion,
   replacementQuestion,
   threadTimestamp,
@@ -109,5 +110,12 @@ describe("assistantStrip", () => {
     expect(assistantStrip("exited", true)).toEqual({ label: "Assistant exited", action: "reconnect" });
     expect(assistantStrip("error", true)).toEqual({ label: "Assistant in error", action: "reconnect" });
     expect(assistantStrip("exited", false)).toEqual({ label: "Assistant exited", action: "clear" });
+  });
+});
+
+describe("isAssistantAction", () => {
+  it("names the actions the assistant takes through its own calls", () => {
+    expect(["clear", "terminate", "reconnect"].every(isAssistantAction)).toBe(true);
+    expect(["switch", "new", "settings", "delete", "rename"].some(isAssistantAction)).toBe(false);
   });
 });

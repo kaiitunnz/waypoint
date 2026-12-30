@@ -1,10 +1,13 @@
+export interface ScreenHeading {
+  mark: string;
+  title: string;
+}
+
 // What the session screen's own chrome offers, by whose screen it is. The assistant's is a page of
 // its own, not one session among the others.
 export interface ScreenChrome {
-  // Shown in place of the session's title, which then cannot be renamed.
-  fixedTitle: string | null;
-  // The header's title and its ⌄ switch sessions.
-  switcher: boolean;
+  // Shown in place of the session's title, which then neither renames nor switches sessions.
+  heading: ScreenHeading | null;
   // The session rail and its toggle.
   rail: boolean;
   // `/new` and `/fork` open another session; elsewhere they go to the agent as text.
@@ -19,8 +22,8 @@ export interface ScreenChrome {
 
 export function screenChrome(assistant: boolean): ScreenChrome {
   return assistant
-    ? { fixedTitle: "Assistant", switcher: false, rail: false, controlCommands: false, placeholder: "Ask your assistant", newSessionFromHere: false, draftKey: "assistant" }
-    : { fixedTitle: null, switcher: true, rail: true, controlCommands: true, placeholder: null, newSessionFromHere: true, draftKey: null };
+    ? { heading: { mark: "⁂", title: "Assistant" }, rail: false, controlCommands: false, placeholder: "Ask your assistant", newSessionFromHere: false, draftKey: "assistant" }
+    : { heading: null, rail: true, controlCommands: true, placeholder: null, newSessionFromHere: true, draftKey: null };
 }
 
 // The page a session's own route gives way to: the current assistant has one of its own.

@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from session_deletion import delete_session
 from waypoint.runtime import WAKE_INPUT_TEXT, PreparedInput, SessionRuntime
 from waypoint.schemas import (
     BoardEntryUpdateRequest,
@@ -770,7 +771,7 @@ def test_subscriptions_removed_on_delete_session(tmp_path) -> None:
     _register(runtime, "codex-sub", channel_globs=["tickets"], wake_on_inbox=True)
     assert runtime.storage.list_wake_subscriptions_for_session("codex-sub")
 
-    runtime.storage.delete_session("codex-sub")
+    delete_session(runtime.storage, "codex-sub")
 
     assert runtime.storage.list_wake_subscriptions_for_session("codex-sub") == []
     assert runtime.storage.list_wake_subscriptions() == []

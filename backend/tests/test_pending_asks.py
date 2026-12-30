@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from session_deletion import delete_session
 from waypoint import pending_asks
 from waypoint.backends.base import PendingPlanApproval
 from waypoint.backends.events import question_interaction
@@ -726,7 +727,7 @@ async def test_a_session_deleted_during_the_scan_does_not_linger(
         derived.append(session.id)
         if session.id == first:
             # The scan still holds the victim's record when it is deleted.
-            env.runtime.storage.delete_session(victim)
+            delete_session(env.runtime.storage, victim)
             feed.mark_dirty(victim)
         derive(session)
 

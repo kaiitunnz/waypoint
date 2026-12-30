@@ -9,6 +9,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
+from session_deletion import delete_session
 from waypoint.api import create_app
 from waypoint.runtime import WAKE_INPUT_TEXT, PreparedInput, SessionRuntime
 from waypoint.schemas import (
@@ -301,7 +302,7 @@ async def test_put_back_skipped_for_deleted_session(tmp_path, monkeypatch) -> No
     held = await runtime.held.deliver("s1", agent_send("hi"), HeldMessageOrigin.AGENT)
 
     async def prepare_after_delete(*_: Any) -> PreparedInput:
-        runtime.storage.delete_session("s1")
+        delete_session(runtime.storage, "s1")
         raise HTTPException(status_code=404, detail="session not found")
 
     monkeypatch.setattr(runtime, "prepare_input", prepare_after_delete)

@@ -6,8 +6,10 @@ replace the actual ``claude`` process calls with synchronous or async fakes
 and verify the side-effects on storage and the broadcast hub.
 """
 
+import asyncio
 import json
 import os
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 import waypoint.backends.claude_code.side_question as sq_module
+from restore_harness import until
+from session_deletion import delete_session
 from waypoint.attachments import AttachmentStore
 from waypoint.backends.claude_code.plugin import ClaudeCodePlugin
 from waypoint.backends.claude_code.side_question import (
@@ -60,8 +64,12 @@ class _FakeRuntime:
     """Minimal SessionRuntime stub: real Storage, fake broadcast."""
 
     clone_transcript = SessionRuntime.clone_transcript
+    purge_deleted_session = SessionRuntime.purge_deleted_session
+    _purge_leftovers = SessionRuntime._purge_leftovers
+    telemetry_ingester = None
 
     def __init__(self, storage: Storage) -> None:
+        self._purge_stop = threading.Event()
         self.storage = storage
         self.attachments = AttachmentStore(storage.database_path.parent / "blobs")
         self.broadcast = _FakeBroadcast()
@@ -582,6 +590,61 @@ async def test_fork_aside_rolls_back_when_bring_up_fails(
     assert any(m.payload.get("side_question") for m in sq_msgs)
 
 
+async def test_a_failed_promotion_purges_the_copy_with_the_loop_free(
+    runtime: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    session = _make_session(runtime.storage, thread_id="thread-abc")
+    sq = SideQuestion(
+        id="sq-ready",
+        question="x?",
+        status=SideQuestionStatus.ANSWERED,
+        answer="y.",
+        fork_thread_id="fork-uuid",
+        attempts=1,
+        created_at=datetime.now(UTC),
+    )
+    _write_side_questions(runtime, session.id, [sq])
+    purging, release = threading.Event(), threading.Event()
+    released: list[bool] = []
+
+    def held(*_: object) -> None:
+        purging.set()
+        # A purge made on the loop keeps the test from releasing it in time.
+        released.append(release.wait(5))
+
+    monkeypatch.setattr(runtime.storage, "purge_session_data", held)
+
+    async def _boom(new_session: SessionRecord, fork_thread_id: str) -> None:
+        raise RuntimeError("launch failed")
+
+    promotion = asyncio.create_task(
+        fork_aside(
+            runtime,
+            session,
+            "sq-ready",
+            new_session_id="new-sess",
+            transport_id="claude_cli",
+            title="F",
+            raw_log=tmp_path / "raw.log",
+            structured_log=tmp_path / "events.jsonl",
+            bring_up=_boom,
+        )
+    )
+    await until(purging.is_set)
+    # The record is gone and the card is back before the purge ends.
+    assert runtime.storage.get_session("new-sess") is None
+    fresh = runtime.storage.get_session(session.id)
+    assert [q.id for q in _read_side_questions(fresh)] == ["sq-ready"]
+    release.set()
+    with pytest.raises(HTTPException):
+        await promotion
+    assert released == [True]
+
+
 async def test_fork_aside_deletes_orphan_fork_when_source_gone_on_rollback(
     runtime: Any,
     tmp_path: Path,
@@ -606,7 +669,7 @@ async def test_fork_aside_deletes_orphan_fork_when_source_gone_on_rollback(
 
     async def _boom(new_session: SessionRecord, fork_thread_id: str) -> None:
         # The source session vanishes while the launch is in flight.
-        runtime.storage.delete_session(session.id)
+        delete_session(runtime.storage, session.id)
         raise RuntimeError("launch failed")
 
     deleted_forks: list[str] = []
@@ -1502,7 +1565,7 @@ async def test_delete_session_side_questions_uses_passed_snapshot(
     assert session_with_fork is not None
 
     # Now remove the session from storage (simulating post-delete call).
-    runtime.storage.delete_session(session.id)
+    delete_session(runtime.storage, session.id)
 
     deleted_files: list[str] = []
     with patch.object(

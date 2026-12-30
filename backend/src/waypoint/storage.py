@@ -1344,12 +1344,6 @@ class Storage:
             awaiting_answer=previous.awaiting_answer,
         )
 
-    def delete_session(self, session_id: str) -> bool:
-        """Delete a session's record and purge its data before returning."""
-        deleted = self.delete_session_record(session_id)
-        self.purge_session_data(session_id)
-        return deleted
-
     @_synchronized
     def delete_session_record(self, session_id: str) -> bool:
         """Delete the session's row and small tables, and note that its events

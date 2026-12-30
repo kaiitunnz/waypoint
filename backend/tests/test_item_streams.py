@@ -14,6 +14,7 @@ from item_stream_harness import (
     seed_session,
 )
 from restore_harness import add_session, make_runtime, started, stub_restores
+from session_deletion import delete_session
 from waypoint import events as events_module
 from waypoint.backends.base import StreamedItems
 from waypoint.backends.codex.adapter import CodexClient, CodexSessionState
@@ -1111,7 +1112,7 @@ async def test_a_deleted_session_is_forgotten(tmp_path: Path) -> None:
     _observe(streams, *_reply(storage, "one", "a", "b"))
     assert SESSION in streams._items
 
-    storage.delete_session(SESSION)
+    delete_session(storage, SESSION)
     await asyncio.sleep(0)
 
     assert (SESSION in streams._items, SESSION in streams._watched_from) == (

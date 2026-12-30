@@ -689,8 +689,7 @@ async def fork_aside(
         # source session vanished mid-promotion, no record can own the fork
         # again, so delete it to keep the record-and-fork-file invariant.
         if created:
-            runtime.storage.delete_session(new_session_id)
-            runtime.attachments.discard(new_session_id)
+            runtime.storage.delete_session_record(new_session_id)
         restored = await _restore_claimed_aside(runtime, session.id, sq)
         if not restored and fork_thread_id:
             await _delete_fork_file(
@@ -699,6 +698,9 @@ async def fork_aside(
                 runtime,
                 _session_config_dir(session),
             )
+        # Last, as the cloned conversation takes a while and the card is back.
+        if created:
+            await runtime.purge_deleted_session(new_session_id)
         if isinstance(exc, HTTPException):
             raise
         raise HTTPException(

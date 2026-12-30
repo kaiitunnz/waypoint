@@ -17,6 +17,7 @@ from claude_tty_transcripts import FedSource, jsonl, use
 from cli_harness import run_cli
 from cli_output import error_text
 from picture_files import picture
+from session_deletion import delete_session
 from waypoint import attachments as attachments_module
 from waypoint import runtime as runtime_module
 from waypoint.api import MAX_CAPTION_CHARS, MAX_POSTED_FILES, create_app
@@ -387,7 +388,7 @@ async def test_a_session_deleted_during_a_post_keeps_nothing(
 
     def save_then_delete(session_id: str, files: Any) -> Any:
         specs = save(session_id, files)
-        runtime.storage.delete_session(session_id)
+        delete_session(runtime.storage, session_id)
         return specs
 
     monkeypatch.setattr(runtime, "_save_posted_files", save_then_delete)

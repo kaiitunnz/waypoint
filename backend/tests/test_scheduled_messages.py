@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
+from session_deletion import delete_session
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     IdleMessageBatchMode,
@@ -1151,7 +1152,7 @@ async def test_send_now_records_a_missing_session(tmp_path, monkeypatch) -> None
         "sess-1",
         ScheduledMessageCreateRequest(text="tick", cron="0 9 * * *", timezone="UTC"),
     )
-    runtime.storage.delete_session("sess-1")
+    delete_session(runtime.storage, "sess-1")
 
     with pytest.raises(HTTPException) as caught:
         await runtime.scheduler.send_message_now(record.id)

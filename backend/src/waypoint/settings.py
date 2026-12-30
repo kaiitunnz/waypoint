@@ -138,6 +138,9 @@ class TelemetryNLConfig(BaseModel):
     preset: str | None = None
 
 
+_ENV_VAR_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
 class TelegramChannelConfig(BaseModel):
     """A Telegram delivery target. The bot token is never a YAML literal — it
     is named by ``bot_token_env`` and read from the environment at startup."""
@@ -154,10 +157,8 @@ class TelegramChannelConfig(BaseModel):
     @field_validator("bot_token_env")
     @classmethod
     def _validate_bot_token_env(cls, value: str) -> str:
-        # Pane launches pass it to ``env -u``, which fails on an empty name or
-        # one holding "=".
-        if not value or "=" in value:
-            raise ValueError("bot_token_env must name an environment variable")
+        if not _ENV_VAR_NAME_PATTERN.match(value):
+            raise ValueError("bot_token_env must be a valid environment variable name")
         return value
 
 
@@ -264,9 +265,6 @@ def _normalize_public_base_url(value: str) -> str:
             "userinfo"
         )
     return f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}"
-
-
-_ENV_VAR_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class _UsageProviderConfigBase(BaseModel):

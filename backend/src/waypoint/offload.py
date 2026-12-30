@@ -7,7 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any
 
-# Serving what is stored: reading and encoding it.
+# What a request for stored data waits on: reading it, encoding it, and saving
+# the pictures its rows hold.
 _READS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="waypoint-read")
 # What a delete leaves to do, which can take minutes and must not hold up reads.
 _CLEANUP = ThreadPoolExecutor(max_workers=2, thread_name_prefix="waypoint-cleanup")

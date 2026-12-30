@@ -57,9 +57,9 @@ def exported(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(name, f"made-up-{name.lower()}")
 
 
-@pytest.mark.parametrize("name", ["", "A=B"])
+@pytest.mark.parametrize("name", ["", "A=B", "two words", "-i"])
 def test_a_bot_token_env_that_names_no_variable_is_refused(name: str) -> None:
-    with pytest.raises(ValidationError, match="must name an environment variable"):
+    with pytest.raises(ValidationError, match="valid environment variable name"):
         TelegramChannelConfig(id="t", bot_token_env=name)
 
 

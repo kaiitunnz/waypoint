@@ -77,6 +77,7 @@ import {
 } from "@waypoint/web-core/session/modelFallback";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { agentLabel } from "@waypoint/web-core/sessionPresentation";
+import { ASSISTANT_STARTER_PROMPTS } from "@waypoint/web-core/assistant";
 import { deliverInput, submitTerminalMessage, type TerminalSubmitResult } from "@waypoint/web-core/sessionDelivery";
 import { SEND_MODES, type SendMode } from "@waypoint/web-core/session/sendModes";
 import {
@@ -3661,13 +3662,6 @@ function SessionHeader({
 // The assistant's two value props — host Q&A and session management — are
 // invisible in a blank chat, so the empty thread leads with tappable example
 // prompts that send on tap.
-const ASSISTANT_EXAMPLE_PROMPTS = [
-  "List my Waypoint sessions and their status",
-  "What's using CPU and memory on this host right now?",
-  "Summarize what my running agents are working on",
-  "Which sessions are idle or exited?",
-];
-
 function AssistantWelcome({
   onPick,
 }: {
@@ -3684,7 +3678,7 @@ function AssistantWelcome({
         Waypoint sessions. Try one:
       </p>
       <div className="assistant-welcome-prompts">
-        {ASSISTANT_EXAMPLE_PROMPTS.map((prompt) => (
+        {ASSISTANT_STARTER_PROMPTS.map((prompt) => (
           <button
             key={prompt}
             type="button"

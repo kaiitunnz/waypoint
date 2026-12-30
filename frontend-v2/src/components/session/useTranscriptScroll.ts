@@ -16,6 +16,14 @@ const RESTORE_MS = 1500;
 // Longer than a smooth scroll to the end takes.
 const JUMP_MS = 2000;
 
+// Whether a jump asked for at `jumpedAt` is still on its way.
+const onItsWay = (jumpedAt: number) => performance.now() - jumpedAt < JUMP_MS;
+
+function scrollToEnd(el: Element) {
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.scrollTo({ top: el.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+}
+
 // Past this many siblings, as a long diff's lines, those out of view are skipped unread. A shorter list is read
 // whole, since it may place a button over what comes before it.
 const LONG_LIST = 32;
@@ -278,10 +286,8 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     // The view may have been resized or clamped under the cover.
     putBack(el, before);
     setFollow(moved(follow.current, el.scrollTop));
-    if (move === "back") {
-      remember();
-      return;
-    }
+    remember();
+    if (move === "back") return;
     restore.current = before;
     const drop = () => endRestore(el);
     const timer = window.setTimeout(drop, RESTORE_MS);
@@ -310,16 +316,30 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     }
     const head = turns[0]?.key ?? null;
     const before = placed.current;
+    // A piece can land between a change of width and the observer's call, laid out in the new width.
+    const reflow = width.current !== null && reflowed(el, width.current);
     if (follow.current.following) {
       el.scrollTop = el.scrollHeight;
+    } else if (onItsWay(jumpedAt.current)) {
+      // A move back up that no scroll event has reported yet is the person's too.
+      if (before && el.scrollTop < before.top) endJump();
+      else {
+        // Holding the view would stop the jump, which goes on to the new end. Each new aim restarts the easing.
+        jumpedAt.current = performance.now();
+        scrollToEnd(el);
+      }
     } else if (before) {
-      const held = holdBy(el, before.anchors);
+      const shifted = el.scrollTop !== before.top;
+      const held = reflow ? holdThroughReflow(el, before) : holdBy(el, before.anchors);
       if (!held && firstKey.current !== null && head !== firstKey.current) el.scrollTop = before.top + (el.scrollHeight - before.height);
+      // The observer asks whether the reflow moved the view, and this move is not the reflow's.
+      if (reflow && !shifted) before.top = el.scrollTop;
     }
     setFollow(moved(follow.current, el.scrollTop));
     firstKey.current = head;
-    remember();
-  }, [turns, jumps, remember, setFollow]);
+    // What was taken before a reflow is what to hold by until the observer has put the view back.
+    if (!reflow) remember();
+  }, [turns, jumps, remember, setFollow, endJump]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -350,10 +370,11 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
         setFollow(moved(follow.current, el.scrollTop));
         // The keyboard is back, or never left.
         if (regained(back, el.clientHeight)) endRestore(el);
+        else remember();
         return;
       }
       restore.current = null;
-      if (reflow && performance.now() - jumpedAt.current < JUMP_MS) setFollow(FOLLOWING);
+      if (reflow && onItsWay(jumpedAt.current)) setFollow(FOLLOWING);
       if (reflow && !follow.current.following && placed.current) {
         // Whether the reflow moved the view itself, before it is put back.
         const shifted = el.scrollTop !== placed.current.top;
@@ -381,8 +402,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     restore.current = null;
     jumpedAt.current = performance.now();
     follow.current = { ...follow.current, hold: null };
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+    if (scroller.current) scrollToEnd(scroller.current);
   }, []);
 
   // Brings an element into view and stops following the end, as a scroll of the person's would.

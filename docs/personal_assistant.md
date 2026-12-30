@@ -71,8 +71,7 @@ inspection is unaffected.
 
 Both apps serve the assistant at `/assistant`, as the session screen of the
 current thread, so the transcript, composer, terminal view, attachments,
-workspace, usage and approvals work as they do for any session. `/new` and
-`/fork` typed there go to the agent as text.
+workspace, usage and approvals work as they do for any session.
 
 The **Session settings** editor is the full editor for the assistant. It stages
 every safe change and applies them in one operation: title, tuning (model /
@@ -104,8 +103,8 @@ The lifecycle actions, where Clear context and Terminate ask first:
   keeping the live model/effort/permission mode, account profile, and usage
   limit source.
 - **Terminate / Reconnect** (**Reattach** in v1) — stop the thread (keeping it
-  the pinned singleton) and later revive the same conversation. Offered only
-  when the backend can resume after exit.
+  the pinned singleton) and later revive the same conversation. Reconnect is
+  offered only when the backend can resume after exit.
 
 Switching agent or interface, attaching a thread, and clearing context all
 replace the current conversation: the previous thread is **demoted to an
@@ -126,6 +125,7 @@ In **v2**:
 - For a new conversation on another account of the same agent, change the
   Account and then clear the context.
 - An empty conversation offers starter prompts that send on a tap.
+- `/new` and `/fork` typed to the assistant go to the agent as text.
 - The unsent message stays in the box when the conversation is replaced, and the
   page follows a replacement made from another window or device.
 - `/session/<id>` of the current assistant opens `/assistant`.
@@ -135,9 +135,11 @@ In **v1**:
 - Session settings opens from the composer's `+` menu, which also holds Clear
   context and Terminate / Reattach.
 - The **settings popover** (⚙, next to the composer) is a quick-tuning shortcut.
-  Changing the agent, the interface, or picking a thread there stages an inline
-  confirm, with a **New conversation account** for the replacement. Resume
-  thread shows for agents that support thread discovery and import.
+  Changing the agent, the interface or the **New conversation account**, or
+  picking a thread there, stages an inline confirm, since each replaces the
+  conversation. Resume thread shows for agents that support thread discovery and
+  import.
+- `/new` and `/fork` typed in the message box go to the agent as text.
 
 A terminated assistant survives reattach only within the running deployment; a
 redeploy cannot reattach an exited thread, so it demotes that thread to a normal

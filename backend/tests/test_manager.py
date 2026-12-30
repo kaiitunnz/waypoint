@@ -503,6 +503,30 @@ def test_next_derives_tree_state() -> None:
     assert compute_next([mk(S.TRIAGED, "t")], _CONFIG).tree.free is True
 
 
+def test_reconcile_reads_only_the_lead_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = _storage(tmp_path)
+    mgr = _init(storage)
+    ticket = mgr.create_ticket(TicketCreateRequest(title="t", scale=Sc.TRIVIAL))
+    mgr.transition(ticket.id, TicketTransitionRequest(to=S.TRIAGED, scale=Sc.TRIVIAL))
+    mgr.transition(ticket.id, TicketTransitionRequest(to=S.READY))
+    mgr.transition(
+        ticket.id,
+        TicketTransitionRequest(
+            to=S.DELEGATED, intended_lead_title="t-lead", branch="ticket/t"
+        ),
+    )
+    mgr.update_ticket(ticket.id, TicketUpdateRequest(lead_session_id="ghost"))
+
+    def every_session(*_: object, **__: object) -> None:
+        raise AssertionError("reconcile loaded every session")
+
+    monkeypatch.setattr(storage, "list_sessions", every_session)
+
+    assert [d.ticket_id for d in mgr.reconcile(_now()).dead_leads] == [ticket.id]
+
+
 def test_reconcile_reports_signals(tmp_path: Path) -> None:
     storage = _storage(tmp_path)
     rc = ManagerRenderContext(

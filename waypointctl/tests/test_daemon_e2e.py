@@ -57,6 +57,44 @@ daemon.serve(Path(sys.argv[1]))
 """
 
 
+# A daemon with a service of its own already running, as a re-exec leaves it.
+_WITH_AN_INHERITED_SERVICE = """
+import subprocess, sys
+from pathlib import Path
+from waypointctl import daemon
+from waypointctl.paths import pid_file_for
+from waypointctl.process import write_pid_file
+
+service = subprocess.Popen(["sleep", "60"], start_new_session=True)
+write_pid_file(pid_file_for("backend"), service.pid)
+daemon.serve(Path(sys.argv[1]))
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
+def test_the_daemon_reaps_a_service_it_held_before_a_re_exec(state_dir: Path) -> None:
+    home = make_home(state_dir)
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _WITH_AN_INHERITED_SERVICE, str(home)],
+        start_new_session=True,
+    )
+    service = None
+    try:
+        assert wait_until(daemon_available, timeout=DAEMON_START_TIMEOUT)
+        service = read_pid_file(pid_file_for("backend"))
+        assert service is not None
+        os.kill(service, signal.SIGKILL)
+
+        # Reaped, it leaves the process table while the daemon runs on.
+        assert wait_until(lambda: not Path(f"/proc/{service}").exists(), timeout=10)
+        assert proc.poll() is None
+    finally:
+        if service is not None and Path(f"/proc/{service}").exists():
+            os.kill(service, signal.SIGKILL)
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
 def test_a_signal_during_the_daemons_wait_still_stops_it(state_dir: Path) -> None:
     home = make_home(state_dir)
     proc = subprocess.Popen(

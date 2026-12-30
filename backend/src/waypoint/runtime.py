@@ -169,6 +169,7 @@ from waypoint.schemas import (
     WakeSubscription,
 )
 from waypoint.served_events import ServedEvents
+from waypoint.served_inbox import ServedInbox
 from waypoint.session_presence import SessionPresenceRegistry
 from waypoint.settings import Settings
 from waypoint.ssh_master import SshMasterManager, SshMasterStatus
@@ -630,6 +631,7 @@ class SessionRuntime:
             storage, self.registry, self.attachments, settings
         )
         self.served_events = ServedEvents(storage, self.tool_pictures, self.attachments)
+        self.served_inbox = ServedInbox(self.attachments)
         # Generic telemetry fact ingestion (CONTRACT.md §3). ``None`` when
         # telemetry is disabled; otherwise the runtime feeds it from its
         # event/session-update/token-ledger seams and owns its drain + prune.
@@ -4683,6 +4685,8 @@ class SessionRuntime:
             update={
                 "filename": spec.filename if spec else None,
                 "kind": spec.kind if spec else None,
+                "width": spec.width if spec else None,
+                "height": spec.height if spec else None,
             }
         )
 
@@ -4768,10 +4772,9 @@ class SessionRuntime:
             notify.wake()
         # The author (a session filing its own item) is not woken; a human/UI
         # post carries no session id, so its subscribers are woken.
-        await self._publish_inbox_update(
+        return await self._publish_inbox_update(
             item, actor_session_id=request.from_session_id or None
         )
-        return item
 
     @staticmethod
     def _refs_by_session(refs: Iterable[tuple[str, str]]) -> dict[str, list[str]]:
@@ -4795,12 +4798,26 @@ class SessionRuntime:
                 ),
             )
         spec = match[0]
-        return ref.model_copy(update={"filename": spec.filename, "kind": spec.kind})
+        return ref.model_copy(
+            update={
+                "filename": spec.filename,
+                "kind": spec.kind,
+                "width": spec.width,
+                "height": spec.height,
+            }
+        )
 
-    def get_inbox_item(self, item_id: str) -> InboxItem | None:
-        return self.storage.get_inbox_item(item_id)
+    async def get_inbox_item(self, item_id: str) -> InboxItem | None:
+        # Here and in the list, what had to wait for sizes is read again: clients
+        # put it over newer frames otherwise.
+        if (item := self.storage.get_inbox_item(item_id)) is None:
+            return None
+        if (sizes := await self.served_inbox.sizes([item])) is None:
+            return item
+        current = self.storage.get_inbox_item(item_id)
+        return None if current is None else self.served_inbox.apply(current, sizes)
 
-    def list_inbox_items(
+    async def list_inbox_items(
         self,
         *,
         status: InboxStatus | None = None,
@@ -4808,10 +4825,18 @@ class SessionRuntime:
         limit: int = 20,
         cursor: str | None = None,
     ) -> InboxListResponse:
-        items, has_more, next_cursor = self.storage.list_inbox_items(
-            status=status, query=query, limit=limit, cursor=cursor
-        )
-        return InboxListResponse(items=items, has_more=has_more, cursor=next_cursor)
+        def read() -> InboxListResponse:
+            items, has_more, next_cursor = self.storage.list_inbox_items(
+                status=status, query=query, limit=limit, cursor=cursor
+            )
+            return InboxListResponse(items=items, has_more=has_more, cursor=next_cursor)
+
+        page = read()
+        if (sizes := await self.served_inbox.sizes(page.items)) is None:
+            return page
+        page = read()
+        items = [self.served_inbox.apply(item, sizes) for item in page.items]
+        return page.model_copy(update={"items": items})
 
     async def submit_inbox_block(
         self,
@@ -4838,9 +4863,9 @@ class SessionRuntime:
         item, changed = result
         # A no-op submit (neither answer nor reply) leaves the item untouched;
         # don't re-broadcast to every client.
-        if changed:
-            await self._publish_inbox_update(item, actor_session_id=actor_session_id)
-        return item
+        if not changed:
+            return await self.get_inbox_item(item_id)
+        return await self._publish_inbox_update(item, actor_session_id=actor_session_id)
 
     async def mark_inbox_read(
         self, item_id: str, *, actor_session_id: str | None = None
@@ -4851,19 +4876,19 @@ class SessionRuntime:
             return None
         item, changed = result
         # A repeat read is a no-op; don't re-broadcast to every client.
-        if changed:
-            # A no-action item resolves on first read (OPEN → RESOLVED): an
-            # actionable change that wakes the owner. A plain read only stamps
-            # read_at (refreshes the badge) and must not wake the owner.
-            resolved_on_read = (
-                prior is not None
-                and prior.status == InboxStatus.OPEN
-                and item.status == InboxStatus.RESOLVED
-            )
-            await self._publish_inbox_update(
-                item, actor_session_id=actor_session_id, wake=resolved_on_read
-            )
-        return item
+        if not changed:
+            return await self.get_inbox_item(item_id)
+        # A no-action item resolves on first read (OPEN → RESOLVED): an
+        # actionable change that wakes the owner. A plain read only stamps
+        # read_at (refreshes the badge) and must not wake the owner.
+        resolved_on_read = (
+            prior is not None
+            and prior.status == InboxStatus.OPEN
+            and item.status == InboxStatus.RESOLVED
+        )
+        return await self._publish_inbox_update(
+            item, actor_session_id=actor_session_id, wake=resolved_on_read
+        )
 
     def _release_inbox_attachment_refs(
         self,
@@ -4914,24 +4939,30 @@ class SessionRuntime:
 
     async def _publish_inbox_update(
         self, item: InboxItem, *, actor_session_id: str | None = None, wake: bool = True
-    ) -> None:
+    ) -> InboxItem:
         # Two channels: a global ``inbox_update`` carrying the fresh unresolved
         # count (drives the cross-session badge) plus the full item on the
         # per-item stream so a connected ``inbox wait`` resumes. ``wake=False``
         # publishes the refresh without waking the owner (a plain read).
-        count = self.storage.unresolved_inbox_count()
-        await self.broadcast.publish(
-            SessionEnvelope(
-                type="inbox_update",
-                payload={
-                    "item_id": item.id,
-                    "unresolved_count": count,
-                    "deleted": False,
-                    "item": item.model_dump(mode="json"),
-                },
-            ),
-            inbox_id=item.id,
-        )
+        # Returns the item as published.
+        sizes = await self.served_inbox.sizes([item])
+        # Sizing can wait, and clients apply frames as they come: publish the row
+        # as it is now, with no further wait, and nothing for one deleted
+        # meanwhile.
+        if (current := self.storage.get_inbox_item(item.id)) is not None:
+            item = self.served_inbox.apply(current, sizes)
+            await self.broadcast.publish(
+                SessionEnvelope(
+                    type="inbox_update",
+                    payload={
+                        "item_id": item.id,
+                        "unresolved_count": self.storage.unresolved_inbox_count(),
+                        "deleted": False,
+                        "item": item.model_dump(mode="json"),
+                    },
+                ),
+                inbox_id=item.id,
+            )
         # Wake only the item's owner — the session that filed it and waits on a
         # reply — self-excluding the mutating actor. ``from_session_id`` is ""
         # for a human-posted item, which owns no session and so wakes nobody.
@@ -4942,6 +4973,7 @@ class SessionRuntime:
                 actor_session_id=actor_session_id,
                 owner_session_id=item.from_session_id or None,
             )
+        return item
 
     async def _publish_inbox_deleted(self, item_id: str) -> None:
         # Deletion is a terminal outcome for a waiter (``gone``); publish on both

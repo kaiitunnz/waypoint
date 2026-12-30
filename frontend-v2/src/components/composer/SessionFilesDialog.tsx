@@ -3,7 +3,7 @@
 import { useRef, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
 import { attachmentUrl } from "@waypoint/web-core/api";
-import { filesSummary, formatFileSize, opensAsText, typeTag } from "@waypoint/web-core/attachments";
+import { filesSummary, formatFileSize, typeTag } from "@waypoint/web-core/attachments";
 import { useSessionFiles } from "@waypoint/web-core/hooks/useSessionFiles";
 import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 import { attachmentPictures } from "@waypoint/web-core/pictures";
@@ -94,7 +94,7 @@ export function SessionFilesDialog({
         },
       };
     }
-    return opensAsText(file.filename) ? textLink({ host, token, sessionId, attachmentId: file.id, name: file.filename }) : null;
+    return textLink({ host, token, sessionId, attachmentId: file.id, name: file.filename });
   }
 
   const footer =

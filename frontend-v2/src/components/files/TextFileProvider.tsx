@@ -27,11 +27,14 @@ export const useTextFileOpen = () => useContext(IsOpenContext);
 // The window's code is fetched on first use.
 const loadWindow = () => import("./TextFileWindow");
 
-type Shown = TextFileWindowProps & { Window: ComponentType<TextFileWindowProps> };
+interface Shown {
+  Window: ComponentType<TextFileWindowProps>;
+  file: TextFile;
+}
 
 export function TextFileProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
-  const { shown, open, close } = useLazyOverlay<Omit<Shown, "onClose">>({
+  const { shown, open, close } = useLazyOverlay<Shown>({
     onError: () => toast({ message: "Couldn't open the file", tone: "error" }),
   });
   const openFile = useCallback((file: TextFile) => open(loadWindow, ({ TextFileWindow }) => ({ Window: TextFileWindow, file })), [open]);
@@ -45,9 +48,9 @@ export function TextFileProvider({ children }: { children: ReactNode }) {
   );
 }
 
-// Props for a link to a stored file: a plain click on one that reads as text opens it in place. Any
-// other click, and any other file, keeps the link.
-export function useTextFileLink(): (file: TextFile) => AnchorHTMLAttributes<HTMLAnchorElement> {
+// Props for a link to a stored file that reads as text: a plain click opens it in place, and any other click
+// keeps the link. Null for any other file.
+export function useTextFileLink(): (file: TextFile) => AnchorHTMLAttributes<HTMLAnchorElement> | null {
   const open = useContext(OpenContext);
   return (file) =>
     opensAsText(file.name)
@@ -64,5 +67,5 @@ export function useTextFileLink(): (file: TextFile) => AnchorHTMLAttributes<HTML
             open(file);
           },
         }
-      : {};
+      : null;
 }

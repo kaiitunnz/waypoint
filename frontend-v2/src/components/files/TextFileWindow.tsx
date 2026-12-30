@@ -1,16 +1,16 @@
 "use client";
 
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { attachmentUrl, type AttachmentPreview } from "@waypoint/web-core/api";
 import { formatFileSize, textCopy, typeTag } from "@waypoint/web-core/attachments";
-import { copyText, copyTextSync, lateCopier } from "@waypoint/web-core/clipboard";
+import { copyAtTap, lateCopier, type CopyOutcome } from "@waypoint/web-core/clipboard";
 import { fetchFile, saveFile } from "@waypoint/web-core/download";
 import { useCopied } from "@waypoint/web-core/hooks/use-copied";
 import { useAttachmentText } from "@waypoint/web-core/hooks/useAttachmentText";
 import { isMarkdownPath } from "@waypoint/web-core/workspace/preview";
 
-import { SessionContextProvider } from "@/components/session/SessionContext";
+import { detachedContext, SessionContextProvider } from "@/components/session/SessionContext";
 import { ActionChip, ActionLink } from "@/components/ui/ActionChip";
 import { Dialog } from "@/components/ui/Dialog";
 import { FileName } from "@/components/ui/FileName";
@@ -43,16 +43,21 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
   const { state, retry } = useAttachmentText({ host, token, sessionId, attachmentId, onAuthFailure: signOut });
   const preview = state.status === "ready" ? state.preview : null;
   const rawUrl = attachmentUrl(host, token, sessionId, attachmentId);
-  // A file outside any session screen: its Markdown paths stay text.
-  const context = useMemo(
-    () => ({ host, token, sessionId: "", cwd: "", agentName: "", full: false, structured: true, exited: false, openFiles: null, openPath: null, openDiff: null }),
-    [host, token],
-  );
+  // With no session named, its Markdown paths stay text.
+  const context = useMemo(() => detachedContext(host, token), [host, token]);
 
   const source = preview ? textCopy(preview) : null;
   const copied = useCopied();
-  const reading = useRef(false);
-  const copyWhole = useMemo(() => lateCopier(async () => (await fetchFile(rawUrl, name)).text()), [rawUrl, name]);
+  // A read of the whole file is under way.
+  const [reading, setReading] = useState(false);
+  const copier = useRef<(() => Promise<CopyOutcome>) | null>(null);
+  // Closing the window drops the read, so nothing lands on the clipboard afterwards.
+  const closing = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    closing.current = controller;
+    return () => controller.abort();
+  }, []);
   const failedCopy = () => toast({ key: COPY_TOAST, message: "Couldn't copy the file", tone: "error" });
 
   const copy = () => {
@@ -62,15 +67,15 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
         copied.markCopied();
         if (source.partial) toast({ key: COPY_TOAST, message: `Copied the first ${formatFileSize(preview.content_bytes)}` });
       };
-      // The sync copy runs inside the tap; the async one is refused outside it on iOS.
-      if (copyTextSync(source.text)) done();
-      else void copyText(source.text).then((ok) => (ok ? done() : failedCopy()));
+      void copyAtTap(source.text).then((ok) => (ok ? done() : failedCopy()));
       return;
     }
-    if (reading.current) return;
-    reading.current = true;
-    void copyWhole().then((outcome) => {
-      reading.current = false;
+    const signal = closing.current?.signal;
+    copier.current ??= lateCopier(async () => (await fetchFile(rawUrl, name, signal)).text());
+    setReading(true);
+    void copier.current().then((outcome) => {
+      if (signal?.aborted) return;
+      setReading(false);
       const size = formatFileSize(preview.size);
       if (outcome === "copied") {
         copied.markCopied();
@@ -98,7 +103,7 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
   };
 
   const canCopy = preview ? !preview.binary : state.status === "loading";
-  const copyLabel = copied.copied ? "Copied" : "Copy contents";
+  const copyLabel = reading ? "Reading…" : copied.copied ? "Copied" : "Copy contents";
   const header = (
     <div className={styles.header}>
       <h2 className={styles.title}>
@@ -109,7 +114,7 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
           {pointer ? (
             <>
               {canCopy ? (
-                <ActionChip icon={copied.copied ? "check" : "copy"} disabled={!source} title={copyLabel} onClick={copy}>
+                <ActionChip icon={copied.copied ? "check" : "copy"} disabled={!source || reading} title={copyLabel} onClick={copy}>
                   <span className={styles.label}>{copyLabel}</span>
                 </ActionChip>
               ) : null}
@@ -123,7 +128,7 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
           ) : (
             <>
               {canCopy ? (
-                <IconButton label={copyLabel} disabled={!source} onClick={copy}>
+                <IconButton label={copyLabel} disabled={!source || reading} onClick={copy}>
                   <Icon name={copied.copied ? "check" : "copy"} size={20} />
                 </IconButton>
               ) : null}
@@ -156,7 +161,7 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
               </ActionChip>
             </div>
           ) : (
-            <Shown preview={state.preview} name={name} rawUrl={rawUrl} onDownload={download} />
+            <FileBody preview={state.preview} name={name} rawUrl={rawUrl} onDownload={download} />
           )}
         </div>
       </SessionContextProvider>
@@ -164,7 +169,7 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
   );
 }
 
-function Shown({ preview, name, rawUrl, onDownload }: { preview: AttachmentPreview; name: string; rawUrl: string; onDownload: () => void }) {
+function FileBody({ preview, name, rawUrl, onDownload }: { preview: AttachmentPreview; name: string; rawUrl: string; onDownload: () => void }) {
   if (preview.binary) {
     return (
       <div className={styles.note}>

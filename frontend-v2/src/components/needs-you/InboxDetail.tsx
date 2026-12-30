@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { gateView, isGateAnswered, type BoardGate } from "@waypoint/web-core/board";
 import { useInboxItem } from "@waypoint/web-core/hooks/useInboxItem";
@@ -9,6 +9,7 @@ import { formatInboxTime, requiredAnswersLeft } from "@waypoint/web-core/inbox";
 import { inboxPictures } from "@waypoint/web-core/pictures";
 import type { InboxAttachmentBlock, InboxBlock, InboxItem } from "@waypoint/web-core/types";
 
+import { useShownPictures } from "@/components/session/cards/Pictures";
 import { SessionContextProvider } from "@/components/session/SessionContext";
 import { SourceLine } from "@/components/sessions/SourceLine";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -58,20 +59,15 @@ const isPicture = (block: InboxBlock): block is InboxAttachmentBlock => block.ty
 function Blocks({ item }: { item: InboxItem }) {
   const { host, token } = useShellData();
   const open = useOpenPictures();
-  // What each picture shows, for the viewer to draw while an original loads.
-  const shown = useRef(new Map<string, string>());
+  const { show, withPreviews } = useShownPictures();
   // All the item's pictures, in order, each known by its block.
   const view = (blockId: string) => {
     const entries = item.blocks.filter(isPicture).map((block) => ({ key: block.id, ref: block.ref }));
-    const pictures = inboxPictures(entries, host, token).map((picture) => ({ ...picture, previewUrl: shown.current.get(picture.key) }));
+    const pictures = withPreviews(inboxPictures(entries, host, token));
     open(
       pictures,
       pictures.findIndex((picture) => picture.key === blockId),
     );
-  };
-  const show = (blockId: string, url: string | null) => {
-    if (url) shown.current.set(blockId, url);
-    else shown.current.delete(blockId);
   };
   return (
     <div className={styles.blocks}>

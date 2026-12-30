@@ -20,7 +20,7 @@ import { Toolbar } from "./Toolbar";
 interface FileContentProps {
   file: Pick<WorkspaceFile, "path" | "content" | "binary" | "size">;
   rawUrl: string;
-  // Its size and when it was edited.
+  // What the toolbar says of the file.
   facts: ReactNode;
   // The Content | Diff toggle of a changed file.
   lead?: ReactNode;

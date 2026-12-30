@@ -11,7 +11,7 @@ import { revealRegionProps } from "@waypoint/web-core/revealField";
 import { PICTURE_GAP, pictureGrid, type PictureGrid } from "@waypoint/web-core/session/pictureLayout";
 import type { InboxAttachmentBlock, InboxItem } from "@waypoint/web-core/types";
 
-import { loneFrame, PictureLink, squareClassName, squareSide } from "@/components/session/cards/Pictures";
+import { loneFrame, PictureLink, squareFrame, squareSide } from "@/components/session/cards/Pictures";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/lib/cx";
 import { usePhoneLayout } from "@/lib/layout";
@@ -48,9 +48,7 @@ function PictureBlock({ item, block, grid, column, phone, onView, onShown }: Pic
   // Whether the focus was in the row as it was saved or cancelled, which drops it.
   const hadFocus = useRef(false);
   const hasRow = controller.editing || block.reply !== null;
-  const frame = grid
-    ? { frame: { side: grid.side, more: 0 }, className: squareClassName("agent"), style: {} }
-    : loneFrame(spec, "agent", phone);
+  const frame = grid ? squareFrame(grid, "agent") : loneFrame(spec, "agent", phone);
   const remember = () => {
     hadFocus.current = row.current?.contains(document.activeElement) ?? false;
   };

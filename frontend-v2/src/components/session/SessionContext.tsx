@@ -29,6 +29,12 @@ interface SessionContextValue {
   socketOpens?: number;
 }
 
+// The context of cards that stand outside a session screen: nothing runs, and there is no explorer to open a
+// path in.
+export function detachedContext(host: string, token: string, sessionId = "", cwd = "", agentName = ""): SessionContextValue {
+  return { host, token, sessionId, cwd, agentName, full: false, structured: true, exited: false, openFiles: null, openPath: null, openDiff: null };
+}
+
 const SessionContext = createContext<SessionContextValue | null>(null);
 
 export const SessionContextProvider = SessionContext.Provider;

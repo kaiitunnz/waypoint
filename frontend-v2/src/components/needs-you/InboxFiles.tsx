@@ -3,12 +3,13 @@
 import { useRef, type PointerEvent } from "react";
 
 import { attachmentUrl } from "@waypoint/web-core/api";
-import { opensAsText, typeTag } from "@waypoint/web-core/attachments";
+import { typeTag } from "@waypoint/web-core/attachments";
 import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 import { inboxPictures, type Picture } from "@waypoint/web-core/pictures";
 import type { InboxAttachmentRef } from "@waypoint/web-core/types";
 
 import { useTextFileLink } from "@/components/files/TextFileProvider";
+import { useSessionContext } from "@/components/session/SessionContext";
 import { FileName } from "@/components/ui/FileName";
 import { FileThumb } from "@/components/ui/FileThumb";
 import { Icon } from "@/components/ui/Icon";
@@ -25,36 +26,35 @@ const REPLY_SIDE = 72;
 
 const refKey = (ref: InboxAttachmentRef) => `${ref.session_id}:${ref.attachment_id}`;
 
-// A ref with no known kind is tried as an image; a failed one shows the file mark.
+// A file that is not a picture. One of no known kind is tried as an image; a failed one shows the file mark.
 function useFile(ref: InboxAttachmentRef) {
   const { host, token } = useShellData();
   const textLink = useTextFileLink();
   const url = attachmentUrl(host, token, ref.session_id, ref.attachment_id);
-  const image = ref.kind == null || ref.kind === "image";
   const name = ref.filename ?? ref.attachment_id;
   return {
     url,
     name,
-    preview: image ? url : null,
-    image: ref.kind === "image",
+    preview: ref.kind == null ? url : null,
+    // Null where the file does not open in place.
     text: textLink({ host, token, sessionId: ref.session_id, attachmentId: ref.attachment_id, name }),
   };
 }
 
 export function FileTile({ attachment }: { attachment: InboxAttachmentRef }) {
-  const { url, name, preview, image, text } = useFile(attachment);
+  const { url, name, preview, text } = useFile(attachment);
   const shown = (
     <>
       <FileThumb className={styles.thumb} src={preview} />
       <span className={styles.text}>
         <FileName name={name} className={styles.name} />
-        <span className={styles.type}>{typeTag(name, image)}</span>
+        <span className={styles.type}>{typeTag(name, false)}</span>
       </span>
     </>
   );
   const mark = <Icon name="external" size={16} />;
   // A text file opens in place, so opening it in a tab is a link of its own.
-  if (opensAsText(name)) {
+  if (text) {
     return (
       <div className={styles.tile}>
         <a className={styles.main} href={url} target="_blank" rel="noreferrer" title={name} {...text}>
@@ -97,6 +97,7 @@ interface PictureTileLinkProps {
 export function PictureTileLink({ picture, side, className, onView }: PictureTileLinkProps) {
   const link = useRef<HTMLAnchorElement>(null);
   const reveal = useReveal(link, picture.name, { always: true });
+  const { socketOpens = 0 } = useSessionContext();
   return (
     <>
       <a
@@ -124,6 +125,7 @@ export function PictureTileLink({ picture, side, className, onView }: PictureTil
             src={picture.thumbnailUrl ?? picture.url}
             fallback={picture.url}
             known={picture}
+            retry={socketOpens}
             side={side}
             className={face.image}
             missing={<Icon name="file" size={20} />}

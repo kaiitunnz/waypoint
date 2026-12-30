@@ -9,7 +9,7 @@ import { createHistoryLayer, type HistoryLayer } from "@waypoint/web-core/histor
 interface LazyOverlayOptions {
   // The code did not load.
   onError: () => void;
-  // The overlay is gone, however it went. Must be stable.
+  // The overlay is gone, however it went.
   onClosed?: () => void;
 }
 
@@ -22,16 +22,18 @@ export function useLazyOverlay<T>({ onError, onClosed }: LazyOverlayOptions) {
   const pathname = usePathname();
   const route = useRef(pathname);
   const failed = useRef(onError);
+  const closed = useRef(onClosed);
   useEffect(() => {
     failed.current = onError;
+    closed.current = onClosed;
   });
 
   // Synchronous, so the focus goes back inside the tap that closed: iOS raises the keyboard only then.
   const dismiss = useCallback(() => {
     busy.current = false;
     flushSync(() => setShown(null));
-    onClosed?.();
-  }, [onClosed]);
+    closed.current?.();
+  }, []);
   const close = useCallback(() => {
     dismiss();
     layer.current?.close();
@@ -42,10 +44,10 @@ export function useLazyOverlay<T>({ onError, onClosed }: LazyOverlayOptions) {
   useEffect(() => {
     route.current = pathname;
     busy.current = false;
-    onClosed?.();
+    closed.current?.();
     // The current entry is the new route's, so this leaves history alone.
     layer.current?.close();
-  }, [pathname, onClosed]);
+  }, [pathname]);
 
   const open = useCallback(
     <M,>(load: () => Promise<M>, show: (code: M) => T) => {

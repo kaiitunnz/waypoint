@@ -72,8 +72,9 @@ function MarkdownImage({ src, alt, title, width, height }: ComponentPropsWithout
   const inLink = useContext(InLink);
   const written = typeof src === "string" ? src : undefined;
   const url = (written && resolve?.(written)) || written;
+  const opens = !inLink && Boolean(url);
   const trigger = useImageTrigger(
-    !inLink && url
+    opens && url
       ? (image) => ({
           key: url,
           name: markdownPictureName(written ?? url, alt),
@@ -85,7 +86,7 @@ function MarkdownImage({ src, alt, title, width, height }: ComponentPropsWithout
       : null,
   );
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={url ?? src} alt={alt} title={title} width={width} height={height} aria-label={"role" in trigger && !alt ? "Picture" : undefined} {...trigger} />;
+  return <img src={url ?? src} alt={alt} title={title} width={width} height={height} aria-label={opens && !alt ? "Picture" : undefined} {...trigger} />;
 }
 
 function MarkdownTable({ children }: ComponentPropsWithoutRef<"table">) {

@@ -13,7 +13,7 @@ import { FileThumb } from "@/components/ui/FileThumb";
 import { useSessionContext } from "../SessionContext";
 import styles from "./Attachments.module.css";
 
-function AttachmentCard({ spec, url, link }: { spec: AttachmentSpec; url: string; link: AnchorHTMLAttributes<HTMLAnchorElement> }) {
+function AttachmentCard({ spec, url, link }: { spec: AttachmentSpec; url: string; link: AnchorHTMLAttributes<HTMLAnchorElement> | null }) {
   return (
     <a href={url} target="_blank" rel="noreferrer" className={styles.card} title={spec.filename} {...link}>
       <FileThumb className={styles.thumb} src={null} mark="▤" />

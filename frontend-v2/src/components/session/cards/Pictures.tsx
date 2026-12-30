@@ -1,10 +1,10 @@
 "use client";
 
-import { useRef, useState, type CSSProperties } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { attachmentThumbnailUrl, attachmentUrl } from "@waypoint/web-core/api";
 import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
-import { attachmentPictures, pictureSize, type PictureSpec, type Size } from "@waypoint/web-core/pictures";
+import { attachmentPictures, pictureSize, type Picture, type PictureSpec, type Size } from "@waypoint/web-core/pictures";
 import { boxLimit, gridLimit, PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PictureBox, type PictureGrid, type PicturePlace, type WidthLimit } from "@waypoint/web-core/session/pictureLayout";
 import { previewRound, type PreviewRound } from "@waypoint/web-core/session/picturePreview";
 import type { AttachmentSpec } from "@waypoint/web-core/types";
@@ -155,8 +155,24 @@ export function loneFrame(spec: PictureSpec, place: PicturePlace, phone: boolean
   };
 }
 
-export function squareClassName(place: PicturePlace): string {
-  return cx(styles.square, place === "tool" && styles.tool);
+// The frame of one square of a grid; `more` counts the further pictures the last square stands for.
+export function squareFrame(grid: PictureGrid, place: PicturePlace, more = 0, style: CSSProperties = {}) {
+  return { frame: { side: grid.side, more }, className: cx(styles.square, place === "tool" && styles.tool), style };
+}
+
+// What each picture shows, kept for the viewer to draw while an original loads.
+export function useShownPictures() {
+  const shown = useRef(new Map<string, string>());
+  return useMemo(
+    () => ({
+      show: (key: string, url: string | null) => {
+        if (url) shown.current.set(key, url);
+        else shown.current.delete(key);
+      },
+      withPreviews: (pictures: Picture[]) => pictures.map((picture) => ({ ...picture, previewUrl: shown.current.get(picture.key) })),
+    }),
+    [],
+  );
 }
 
 // The largest side of one square of a grid, as a CSS length.
@@ -177,23 +193,14 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
   const { host, token, sessionId } = useSessionContext();
   const phone = usePhoneLayout();
   const open = useOpenPictures();
-  // What each picture shows, for the viewer to draw while an original loads.
-  const shown = useRef(new Map<string, string>());
+  const { show, withPreviews } = useShownPictures();
   if (specs.length === 0) return null;
   const { share } = pictureRoom(place, phone);
   const widest = (limit: WidthLimit) => `min(${limitedWidth(limit)}, ${share * 100}%)`;
 
   const view = (index: number) => {
-    const pictures = attachmentPictures(specs, host, token, sessionId).map((picture) => ({
-      ...picture,
-      caption,
-      previewUrl: shown.current.get(picture.key),
-    }));
+    const pictures = withPreviews(attachmentPictures(specs, host, token, sessionId)).map((picture) => ({ ...picture, caption }));
     open(pictures, index);
-  };
-  const show = (id: string, url: string | null) => {
-    if (url) shown.current.set(id, url);
-    else shown.current.delete(id);
   };
 
   if (specs.length === 1) {
@@ -221,9 +228,12 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
           key={spec.id}
           spec={spec}
           sessionId={sessionId}
-          frame={{ side: grid.side, more: index === grid.shown - 1 ? grid.more : 0 }}
-          className={squareClassName(place)}
-          style={grid.lastRow?.index === index ? { gridColumnStart: grid.lastRow.column } : {}}
+          {...squareFrame(
+            grid,
+            place,
+            index === grid.shown - 1 ? grid.more : 0,
+            grid.lastRow?.index === index ? { gridColumnStart: grid.lastRow.column } : {},
+          )}
           onView={() => view(index)}
           onShown={(url) => show(spec.id, url)}
         />

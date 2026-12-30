@@ -2141,7 +2141,7 @@ def sessions_attach_tmux(
     spawner_session_id: Annotated[
         str | None,
         _caller_option(
-            help="Owning session; defaults to this session's id when run inside " "one."
+            help="Owning session; defaults to this session's id when run inside one."
         ),
     ] = None,
 ) -> None:

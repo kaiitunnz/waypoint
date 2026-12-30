@@ -94,11 +94,11 @@ def extract_item(payload: dict[str, Any]) -> dict[str, Any]:
     return item if isinstance(item, dict) else {}
 
 
-# Codex item types whose completed form carries a terminal status (commands
-# also carry an exitCode).
 # A turn's whole diff so far, resent at every edit.
 TURN_DIFF_METHOD = "turn/diff/updated"
 
+# Codex item types whose completed form carries a terminal status (commands
+# also carry an exitCode).
 _OUTCOME_ITEM_TYPES = frozenset(
     {
         "commandExecution",

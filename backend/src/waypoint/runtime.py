@@ -3249,7 +3249,6 @@ class SessionRuntime:
                 log.warning(
                     "cannot delete the failed fork %s", session_id, exc_info=True
                 )
-        self.attachments.discard(session_id)
         await asyncio.to_thread(
             shutil.rmtree, self.settings.sessions_dir / session_id, ignore_errors=True
         )

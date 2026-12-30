@@ -17,6 +17,7 @@ from waypoint.backends.claude_tty.byte_source import (
     TranscriptRead,
     transcript_path,
 )
+from waypoint.backends.claude_tty.pending_calls import PendingCall, TranscriptCalls
 
 FIXTURES = Path(__file__).parent / "fixtures" / "claude_tty_pane"
 THREAD = "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -157,6 +158,13 @@ def session_tree(tmp_path: Path) -> tuple[LocalTranscriptByteSource, Path]:
 def append(path: Path, *records: dict[str, Any]) -> None:
     with path.open("ab") as fh:
         fh.write(jsonl(*records))
+
+
+def listed(calls: TranscriptCalls, agent: str | None = None) -> list[PendingCall]:
+    """``calls``' pending calls of ``agent``, where they can all be read."""
+    found = calls.candidates(agent)
+    assert found is not None
+    return found
 
 
 def write_subagent(

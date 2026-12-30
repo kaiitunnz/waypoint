@@ -253,24 +253,24 @@ class TranscriptCalls:
         # A poll and a reply's check can look at once, each from its own thread.
         self._lock = threading.Lock()
 
-    def candidates(self, agent: str | None) -> list[PendingCall]:
-        """The transcripts' pending calls of ``agent``, oldest first; none when
+    def candidates(self, agent: str | None) -> list[PendingCall] | None:
+        """The transcripts' pending calls of ``agent``, oldest first; None when
         they can't all be read."""
         with self._lock:
             calls = self._pending(agent)
         if not calls:
-            return []
+            return calls
         home = self._reader.home_dir()
         return [replace(call, home=home) for call in calls]
 
-    def _pending(self, agent: str | None) -> list[PendingCall]:
+    def _pending(self, agent: str | None) -> list[PendingCall] | None:
         if agent is None:
             path = self._reader.transcript_file()
             if path is None or not self._main.read(self._reader, path):
-                return []
+                return None
             return self._main.calls
         if (subagents := self._reader.list_subagents()) is None:
-            return []
+            return None
         calls: list[PendingCall] = []
         for subagent in subagents:
             if subagent.finished or agent not in (subagent.agent_type, subagent.name):
@@ -284,7 +284,7 @@ class TranscriptCalls:
                 )
                 read = followed.restart if rewritten else followed.read
                 if not read(self._reader, subagent.path):
-                    return []
+                    return None
                 followed.version = subagent.version
             calls += followed.calls
         return calls

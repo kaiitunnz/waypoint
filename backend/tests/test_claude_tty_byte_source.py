@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from claude_tty_transcripts import jsonl, prompt, use
+from claude_tty_transcripts import jsonl, listed, prompt, use
 from waypoint.backends.claude_tty import byte_source as bs
 from waypoint.backends.claude_tty import pending_calls as pending_calls_mod
 from waypoint.backends.claude_tty.byte_source import (
@@ -635,10 +635,8 @@ def test_remote_reads_the_files_around_the_transcript() -> None:
     source = _remote_source(fs, _session())
     calls = TranscriptCalls(source)
 
-    assert [(c.tool_use_id, c.home) for c in calls.candidates(None)] == [
-        ("main-1", "/home/u")
-    ]
-    assert [c.tool_use_id for c in calls.candidates("general-purpose")] == ["sub-1"]
+    assert [(c.tool_use_id, c.home) for c in listed(calls)] == [("main-1", "/home/u")]
+    assert [c.tool_use_id for c in listed(calls, "general-purpose")] == ["sub-1"]
     plan = "/home/u/.claude/plans/p.md"
     assert source.read_tail(plan, 4) == bs.Tail(b"6789", truncated=True)
     assert source.read_tail("/home/u/.claude/plans/missing.md", 4) is None
@@ -646,7 +644,7 @@ def test_remote_reads_the_files_around_the_transcript() -> None:
     # One of the two listings fails: what the other found is not the whole set.
     fs.unreachable = {"workflows/*/agent-*"}
     assert source.list_subagents() is None
-    assert calls.candidates("general-purpose") == []
+    assert calls.candidates("general-purpose") is None
 
 
 def test_a_remote_look_reads_only_what_changed() -> None:
@@ -668,7 +666,7 @@ def test_a_remote_look_reads_only_what_changed() -> None:
     calls = TranscriptCalls(_remote_source(fs, _session()))
 
     def found(agent: str | None) -> list[str]:
-        return [c.key for c in calls.candidates(agent)]
+        return [c.key for c in listed(calls, agent)]
 
     assert found(None) == ["main-1"]
     assert found("general-purpose") == ["sub-1"]
@@ -705,15 +703,15 @@ def test_a_catch_up_the_link_cannot_carry_starts_from_the_end(
     fs.files = {main: jsonl(use("a", "Bash", {"command": "ls"}))}
     fs.globs = {f"projects/*/{TID}.jsonl": [main]}
     calls = TranscriptCalls(_remote_source(fs, _session()))
-    assert [c.tool_use_id for c in calls.candidates(None)] == ["a"]
+    assert [c.tool_use_id for c in listed(calls)] == ["a"]
 
     fs.max_read = 8192
     fs.files[main] += jsonl(
         prompt("p" * 20000), use("b", "Bash", {"command": "ls"}, msg="msg-2")
     )
-    assert [c.tool_use_id for c in calls.candidates(None)] == ["b"]
+    assert [c.tool_use_id for c in listed(calls)] == ["b"]
 
     # Caught up: only what follows is asked for again.
     fs.read_calls.clear()
-    assert [c.tool_use_id for c in calls.candidates(None)] == ["b"]
+    assert [c.tool_use_id for c in listed(calls)] == ["b"]
     assert [offset for _, offset, _ in fs.read_calls] == [len(fs.files[main])]

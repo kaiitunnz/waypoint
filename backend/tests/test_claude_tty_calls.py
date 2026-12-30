@@ -1329,6 +1329,22 @@ async def test_a_plan_file_that_fails_to_read_leaves_the_card_its_text(
     assert pane.asks[-1]["tool_input"]["plan"] == "- step one\n"
 
 
+async def test_a_transcript_that_fails_to_read_leaves_a_plan_card_confirmed(
+    tmp_path: Path, plan_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pane = Pane(tmp_path, "plan_approval_file_footer.txt", permission_mode="plan")
+    tool_input = {"planFilePath": str(plan_file)}
+    append(pane.main, use("plan", "ExitPlanMode", tool_input))
+    await pane.poll()
+    assert _named(pane.asks[-1]) == (True, "plan")
+
+    monkeypatch.setattr(pane.source, "transcript_file", lambda: None)
+    await pane.poll(6)
+
+    assert len(pane.asks) == 1
+    assert pane.notes == []
+
+
 async def test_a_plan_reply_is_refused_when_the_pane_moves_during_its_reads(
     tmp_path: Path, plan_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

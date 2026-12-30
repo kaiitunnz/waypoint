@@ -224,7 +224,7 @@ class CombinedCalls:
     def __init__(self, transcript: TranscriptCalls, hooks: HookCalls) -> None:
         self._transcript = transcript
         self._hooks = hooks
-        # Whether the last look read all of the hook's requests.
+        # Whether the last look read all of both sources.
         self._readable = True
         # Answered calls whose other side is still to appear.
         self._answered: deque[_Answered] = deque(maxlen=_ANSWERED_LIMIT)
@@ -242,10 +242,10 @@ class CombinedCalls:
         records = self._transcript.candidates(agent)
         filed = self._hooks.pending(agent)
         with self._lock:
-            self._readable = filed is not None
+            self._readable = records is not None and filed is not None
             records = [
                 c
-                for c in records
+                for c in records or ()
                 if not c.known_as(excluded) and not c.known_as(self._gone)
             ]
             # Without all of the hook's requests, the transcripts alone.

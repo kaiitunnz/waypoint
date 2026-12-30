@@ -43,6 +43,17 @@
   overscroll-behavior: contain;
 }
 
+/* On touch a chip that ends the body has a 44px target reaching 8px under it. The padding
+   holds that room outside the height cap, so the target alone never makes the body scroll;
+   the margin keeps the card's height. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .body {
+    box-sizing: content-box;
+    margin-bottom: -8px;
+    padding-bottom: 8px;
+  }
+}
+
 .foot {
   display: flex;
   flex-direction: column;

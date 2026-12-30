@@ -12,17 +12,22 @@ interface FlyoutProps {
   open: boolean;
   onClose: () => void;
   triggerRef: RefObject<HTMLElement | null>;
+  // What the popover is placed against, when that is not the trigger.
+  anchorRef?: RefObject<HTMLElement | null>;
   // The sheet's heading, and the popover's spoken name unless `label` is given.
   title: string;
   label?: string;
   subtitle?: ReactNode;
   width?: number;
-  align?: "left" | "right";
+  align?: "left" | "right" | "auto";
   side?: "bottom" | "top";
   // Lets a pointer client resize the popover; a sheet has one size.
   resizeKey?: string;
   // False keeps the focus out of the popover. A sheet is modal and always takes it.
   autoFocus?: boolean;
+  // Escape closes the popover ahead of the field and the dialog it was opened from. A sheet
+  // is the top dialog and always does.
+  claimEscape?: boolean;
   // No padding around the sheet's body, for lists and menus.
   flush?: boolean;
   // A panel's heading: a count beside the title and controls after it. The popover
@@ -37,6 +42,7 @@ export function Flyout({
   open,
   onClose,
   triggerRef,
+  anchorRef,
   title,
   label,
   subtitle,
@@ -45,6 +51,7 @@ export function Flyout({
   side,
   resizeKey,
   autoFocus,
+  claimEscape,
   flush,
   count,
   actions,
@@ -59,12 +66,14 @@ export function Flyout({
         if (!next) onClose();
       }}
       triggerRef={triggerRef}
+      anchorRef={anchorRef}
       label={label ?? title}
       width={width}
       align={align}
       side={side}
       resizeKey={resizeKey}
       autoFocus={autoFocus}
+      claimEscape={claimEscape}
     >
       {panel ? (
         <div className={styles.panel}>

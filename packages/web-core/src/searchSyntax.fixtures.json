@@ -1,0 +1,26 @@
+{
+  "agents": ["claude_code", "codex", "opencode"],
+  "sessions": [
+    { "id": "gateway", "title": "Gateway timeouts", "status": "exited", "repo_name": "api", "cwd": "/srv/api", "branch": "dev", "backend": "opencode" },
+    { "id": "backoff", "title": "Tune the retry backoff", "status": "idle", "repo_name": "api", "cwd": "/srv/api", "branch": "dev", "backend": "opencode" },
+    { "id": "fmv2", "title": "FMv2 architect", "status": "idle", "repo_name": "flowmesh", "cwd": "/work/flowmesh", "branch": "main", "backend": "claude_code" },
+    { "id": "overhaul", "title": "Console overhaul", "status": "exited", "repo_name": "waypoint", "cwd": "/work/waypoint", "branch": "feat/nav", "backend": "codex" },
+    { "id": "sweep", "title": "Retry sweep", "status": "idle", "repo_name": "waypoint", "cwd": "/work/waypoint", "branch": "exp/jitter", "backend": "codex" },
+    { "id": "branch-only", "title": "Timeout sweep", "status": "idle", "repo_name": "api", "cwd": "/srv/api", "branch": "fix/gateway", "backend": "codex" },
+    { "id": "repo-only", "title": "Nightly jobs", "status": "exited", "repo_name": "retry-queue", "cwd": "/srv/jobs", "branch": "dev", "backend": "codex" },
+    { "id": "folder-only", "title": "Scratch notes", "status": "idle", "repo_name": "notes", "cwd": "/srv/gateway", "branch": "dev", "backend": "codex" }
+  ],
+  "examples": {
+    "gateway": ["branch-only", "folder-only", "gateway"],
+    "\"retry backoff\"": ["backoff"],
+    "/^fmv2/i": ["fmv2"],
+    "agent:claude_code": ["fmv2"],
+    "repo:flowmesh": ["fmv2"],
+    "branch:main": ["fmv2"],
+    "dir:waypoint": ["overhaul", "sweep"],
+    "status:active": ["backoff", "branch-only", "fmv2", "folder-only", "sweep"],
+    "title:overhaul": ["overhaul"],
+    "repo:waypoint retry": ["sweep"],
+    "gateway OR retry": ["backoff", "branch-only", "folder-only", "gateway", "repo-only", "sweep"]
+  }
+}

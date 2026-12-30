@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { matchesQuery, parseQuery } from "./search";
+import { matchesQuery, parseQuery, searchFieldName } from "./search";
 
 describe("parseQuery", () => {
   it("returns no groups for an empty or blank query", () => {
@@ -27,6 +27,13 @@ describe("parseQuery", () => {
     expect(groups.map((g) => g.map((t) => t.value))).toEqual([["a", "b"], ["c"]]);
     expect(parseQuery("OR a OR OR b").map((g) => g.map((t) => t.value))).toEqual([["a"], ["b"]]);
     expect(parseQuery("a OR")).toHaveLength(1);
+  });
+
+  it("reads a name every object has as a field no session has", () => {
+    expect(searchFieldName("constructor")).toBe("constructor");
+    for (const query of ["constructor:function", "__proto__:object"]) {
+      expect(matchesQuery({ title: "x" }, parseQuery(query), ["title"])).toBe(false);
+    }
   });
 
   it("treats OR and AND as plain words when they carry a field", () => {

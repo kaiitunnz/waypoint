@@ -59,7 +59,9 @@ export type IconName =
   | "download"
   | "fold"
   | "expand-all"
-  | "fullscreen";
+  | "fullscreen"
+  | "help"
+  | "insert";
 
 const PATHS: Record<IconName, ReactNode> = {
   "chevron-right": <path d="M9 6l6 6-6 6" />,
@@ -288,6 +290,13 @@ const PATHS: Record<IconName, ReactNode> = {
   fold: <path d="M12 3.5v5M9.5 6L12 8.5 14.5 6M12 20.5v-5M9.5 18L12 15.5 14.5 18M3.5 12h3M10.5 12h3M17.5 12h3" />,
   "expand-all": <path d="M7 9l5-4 5 4M7 15l5 4 5-4" />,
   fullscreen: <path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15" />,
+  help: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M9.7 9.7a2.4 2.4 0 1 1 3.3 2.2c-.6.3-1 .8-1 1.5v.4M12 16.7v.1" />
+    </>
+  ),
+  insert: <path d="M17 17L7.5 7.5M7 15V7h8" />,
 };
 
 interface IconProps {

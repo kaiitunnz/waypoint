@@ -7,6 +7,9 @@
 html {
   -webkit-text-size-adjust: 100%;
   background: var(--ground);
+  /* Machine text reads byte for byte: the mono face draws its ligatures (`!=` as one
+     sign) as contextual alternates, which the sans and serif faces have none of. */
+  font-variant-ligatures: no-contextual;
 }
 
 body {

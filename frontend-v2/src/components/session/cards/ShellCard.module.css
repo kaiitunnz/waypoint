@@ -45,7 +45,6 @@
 
 .command {
   min-width: 0;
-  font-variant-ligatures: none;
 }
 
 .status {
@@ -81,7 +80,6 @@
   color: var(--muted);
   font-family: var(--mono);
   font-size: var(--f-diff);
-  font-variant-ligatures: none;
   line-height: var(--lh-diff);
   overflow-wrap: anywhere;
   white-space: pre-wrap;

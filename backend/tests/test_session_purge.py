@@ -156,6 +156,31 @@ def test_a_purge_stopped_among_the_telemetry_stays_listed(tmp_path: Path) -> Non
     assert runtime.storage.sessions_to_purge() == ["gone"]
 
 
+def test_a_purge_frees_the_storage_lock_between_days(tmp_path: Path) -> None:
+    runtime = make_runtime(tmp_path, telemetry_enabled=True)
+    storage = runtime.storage
+    add_session(runtime, "gone", status=SessionStatus.EXITED)
+    _fill(storage, "gone")
+    free_after_day: list[bool] = []
+
+    def lock_is_free() -> bool:
+        if not storage._lock.acquire(blocking=False):
+            return False
+        storage._lock.release()
+        return True
+
+    def go_on() -> bool:
+        # Asked from another thread, as the lock is reentrant.
+        with ThreadPoolExecutor(max_workers=1) as other:
+            free_after_day.append(other.submit(lock_is_free).result())
+        return True
+
+    assert storage.telemetry.delete_session("gone", go_on)
+
+    # The session's facts are on three days.
+    assert free_after_day == [True, True, True]
+
+
 async def test_a_transcript_loads_while_every_default_thread_is_held(
     tmp_path: Path,
 ) -> None:

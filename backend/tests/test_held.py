@@ -513,6 +513,9 @@ def record_blocked_dispatches(
 async def settle(runtime: SessionRuntime) -> None:
     while runtime.held._tasks:
         await asyncio.gather(*list(runtime.held._tasks))
+        # Gathering finished tasks returns without yielding, so yield for the
+        # callbacks that take them out of the set.
+        await asyncio.sleep(0)
 
 
 async def test_blocked_session_holds_then_delivers_in_order(

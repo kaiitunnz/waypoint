@@ -13,7 +13,7 @@ import { usePhoneLayout } from "@/lib/layout";
 import { useSessionContext } from "../SessionContext";
 import { Attachments } from "./Attachments";
 import { EventTime } from "./EventTime";
-import { Pictures } from "./Pictures";
+import { limitedWidth, Pictures } from "./Pictures";
 import styles from "./SentFiles.module.css";
 
 // Files an agent sent. With a picture among them there is no card.
@@ -26,12 +26,13 @@ export function SentFiles({ event }: { event: EventRecord }) {
   const count = specs.length || files.length;
   const sent = `Sent you ${count} file${count === 1 ? "" : "s"}`;
   if (images.length > 0) {
+    const line = captionLineWidth(images, phone);
     return (
       <div className={styles.post} data-pictures>
         <VisuallyHidden>{sent}</VisuallyHidden>
         <Pictures specs={images} place="agent" caption={caption ?? undefined} />
         <Attachments specs={others} />
-        <div className={styles.line} style={{ width: `min(100%, ${captionLineWidth(images, phone)}px)` }}>
+        <div className={styles.line} style={{ width: `min(100%, max(${line.min}px, ${limitedWidth(line)}))` }}>
           <p className={styles.said}>{caption}</p>
           <EventTime ts={event.ts} className={styles.stamp} />
         </div>

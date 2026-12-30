@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Size } from "../pictures";
-import { captionLineWidth, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PicturePlace } from "./pictureLayout";
+import { boxLimit, captionLineWidth, gridLimit, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PicturePlace, type WidthLimit } from "./pictureLayout";
 
 const PLACES: PicturePlace[] = ["agent", "user", "tool"];
 const DEVICES = [true, false];
@@ -9,6 +9,9 @@ const size = (width: number, height: number): Size => ({ width, height });
 
 // The picture as drawn, in CSS px.
 const drawn = (box: ReturnType<typeof pictureBox>) => size(box.width * box.image.width, box.height * box.image.height);
+
+// The width a limit leaves in a window of `height` px.
+const within = ({ px, windows, plus }: WidthLimit, height: number) => Math.min(px, windows * height + plus);
 
 describe("a picture's room", () => {
   it("is each place's numbers, on a phone and a computer", () => {
@@ -180,6 +183,25 @@ describe("a grid", () => {
   });
 });
 
+describe("the window's height", () => {
+  it("keeps a picture alone to 40% of it, keeping the box's shape", () => {
+    const box = pictureBox(size(786, 1704), "agent", true);
+    expect(boxLimit(box)).toEqual({ px: 180, windows: 0.3, plus: 0 });
+    // A phone held sideways, then upright.
+    expect(within(boxLimit(box), 393) / (box.width / box.height)).toBeCloseTo(0.4 * 393, 6);
+    expect(within(boxLimit(box), 852)).toBe(180);
+  });
+
+  it("keeps a grid square to 20% of it", () => {
+    for (const count of [2, 9]) {
+      const grid = pictureGrid(count, "agent", true);
+      const sideIn = (height: number) => (within(gridLimit(grid), height) - (grid.columns - 1) * 6) / grid.columns;
+      expect(sideIn(393)).toBeCloseTo(0.2 * 393, 6);
+      expect(sideIn(852)).toBe(grid.side);
+    }
+  });
+});
+
 describe("a picture in a grid square", () => {
   it("takes no more than its own size, so that a square smaller than the grid's side shows it whole", () => {
     expect(squareImageMax(size(128, 128))).toEqual(size(128, 128));
@@ -200,19 +222,16 @@ describe("a picture in a grid square", () => {
 });
 
 describe("the line under a sent message's pictures", () => {
-  it("is as wide as a wide picture", () => {
-    expect(captionLineWidth([size(1440, 900)], false)).toBe(448);
+  it("follows its picture, whatever limits it", () => {
+    expect(captionLineWidth([size(1440, 900)], false)).toEqual({ ...boxLimit(pictureBox(size(1440, 900), "agent", false)), min: 270 });
+    expect(captionLineWidth([size(1440, 900)], false).px).toBe(448);
+    expect(captionLineWidth([size(200, 800)], false).px).toBe(200);
   });
 
-  it("is no narrower than 270 under a narrow one", () => {
-    expect(captionLineWidth([size(200, 800)], false)).toBe(270);
-    expect(captionLineWidth([size(48, 48)], true)).toBe(270);
-  });
-
-  it("is as wide as a grid", () => {
-    expect(captionLineWidth([size(900, 900), size(900, 900), size(900, 900)], false)).toBe(462);
-    expect(captionLineWidth([size(900, 900), size(900, 900)], false)).toBe(306);
-    expect(captionLineWidth([size(900, 900), size(900, 900)], true)).toBe(270);
+  it("follows its grid", () => {
+    const three = [size(900, 900), size(900, 900), size(900, 900)];
+    expect(captionLineWidth(three, false)).toEqual({ ...gridLimit(pictureGrid(3, "agent", false)), min: 270 });
+    expect(captionLineWidth(three, false).px).toBe(462);
   });
 });
 

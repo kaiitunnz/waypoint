@@ -5,7 +5,7 @@ import { useRef, useState, type CSSProperties } from "react";
 import { attachmentThumbnailUrl, attachmentUrl } from "@waypoint/web-core/api";
 import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 import { attachmentPictures, pictureSize, type Size } from "@waypoint/web-core/pictures";
-import { PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PictureBox, type PicturePlace } from "@waypoint/web-core/session/pictureLayout";
+import { boxLimit, gridLimit, PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PictureBox, type PicturePlace, type WidthLimit } from "@waypoint/web-core/session/pictureLayout";
 import { previewRound, type PreviewRound } from "@waypoint/web-core/session/picturePreview";
 import type { AttachmentSpec } from "@waypoint/web-core/types";
 
@@ -20,6 +20,11 @@ import styles from "./Pictures.module.css";
 // A picture stands in a box of its own shape, or in a square of a grid, where the last square stands for
 // `more` further pictures.
 type Frame = { box: PictureBox } | { side: number; more: number };
+
+// A width limit as a CSS length.
+export function limitedWidth({ px, windows, plus }: WidthLimit): string {
+  return `min(${px}px, calc(var(--window-height) * ${windows} + ${plus}px))`;
+}
 
 // The mark of a picture still loading, or one that will not.
 function Mark({ name }: { name: "image" | "image-off" }) {
@@ -154,7 +159,7 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
   const shown = useRef(new Map<string, string>());
   if (specs.length === 0) return null;
   const { share } = pictureRoom(place, phone);
-  const widest = (px: number) => `min(${px}px, ${share * 100}%)`;
+  const widest = (limit: WidthLimit) => `min(${limitedWidth(limit)}, ${share * 100}%)`;
   const tool = place === "tool" && styles.tool;
 
   const view = (index: number) => {
@@ -179,7 +184,7 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
         spec={spec}
         frame={{ box }}
         className={cx(styles.box, tool)}
-        style={{ width: widest(box.width), aspectRatio: `${box.width} / ${box.height}` }}
+        style={{ width: widest(boxLimit(box)), aspectRatio: `${box.width} / ${box.height}` }}
         onView={() => view(0)}
         onShown={(url) => show(spec.id, url)}
       />
@@ -190,7 +195,7 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
   return (
     <div
       className={styles.grid}
-      style={{ width: widest(grid.width), gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gap: PICTURE_GAP }}
+      style={{ width: widest(gridLimit(grid)), gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gap: PICTURE_GAP }}
     >
       {specs.slice(0, grid.shown).map((spec, index) => (
         <PictureLink

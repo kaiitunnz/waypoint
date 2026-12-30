@@ -17,6 +17,9 @@ const BOX_MIN = 44;
 const CAPTION_LINE_MIN = 270;
 // A picture alone that is narrower than this, width over height, shows its top in a box of up to this shape.
 const TOPS_BELOW = 3 / 4;
+// The most of the window's height a picture alone takes, and a square of a grid.
+const BOX_OF_WINDOW = 0.4;
+const SQUARE_OF_WINDOW = 0.2;
 const GRID_SHOWN = 9;
 // The side of the square a lone picture of unknown size stands in, where its place allows.
 const UNKNOWN_SIDE = 240;
@@ -115,6 +118,22 @@ export function pictureGrid(count: number, place: PicturePlace, phone: boolean):
   };
 }
 
+// The widest a picture or a grid is drawn: `px`, and no wider than the window's height allows, which is
+// `windows` of that height and `plus` px.
+export interface WidthLimit {
+  px: number;
+  windows: number;
+  plus: number;
+}
+
+export function boxLimit({ width, height }: PictureBox): WidthLimit {
+  return { px: width, windows: (BOX_OF_WINDOW * width) / height, plus: 0 };
+}
+
+export function gridLimit({ columns, side, width }: PictureGrid): WidthLimit {
+  return { px: width, windows: SQUARE_OF_WINDOW * columns, plus: width - columns * side };
+}
+
 // The most a picture takes of a grid square, in CSS px: the part of it that shows, at its own size. A
 // picture that fits stands whole in the middle, and a larger one is cut past its start, whatever side the
 // square has in its column. Null where the size is unknown.
@@ -125,11 +144,11 @@ export function squareImageMax(natural: Size | null): Size | null {
   return { width: Math.floor(part.width), height: Math.floor(part.height) };
 }
 
-// The largest width of the line under a sent message's pictures, which holds its caption and time, in
-// CSS px: that of its picture box or grid, and at least CAPTION_LINE_MIN.
-export function captionLineWidth(pictures: readonly { width?: number | null; height?: number | null }[], phone: boolean): number {
-  const width = pictures.length === 1 ? pictureBox(pictureSize(pictures[0]), "agent", phone).width : pictureGrid(pictures.length, "agent", phone).width;
-  return Math.max(width, CAPTION_LINE_MIN);
+// The width of the line under a sent message's pictures, which holds its caption and time: that of its
+// picture box or grid, and at least `min` px.
+export function captionLineWidth(pictures: readonly { width?: number | null; height?: number | null }[], phone: boolean): WidthLimit & { min: number } {
+  const limit = pictures.length === 1 ? boxLimit(pictureBox(pictureSize(pictures[0]), "agent", phone)) : gridLimit(pictureGrid(pictures.length, "agent", phone));
+  return { ...limit, min: CAPTION_LINE_MIN };
 }
 
 // The smallest thumbnail that stays sharp where it covers `cover` (CSS px) on a screen of `density`

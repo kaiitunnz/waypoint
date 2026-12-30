@@ -1488,8 +1488,10 @@ class OpenCodePlugin(DefaultLaunchContract):
         except Exception:  # noqa: BLE001
             log.warning("cannot read the fork's messages", exc_info=True)
             return
-        runtime.storage.rename_item_ids(
-            session_id, forking.renamed_messages(source, copied)
+        await asyncio.to_thread(
+            runtime.storage.rename_item_ids,
+            session_id,
+            forking.renamed_messages(source, copied),
         )
 
     async def fork_options(

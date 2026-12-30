@@ -110,8 +110,10 @@ class ForkSummaries:
         assert compaction is not None
         sent = ending = False
         why = ""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _DEADLINE_SECONDS
         try:
-            async with asyncio.timeout(_DEADLINE_SECONDS) as bound:
+            async with asyncio.timeout_at(deadline) as bound:
                 while True:
                     event = await events.get()
                     status = event.metadata.get("status")
@@ -126,14 +128,16 @@ class ForkSummaries:
                         why = _reason(event.text) or why
                     if status in _GONE:
                         return why or "the session ended"
-                    # A pane can report itself idle before it takes the command.
+                    # A pane can report itself idle before it takes the command,
+                    # or between taking it and starting the compaction.
                     if sent and not ending and status in _ENDED:
                         if status == SessionStatus.INTERRUPTED:
                             why = "it was interrupted"
                         ending = True
-                        bound.reschedule(
-                            asyncio.get_running_loop().time() + _SETTLE_SECONDS
-                        )
+                        bound.reschedule(loop.time() + _SETTLE_SECONDS)
+                    elif ending and status == SessionStatus.RUNNING:
+                        ending = False
+                        bound.reschedule(deadline)
         except TimeoutError:
             return why if ending else "it took too long"
 

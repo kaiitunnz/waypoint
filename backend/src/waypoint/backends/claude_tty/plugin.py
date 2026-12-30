@@ -1387,17 +1387,18 @@ class ClaudeTtyPlugin:
         # renders on creation; the pane re-reads the copied file, so the tailer
         # starts at its end. Without a parent transcript to copy, fall back to
         # the native lazy fork.
-        cut_copy: forking.TranscriptFile | None = None
+        # The transcript copy this fork made, which its failure removes.
+        copy: forking.TranscriptFile | None
         if plan is not None and plan.cut is not None:
             # A cut has no other way to be made, so a failure ends the fork.
-            cut_copy = await forking.write_cut(
+            copy = await forking.write_cut(
                 runtime, session, self, config_dir, new_thread_id, plan.cut
             )
-            materialized = True
         else:
-            materialized = await self._materialize_forked_transcript(
+            copy = await self._materialize_forked_transcript(
                 session, src_thread_id, new_thread_id, config_dir, launch_target
             )
+        materialized = copy is not None
         if plan is not None and not materialized:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -1496,7 +1497,7 @@ class ClaudeTtyPlugin:
             )
             self._spawn_rate_limit_watcher(runtime, new_session)
         except BaseException:
-            await self._discard_fork(runtime, new_session_id, cut_copy)
+            await self._discard_fork(runtime, new_session_id, copy)
             raise
         return runtime.get_session(new_session_id)
 
@@ -1504,15 +1505,15 @@ class ClaudeTtyPlugin:
         self,
         runtime: "SessionRuntime",
         session_id: str,
-        cut_copy: forking.TranscriptFile | None,
+        copy: forking.TranscriptFile | None,
     ) -> None:
         """Remove the pane, tailer and transcript copy of a fork that failed."""
         await self._cancel_tailer(session_id)
         with suppress(TmuxError):
             await runtime.tmux.kill_session(session_id)
-        if cut_copy is not None:
+        if copy is not None:
             try:
-                await asyncio.to_thread(cut_copy.remove)
+                await asyncio.to_thread(copy.remove)
             except (OSError, TranscriptUnavailableError):
                 log.warning(
                     "cannot remove the transcript copy of a failed fork",
@@ -1550,9 +1551,9 @@ class ClaudeTtyPlugin:
         new_thread_id: str,
         config_dir: str | None,
         launch_target: SshLaunchTargetConfig | None,
-    ) -> bool:
-        """Copy the parent transcript under ``new_thread_id``, returning ``True``
-        on success. Any failure returns ``False`` for the caller's native-fork
+    ) -> forking.TranscriptFile | None:
+        """Copy the parent transcript under ``new_thread_id`` and return the
+        copy. Any failure returns ``None`` for the caller's native-fork
         fallback; runs off the event loop since filesystem and SSH ops block.
         """
         try:
@@ -1569,7 +1570,7 @@ class ClaudeTtyPlugin:
                 "failed to materialize forked transcript; falling back to native fork",
                 extra={"session_id": session.id, "thread_id": src_thread_id},
             )
-            return False
+            return None
 
     def _copy_transcript(
         self,
@@ -1578,24 +1579,25 @@ class ClaudeTtyPlugin:
         new_thread_id: str,
         config_dir: str | None,
         launch_target: SshLaunchTargetConfig | None,
-    ) -> bool:
+    ) -> forking.TranscriptFile | None:
         if launch_target is None:
             src = find_local_transcript(session.cwd, src_thread_id, config_dir)
             if src is None:
-                return False
+                return None
             # ``--resume`` finds the copy by id from any folder.
-            shutil.copy2(src, src.parent / f"{new_thread_id}.jsonl")
-            return True
+            dst = src.parent / f"{new_thread_id}.jsonl"
+            shutil.copy2(src, dst)
+            return forking.TranscriptFile(str(dst), None)
         fs = RemoteTranscriptFilesystem(launch_target)
         config_root = resolve_remote_config_root(config_dir, launch_folder(session), fs)
         matches = fs.glob_artifacts(session, self, config_root)
         if len(matches) != 1:
-            return False
+            return None
         dst_remote = posixpath.join(
             posixpath.dirname(matches[0]), f"{new_thread_id}.jsonl"
         )
         fs.copy_file(matches[0], dst_remote, 0o600)
-        return True
+        return forking.TranscriptFile(dst_remote, launch_target)
 
     # ── Control swaps (restart-with-resume) ──────────────────────────────────
 

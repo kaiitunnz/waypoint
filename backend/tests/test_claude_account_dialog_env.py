@@ -306,7 +306,7 @@ async def test_tty_fork_opts_out(
     tty: _Tty, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        tty.plugin, "_materialize_forked_transcript", AsyncMock(return_value=False)
+        tty.plugin, "_materialize_forked_transcript", AsyncMock(return_value=None)
     )
     source = _session(status=SessionStatus.IDLE, launch_env=dict(TOKEN_ENV))
     tty.runtime.get_session.side_effect = lambda _id: source

@@ -562,9 +562,9 @@ def _compaction_in(line):
     return str(record.get("timestamp") or "")
 
 
-def last_compaction(path, chunk_bytes=4 * 1024 * 1024):
-    """The timestamp of the last compaction of the transcript at ``path``, else
-    None, reading back from its end only as far as that compaction."""
+def _lines_from_end(path, chunk_bytes):
+    """The lines of the file at ``path``, the last first, reading back from its
+    end a chunk at a time."""
     with open(path, "rb") as fh:
         end = fh.seek(0, os.SEEK_END)
         # The start of the line the chunk after this one began in the middle of.
@@ -574,11 +574,34 @@ def last_compaction(path, chunk_bytes=4 * 1024 * 1024):
             fh.seek(start)
             lines = (fh.read(end - start) + rest).split(b"\n")
             rest = lines.pop(0) if start > 0 else b""
-            for line in reversed(lines):
-                stamp = _compaction_in(line)
-                if stamp is not None:
-                    return stamp
+            yield from reversed(lines)
             end = start
+
+
+def last_compaction(path, chunk_bytes=4 * 1024 * 1024):
+    """The timestamp of the last compaction of the transcript at ``path``, else
+    None, reading back from its end only as far as that compaction."""
+    for line in _lines_from_end(path, chunk_bytes):
+        stamp = _compaction_in(line)
+        if stamp is not None:
+            return stamp
+    return None
+
+
+def compacted_message(path, chunk_bytes=4 * 1024 * 1024):
+    """What the last ``compacted`` record of the Codex rollout at ``path`` says,
+    else None, reading back from its end only as far as that record."""
+    for line in _lines_from_end(path, chunk_bytes):
+        if b'"compacted"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("type") != "compacted":
+            continue
+        message = (record.get("payload") or {}).get("message")
+        return message if isinstance(message, str) else None
     return None
 
 
@@ -605,6 +628,13 @@ def op_remove(path):
 def op_last_compaction(path):
     try:
         emit({"compaction": last_compaction(_u(path))})
+    except OSError as exc:
+        emit({"error": str(exc)})
+
+
+def op_compacted_message(path):
+    try:
+        emit({"message": compacted_message(_u(path))})
     except OSError as exc:
         emit({"error": str(exc)})
 
@@ -636,6 +666,7 @@ OPS: dict[str, Callable[..., None]] = {
     "copy_prefix": op_copy_prefix,
     "remove": op_remove,
     "last_compaction": op_last_compaction,
+    "compacted_message": op_compacted_message,
     "expanduser": op_expanduser,
 }
 

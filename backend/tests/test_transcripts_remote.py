@@ -635,3 +635,24 @@ def test_remote_last_compaction_reads_the_transcript_on_the_host(
     # A transcript the host cannot read is not one without a compaction.
     with pytest.raises(TranscriptUnavailableError):
         fs.last_compaction(str(tmp_path / "none.jsonl"))
+
+
+def test_remote_compacted_message_reads_back_from_the_rollouts_end(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    rollout = tmp_path / "rollout.jsonl"
+    records = [
+        {"type": "compacted", "payload": {"message": "first"}},
+        {"type": "compacted", "payload": {"message": "second"}},
+        {"type": "response_item", "payload": {"text": 'a "compacted" word'}},
+    ]
+    rollout.write_text("".join(json.dumps(record) + "\n" for record in records))
+    fs = RemoteTranscriptFilesystem(_launch_target())
+
+    assert fs.compacted_message(str(rollout)) == "second"
+    # A record split across chunks is read whole.
+    assert script_mod.compacted_message(str(rollout), chunk_bytes=8) == "second"
+    rollout.write_text('{"type":"response_item"}\n')
+    assert fs.compacted_message(str(rollout)) is None
+    with pytest.raises(TranscriptUnavailableError):
+        fs.compacted_message(str(tmp_path / "none.jsonl"))

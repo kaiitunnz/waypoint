@@ -354,6 +354,32 @@ async def test_a_turn_that_ends_without_the_compaction_fails_the_summary(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("compacts", [True, False])
+async def test_a_rest_before_the_compaction_starts_does_not_end_the_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compacts: bool
+) -> None:
+    monkeypatch.setattr(fork_summaries, "_SETTLE_SECONDS", 0.05)
+    runtime, storage, adapter, _ = _setup(tmp_path)
+    _summary_reads(runtime, monkeypatch, "Fresh summary.")
+    forked = await _summarizing_fork(runtime, adapter)
+
+    await runtime._record_system_event(forked, "idle", status=SessionStatus.IDLE)
+    await runtime._record_system_event(forked, "busy", status=SessionStatus.RUNNING)
+    await asyncio.sleep(0.2)
+    assert _noted(runtime, forked, FORK_FAILED_METHOD) == []
+    assert _noted(runtime, forked, FORK_SUMMARY_METHOD) == []
+
+    await runtime._record_system_event(
+        forked,
+        "Context compacted" if compacts else "Turn completed",
+        status=SessionStatus.IDLE,
+    )
+
+    method = FORK_SUMMARY_METHOD if compacts else FORK_FAILED_METHOD
+    await _until(lambda: len(_noted(runtime, forked, method)) == 1)
+
+
+@pytest.mark.asyncio
 async def test_a_stop_gives_up_the_summary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -667,7 +667,7 @@ async def test_fork_of_a_removed_folder_records_where_it_launched(
     plugin = ClaudeTtyPlugin()
     start_tailer = _stub(plugin, monkeypatch)
     monkeypatch.setattr(
-        plugin, "_materialize_forked_transcript", AsyncMock(return_value=False)
+        plugin, "_materialize_forked_transcript", AsyncMock(return_value=None)
     )
 
     await plugin.fork_session(

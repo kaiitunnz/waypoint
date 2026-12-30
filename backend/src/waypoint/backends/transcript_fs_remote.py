@@ -201,6 +201,18 @@ class RemoteTranscriptFilesystem:
         stamp = result.get("compaction")
         return stamp if isinstance(stamp, str) else None
 
+    def compacted_message(self, path: str) -> str | None:
+        """What a Codex rollout's last ``compacted`` record says, or ``None``
+        without one. Raises ``TranscriptUnavailableError`` when the host could
+        not be asked."""
+        result = self._run("compacted_message", path)
+        if "error" in result:
+            raise TranscriptUnavailableError(
+                f"remote compaction lookup failed: {result['error']}"
+            )
+        message = result.get("message")
+        return message if isinstance(message, str) else None
+
     def read_range(
         self, path: str, offset: int, limit: int
     ) -> RemoteRead | RemoteMissing | None:

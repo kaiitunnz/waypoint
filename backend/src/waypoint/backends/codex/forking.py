@@ -6,7 +6,6 @@ run the fork is asked its version first and the fork is read back after.
 """
 
 import asyncio
-import json
 import logging
 import re
 import subprocess
@@ -21,10 +20,9 @@ from openai_codex.client import CodexConfig, _resolve_codex_bin
 from openai_codex.generated.v2_all import Turn, TurnStatus
 
 from waypoint.backends.codex.history import user_message_text
-from waypoint.backends.transcript_fs_remote import (
-    RemoteRead,
-    RemoteTranscriptFilesystem,
-)
+from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
+from waypoint.backends.transcript_fs_remote_script import compacted_message
+from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.fork_points import AgentTurn, event_keys
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import EventRecord
@@ -36,7 +34,6 @@ _VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _VERSION_TIMEOUT_SECONDS = 15.0
 # How long a launch target's version is taken as read.
 _REMOTE_VERSION_SECONDS = 300.0
-_ROLLOUT_READ_BYTES = 4 * 1024 * 1024
 # What Codex writes before a compaction's summary, addressed to the next model.
 _HANDOFF_END = "to assist with your own analysis:"
 _COMPACTION_ITEM = "contextCompaction"
@@ -50,11 +47,12 @@ class CodexCut:
 
 
 class CodexVersions:
-    """The version each Codex binary reports, asked once per build of it."""
+    """The version each Codex binary reports, asked until it answers, once per
+    build of it."""
 
     def __init__(self) -> None:
-        self._local: dict[tuple[str, int], tuple[int, ...] | None] = {}
-        self._remote: dict[tuple[str, str], tuple[float, tuple[int, ...] | None]] = {}
+        self._local: dict[tuple[str, int], tuple[int, ...]] = {}
+        self._remote: dict[tuple[str, str], tuple[float, tuple[int, ...]]] = {}
 
     async def takes_a_cut(
         self,
@@ -77,22 +75,24 @@ class CodexVersions:
             key = (path, Path(path).stat().st_mtime_ns)
         except (OSError, FileNotFoundError):
             return None
-        if key not in self._local:
-            self._local[key] = await asyncio.to_thread(_ask_version, [path])
-        return self._local[key]
+        if (version := self._local.get(key)) is None:
+            # A busy host can fail to answer once, so only an answer is kept.
+            if version := await asyncio.to_thread(_ask_version, [path]):
+                self._local[key] = version
+        return version
 
     async def _remote_version(
         self, launch_target: SshLaunchTargetConfig, remote_bin: str
     ) -> tuple[int, ...] | None:
         key = (launch_target.id, remote_bin)
         now = time.monotonic()
-        if (held := self._remote.get(key)) is None or now - held[
-            0
-        ] > _REMOTE_VERSION_SECONDS:
-            argv = list(launch_target.build_remote_exec_args([remote_bin]))
-            version = await asyncio.to_thread(_ask_version, argv)
-            self._remote[key] = held = (now, version)
-        return held[1]
+        held = self._remote.get(key)
+        if held is not None and now - held[0] <= _REMOTE_VERSION_SECONDS:
+            return held[1]
+        argv = list(launch_target.build_remote_exec_args([remote_bin]))
+        if version := await asyncio.to_thread(_ask_version, argv):
+            self._remote[key] = (now, version)
+        return version
 
 
 def _ask_version(argv: list[str]) -> tuple[int, ...] | None:
@@ -162,39 +162,14 @@ def read_summary(
 ) -> str | None:
     """The summary of the thread's last compaction, from its rollout. Blocking."""
     try:
-        data = (
-            Path(rollout).read_bytes()
+        message = (
+            compacted_message(rollout)
             if launch_target is None
-            else _read_remote(rollout, launch_target)
+            else RemoteTranscriptFilesystem(launch_target).compacted_message(rollout)
         )
-    except OSError:
+    except (OSError, TranscriptUnavailableError):
         return None
-    for line in reversed(data.splitlines()):
-        if b'"compacted"' not in line:
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(record, dict) or record.get("type") != "compacted":
-            continue
-        message = (record.get("payload") or {}).get("message")
-        if not isinstance(message, str):
-            return None
-        _, handoff, summary = message.partition(_HANDOFF_END)
-        return (summary if handoff else message).strip() or None
-    return None
-
-
-def _read_remote(path: str, launch_target: SshLaunchTargetConfig) -> bytes:
-    fs = RemoteTranscriptFilesystem(launch_target)
-    chunks: list[bytes] = []
-    offset = 0
-    while True:
-        read = fs.read_range(path, offset, _ROLLOUT_READ_BYTES)
-        if not isinstance(read, RemoteRead):
-            raise OSError("cannot read the remote rollout")
-        if not read.data:
-            return b"".join(chunks)
-        chunks.append(read.data)
-        offset += len(read.data)
+    if message is None:
+        return None
+    _, handoff, summary = message.partition(_HANDOFF_END)
+    return (summary if handoff else message).strip() or None

@@ -980,6 +980,35 @@ async def test_a_cut_fork_that_fails_leaves_no_copy_or_pane(tmp_path: Path) -> N
     plugin._cancel_tailer.assert_awaited_once_with("fork-1")
 
 
+@pytest.mark.parametrize("plan", [None, ForkPlan(kind="summary")])
+@pytest.mark.asyncio
+async def test_a_whole_fork_that_fails_leaves_no_copy(
+    tmp_path: Path, plan: ForkPlan | None
+) -> None:
+    plugin = ClaudeTtyPlugin()
+    _stub_lifecycle(plugin)
+    plugin._cancel_tailer = AsyncMock()  # type: ignore[method-assign]
+    runtime, _ = _launch_runtime()
+    runtime.tmux.kill_session = AsyncMock()
+    runtime.record_fork_note = AsyncMock(side_effect=RuntimeError("boom"))
+    source, path, _ = _cut_fork_source(tmp_path)
+    before = path.read_bytes()
+
+    with pytest.raises(RuntimeError):
+        await plugin.fork_session(
+            runtime,
+            source,
+            new_session_id="fork-1",
+            title="forked",
+            raw_log=Path("/tmp/raw.log"),
+            structured_log=Path("/tmp/events.jsonl"),
+            plan=plan,
+        )
+
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    assert path.read_bytes() == before
+
+
 @pytest.mark.asyncio
 async def test_a_cut_fork_is_never_made_whole_instead(tmp_path: Path) -> None:
     plugin = ClaudeTtyPlugin()

@@ -29,9 +29,9 @@ _UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 _ATTACHMENT_ID = re.compile(r"[0-9a-f]{32}")
 _DEFAULT_MIME = "application/octet-stream"
 _IMAGE_MIME_PREFIX = "image/"
+_LISTING_HEADING = "Attached files:"
 # Index of ids referenced by a sent message; its stem isn't a uuid so it's
 # transparent to entries()/sweep, which only consider sidecars.
-_LISTING_HEADING = "Attached files:"
 _SENT_INDEX = "_sent.json"
 # Index of ids the user explicitly pinned to survive the orphan sweep even
 # without being sent. Same transparent-to-sidecars shape as _SENT_INDEX.

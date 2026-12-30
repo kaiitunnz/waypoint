@@ -18,23 +18,28 @@ from pathlib import Path
 from typing import NamedTuple, Protocol
 
 from waypoint.backends import transcript_fs_remote_script as host_fs
+from waypoint.backends.transcript_fs_remote import (
+    DEFAULT_TIMEOUT_SECONDS,
+    RemoteTranscriptFilesystem,
+)
+from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.workspace_preview import PRIVATE_FOLDER
 
 # The session's ``transport_state`` entry naming the launch's hook folder.
 HOOK_STATE_KEY = "approval_hook"
-# The folders of a launch.
 PLUGIN_FOLDER = "plugin"
 REQUESTS_FOLDER = "requests"
 # The most of a request kept; a longer one is filed cut short, and so unreadable.
 REQUEST_LIMIT = 2 * 1024 * 1024
-# The newest files a launch's folder keeps.
+# The newest files a launch's requests folder keeps.
 REQUEST_KEEP = 16
 REQUEST_SUFFIX = ".json"
 # Past this the hook is stopped, whatever holds it up; the dialog does not wait
 # for it.
 HOOK_TIMEOUT_SECONDS = 10
 PLUGIN_ARG = "--plugin-dir"
-# The folder the sessions' hooks sit in, under Waypoint's private one.
+# The oldest CLI whose ``--plugin-dir`` the hook is given to.
+PLUGIN_CLI_VERSION = (2, 1, 0)
 _HOOKS_FOLDER = "claude-hook"
 _PLUGIN = {
     "name": "waypoint-approvals",
@@ -91,14 +96,22 @@ class LaunchHook(NamedTuple):
     plugin_dir: str
 
 
-def local_root(sessions_dir: Path, session_id: str) -> str:
-    """The folder holding a local session's hooks."""
-    return str(sessions_dir / session_id / PRIVATE_FOLDER / _HOOKS_FOLDER)
-
-
-def remote_root(home: str, session_id: str) -> str:
-    """The folder holding an SSH session's hooks, under its host's ``home``."""
-    return posixpath.join(home, ".waypoint", PRIVATE_FOLDER, _HOOKS_FOLDER, session_id)
+def hook_location(
+    sessions_dir: Path,
+    session_id: str,
+    launch_target: SshLaunchTargetConfig | None,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+) -> tuple[HookHost, str]:
+    """The files of the host a session runs on, and the folder there holding the
+    session's hooks. Blocking: asks an SSH host for its home."""
+    if launch_target is None:
+        root = sessions_dir / session_id / PRIVATE_FOLDER / _HOOKS_FOLDER
+        return LocalHookHost(), str(root)
+    fs = RemoteTranscriptFilesystem(launch_target, timeout_seconds=timeout_seconds)
+    home = fs.expanduser("~")
+    return fs, posixpath.join(
+        home, ".waypoint", PRIVATE_FOLDER, _HOOKS_FOLDER, session_id
+    )
 
 
 def plugin_files(folder: str) -> dict[str, str]:

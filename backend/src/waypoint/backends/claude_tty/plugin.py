@@ -109,11 +109,10 @@ from waypoint.backends.claude_tty import model_dialog, model_picker, pane_dialog
 from waypoint.backends.claude_tty.approval_hook import (
     HOOK_STATE_KEY,
     PLUGIN_ARG,
+    PLUGIN_CLI_VERSION,
     LaunchHook,
-    LocalHookHost,
+    hook_location,
     install,
-    local_root,
-    remote_root,
 )
 from waypoint.backends.claude_tty.byte_source import (
     ClaudeTranscriptSource,
@@ -159,8 +158,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("waypoint.backends.claude_tty")
 
-# The oldest CLI whose ``--plugin-dir`` the approval hook is given to.
-_PLUGIN_CLI_VERSION = (2, 1, 0)
 # How long removing an SSH session's hook folder may take.
 _REMOVE_TIMEOUT_SECONDS = 8.0
 # Deleted sessions' hooks removed at once. A host that doesn't answer holds a
@@ -435,7 +432,7 @@ class ClaudeTtyPlugin:
         # was, this retries an SSH host that did not answer.
         async def remove() -> None:
             async with self._removal_slots:
-                await self._remove_hook(runtime, session)
+                await self._remove_session_hooks(runtime, session)
 
         task = asyncio.create_task(remove())
         self._removals.add(task)
@@ -734,11 +731,9 @@ class ClaudeTtyPlugin:
         or it can't be written, so the launch goes on without."""
 
         def write() -> LaunchHook:
-            if launch_target is None:
-                root = local_root(runtime.settings.sessions_dir, session_id)
-                return install(LocalHookHost(), root)
-            fs = RemoteTranscriptFilesystem(launch_target)
-            return install(fs, remote_root(fs.expanduser("~"), session_id))
+            return install(
+                *hook_location(runtime.settings.sessions_dir, session_id, launch_target)
+            )
 
         if await self._takes_plugins(runtime, launch_target, cwd, launch_env):
             try:
@@ -767,7 +762,7 @@ class ClaudeTtyPlugin:
             version = await asyncio.to_thread(
                 detect_claude_cli_version, self._local_cli(runtime), None
             )
-            return version is None or version >= _PLUGIN_CLI_VERSION
+            return version is None or version >= PLUGIN_CLI_VERSION
         version = await asyncio.to_thread(
             probe_remote_claude_cli_version,
             launch_target,
@@ -775,9 +770,9 @@ class ClaudeTtyPlugin:
             cwd or launch_target.default_cwd,
             launch_env,
         )
-        return version is not None and version >= _PLUGIN_CLI_VERSION
+        return version is not None and version >= PLUGIN_CLI_VERSION
 
-    async def _remove_hook(
+    async def _remove_session_hooks(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> None:
         """Remove the session's hook folders, whichever of its launches wrote
@@ -796,14 +791,13 @@ class ClaudeTtyPlugin:
         launch_target: SshLaunchTargetConfig | None,
     ) -> None:
         def remove() -> None:
-            if launch_target is None:
-                root = local_root(runtime.settings.sessions_dir, session_id)
-                LocalHookHost().remove_tree(root)
-                return
-            fs = RemoteTranscriptFilesystem(
-                launch_target, timeout_seconds=_REMOVE_TIMEOUT_SECONDS
+            host, root = hook_location(
+                runtime.settings.sessions_dir,
+                session_id,
+                launch_target,
+                _REMOVE_TIMEOUT_SECONDS,
             )
-            fs.remove_tree(remote_root(fs.expanduser("~"), session_id))
+            host.remove_tree(root)
 
         try:
             await asyncio.to_thread(remove)
@@ -1195,7 +1189,7 @@ class ClaudeTtyPlugin:
             runtime, session.id, "Question closed: the session was terminated"
         )
         await self._cancel_tailer(session.id)
-        await self._remove_hook(runtime, session)
+        await self._remove_session_hooks(runtime, session)
 
     async def create_session(
         self,

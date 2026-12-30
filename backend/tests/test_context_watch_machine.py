@@ -294,6 +294,16 @@ def test_a_gone_lead_holds_alerts_until_it_returns(sim: Sim) -> None:
     assert sim.levels() == ["second"] and not sim.st.lead_gone
 
 
+def test_a_lead_back_while_the_target_is_exited_is_not_gone(sim: Sim) -> None:
+    sim.usage(0.9)
+    sim.lead_gone = True
+    sim.run()
+    sim.status = SessionStatus.EXITED
+    sim.lead_gone = False
+    plan = sim.run()
+    assert not sim.st.lead_gone and plan.changed
+
+
 def test_usage_without_a_window_is_ignored(sim: Sim) -> None:
     sim.usage_obs = UsageObs(used_tokens=900_000, window_tokens=0, updated_at=sim.t)
     sim.run()

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { postAction } from "@waypoint/web-core/api";
+import { assistantThreadIsEmpty, isAssistantAction } from "@waypoint/web-core/assistant";
 import { useTerminalPane } from "@waypoint/web-core/hooks/useTerminalPane";
 import {
   fidelityFor,
@@ -25,8 +26,10 @@ import { pendingPlanApproval, pendingSessionApprovals } from "@waypoint/web-core
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
 import { draftStore } from "@waypoint/web-core/session/draftStore";
 import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
+import { assistantRedirect, screenChrome } from "@waypoint/web-core/session/screenChrome";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deriveTranscript, TRANSCRIPT_DENSITIES, type TranscriptDensity } from "@waypoint/web-core/session/transcriptView";
+import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 import { workingStep } from "@waypoint/web-core/session/workingRow";
 import { agentLabel, agentModelLabel, sessionStanding } from "@waypoint/web-core/sessionPresentation";
 import type { SessionRecord } from "@waypoint/web-core/types";
@@ -54,6 +57,9 @@ import { useWorkspaceOpener } from "@/components/workspace/useWorkspaceOpener";
 import { WorkspaceProvider, type WorkspaceBridge } from "@/components/workspace/WorkspaceProvider";
 import { WorkspaceSheet } from "@/components/workspace/WorkspaceSheet";
 
+import type { AssistantSide } from "./assistantSide";
+import { AssistantStarters } from "./AssistantStarters";
+import { AssistantStrip } from "./AssistantStrip";
 import { AttentionStack } from "./attention/AttentionStack";
 import { useSessionNotices } from "./attention/useSessionNotices";
 import { DensityToggle } from "./DensityToggle";
@@ -73,18 +79,31 @@ import { isWidePaneTab, SidePane, type PaneTab } from "./SidePane";
 import { TerminalKeys } from "./terminal/TerminalKeys";
 import { TerminalView } from "./terminal/TerminalView";
 import { Transcript } from "./Transcript";
+import { useAssistantActions } from "./useAssistantActions";
 import { useQuestionReveal } from "./useQuestionReveal";
 import { useSessionPanels } from "./useSessionPanels";
+import { useStarterSend } from "./useStarterSend";
 import { ViewSwitch, type SessionView } from "./ViewSwitch";
 
 const isNarrowHeader = (width: number) => width < COMPACT_HEADER_WIDTH;
+
+// A transcript with nothing to show, kept as one array.
+const NO_TURNS: TranscriptTurn[] = [];
 
 // Where the focus returns when the new-session form closes and its button went with a drawer or the sheet: the
 // rail's toggle on a pointer, the ⋯ button on touch.
 const afterNewSession = () => panelToggle("rail") ?? document.querySelector<HTMLElement>("[data-session-details]");
 
-// `initialView` is the view asked for on arrival; a session without it shows its own.
-export function SessionScreen({ id, initialView }: { id: string; initialView: SessionView }) {
+interface SessionScreenProps {
+  id: string;
+  // The view asked for on arrival; a session without it shows its own.
+  initialView: SessionView;
+  // The Personal Assistant's side, on its page alone.
+  assistant?: AssistantSide;
+}
+
+export function SessionScreen({ id, initialView, assistant }: SessionScreenProps) {
+  const chrome = screenChrome(assistant !== undefined);
   const pointer = usePointerUI();
   // A wide pane folds the rail's column away; the fold is decided below, once the pane is known.
   const [railFolded, setRailFolded] = useState(false);
@@ -93,6 +112,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const router = useRouter();
   const { host, token } = useShellData();
   const feed = useSessionsData();
+  const assistantActions = useAssistantActions(assistant);
   const switcher = useSwitcher();
   const { toast, dismiss } = useToast();
   const catalog = useBackendCatalog(host, token, null);
@@ -149,7 +169,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     },
     [id, setSession],
   );
-  const { onAction, rename, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated });
+  const { onAction, rename, reattach, recordUpdate, dialogs } = useSessionMenuActions({ onRemoved, onUpdated, assistant: assistant?.settings });
   // A second reattach, from the menu or the question form, would restart the session the
   // first one restored; the ref stops a second tap before the next render.
   const [reconnecting, setReconnecting] = useState(false);
@@ -176,6 +196,12 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   useEffect(() => () => dismiss("session-error"), [dismiss]);
 
   useSessionNotices({ host, token, session, modelNotice: stream.modelNotice, clipboard: stream.clipboard });
+
+  // The assistant's session has a page of its own, so the session's route gives way to it.
+  const redirect = assistant ? null : assistantRedirect(session ?? feed.sessions?.find((item) => item.id === id) ?? null, initialView);
+  useEffect(() => {
+    if (redirect) router.replace(redirect);
+  }, [redirect, router]);
 
   // A session the backend does not know keeps no unsent text.
   const notFound = stream.errorStatus === 404;
@@ -206,7 +232,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     sessionId: id,
     session,
     catalog,
-    active: !loadFailed && activeView === "terminal",
+    active: !loadFailed && !redirect && activeView === "terminal",
     onAuthFailure: handleAuthFailure,
   });
   const terminalView = activeView === "terminal";
@@ -291,7 +317,15 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const inlineDensity = fullHeader && activeView === "chat" ? <DensityToggle variant="inline" value={density} onChange={setDensity} /> : null;
   const menuDensity = pointer && narrowHeader && activeView === "chat" ? <DensityToggle variant="menu" value={density} onChange={setDensity} /> : null;
   const focus = useSessionFocus({ host, token, sessionId: id, session, onSession: stream.setSession });
-  const reconnectAction = dormant ? { busy: reconnecting, run: () => void reconnect() } : null;
+  // The assistant's Reconnect asks first. A send or an answer revives it as it does any session.
+  const canReconnect = assistant ? exited && assistant.supportsReattach : dormant;
+  const reconnectAction = canReconnect
+    ? { busy: reconnecting, run: () => (assistant ? assistantActions.ask("reconnect") : void reconnect()) }
+    : null;
+  const sendStarter = useStarterSend({ host, token, sessionId: id, session, catalog, onPending: optimistic.add });
+  // With nothing said yet, the assistant offers its starter prompts in place of its launch notes.
+  const offerStarters =
+    assistant !== undefined && stream.loaded && !exited && optimistic.pending.length === 0 && assistantThreadIsEmpty(rendered, shown.hasOlder);
   const resumeTerminal = async () => {
     try {
       await postAction(host, token, id, "resume");
@@ -318,7 +352,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const terminalMenu = <ActionMenu label="Terminal actions" title="Terminal" subtitle={agent} items={menus.terminal} />;
   const terminalViewRef = useRef<HTMLElement>(null);
   const columns = panels.mode === "columns";
-  const railColumn = panels.rail.inColumn;
+  const railColumn = chrome.rail && panels.rail.inColumn;
   const sidePane: PanelControl =
     columns && terminalView
       ? {
@@ -330,7 +364,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       : panels.pane;
   const paneColumn = sidePane.inColumn;
   const paneWide = isWidePaneTab(paneTab);
-  const { railColumnOpen } = panels;
+  const railColumnOpen = chrome.rail && panels.railColumnOpen;
   // The rail folds by how much of the screen the open pane leaves the conversation, judged where the screen is measured.
   const railFoldsAt = useCallback(
     (screenWidth: number) =>
@@ -391,11 +425,16 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     showWorkspaceRef.current = showWorkspace;
   });
 
-  const newSession = useNewSession(id, session, loadFailed ? (notFound ? "missing" : "failed") : null, afterNewSession);
+  const newSession = useNewSession(id, session, loadFailed ? (notFound ? "missing" : "failed") : null, afterNewSession, chrome.newSessionFromHere);
   const runAction = (surface: "pane" | "sheet") => (action: InspectorActionId) => {
     if (!session) return;
     // A dialog opens over the screen, not over the sheet it came from.
     if (surface === "sheet") setSheetOpen(false);
+    // The assistant's screen stops, revives and replaces its session by its own calls, asking first.
+    if (assistant && isAssistantAction(action)) {
+      assistantActions.ask(action);
+      return;
+    }
     switch (action) {
       case "switch":
         switcher.open();
@@ -447,9 +486,10 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
           scheduled,
           focus,
           onSession: stream.setSession,
+          threadId: assistant?.threadId,
         };
   const actionsFor = (surface: "pane" | "sheet", target: SessionRecord) =>
-    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null });
+    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null, assistant });
   const paneInspector = inspector && {
     ...inspector,
     onOpenChange: openChange,
@@ -460,6 +500,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     settingsMounted && session ? (
       <SessionSettingsPane
         session={session}
+        assistant={assistant?.settings}
         onApplied={recordUpdate}
         onDone={finishPaneSettings}
         onBusyChange={setSettingsBusy}
@@ -484,6 +525,8 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
         header={menuDensity}
         onAction={(action, target) => (action === "settings" ? openPaneSettings() : onAction(action, target))}
         extra={menus.session}
+        assistant={assistant && { supportsReattach: assistant.supportsReattach, ask: assistantActions.ask }}
+        title={chrome.heading?.title}
       />
     ) : (
       <IconButton label="Session details" size="sm" aria-haspopup="dialog" aria-expanded={sheetOpen} data-session-details="" onClick={() => setSheetOpen(true)}>
@@ -512,13 +555,14 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
     />
   ) : (
     <Transcript
-      turns={turns}
+      turns={offerStarters ? NO_TURNS : turns}
+      empty={offerStarters ? <AssistantStarters onSend={sendStarter} /> : undefined}
       status={session?.status ?? null}
       loading={stream.loading || rendered !== events}
       hasOlder={shown.hasOlder}
       loadingOlder={shown.loadingOlder}
       onLoadOlder={stream.loadOlder}
-      hiddenCount={transcript.hiddenCount}
+      hiddenCount={offerStarters ? 0 : transcript.hiddenCount}
       onShowAll={() => setDensity("full")}
       jumps={shown.jumps}
       onFollow={stream.setFollowing}
@@ -533,6 +577,8 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
   const workspaceActive = paneColumn || panels.drawer === "pane" || sheetOpen || workspaceSheetOpen;
   // The phone's sheet gives way to the pane where the screen grows wide enough for one.
   if (workspaceSheetOpen && panels.mode !== "none") setWorkspaceSheetOpen(false);
+
+  if (redirect) return null;
 
   return (
     <SessionContextProvider value={context}>
@@ -558,11 +604,12 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                     standing={standing}
                     agent={agent}
                     onSwitch={switcher.open}
-                    rail={panels.rail}
+                    rail={chrome.rail ? panels.rail : undefined}
                     pane={sidePane}
                     view={viewSwitch}
                     density={inlineDensity}
                     overflow={overflow}
+                    heading={chrome.heading}
                   />
                 ) : (
                   <SessionBar
@@ -573,29 +620,37 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                     agent={agent}
                     othersNeedYou={othersNeedYou}
                     onSwitch={switcher.open}
-                    rail={columns ? panels.rail : undefined}
+                    rail={columns && chrome.rail ? panels.rail : undefined}
                     pane={columns ? sidePane : undefined}
                     view={viewSwitch}
                     overflow={overflow}
+                    heading={chrome.heading}
                   />
                 )}
                 {body}
                 <SessionFooter
                   dock={
-                    composing && session ? (
-                      <AttentionStack
-                        session={session}
-                        catalog={catalog}
-                        approvals={approvals}
-                        plan={dockedPlan?.plan ?? null}
-                        pendingQuestions={pendingQuestions}
-                        heldMessages={stream.heldMessages}
-                        scheduled={scheduled}
-                        sideQuestions={stream.sideQuestions}
-                        sideQuestionArrivals={stream.sideQuestionArrivals}
-                        onSession={stream.setSession}
-                        onRevealQuestion={revealQuestion}
-                      />
+                    session ? (
+                      <>
+                        {composing ? (
+                          <AttentionStack
+                            session={session}
+                            catalog={catalog}
+                            approvals={approvals}
+                            plan={dockedPlan?.plan ?? null}
+                            pendingQuestions={pendingQuestions}
+                            heldMessages={stream.heldMessages}
+                            scheduled={scheduled}
+                            sideQuestions={stream.sideQuestions}
+                            sideQuestionArrivals={stream.sideQuestionArrivals}
+                            onSession={stream.setSession}
+                            onRevealQuestion={revealQuestion}
+                          />
+                        ) : null}
+                        {assistant ? (
+                          <AssistantStrip status={session.status} supportsReattach={assistant.supportsReattach} onAction={assistantActions.ask} />
+                        ) : null}
+                      </>
                     ) : null
                   }
                   keys={terminalView && terminal.keyInjection ? <TerminalKeys input={terminal.input} /> : null}
@@ -605,6 +660,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                         sessionId={id}
                         session={session}
                         catalog={catalog}
+                        chrome={chrome}
                         connection={terminal.state}
                         submit={terminal.submit}
                         refocusPane={() => terminal.term.current?.focus()}
@@ -621,6 +677,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                         session={session}
                         catalog={catalog}
                         agentName={agentName}
+                        chrome={chrome}
                         events={events}
                         latestTodo={stream.latestTodo}
                         onSession={stream.setSession}
@@ -637,7 +694,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                 />
               </section>
               {paneColumn ? <SidePane {...paneProps} column /> : null}
-              {panels.drawer === "rail" ? (
+              {chrome.rail && panels.drawer === "rail" ? (
                 <SideDrawer side="left" label="Sessions" onClose={panels.closeDrawer}>
                   <SessionRail
                     currentId={id}
@@ -670,6 +727,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
                 onClose={() => setSheetOpen(false)}
                 standing={standing}
                 agent={agent}
+                title={chrome.heading?.title}
                 actions={actionsFor("sheet", inspector.session)}
                 onAction={runAction("sheet")}
                 density={activeView === "chat" ? <DensityToggle variant="inline" value={density} onChange={setDensity} /> : null}
@@ -677,6 +735,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
             ) : null}
             {panels.mode === "none" ? <WorkspaceSheet open={workspaceSheetOpen} onClose={() => setWorkspaceSheetOpen(false)} /> : null}
             {dialogs}
+            {assistantActions.dialog}
             {newSession.launcher}
           </PaneWidthProvider>
         </WorkspaceProvider>

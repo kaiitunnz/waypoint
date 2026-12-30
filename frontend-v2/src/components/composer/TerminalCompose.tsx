@@ -6,6 +6,7 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { isAuthError } from "@waypoint/web-core/api";
 import { supportsAttachments, type BackendCatalog } from "@waypoint/web-core/backends";
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
+import type { ScreenChrome } from "@waypoint/web-core/session/screenChrome";
 import { isExitedSession } from "@waypoint/web-core/session/send";
 import type { TerminalConnectionState } from "@waypoint/web-core/session/terminalConnection";
 import { submitTerminalMessage } from "@waypoint/web-core/sessionDelivery";
@@ -27,6 +28,7 @@ interface TerminalComposeProps {
   sessionId: string;
   session: SessionRecord | null;
   catalog: BackendCatalog;
+  chrome: ScreenChrome;
   connection: TerminalConnectionState | null;
   // Types one whole message into the pane; false when the socket is closed.
   submit: (text: string) => boolean;
@@ -46,6 +48,7 @@ export function TerminalCompose({
   sessionId,
   session,
   catalog,
+  chrome,
   connection,
   submit,
   refocusPane,
@@ -74,6 +77,8 @@ export function TerminalCompose({
     mentions: open && attachmentsEnabled,
     // No transport with a terminal pane to type into runs shell commands.
     shells: false,
+    controlCommands: chrome.controlCommands,
+    draftKey: chrome.draftKey,
   });
   const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError } = composerField;
   useComposerSizing(root, field, composerField.text, pointer);
@@ -107,6 +112,7 @@ export function TerminalCompose({
         text: draft,
         attachmentIds,
         sendOverSocket: submit,
+        controlCommands: chrome.controlCommands,
       });
       if (result === "socket-closed") {
         reportError(

@@ -1,13 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+import { replacementQuestion, type AssistantQuestion } from "@waypoint/web-core/assistant";
 
 import { assistantSettingsControls, useSessionSettings } from "@waypoint/web-core/hooks/useSessionSettings";
 import { useSwitchBackConfirmation } from "@waypoint/web-core/hooks/useSwitchBackConfirmation";
+import { replacementTransport } from "@waypoint/web-core/session/settingsChanged";
 import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { SwitchBackDialog } from "@/components/session/SwitchBackDialog";
 import { ActionChip } from "@/components/ui/ActionChip";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { handleAuthFailure } from "@/lib/auth";
 import { useShellData } from "@/lib/shell-data";
 
@@ -75,11 +79,21 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
   ) : (
     <SettingsFields controller={controller} catalog={catalog} session={session} assistant={assistant} />
   );
-  const apply = () => {
+  const run = async () => {
     const staysOpen = stayOpen && !controller.assistantReplacementStaged;
-    void controller.apply({ reload: staysOpen }).then((ok) => {
-      if (ok && !staysOpen) onDone();
-    });
+    const ok = await controller.apply({ reload: staysOpen });
+    if (ok && !staysOpen) onDone();
+  };
+  // A replacement ends the conversation on screen, so it asks first.
+  const [question, setQuestion] = useState<AssistantQuestion | null>(null);
+  const apply = () => {
+    if (!controller.assistantReplacementStaged || !session) {
+      void run();
+      return;
+    }
+    const backend = controller.assistantBackend ?? session.backend;
+    const transport = replacementTransport(session, backend, controller.assistantTransport, catalog);
+    setQuestion(replacementQuestion({ backend, transport, threadId: controller.assistantThreadId || null }, catalog));
   };
   return (
     <>
@@ -90,6 +104,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
         submit: controller.applyDisabled ? undefined : apply,
       })}
       <SwitchBackDialog question={restartConfirm.question} onAnswer={restartConfirm.answer} opener={applyButton} busy={applying} />
+      {question ? <ConfirmDialog open {...question} onConfirm={run} onClose={() => setQuestion(null)} returnFocus={applyButton} /> : null}
     </>
   );
 }

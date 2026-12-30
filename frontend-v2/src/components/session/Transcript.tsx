@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type MouseEvent } from "react";
+import { useEffect, type MouseEvent, type ReactNode } from "react";
 
 import { isWorkingStatus } from "@waypoint/web-core/sessionPresentation";
 import type { PendingSend } from "@waypoint/web-core/hooks/useOptimisticSends";
@@ -39,6 +39,8 @@ interface TranscriptProps {
   reveal?: { toolUseId: string; seq: number } | null;
   // Whether the card was on the page.
   onRevealed?: (found: boolean) => void;
+  // Takes the place of the empty state.
+  empty?: ReactNode;
 }
 
 // Frames to wait for a card that is still rendering.
@@ -60,6 +62,7 @@ export function Transcript({
   runningTurn,
   reveal,
   onRevealed,
+  empty,
 }: TranscriptProps) {
   const covered = useViewerOpen();
   const {
@@ -131,7 +134,7 @@ export function Transcript({
               <WorkingRow turn={runningTurn} />
               {/* The working row already says the agent is at work. */}
               {!loading && turns.length === 0 && pending.length === 0 && (hiddenCount > 0 || !runningTurn) ? (
-                <EmptyTranscript status={status} hiddenCount={hiddenCount} onShowAll={onShowAll} />
+                empty ?? <EmptyTranscript status={status} hiddenCount={hiddenCount} onShowAll={onShowAll} />
               ) : null}
             </div>
           </TranscriptHoldProvider>

@@ -40,6 +40,10 @@ interface FieldOptions {
   mentions: boolean;
   // The session runs shell commands: a `!` at the start of the field is shell mode.
   shells: boolean;
+  // False where `/new` and `/fork` go to the agent as text.
+  controlCommands: boolean;
+  // The name the unsent text is kept under, or null for the session's own.
+  draftKey: string | null;
 }
 
 // A composer's text field with its attachments, completions and mentions. It opens with the
@@ -51,10 +55,12 @@ export function useComposerField({
   paths,
   mentions: mentionsEnabled,
   shells,
+  controlCommands,
+  draftKey,
 }: FieldOptions) {
   const { host, token } = useShellData();
   const { toast } = useToast();
-  const stored = useSessionDraft(host, sessionId);
+  const stored = useSessionDraft(host, sessionId, draftKey ?? sessionId);
   const { draft, setDraft } = stored;
   // Shell mode is the `!` the field starts with, so the unsent draft keeps it. The field shows the
   // command without it.
@@ -78,6 +84,7 @@ export function useComposerField({
     setDraft,
     enabled: commands && !shellField.shell,
     pathEnabled: paths && !shellField.shell,
+    controlCommands,
     textareaRef: field,
   });
   const mentions = useFileMentions({

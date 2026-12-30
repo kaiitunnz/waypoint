@@ -47,6 +47,8 @@ export interface InspectorProps {
   onOpenChange: (path: string) => void;
   // The sheet's transcript density control, where the conversation has one.
   density?: ReactNode;
+  // The id the agent's own CLI resumes the thread by, where the record does not carry it.
+  threadId?: string | null;
 }
 
 type Summary = "tasks" | "changes" | "background";
@@ -65,6 +67,7 @@ export function Inspector({
   onSession,
   onOpenChange,
   density,
+  threadId,
 }: InspectorProps) {
   const { host, token } = useSessionContext();
   const { launchTargets, catalog } = useShellData();
@@ -81,8 +84,8 @@ export function Inspector({
   const hasBackground = background.running.length + background.finished.length > 0;
   const targetName = launchTargets.targets.find((target) => target.id === session.launch_target_id)?.name ?? null;
   const details = useMemo(
-    () => sessionDetails(session, { catalog, launchTargetName: targetName, liveBranch: changes?.branch ?? null, modelOptions }),
-    [session, catalog, targetName, changes?.branch, modelOptions],
+    () => sessionDetails(session, { catalog, launchTargetName: targetName, liveBranch: changes?.branch ?? null, modelOptions, threadId }),
+    [session, catalog, targetName, changes?.branch, modelOptions, threadId],
   );
   const [open, setOpen] = useState<Summary | null>(null);
 

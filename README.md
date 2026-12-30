@@ -155,7 +155,7 @@ See [waypointctl/README.md](waypointctl/README.md) for the command syntax, confi
 
 ## What agent sessions inherit
 
-A session gets the backend's environment without Waypoint's own secrets: `WAYPOINT_PASSWORD`, `WAYPOINT_TOKEN`, `WAYPOINT_TELEGRAM_BOT_TOKEN`, `LUMID_TOKENS`, `TS_AUTHKEY`, and every variable a `bot_token_env` or `token_env` in `waypoint.yaml` names. The backend takes them out of its environment at startup. `waypoint serve` gives sessions `WAYPOINT_CONFIG_PATH` and `WAYPOINT_DATA_DIR`, so the `waypoint` CLI in a session signs in with the token file in the server's data dir.
+A session gets the backend's environment without Waypoint's own secrets: `WAYPOINT_PASSWORD`, `WAYPOINT_TOKEN`, `WAYPOINT_TELEGRAM_BOT_TOKEN`, `LUMID_TOKENS`, `TS_AUTHKEY`, and every variable a `bot_token_env` or `token_env` in `waypoint.yaml` names. The backend takes them out of its environment at startup. `waypoint serve` gives sessions `WAYPOINT_DATA_DIR`, and `WAYPOINT_CONFIG_PATH` where it has a config file, so the `waypoint` CLI in a session signs in with the token file in the server's data dir. Unset both before running a separate server from a session, or it uses this server's data dir.
 
 A session's own launch environment can still set any of these. A tmux pane that was already running keeps the variables it was started with until it is relaunched. This stops inheritance only: an agent runs as the same user, so it can still read `.env`, `waypoint.yaml`, the token file and the backend's initial environment.
 

@@ -1483,12 +1483,13 @@ raster image, audio, video or a PDF is served at that address, as a browser can
 send the address of anything it renders as markup on to another server. A request
 for any other file with the token is redirected to an address that holds a key
 for that one file instead, so a client that fetches a file follows redirects. A
-key opens its own file for 24 hours and grants nothing else; reopen the file from
-Waypoint for a new one. The server's log shows neither the token nor a key.
+key opens its own file for up to 24 hours and grants nothing else; reopen the
+file from Waypoint for a new one. The server's log shows neither the token nor a
+key.
 
-Every type but `application/pdf` carries `Content-Security-Policy: sandbox`, so
-nothing runs. Audio and video add `allow-same-origin`, which a browser's player
-needs to load them. An HTML or XHTML file keeps its scripts: it is served
+Every type but `application/pdf` carries `Content-Security-Policy: sandbox`, and
+only an HTML or XHTML file runs scripts. Audio and video add `allow-same-origin`,
+which a browser's player needs to load them. An HTML or XHTML file is served
 `sandbox allow-scripts` (with forms, dialogs, new tabs and downloads) in an
 origin of its own. The page cannot call the API, and `localStorage` and cookies
 are not available to it.

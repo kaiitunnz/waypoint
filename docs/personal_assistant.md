@@ -51,6 +51,11 @@ inspection is unaffected.
 - The assistant is set up in the background. Until that finishes, attach and
   reconnect return `409`. Once a new thread is launching, so do reset and
   terminate, and messages to the thread being replaced.
+- Reset, attach, terminate and reattach run one after another, each on the thread
+  that is current when its turn comes. Attach imports its thread before taking
+  its turn. A reset gives a new thread without a terminal pane
+  `session_restore_timeout_seconds` to start, then returns `504` and leaves the
+  assistant as it was.
 - On startup the runtime refreshes the assistant workspace asset links, then
   reuses the assistant thread that lives in the managed workspace,
   **regardless of its agent or interface**. The thread is the source of truth,

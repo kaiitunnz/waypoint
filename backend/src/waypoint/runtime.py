@@ -22,7 +22,12 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import asynccontextmanager, suppress
+from contextlib import (
+    AbstractAsyncContextManager,
+    asynccontextmanager,
+    nullcontext,
+    suppress,
+)
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -629,6 +634,9 @@ class SessionRuntime:
         # ``_ensure_assistant_session`` during ``start``. ``None`` when the
         # assistant is disabled or its bootstrap failed.
         self.assistant_session_id: str | None = None
+        # Taken by each reset, attach, terminate and reattach of the assistant,
+        # which reads the current thread once it holds it.
+        self._assistant_lock = asyncio.Lock()
         self.registry = registry or get_registry()
         # Merges a streamed item's events once the item finishes.
         self.item_streams = ItemStreams(storage, self.registry)
@@ -2583,57 +2591,68 @@ class SessionRuntime:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="the assistant is disabled",
             )
-        old_id = self.assistant_session_id
-        old = self.storage.get_session(old_id) if old_id is not None else None
-        chosen = backend or (old.backend if old is not None else target_backend)
-        if not self.registry.has_backend(chosen):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"unknown backend: {chosen}",
-            )
-        # Inherit the live thread's config when staying on the same backend;
-        # an explicit request value always wins. A backend switch starts from
-        # that backend's defaults because model/effort/transport don't transfer.
-        if old is not None and chosen == old.backend:
-            model = model if model is not None else old.model
-            effort = effort if effort is not None else old.effort
-            permission_mode = (
-                permission_mode if permission_mode is not None else old.permission_mode
-            )
-            transport = transport if transport is not None else old.transport
-        if account_profile_supplied:
-            selected_profile_id = account_profile_id
-        elif old is not None and chosen == old.backend:
-            selected_profile_id = old.account_profile_id
-        else:
-            selected_profile_id = None
-        # None leaves the launch to apply the profile's default.
-        if (
-            usage is None
-            and old is not None
-            and self._same_agent_account(old, chosen, None, selected_profile_id)
-        ):
-            usage = self._validate_inherited_usage_selection(
-                old, "start a new thread from"
-            )
-        # Spawn the replacement before touching the current thread so a failed
-        # launch (e.g. a misconfigured backend) leaves the live, pinned
-        # assistant intact rather than orphaning the pointer at a stopped row.
-        # Reset is the way out of a restore that never ends, so it does not wait
-        # for the boot setup.
-        async with self.assistant_boot.replacing():
-            created = await self._create_assistant_session(
-                chosen,
-                model=model,
-                effort=effort,
-                permission_mode=permission_mode,
-                transport=transport,
-                account_profile_id=selected_profile_id,
-                usage_selection=usage,
-            )
-        self.assistant_session_id = created.id
-        await self._retire_previous_assistant(old, created.id)
-        return self._require_assistant_summary()
+        async with self._assistant_lock:
+            old_id = self.assistant_session_id
+            old = self.storage.get_session(old_id) if old_id is not None else None
+            chosen = backend or (old.backend if old is not None else target_backend)
+            if not self.registry.has_backend(chosen):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"unknown backend: {chosen}",
+                )
+            # Inherit the live thread's config when staying on the same backend;
+            # an explicit request value always wins. A backend switch starts from
+            # that backend's defaults because model/effort/transport don't transfer.
+            if old is not None and chosen == old.backend:
+                model = model if model is not None else old.model
+                effort = effort if effort is not None else old.effort
+                permission_mode = (
+                    permission_mode
+                    if permission_mode is not None
+                    else old.permission_mode
+                )
+                transport = transport if transport is not None else old.transport
+            if account_profile_supplied:
+                selected_profile_id = account_profile_id
+            elif old is not None and chosen == old.backend:
+                selected_profile_id = old.account_profile_id
+            else:
+                selected_profile_id = None
+            # None leaves the launch to apply the profile's default.
+            if (
+                usage is None
+                and old is not None
+                and self._same_agent_account(old, chosen, None, selected_profile_id)
+            ):
+                usage = self._validate_inherited_usage_selection(
+                    old, "start a new thread from"
+                )
+            # Spawn the replacement before touching the current thread so a failed
+            # launch (e.g. a misconfigured backend) leaves the live, pinned
+            # assistant intact rather than orphaning the pointer at a stopped row.
+            # Reset is the way out of a restore that never ends, so it does not wait
+            # for the boot setup.
+            try:
+                async with self.assistant_boot.replacing():
+                    created = await self._create_assistant_session(
+                        chosen,
+                        model=model,
+                        effort=effort,
+                        permission_mode=permission_mode,
+                        transport=transport,
+                        account_profile_id=selected_profile_id,
+                        usage_selection=usage,
+                        # Bounded, as later lifecycle calls wait behind it.
+                        launch_timeout=self.settings.session_restore_timeout_seconds,
+                    )
+            except TimeoutError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                    detail="the new assistant thread did not start in time",
+                ) from exc
+            self.assistant_session_id = created.id
+            await self._retire_previous_assistant(old, created.id)
+            return self._require_assistant_summary()
 
     async def import_thread(
         self,
@@ -2768,12 +2787,11 @@ class SessionRuntime:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="the assistant is disabled",
             )
-        old_id = self.assistant_session_id
-        old = self.storage.get_session(old_id) if old_id is not None else None
         # Import before touching the current thread so a failed import (unknown
-        # thread, already imported) leaves the live assistant intact. The
-        # assistant always adopts a thread over the agent's native transport,
-        # so no transport is pinned here.
+        # thread, already imported) leaves the live assistant intact, and before
+        # taking the lock: nothing bounds an import, and one that hangs must not
+        # hold up a reset. The assistant always adopts a thread over the agent's
+        # native transport, so no transport is pinned here.
         imported = await self.import_thread(
             backend,
             {
@@ -2783,12 +2801,19 @@ class SessionRuntime:
             },
             usage=usage,
         )
-        adopted = self.storage.update_session(
-            imported.id, source=SessionSource.ASSISTANT, pinned_at=datetime.now(UTC)
-        )
-        self.assistant_session_id = adopted.id
-        await self._retire_previous_assistant(old, adopted.id)
-        return self._require_assistant_summary()
+        async with self._assistant_lock:
+            # A reset that failed during the import restarts a waiting setup.
+            await self.assistant_boot.cancel_waiting()
+            old_id = self.assistant_session_id
+            old = self.storage.get_session(old_id) if old_id is not None else None
+            adopted = self.storage.update_session(
+                imported.id,
+                source=SessionSource.ASSISTANT,
+                pinned_at=datetime.now(UTC),
+            )
+            self.assistant_session_id = adopted.id
+            await self._retire_previous_assistant(old, adopted.id)
+            return self._require_assistant_summary()
 
     async def _retire_previous_assistant(
         self, old: SessionRecord | None, new_id: str
@@ -2814,32 +2839,44 @@ class SessionRuntime:
         ``reattach_assistant`` can resume the same conversation.
         """
         await self.assistant_boot.cancel_waiting()
-        session_id = self.assistant_session_id
-        if session_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="the assistant is disabled",
-            )
-        async with self.restores.closing(session_id), self._session_lock(session_id):
-            session = self.get_session(session_id)
-            if session.status != SessionStatus.EXITED:
-                await self._terminate_agent(session)
-                await self._record_system_event(
-                    session.id, "Assistant terminated", status=SessionStatus.EXITED
+        # A reattach holds the lock for as long as it restores: stop that restore
+        # here, as terminating any session stops one.
+        stop_restore: AbstractAsyncContextManager[None] = nullcontext()
+        if (current := self.assistant_session_id) and self._assistant_lock.locked():
+            stop_restore = self.restores.closing(current)
+        async with stop_restore, self._assistant_lock:
+            # Again, as a reset that failed meanwhile restarts a waiting setup.
+            await self.assistant_boot.cancel_waiting()
+            session_id = self.assistant_session_id
+            if session_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="the assistant is disabled",
                 )
-                self.storage.update_session(session.id, status=SessionStatus.EXITED)
-        return self._require_assistant_summary()
+            async with (
+                self.restores.closing(session_id),
+                self._session_lock(session_id),
+            ):
+                session = self.get_session(session_id)
+                if session.status != SessionStatus.EXITED:
+                    await self._terminate_agent(session)
+                    await self._record_system_event(
+                        session.id, "Assistant terminated", status=SessionStatus.EXITED
+                    )
+                    self.storage.update_session(session.id, status=SessionStatus.EXITED)
+            return self._require_assistant_summary()
 
     async def reattach_assistant(self) -> AssistantSummary:
-        self.assistant_boot.require_done()
-        session_id = self.assistant_session_id
-        if session_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="the assistant is disabled",
-            )
-        await self.reattach(session_id)
-        return self._require_assistant_summary()
+        async with self._assistant_lock:
+            self.assistant_boot.require_done()
+            session_id = self.assistant_session_id
+            if session_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="the assistant is disabled",
+                )
+            await self.reattach(session_id)
+            return self._require_assistant_summary()
 
     async def dismiss_side_question(
         self, session_id: str, side_question_id: str

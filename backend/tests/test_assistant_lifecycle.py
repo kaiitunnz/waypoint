@@ -1,0 +1,228 @@
+"""The assistant's reset, attach, terminate and reattach run one after another."""
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from restore_harness import (
+    add_assistant,
+    add_session,
+    assert_refused,
+    assistant_settings,
+    hang,
+    make_runtime,
+    noop,
+    stored,
+    stub_launch,
+    stub_restores,
+    until,
+)
+from waypoint.backends import get_registry
+from waypoint.runtime import SessionRuntime
+from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
+
+pytestmark = pytest.mark.usefixtures("quiet_warming")
+
+
+class Launches:
+    """Stands in for the launch of a new assistant thread: each one waits to be
+    let through, and then adds an idle assistant or fails."""
+
+    def __init__(
+        self, runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._runtime = runtime
+        self.gates: list[asyncio.Future[bool]] = []
+        monkeypatch.setattr(runtime, "_create_assistant_session", self._create)
+
+    async def _create(self, *_args: Any, **_kwargs: Any) -> SessionRecord:
+        gate: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self.gates.append(gate)
+        name = f"fresh-{len(self.gates)}"
+        if not await gate:
+            raise RuntimeError("cannot launch")
+        add_assistant(self._runtime, name)
+        return stored(self._runtime, name)
+
+    async def finish(self, number: int, *, succeeds: bool = True) -> None:
+        await until(lambda: len(self.gates) >= number)
+        self.gates[number - 1].set_result(succeeds)
+
+
+def assistant_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **settings: Any
+) -> SessionRuntime:
+    runtime = make_runtime(tmp_path, **assistant_settings(), **settings)
+    add_assistant(runtime)
+    runtime.assistant_session_id = "assistant"
+    monkeypatch.setattr(
+        get_registry().for_transport("codex_app_server"), "terminate_session", noop
+    )
+    return runtime
+
+
+def stub_import(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch, release: asyncio.Event
+) -> None:
+    async def import_thread(*_args: Any, **_kwargs: Any) -> SessionRecord:
+        await release.wait()
+        return add_session(runtime, "adopted")
+
+    monkeypatch.setattr(runtime, "import_thread", import_thread)
+
+
+def assert_one_assistant(
+    runtime: SessionRuntime, current: str, *, stopped: set[str]
+) -> None:
+    assert runtime.assistant_session_id == current
+    rows = {session.id: session for session in runtime.storage.list_sessions()}
+    assert set(rows) == {current} | stopped
+    assert [s.id for s in rows.values() if s.source == SessionSource.ASSISTANT] == [
+        current
+    ]
+    for session_id in stopped:
+        assert rows[session_id].status == SessionStatus.EXITED, session_id
+
+
+async def settle() -> None:
+    """Let a call just started run until it waits."""
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+async def test_two_overlapping_resets_leave_one_assistant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    launches = Launches(runtime, monkeypatch)
+
+    first = asyncio.create_task(runtime.reset_assistant())
+    second = asyncio.create_task(runtime.reset_assistant())
+    await settle()
+    for number in (1, 2):
+        await launches.finish(number)
+    async with asyncio.timeout(5):
+        await asyncio.gather(first, second)
+
+    assert_one_assistant(runtime, "fresh-2", stopped={"assistant", "fresh-1"})
+
+
+async def test_an_attach_during_a_reset_leaves_one_assistant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    launches = Launches(runtime, monkeypatch)
+    imported = asyncio.Event()
+    imported.set()
+    stub_import(runtime, monkeypatch, imported)
+
+    reset = asyncio.create_task(runtime.reset_assistant())
+    await settle()
+    attach = asyncio.create_task(
+        runtime.attach_assistant(backend="codex", thread_id="t")
+    )
+    await settle()
+    await launches.finish(1)
+    async with asyncio.timeout(5):
+        await asyncio.gather(reset, attach)
+
+    assert_one_assistant(runtime, "adopted", stopped={"assistant", "fresh-1"})
+
+
+async def test_an_import_that_hangs_holds_up_no_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    launches = Launches(runtime, monkeypatch)
+    monkeypatch.setattr(runtime, "import_thread", hang)
+
+    attach = asyncio.create_task(
+        runtime.attach_assistant(backend="codex", thread_id="t")
+    )
+    await settle()
+    reset = asyncio.create_task(runtime.reset_assistant())
+    await launches.finish(1)
+    async with asyncio.timeout(5):
+        await reset
+    attach.cancel()
+
+    assert_one_assistant(runtime, "fresh-1", stopped={"assistant"})
+
+
+async def test_a_terminate_during_a_reset_stops_the_new_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    launches = Launches(runtime, monkeypatch)
+
+    reset = asyncio.create_task(runtime.reset_assistant())
+    await settle()
+    terminate = asyncio.create_task(runtime.terminate_assistant())
+    await settle()
+    await launches.finish(1)
+    async with asyncio.timeout(5):
+        _, summary = await asyncio.gather(reset, terminate)
+
+    assert (summary.session_id, summary.status) == ("fresh-1", SessionStatus.EXITED)
+    assert_one_assistant(runtime, "fresh-1", stopped={"assistant"})
+
+
+async def test_a_reset_that_fails_lets_the_next_one_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    launches = Launches(runtime, monkeypatch)
+
+    first = asyncio.create_task(runtime.reset_assistant())
+    second = asyncio.create_task(runtime.reset_assistant())
+    await settle()
+    await launches.finish(1, succeeds=False)
+    with pytest.raises(RuntimeError):
+        await first
+    assert stored(runtime, "assistant").source == SessionSource.ASSISTANT
+    await launches.finish(2)
+    async with asyncio.timeout(5):
+        await second
+
+    assert_one_assistant(runtime, "fresh-2", stopped={"assistant"})
+
+
+async def test_a_reset_whose_launch_hangs_gives_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(
+        tmp_path, monkeypatch, session_restore_timeout_seconds=0.2
+    )
+
+    async def create(
+        _runtime: SessionRuntime, _request: Any, *, session_id: str, **_kwargs: Any
+    ) -> SessionRecord:
+        add_session(runtime, session_id, status=SessionStatus.STARTING)
+        return await hang()
+
+    stub_launch(monkeypatch, "codex_app_server", create)
+
+    async with asyncio.timeout(5):
+        await assert_refused(runtime.reset_assistant(), 504, "did not start in time")
+
+    assert runtime.assistant_session_id == "assistant"
+    live = stored(runtime, "assistant")
+    assert (live.source, live.status) == (SessionSource.ASSISTANT, SessionStatus.IDLE)
+
+
+async def test_a_terminate_stops_a_reattach_that_hangs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    runtime.storage.update_session("assistant", status=SessionStatus.EXITED)
+    stub_restores(monkeypatch, {"assistant": hang})
+
+    reattach = asyncio.create_task(runtime.reattach_assistant())
+    await until(lambda: runtime.restores.is_restoring("assistant"))
+    async with asyncio.timeout(5):
+        summary = await runtime.terminate_assistant()
+
+    assert summary.status == SessionStatus.EXITED
+    await assert_refused(reattach, 409, "cancelled")

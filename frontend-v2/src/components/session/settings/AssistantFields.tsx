@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 
-import { agentTransports, defaultTransportFor, humaniseBackend, launchableAgents, transportLabel, type BackendCatalog } from "@waypoint/web-core/backends";
+import { canResumeAssistantThread } from "@waypoint/web-core/assistant";
+import { agentTransports, humaniseBackend, launchableAgents, transportLabel, type BackendCatalog } from "@waypoint/web-core/backends";
 import type { SessionSettingsController } from "@waypoint/web-core/hooks/useSessionSettings";
+import { replacementTransport } from "@waypoint/web-core/session/settingsChanged";
 import { formatRelativeTime } from "@waypoint/web-core/usage";
 import type { AssistantSettingsSource, AssistantThreadOption, Backend, SessionRecord } from "@waypoint/web-core/types";
 
@@ -23,7 +25,7 @@ interface AssistantFieldsProps {
   disabled: boolean;
 }
 
-// Changing any of these replaces the assistant's conversation, which is kept as a stopped session.
+// Changing any of these replaces the assistant's conversation, which is kept as an exited session.
 export function AssistantFields({ controller, catalog, assistant, session, disabled }: AssistantFieldsProps) {
   const { assistantBackend, assistantTransport, assistantThreadId, accountProfileId } = controller;
   const backend: Backend = assistantBackend ?? session.backend;
@@ -66,14 +68,16 @@ export function AssistantFields({ controller, catalog, assistant, session, disab
       {transports.length > 1 ? (
         <ChoiceRow
           label="Interface"
-          value={assistantTransport ?? defaultTransportFor(backend, catalog) ?? ""}
+          value={replacementTransport(session, backend, assistantTransport, catalog)}
           options={transportOptions}
           onChange={controller.setAssistantTransport}
           disabled={disabled}
           staged={assistantTransport !== null && assistantTransport !== session.transport}
         />
       ) : null}
-      <ChoiceRow label="Resume thread" value={selectedThread} options={threadOptions} onChange={(value) => controller.setAssistantThreadId(value || null)} onOpen={loadThreads} disabled={disabled} staged={selectedThread !== ""} />
+      {canResumeAssistantThread(assistant.backends, backend) ? (
+        <ChoiceRow label="Resume thread" value={selectedThread} options={threadOptions} onChange={(value) => controller.setAssistantThreadId(value || null)} onOpen={loadThreads} disabled={disabled} staged={selectedThread !== ""} />
+      ) : null}
     </SettingsSection>
   );
 }

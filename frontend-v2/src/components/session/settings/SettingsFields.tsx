@@ -36,7 +36,9 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
   const isAssistant = Boolean(assistant);
   const busy = c.loading || c.applying;
   const permissionModes = permissionModesFor(current.backend, catalog);
-  const gates = settingsFieldGates(c, { openedTransport: session.transport, permissionModes, isAssistant });
+  // A staged replacement is a new thread, with a profile of its own agent.
+  const replacement = assistant && c.assistantReplacementStaged ? { profiles: assistant.accountProfilesFor(c.assistantBackend ?? current.backend) } : null;
+  const gates = settingsFieldGates(c, { openedTransport: session.transport, permissionModes, isAssistant, replacement });
 
   // The live record: a switch the agent makes while the form is open shows at once.
   const fallback = modelFallback(session, catalog, c.models);
@@ -65,7 +67,7 @@ export function SettingsFields({ controller, catalog, session, assistant }: Sett
             value={c.accountProfileId ?? ""}
             options={[{ value: "", label: "No profile" }, ...gates.accountProfiles.map((profile) => ({ value: profile.id, label: profile.label }))]}
             onChange={(value) => c.setAccountProfileId(value || null)}
-            disabled={busy || c.assistantReplacementStaged}
+            disabled={busy}
             staged={c.changed.profile}
           />
         ) : null}

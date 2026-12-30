@@ -7,6 +7,9 @@ import { Icon } from "@/components/ui/Icon";
 
 import styles from "./SettingsFooter.module.css";
 
+// What a replacement leaves behind, in this app's word for a stopped session.
+const REPLACED = "The current conversation is kept as an exited session.";
+
 interface SettingsFooterProps {
   controller: SessionSettingsController;
   onDone: () => void;
@@ -17,11 +20,12 @@ interface SettingsFooterProps {
 
 export function SettingsFooter({ controller, onDone, onApply, applyRef }: SettingsFooterProps) {
   const { loading, applying, applyFailure, plan, applyDisabled } = controller;
+  const warnings = plan.kind === "assistant-replace" ? [REPLACED] : plan.warnings;
   return (
     <div className={styles.footer}>
-      {plan.warnings.length > 0 && !loading ? (
+      {warnings.length > 0 && !loading ? (
         <div className={styles.notes} role="status">
-          {plan.warnings.map((warning) => (
+          {warnings.map((warning) => (
             <p key={warning} className={styles.warn}>
               <Icon name="alert" size={16} />
               <span>{warning}</span>

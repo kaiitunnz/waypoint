@@ -6,6 +6,7 @@ import socket as socket_mod
 import socketserver
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -27,6 +28,7 @@ from waypointctl.stack import WaypointStack
 
 DEFERRED_COMMANDS: frozenset[str] = frozenset({"stop", "restart"})
 WORKER_SHUTDOWN_GRACE_SECONDS = 30.0
+_SIGNAL_POLL_SECONDS = 0.1
 
 
 class WaypointDaemonServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -210,10 +212,13 @@ def serve(home: Path) -> None:
 
     control_server, control_thread = _start_control_server(server)
 
-    shutdown_event = threading.Event()
+    stop_requested = False
 
     def _shutdown(_signum: int, _frame: object) -> None:
-        shutdown_event.set()
+        # A handler interrupts whatever the main thread is doing, so it takes no
+        # lock: ``Event.set`` deadlocks on one that ``Event.wait`` is holding.
+        nonlocal stop_requested
+        stop_requested = True
 
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
@@ -223,7 +228,8 @@ def serve(home: Path) -> None:
     )
     server_thread.start()
     try:
-        shutdown_event.wait()
+        while not stop_requested:
+            time.sleep(_SIGNAL_POLL_SECONDS)
     finally:
         # Ends a preparation or health wait; running services are left alone.
         server.stack.cancel.set()

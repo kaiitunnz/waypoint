@@ -86,6 +86,52 @@ def _reap_remaining(timeout: float = 10.0) -> None:
             time.sleep(0.05)
 
 
+# Runs the daemon with a SIGTERM arriving while its main thread is inside
+# ``Event.wait``, holding the event's lock.
+_SIGNALLED_IN_WAIT = """
+import signal, sys, threading
+from pathlib import Path
+from types import SimpleNamespace
+from waypointctl import daemon
+
+class SignalledEvent(threading.Event):
+    def wait(self, timeout=None):
+        original = self._cond.wait
+
+        def signalled(remaining=None):
+            self._cond.wait = original
+            signal.raise_signal(signal.SIGTERM)
+            return original(remaining)
+
+        self._cond.wait = signalled
+        return super().wait(timeout)
+
+daemon.threading = SimpleNamespace(
+    Event=SignalledEvent, Thread=threading.Thread, Lock=threading.Lock
+)
+daemon.serve(Path(sys.argv[1]))
+"""
+
+
+def test_a_signal_during_the_daemons_wait_still_stops_it(state_dir: Path) -> None:
+    home = _make_home(state_dir)
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _SIGNALLED_IN_WAIT, str(home)], start_new_session=True
+    )
+    try:
+        assert wait_until(
+            lambda: proc.poll() is not None or daemon_available(),
+            timeout=_DAEMON_START_TIMEOUT,
+        )
+        if proc.poll() is None:
+            proc.terminate()
+        proc.wait(timeout=10)
+    finally:
+        proc.kill()
+        proc.wait(timeout=10)
+    assert proc.returncode == 0
+
+
 def test_cli_daemon_stop_waits_for_full_exit(state_dir: Path) -> None:
     home = _make_home(state_dir)
     proc = _spawn_daemon(home)

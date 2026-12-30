@@ -4,6 +4,7 @@ pictures that tool results held."""
 import errno
 import json
 import os
+from collections.abc import Iterator
 from io import BytesIO
 from pathlib import Path
 
@@ -331,6 +332,36 @@ def test_deleting_every_file_keeps_the_transcript_pictures(tmp_path: Path) -> No
     assert store.resolve("s", shot.id) is not None
     store.discard("s")
     assert store.resolve("s", shot.id) is None
+
+
+def test_deleting_all_files_takes_each_sidecar_after_its_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = AttachmentStore(tmp_path)
+    specs = [
+        store.save("s", data=b"x", filename=f"{at}.png", content_type="image/png")
+        for at in range(2)
+    ]
+    blobs = {f"{spec.id}.json": tmp_path / "s" / spec.filename for spec in specs}
+    left_behind: list[bool] = []
+    unlink = Path.unlink
+
+    def watching(path: Path, missing_ok: bool = False) -> None:
+        if blob := blobs.get(path.name):
+            left_behind.append(blob.exists())
+        unlink(path, missing_ok)
+
+    iterdir = Path.iterdir
+
+    def sidecars_first(path: Path) -> Iterator[Path]:
+        # The order a file system may list them in, at its worst.
+        return iter(sorted(iterdir(path), key=lambda child: child.suffix != ".json"))
+
+    monkeypatch.setattr(Path, "unlink", watching)
+    monkeypatch.setattr(Path, "iterdir", sidecars_first)
+    store.discard_files("s")
+
+    assert left_behind == [False] * len(specs)
 
 
 def test_deleting_an_attachment_removes_its_thumbnails(tmp_path: Path) -> None:

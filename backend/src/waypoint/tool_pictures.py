@@ -93,9 +93,6 @@ class ToolPictures:
             }
 
         specs = await asyncio.to_thread(save_all)
-        # A delete that ran meanwhile must not leave what was just written.
-        if self._storage.get_session(session_id) is None:
-            self._attachments.discard(session_id)
         served = list(events)
         for index, split in splits.items():
             append_attachments(split.metadata, specs.get(index, []))

@@ -15,7 +15,7 @@ import pytest
 
 from picture_files import SVG, picture, rotated
 from waypoint.api import create_app
-from waypoint.attachments import AttachmentStore, PictureSize
+from waypoint.attachments import PictureSize
 from waypoint.pictures import PictureInfo, read_picture_info, replacing
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
@@ -219,36 +219,6 @@ async def test_a_read_that_fails_is_tried_again(
         assert await _served(app, token) == [[spec]]
 
     assert _sizes(await _served(app, token)) == [(30, 20)]
-
-
-def test_deleting_all_files_takes_each_sidecar_after_its_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    store = AttachmentStore(tmp_path)
-    specs = [
-        store.save("s1", data=b"x", filename=f"{at}.png", content_type="image/png")
-        for at in range(2)
-    ]
-    blobs = {f"{spec.id}.json": tmp_path / "s1" / spec.filename for spec in specs}
-    left_behind: list[bool] = []
-    unlink = Path.unlink
-
-    def watching(path: Path, missing_ok: bool = False) -> None:
-        if blob := blobs.get(path.name):
-            left_behind.append(blob.exists())
-        unlink(path, missing_ok)
-
-    iterdir = Path.iterdir
-
-    def sidecars_first(path: Path) -> Iterator[Path]:
-        # The order a file system may list them in, at its worst.
-        return iter(sorted(iterdir(path), key=lambda child: child.suffix != ".json"))
-
-    monkeypatch.setattr(Path, "unlink", watching)
-    monkeypatch.setattr(Path, "iterdir", sidecars_first)
-    store.discard_files("s1")
-
-    assert left_behind == [False] * len(specs)
 
 
 @pytest.mark.asyncio

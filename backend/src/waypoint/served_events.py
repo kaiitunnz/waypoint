@@ -1,7 +1,5 @@
-"""Stored events as a client gets them.
-
-A stored row is never rewritten: what it holds that a client should not get, and
-what it lacks that a client needs, is put right as it is served.
+"""Stored events as a client gets them: tool result pictures taken out and missing
+picture sizes filled in, without rewriting their rows.
 """
 
 import asyncio
@@ -13,8 +11,7 @@ from waypoint.schemas import AttachmentKind, EventRecord, EventsPageResponse
 from waypoint.storage import Storage
 from waypoint.tool_pictures import ToolPictures
 
-# The most picture headers one response reads, which bounds what a page of many
-# unsized pictures waits for. Later responses read the rest.
+# Bounds what a page of unsized pictures waits for; later responses read the rest.
 MAX_HEADER_READS = 100
 
 
@@ -32,14 +29,16 @@ class ServedEvents:
     async def serve(
         self, session_id: str, events: list[EventRecord]
     ) -> list[EventRecord]:
-        """Stored ``events`` as a client gets them."""
-        events = await self._tool_pictures.serve(session_id, events)
-        return await self._size_pictures(session_id, events)
+        served = await self._tool_pictures.serve(session_id, events)
+        served = await self._size_pictures(session_id, served)
+        # A delete that ran meanwhile must not leave what was just written.
+        if served is not events and self._storage.get_session(session_id) is None:
+            self._attachments.discard(session_id)
+        return served
 
     async def serve_page(
         self, session_id: str, page: EventsPageResponse
     ) -> EventsPageResponse:
-        """A page of stored events as a client gets it."""
         update: dict[str, Any] = {"events": await self.serve(session_id, page.events)}
         if page.latest_todo is not None:
             (update["latest_todo"],) = await self.serve(session_id, [page.latest_todo])
@@ -48,8 +47,7 @@ class ServedEvents:
     async def _size_pictures(
         self, session_id: str, events: list[EventRecord]
     ) -> list[EventRecord]:
-        """Name the size of each picture an event lists without one, as those stored
-        before sizes were recorded are."""
+        """Fill in the size of each listed picture that has none."""
         # Newest first, which is what the person sees first.
         unsized = [
             entry["id"]
@@ -61,9 +59,6 @@ class ServedEvents:
         sizes = await asyncio.to_thread(
             self._attachments.picture_sizes, session_id, unsized, MAX_HEADER_READS
         )
-        # A delete that ran meanwhile must not leave what was just written.
-        if self._storage.get_session(session_id) is None:
-            self._attachments.discard(session_id)
         return [_with_sizes(event, sizes) for event in events]
 
 

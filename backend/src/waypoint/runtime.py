@@ -351,6 +351,13 @@ def _attachment_ids(events: list[EventRecord]) -> set[str]:
     }
 
 
+def _write_structured_log(path: str, events: list[EventRecord]) -> None:
+    with Path(path).open("a", encoding="utf-8") as handle:
+        handle.writelines(
+            json.dumps(event.model_dump(mode="json")) + "\n" for event in events
+        )
+
+
 def _fork_end_words(plan: ForkPlan) -> str:
     """Where a fork of part of a conversation ends, for its origin note."""
     if plan.to_compaction:
@@ -6888,8 +6895,10 @@ class SessionRuntime:
         if plan is not None:
             preamble = self._fork_preamble(self.get_session(source_session_id), plan)
         # The rows first: a file is saved before the event naming it is stored, so
-        # the copy that follows misses none of theirs.
-        self.storage.clone_events(
+        # the copy that follows misses none of theirs. Off the loop, as a long
+        # conversation is thousands of rows.
+        await asyncio.to_thread(
+            self.storage.clone_events,
             source_session_id,
             target_session_id,
             None if plan is None else plan.sequences,
@@ -6900,8 +6909,12 @@ class SessionRuntime:
             events = await asyncio.to_thread(
                 self.storage.list_events, target_session_id
             )
-            for event in events:
-                self._append_structured_log(target_session_id, event)
+            if self.settings.write_structured_log:
+                await asyncio.to_thread(
+                    _write_structured_log,
+                    self.get_session(target_session_id).structured_log_path,
+                    events,
+                )
             only = _attachment_ids(events)
         try:
             await asyncio.to_thread(

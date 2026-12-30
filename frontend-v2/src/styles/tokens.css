@@ -157,6 +157,16 @@
   --term-light-bright-cyan: #2aa5bb;
   --term-light-bright-white: #efe9dc;
 
+  /* The picture viewer is dark in both themes, as are the marks drawn over a picture. */
+  --viewer-bg: #06080b;
+  --viewer-text: #e6eaf0;
+  --viewer-muted: #a3acba;
+  --viewer-caption: #c6cdd8;
+  --viewer-ring: #f6f8fb;
+  --viewer-error: #e8787a;
+  --viewer-fill: color-mix(in srgb, var(--viewer-text) 12%, transparent);
+  --viewer-line: color-mix(in srgb, var(--viewer-text) 35%, transparent);
+
   /* Layout. */
   --rail-width: 64px;
   --tabbar-height: 52px;

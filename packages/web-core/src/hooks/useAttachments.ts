@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { attachmentUrl, deleteAttachment, uploadAttachment } from "../api";
+import { attachmentThumbnailUrl, attachmentUrl, deleteAttachment, uploadAttachment } from "../api";
 import type { AttachmentSpec } from "../types";
 
 export interface PendingAttachment {
@@ -12,6 +12,10 @@ export interface PendingAttachment {
   isImage: boolean;
   status: "uploading" | "done" | "error";
   previewUrl?: string;
+  // A stored picture's small version, which may not exist.
+  thumbnailUrl?: string;
+  // The file picked here, held until it is sent or removed.
+  file?: File;
   spec?: AttachmentSpec;
   error?: string;
   // True when this is a reference to a file the session already stores (added
@@ -41,8 +45,6 @@ export function useAttachments({
 }: UseAttachmentsArgs) {
   const [items, setItems] = useState<PendingAttachment[]>([]);
   const urlsRef = useRef<Set<string>>(new Set());
-  // Source File kept per localId so a failed upload can be retried.
-  const filesRef = useRef<Map<string, File>>(new Map());
   // Unsent uploads, to free if the page goes first. A ref, so the handler below
   // reads the latest without re-subscribing.
   const orphanRef = useRef<string[]>([]);
@@ -97,9 +99,7 @@ export function useAttachments({
   }, []);
 
   const startUpload = useCallback(
-    (localId: string) => {
-      const file = filesRef.current.get(localId);
-      if (!file) return;
+    (localId: string, file: File) => {
       uploadAttachment(host, token, sessionId, file, { pin })
         .then((spec) => {
           setItems((prev) =>
@@ -130,32 +130,33 @@ export function useAttachments({
     (files: File[]) => {
       const accepted = files.filter((file) => file.size > 0);
       if (accepted.length === 0) return;
-      const pending = accepted.map<PendingAttachment>((file) => {
+      const pending = accepted.map<PendingAttachment & { file: File }>((file) => {
         const isImage = file.type.startsWith("image/");
         let previewUrl: string | undefined;
         if (isImage) {
           previewUrl = URL.createObjectURL(file);
           urlsRef.current.add(previewUrl);
         }
-        const localId = `att-${attachmentSeq++}`;
-        filesRef.current.set(localId, file);
         return {
-          localId,
+          localId: `att-${attachmentSeq++}`,
           name: file.name || "file",
           size: file.size,
           isImage,
           status: "uploading",
           previewUrl,
+          file,
         };
       });
       setItems((prev) => [...prev, ...pending]);
-      for (const item of pending) startUpload(item.localId);
+      for (const item of pending) startUpload(item.localId, item.file);
     },
     [startUpload],
   );
 
   const retry = useCallback(
     (localId: string) => {
+      const file = items.find((item) => item.localId === localId)?.file;
+      if (!file) return;
       setItems((prev) =>
         prev.map((item) =>
           item.localId === localId
@@ -163,9 +164,9 @@ export function useAttachments({
             : item,
         ),
       );
-      startUpload(localId);
+      startUpload(localId, file);
     },
-    [startUpload],
+    [items, startUpload],
   );
 
   // A file the session already stores: nothing uploads, and its preview is a
@@ -188,6 +189,10 @@ export function useAttachments({
             previewUrl: isImage
               ? attachmentUrl(host, token, sessionId, spec.id)
               : undefined,
+            // Large enough that a wide picture's cut still covers the tray's tile.
+            thumbnailUrl: isImage
+              ? attachmentThumbnailUrl(host, token, sessionId, spec.id, 640)
+              : undefined,
           },
         ];
       });
@@ -204,7 +209,6 @@ export function useAttachments({
           () => {},
         );
       }
-      filesRef.current.delete(item.localId);
     },
     [host, token, sessionId],
   );
@@ -227,7 +231,6 @@ export function useAttachments({
   const clear = useCallback(() => {
     setItems((prev) => {
       for (const item of prev) revoke(item.previewUrl);
-      filesRef.current.clear();
       return [];
     });
   }, [revoke]);
@@ -238,10 +241,7 @@ export function useAttachments({
       setItems((prev) =>
         prev.filter((item) => {
           const sent = item.spec !== undefined && ids.includes(item.spec.id);
-          if (sent) {
-            revoke(item.previewUrl);
-            filesRef.current.delete(item.localId);
-          }
+          if (sent) revoke(item.previewUrl);
           return !sent;
         }),
       );

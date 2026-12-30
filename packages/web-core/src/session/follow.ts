@@ -37,3 +37,32 @@ export function moved(state: Follow, scrollTop: number): Follow {
 export function sent(state: Follow): Follow {
   return state.hold?.resumeOnSend ? FOLLOWING : state;
 }
+
+// The view as something full-screen covered it.
+export interface CoveredView {
+  follow: Follow;
+  // The distance from the end.
+  gap: number;
+  height: number;
+  // The messages' own height: their container stretches with the view.
+  messages: number;
+}
+
+// Whether messages arrived under the cover of a view that follows them.
+export function arrivedUnder(view: CoveredView, messages: number): boolean {
+  return view.follow.following && messages !== view.messages;
+}
+
+// Whether a view that grew while covered, as when the keyboard goes, has its height back.
+export function regained(view: CoveredView, height: number): boolean {
+  return height <= view.height + 1;
+}
+
+// What to do as the cover lifts: go to the end, leave the view, put it back, or keep putting it back
+// until it regains its height.
+export function uncovered(view: CoveredView, height: number, messages: number): "end" | "leave" | "back" | "hold" {
+  if (arrivedUnder(view, messages)) return "end";
+  if (!regained(view, height)) return "hold";
+  // Over changed messages, a held view is where its turns keep it.
+  return messages === view.messages ? "back" : "leave";
+}

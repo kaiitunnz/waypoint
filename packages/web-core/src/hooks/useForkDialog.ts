@@ -19,8 +19,9 @@ export interface ForkSource {
   loaded: Loaded | null;
   failed: string | null;
   retry: () => void;
-  // Reads the messages before those held; ``null`` while there are none or a read runs.
+  // Reads the messages before those held, unless a read runs; ``null`` while there are none.
   older: (() => void) | null;
+  loadingOlder: boolean;
 }
 
 // What the fork dialog lists for a session: its choices and its newest messages, older ones on
@@ -57,8 +58,9 @@ export function useForkDialog(host: string, token: string, sessionId: string, on
 
   const oldest = loaded?.events[0]?.sequence;
   const older =
-    loaded?.hasOlder && oldest !== undefined && !reading
+    loaded?.hasOlder && oldest !== undefined
       ? () => {
+          if (reading) return;
           setReading(true);
           setFailed(null);
           fetchEvents(host, token, sessionId, { messages: PAGE, beforeSequence: oldest })
@@ -75,5 +77,5 @@ export function useForkDialog(host: string, token: string, sessionId: string, on
 
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
 
-  return { loaded, failed, retry, older };
+  return { loaded, failed, retry, older, loadingOlder: reading };
 }

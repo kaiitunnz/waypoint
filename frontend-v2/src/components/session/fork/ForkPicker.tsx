@@ -30,6 +30,7 @@ interface ForkPickerProps<T> {
   onClose: () => void;
   // Reads the messages before those listed.
   onOlder: (() => void) | null;
+  loadingOlder: boolean;
   error: string | null;
 }
 
@@ -43,8 +44,20 @@ export function ForkPicker<T>(props: ForkPickerProps<T> & { open: boolean }) {
   );
 }
 
-function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, error }: ForkPickerProps<T>) {
+function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, loadingOlder, error }: ForkPickerProps<T>) {
   const list = useRef<HTMLUListElement>(null);
+  const options = () => Array.from(list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
+  // The number of rows there were when older ones were asked for.
+  const asked = useRef<number | null>(null);
+
+  // The last page takes the chip away, and the focus it held with it: the first new row has it.
+  useEffect(() => {
+    if (onOlder || asked.current === null) return;
+    const rows = options();
+    const next = rows[asked.current] ?? rows.at(-1);
+    asked.current = null;
+    if (document.activeElement === document.body) next?.focus();
+  });
 
   // The popover takes the focus once it is placed; the chosen row has it after that.
   useEffect(() => {
@@ -53,13 +66,13 @@ function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, err
   }, []);
 
   const move = (event: KeyboardEvent<HTMLUListElement>) => {
-    const options = Array.from(list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
-    const at = options.indexOf(event.target as HTMLElement);
+    const found = options();
+    const at = found.indexOf(event.target as HTMLElement);
     const next =
-      event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : null;
+      event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? found.length - 1 : null;
     if (at < 0 || next === null) return;
     event.preventDefault();
-    options[Math.min(options.length - 1, Math.max(0, next))].focus();
+    found[Math.min(found.length - 1, Math.max(0, next))].focus();
   };
 
   const row = ({ value, label, ts }: PickerRow<T>, index: number) => {
@@ -90,7 +103,15 @@ function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, err
       </ul>
       {onOlder ? (
         <div className={styles.older}>
-          <ActionChip onClick={onOlder}>Load older messages</ActionChip>
+          <ActionChip
+            aria-disabled={loadingOlder}
+            onClick={() => {
+              asked.current = options().length;
+              onOlder();
+            }}
+          >
+            {loadingOlder ? "Loading older messages…" : "Load older messages"}
+          </ActionChip>
         </div>
       ) : null}
       {error ? <p className={styles.error}>{error}</p> : null}

@@ -167,6 +167,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         }}
         onClose={() => setPicking(null)}
         onOlder={olderForkStarts(options, end, events) ? source.older : null}
+        loadingOlder={source.loadingOlder}
         error={source.failed}
       />
       <ForkPicker
@@ -182,6 +183,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         }}
         onClose={() => setPicking(null)}
         onOlder={source.older}
+        loadingOlder={source.loadingOlder}
         error={source.failed}
       />
     </>

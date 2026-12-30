@@ -15,29 +15,23 @@ import { useShellData } from "@/lib/shell-data";
 import { SearchSyntax } from "./SearchSyntax";
 import styles from "./SessionSearchField.module.css";
 
-type SessionSearchFieldProps = Omit<
-  InputHTMLAttributes<HTMLInputElement>,
-  "value" | "onChange" | "type" | "className"
-> & {
+type SessionSearchFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "type"> & {
   value: string;
   onChange: (value: string) => void;
-  inputRef?: RefObject<HTMLInputElement | null>;
-  className?: string;
+  ref?: RefObject<HTMLInputElement | null>;
 };
 
-// How the reference was opened: a pointer leaves the focus in the field, a key
-// moves it into the reference.
+// How the reference was opened. A keyboard open focuses its first example.
 type Opened = "pointer" | "keyboard" | null;
 
 // The session search field: Clear, and a "?" that shows the query syntax.
-export function SessionSearchField({ value, onChange, inputRef, className, ...rest }: SessionSearchFieldProps) {
+export function SessionSearchField({ value, onChange, ref, ...rest }: SessionSearchFieldProps) {
   const { catalog } = useShellData();
   const [opened, setOpened] = useState<Opened>(null);
   const open = opened !== null;
-  const wrap = useRef<HTMLDivElement>(null);
   const help = useRef<HTMLButtonElement>(null);
   const own = useRef<HTMLInputElement>(null);
-  const field = inputRef ?? own;
+  const field = ref ?? own;
 
   function pick(example: string) {
     const next = insertExample(value, example);
@@ -52,7 +46,7 @@ export function SessionSearchField({ value, onChange, inputRef, className, ...re
   }
 
   return (
-    <div ref={wrap} className={className}>
+    <>
       <SearchInput
         {...rest}
         ref={field}
@@ -84,7 +78,7 @@ export function SessionSearchField({ value, onChange, inputRef, className, ...re
         open={open}
         onClose={() => setOpened(null)}
         triggerRef={help}
-        anchorRef={wrap}
+        anchorRef={field}
         title="Search syntax"
         align="auto"
         width={480}
@@ -94,6 +88,6 @@ export function SessionSearchField({ value, onChange, inputRef, className, ...re
       >
         <SearchSyntax agents={launchableAgents(catalog.ids(), catalog)} onPick={pick} focusFirst={opened === "keyboard"} />
       </Flyout>
-    </div>
+    </>
   );
 }

@@ -41,7 +41,7 @@ export function HomeHeader({
 
   const search = (
     <SessionSearchField
-      inputRef={field}
+      ref={field}
       className={styles.search}
       value={query}
       placeholder="Search sessions"

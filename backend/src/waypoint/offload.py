@@ -18,9 +18,7 @@ async def run_read[T](work: Callable[..., T], *args: Any, **kwargs: Any) -> T:
 
 
 async def run_cleanup[T](work: Callable[..., T], *args: Any, **kwargs: Any) -> T:
-    # Shielded: a cancelled request would drop work still queued, and nothing
-    # takes a removed session's files up again.
-    return await asyncio.shield(_run(_CLEANUP, partial(work, *args, **kwargs)))
+    return await _run(_CLEANUP, partial(work, *args, **kwargs))
 
 
 async def _run[T](pool: ThreadPoolExecutor, work: Callable[[], T]) -> T:

@@ -14,7 +14,6 @@ from typing import Any
 import pytest
 
 from restore_harness import add_session, make_runtime, set_column, started, until
-from waypoint.offload import run_cleanup
 from waypoint.schemas import EventKind, EventRecord, SessionSource, SessionStatus
 from waypoint.storage import Storage
 from waypoint.telemetry.facts import FactDimensions, ToolCallFact, TurnFact, TurnKind
@@ -264,16 +263,18 @@ def test_a_read_beside_writes_cannot_write(tmp_path: Path) -> None:
     assert runtime.storage.get_session("s1") is not None
 
 
-async def test_cleanup_still_runs_after_its_request_is_cancelled() -> None:
-    release, ran = threading.Event(), threading.Event()
-    # Both cleanup threads are taken, so the next piece of work waits.
-    busy = [asyncio.create_task(run_cleanup(release.wait, 5)) for _ in range(2)]
-    queued = asyncio.create_task(run_cleanup(ran.set))
-    await asyncio.sleep(0)
-    queued.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await queued
-    release.set()
-    await asyncio.gather(*busy)
+async def test_a_shutdown_stops_the_purge_between_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+    purged: list[str] = []
 
-    assert await asyncio.to_thread(ran.wait, 5)
+    def purge(session_id: str) -> None:
+        purged.append(session_id)
+        runtime._purge_stop.set()
+
+    monkeypatch.setattr(runtime, "_purge_leftovers", purge)
+
+    await runtime._purge_deleted_sessions(["s1", "s2"])
+
+    assert purged == ["s1"]

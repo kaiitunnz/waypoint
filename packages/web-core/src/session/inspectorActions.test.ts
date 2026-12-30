@@ -10,6 +10,7 @@ const options = (overrides: Partial<InspectorActionOptions> = {}): InspectorActi
   view: "chat",
   dormant: false,
   hasFiles: true,
+  canFork: false,
   ...overrides,
 });
 
@@ -34,6 +35,11 @@ describe("inspectorActions on the sheet", () => {
     expect(tiles()[1]).toEqual({ id: "new", label: "New session" });
     expect(ids({ view: "terminal", hasPane: false, hasFiles: false })[1]).toBe("new");
     expect(ids({ session: exited, dormant: true })[1]).toBe("new");
+  });
+
+  it("offers Fork after New session where the session can fork", () => {
+    expect(ids()).not.toContain("fork");
+    expect(tiles({ canFork: true })[2]).toEqual({ id: "fork", label: "Fork" });
   });
 
   it("offers Chat in the terminal view and no switch for a terminal-only or pane-less transport", () => {

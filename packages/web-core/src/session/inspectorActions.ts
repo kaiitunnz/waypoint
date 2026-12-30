@@ -3,6 +3,7 @@ import type { SessionRecord } from "../types";
 export type InspectorActionId =
   | "switch"
   | "new"
+  | "fork"
   | "terminal"
   | "chat"
   | "files"
@@ -35,6 +36,7 @@ export interface InspectorActionOptions {
   view: "chat" | "terminal";
   dormant: boolean;
   hasFiles: boolean;
+  canFork: boolean;
 }
 
 export interface InspectorFoot {
@@ -50,7 +52,7 @@ export interface InspectorActions {
 }
 
 export function inspectorActions(options: InspectorActionOptions): InspectorActions {
-  const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles } = options;
+  const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles, canFork } = options;
   const reconnect: InspectorAction | null = dormant ? { id: "reconnect", label: "Reconnect" } : null;
   const end: InspectorAction =
     sessionEndAction(session) === "delete"
@@ -60,6 +62,7 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
   const tiles: (InspectorAction | null)[] = [
     { id: "switch", label: "Switch" },
     { id: "new", label: "New session" },
+    canFork ? { id: "fork", label: "Fork" } : null,
     hasPane && !terminalOnly ? (view === "terminal" ? { id: "chat", label: "Chat" } : { id: "terminal", label: "Terminal" }) : null,
     hasFiles ? { id: "files", label: "Files" } : null,
     { id: "workspace", label: "Workspace" },

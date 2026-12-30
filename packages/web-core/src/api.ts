@@ -54,6 +54,8 @@ import {
   UsageDashboardResponse,
   UsageLimitSource,
   UsageProviderOption,
+  ForkKeep,
+  ForkOptions,
 } from "./types";
 import { parseDiffPreviewPayload, type EventDiffPreview } from "./events";
 import { syncServerClock } from "./serverClock";
@@ -447,10 +449,24 @@ export async function disconnectLaunchTarget(
   await ensureOk(response, "failed to disconnect launch target");
 }
 
+const NO_FORK_OPTIONS: ForkOptions = { through: null, compaction: null, summary: null };
+
+export async function getForkOptions(host: string, token: string, sessionId: string): Promise<ForkOptions> {
+  const response = await fetch(`${host}/api/sessions/${sessionId}/fork-options`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  // A server without the route cannot keep part of a conversation.
+  if (response.status === 404 && (await readErrorDetail(response.clone())) === "Not Found") return NO_FORK_OPTIONS;
+  await ensureOk(response, "failed to read what a fork can keep");
+  return (await response.json()) as ForkOptions;
+}
+
 export async function forkSession(
   host: string,
   token: string,
   sessionId: string,
+  keep?: ForkKeep,
 ): Promise<SessionRecord> {
   const response = await fetch(`${host}/api/sessions/${sessionId}/fork`, {
     method: "POST",
@@ -458,6 +474,7 @@ export async function forkSession(
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
+    body: keep ? JSON.stringify({ keep }) : undefined,
   });
   await ensureOk(response, "failed to fork session");
   const body = await response.json();

@@ -9,6 +9,7 @@ import styles from "./Actions.module.css";
 const ICON: Record<InspectorActionId, IconName> = {
   switch: "switch",
   new: "plus",
+  fork: "branch",
   terminal: "terminal",
   chat: "chat",
   files: "files",

@@ -237,6 +237,20 @@ export interface AssistantSettingsSource {
   listThreads: (backend: Backend, accountProfileId: string | null) => Promise<AssistantThreadOption[]>;
 }
 
+// What a fork keeps of a conversation; without one it keeps all of it. A cut ``before`` the
+// first turn keeps nothing.
+export type ForkKeep =
+  | { kind: "through" | "before"; sequence: number }
+  | { kind: "compaction" }
+  | { kind: "summary"; focus: string };
+
+// What a session can be forked at besides everything and nothing; ``null`` where it cannot.
+export interface ForkOptions {
+  through: { from_sequence: number } | null;
+  compaction: { at: string | null } | null;
+  summary: { focus: boolean } | null;
+}
+
 export interface SessionRecord {
   id: string;
   backend: Backend;

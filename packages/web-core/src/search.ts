@@ -35,10 +35,7 @@ export function parseQuery(query: string): ParsedQuery {
   
   let match;
   while ((match = regex.exec(query)) !== null) {
-    let field = match[1]?.toLowerCase();
-    if (field && ALIASES[field]) {
-      field = ALIASES[field];
-    }
+    const field = match[1] ? searchFieldName(match[1]) : undefined;
     
     const rawValue = match[2];
     
@@ -108,7 +105,8 @@ export function matchesQuery(item: any, groups: ParsedQuery, defaultFields: stri
       
       let termMatched = false;
       for (const field of fieldsToSearch) {
-        const itemValue = searchItem[field];
+        // Only the item's own: `constructor:` names no field.
+        const itemValue = Object.hasOwn(searchItem, field) ? searchItem[field] : undefined;
         if (itemValue == null) continue;
         
         const strValue = String(itemValue);

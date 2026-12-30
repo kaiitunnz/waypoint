@@ -29,6 +29,12 @@ describe("parseQuery", () => {
     expect(parseQuery("a OR")).toHaveLength(1);
   });
 
+  it("reads a name every object has as a field no session has", () => {
+    for (const query of ["constructor:function", "__proto__:object"]) {
+      expect(matchesQuery({ title: "x" }, parseQuery(query), ["title"])).toBe(false);
+    }
+  });
+
   it("treats OR and AND as plain words when they carry a field", () => {
     expect(parseQuery("title:or")[0][0]).toMatchObject({ field: "title", value: "or" });
   });

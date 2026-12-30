@@ -54,6 +54,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
     onAuthFailure: handleAuthFailure,
     isAssistant: Boolean(assistant),
     assistantControls,
+    endedWord: "exited",
     confirmRestart: restartConfirm.ask,
   });
   const { loading, loadError, applying, dirty } = controller;
@@ -86,7 +87,7 @@ export function SessionSettings({ session, assistant, onApplied, onDone, stayOpe
   // A replacement ends the conversation on screen, so it asks first.
   const [question, setQuestion] = useState<AssistantQuestion | null>(null);
   const apply = () => {
-    if (controller.replacement) setQuestion(replacementQuestion(controller.replacement, catalog));
+    if (controller.replacement) setQuestion(replacementQuestion(controller.replacement, { catalog, filesWaiting: Boolean(assistant?.filesWaiting?.()) }));
     else void run();
   };
   return (

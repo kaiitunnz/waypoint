@@ -84,6 +84,13 @@ function lifecycle(session: Pick<SessionRecord, "status">, dormant: boolean, ass
   return { reconnect, clear: CLEAR_ACTION, end: exited ? null : TERMINATE };
 }
 
+// Whether the assistant's screen still offers a lifecycle action: a question asked about one it no longer
+// offers has nothing left to do.
+export function assistantOffers(action: InspectorActionId, session: Pick<SessionRecord, "status">, assistant: AssistantRules): boolean {
+  const { reconnect, clear, end } = lifecycle(session, false, assistant);
+  return [reconnect, clear, end].some((offered) => offered?.id === action);
+}
+
 const present = <Action extends InspectorAction>(actions: (Action | null)[]): Action[] => actions.filter((action): action is Action => action !== null);
 
 export function inspectorActions(options: InspectorActionOptions): InspectorActions {

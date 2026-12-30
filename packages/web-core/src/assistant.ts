@@ -121,11 +121,15 @@ export function isAssistantAction(id: string): id is AssistantAction {
 }
 
 export const ASSISTANT_KEPT = "The current conversation is kept as an exited session.";
+export const ASSISTANT_CALL_OUT = "The assistant is still working on your last change.";
 
-export function lifecycleQuestion(action: AssistantAction, supportsReattach: boolean): AssistantQuestion {
+// Added to a question whose answer replaces the conversation, while files wait in the message box.
+const replacing = (detail: string, filesWaiting: boolean) => (filesWaiting ? `${detail} Files waiting in the message box are not carried over.` : detail);
+
+export function lifecycleQuestion(action: AssistantAction, supportsReattach: boolean, filesWaiting: boolean): AssistantQuestion {
   switch (action) {
     case "clear":
-      return { title: "Clear context?", detail: `This starts a new conversation. ${ASSISTANT_KEPT}`, confirmLabel: "Clear context", tone: "primary" };
+      return { title: "Clear context?", detail: replacing(`This starts a new conversation. ${ASSISTANT_KEPT}`, filesWaiting), confirmLabel: "Clear context", tone: "primary" };
     case "terminate":
       return {
         title: "Terminate the assistant?",
@@ -140,11 +144,11 @@ export function lifecycleQuestion(action: AssistantAction, supportsReattach: boo
 
 export function replacementQuestion(
   replacement: { backend: Backend; transport: string; threadId: string | null },
-  catalog?: BackendCatalog,
+  { catalog, filesWaiting }: { catalog: BackendCatalog | undefined; filesWaiting: boolean },
 ): AssistantQuestion {
-  if (replacement.threadId) return { title: "Resume this thread?", detail: ASSISTANT_KEPT, confirmLabel: "Resume", tone: "primary" };
+  if (replacement.threadId) return { title: "Resume this thread?", detail: replacing(ASSISTANT_KEPT, filesWaiting), confirmLabel: "Resume", tone: "primary" };
   const to = `${humaniseBackend(replacement.backend, catalog)}, ${transportLabel(replacement.transport, catalog) ?? replacement.transport}`;
-  return { title: `Switch to ${to}?`, detail: `This starts a new conversation. ${ASSISTANT_KEPT}`, confirmLabel: "Switch", tone: "primary" };
+  return { title: `Switch to ${to}?`, detail: replacing(`This starts a new conversation. ${ASSISTANT_KEPT}`, filesWaiting), confirmLabel: "Switch", tone: "primary" };
 }
 
 export function assistantStrip(status: SessionStatus, supportsReattach: boolean): { label: string; action: typeof CLEAR_ACTION | typeof RECONNECT_ACTION } | null {

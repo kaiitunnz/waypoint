@@ -176,6 +176,12 @@ describe("the assistant's staged picks", () => {
     expect(assistantPicks(account("personal"), agent("claude_code")).accountProfileId).toBe("personal");
   });
 
+  it("drops the staged interface and thread when another agent is picked", () => {
+    const picked = assistantPicks(thread, (form) => form.setAssistantTransport("tmux"), agent("codex"));
+    expect(picked.assistantThreadId).toBeNull();
+    expect(picked.assistantTransport).toBeNull();
+  });
+
   it("drops a staged thread with another account, and keeps it with the same one", () => {
     expect(assistantPicks(account("work"), thread, account("personal")).assistantThreadId).toBeNull();
     expect(assistantPicks(account("work"), thread, account("work")).assistantThreadId).toBe("thread-1");

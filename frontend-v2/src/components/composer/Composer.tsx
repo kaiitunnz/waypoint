@@ -7,6 +7,7 @@ import { fidelityFor, supportsAttachments, supportsShellCommands, type BackendCa
 import type { OptimisticSends } from "@waypoint/web-core/hooks/useOptimisticSends";
 import { useTaskDismissal } from "@waypoint/web-core/hooks/useTaskDismissal";
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
+import type { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
 import type { ScreenChrome } from "@waypoint/web-core/session/screenChrome";
 import { canInterrupt, composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { currentTodoEvent, readTodoEntries, summarizeTodos } from "@waypoint/web-core/todos";
@@ -37,6 +38,7 @@ interface ComposerProps {
   catalog: BackendCatalog;
   agentName: string;
   chrome: ScreenChrome;
+  handoff?: ComposerHandoff;
   events: EventRecord[];
   latestTodo: EventRecord | null;
   onSession: (session: SessionRecord) => void;
@@ -56,6 +58,7 @@ export function Composer({
   catalog,
   agentName,
   chrome,
+  handoff,
   events,
   latestTodo,
   onSession,
@@ -86,6 +89,7 @@ export function Composer({
     shells,
     controlCommands: chrome.controlCommands,
     draftName: chrome.draftName,
+    handoff,
   });
   const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError, shell, shellCommand } = composerField;
 

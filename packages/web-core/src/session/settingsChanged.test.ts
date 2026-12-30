@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { buildCatalog } from "../backends";
 import { LUMID_SELECTION, OCGO_SELECTION, USAGE_PROFILES, usageProviders } from "../test-helpers";
@@ -6,6 +6,7 @@ import type { BackendDescriptor, SessionLaunchSettings, SessionRecord } from "..
 import { PLUGIN_SELECTION, type UsageLimitSourceValue } from "../usageLimitSource";
 import {
   assistantReplacement,
+  sendReplacement,
   pickModel,
   replacementTransport,
   settingsApplyDisabled,
@@ -255,6 +256,21 @@ describe("assistantReplacement", () => {
 
   it("starts another agent on that agent's default interface", () => {
     expect(assistantReplacement(current, { ...unpicked, backend: "codex", accountProfileId: null }, catalog)).toEqual({ backend: "codex", transport: "codex_app_server", threadId: null, accountProfileId: null });
+  });
+
+  it("sends a switch with the new agent, its interface, its account and the usage source", async () => {
+    const controls = { onSwitchBackend: vi.fn(), onAttachThread: vi.fn() };
+    const usage = { usage_limit_source: "plugin" as const };
+    await sendReplacement(controls, assistantReplacement(current, { ...unpicked, backend: "codex", accountProfileId: "cx" }, catalog), usage);
+    expect(controls.onSwitchBackend).toHaveBeenCalledWith("codex", "codex_app_server", "cx", usage);
+    expect(controls.onAttachThread).not.toHaveBeenCalled();
+  });
+
+  it("attaches a staged thread and does not switch", async () => {
+    const controls = { onSwitchBackend: vi.fn(), onAttachThread: vi.fn() };
+    await sendReplacement(controls, assistantReplacement(current, { ...unpicked, threadId: "thread-1" }, catalog), {});
+    expect(controls.onAttachThread).toHaveBeenCalledWith("claude_code", "thread-1", "work", {});
+    expect(controls.onSwitchBackend).not.toHaveBeenCalled();
   });
 
   it("keeps the agent and interface where only a thread is staged, on the staged account", () => {

@@ -132,6 +132,55 @@ describe("lifecycle calls", () => {
   });
 });
 
+describe("one lifecycle call at a time", () => {
+  it.each([
+    ["reset", (assistant: AssistantStore) => assistant.reset()],
+    ["attach", (assistant: AssistantStore) => assistant.attach({ backend: "codex", thread_id: "t1" })],
+    ["terminate", (assistant: AssistantStore) => assistant.terminate()],
+    ["reattach", (assistant: AssistantStore) => assistant.reattach()],
+  ] as const)("makes no request for a %s while a reset is out", async (_, second) => {
+    const { store: assistant } = await loaded();
+    let answer: (value: AssistantSummary) => void = () => undefined;
+    vi.mocked(resetAssistant).mockReturnValueOnce(new Promise<AssistantSummary>((resolve) => (answer = resolve)));
+    const first = assistant.reset();
+    await expect(second(assistant)).rejects.toThrow("still working on your last change");
+    expect(resetAssistant).toHaveBeenCalledTimes(1);
+    for (const call of [attachAssistant, terminateAssistant, reattachAssistant]) expect(call).not.toHaveBeenCalled();
+    answer(summary("a2"));
+    await expect(first).resolves.toMatchObject({ session_id: "a2" });
+  });
+
+  it("lets the next call go after a failed one", async () => {
+    const { store: assistant } = await loaded();
+    vi.mocked(resetAssistant).mockRejectedValueOnce(new Error("launch failed")).mockResolvedValueOnce(summary("a2"));
+    await expect(assistant.reset()).rejects.toThrow("launch failed");
+    await expect(assistant.reset()).resolves.toMatchObject({ session_id: "a2" });
+  });
+});
+
+describe("a late lifecycle answer", () => {
+  it("does not leave the page on the conversation the list has moved from", async () => {
+    const { store: assistant } = await loaded("a1");
+    let answer: (value: AssistantSummary) => void = () => undefined;
+    let read: (value: MeResponse) => void = () => undefined;
+    vi.mocked(terminateAssistant).mockReturnValueOnce(new Promise<AssistantSummary>((resolve) => (answer = resolve)));
+    vi.mocked(fetchMe)
+      .mockReturnValueOnce(new Promise<MeResponse>((resolve) => (read = resolve)))
+      .mockResolvedValueOnce(me(summary("a2")));
+    const terminating = assistant.terminate();
+    // Another device replaced the assistant: the list names it and the read goes out.
+    assistant.noteLiveSessions([row("a2")]);
+    answer(summary("a1", { status: "exited" }));
+    await terminating;
+    read(me(summary("a2")));
+    await settled();
+    expect(assistant.getState().assistant?.session_id).toBe("a1");
+    assistant.noteLiveSessions([row("a2")]);
+    await settled();
+    expect(assistant.getState().assistant?.session_id).toBe("a2");
+  });
+});
+
 describe("the live session list", () => {
   it("is ignored while the first read is out", () => {
     const { store: assistant } = store();

@@ -6,6 +6,7 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { isAuthError } from "@waypoint/web-core/api";
 import { supportsAttachments, type BackendCatalog } from "@waypoint/web-core/backends";
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
+import type { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
 import type { ScreenChrome } from "@waypoint/web-core/session/screenChrome";
 import { isExitedSession } from "@waypoint/web-core/session/send";
 import type { TerminalConnectionState } from "@waypoint/web-core/session/terminalConnection";
@@ -29,6 +30,7 @@ interface TerminalComposeProps {
   session: SessionRecord | null;
   catalog: BackendCatalog;
   chrome: ScreenChrome;
+  handoff?: ComposerHandoff;
   connection: TerminalConnectionState | null;
   // Types one whole message into the pane; false when the socket is closed.
   submit: (text: string) => boolean;
@@ -49,6 +51,7 @@ export function TerminalCompose({
   session,
   catalog,
   chrome,
+  handoff,
   connection,
   submit,
   refocusPane,
@@ -79,6 +82,7 @@ export function TerminalCompose({
     shells: false,
     controlCommands: chrome.controlCommands,
     draftName: chrome.draftName,
+    handoff,
   });
   const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError } = composerField;
   useComposerSizing(root, field, composerField.text, pointer);

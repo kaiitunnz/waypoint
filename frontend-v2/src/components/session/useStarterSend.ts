@@ -17,11 +17,13 @@ interface StarterSendOptions {
   sessionId: string;
   session: SessionRecord | null;
   catalog: BackendCatalog;
+  // The screen's rule for `/new` and `/fork`, as for a typed message.
+  controlCommands: boolean;
   onPending: OptimisticSends["add"];
 }
 
 // A second tap while a send is out is dropped.
-export function useStarterSend({ host, token, sessionId, session, catalog, onPending }: StarterSendOptions): (text: string) => void {
+export function useStarterSend({ host, token, sessionId, session, catalog, controlCommands, onPending }: StarterSendOptions): (text: string) => void {
   const { toast } = useToast();
   const inFlight = useRef(false);
   return useCallback(
@@ -29,7 +31,7 @@ export function useStarterSend({ host, token, sessionId, session, catalog, onPen
       if (inFlight.current) return;
       inFlight.current = true;
       const settle = onPending(text, []);
-      void deliverInput({ host, token, sessionId, session, catalog, text, controlCommands: false })
+      void deliverInput({ host, token, sessionId, session, catalog, text, controlCommands })
         .then(() => settle(true))
         .catch((error: unknown) => {
           settle(false);
@@ -40,6 +42,6 @@ export function useStarterSend({ host, token, sessionId, session, catalog, onPen
           inFlight.current = false;
         });
     },
-    [host, token, sessionId, session, catalog, onPending, toast],
+    [host, token, sessionId, session, catalog, controlCommands, onPending, toast],
   );
 }

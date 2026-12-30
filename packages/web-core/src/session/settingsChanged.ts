@@ -1,3 +1,4 @@
+import { ASSISTANT_KEPT } from "../assistant";
 import { defaultTransportFor, type BackendCatalog } from "../backends";
 import type {
   AccountProfile,
@@ -17,6 +18,12 @@ import {
   type UsageLimitSourceValue,
 } from "../usageLimitSource";
 
+export function replacementWarning(endedWord: "stopped" | "exited"): string {
+  return endedWord === "exited"
+    ? ASSISTANT_KEPT
+    : "The assistant conversation will be replaced and preserved as a stopped session.";
+}
+
 // The staged interface, else the session's own for the same agent, else the new agent's default.
 export function replacementTransport(
   session: Pick<SessionRecord, "backend" | "transport">,
@@ -35,6 +42,22 @@ export interface AssistantReplacement {
   transport: string;
   threadId: string | null;
   accountProfileId: string | null;
+}
+
+// The calls that replace the assistant's conversation.
+export interface ReplacementCalls {
+  onSwitchBackend: (backend: Backend, transport: string, accountProfileId: string | null, usage: UsageSourceFields) => Promise<void> | void;
+  onAttachThread: (backend: Backend, threadId: string, accountProfileId: string | null, usage: UsageSourceFields) => Promise<void> | void;
+}
+
+// Sends a staged replacement: an adopted thread is attached, anything else starts a new conversation.
+export async function sendReplacement(
+  controls: ReplacementCalls,
+  { backend, transport, threadId, accountProfileId }: AssistantReplacement,
+  usage: UsageSourceFields,
+): Promise<void> {
+  if (threadId) await controls.onAttachThread(backend, threadId, accountProfileId, usage);
+  else await controls.onSwitchBackend(backend, transport, accountProfileId, usage);
 }
 
 export function assistantReplacement(

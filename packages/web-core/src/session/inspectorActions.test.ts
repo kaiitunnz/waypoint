@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canReconnect, inspectorActions, sessionMenuActions, type InspectorActionOptions } from "./inspectorActions";
+import { assistantOffers, canReconnect, inspectorActions, sessionMenuActions, type InspectorActionOptions } from "./inspectorActions";
 
 const options = (overrides: Partial<InspectorActionOptions> = {}): InspectorActionOptions => ({
   surface: "sheet",
@@ -83,6 +83,23 @@ describe("inspectorActions in the side pane", () => {
     expect(pane().foot).toEqual({ reconnect: null, clear: null, end: { id: "terminate", label: "Terminate", tone: "danger" } });
     expect(pane({ dormant: true }).foot?.reconnect).toEqual({ id: "reconnect", label: "Reconnect" });
     expect(pane({ session: exited }).foot?.end).toEqual({ id: "delete", label: "Delete", tone: "danger" });
+  });
+});
+
+describe("assistantOffers", () => {
+  const revivable = { supportsReattach: true };
+
+  it("drops Reconnect once the thread is live, and where it cannot be revived", () => {
+    expect(assistantOffers("reconnect", { status: "exited" }, revivable)).toBe(true);
+    expect(assistantOffers("reconnect", { status: "error" }, revivable)).toBe(true);
+    for (const status of ["starting", "running", "idle", "waiting_input"] as const) expect(assistantOffers("reconnect", { status }, revivable)).toBe(false);
+    expect(assistantOffers("reconnect", { status: "exited" }, { supportsReattach: false })).toBe(false);
+  });
+
+  it("drops Terminate once the assistant has exited, and always offers Clear context", () => {
+    expect(assistantOffers("terminate", { status: "running" }, revivable)).toBe(true);
+    expect(assistantOffers("terminate", { status: "exited" }, revivable)).toBe(false);
+    for (const status of ["running", "exited", "error"] as const) expect(assistantOffers("clear", { status }, revivable)).toBe(true);
   });
 });
 

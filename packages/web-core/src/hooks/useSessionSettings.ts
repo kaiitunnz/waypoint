@@ -40,6 +40,8 @@ import type {
 } from "../types";
 import {
   assistantReplacement,
+  sendReplacement,
+  replacementWarning,
   pickModel,
   settingsApplyDisabled,
   settingsChanged,
@@ -133,6 +135,8 @@ export interface UseSessionSettingsParams {
   // Present only for the Personal Assistant; enables the replacement path.
   isAssistant?: boolean;
   assistantControls?: AssistantSettingsControls;
+  // The app's word for a session that has ended, in the replacement's warning.
+  endedWord?: "stopped" | "exited";
   // Asks the person the restart question when a switch back turns out to need a restart. Without
   // one, it is not restarted. Must be stable.
   confirmRestart?: (question: SwitchBackQuestion) => boolean | Promise<boolean>;
@@ -244,6 +248,7 @@ export function useSessionSettings(
     isAssistant,
     assistantControls,
     confirmRestart,
+    endedWord = "stopped",
   } = params;
 
   const [loading, setLoading] = useState(false);
@@ -635,9 +640,7 @@ export function useSessionSettings(
   const plan = useMemo<SettingsPlan>(() => {
     const warnings: string[] = [];
     if (assistantReplacementStaged) {
-      warnings.push(
-        "The assistant conversation will be replaced and preserved as a stopped session.",
-      );
+      warnings.push(replacementWarning(endedWord));
       return {
         kind: "assistant-replace",
         restartCount: 0,
@@ -713,6 +716,7 @@ export function useSessionSettings(
     dirty,
     usageLimitSourceChanged,
     usagePick,
+    endedWord,
   ]);
 
   const applyDisabled = settingsApplyDisabled({ loaded, loading, applying, dirty });
@@ -753,11 +757,7 @@ export function useSessionSettings(
         if (!assistantControls) {
           throw new Error("assistant controls unavailable");
         }
-        if (replacement.threadId) {
-          await assistantControls.onAttachThread(replacement.backend, replacement.threadId, replacement.accountProfileId, usage.carried);
-        } else {
-          await assistantControls.onSwitchBackend(replacement.backend, replacement.transport, replacement.accountProfileId, usage.carried);
-        }
+        await sendReplacement(assistantControls, replacement, usage.carried);
         return true;
       }
 

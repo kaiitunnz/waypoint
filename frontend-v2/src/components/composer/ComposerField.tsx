@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useRef, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { insertTrigger, useCommandCompletions } from "@waypoint/web-core/composer-completions";
@@ -9,6 +9,7 @@ import { useFileMentions } from "@waypoint/web-core/hooks/use-file-mentions";
 import { useAttachments } from "@waypoint/web-core/hooks/useAttachments";
 import { useFileDragVisible } from "@waypoint/web-core/hooks/useFileDragVisible";
 import { useSessionDraft } from "@waypoint/web-core/hooks/useSessionDraft";
+import type { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
 import {
   shellCommandOf,
   shellDraftOf,
@@ -44,6 +45,8 @@ interface FieldOptions {
   controlCommands: boolean;
   // The name the unsent text is kept under, or null for the session's own.
   draftName: string | null;
+  // Where the screen behind the field can be replaced: what it hands to the next field.
+  handoff?: ComposerHandoff;
 }
 
 // A composer's text field with its attachments, completions and mentions. It opens with the
@@ -57,6 +60,7 @@ export function useComposerField({
   shells,
   controlCommands,
   draftName,
+  handoff,
 }: FieldOptions) {
   const { host, token } = useShellData();
   const { toast } = useToast();
@@ -76,6 +80,11 @@ export function useComposerField({
     [toast],
   );
   const attachments = useAttachments({ host, token, sessionId, onError: reportError });
+  const filesWaiting = attachments.items.length > 0;
+  useEffect(() => {
+    handoff?.reportFiles(filesWaiting);
+    return () => handoff?.reportFiles(false);
+  }, [handoff, filesWaiting]);
   const completions = useCommandCompletions({
     host,
     token,
@@ -103,6 +112,7 @@ export function useComposerField({
 
   return {
     sessionId,
+    handoff,
     attachmentsEnabled,
     draft,
     setDraft,
@@ -166,7 +176,24 @@ interface ComposerInputProps {
 }
 
 export function ComposerInput({ field, placeholder, label, disabled, onKeyDown }: ComposerInputProps) {
-  const { field: ref, shell, text, onEdit, onPaste, highlighted, menuId } = field;
+  const { field: ref, shell, text, onEdit, onPaste, highlighted, menuId, handoff, sessionId } = field;
+  // Before the field leaves the page, while it can still be asked whether it has the focus.
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!handoff || !node) return;
+    return () => {
+      if (document.activeElement === node) handoff.leave(sessionId, { start: node.selectionStart, end: node.selectionEnd });
+    };
+  }, [handoff, sessionId, ref]);
+  // Once it takes input: a field still loading its session cannot hold the focus.
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!handoff || !node || disabled) return;
+    const caret = handoff.take(sessionId, node.value.length);
+    if (!caret) return;
+    node.focus({ preventScroll: true });
+    node.setSelectionRange(caret.start, caret.end);
+  }, [handoff, sessionId, ref, disabled]);
   return (
     <div className={styles.fieldBox}>
       {shell ? (

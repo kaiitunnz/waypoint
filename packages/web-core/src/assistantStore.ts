@@ -1,5 +1,5 @@
 // Clear, switch and attach change the assistant's session id, from this window or another.
-import { assistantMoved, assistantRowIds, assistantThreadOption, type AssistantThreadCalls, type BackendThreadSummary } from "./assistant";
+import { ASSISTANT_CALL_OUT, assistantMoved, assistantRowIds, assistantThreadOption, type AssistantThreadCalls, type BackendThreadSummary } from "./assistant";
 import { attachAssistant, fetchBackendThreads, fetchMe, isAuthError, reattachAssistant, resetAssistant, terminateAssistant } from "./api";
 import type { AssistantAttachRequest, AssistantResetRequest, AssistantSummary, AssistantThreadOption, Backend, BackendDescriptor, SessionRecord } from "./types";
 
@@ -22,6 +22,8 @@ export class AssistantStore implements AssistantThreadCalls {
   private adoptions = 0;
   // The last disagreement between the list and the summary that was followed up.
   private followed = "";
+  // A lifecycle call is out. The server does not order two, and a second reset leaves a second assistant.
+  private calling = false;
 
   constructor(
     private readonly host: string,
@@ -81,11 +83,16 @@ export class AssistantStore implements AssistantThreadCalls {
     if (assistantMoved(current, rows)) void this.refresh();
   };
 
-  // Adopts the summary a lifecycle call returns. An auth failure answers null; any other is thrown.
+  // Adopts the summary a lifecycle call returns. An auth failure answers null; any other is thrown, as is a
+  // call made while one is out.
   private async act(run: () => Promise<AssistantSummary>): Promise<AssistantSummary | null> {
+    if (this.calling) throw new Error(ASSISTANT_CALL_OUT);
+    this.calling = true;
     try {
       const assistant = await run();
       this.adoptions += 1;
+      // The answer drops any read still out, so the next list is followed up afresh.
+      this.followed = "";
       this.set({ ...this.state, load: "ready", assistant });
       return assistant;
     } catch (error) {
@@ -94,6 +101,8 @@ export class AssistantStore implements AssistantThreadCalls {
         return null;
       }
       throw error;
+    } finally {
+      this.calling = false;
     }
   }
 

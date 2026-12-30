@@ -3,10 +3,17 @@ import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../test-helpers";
 import { createDraftStore, draftKey } from "./draftStore";
 import { watchDraft } from "./liveDrafts";
-import { openingDraft } from "./openingDraft";
+import { draftNameFor, openingDraft } from "./openingDraft";
 
 const HOST = "http://127.0.0.1:8797";
 const store = () => createDraftStore({ storage: ((memory) => () => memory)(new MemoryStorage()), idle: () => undefined });
+
+describe("draftNameFor", () => {
+  it("is the session's unless the field was given one", () => {
+    expect(draftNameFor(null, "claude_code-1")).toBe("claude_code-1");
+    expect(draftNameFor("assistant", "claude_code-1")).toBe("assistant");
+  });
+});
 
 describe("openingDraft", () => {
   it("reads the session's own text", () => {

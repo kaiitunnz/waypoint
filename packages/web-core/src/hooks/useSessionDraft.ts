@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { draftKey, draftStore } from "../session/draftStore";
-import { openingDraft } from "../session/openingDraft";
+import { draftNameFor, openingDraft } from "../session/openingDraft";
 import { DraftWriter } from "../session/draftWriter";
 import { watchDraft } from "../session/liveDrafts";
 import { openComposer } from "../session/returnedInput";
@@ -15,7 +15,7 @@ import { openComposer } from "../session/returnedInput";
 // storage while it is out, and `release` says whether it went (see `DraftWriter`). A `draftName` keeps the text
 // under another name than the session, so it stays in the field when the session behind it is replaced.
 export function useSessionDraft(host: string, sessionId: string, draftName: string | null) {
-  const storeKey = draftName ?? sessionId;
+  const storeKey = draftNameFor(draftName, sessionId);
   const [draft, setDraft] = useState(() => openingDraft(draftStore, host, sessionId, storeKey));
   const latest = useRef(draft);
   const writer = useRef<DraftWriter | null>(null);

@@ -96,20 +96,32 @@ describe("assistantSettingsSource", () => {
 
 describe("lifecycleQuestion", () => {
   it("asks before clearing, terminating and reconnecting", () => {
-    expect(lifecycleQuestion("clear", true)).toMatchObject({ confirmLabel: "Clear context", tone: "primary" });
-    expect(lifecycleQuestion("terminate", true)).toMatchObject({ confirmLabel: "Terminate", tone: "danger", detail: expect.stringContaining("reconnect") });
-    expect(lifecycleQuestion("terminate", false).detail).toContain("can't be resumed");
-    expect(lifecycleQuestion("reconnect", true)).toMatchObject({ confirmLabel: "Reconnect", tone: "primary" });
+    expect(lifecycleQuestion("clear", true, false)).toMatchObject({ confirmLabel: "Clear context", tone: "primary" });
+    expect(lifecycleQuestion("terminate", true, false)).toMatchObject({ confirmLabel: "Terminate", tone: "danger", detail: expect.stringContaining("reconnect") });
+    expect(lifecycleQuestion("terminate", false, false).detail).toContain("can't be resumed");
+    expect(lifecycleQuestion("reconnect", true, false)).toMatchObject({ confirmLabel: "Reconnect", tone: "primary" });
+  });
+
+  it("says that waiting files are left behind only where the conversation is replaced", () => {
+    const left = "Files waiting in the message box are not carried over.";
+    expect(lifecycleQuestion("clear", true, true).detail).toContain(left);
+    expect(lifecycleQuestion("clear", true, false).detail).not.toContain(left);
+    for (const action of ["terminate", "reconnect"] as const) expect(lifecycleQuestion(action, true, true).detail).not.toContain(left);
+    for (const threadId of ["t1", null]) {
+      const replacement = { backend: "codex", transport: "tmux", threadId };
+      expect(replacementQuestion(replacement, { catalog: undefined, filesWaiting: true }).detail).toContain(left);
+      expect(replacementQuestion(replacement, { catalog: undefined, filesWaiting: false }).detail).not.toContain(left);
+    }
   });
 });
 
 describe("replacementQuestion", () => {
   it("names the agent and interface of a switch", () => {
-    expect(replacementQuestion({ backend: "codex", transport: "tmux", threadId: null }, claudeTtyCatalog({})).title).toBe("Switch to Codex, Terminal?");
+    expect(replacementQuestion({ backend: "codex", transport: "tmux", threadId: null }, { catalog: claudeTtyCatalog({}), filesWaiting: false }).title).toBe("Switch to Codex, Terminal?");
   });
 
   it("asks to resume a picked thread", () => {
-    expect(replacementQuestion({ backend: "codex", transport: "tmux", threadId: "t1" })).toMatchObject({ title: "Resume this thread?", confirmLabel: "Resume" });
+    expect(replacementQuestion({ backend: "codex", transport: "tmux", threadId: "t1" }, { catalog: undefined, filesWaiting: false })).toMatchObject({ title: "Resume this thread?", confirmLabel: "Resume" });
   });
 });
 

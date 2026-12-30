@@ -1,6 +1,5 @@
 import type { Ref } from "react";
 
-import { ASSISTANT_KEPT } from "@waypoint/web-core/assistant";
 import type { SessionSettingsController } from "@waypoint/web-core/hooks/useSessionSettings";
 
 import { Button } from "@/components/ui/Button";
@@ -18,8 +17,7 @@ interface SettingsFooterProps {
 
 export function SettingsFooter({ controller, onDone, onApply, applyRef }: SettingsFooterProps) {
   const { loading, applying, applyFailure, plan, applyDisabled } = controller;
-  // The plan's warning says "stopped"; v2 says "exited".
-  const warnings = plan.kind === "assistant-replace" ? [ASSISTANT_KEPT] : plan.warnings;
+  const { warnings } = plan;
   return (
     <div className={styles.footer}>
       {warnings.length > 0 && !loading ? (

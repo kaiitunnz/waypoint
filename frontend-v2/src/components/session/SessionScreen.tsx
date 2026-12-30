@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { postAction } from "@waypoint/web-core/api";
-import { assistantStrip, isAssistantAction, offersStarterPrompts } from "@waypoint/web-core/assistant";
+import { ASSISTANT_CALL_OUT, assistantStrip, isAssistantAction, offersStarterPrompts } from "@waypoint/web-core/assistant";
 import { useTerminalPane } from "@waypoint/web-core/hooks/useTerminalPane";
 import {
   fidelityFor,
@@ -94,10 +94,12 @@ interface SessionScreenProps {
   id: string;
   // The view asked for on arrival; a session without it shows its own.
   initialView: SessionView;
+  // Told the chosen view, where the caller outlives the screen.
+  onViewChange?: (view: SessionView) => void;
   assistant?: AssistantSide;
 }
 
-export function SessionScreen({ id, initialView, assistant }: SessionScreenProps) {
+export function SessionScreen({ id, initialView, onViewChange, assistant }: SessionScreenProps) {
   const chrome = screenChrome(assistant !== undefined);
   const pointer = usePointerUI();
   // A wide pane folds the rail's column away; the fold is decided below, once the pane is known.
@@ -145,6 +147,9 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
 
   const [density, setDensity] = useLocalSetting<TranscriptDensity>("waypoint-session-density", TRANSCRIPT_DENSITIES, "summary");
   const [view, setView] = useState<SessionView>(initialView);
+  useEffect(() => {
+    onViewChange?.(view);
+  }, [view, onViewChange]);
   // The side pane folds away while the Terminal view shows; its toggle opens it
   // for this visit only.
   const [paneBesideTerminal, setPaneBesideTerminal] = useState(false);
@@ -170,7 +175,11 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
   const reconnectingRef = useRef(false);
   const assistantReattach = assistant?.reattach;
   const reconnect = useCallback(async () => {
-    if (reconnectingRef.current) return;
+    if (reconnectingRef.current) {
+      // The assistant says why a second try does nothing; a session's is dropped.
+      if (assistantReattach) throw new Error(ASSISTANT_CALL_OUT);
+      return;
+    }
     reconnectingRef.current = true;
     setReconnecting(true);
     try {
@@ -180,7 +189,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
       setReconnecting(false);
     }
   }, [assistantReattach, reattach, id]);
-  const { ask, dialog: assistantDialog } = useAssistantConfirm(assistant, reconnect);
+  const { ask, dialog: assistantDialog } = useAssistantConfirm(assistant, session, reconnect);
   // Reconnect by hand. A send or an answer revives the assistant without asking, as any session.
   const reconnectByHand = useCallback(() => {
     if (assistant) ask("reconnect");
@@ -319,7 +328,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
   const menuDensity = pointer && narrowHeader && activeView === "chat" ? <DensityToggle variant="menu" value={density} onChange={setDensity} /> : null;
   const focus = useSessionFocus({ host, token, sessionId: id, session, onSession: stream.setSession });
   const reconnectAction = reconnectable ? { busy: reconnecting, run: reconnectByHand } : null;
-  const sendStarter = useStarterSend({ host, token, sessionId: id, session, catalog, onPending: optimistic.add });
+  const sendStarter = useStarterSend({ host, token, sessionId: id, session, catalog, controlCommands: chrome.controlCommands, onPending: optimistic.add });
   const offerStarters =
     assistant !== undefined &&
     offersStarterPrompts(session, { loaded: stream.loaded, events: rendered, hasOlder: shown.hasOlder, pending: optimistic.pending.length });
@@ -653,6 +662,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
                         session={session}
                         catalog={catalog}
                         chrome={chrome}
+                        handoff={assistant?.composer}
                         connection={terminal.state}
                         submit={terminal.submit}
                         refocusPane={() => terminal.term.current?.focus()}
@@ -670,6 +680,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
                         catalog={catalog}
                         agentName={agentName}
                         chrome={chrome}
+                        handoff={assistant?.composer}
                         events={events}
                         latestTodo={stream.latestTodo}
                         onSession={stream.setSession}

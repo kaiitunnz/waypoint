@@ -30,7 +30,8 @@ export function useAssistant({ host, token, onAuthFailure, sessions = null }: Us
   }, [store, host, token]);
   useEffect(() => {
     store.noteLiveSessions(sessions);
-  }, [store, sessions, state.load, state.assistant?.session_id]);
+    // Every new summary is checked against the list, so a late answer needs no further frame.
+  }, [store, sessions, state.load, state.assistant]);
   return useMemo(
     () => ({
       status: state.load,

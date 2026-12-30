@@ -1,0 +1,99 @@
+"use client";
+
+import { useEffect, useRef, type KeyboardEvent, type RefObject } from "react";
+
+import { ActionChip } from "@/components/ui/ActionChip";
+import { Flyout } from "@/components/ui/Flyout";
+import { Icon } from "@/components/ui/Icon";
+import { cx } from "@/lib/cx";
+
+import { EventTime } from "../cards/EventTime";
+
+import styles from "./ForkPicker.module.css";
+
+export interface PickerRow<T> {
+  value: T;
+  label: string;
+  // Set on a message and on the compaction.
+  ts?: string | null;
+}
+
+interface ForkPickerProps<T> {
+  title: string;
+  trigger: RefObject<HTMLButtonElement | null>;
+  rows: PickerRow<T>[];
+  // Rows under their own heading, after the others.
+  group?: { heading: string; rows: PickerRow<T>[] };
+  selected: T;
+  isSame: (a: T, b: T) => boolean;
+  onPick: (value: T) => void;
+  onClose: () => void;
+  // Reads the messages before those listed.
+  onOlder: (() => void) | null;
+  error: string | null;
+}
+
+// One end of a fork: a popover on a pointer client, a sheet on touch.
+export function ForkPicker<T>(props: ForkPickerProps<T> & { open: boolean }) {
+  const { open, title, trigger, onClose } = props;
+  return (
+    <Flyout open={open} onClose={onClose} triggerRef={trigger} title={title} width={380} align="right" flush>
+      <Choices {...props} />
+    </Flyout>
+  );
+}
+
+function Choices<T>({ title, rows, group, selected, isSame, onPick, onOlder, error }: ForkPickerProps<T>) {
+  const list = useRef<HTMLUListElement>(null);
+
+  // The popover takes the focus once it is placed; the chosen row has it after that.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  const move = (event: KeyboardEvent<HTMLUListElement>) => {
+    const options = Array.from(list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
+    const at = options.indexOf(event.target as HTMLElement);
+    const next =
+      event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : null;
+    if (at < 0 || next === null) return;
+    event.preventDefault();
+    options[Math.min(options.length - 1, Math.max(0, next))].focus();
+  };
+
+  const row = ({ value, label, ts }: PickerRow<T>, index: number) => {
+    const chosen = isSame(value, selected);
+    return (
+      <li key={`${label}-${index}`} role="none">
+        <button type="button" role="option" aria-selected={chosen} className={cx(styles.option, chosen && styles.selected)} onClick={() => onPick(value)}>
+          <span className={styles.text}>{label}</span>
+          {ts ? <EventTime className={styles.time} ts={ts} /> : null}
+          <span className={styles.check} aria-hidden="true">
+            {chosen ? <Icon name="check" size={15} strokeWidth={2.2} /> : null}
+          </span>
+        </button>
+      </li>
+    );
+  };
+
+  return (
+    <>
+      <ul ref={list} className={styles.list} role="listbox" aria-label={title} onKeyDown={move}>
+        {rows.map(row)}
+        {group?.rows.length ? (
+          <li className={styles.heading} role="presentation">
+            {group.heading}
+          </li>
+        ) : null}
+        {group?.rows.map((item, index) => row(item, rows.length + index))}
+      </ul>
+      {onOlder ? (
+        <div className={styles.older}>
+          <ActionChip onClick={onOlder}>Load older messages</ActionChip>
+        </div>
+      ) : null}
+      {error ? <p className={styles.error}>{error}</p> : null}
+    </>
+  );
+}

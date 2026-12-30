@@ -36,6 +36,7 @@ export function MessageMenu({ fork, sequence, text, own, open, onClose, triggerR
     >
       <Menu label="Message actions">
         <MenuItem onSelect={() => choose(() => fork.upTo(sequence))}>Fork up to here</MenuItem>
+        {own && fork.startable.has(sequence) ? <MenuItem onSelect={() => choose(() => fork.from(sequence))}>Fork from here</MenuItem> : null}
         {own ? <MenuItem onSelect={() => choose(() => fork.edit(sequence, text))}>Edit in a fork</MenuItem> : null}
       </Menu>
     </Flyout>

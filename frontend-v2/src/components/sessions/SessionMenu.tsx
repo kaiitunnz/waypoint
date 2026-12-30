@@ -3,11 +3,13 @@
 import type { ReactNode } from "react";
 
 import { sessionEndAction } from "@waypoint/web-core/session/inspectorActions";
+import { canFork } from "@waypoint/web-core/session/send";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { MenuButton, type MenuButtonItem, type MenuButtonProps } from "@/components/ui/MenuButton";
+import { useShellData } from "@/lib/shell-data";
 
-export type SessionAction = "pin" | "unpin" | "rename" | "settings" | "terminate" | "delete";
+export type SessionAction = "pin" | "unpin" | "rename" | "settings" | "fork" | "terminate" | "delete";
 
 export interface ScreenAction extends MenuButtonItem {
   run: () => void;
@@ -50,6 +52,7 @@ interface SessionMenuProps extends HeldOpen {
 }
 
 export function SessionMenu({ session, subtitle, onAction, header, extra = [], open, onOpenChange }: SessionMenuProps) {
+  const { catalog } = useShellData();
   const act = (action: SessionAction): ScreenAction["run"] => () => onAction(action, session);
   const pin: SessionAction = session.pinned_at ? "unpin" : "pin";
   const end: ScreenAction =
@@ -68,6 +71,7 @@ export function SessionMenu({ session, subtitle, onAction, header, extra = [], o
         { id: pin, label: session.pinned_at ? "Unpin" : "Pin", run: act(pin) },
         { id: "rename", label: "Rename", run: act("rename") },
         { id: "settings", label: "Settings…", run: act("settings") },
+        ...(canFork(session, catalog) ? [{ id: "fork", label: "Fork…", run: act("fork") }] : []),
         ...extra,
         end,
       ]}

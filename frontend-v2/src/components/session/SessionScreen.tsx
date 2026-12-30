@@ -26,7 +26,7 @@ import { isAgentBusy } from "@waypoint/web-core/session/connection";
 import { draftStore } from "@waypoint/web-core/session/draftStore";
 import { isSummarizing } from "@waypoint/web-core/session/fork";
 import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
-import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
+import { canFork, composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deriveTranscript, TRANSCRIPT_DENSITIES, type TranscriptDensity } from "@waypoint/web-core/session/transcriptView";
 import { workingStep } from "@waypoint/web-core/session/workingRow";
 import { agentLabel, agentModelLabel, sessionStanding } from "@waypoint/web-core/sessionPresentation";
@@ -423,6 +423,9 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       case "reconnect":
         void reconnect();
         break;
+      case "fork":
+        onAction(action, session);
+        break;
       case "settings":
         // One editor and one draft: wherever a pane can open, Settings is its tab.
         if (panels.mode === "none") onAction(action, session);
@@ -451,7 +454,7 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
           onSession: stream.setSession,
         };
   const actionsFor = (surface: "pane" | "sheet", target: SessionRecord) =>
-    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null, canFork: false });
+    inspectorActions({ surface, session: target, hasPane, terminalOnly, view: activeView, dormant, hasFiles: openFiles !== null, canFork: canFork(target, catalog) });
   const paneInspector = inspector && {
     ...inspector,
     onOpenChange: openChange,

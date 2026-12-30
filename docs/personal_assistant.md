@@ -60,7 +60,8 @@ inspection is unaffected.
 - A reset or attach stops the replaced thread once the new one is the
   assistant, and answers when that stop ends; a hung stop holds up no other
   call. A terminate whose stop outlasts `session_restore_timeout_seconds`
-  returns `504` while the stop goes on. A reconnect meanwhile waits for it,
+  returns `504` while the stop goes on, and the thread is exited once it ends,
+  also where a reconnect began that stop. A reconnect meanwhile waits for it,
   then returns `409` if it is still running.
 - On startup the runtime refreshes the assistant workspace asset links, then
   reuses the assistant thread that lives in the managed workspace,

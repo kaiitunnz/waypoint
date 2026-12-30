@@ -359,6 +359,52 @@ async def test_a_stop_that_fails_after_its_terminate_gave_up_is_logged(
     assert "cannot stop" in caplog.text
 
 
+def held_stops(monkeypatch: pytest.MonkeyPatch) -> list[asyncio.Event]:
+    """Make each stop of a codex agent wait for its own event, listed in the
+    order the stops begin."""
+    stops: list[asyncio.Event] = []
+
+    async def terminate_session(*_: object) -> None:
+        stops.append(asyncio.Event())
+        await stops[-1].wait()
+
+    monkeypatch.setattr(
+        get_registry().for_transport("codex_app_server"),
+        "terminate_session",
+        terminate_session,
+    )
+    return stops
+
+
+@pytest.mark.parametrize("ends_in_time", [True, False])
+async def test_a_terminate_sees_a_reconnect_s_hung_stop_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends_in_time: bool
+) -> None:
+    runtime = assistant_runtime(
+        tmp_path, monkeypatch, session_restore_timeout_seconds=0.5
+    )
+    stops = held_stops(monkeypatch)
+    await assert_refused(runtime.reattach_assistant(), 504, "timed out")
+
+    terminate = asyncio.create_task(runtime.terminate_assistant())
+    if not ends_in_time:
+        await assert_refused(terminate, 504, "still stopping")
+    await settle()
+    # No second stop starts beside the one still going.
+    assert len(stops) == 1
+
+    stops[0].set()
+    await until(lambda: len(stops) == 2)
+    if not ends_in_time:
+        # The process counts as stopping until its end is recorded.
+        await assert_refused(runtime.reattach_assistant(), 409, "still shutting down")
+    stops[1].set()
+
+    if ends_in_time:
+        assert (await terminate).status == SessionStatus.EXITED
+    await until(lambda: stored(runtime, "assistant").status == SessionStatus.EXITED)
+
+
 def restoring_pane_assistant(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[SessionRuntime, asyncio.Event]:

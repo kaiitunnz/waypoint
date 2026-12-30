@@ -161,11 +161,10 @@ class RestoreCoordinator:
     async def tear_down_within_timeout(
         self, session_id: str, teardown: Callable[[], Coroutine[Any, Any, None]]
     ) -> bool:
-        """Run ``teardown`` unless one is running, and wait for it as long as a
-        restore may take. ``False`` while the process is still being stopped."""
-        if session_id in self._teardowns:
-            return False
-        task = self._track_teardown(session_id, teardown())
+        """Run ``teardown`` once any teardown already running has ended, and wait
+        for it as long as a restore may take. ``False`` if it is still to end."""
+        earlier = self._teardowns.get(session_id)
+        task = self._track_teardown(session_id, _after(earlier, teardown))
         done, _ = await asyncio.wait({task}, timeout=self._timeout)
         if done:
             task.result()
@@ -178,7 +177,9 @@ class RestoreCoordinator:
         self._teardowns[session_id] = task
 
         def ended(task: asyncio.Task[None]) -> None:
-            self._teardowns.pop(session_id, None)
+            # A later teardown may be queued behind this one.
+            if self._teardowns.get(session_id) is task:
+                del self._teardowns[session_id]
             # A request that stopped waiting cannot report the failure.
             if not task.cancelled() and (failure := task.exception()):
                 log.error("stopping session %s failed", session_id, exc_info=failure)
@@ -382,6 +383,17 @@ async def _abandon(call: asyncio.Task[None]) -> None:
     done, _ = await asyncio.wait({call}, timeout=CANCEL_GRACE_SECONDS)
     if not done:
         log.warning("%s ignored its cancellation; abandoning it", call.get_name())
+
+
+async def _after(
+    earlier: asyncio.Task[None] | None,
+    teardown: Callable[[], Coroutine[Any, Any, None]],
+) -> None:
+    if earlier is not None:
+        # It logs its own failure, and ``teardown`` stops the process again.
+        with suppress(Exception):
+            await earlier
+    await teardown()
 
 
 def _consume_result(call: asyncio.Task[None]) -> None:

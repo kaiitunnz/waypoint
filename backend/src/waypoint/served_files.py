@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 PAGE_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 
@@ -94,7 +94,7 @@ class FileKeys:
         self._clock = clock
 
     @classmethod
-    def load(cls, path: Path) -> "FileKeys":
+    def load(cls, path: Path) -> Self:
         """Sign with the secret kept in ``path``, made on first use, so a key
         outlives a restart."""
         return cls(_load_secret(path))
@@ -105,7 +105,8 @@ class FileKeys:
 
     def check(self, key: str, *file: str) -> KeyCheck:
         stamp, _, signature = key.partition(".")
-        if not (stamp.isascii() and stamp.isdigit()):
+        # ``int`` refuses a string of thousands of digits.
+        if not (len(stamp) <= 12 and stamp.isascii() and stamp.isdigit()):
             return KeyCheck.INVALID
         expires = int(stamp)
         if not hmac.compare_digest(

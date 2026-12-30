@@ -1049,6 +1049,7 @@ async def test_thumbnails_are_served_cached_and_only_with_a_token(
     assert again.headers["content-type"] == "image/webp"
     assert "immutable" in again.headers["cache-control"]
     assert again.headers["x-content-type-options"] == "nosniff"
+    assert again.headers["content-security-policy"] == "sandbox"
     assert (no_token.status_code, bad_token.status_code) == (401, 401)
     assert bad_size.status_code == 422
 

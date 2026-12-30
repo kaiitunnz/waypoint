@@ -128,6 +128,19 @@ async def test_a_key_opens_only_its_own_file(tmp_path: Path) -> None:
     }
 
 
+async def test_a_workspace_page_s_key_opens_no_other_page(tmp_path: Path) -> None:
+    app, token = _app(tmp_path)
+    (tmp_path / "ws" / "other.html").write_bytes(PAGE)
+    route = "/api/sessions/s1/workspace/file?raw=1&path="
+
+    async with _client(app) as client:
+        sent_on = await client.get(f"{route}page.html&token={token}")
+        key = _key_of(sent_on.headers["location"])
+        refused = await client.get(f"{route}other.html&key={key}")
+
+    assert refused.status_code == 403
+
+
 async def test_an_expired_or_altered_key_says_so(tmp_path: Path) -> None:
     app, _ = _app(tmp_path)
     address = _addresses(app)["attachment"]
@@ -157,7 +170,9 @@ def test_keys_outlive_a_restart_and_depend_on_the_secret(tmp_path: Path) -> None
     assert (tmp_path / "file-key").stat().st_mode & 0o077 == 0
 
 
-@pytest.mark.parametrize("key", ["", "nonsense", "1.", ".abc", "²³.abc", "-1.abc"])
+@pytest.mark.parametrize(
+    "key", ["", "nonsense", "1.", ".abc", "²³.abc", "-1.abc", "9" * 5000 + ".abc"]
+)
 def test_a_malformed_key_is_refused(key: str) -> None:
     assert FileKeys(b"x" * 32).check(key, "a") is KeyCheck.INVALID
 
@@ -198,7 +213,10 @@ def test_the_cli_downloads_a_page(tmp_path: Path) -> None:
     app, token = _app(tmp_path)
     attachment_id = _save(app, "p.html", "text/html")
     client = WaypointClient(
-        app.state.context.settings, token=token, client=TestClient(app)
+        app.state.context.settings,
+        token=token,
+        # The CLI's own client follows no redirect unless asked to.
+        client=TestClient(app, follow_redirects=False),
     )
 
     content, filename = client.download_attachment("s1", attachment_id)

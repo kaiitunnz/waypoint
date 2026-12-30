@@ -44,4 +44,4 @@ echo "$WAYPOINT_SESSION_ID"
 Use it as `from` / `reply-to` when you send (see `send-and-reply.md`). An
 OpenCode chat session's shells have none, though the CLI still fills in its own
 defaults, such as `--sender-session-id`, there. Where it is empty, fall back to
-the id the user or spawning parent gave you and carry it in your working state.
+the id the human or spawning parent gave you and carry it in your working state.

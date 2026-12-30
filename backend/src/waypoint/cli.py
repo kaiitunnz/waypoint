@@ -1385,7 +1385,7 @@ def sessions_list(
         bool,
         typer.Option(
             "--mine",
-            help="Return only sessions spawned by $WAYPOINT_SESSION_ID.",
+            help="Return only sessions spawned by this session.",
         ),
     ] = False,
     tag: Annotated[
@@ -1419,7 +1419,8 @@ def sessions_list(
         spawned_by = _resolve_caller(ctx)
         if not spawned_by:
             raise typer.BadParameter(
-                "$WAYPOINT_SESSION_ID is not set; cannot use --mine",
+                "cannot tell which session this is ($WAYPOINT_SESSION_ID is "
+                "unset); cannot use --mine",
                 param_hint="--mine",
             )
     if recursive and spawned_by is None:
@@ -1521,8 +1522,7 @@ def sessions_events(
         bool,
         typer.Option(
             "--mine",
-            help="(--follow only) Also follow sessions spawned by this session "
-            "(WAYPOINT_SESSION_ID env).",
+            help="(--follow only) Also follow sessions spawned by this session.",
         ),
     ] = False,
     filter_type: Annotated[
@@ -1987,7 +1987,7 @@ def sessions_start(
         typer.Option(
             "--watch-context",
             help="Start a context watch on the new session with the spawner as "
-            "its lead (needs $WAYPOINT_SESSION_ID). If the watch cannot be "
+            "its lead (this session, or --spawner-session-id). If the watch cannot be "
             "started the session still runs: its id is printed and the exit "
             "code is non-zero.",
         ),
@@ -2013,8 +2013,8 @@ def sessions_start(
     """Launch a new session on the running server."""
     if watch_context and spawner_session_id is None:
         raise typer.BadParameter(
-            "--watch-context needs the spawner as the lead: set "
-            "$WAYPOINT_SESSION_ID or --spawner-session-id",
+            "--watch-context needs the spawner as the lead: run it in a session "
+            "or pass --spawner-session-id",
             param_hint="--watch-context",
         )
     if not watch_context and any(
@@ -2192,7 +2192,7 @@ def sessions_send(
     sender_session_id: Annotated[
         str | None,
         _caller_option(
-            help="Sending session id; defaults to $WAYPOINT_SESSION_ID. A target "
+            help="Sending session id; defaults to this session. A target "
             "in Focus holds messages that carry one."
         ),
     ] = None,
@@ -2237,7 +2237,7 @@ def sessions_shell(
     sender_session_id: Annotated[
         str | None,
         _caller_option(
-            help="Sending session id; defaults to $WAYPOINT_SESSION_ID. A target "
+            help="Sending session id; defaults to this session. A target "
             "in Focus holds a command that carries one, as it holds a message."
         ),
     ] = None,
@@ -3481,7 +3481,7 @@ def _lead_scope(ctx: typer.Context, all_leads: bool) -> str | None:
         return None
     if (own := _resolve_caller(ctx)) is None:
         raise typer.BadParameter(
-            "no $WAYPOINT_SESSION_ID; pass --all-leads to cover every watch",
+            "cannot tell which session this is; pass --all-leads to cover every watch",
             param_hint="--all-leads",
         )
     return own
@@ -3537,7 +3537,7 @@ def watch_start(
         str | None,
         _caller_option(
             "--lead",
-            help="The session alerted at each threshold; defaults to $WAYPOINT_SESSION_ID.",
+            help="The session alerted at each threshold; defaults to this session.",
         ),
     ] = None,
     first: Annotated[
@@ -3563,7 +3563,7 @@ def watch_start(
 ) -> None:
     """Start watching a session's context usage."""
     if lead is None:
-        raise typer.BadParameter("no --lead and no $WAYPOINT_SESSION_ID")
+        raise typer.BadParameter("no --lead, and this is not a Waypoint session")
     body: dict[str, Any] = {
         "lead_id": lead,
         "first": first,
@@ -3708,7 +3708,7 @@ def watch_self_compact(
     the turn."""
     own = _resolve_caller(ctx)
     if own is None:
-        raise typer.BadParameter("no $WAYPOINT_SESSION_ID")
+        raise typer.BadParameter("this is not a Waypoint session")
     _emit(
         _settings_from_ctx(ctx),
         lambda c: c.compact_context_watch(
@@ -3779,7 +3779,7 @@ def sessions_reap(
         bool,
         typer.Option(
             "--mine",
-            help="Reap only sessions spawned by $WAYPOINT_SESSION_ID.",
+            help="Reap only sessions spawned by this session.",
         ),
     ] = False,
     all_sessions: Annotated[
@@ -3820,7 +3820,8 @@ def sessions_reap(
         spawned_by = _resolve_caller(ctx)
         if not spawned_by:
             raise typer.BadParameter(
-                "$WAYPOINT_SESSION_ID is not set; cannot use --mine",
+                "cannot tell which session this is ($WAYPOINT_SESSION_ID is "
+                "unset); cannot use --mine",
                 param_hint="--mine",
             )
 
@@ -4797,8 +4798,8 @@ def inbox_post(
     if attach:
         if resolved_session is None:
             raise typer.BadParameter(
-                "--attach requires a sender session: pass --from-session-id, set "
-                "WAYPOINT_SESSION_ID, or include 'from_session_id' in the --json body."
+                "--attach requires a sender session: run it in a session, pass "
+                "--from-session-id, or include 'from_session_id' in the --json body."
             )
         for path in attach:
             if not path.is_file():
@@ -5741,7 +5742,7 @@ def manager_init(
         str | None,
         _caller_option(
             "--owner",
-            help="The manager's own session id (defaults to $WAYPOINT_SESSION_ID). "
+            help="The manager's own session id (defaults to this session). "
             "Deleting this session cascades a manager deinit.",
         ),
     ] = None,
@@ -5754,7 +5755,7 @@ def manager_init(
     """
     raw = _load_manifest(manifest)
     config = _manager_config_from_manifest(raw)
-    session_id = owner or ""  # owner already resolves $WAYPOINT_SESSION_ID via typer
+    session_id = owner or ""  # owner already defaults to this session
     repo_dir = _git_toplevel()
     templates_dir = _compiled_templates_root(raw, repo_dir)
     static = _manager_static_bindings(raw, repo_dir, session_id, templates_dir)

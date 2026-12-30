@@ -157,7 +157,7 @@ Properties of the CLI/protocol itself, the same whichever transport drives it.
 | `supports_terminal_launch_model`, `supports_terminal_launch_effort` | `bool` | Whether `launch_flags` carry the model / the effort, so a terminal (tmux) launch honours the choice; the launch form hides the field when `False`. Default `True`. |
 | `cli_binary` | `str \| None` | Default CLI for local launches and tmux fallback; `None` opts out. Override via `plugin_configs.<id>.local_bin` (local) or `ssh_targets[*].plugin_configs.<id>.remote_bin` (per SSH target). |
 | `config_dir_env_var` | `str \| None` | The env var that scopes the agent's config/account state (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). Non-`None` lets the agent host named account profiles and support restart-and-resume account switching — see [`account_profiles.md`](account_profiles.md). |
-| `shell_session_env_var` | `str \| None` | For an agent whose sessions share one process: the env var its shell tool sets to the agent's own session id (`OPENCODE_SESSION_ID`). The CLI reads it and asks `GET /api/backends/{id}/shell-sessions/{native_id}` for the Waypoint session, for every command that defaults to the caller's own session, which the plugin answers through `ShellSessionLookup`. |
+| `shell_session_env_var` | `str \| None` | For an agent whose sessions share one process: the env var its shell tool sets to the agent's own session id (`OPENCODE_SESSION_ID`). The CLI reads it and asks `GET /api/backends/{id}/shell-sessions/{native_id}` for the Waypoint session, for every command that defaults to the caller's own session; the plugin answers that request through `ShellSessionLookup`. List the variable in `waypointctl`'s `session_env.py` too, so a stack restarted from such a shell does not get it. |
 | `target_aliases` | `tuple[str, ...]` | Substrings used to infer this agent from a tmux pane name. |
 | `badges` | `dict[str, str]` | UI palette: `{"glyph": "X", "color": "#34d399"}`. |
 
@@ -341,7 +341,8 @@ connection are left as stored.
 A restore depends on the driver's `has_terminal_pane`:
 
 - **No terminal pane** (a native structured adapter). The session shows
-  `starting` for at most `session_restore_timeout_seconds` (default 90).
+  `starting` while it waits its turn in a restore lane and for at most
+  `session_restore_timeout_seconds` (default 90) while it restores.
   Requests that drive the agent return `409`. Agent sends, scheduled messages
   and wakes are held until the session can take them, from before a reconnect or
   settings change stops the old process. The same timeout bounds stopping that

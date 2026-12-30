@@ -31,6 +31,7 @@ from waypoint.schemas import (
     SessionSource,
     SessionStatus,
 )
+from waypoint.served_files import RedactCredentials
 from waypoint.settings import Settings
 from waypoint.storage import Storage
 from waypoint.telemetry.ingest import TelemetryIngester
@@ -60,6 +61,24 @@ def test_help_lists_command_groups() -> None:
         "schedule",
     ):
         assert name in result.stdout
+
+
+def test_serve_keeps_credentials_out_of_its_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    served: dict[str, Any] = {}
+    monkeypatch.setattr(
+        "waypoint.cli.uvicorn.run", lambda _app, **kwargs: served.update(kwargs)
+    )
+
+    result = runner.invoke(app, ["--config", str(_config(tmp_path)), "serve"])
+
+    assert result.exit_code == 0, result.output
+    config = served["log_config"]
+    assert config["filters"]["credentials"]["()"] is RedactCredentials
+    assert [h["filters"] for h in config["handlers"].values()] == [
+        ["credentials"]
+    ] * len(config["handlers"])
 
 
 def test_in_process_session_group_is_gone() -> None:

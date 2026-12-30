@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -692,6 +693,7 @@ def test_download_attachment_reads_a_non_latin_name(tmp_path: Path) -> None:
     ],
     ids=["upload", "post-files"],
 )
+@pytest.mark.skipif(sys.platform == "darwin", reason="APFS refuses such a name")
 def test_a_name_that_is_not_utf8_is_sent_with_replacement_characters(
     tmp_path: Path, send: Callable[[WaypointClient, Path], object]
 ) -> None:

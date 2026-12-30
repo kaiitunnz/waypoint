@@ -239,8 +239,9 @@ export interface AssistantSettingsSource {
   listThreads: (backend: Backend, accountProfileId: string | null) => Promise<AssistantThreadOption[]>;
 }
 
-// Where a fork's conversation starts, when that is not the beginning.
-export type ForkStart = { kind: "compaction" } | { kind: "summary"; focus: string } | { kind: "message"; sequence: number };
+// Where a fork's conversation starts, when that is not the beginning. "nothing" keeps none of
+// it, and takes no end.
+export type ForkStart = { kind: "compaction" } | { kind: "summary"; focus: string } | { kind: "message"; sequence: number } | { kind: "nothing" };
 
 // Where it ends, when that is not now.
 export type ForkEnd = { kind: "through"; sequence: number } | { kind: "before"; sequence: number } | { kind: "compaction" };

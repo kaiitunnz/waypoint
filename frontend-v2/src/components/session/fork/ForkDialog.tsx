@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { cloneSession, forkSession } from "@waypoint/web-core/api";
+import { forkSession } from "@waypoint/web-core/api";
 import { useForkDialog } from "@waypoint/web-core/hooks/useForkDialog";
+import { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
 import {
   FORK_END_NOW_LABEL,
   FORK_START_LABELS,
@@ -25,9 +26,11 @@ import { Dialog } from "@/components/ui/Dialog";
 import { TextInput } from "@/components/ui/Field";
 import { SettingsRow, SettingsSection } from "@/components/ui/Settings";
 import { handleAuthFailure } from "@/lib/auth";
+import { usePointerUI } from "@/lib/layout";
 import { useShellData } from "@/lib/shell-data";
 import { useFailureToast } from "@/lib/useFailureToast";
 
+import { handToFork } from "./forkHandoff";
 import { ForkPicker, type PickerRow } from "./ForkPicker";
 import styles from "./ForkDialog.module.css";
 
@@ -49,12 +52,15 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
   const { host, token } = useShellData();
   const router = useRouter();
   const reportFailure = useFailureToast();
+  const pointer = usePointerUI();
   const source = useForkDialog(host, token, session.id, handleAuthFailure);
   // ``null`` while the person has chosen none.
   const [chosen, setChosen] = useState<ForkFrom | null>(null);
   const [end, setEnd] = useState<ForkEnd | null>(null);
   const [focus, setFocus] = useState("");
   const [picking, setPicking] = useState<"from" | "to" | null>(null);
+  // A list's popover is as wide as the rows.
+  const [rowWidth, setRowWidth] = useState(0);
   const [busy, setBusy] = useState(false);
   const fromTrigger = useRef<HTMLButtonElement>(null);
   const toTrigger = useRef<HTMLButtonElement>(null);
@@ -96,12 +102,11 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
     if (!ready) return;
     setBusy(true);
     try {
-      const made =
-        from === "nothing"
-          ? await cloneSession(host, token, session.id)
-          : await forkSession(host, token, session.id, forkPoints(from, end, options, focus));
+      const handoff = new ComposerHandoff();
+      const made = await handoff.duringReplacement(session.id, pointer, () => forkSession(host, token, session.id, forkPoints(from, end, options, focus)));
       // A closed dialog leaves the person where they went.
       if (!open.current) return;
+      handToFork(made.id, handoff);
       onClose();
       router.push(`/session/${made.id}`);
     } catch (error) {
@@ -110,6 +115,10 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
     }
   };
 
+  const pick = (list: "from" | "to", trigger: typeof fromTrigger) => {
+    setRowWidth(trigger.current?.offsetWidth ?? 0);
+    setPicking(list);
+  };
   const picked = (trigger: typeof fromTrigger) => {
     setPicking(null);
     trigger.current?.focus();
@@ -136,9 +145,9 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         <div className={styles.body}>
           <div className={styles.rows}>
             <SettingsSection>
-              <SettingsRow label="From" detail={loaded ? fromLabel : undefined} disabled={!ready} buttonRef={fromTrigger} onPress={() => setPicking("from")} />
+              <SettingsRow label="From" detail={loaded ? fromLabel : undefined} disabled={!ready} buttonRef={fromTrigger} onPress={() => pick("from", fromTrigger)} />
               {from === "nothing" ? null : (
-                <SettingsRow label="Up to" detail={loaded ? toLabel : undefined} disabled={!ready} buttonRef={toTrigger} onPress={() => setPicking("to")} />
+                <SettingsRow label="Up to" detail={loaded ? toLabel : undefined} disabled={!ready} buttonRef={toTrigger} onPress={() => pick("to", toTrigger)} />
               )}
             </SettingsSection>
           </div>
@@ -157,8 +166,9 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         open={picking === "from"}
         title="From"
         trigger={fromTrigger}
+        width={rowWidth}
         rows={fromRows}
-        group={{ heading: "Message", rows: starts }}
+        group={{ heading: "Messages", rows: starts }}
         selected={from}
         isSame={Object.is}
         onPick={(value) => {
@@ -174,6 +184,7 @@ export function ForkDialog({ session, onClose }: { session: SessionRecord; onClo
         open={picking === "to"}
         title="Up to"
         trigger={toTrigger}
+        width={rowWidth}
         rows={endRows}
         selected={end}
         isSame={sameEnd}

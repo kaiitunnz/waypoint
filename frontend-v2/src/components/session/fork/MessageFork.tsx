@@ -6,13 +6,17 @@ import { useRouter } from "next/navigation";
 import { forkSession } from "@waypoint/web-core/api";
 import type { BackendCatalog } from "@waypoint/web-core/backends";
 import { useForkOptions } from "@waypoint/web-core/hooks/useForkOptions";
+import { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
 import { draftStore } from "@waypoint/web-core/session/draftStore";
 import { forkableMessages, forkPointsAt, forkStartMessages, type ForkableMessages } from "@waypoint/web-core/session/fork";
 import { canFork } from "@waypoint/web-core/session/send";
 import type { EventRecord, ForkPoints, SessionRecord } from "@waypoint/web-core/types";
 
+import { usePointerUI } from "@/lib/layout";
 import { useFailureToast } from "@/lib/useFailureToast";
 import { useShellData } from "@/lib/shell-data";
+
+import { handToFork } from "./forkHandoff";
 
 // What a message's own menu can do.
 export interface MessageFork {
@@ -43,6 +47,7 @@ export function MessageForkProvider({ session, catalog, events, children }: Mess
   const { host, token } = useShellData();
   const router = useRouter();
   const reportFailure = useFailureToast();
+  const pointer = usePointerUI();
   const options = useForkOptions(host, token, session, canFork(session, catalog));
   const forkable = useMemo(() => forkableMessages(events, options), [events, options]);
   const startable = useMemo(() => new Set(forkStartMessages(options, null, events).map((point) => point.sequence)), [events, options]);
@@ -60,17 +65,20 @@ export function MessageForkProvider({ session, catalog, events, children }: Mess
       if (!session || forking.current) return;
       forking.current = true;
       try {
-        const made = await forkSession(host, token, session.id, points);
+        const handoff = new ComposerHandoff();
+        const made = await handoff.duringReplacement(session.id, pointer, () => forkSession(host, token, session.id, points));
         if (draft !== undefined) draftStore.write(host, made.id, draft);
         // A person who left the conversation stays where they went.
-        if (open.current) router.push(`/session/${made.id}`);
+        if (!open.current) return;
+        handToFork(made.id, handoff);
+        router.push(`/session/${made.id}`);
       } catch (error) {
         reportFailure(error, "Couldn't fork the session");
       } finally {
         forking.current = false;
       }
     },
-    [host, token, session, router, reportFailure],
+    [host, token, session, router, reportFailure, pointer],
   );
 
   const offered = forkable.size > 0;

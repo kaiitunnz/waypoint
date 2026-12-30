@@ -63,6 +63,7 @@ import { AssistantStrip } from "./AssistantStrip";
 import { AttentionStack } from "./attention/AttentionStack";
 import { useSessionNotices } from "./attention/useSessionNotices";
 import { DensityToggle } from "./DensityToggle";
+import { useForkHandoff } from "./fork/forkHandoff";
 import { MessageForkProvider } from "./fork/MessageFork";
 import { useNewSession } from "./newSession/useNewSession";
 import { panelToggle, type PanelControl } from "./PanelButton";
@@ -104,6 +105,9 @@ interface SessionScreenProps {
 export function SessionScreen({ id, initialView, onViewChange, assistant }: SessionScreenProps) {
   const chrome = screenChrome(assistant !== undefined);
   const pointer = usePointerUI();
+  // What gives the message box the focus: the assistant's, or that of the fork this screen is new from.
+  const forkHandoff = useForkHandoff(id);
+  const handoff = assistant?.handoff ?? forkHandoff;
   // A wide pane folds the rail's column away; the fold is decided below, once the pane is known.
   const [railFolded, setRailFolded] = useState(false);
   const panels = useSessionPanels(railFolded, chrome.rail);
@@ -679,7 +683,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                         session={session}
                         catalog={catalog}
                         chrome={chrome}
-                        handoff={assistant?.handoff}
+                        handoff={handoff}
                         connection={terminal.state}
                         submit={terminal.submit}
                         refocusPane={() => terminal.term.current?.focus()}
@@ -697,7 +701,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                         catalog={catalog}
                         agentName={agentName}
                         chrome={chrome}
-                        handoff={assistant?.handoff}
+                        handoff={handoff}
                         events={events}
                         latestTodo={stream.latestTodo}
                         onSession={stream.setSession}

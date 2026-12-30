@@ -8,7 +8,7 @@ const SUMMARY_METHOD = "waypoint.fork_summary";
 const FAILED_METHOD = "waypoint.fork_failed";
 const COMPACT_COMMAND = "/compact";
 
-// A start that is not a message. "nothing" keeps none of the conversation: a clone.
+// A start that is not a message. "nothing" keeps none of the conversation.
 export type ForkStartChoice = "beginning" | "compaction" | "summary" | "nothing";
 
 // Where a fork starts: a choice, or the sequence of one of the human's messages.
@@ -153,8 +153,10 @@ export function keptForkStart(from: ForkFrom, options: ForkOptions | null, end: 
 }
 
 // The request's points; none is a fork of everything. ``focus`` goes only to a summary that
-// takes one. "Nothing" is no fork: its caller clones the session.
-export function forkPoints(from: Exclude<ForkFrom, "nothing">, end: ForkEnd | null, options: ForkOptions | null, focus = ""): ForkPoints | undefined {
+// takes one.
+export function forkPoints(from: ForkFrom, end: ForkEnd | null, options: ForkOptions | null, focus = ""): ForkPoints | undefined {
+  // The dialog keeps the end it had while "Nothing" hides it.
+  if (from === "nothing") return { start: { kind: "nothing" } };
   const points: ForkPoints = {};
   if (typeof from === "number") points.start = { kind: "message", sequence: from };
   if (from === "compaction") points.start = { kind: "compaction" };
@@ -169,8 +171,7 @@ export function forkPoints(from: Exclude<ForkFrom, "nothing">, end: ForkEnd | nu
 export function forkPointsAt(kind: "from" | "through" | "before", sequence: number, options: ForkOptions | null, events: EventRecord[]): ForkPoints | undefined {
   if (kind === "from") return forkPoints(sequence, null, options);
   const end: ForkEnd = { kind, sequence };
-  const from = defaultForkStart(options, end, events);
-  return forkPoints(from === "nothing" ? "beginning" : from, end, options);
+  return forkPoints(defaultForkStart(options, end, events), end, options);
 }
 
 export type ForkNoteKind = "origin" | "summary" | "failed";

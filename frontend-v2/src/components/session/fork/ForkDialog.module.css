@@ -10,8 +10,17 @@
   overflow: hidden;
 }
 
+/* The rows reach under the box's border, so a list placed on a row is as wide as the box. */
 .rows button {
-  padding-inline: 14px;
+  width: calc(100% + 2px);
+  margin-inline: -1px;
+  padding-inline: 15px;
+}
+
+/* The box clips what reaches past it, so the keyboard's ring is drawn inside the row. */
+.rows button:focus-visible {
+  border-radius: var(--r-sm);
+  outline-offset: -3px;
 }
 
 .failed {

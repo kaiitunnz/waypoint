@@ -21,6 +21,8 @@ export interface PickerRow<T> {
 interface ForkPickerProps<T> {
   title: string;
   trigger: RefObject<HTMLButtonElement | null>;
+  // The popover's, which opens flush with its trigger.
+  width: number;
   rows: PickerRow<T>[];
   // Rows under their own heading, after the others.
   group?: { heading: string; rows: PickerRow<T>[] };
@@ -36,9 +38,9 @@ interface ForkPickerProps<T> {
 
 // One end of a fork: a popover on a pointer client, a sheet on touch.
 export function ForkPicker<T>(props: ForkPickerProps<T> & { open: boolean }) {
-  const { open, title, trigger, onClose } = props;
+  const { open, title, trigger, width, onClose } = props;
   return (
-    <Flyout open={open} onClose={onClose} triggerRef={trigger} title={title} width={380} align="right" flush>
+    <Flyout open={open} onClose={onClose} triggerRef={trigger} title={title} width={width} align="left" flush>
       <Choices {...props} />
     </Flyout>
   );

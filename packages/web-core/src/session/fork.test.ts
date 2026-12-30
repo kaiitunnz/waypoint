@@ -102,6 +102,8 @@ describe("the messages a fork can start at", () => {
 describe("what a fork asks for", () => {
   it("sends nothing for everything, else its start and end", () => {
     expect(forkPoints("beginning", null, all)).toBeUndefined();
+    // "Nothing" takes no end, whatever the dialog still holds.
+    expect(forkPoints("nothing", { kind: "through", sequence: 9 }, all)).toEqual({ start: { kind: "nothing" } });
     expect(forkPoints("compaction", { kind: "compaction" }, all)).toEqual({ start: { kind: "compaction" }, end: { kind: "compaction" } });
     expect(forkPoints("summary", null, all, " the tests ")).toEqual({ start: { kind: "summary", focus: "the tests" } });
     expect(forkPoints("summary", null, { ...all, summary: { focus: false } }, "x")).toEqual({ start: { kind: "summary", focus: "" } });

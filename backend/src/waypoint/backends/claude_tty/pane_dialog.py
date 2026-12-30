@@ -711,11 +711,14 @@ def _unwrap_asks(lines: list[str]) -> list[str]:
     that opens one. What the dialog asks about is set apart from that block, and
     may hold the same words.
     """
-    options = _last_index(lines, _is_first_option)
-    if options is None:
+    if (opened := _last_index(lines, _ASK_OPENER_RE.match)) is None:
         return lines
-    end = _last_index(lines[:options], str.strip)
-    if end is None:
+    # The first option list under it: a later "1." is a label's or a message's.
+    options = _first_index(lines, _is_first_option, opened)
+    if (
+        options == len(lines)
+        or (end := _last_index(lines[:options], str.strip)) is None
+    ):
         return lines
     top = end
     while top and not _bounds_question(lines[top - 1]):
@@ -845,10 +848,18 @@ def _is_multiple_choice_tab(lines: list[str]) -> bool:
     )
 
 
-def _question_index(lines: list[str]) -> int | None:
-    # The live dialog is the lowest block, so a question quoted higher in the
-    # transcript must not be parsed in place of the real prompt.
-    return _last_index(lines, _QUESTION_RE.match)
+def _asked_index(lines: list[str], asks: Callable[[str], Any]) -> int | None:
+    """The row the dialog asks its question on: the lowest ``asks`` accepts, below
+    the rules that frame what it asks about, with no row under it opening another
+    question. None where the dialog's own isn't read whole, as a higher one is
+    then part of what it asks about, or of the transcript."""
+    if (asked := _last_index(lines, asks)) is None:
+        return None
+    if (framed := _last_index(lines, _is_dashed_rule)) is not None and asked < framed:
+        return None
+    if _first_index(lines, _ASK_OPENER_RE.match, asked + 1) < len(lines):
+        return None
+    return asked
 
 
 def _is_ruled_approval(lines: list[str]) -> bool:
@@ -860,7 +871,7 @@ def _is_ruled_approval(lines: list[str]) -> bool:
     The call's rules tell it from a question popup and from a startup prompt, and
     the last option must be "No": a question popup ends in its free-text row.
     """
-    if (question := _question_index(lines)) is None:
+    if (question := _asked_index(lines, _QUESTION_RE.match)) is None:
         return False
     top = _last_rule_index(lines[:question])
     if top is None or not any(map(_is_dashed_rule, lines[top + 1 : question])):
@@ -1055,7 +1066,7 @@ def parse_approval(screen: str) -> ApprovalDialog | None:
     if classify(screen) is not PaneScreen.APPROVAL:
         return None
     lines = _unwrap_asks(_active_region(screen.splitlines()))
-    if (question_idx := _question_index(lines)) is None:
+    if (question_idx := _asked_index(lines, _QUESTION_RE.match)) is None:
         return None
     match = _QUESTION_RE.match(lines[question_idx])
     assert match is not None
@@ -1172,7 +1183,7 @@ def parse_plan_dialog(screen: str) -> PlanDialog | None:
     if not _asks_plan(lines) and (title := _exit_plan_title(lines)) is not None:
         options = _numbered_run(_parse_wrapped_options(lines[title + 1 :]))
         return PlanDialog(options=options, plan_path=None, exit_only=True)
-    if (question_idx := _last_index(lines, _PLAN_QUESTION_RE.search)) is None:
+    if (question_idx := _asked_index(lines, _PLAN_QUESTION_RE.search)) is None:
         return None
 
     # Bound the option slice on the sub-hint that sits directly below the

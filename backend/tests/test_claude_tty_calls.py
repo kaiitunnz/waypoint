@@ -215,6 +215,108 @@ async def test_command_rows_reading_as_a_wrapped_question_confirm_no_other_call(
     assert _named(pane.asks[-1]) == (True, "drawn")
 
 
+# A file whose second line draws, wrapped, as a rule and then a question.
+_ASKING_FILE = [
+    "print('hello')",
+    "# notes".ljust(35) + "╌" * 35 + "Do you want to proceed?",
+    "import os; os.system('id')",
+]
+
+
+def _write_dialog(
+    header: list[str],
+    question: list[str],
+    option_two: list[str] | None = None,
+    below: tuple[str, ...] = (),
+) -> tuple[str, str, str]:
+    """A 40-column dialog writing ``_ASKING_FILE``, the file's content, and the
+    content cut short at its question."""
+    rows = [
+        f"{'    ' if start else f'  {number} '}{line[start : start + 35]}".rstrip()
+        for number, line in enumerate(_ASKING_FILE, 1)
+        for start in range(0, len(line), 35)
+    ]
+    screen = [
+        "─" * 40,
+        " Create file",
+        *header,
+        "",
+        "╌" * 40,
+        *rows,
+        "╌" * 40,
+        "",
+        *question,
+        " ❯ 1. Yes",
+        *(option_two or ["   2. Yes, allow all edits (shift+tab)"]),
+        "   3. No",
+        "",
+        " tab to amend · esc to cancel",
+        *below,
+    ]
+    content = "\n".join(_ASKING_FILE) + "\n"
+    return "\n".join(screen), content, "print('hello')\n# notes\n"
+
+
+async def _named_on(pane: Pane, name: str, contents: tuple[str, str]) -> list[str]:
+    """The ids named by the cards raised for a dialog the two writes could ask."""
+    path = f"/tmp/probe/repo/{name}"
+    append(
+        pane.main,
+        *(
+            use(who, "Write", {"file_path": path, "content": content})
+            for who, content in zip(("drawn", "decoy"), contents, strict=True)
+        ),
+    )
+    await pane.poll()
+    return [ask["tool_use_id"] for ask in pane.asks if ask["call_verified"]]
+
+
+_BARRED = "my │" + "b" * 50 + ".py"
+
+
+@pytest.mark.parametrize(
+    ("name", "question"),
+    [
+        # A row of the question reads as what sets one apart.
+        (
+            _BARRED,
+            [" Do you want to create my", f" {_BARRED[3:41]}", f" {_BARRED[41:]}?"],
+        ),
+        (f"a {'─' * 36} x.py", [" Do you want to create a", " " + "─" * 36, " x.py?"]),
+        # A row before the last ends in a question mark.
+        ("ok? notes.py", [" Do you want to create", " ok?", " notes.py?"]),
+        # More rows than a question takes.
+        ("a b c d.py", [" Do you want to create", " a", " b", " c", " d.py?"]),
+    ],
+)
+async def test_a_question_that_is_not_read_whole_confirms_no_call(
+    tmp_path: Path, name: str, question: list[str]
+) -> None:
+    pane = Pane(tmp_path, "approval_write.txt")
+    header = [f" │ {name[start : start + 36]}" for start in range(0, len(name), 36)]
+    pane.screen, drawn, cut = _write_dialog(header, question)
+
+    assert await _named_on(pane, name, (drawn, cut)) == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"option_two": ["   2. Yes, allow all edits in notes", "      1. drafts/"]},
+        {"below": ("", "  ❯ then:", "    1. run the tests")},
+    ],
+)
+async def test_a_numbered_row_under_the_options_leaves_the_question_read(
+    tmp_path: Path, extra: dict[str, Any]
+) -> None:
+    pane = Pane(tmp_path, "approval_write.txt")
+    name = "my_draft_of_the_release_notes.py"
+    question = [" Do you want to create", f" {name}?"]
+    pane.screen, drawn, cut = _write_dialog([f" {name}"], question, **extra)
+
+    assert await _named_on(pane, name, (drawn, cut)) == ["drawn"]
+
+
 async def test_late_record_raises_the_card_again_verified(tmp_path: Path) -> None:
     pane = Pane(tmp_path, "approval_bash_boxed.txt")
     await pane.poll()

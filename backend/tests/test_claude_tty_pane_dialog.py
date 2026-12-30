@@ -2107,6 +2107,30 @@ def test_a_file_name_that_opens_like_a_question_stays_in_the_question(
     assert dialog.question == "Do you want to overwrite " + "".join(name)
 
 
+def test_a_plan_question_wrapped_inside_its_sentence_is_not_taken_from_the_plan() -> (
+    None
+):
+    rule = "╌" * 60
+    screen = "\n".join(
+        [
+            "─" * 60,
+            "  Ready to code?",
+            rule,
+            "  Would you like to proceed?",
+            "  1. Yes, and use auto mode",
+            "  2. Yes, manually approve edits",
+            rule,
+            "  Claude has written up a plan and is ready. Would you like to",
+            "  proceed?",
+            "  ❯ 1. Yes, manually approve edits",
+            "    2. No",
+            "  shift+tab to approve with this feedback",
+        ]
+    )
+
+    assert parse_plan_dialog(screen) is None
+
+
 def test_labels_wrapped_to_a_word_still_tell_the_plan_options_apart() -> None:
     screen = "\n".join(
         [

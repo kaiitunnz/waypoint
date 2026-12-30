@@ -24,7 +24,12 @@ from waypointctl.paths import (
     waypoint_pid_path,
     waypoint_socket_path,
 )
-from waypointctl.process import remove_pid_file, running_pid, write_pid_file
+from waypointctl.process import (
+    is_service_running,
+    remove_pid_file,
+    running_pid,
+    write_pid_file,
+)
 from waypointctl.protocol import DaemonLog, DaemonRequest, DaemonResult
 from waypointctl.session_env import without_session_variables
 from waypointctl.stack import WaypointStack
@@ -215,7 +220,7 @@ class WaypointDaemonHandler(socketserver.StreamRequestHandler):
 
 def serve(home: Path) -> None:
     # What a re-exec starts from, so that it reads `.env` afresh.
-    launch_env = dict(os.environ)
+    launch_env = os.environ.copy()
     apply_dotenv(home)
     state_run_dir().mkdir(parents=True, exist_ok=True)
     state_log_dir().mkdir(parents=True, exist_ok=True)
@@ -278,8 +283,12 @@ def serve(home: Path) -> None:
 
 
 def _is_unreaped_child(pid: int) -> bool:
-    """Reap ``pid`` if it is a child that has exited. False once there is nothing
-    left to wait for."""
+    """Reap ``pid`` if it is a child whose service has stopped. False once there
+    is nothing left to wait for."""
+    # A group's leader reaped while a member runs makes the service read as
+    # stopped, though it may still hold its port.
+    if is_service_running(pid):
+        return True
     try:
         reaped, _ = os.waitpid(pid, os.WNOHANG)
     except ChildProcessError:

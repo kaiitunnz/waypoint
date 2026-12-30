@@ -10,12 +10,15 @@ files the values came from.
 
 import os
 from collections.abc import Mapping
+from typing import Self
 
 from waypoint.settings import Settings
 
-# The variables Waypoint reads its own credentials from, whatever is configured.
+# The password Waypoint signs people in with.
 PASSWORD_ENV = "WAYPOINT_PASSWORD"
+# A token the CLI takes in place of signing in.
 TOKEN_ENV = "WAYPOINT_TOKEN"
+# Where the Telegram bot token is read from unless a channel names another.
 TELEGRAM_TOKEN_ENV = "WAYPOINT_TELEGRAM_BOT_TOKEN"
 
 
@@ -24,10 +27,10 @@ class Credentials:
 
     def __init__(self, names: tuple[str, ...], values: Mapping[str, str]) -> None:
         self._names = names
-        self._values = dict(values)
+        self._values = values
 
     @classmethod
-    def capture(cls, settings: Settings) -> "Credentials":
+    def capture(cls, settings: Settings) -> Self:
         names = tuple(
             dict.fromkeys(
                 [

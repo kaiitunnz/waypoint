@@ -1,6 +1,6 @@
 """The variables a coding-agent session sets for its own shell.
 
-The stack outlives the session that starts or restarts it, so it is handed none
+The daemon outlives the session that starts or restarts it, so it is handed none
 of them.
 """
 
@@ -11,7 +11,13 @@ from pathlib import Path
 from waypointctl.config import load_stack_config, read_dotenv
 
 # Any of these says the caller is inside an agent's session.
-_MARKERS = ("WAYPOINT_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "OPENCODE")
+_MARKERS = (
+    "WAYPOINT_SESSION_ID",
+    "CLAUDECODE",
+    "CODEX_THREAD_ID",
+    "OPENCODE",
+    "OPENCODE_SESSION_ID",
+)
 
 SESSION_VARIABLES = frozenset(
     {
@@ -42,8 +48,14 @@ SESSION_VARIABLES = frozenset(
     }
 )
 
-# A top-level ``password:`` with a value, as ``waypoint.yaml`` writes it.
-_YAML_PASSWORD = re.compile(r"""^password:[ \t]+["']?([^"'#\s]+)""", re.MULTILINE)
+# A top-level ``password:`` as ``waypoint.yaml`` writes it: quoted, or plain.
+_YAML_PASSWORD = re.compile(
+    r"""^password:[ \t]+(?:"([^"\n]+)"|'([^'\n]+)'|([^"'#\s|>&*{\[]\S*))""",
+    re.MULTILINE,
+)
+# Plain scalars that read as no value.
+_YAML_NULLS = frozenset({"null", "Null", "NULL", "~"})
+# The backend's password where none is set.
 _DEFAULT_PASSWORD = "change-me"
 
 
@@ -66,4 +78,6 @@ def password_configured(home: Path, env: Mapping[str, str]) -> bool:
         found = _YAML_PASSWORD.search(config.read_text(encoding="utf-8"))
     except OSError:
         return False
-    return found is not None and found.group(1) != _DEFAULT_PASSWORD
+    if found is None or found[3] in _YAML_NULLS:
+        return False
+    return (found[1] or found[2] or found[3]) != _DEFAULT_PASSWORD

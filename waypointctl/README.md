@@ -225,18 +225,24 @@ onto new code, use `waypointctl daemon restart`.
 
 ### From inside an agent session
 
-The stack is handed none of a session's variables (`WAYPOINT_SESSION_ID`,
+The daemon is handed none of a session's variables (`WAYPOINT_SESSION_ID`,
 `CLAUDECODE`, `TMUX`, `VIRTUAL_ENV` and the like). `daemon restart` run inside a
 session asks the running daemon to re-execute itself: it starts again from the
 environment it was first started with, reads `.env` afresh and loads the
-installed code. The services keep running, as with any daemon restart. So a new
-export in a shell takes effect only through a `daemon restart` from that shell.
+installed code. The services keep running, as with any daemon restart. A
+variable exported in a session has no effect on the stack: set it in `.env`, or
+restart from a shell outside a session.
 
 `daemon start` inside a session, and `daemon restart` there with no daemon that
 can re-execute itself, start the daemon from the session's environment without
 those variables, which can still carry the session's other variables, such as an
-account profile's config directory. A session does not inherit the password, so
-these need `WAYPOINT_PASSWORD` in `.env` or a `password` in `waypoint.yaml`.
+account profile's config directory. Without a daemon, `start` and `restart`
+start the services from the calling shell's environment, session variables
+included.
+
+A session does not inherit the password or the bot and provider tokens. Keep
+tokens in `.env`, and the password there or in `waypoint.yaml`: a start from
+inside a session that would begin a backend is refused without one.
 
 ### Out-of-band remote control
 

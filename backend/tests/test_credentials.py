@@ -65,6 +65,8 @@ def test_an_agent_started_by_the_runtime_gets_none_of_them(tmp_path: Path) -> No
     assert command[0] == "env"
     for name in _NAMES:
         assert command[command.index(name) - 1] == "-u"
+    # And the windows opened in it later.
+    assert set(_NAMES) <= set(runtime.tmux._unset_env)
 
 
 def test_the_token_file_is_kept_valid(tmp_path: Path) -> None:

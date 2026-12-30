@@ -510,10 +510,15 @@ def daemon_restart(ctx: typer.Context) -> None:
         if inside_session(os.environ):
             if _reexec_daemon(home):
                 typer.echo("waypointd restarted")
+                typer.echo(
+                    "note: it kept the environment it was started with, not this "
+                    "session's; put settings in .env",
+                    err=True,
+                )
                 return
             # Checked before the old one stops, so a refusal leaves it running.
             try:
-                require_password_for_session_start(home, dict(os.environ))
+                require_password_for_session_start(home, os.environ)
             except DaemonUnavailableError as exc:
                 typer.echo(f"not restarting waypointd: {exc}", err=True)
                 raise typer.Exit(code=1) from exc
@@ -602,6 +607,15 @@ def _exit_with_result(result: DaemonResult) -> None:
 
 def _run_in_process(home: Path, command: str, args: list[str]) -> None:
     stack = WaypointStack(_load_config(home))
+    spawns = stack.select(args[0] if args else "all") or ()
+    # Checked before a restart stops anything.
+    if command in ("start", "restart") and stack.backend in spawns:
+        if inside_session(os.environ):
+            try:
+                require_password_for_session_start(home, os.environ)
+            except DaemonUnavailableError as exc:
+                typer.echo(f"not running {command}: {exc}", err=True)
+                raise typer.Exit(code=1) from exc
 
     def log(stream: str, line: str) -> None:
         typer.echo(line, err=(stream == "stderr"))

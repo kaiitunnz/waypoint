@@ -5,7 +5,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from waypointctl.paths import (
@@ -156,8 +156,8 @@ def live_daemon_pid() -> int | None:
     return pid if live else None
 
 
-def require_password_for_session_start(home: Path, env: dict[str, str]) -> None:
-    """A session does not inherit the password, so a daemon started from inside
+def require_password_for_session_start(home: Path, env: Mapping[str, str]) -> None:
+    """A session does not inherit the password, so a stack started from inside
     one must find it configured. Raises ``DaemonUnavailableError`` if not."""
     if not password_configured(home, without_session_variables(env)):
         raise DaemonUnavailableError(

@@ -151,6 +151,14 @@ class TelegramChannelConfig(BaseModel):
     # Strings so private and negative group/channel ids keep their exact form.
     chat_ids: list[str] = Field(default_factory=list)
 
+    @field_validator("bot_token_env")
+    @classmethod
+    def _validate_bot_token_env(cls, value: str) -> str:
+        # Panes start with the variable unset, which fails for what names none.
+        if not value or "=" in value:
+            raise ValueError("bot_token_env must name an environment variable")
+        return value
+
 
 # Channel-config dispatch registry. Adding WhatsApp/Slack later registers a
 # ``WhatsAppChannelConfig`` here and widens the ``channels`` annotation — the

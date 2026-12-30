@@ -2,6 +2,9 @@
 session's variables, and keeps the person's password."""
 
 import os
+import re
+import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,15 +22,17 @@ from typer.testing import CliRunner
 
 from waypointctl.cli import app
 from waypointctl.client import daemon_available, daemon_instance
+from waypointctl.daemon import _is_unreaped_child
 from waypointctl.paths import waypoint_pid_path
-from waypointctl.process import read_pid_file
-from waypointctl.session_env import password_configured
+from waypointctl.process import is_pid_running, is_service_running, read_pid_file
+from waypointctl.session_env import SESSION_VARIABLES, password_configured
 
 __all__ = ["state_dir"]
 
 _SESSION = {
     "WAYPOINT_SESSION_ID": "made-up",
     "CLAUDECODE": "1",
+    "OPENCODE_SESSION_ID": "made-up",
     "TMUX": "/tmp/made-up,1,0",
     "VIRTUAL_ENV": "/tmp/made-up-venv",
 }
@@ -71,6 +76,7 @@ def test_a_restart_from_a_session_re_executes_the_daemon(
         code, output = _restart(home, _SESSION)
 
         assert code == 0, output
+        assert "kept the environment it was started with" in output
         assert read_pid_file(waypoint_pid_path()) == before[0]
         assert daemon_instance(home) not in (None, before[1])
         env = _names_of(proc.pid)
@@ -132,6 +138,44 @@ def test_a_daemon_too_old_to_re_execute_is_left_running_without_a_password(
         _terminate(proc)
 
 
+@pytest.mark.parametrize("command", ["start", "restart"])
+def test_a_backend_is_not_begun_from_a_session_without_a_password(
+    state_dir: Path, command: str
+) -> None:
+    home = _make_home(state_dir)
+
+    result = CliRunner().invoke(
+        app, ["--home", str(home), command, "backend"], env=_SESSION
+    )
+
+    assert result.exit_code == 1, result.output
+    assert f"not running {command}: no password is configured" in result.output
+
+
+@_reads_environ
+def test_the_daemon_leaves_a_leader_unreaped_while_its_group_runs() -> None:
+    leader = subprocess.Popen(["sh", "-c", "sleep 30 & exit 0"], start_new_session=True)
+    try:
+        assert wait_until(lambda: not is_pid_running(leader.pid), timeout=10)
+
+        assert _is_unreaped_child(leader.pid)
+        assert is_service_running(leader.pid)
+    finally:
+        os.killpg(leader.pid, signal.SIGKILL)
+    assert wait_until(lambda: not _is_unreaped_child(leader.pid), timeout=10)
+
+
+def test_every_plugin_s_shell_variable_is_a_session_variable() -> None:
+    backends = Path(__file__).parents[2] / "backend" / "src" / "waypoint" / "backends"
+    declared = {
+        name
+        for plugin in backends.glob("*/plugin.py")
+        for name in re.findall(r'shell_session_env_var="(\w+)"', plugin.read_text())
+    }
+
+    assert declared and declared <= SESSION_VARIABLES
+
+
 @pytest.mark.parametrize(
     ("env", "dotenv", "config", "configured"),
     [
@@ -143,6 +187,12 @@ def test_a_daemon_too_old_to_re_execute_is_left_running_without_a_password(
         ({}, "", "# password: own\npassword:\n", False),
         ({}, "", "plugin_configs:\n  other:\n    password: nested\n", False),
         ({"WAYPOINT_PASSWORD": "change-me"}, "", "", False),
+        ({}, "", "password: null\n", False),
+        ({}, "", "password: ~\n", False),
+        ({}, "", "password: >-\n  folded\n", False),
+        ({}, "", "password: 'change-me'\n", False),
+        ({}, "", 'password: "#own"\n', True),
+        ({}, "", "password: own  # mine\n", True),
     ],
 )
 def test_where_a_password_of_one_s_own_is_found(

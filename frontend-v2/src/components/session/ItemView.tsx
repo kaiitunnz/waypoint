@@ -76,14 +76,14 @@ function Single({
   if (!structured) return <HeuristicCard event={event} />;
   switch (cardKindOf(event)) {
     case "user_message":
-      return <Bubble tone="user" first={first} text={event.text} ts={event.ts} attachments={attachmentSpecsFor(event)} />;
+      return <Bubble tone="user" first={first} text={event.text} ts={event.ts} sequence={event.sequence} attachments={attachmentSpecsFor(event)} />;
     case "ask_answer":
       return <AnswerCard event={event} first={first} />;
     case "user_shell":
       // The command as sent, until the agent's own record of it replaces it.
       return shell ? <ShellCard view={sentShellView(event, shell.note, !exited)} ts={event.ts} /> : null;
     case "agent_message":
-      return <Bubble tone="agent" first={first} text={event.text} ts={event.ts} attachments={attachmentSpecsFor(event)} />;
+      return <Bubble tone="agent" first={first} text={event.text} ts={event.ts} sequence={event.sequence} attachments={attachmentSpecsFor(event)} />;
     case "status":
       return <Bubble tone="agent" first={first} text={event.text} ts={event.ts} />;
     case "reasoning":

@@ -58,6 +58,7 @@ import { WorkspaceSheet } from "@/components/workspace/WorkspaceSheet";
 import { AttentionStack } from "./attention/AttentionStack";
 import { useSessionNotices } from "./attention/useSessionNotices";
 import { DensityToggle } from "./DensityToggle";
+import { MessageForkProvider } from "./fork/MessageFork";
 import { useNewSession } from "./newSession/useNewSession";
 import { panelToggle, type PanelControl } from "./PanelButton";
 import { screenMenus } from "./screenMenus";
@@ -512,28 +513,30 @@ export function SessionScreen({ id, initialView }: { id: string; initialView: Se
       menu={terminalMenu}
     />
   ) : (
-    <Transcript
-      turns={turns}
-      status={session?.status ?? null}
-      loading={stream.loading || rendered !== events}
-      hasOlder={shown.hasOlder}
-      loadingOlder={shown.loadingOlder}
-      onLoadOlder={stream.loadOlder}
-      hiddenCount={transcript.hiddenCount}
-      onShowAll={() => setDensity("full")}
-      jumps={shown.jumps}
-      onFollow={stream.setFollowing}
-      pending={optimistic.pending}
-      runningTurn={
-        busy
-          ? session && isSummarizing(rendered, session.status)
-            ? { word: "Summarizing", step: null, startedAt: turnStartedAt }
-            : { step, startedAt: turnStartedAt }
-          : null
-      }
-      reveal={reveal}
-      onRevealed={onRevealed}
-    />
+    <MessageForkProvider session={session} catalog={catalog} events={rendered}>
+      <Transcript
+        turns={turns}
+        status={session?.status ?? null}
+        loading={stream.loading || rendered !== events}
+        hasOlder={shown.hasOlder}
+        loadingOlder={shown.loadingOlder}
+        onLoadOlder={stream.loadOlder}
+        hiddenCount={transcript.hiddenCount}
+        onShowAll={() => setDensity("full")}
+        jumps={shown.jumps}
+        onFollow={stream.setFollowing}
+        pending={optimistic.pending}
+        runningTurn={
+          busy
+            ? session && isSummarizing(rendered, session.status)
+              ? { word: "Summarizing", step: null, startedAt: turnStartedAt }
+              : { step, startedAt: turnStartedAt }
+            : null
+        }
+        reveal={reveal}
+        onRevealed={onRevealed}
+      />
+    </MessageForkProvider>
   );
 
   // The explorer reads git and refreshes while something that shows it is on screen.

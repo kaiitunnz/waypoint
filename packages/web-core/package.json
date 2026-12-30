@@ -50,6 +50,7 @@
     "./sessionSections": "./src/sessionSections.ts",
     "./shellNav": "./src/shellNav.ts",
     "./store": "./src/store.ts",
+    "./swipe": "./src/swipe.ts",
     "./storedFlag": "./src/storedFlag.ts",
     "./switcher": "./src/switcher.ts",
     "./tailAnchor": "./src/tailAnchor.ts",

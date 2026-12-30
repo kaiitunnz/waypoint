@@ -1,5 +1,5 @@
 import { describeStep, type Step } from "../activity";
-import { attachmentSpecsFor } from "../attachments";
+import { attachmentSpecsFor, toolPictureName } from "../attachments";
 import { parseEvent, parseTaskNotification, readSummary, readToolName, toolFilePath, type EventDiffPreview } from "../events";
 import { isTodoListEvent, readTodoEntries, summarizeTodos, type TodoEntry } from "../todos";
 import type { AttachmentSpec, EventRecord } from "../types";
@@ -247,8 +247,6 @@ export interface CallView {
   reply: CallReply | null;
   diff: EventDiffPreview | null;
   attachments: AttachmentSpec[];
-  // The base name of the file a read or image view opened, which names the picture it returned.
-  openedFile: string | null;
 }
 
 // The output without the blank lines around it and with `\n` line ends.
@@ -440,7 +438,13 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
     : (shownPath ?? relativizeInText(preview, cwd));
   const stats = diff && isFileEditToolName(tool) ? diff : null;
 
+  // The file a read or image view opened names the picture it returned.
   const opened = category === "read" || tool === "ViewImage" ? openedPathForEvent(event) : null;
+  const openedFile = opened && splitPath(opened).base;
+  const attachments = [
+    ...(child.kind === "pair" ? toolPairAttachments(child.pair) : attachmentSpecsFor(child.event)),
+    ...outcome.attachments,
+  ];
   const description = category === "agent" ? filledText(subagentDescription(event)) : null;
 
   // A result alone, such as a spawned subagent's notice, is labelled by its text.
@@ -478,10 +482,6 @@ export function describeCall(child: LeafItem, cwd?: string | null): CallView | n
     prompt: request?.prompt ?? null,
     reply: outcome.reply,
     diff,
-    attachments: [
-      ...(child.kind === "pair" ? toolPairAttachments(child.pair) : attachmentSpecsFor(child.event)),
-      ...outcome.attachments,
-    ],
-    openedFile: opened === null ? null : splitPath(opened).base || null,
+    attachments: openedFile ? attachments.map((spec) => ({ ...spec, filename: toolPictureName(spec, openedFile) })) : attachments,
   };
 }

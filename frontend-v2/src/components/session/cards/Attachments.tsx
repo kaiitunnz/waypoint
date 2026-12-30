@@ -22,7 +22,7 @@ function AttachmentCard({ spec, url }: { spec: AttachmentSpec; url: string }) {
   );
 }
 
-// Cards for the files that are not pictures; `Pictures` draws those.
+// Cards for the files that are not pictures.
 export function Attachments({ specs }: { specs: AttachmentSpec[] }) {
   const { host, token, sessionId } = useSessionContext();
   if (specs.length === 0) return null;

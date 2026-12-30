@@ -32,9 +32,9 @@ describe("splitToolPictures", () => {
 describe("splitImages", () => {
   it("parts the images from the other files, keeping their order", () => {
     const spec = (id: string, kind: "image" | "file") => ({ id, filename: id, mime: "", size: 1, kind });
-    const { images, files } = splitImages([spec("a", "image"), spec("b", "file"), spec("c", "image")]);
+    const { images, others } = splitImages([spec("a", "image"), spec("b", "file"), spec("c", "image")]);
     expect(images.map((s) => s.id)).toEqual(["a", "c"]);
-    expect(files.map((s) => s.id)).toEqual(["b"]);
+    expect(others.map((s) => s.id)).toEqual(["b"]);
   });
 });
 
@@ -50,9 +50,9 @@ describe("toolPictureName", () => {
     expect(toolPictureName({ ...picture, filename: "image" }, "report.pdf")).toBe("report.pdf");
   });
 
-  it("is the picture's own name where no file was opened, or for a file the event names", () => {
-    expect(toolPictureName(picture, null)).toBe("image.jpeg");
+  it("is its own name for a file the event names, and for a returned file that is no picture", () => {
     expect(toolPictureName({ ...picture, origin: undefined, filename: "chart.png" }, "a.png")).toBe("chart.png");
+    expect(toolPictureName({ ...picture, kind: "file" as const, filename: "out.log" }, "a.png")).toBe("out.log");
   });
 });
 

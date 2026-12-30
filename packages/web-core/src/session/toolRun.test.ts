@@ -791,11 +791,14 @@ describe("describeCall pictures", () => {
     expect(only(read)?.title).toBe("Read");
   });
 
-  it("names a read or viewed file, which names its picture", () => {
-    expect(only(claudeCall("Read", { file_path: "/work/shots/a.png" }))?.openedFile).toBe("a.png");
-    expect(only(codexItem("tool_call", "ViewImage", "imageView", { path: "/a/shot.png" }, "/a/shot.png"))?.openedFile).toBe("shot.png");
-    expect(only(openCode("tool_call", "Read", { file_path: "/a/open.png" }, "Read({})"))?.openedFile).toBe("open.png");
+  it("names a picture after the file a read or image view opened", () => {
+    const picture = { id: "p", filename: "image.png", mime: "image/png", size: 1, kind: "image", origin: "tool_result" };
+    const returned = (tool: string) => ev(3, "tool_result", "", { item_id: "a", tool_name: tool, attachments: [picture] });
+    const names = (call: ReturnType<typeof ev>, tool: string) => only(call, returned(tool))?.attachments.map((spec) => spec.filename);
+    expect(names(claudeCall("Read", { file_path: "/work/shots/a.png" }), "Read")).toEqual(["a.png"]);
+    expect(names(codexItem("tool_call", "ViewImage", "imageView", { path: "/a/shot.png" }, "/a/shot.png"), "ViewImage")).toEqual(["shot.png"]);
+    expect(names(openCode("tool_call", "Read", { file_path: "/a/open.png" }, "Read({})"), "Read")).toEqual(["open.png"]);
     // A path that is only an argument of another tool names no picture.
-    expect(only(claudeCall("mcp__shot__take", { path: "/tmp" }))?.openedFile).toBeNull();
+    expect(names(claudeCall("mcp__shot__take", { path: "/tmp" }), "mcp__shot__take")).toEqual(["image.png"]);
   });
 });

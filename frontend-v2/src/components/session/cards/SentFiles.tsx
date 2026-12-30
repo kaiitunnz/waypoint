@@ -19,13 +19,12 @@ import styles from "./SentFiles.module.css";
 // The narrowest the line of a caption and its time is, under a narrow picture.
 const LINE_WIDTH = 270;
 
-// Files an agent sent. With a picture among them there is no card: the pictures, the other files,
-// then the caption and time.
+// Files an agent sent. With a picture among them there is no card.
 export function SentFiles({ event }: { event: EventRecord }) {
   const { openFiles } = useSessionContext();
   const phone = usePhoneLayout();
   const specs = attachmentSpecsFor(event);
-  const { images, files: others } = splitImages(specs);
+  const { images, others } = splitImages(specs);
   const { files, caption } = sendUserFileInput(event);
   const count = specs.length || files.length;
   const sent = `Sent you ${count} file${count === 1 ? "" : "s"}`;

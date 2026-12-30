@@ -59,7 +59,6 @@
   object-position: center;
 }
 
-/* The mark of a picture still loading, or one that will not. */
 .state {
   position: absolute;
   inset: 0;

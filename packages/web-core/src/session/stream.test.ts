@@ -151,9 +151,9 @@ describe("streamReducer", () => {
   it("counts each time the socket opens", () => {
     const open = { type: "connection", connection: "open" } as const;
     const lost = { type: "connection", connection: "reconnecting" } as const;
-    expect(run(open).opens).toBe(1);
-    expect(run(open, lost).opens).toBe(1);
-    expect(run(open, lost, open).opens).toBe(2);
+    expect(run(open).socketOpens).toBe(1);
+    expect(run(open, lost).socketOpens).toBe(1);
+    expect(run(open, lost, open).socketOpens).toBe(2);
   });
 
   it("tracks the connection and errors, and resets", () => {

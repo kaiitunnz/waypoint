@@ -15,19 +15,17 @@ export function splitToolPictures(specs: AttachmentSpec[]): { files: AttachmentS
   };
 }
 
-// An event's images, which the transcript draws as pictures, and its other files.
-export function splitImages(specs: readonly AttachmentSpec[]): { images: AttachmentSpec[]; files: AttachmentSpec[] } {
+export function splitImages(specs: readonly AttachmentSpec[]): { images: AttachmentSpec[]; others: AttachmentSpec[] } {
   return {
     images: specs.filter((spec) => spec.kind === "image"),
-    files: specs.filter((spec) => spec.kind !== "image"),
+    others: specs.filter((spec) => spec.kind !== "image"),
   };
 }
 
-// The name of a picture a call returned: that of the file the call opened, where there is one. A file
-// that is not a picture itself, such as a notebook, takes the picture's extension too, so that a
-// download of it opens.
-export function toolPictureName(spec: AttachmentSpec, openedFile: string | null): string {
-  if (spec.origin !== "tool_result" || !openedFile) return spec.filename;
+// What a picture a call returned is called: the file the call opened, with the picture's own extension
+// added where that file is not a picture, such as a notebook, so that a download opens.
+export function toolPictureName(spec: AttachmentSpec, openedFile: string): string {
+  if (spec.origin !== "tool_result" || spec.kind !== "image") return spec.filename;
   if (isImagePath(openedFile)) return openedFile;
   const dot = spec.filename.lastIndexOf(".");
   return dot < 0 ? openedFile : `${openedFile}${spec.filename.slice(dot)}`;

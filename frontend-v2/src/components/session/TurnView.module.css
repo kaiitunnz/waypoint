@@ -10,8 +10,8 @@
   align-items: flex-end;
 }
 
-/* A message with pictures stands 12px from its neighbours, twice the space inside it, so that what is
-   said with a picture reads as its own. */
+/* With the group's 3px gap, a message with pictures stands 12px from its neighbours, twice the space
+   inside it. */
 .group > * + [data-pictures],
 .group > [data-pictures] + * {
   margin-top: 9px;

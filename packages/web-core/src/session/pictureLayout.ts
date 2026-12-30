@@ -1,10 +1,11 @@
-// The size of each picture in the transcript, from its size and where it stands. Everything here is
-// known before the picture loads, so its place is right in the first paint.
+// How large each transcript picture is drawn. Only its recorded size and its place are needed, so a
+// box is right before the picture loads.
 
 import type { ThumbnailSize } from "../api";
 import { pictureSize, TALL_RATIO, WIDE_RATIO, type Size } from "../pictures";
 
-// Where a picture stands: sent by an agent, attached by the human, or opened by an agent in a tool call.
+// Where a picture stands: sent by an agent, attached by the human, or ("tool") under a tool call or
+// inside a card.
 export type PicturePlace = "agent" | "user" | "tool";
 
 export const PICTURE_GAP = 6;
@@ -13,14 +14,14 @@ const PICTURE_TILE = 72;
 // No box is narrower or lower: a touch target.
 const BOX_MIN = 44;
 const GRID_SHOWN = 9;
-// The side of the square a picture of unknown size stands in, where its place allows. Alone it shows
-// whole there; in a grid its square is cut like its neighbours'.
+// The side of the square a lone picture of unknown size stands in, where its place allows.
 const UNKNOWN_SIDE = 240;
 const THUMBNAIL_SIZES: readonly ThumbnailSize[] = [256, 640, 1280];
 
 export interface PictureRoom {
-  // The tallest and widest a single picture stands, in CSS px.
+  // The tallest a single picture stands, in CSS px.
   maxHeight: number;
+  // The widest a single picture stands, in CSS px.
   maxWidth: number;
   // The largest side of a square in a grid.
   gridSide: number;
@@ -40,8 +41,8 @@ export function pictureRoom(place: PicturePlace, phone: boolean): PictureRoom {
   }
 }
 
+// A lone picture's box, in CSS px. It shrinks with a narrower column, keeping its ratio.
 export interface PictureBox {
-  // The box in CSS px. It shrinks with a narrower column, keeping its ratio.
   width: number;
   height: number;
   // The picture in the middle of the box, as shares of it: under 1 along a side where it is smaller.
@@ -58,10 +59,9 @@ function shownPart({ width, height }: Size): Size {
 // The box of a picture that stands alone. It is never enlarged, never past its place's height or width.
 export function pictureBox(natural: Size | null, place: PicturePlace, phone: boolean): PictureBox {
   const { maxHeight, maxWidth } = pictureRoom(place, phone);
-  const whole = { width: 1, height: 1 };
   if (!natural) {
     const side = Math.min(UNKNOWN_SIDE, maxHeight);
-    return { width: side, height: side, image: whole, cut: false };
+    return { width: side, height: side, image: { width: 1, height: 1 }, cut: false };
   }
   const part = shownPart(natural);
   const scale = Math.min(1, maxHeight / part.height, maxWidth / part.width);
@@ -79,11 +79,13 @@ export function pictureBox(natural: Size | null, place: PicturePlace, phone: boo
 
 export interface PictureGrid {
   columns: 2 | 3;
-  // How many pictures have a square, and how many more the last square stands for.
+  // How many pictures have a square.
   shown: number;
+  // How many more pictures the last square stands for.
   more: number;
-  // A square's largest side and the grid's largest width, in CSS px.
+  // A square's largest side, in CSS px.
   side: number;
+  // The grid's largest width, in CSS px.
   width: number;
   // In the human's grid, which is right-aligned: the picture that starts a short last row, and its
   // column counted from 1. Null where every row is full or the grid is left-aligned.
@@ -106,7 +108,7 @@ export function pictureGrid(count: number, place: PicturePlace, phone: boolean):
   };
 }
 
-// How wide what a message's pictures stand in is, one's box or the grid of several, in CSS px.
+// The width of a message's picture box or grid, in CSS px.
 export function picturesWidth(pictures: readonly { width?: number | null; height?: number | null }[], place: PicturePlace, phone: boolean): number {
   return pictures.length === 1 ? pictureBox(pictureSize(pictures[0]), place, phone).width : pictureGrid(pictures.length, place, phone).width;
 }
@@ -117,16 +119,7 @@ export function picturesWidth(pictures: readonly { width?: number | null; height
 export function thumbnailSize(cover: Size, natural: Size | null, density: number): ThumbnailSize {
   const part = natural ? shownPart(natural) : null;
   const ratio = part ? part.width / part.height : WIDE_RATIO;
-  return smallestThumbnail(density * Math.max(cover.width * Math.max(1, 1 / ratio), cover.height * Math.max(1, ratio)));
-}
-
-// The smallest thumbnail that stays sharp drawn whole in a square of `side` CSS px, whatever its shape:
-// its longest side is the one the square holds.
-export function wholeThumbnailSize(side: number, density: number): ThumbnailSize {
-  return smallestThumbnail(density * side);
-}
-
-// Rounding must not take a picture that a thumbnail just covers to the next one.
-function smallestThumbnail(longest: number): ThumbnailSize {
+  const longest = density * Math.max(cover.width * Math.max(1, 1 / ratio), cover.height * Math.max(1, ratio));
+  // Rounding must not take a box that a thumbnail just covers to the next one.
   return THUMBNAIL_SIZES.find((size) => size >= longest - 0.5) ?? 1280;
 }

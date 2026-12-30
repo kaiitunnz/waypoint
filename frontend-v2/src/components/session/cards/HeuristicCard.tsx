@@ -10,7 +10,7 @@ import { Pictures } from "./Pictures";
 
 // An event of a kind with no card of its own, such as raw terminal output.
 export function HeuristicCard({ event }: { event: EventRecord }) {
-  const { images, files } = splitImages(attachmentSpecsFor(event));
+  const { images, others } = splitImages(attachmentSpecsFor(event));
   return (
     <div className={styles.card}>
       <div className={styles.head}>
@@ -24,7 +24,7 @@ export function HeuristicCard({ event }: { event: EventRecord }) {
           <Pictures specs={images} place="tool" />
         </div>
       ) : null}
-      <Attachments specs={files} />
+      <Attachments specs={others} />
     </div>
   );
 }

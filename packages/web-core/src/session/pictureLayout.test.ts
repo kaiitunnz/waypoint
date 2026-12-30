@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Size } from "../pictures";
-import { pictureBox, pictureGrid, pictureRoom, picturesWidth, thumbnailSize, wholeThumbnailSize, type PicturePlace } from "./pictureLayout";
+import { pictureBox, pictureGrid, pictureRoom, thumbnailSize, type PicturePlace } from "./pictureLayout";
 
 const PLACES: PicturePlace[] = ["agent", "user", "tool"];
 const DEVICES = [true, false];
@@ -164,16 +164,6 @@ describe("a grid", () => {
   });
 });
 
-describe("the width of a message's pictures", () => {
-  it("is one picture's box, or the grid of several", () => {
-    const shot = { width: 1440, height: 900 };
-    expect(picturesWidth([shot], "agent", true)).toBe(pictureBox(shot, "agent", true).width);
-    expect(picturesWidth([{ width: null, height: null }], "agent", false)).toBe(240);
-    expect(picturesWidth([shot, shot], "agent", true)).toBe(pictureGrid(2, "agent", true).width);
-    expect(picturesWidth(Array.from({ length: 12 }, () => shot), "user", false)).toBe(pictureGrid(12, "user", false).width);
-  });
-});
-
 describe("the thumbnail asked for", () => {
   it("is the smallest that covers the box on the screen", () => {
     expect(thumbnailSize(size(72, 72), size(48, 48), 3)).toBe(256);
@@ -199,13 +189,6 @@ describe("the thumbnail asked for", () => {
     expect(thumbnailSize(size(114, 114), null, 1)).toBe(640);
     expect(thumbnailSize(size(80, 80), null, 1)).toBe(640);
     expect(thumbnailSize(size(72, 72), null, 1)).toBe(640);
-  });
-
-  it("asks only for the square's own pixels for a picture shown whole in it", () => {
-    expect(wholeThumbnailSize(240, 1)).toBe(256);
-    expect(wholeThumbnailSize(240, 2)).toBe(640);
-    expect(wholeThumbnailSize(240, 3)).toBe(1280);
-    expect(wholeThumbnailSize(120, 2)).toBe(256);
   });
 
   it("is at most the largest there is", () => {

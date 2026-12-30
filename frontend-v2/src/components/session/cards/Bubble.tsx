@@ -26,16 +26,16 @@ interface BubbleProps {
 }
 
 // A message. The time and copy button sit inside its bubble, on the last line when it
-// fits; otherwise on a row of their own. Its pictures stand outside the bubble, above
-// it for the human's; with nothing else to say, only the time goes with them.
+// fits; otherwise on a row of their own. Its pictures stand outside the bubble, above the
+// human's and below an agent's; with nothing else to say, only the time goes with them.
 export function Bubble({ tone, first, text, ts, copy, attachments = [], pending, children }: BubbleProps) {
-  const { images, files } = splitImages(attachments);
-  const spare = files.length > 0 || children !== undefined;
+  const { images, others } = splitImages(attachments);
+  const spare = others.length > 0 || children !== undefined;
   const bubble = (
     <div className={cx(styles.bub, tone === "user" && styles.user, first && styles.first, pending && images.length === 0 && styles.pending)}>
       {text !== undefined ? <Markdown text={text} reserve={!spare} /> : null}
       {children}
-      <Attachments specs={files} />
+      <Attachments specs={others} />
       {spare ? <div className={styles.row} /> : null}
       <span className={styles.meta}>
         <EventTime ts={ts} />

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { splitImages } from "@waypoint/web-core/attachments";
 import type { TaskNotificationView } from "@waypoint/web-core/events";
 import { useReportPreview } from "@waypoint/web-core/hooks/useReportPreview";
 import {
@@ -9,7 +10,6 @@ import {
   taskNoteTitle,
   taskStatusLamp,
 } from "@waypoint/web-core/session/taskNotificationView";
-import { splitImages } from "@waypoint/web-core/attachments";
 import { taskNoteBody, taskNoteReport, type ReportPreviewState } from "@waypoint/web-core/session/taskNoteBody";
 import type { EventRecord } from "@waypoint/web-core/types";
 
@@ -49,7 +49,7 @@ export function TaskNote({ view, event }: { view: TaskNotificationView; event: E
   const lamp = taskStatusLamp(view);
   const report = taskNoteReport(view, event);
   const { specs, reportSpec, inlineReports } = report;
-  const { images, files } = splitImages(specs);
+  const { images, others } = splitImages(specs);
   const previewState = useReportPreview(credentials, reportSpec, open);
   const { usageParts, unavailable, hasBody, showLinks, supersedes, cutCaption } = taskNoteBody(view, report, previewState);
 
@@ -114,7 +114,7 @@ export function TaskNote({ view, event }: { view: TaskNotificationView; event: E
               {showLinks ? (
                 <>
                   <Pictures specs={images} place="tool" />
-                  <Attachments specs={files} />
+                  <Attachments specs={others} />
                 </>
               ) : null}
             </div>

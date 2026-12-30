@@ -21,7 +21,7 @@
   opacity: 0.6;
 }
 
-/* A message with pictures. It spans the column, so a picture's share of it has a width to be of. */
+/* A message with pictures. It spans the column, as a picture's width is a share of it. */
 .stack {
   display: flex;
   flex-direction: column;

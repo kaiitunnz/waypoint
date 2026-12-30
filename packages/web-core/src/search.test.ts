@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { matchesQuery, parseQuery } from "./search";
+import { matchesQuery, parseQuery, searchFieldName } from "./search";
 
 describe("parseQuery", () => {
   it("returns no groups for an empty or blank query", () => {
@@ -30,6 +30,7 @@ describe("parseQuery", () => {
   });
 
   it("reads a name every object has as a field no session has", () => {
+    expect(searchFieldName("constructor")).toBe("constructor");
     for (const query of ["constructor:function", "__proto__:object"]) {
       expect(matchesQuery({ title: "x" }, parseQuery(query), ["title"])).toBe(false);
     }

@@ -58,6 +58,11 @@ const strings = (value: unknown): string[] => {
 
 const HIDDEN_WARNING = "Hidden or direction-changing characters";
 
+// What the agent's own prompt says besides the call, such as why it asks. `request` is
+// the event's metadata or a pending ask's approval.
+export const dialogNotes = (request: { dialog_notes?: unknown } | undefined): string[] =>
+  strings(request?.dialog_notes);
+
 // ─── The view ───
 
 // A request that carries its command beside its title shows the command. So does one
@@ -75,6 +80,8 @@ const ENVELOPE = new Set([
   "approval",
   "approval_id",
   "call_verified",
+  // Shown among the warnings.
+  "dialog_notes",
   "dialog_signature",
   "diff_preview",
   "interaction",
@@ -122,18 +129,23 @@ function requestWarnings(metadata: Record<string, unknown> | undefined, cwd: str
     ["Different working directory", isSet(input.isolation) || elsewhere],
     [HIDDEN_WARNING, returns || strings(metadata).some(misleads)],
   ];
-  return checks.filter(([, applies]) => applies).map(([warning]) => warning);
+  return [...checks.filter(([, applies]) => applies).map(([warning]) => warning), ...dialogNotes(metadata)];
 }
 
 // ─── Title ───
 
-// The summary, where it may title the request: a verified call that asks for nothing
-// beyond itself and holds no text that reads other than it is. `metadata` is the
-// request event's, or a pending ask's approval.
-export function titlingSummary(metadata: Record<string, unknown> | undefined, cwd: string): string | null {
+// The call's summary, where nothing in the request speaks against it: it asks for
+// nothing beyond itself and holds no text that reads other than it is.
+function plainSummary(metadata: Record<string, unknown> | undefined, cwd: string): string | null {
   const summary = metadata?.summary;
-  if (typeof summary !== "string" || !summary || metadata?.call_verified === false) return null;
+  if (typeof summary !== "string" || !summary) return null;
   return requestWarnings(metadata, cwd).length === 0 ? summary : null;
+}
+
+// The summary, where it may title a request listed away from its session: a verified
+// call's. `metadata` is the request event's, or a pending ask's approval.
+export function titlingSummary(metadata: Record<string, unknown> | undefined, cwd: string): string | null {
+  return metadata?.call_verified === false ? null : plainSummary(metadata, cwd);
 }
 
 // A pending approval as the session's dock shows it.
@@ -148,8 +160,10 @@ export interface ApprovalCardView {
 const undescribed = (body: ApprovalBody): ApprovalBody =>
   body.kind === "task" || body.kind === "command" ? { ...body, description: "" } : body;
 
+// The session's card says by `cardWarnings` when its call is not verified, so the
+// call's summary titles it either way.
 export function approvalCard(event: EventRecord, cwd: string): ApprovalCardView {
-  const summary = titlingSummary(event.metadata, cwd);
+  const summary = plainSummary(event.metadata, cwd);
   if (summary !== null) {
     const body = requestedBody(event, true);
     const agentType = body.kind === "task" ? subagentKind(asRecord(event.metadata?.tool_input)) : null;
@@ -251,13 +265,27 @@ const UNVERIFIED = "This call can't be verified from here";
 export const unconfirmedScreenDialog = (request: { call_verified?: unknown } | undefined, fromScreen: boolean) =>
   fromScreen && request?.call_verified !== true;
 
+// The notes, and a warning where one holds text that reads other than it is.
+const noteWarnings = (request: { dialog_notes?: unknown } | undefined): string[] => {
+  const notes = dialogNotes(request);
+  return notes.some(misleads) ? [...notes, HIDDEN_WARNING] : notes;
+};
+
+// What the session's own card warns of: that the call is not verified, and the agent's
+// notes. `fromScreen` is as for `unconfirmedScreenDialog`.
+export function cardWarnings(request: EventRecord, fromScreen: boolean): string[] {
+  const unverified = unconfirmedScreenDialog(request.metadata, fromScreen) ? [UNVERIFIED] : [];
+  return [...unverified, ...noteWarnings(request.metadata)];
+}
+
 // A pending request as read from its transcript.
 export function shownRequest(request: EventRecord, session: AskSession): ShownRequest {
   const summary = titlingSummary(request.metadata, session.cwd);
   const body = requestedBody(request, summary !== null);
   const fields = requestFields(request);
   if (unconfirmedScreenDialog(request.metadata, session.fromScreen)) {
-    return { body, summary, fields, warnings: [UNVERIFIED], unverified: true, whole: false, lockNote: null };
+    const warnings = [UNVERIFIED, ...noteWarnings(request.metadata)];
+    return { body, summary, fields, warnings, unverified: true, whole: false, lockNote: null };
   }
   const lockNote = lockReason(body, asRecord(request.metadata?.tool_input), readToolName(request));
   return {

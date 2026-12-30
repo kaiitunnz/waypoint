@@ -7,6 +7,7 @@ import { subagentKind } from "./session/toolPresentation";
 import type { ShownTitle } from "./session/summary";
 import {
   shownPlan,
+  dialogNotes,
   shownRequest,
   titlingSummary,
   unconfirmedScreenDialog,
@@ -217,12 +218,13 @@ const INLINE_INPUT = new Set(["command", "description", "timeout", "run_in_backg
 const PLAIN_COMMAND = /^[\x20-\x7e\n\t]*$/;
 
 // The command a row or card takes a decision on, or null: a shell call whose input the
-// ask carries whole, with nothing else of consequence, and whose command lists whole.
+// ask carries whole, with nothing else of consequence and no note from the agent's
+// prompt, and whose command lists whole.
 // `fromScreen` is `readsDialogsFromScreen` of the ask's session.
 export function inlineCommand(ask: PendingAsk, fromScreen: boolean): string | null {
   if (ask.kind !== "approval" || unconfirmedScreenDialog(ask.approval, fromScreen)) return null;
   const { tool_name: tool, tool_input: input, tool_input_truncated: cut } = ask.approval;
-  if (normalizeToolName(tool) !== "Bash" || !input || cut) return null;
+  if (normalizeToolName(tool) !== "Bash" || !input || cut || dialogNotes(ask.approval).length > 0) return null;
   if (!Object.keys(input).every((key) => INLINE_INPUT.has(key))) return null;
   const { command } = input;
   if (typeof command !== "string" || command.trim() === "" || !PLAIN_COMMAND.test(command)) return null;

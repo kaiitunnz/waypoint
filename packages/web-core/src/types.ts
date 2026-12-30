@@ -748,6 +748,8 @@ export interface PendingAskApproval {
   call_verified?: boolean | null;
   // The agent's description of the call.
   summary?: string | null;
+  // What the agent's prompt says besides the call, such as why it asks.
+  dialog_notes?: string[] | null;
 }
 
 // `approve` answers through /approve with approval_id = plan_id; `approve_plan`

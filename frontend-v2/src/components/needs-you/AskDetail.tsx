@@ -18,6 +18,7 @@ import type { PendingApprovalAsk, PendingAsk, PendingPlanAsk, PendingQuestionAsk
 import { ApprovalBody } from "@/components/session/attention/ApprovalBody";
 import { AskFormView } from "@/components/session/attention/AskForm";
 import { DecisionCard } from "@/components/session/attention/DecisionCard";
+import { RequestWarnings } from "@/components/session/attention/RequestWarnings";
 import { AskControllerProvider, SessionContextProvider } from "@/components/session/SessionContext";
 import { useAskLocks } from "@/components/sessions/AskLocks";
 import { SourceLine } from "@/components/sessions/SourceLine";
@@ -142,11 +143,7 @@ function RequestDetail({ ask, session, agent }: RequestDetailProps) {
       >
         {shown ? (
           <>
-            {shown.warnings.map((warning) => (
-              <p key={warning} className={styles.warn}>
-                {warning}
-              </p>
-            ))}
+            <RequestWarnings warnings={shown.warnings} />
             {view ? <ApprovalBody body={view} whole /> : null}
             <RequestFields fields={shown.fields} />
             {shown.lockNote ? <p className={styles.note}>{shown.lockNote}</p> : null}

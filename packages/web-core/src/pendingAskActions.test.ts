@@ -217,6 +217,11 @@ describe("deciding outside the detail", () => {
 
   it("decides a screen request whose call is confirmed, and locks it as any other", () => {
     expect(inlineCommand(read(true), true)).toBe("ls");
+    const noted = read(true);
+    noted.approval.dialog_notes = ["a.txt is a sensitive file"];
+    expect(inlineCommand(noted, true)).toBeNull();
+    noted.approval.dialog_notes = [];
+    expect(inlineCommand(noted, true)).toBe("ls");
     for (const extra of [{ dangerouslyDisableSandbox: true }, { workdir: "/etc" }, { command: "ls \u202e" }]) {
       expect([extra, inlineCommand(read(true, extra), true)]).toEqual([extra, null]);
     }

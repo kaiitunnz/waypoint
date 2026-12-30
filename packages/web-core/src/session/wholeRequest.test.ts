@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ev } from "../test-helpers";
 import type { EventRecord } from "../types";
-import { approvalCard, requestText, shownRequest, titlingSummary } from "./wholeRequest";
+import { approvalCard, cardWarnings, requestText, shownRequest, titlingSummary } from "./wholeRequest";
 
 const ownInput = { cwd: "/w", fromScreen: false };
 const screen = { cwd: "/w", fromScreen: true };
@@ -323,9 +323,10 @@ describe("the summary that titles an approval", () => {
     expect(approvalCard(approve("Bash", bash), "/w")).toMatchObject({ title: { text: "Approve Bash command", marked: false }, agentType: null });
   });
 
-  it("gives way for an unverified call, with the agent's words nowhere in the title", () => {
-    const card = approvalCard(described("Bash", bash, "Run the tests", { call_verified: false }), "/w");
-    expect(card.title).toEqual({ text: "Approve Bash command", marked: false });
+  it("titles an unverified call's card in its session, and no list", () => {
+    const request = described("Bash", bash, "Run the tests", { call_verified: false });
+    expect(approvalCard(request, "/w").title).toEqual({ text: "Run the tests", marked: true });
+    expect(titlingSummary(request.metadata, "/w")).toBeNull();
   });
 
   it.each([
@@ -374,5 +375,38 @@ describe("the summary that titles an approval", () => {
 
   it("keeps the summary out of the request's listed fields", () => {
     expect(shownRequest(described("Bash", bash, "Run the tests"), ownInput).fields).not.toHaveProperty("summary");
+  });
+});
+
+describe("what the agent's prompt says besides the call", () => {
+  const note = "a.txt resolves through a symlink to /etc/a.txt";
+  const unverified = "This call can't be verified from here";
+  const hidden = "Hidden or direction-changing characters";
+  const bash = { command: "echo hello > a.txt" };
+  const noted = (extra: Record<string, unknown> = {}) =>
+    approve("Bash", bash, { call_verified: true, dialog_notes: [note], summary: "Say hello", ...extra });
+
+  it("is a warning, and not one of the request's fields", () => {
+    const shown = shownRequest(noted(), screen);
+    expect(shown).toMatchObject({ unverified: false, whole: true, warnings: [note], summary: null });
+    expect(shown.fields).not.toHaveProperty("dialog_notes");
+    expect(titlingSummary(noted().metadata, "/w")).toBeNull();
+  });
+
+  it("is kept where the call is not verified", () => {
+    expect(shownRequest(noted({ call_verified: false }), screen).warnings).toEqual([unverified, note]);
+    expect(cardWarnings(noted({ call_verified: false }), true)).toEqual([unverified, note]);
+  });
+
+  it("is all the session's own card warns of where the call is verified", () => {
+    expect(cardWarnings(noted(), true)).toEqual([note]);
+    expect(cardWarnings(approve("Bash", bash, { call_verified: true }), true)).toEqual([]);
+    expect(cardWarnings(approve("Bash", bash), false)).toEqual([]);
+  });
+
+  it("is checked for hidden characters", () => {
+    const spoofed = noted({ dialog_notes: ["a\u202etxt.exe is a sensitive file"] });
+    expect(shownRequest(spoofed, screen).warnings).toContain(hidden);
+    expect(cardWarnings(spoofed, true)).toContain(hidden);
   });
 });

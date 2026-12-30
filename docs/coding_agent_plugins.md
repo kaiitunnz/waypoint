@@ -1301,11 +1301,17 @@ The workspace explorer never serves `.waypoint-private`. A launch keeps at most
 once the input box has stayed empty for about 5 seconds after it, or when the
 pane stops. The box counts only while it is the session's own and nothing over it
 is a request, drawn there or still on its way: a message being typed or just
-cleared, and the agents view (`←`), prove nothing. Another dialog following a
-request removes nothing, so one answered at the terminal, by a person's own hook
-or while no call was named can stay until the box has next been empty for those
-seconds, and while it stays no other request of its tool is confirmed. The folder
-is removed when the session is terminated or deleted. A request that cannot be
+cleared, and the agents view (`←`), prove nothing. Nor does the box answer a
+request while the transcript of the thread that asked shows a call of its tool
+without a result, or cannot be read; a subagent's, which can record a call late,
+has to show a result since the request too. A background subagent's dialog is
+drawn only once every permission hook has finished, so its request can wait with
+nothing on screen. Another dialog following a request removes nothing. One
+answered at the terminal, by a person's own hook or while no call was named can
+so stay until the box has next been empty for those seconds, longer while a call
+of its tool runs, and until the launch ends where the subagent was stopped, and
+while it stays no other request of its tool is confirmed. The folder is removed
+when the session is terminated or deleted. A request that cannot be
 read whole is left out together with the rest, and the transcript stands alone,
 as it does while the folder holds 16, since an older one may be gone. A
 `PreToolUse` hook that rewrites a call leaves the transcript and the request

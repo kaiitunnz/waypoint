@@ -1,15 +1,15 @@
 "use client";
 
-import { useRef, useState, type CSSProperties } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { attachmentThumbnailUrl, attachmentUrl } from "@waypoint/web-core/api";
-import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
-import { attachmentPictures, pictureSize, type Size } from "@waypoint/web-core/pictures";
-import { boxLimit, gridLimit, PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PictureBox, type PicturePlace, type WidthLimit } from "@waypoint/web-core/session/pictureLayout";
+import { attachmentPictures, pictureSize, type Picture, type PictureSpec, type Size } from "@waypoint/web-core/pictures";
+import { boxLimit, gridLimit, PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PictureBox, type PictureGrid, type PicturePlace, type WidthLimit } from "@waypoint/web-core/session/pictureLayout";
 import { previewRound, type PreviewRound } from "@waypoint/web-core/session/picturePreview";
 import type { AttachmentSpec } from "@waypoint/web-core/types";
 
 import { Icon } from "@/components/ui/Icon";
+import { inPlaceLinkProps } from "@/components/ui/overlayTrigger";
 import { pictureTriggerProps, useOpenPictures } from "@/components/viewer/PictureViewerProvider";
 import { cx } from "@/lib/cx";
 import { usePhoneLayout } from "@/lib/layout";
@@ -25,6 +25,9 @@ type Frame = { box: PictureBox } | { side: number; more: number };
 export function limitedWidth({ px, windows, plus }: WidthLimit): string {
   return `min(${px}px, calc(var(--window-height) * ${windows} + ${plus}px))`;
 }
+
+// A width limit as a CSS length no more than `share` of the column.
+const widest = (limit: WidthLimit, share: number) => `min(${limitedWidth(limit)}, ${share * 100}%)`;
 
 // The mark of a picture still loading, or one that will not.
 function Mark({ name }: { name: "image" | "image-off" }) {
@@ -55,7 +58,9 @@ function centred(max: Size): CSSProperties {
 }
 
 interface PictureLinkProps {
-  spec: AttachmentSpec;
+  spec: PictureSpec;
+  // The session that stores the picture.
+  sessionId: string;
   frame: Frame;
   className: string;
   style: CSSProperties;
@@ -66,8 +71,8 @@ interface PictureLinkProps {
 
 // One picture, a link to its original that a plain click opens in the viewer. It shows the thumbnail,
 // else the original, else the missing mark.
-function PictureLink({ spec, frame, className, style, onView, onShown }: PictureLinkProps) {
-  const { host, token, sessionId, socketOpens = 0 } = useSessionContext();
+export function PictureLink({ spec, sessionId, frame, className, style, onView, onShown }: PictureLinkProps) {
+  const { host, token, socketOpens = 0 } = useSessionContext();
   const [round, setRound] = useState<PreviewRound>({ since: socketOpens, failed: 0 });
   const [loaded, setLoaded] = useState<{ url: string; size: Size } | null>(null);
   const natural = pictureSize(spec);
@@ -94,13 +99,7 @@ function PictureLink({ spec, frame, className, style, onView, onShown }: Picture
       style={style}
       title={spec.filename}
       aria-label={more > 0 ? `${spec.filename}, and ${more} more` : spec.filename}
-      aria-haspopup="dialog"
-      {...pictureTriggerProps}
-      onClick={(event) => {
-        if (!isPlainPrimaryClick(event)) return;
-        event.preventDefault();
-        onView();
-      }}
+      {...inPlaceLinkProps(pictureTriggerProps, onView)}
     >
       {src === undefined ? (
         <Mark name="image-off" />
@@ -142,6 +141,37 @@ function PictureLink({ spec, frame, className, style, onView, onShown }: Picture
   );
 }
 
+// A lone picture's frame: its box, no wider than its place allows.
+export function loneFrame(spec: PictureSpec, place: PicturePlace, phone: boolean) {
+  const box = pictureBox(pictureSize(spec), place, phone);
+  const { share } = pictureRoom(place, phone);
+  return {
+    frame: { box },
+    className: cx(styles.box, place === "tool" && styles.tool),
+    style: { width: widest(boxLimit(box), share), aspectRatio: `${box.width} / ${box.height}` },
+  };
+}
+
+// The frame of one square of a grid; `more` counts the further pictures the last square stands for.
+export function squareFrame(grid: PictureGrid, place: PicturePlace, more = 0, style: CSSProperties = {}) {
+  return { frame: { side: grid.side, more }, className: cx(styles.square, place === "tool" && styles.tool), style };
+}
+
+// What each picture shows, kept for the viewer to draw while an original loads.
+export function useShownPictures() {
+  const shown = useRef(new Map<string, string>());
+  return useMemo(
+    () => ({
+      show: (key: string, url: string | null) => {
+        if (url) shown.current.set(key, url);
+        else shown.current.delete(key);
+      },
+      withPreviews: (pictures: Picture[]) => pictures.map((picture) => ({ ...picture, previewUrl: shown.current.get(picture.key) })),
+    }),
+    [],
+  );
+}
+
 interface PicturesProps {
   // The images of one message or call.
   specs: AttachmentSpec[];
@@ -155,36 +185,23 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
   const { host, token, sessionId } = useSessionContext();
   const phone = usePhoneLayout();
   const open = useOpenPictures();
-  // What each picture shows, for the viewer to draw while an original loads.
-  const shown = useRef(new Map<string, string>());
+  const { show, withPreviews } = useShownPictures();
   if (specs.length === 0) return null;
   const { share } = pictureRoom(place, phone);
-  const widest = (limit: WidthLimit) => `min(${limitedWidth(limit)}, ${share * 100}%)`;
-  const tool = place === "tool" && styles.tool;
 
   const view = (index: number) => {
-    const pictures = attachmentPictures(specs, host, token, sessionId).map((picture) => ({
-      ...picture,
-      caption,
-      previewUrl: shown.current.get(picture.key),
-    }));
+    const pictures = withPreviews(attachmentPictures(specs, host, token, sessionId)).map((picture) => ({ ...picture, caption }));
     open(pictures, index);
-  };
-  const show = (id: string, url: string | null) => {
-    if (url) shown.current.set(id, url);
-    else shown.current.delete(id);
   };
 
   if (specs.length === 1) {
     const [spec] = specs;
-    const box = pictureBox(pictureSize(spec), place, phone);
     return (
       <PictureLink
         key={spec.id}
         spec={spec}
-        frame={{ box }}
-        className={cx(styles.box, tool)}
-        style={{ width: widest(boxLimit(box)), aspectRatio: `${box.width} / ${box.height}` }}
+        sessionId={sessionId}
+        {...loneFrame(spec, place, phone)}
         onView={() => view(0)}
         onShown={(url) => show(spec.id, url)}
       />
@@ -195,15 +212,19 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
   return (
     <div
       className={styles.grid}
-      style={{ width: widest(gridLimit(grid)), gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gap: PICTURE_GAP }}
+      style={{ width: widest(gridLimit(grid), share), gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gap: PICTURE_GAP }}
     >
       {specs.slice(0, grid.shown).map((spec, index) => (
         <PictureLink
           key={spec.id}
           spec={spec}
-          frame={{ side: grid.side, more: index === grid.shown - 1 ? grid.more : 0 }}
-          className={cx(styles.square, tool)}
-          style={grid.lastRow?.index === index ? { gridColumnStart: grid.lastRow.column } : {}}
+          sessionId={sessionId}
+          {...squareFrame(
+            grid,
+            place,
+            index === grid.shown - 1 ? grid.more : 0,
+            grid.lastRow?.index === index ? { gridColumnStart: grid.lastRow.column } : {},
+          )}
           onView={() => view(index)}
           onShown={(url) => show(spec.id, url)}
         />

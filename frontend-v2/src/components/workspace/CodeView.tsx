@@ -15,14 +15,15 @@ interface CodeViewProps {
   content: string;
   path: string;
   wrap: boolean;
+  tabIndex?: number;
 }
 
 // The last thing in its column, so it owns the column's scrolling in both directions.
-export function CodeView({ content, path, wrap }: CodeViewProps) {
+export function CodeView({ content, path, wrap, tabIndex }: CodeViewProps) {
   const lines = useHighlightedFile(content, path);
   const style = { "--lnw": lineNumberWidth(lines.length) } as CSSProperties;
   return (
-    <div className={styles.scroll}>
+    <div className={styles.scroll} tabIndex={tabIndex}>
       <pre className={cx(styles.code, highlight.hl, wrap && styles.wrap)} style={style} role="group" aria-label={`Contents of ${path}`}>
         {lines.map((tokens, index) => (
           <span key={index} className={styles.line}>

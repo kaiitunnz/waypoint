@@ -67,7 +67,7 @@ const EXTENSION_LANGUAGE: Record<string, string> = {
   pl: "perl",
 };
 
-function languageForPath(path: string): string | null {
+export function languageForPath(path: string): string | null {
   const name = path.split("/").pop() ?? path;
   const dot = name.lastIndexOf(".");
   if (dot < 0) return null;

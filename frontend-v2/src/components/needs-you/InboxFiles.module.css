@@ -1,9 +1,14 @@
-.tile {
+.tile,
+.main {
   display: flex;
   align-items: center;
   gap: 12px;
   min-height: 56px;
   min-width: 0;
+}
+
+.main {
+  flex: 1 1 auto;
 }
 
 .thumb {
@@ -34,14 +39,28 @@
   place-items: center;
   width: 44px;
   height: 44px;
+  border-radius: var(--r);
   color: var(--muted);
 }
 
 .chips {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.target {
+  display: block;
+  flex: none;
+  border-radius: var(--r);
+  -webkit-touch-callout: none;
+}
+
+.chips .reply {
+  width: 72px;
+  height: 72px;
 }
 
 /* The name comes first in the markup so its text is the chip's baseline; the
@@ -68,5 +87,9 @@
 @media (hover: hover) and (pointer: fine) {
   .chip {
     min-height: 28px;
+  }
+
+  a.open:hover {
+    color: var(--text-strong);
   }
 }

@@ -10,6 +10,9 @@
 
 .name {
   min-width: 0;
+  /* The clip box reaches past the line, so descenders show. */
+  margin-block: -3px;
+  padding-block: 3px;
   overflow: hidden;
   font-family: var(--serif);
   font-size: var(--f-body);

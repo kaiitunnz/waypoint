@@ -2199,13 +2199,28 @@ class InboxAttachmentRef(BaseModel):
     # References a blob in an existing session's attachment store. Display
     # ``attachment`` blocks point at the requester's store; reply uploads land
     # in the requester session (pinned) and are stored the same way. The
-    # runtime denormalizes ``filename``/``kind`` from the resolved spec at
-    # write time (post/submit) so the UI renders the name inline without a
-    # per-session lookup; both are None for an unresolvable ref.
+    # runtime denormalizes ``filename``/``kind``/``width``/``height`` from the
+    # resolved spec at write time (post/submit) so the UI renders the ref
+    # without a per-session lookup; all are None for an unresolvable ref.
+    # ``served_inbox`` fills in the size of a picture ref stored without one.
     session_id: str
     attachment_id: str
     filename: str | None = None
     kind: AttachmentKind | None = None
+    width: int | None = None
+    height: int | None = None
+
+    def described_by(self, spec: AttachmentSpec | None) -> Self:
+        """The ref with ``spec``'s name, kind and size over whatever the client
+        sent; all None without a spec."""
+        return self.model_copy(
+            update={
+                "filename": spec.filename if spec else None,
+                "kind": spec.kind if spec else None,
+                "width": spec.width if spec else None,
+                "height": spec.height if spec else None,
+            }
+        )
 
 
 class InboxQuestionOption(BaseModel):

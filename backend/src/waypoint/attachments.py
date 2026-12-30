@@ -436,13 +436,21 @@ class AttachmentStore:
     def picture_sizes(
         self, session_id: str, attachment_ids: Sequence[str], max_reads: int
     ) -> dict[str, PictureSize]:
-        """The size of each of ``attachment_ids`` that has one. A sidecar without
-        sizes gets them from its picture's header, at most ``max_reads`` in the order
-        given. Blocking."""
-        session_dir = self._session_dir(session_id)
-        sizes: dict[str, PictureSize] = {}
-        for attachment_id in dict.fromkeys(attachment_ids):
+        """``picture_sizes_of`` for attachments of one session, by attachment id."""
+        refs = [(session_id, attachment_id) for attachment_id in attachment_ids]
+        sizes = self.picture_sizes_of(refs, max_reads)
+        return {attachment_id: size for (_, attachment_id), size in sizes.items()}
+
+    def picture_sizes_of(
+        self, refs: Sequence[tuple[str, str]], max_reads: int
+    ) -> dict[tuple[str, str], PictureSize]:
+        """The size of each ``(session_id, attachment_id)`` that has one. A sidecar
+        without sizes gets them from its picture's header, at most ``max_reads`` in
+        the order given. Blocking."""
+        sizes: dict[tuple[str, str], PictureSize] = {}
+        for session_id, attachment_id in dict.fromkeys(refs):
             try:
+                session_dir = self._session_dir(session_id)
                 if (located := _locate(session_dir, attachment_id)) is None:
                     continue
                 recorded = located.recorded
@@ -461,7 +469,7 @@ class AttachmentStore:
                 continue
             width, height = recorded.get("width"), recorded.get("height")
             if isinstance(width, int) and isinstance(height, int):
-                sizes[attachment_id] = PictureSize(width, height)
+                sizes[session_id, attachment_id] = PictureSize(width, height)
         return sizes
 
     def cached_thumbnail(

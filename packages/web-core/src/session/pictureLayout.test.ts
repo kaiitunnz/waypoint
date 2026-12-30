@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Size } from "../pictures";
-import { boxLimit, captionLineWidth, gridLimit, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PicturePlace, type WidthLimit } from "./pictureLayout";
+import { boxLimit, captionLineWidth, gridLimit, pictureBox, pictureGrid, pictureRoom, squareImageMax, squareLimit, thumbnailSize, type PicturePlace, type WidthLimit } from "./pictureLayout";
 
 const PLACES: PicturePlace[] = ["agent", "user", "tool"];
 const DEVICES = [true, false];
@@ -198,6 +198,9 @@ describe("the window's height", () => {
       const sideIn = (height: number) => (within(gridLimit(grid), height) - (grid.columns - 1) * 6) / grid.columns;
       expect(sideIn(393)).toBeCloseTo(0.2 * 393, 6);
       expect(sideIn(852)).toBe(grid.side);
+      // One square on its own, as a CSS grid track takes it.
+      expect(within(squareLimit(grid), 393)).toBeCloseTo(0.2 * 393, 6);
+      expect(within(squareLimit(grid), 852)).toBe(grid.side);
     }
   });
 });

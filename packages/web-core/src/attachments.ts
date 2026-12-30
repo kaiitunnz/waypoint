@@ -35,8 +35,8 @@ export function toolPictureName(spec: AttachmentSpec, openedFile: string): strin
 
 // Extensions of plain text that name no language.
 const PLAIN_TEXT_EXTENSIONS = new Set(["txt", "log", "csv", "tsv", "jsonl", "ndjson", "env", "cfg", "conf", "out", "output", "err", "lock", "rst", "tex", "proto"]);
-// Text files known by their whole name.
-const TEXT_FILE_NAMES = new Set(["dockerfile", "makefile", "readme", "license", ".gitignore"]);
+// Text files known by their whole name, as the server stores it: without a leading dot.
+const TEXT_FILE_NAMES = new Set(["dockerfile", "makefile", "readme", "license", "gitignore", "env"]);
 
 // Whether a file opens as text in place, by its name alone. An SVG is a picture, and an unknown name
 // keeps its browser tab.
@@ -44,7 +44,8 @@ export function opensAsText(name: string): boolean {
   if (isImagePath(name)) return false;
   const lower = name.toLowerCase();
   const dot = lower.lastIndexOf(".");
-  return TEXT_FILE_NAMES.has(lower) || languageForPath(lower) !== null || (dot >= 0 && PLAIN_TEXT_EXTENSIONS.has(lower.slice(dot + 1)));
+  // The server numbers a name it already holds, as in "Dockerfile (1)".
+  return TEXT_FILE_NAMES.has(lower.replace(/ \(\d+\)$/, "")) || languageForPath(lower) !== null || (dot >= 0 && PLAIN_TEXT_EXTENSIONS.has(lower.slice(dot + 1)));
 }
 
 // The longest file Copy reads whole.

@@ -98,7 +98,7 @@ describe("filesSummary", () => {
 
 describe("opensAsText", () => {
   it("knows text by its extension or its whole name", () => {
-    for (const name of ["a.txt", "A.JSON", "run.jsonl", "x.log", "notes.md", "page.html", "m.py", "b.output", "Dockerfile", "README", ".env", ".gitignore"]) {
+    for (const name of ["a.txt", "A.JSON", "run.jsonl", "x.log", "notes.md", "page.html", "m.py", "b.output", "notes (1).md", "Dockerfile", "README", "gitignore", "env", "Dockerfile (1)", "env (12)"]) {
       expect(opensAsText(name), name).toBe(true);
     }
   });

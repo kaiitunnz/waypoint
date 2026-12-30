@@ -68,7 +68,8 @@ class HookCalls:
         self._lock = threading.Lock()
 
     def host_now(self) -> float:
-        """The session host's clock, which the requests' times are by."""
+        """The session host's clock, which the requests' times are by, as the last
+        listing told it; this host's before one."""
         return time.time() + self._offset
 
     def pending(self, agent: str | None) -> list[PendingCall] | None:

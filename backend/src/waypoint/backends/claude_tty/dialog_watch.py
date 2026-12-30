@@ -35,7 +35,8 @@ from waypoint.backends.claude_tty.call_match import (
     match_exit_plan_call,
     match_plan_call,
 )
-from waypoint.backends.claude_tty.hook_calls import CombinedCalls, HookCalls
+from waypoint.backends.claude_tty.call_source import CallSource, CombinedCalls
+from waypoint.backends.claude_tty.hook_calls import HookCalls
 from waypoint.backends.claude_tty.model_dialog import ModelDialogWatcher
 from waypoint.backends.claude_tty.pane_polls import (
     CLEARED_POLLS,
@@ -45,7 +46,6 @@ from waypoint.backends.claude_tty.pane_polls import (
     Debounce,
 )
 from waypoint.backends.claude_tty.pending_calls import (
-    CallSource,
     PendingCall,
     TranscriptCalls,
 )
@@ -183,17 +183,11 @@ def _plan_identity(dialog: pane_dialog.PlanDialog, path: str | None) -> str:
     return "plan-exit" if dialog.exit_only else f"plan:{path}"
 
 
-def _same_request(one: PendingCall, other: PendingCall) -> bool:
-    return one.key == other.key or (
-        one.tool_use_id is not None and one.tool_use_id == other.tool_use_id
-    )
-
-
 def _is_card_call(current: PendingCall | None, shown: PendingCall | None) -> bool:
     """Whether the call asking now is the one a card showed, or both are none."""
     if current is None or shown is None:
         return current is shown
-    return _same_request(current, shown)
+    return current.same_request(shown)
 
 
 def _reply_numbers(dialog: pane_dialog.ApprovalDialog) -> tuple[int, int | None]:
@@ -451,7 +445,7 @@ class DialogWatcher:
             # The same words can come from another call, with the named one over.
             # A transcript that can't be read matches nothing either.
             match = await self._match(dialog)
-            if match is None or not _same_request(match, pending.call):
+            if not _is_card_call(match, pending.call):
                 return UNCONFIRMED_REPLY_NOTE
             match await asyncio.to_thread(self._file_changed, pending):
                 case True:
@@ -632,7 +626,7 @@ class DialogWatcher:
         match = await self._match(dialog)
         if not self._calls.readable():
             return None
-        if match is None or not _same_request(match, call):
+        if not _is_card_call(match, call):
             return _UPDATED_NOTE
         return None
 

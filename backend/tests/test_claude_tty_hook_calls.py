@@ -22,7 +22,8 @@ from claude_tty_transcripts import (
 )
 from waypoint.backends.claude_tty.approval_hook import REQUEST_LIMIT
 from waypoint.backends.claude_tty.byte_source import Absent, FolderListing
-from waypoint.backends.claude_tty.hook_calls import CombinedCalls, HookCalls
+from waypoint.backends.claude_tty.call_source import CombinedCalls
+from waypoint.backends.claude_tty.hook_calls import HookCalls
 from waypoint.backends.claude_tty.pending_calls import PendingCall, TranscriptCalls
 
 BASH = {"command": "mkdir -p probe_dir_one", "description": "Create probe dir"}

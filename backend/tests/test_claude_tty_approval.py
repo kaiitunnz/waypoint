@@ -29,9 +29,10 @@ from waypoint.backends.claude_tty.byte_source import (
     LocalTranscriptByteSource,
     TranscriptRead,
 )
+from waypoint.backends.claude_tty.call_source import CallSource
 from waypoint.backends.claude_tty.dialog_watch import PendingTtyApproval
 from waypoint.backends.claude_tty.pane_dialog import PaneScreen
-from waypoint.backends.claude_tty.pending_calls import CallSource, PendingCall
+from waypoint.backends.claude_tty.pending_calls import PendingCall
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin, _TailerRun
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.backends.claude_tty.transport import ClaudeTtyTransport

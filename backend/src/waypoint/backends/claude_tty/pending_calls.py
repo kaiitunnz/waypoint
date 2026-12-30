@@ -1,10 +1,9 @@
 """Which tool calls are waiting on a Claude TUI session's permission dialogs.
 
 The TUI has no structured approval channel, so a dialog read off the pane is
-matched against calls recorded elsewhere. A :class:`CallSource` supplies those
-candidates; :class:`TranscriptCalls` reads them from the session's main and
-subagent transcripts, and ``hook_calls`` adds the requests Claude's own
-permission hook filed.
+matched against calls recorded elsewhere. :class:`TranscriptCalls` reads them
+from the session's main and subagent transcripts, ``hook_calls`` from the
+requests Claude's own permission hook filed, and ``call_source`` joins the two.
 """
 
 import json
@@ -12,7 +11,7 @@ import threading
 from collections.abc import Container
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any
 
 from waypoint.backends.claude_code.normalize import iter_content_blocks
 from waypoint.backends.claude_tty.byte_source import TranscriptTreeReader
@@ -54,63 +53,20 @@ class PendingCall:
             self.tool_use_id is not None and self.tool_use_id in ids
         )
 
+    def same_request(self, other: "PendingCall") -> bool:
+        """Whether the two are one request, by either of its names."""
+        return self.key == other.key or (
+            self.tool_use_id is not None and self.tool_use_id == other.tool_use_id
+        )
 
-class CallSource(Protocol):
-    """Where a dialog's call is looked up. No method raises.
-
-    Three things are relied on of the calls a source returns. Their
-    ``transcript`` groups calls that prompt in submission order: of identical
-    calls of one transcript the oldest is named. Their ``home`` is set wherever a
-    dialog may print the call's path under ``~``. Their ``made_at`` says when
-    Claude made them, by the session host's clock: after a request answered
-    unnamed, only calls made before the answer, as ``host_now`` told it, are
-    excluded, and one without ``made_at`` counts as made before it, so a source
-    that leaves it unset has every similar call excluded.
-    """
-
-    def candidates(
-        self, agent: str | None, excluded: Container[str] = ()
-    ) -> list[PendingCall]:
-        """Pending calls a dialog may be asking about, oldest first.
-
-        ``agent`` is the subagent a dialog names, None for the main thread. Calls
-        that can't all be read are left out whole, since a partial set could
-        make one look like the only one; a source that still has another to
-        stand on returns that one's and is not ``readable``. ``excluded`` are
-        names of calls that cannot be asking, which a source may use to tell
-        two records apart.
-        """
-        ...
-
-    def is_resolved(self, call: PendingCall) -> bool:
-        """Whether ``call`` has a result by now."""
-        ...
-
-    def readable(self) -> bool:
-        """Whether the last ``candidates`` look read everything the source has."""
-        ...
-
-    def consume(self, call: PendingCall) -> None:
-        """Note that ``call``'s request was answered."""
-        ...
-
-    def host_now(self) -> float:
-        """The session host's clock as far as the source knows it: this host's
-        where nothing has told it otherwise."""
-        ...
-
-    def note_clear(self, at: float) -> None:
-        """Note that the pane showed an empty composer, so no request waiting on
-        it was made before ``at`` (this host's clock)."""
-        ...
-
-    def flush(self) -> None:
-        """Remove what answered requests left behind. Blocking."""
-        ...
-
-    def discard_requests(self) -> None:
-        """Remove what every request left behind: the pane is gone. Blocking."""
-        ...
+    def same_call(self, other: "PendingCall") -> bool:
+        """Whether the two ask for the same thing of one thread, as a call's
+        record and its filed request do."""
+        return (self.transcript, self.name, self.input) == (
+            other.transcript,
+            other.name,
+            other.input,
+        )
 
 
 def _records(data: bytes) -> list[dict[str, Any]]:
@@ -303,6 +259,4 @@ class TranscriptCalls:
                 followed, path = self._follow(call.transcript), call.transcript
             if path is None or not followed.read(self._reader, path):
                 return False
-            return call.tool_use_id is not None and call.tool_use_id not in {
-                c.tool_use_id for c in followed.calls
-            }
+            return call.tool_use_id not in {c.tool_use_id for c in followed.calls}

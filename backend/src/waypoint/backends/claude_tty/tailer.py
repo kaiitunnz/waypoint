@@ -36,6 +36,7 @@ from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
 from waypoint.backends.claude_tty import model_picker
 from waypoint.backends.claude_tty.auto_switch_back import AutoSwitchBack
 from waypoint.backends.claude_tty.byte_source import READ_LIMIT, TailedTranscript
+from waypoint.backends.claude_tty.call_source import CallSource
 from waypoint.backends.claude_tty.dialog_watch import DialogWatcher, pane_target
 from waypoint.backends.claude_tty.normalize import (
     SYNTHETIC_MODEL_ID,
@@ -45,7 +46,6 @@ from waypoint.backends.claude_tty.normalize import (
     picked_model,
     typed_prompt,
 )
-from waypoint.backends.claude_tty.pending_calls import CallSource
 from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.schemas import EventKind, SessionStatus

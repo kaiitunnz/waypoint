@@ -11,7 +11,9 @@ names a call has its full input; ``call_verified`` is true only where
 A request is taken as answered, so that its call is not named again, only on
 evidence that it was: a reply's key, another dialog, or an empty composer. A
 request can wait above a composer that holds typed text, and a screen that
-can't be read may be a dialog too narrow to read.
+can't be read may be a dialog too narrow to read. A filed request counts toward
+what may be confirmed until it is removed, which only a reply's key, an empty
+composer and the end of the launch do: another dialog proves too little.
 """
 
 import asyncio
@@ -288,8 +290,8 @@ class DialogWatcher:
         # The dialog already raised, held until it leaves the screen so a reply
         # that clears pending before the pane redraws raises no duplicate.
         self._surfaced: _Surfaced | None = None
-        # Names of calls that cannot be asking: replied to, or whose dialog was
-        # answered in the terminal. A call stays here once added.
+        # Names of calls that cannot be asking: replied to, or whose record shows
+        # as answered in the terminal. A call stays here once added.
         self._answered: set[str] = set()
         # Dialogs answered while no call was named, by identity, and when. The
         # record of the call may be written late.
@@ -367,7 +369,7 @@ class DialogWatcher:
                 self._empty_polls = 0
                 # The plan dialog comes up only once other requests are answered.
                 for request in [r for r in self._asking if not r.is_plan]:
-                    self.mark_answered(request)
+                    self._mark_passed(request)
                 await self._poll_plan(session, snapshot, entry)
             case pane_dialog.PaneScreen.APPROVAL:
                 self._empty_polls = 0
@@ -412,20 +414,32 @@ class DialogWatcher:
         self._debounce.reset()
 
     def mark_answered(self, pending: PendingTtyApproval) -> None:
-        """Note that ``pending``'s request was answered: its call is not named
-        again, even for a dialog that reads the same."""
+        """Note that ``pending``'s request was answered, as a reply's key or an
+        empty composer shows: its call is not named again, even for a dialog that
+        reads the same, and its filed request is removed."""
         self._drop_request(pending)
-        if pending.call is not None:
-            self._answer(pending.call)
-        elif pending.dialog is not None:
-            answered_at = self._calls.host_now()
-            self._unnamed[pending.dialog.identity] = (pending.dialog, answered_at)
-
-    def _answer(self, call: PendingCall) -> None:
+        if (call := pending.call) is None:
+            self._note_unnamed(pending)
+            return
         self._answered.add(call.key)
         if call.tool_use_id is not None:
             self._answered.add(call.tool_use_id)
         self._calls.consume(call)
+
+    def _mark_passed(self, pending: PendingTtyApproval) -> None:
+        """Note that another dialog came up after ``pending``'s. A call known
+        from its record is not named again. A filed request stays and counts: one
+        still waiting must not leave a rival alone."""
+        self._drop_request(pending)
+        if pending.call is None:
+            self._note_unnamed(pending)
+        elif not pending.call.filed:
+            self._answered.add(pending.call.key)
+
+    def _note_unnamed(self, pending: PendingTtyApproval) -> None:
+        if pending.dialog is not None:
+            answered_at = self._calls.host_now()
+            self._unnamed[pending.dialog.identity] = (pending.dialog, answered_at)
 
     def _drop_request(self, pending: PendingTtyApproval) -> None:
         self._asking = [r for r in self._asking if r is not pending]
@@ -462,9 +476,11 @@ class DialogWatcher:
             return STALE_REPLY_NOTE
         return None
 
-    async def close(self) -> None:
+    async def close(self, launch_over: bool) -> None:
         """Close the cards of a tailer that stopped on its own (pane gone,
-        session stopped, crash): no dialog it tracked can still be answered."""
+        session stopped, crash): no dialog it tracked can still be answered.
+        ``launch_over`` is False for a crash, which can leave the pane asking, so
+        its requests stay."""
         if self._runtime.storage.get_session(self._session_id) is None:
             self._plugin._pending_approvals.pop(self._session_id, None)
             return
@@ -473,7 +489,8 @@ class DialogWatcher:
         await self._plugin.drop_pending_approval(
             self._runtime, self._session_id, _EXPIRED_NOTE
         )
-        await asyncio.to_thread(self._calls.discard_requests)
+        if launch_over:
+            await asyncio.to_thread(self._calls.discard_requests)
 
     # ── screens ──
 
@@ -584,20 +601,20 @@ class DialogWatcher:
         return match_call(dialog, calls, self._answered)
 
     def _claim_late_records(self, agent: str | None, calls: list[PendingCall]) -> None:
-        """Mark as answered the calls that read like a request answered unnamed
-        and were made before the answer: any of them may be that request's
-        record, written late."""
+        """Do not name again the records that read like a request answered
+        unnamed and were made before the answer: any of them may be that
+        request's, written late. A filed request is never claimed."""
         for identity, (dialog, answered_at) in list(self._unnamed.items()):
             if dialog.agent != agent:
                 continue
             late = [
-                call
+                call.key
                 for call in calls_shown(dialog, calls, self._answered)
-                if call.made_at is None or call.made_at <= answered_at
+                if not call.filed
+                and (call.made_at is None or call.made_at <= answered_at)
             ]
             if late:
-                for call in late:
-                    self._answer(call)
+                self._answered.update(late)
                 del self._unnamed[identity]
 
     async def _card_outdated(
@@ -653,7 +670,7 @@ class DialogWatcher:
         # A request this dialog is no redraw of was answered in the terminal.
         for request in list(self._asking):
             if _asks_something_else(request, dialog):
-                self.mark_answered(request)
+                self._mark_passed(request)
         shown = self._surfaced
         card_open = shown is not None and self._card_open(shown)
         same_dialog = shown is not None and shown.pending.identity == dialog.identity

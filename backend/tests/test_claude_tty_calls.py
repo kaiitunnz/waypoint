@@ -1224,18 +1224,72 @@ async def test_an_empty_composer_answers_the_filed_request(tmp_path: Path) -> No
     assert pane.notes == ["Approval dialog closed in the terminal"]
 
 
-async def test_a_dialog_replaced_at_once_answers_the_filed_request(
-    tmp_path: Path,
+@pytest.mark.parametrize("after", ["another command's dialog", "a plan dialog"])
+async def test_a_dialog_that_follows_removes_no_request(
+    tmp_path: Path, after: str
 ) -> None:
     pane = Pane(tmp_path, "approval_bash_boxed.txt")
     requests = _hooked(pane, tmp_path)
     filed = _file(requests, BASH)
     await pane.poll()
 
-    pane.screen = pane.screen.replace("probe_dir_one", "probe_dir_two")
+    pane.screen = (
+        _screen("plan_approval_file_footer.txt")
+        if after == "a plan dialog"
+        else pane.screen.replace("probe_dir_one", "probe_dir_two")
+    )
     await pane.poll()
 
-    assert not filed.exists()
+    assert filed.exists()
+
+
+async def test_an_unverified_approval_removes_no_request(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    first = _file(requests, {**BASH, "timeout": 1000}, name="first")
+    second = _file(requests, {**BASH, "timeout": 2000}, name="second")
+    await pane.poll()
+    assert await pane.reply() is True
+
+    # The second's dialog is drawn the same, and a third request follows.
+    await pane.poll(4)
+    assert first.exists() and second.exists()
+    _file(requests, {**BASH, "run_in_background": True}, name="third")
+    await pane.poll(8)
+
+    assert not any(ask["call_verified"] for ask in pane.asks)
+
+
+async def test_a_late_record_claimed_removes_no_filed_request(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    await pane.poll()
+    asked = time.time() - 30
+    assert await pane.reply() is True
+    append(pane.main, use("one", "Bash", BASH, at=datetime.fromtimestamp(asked, UTC)))
+    await pane.poll(8)
+
+    filed = _file(requests, BASH)
+    os.utime(filed, (asked, asked))
+    await pane.poll(8)
+
+    assert filed.exists()
+
+
+@pytest.mark.parametrize("crashed", [True, False])
+async def test_only_a_launch_that_is_over_loses_its_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crashed: bool
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    filed = _file(_hooked(pane, tmp_path), BASH)
+    error = RuntimeError("boom") if crashed else None
+    for name in ("_replay_earlier_hops", "_catch_up"):
+        monkeypatch.setattr(pane.tailer, name, AsyncMock())
+    monkeypatch.setattr(pane.tailer, "_loop", AsyncMock(side_effect=error))
+
+    await pane.tailer.run()
+
+    assert filed.exists() is crashed
 
 
 def _edit_pane(tmp_path: Path, before: bytes) -> tuple[Pane, Path]:
@@ -1430,7 +1484,7 @@ async def test_a_tailer_that_stops_removes_the_requests_left(tmp_path: Path) -> 
     _file(requests, BASH)
     await pane.poll()
 
-    await pane.tailer.dialogs.close()
+    await pane.tailer.dialogs.close(launch_over=True)
 
     assert list(requests.iterdir()) == []
     assert pane.notes == ["Pending approval expired"]

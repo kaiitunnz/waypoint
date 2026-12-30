@@ -595,6 +595,7 @@ class TranscriptTailer:
         return not info.pane_dead
 
     async def run(self) -> None:
+        launch_over = True
         try:
             self.dialogs.adopt_open_cards()
             await self._replay_earlier_hops()
@@ -603,13 +604,14 @@ class TranscriptTailer:
             if self._stop_requested:
                 return
         except Exception:
+            launch_over = False
             log.exception(
                 "transcript tailer crashed",
                 extra={"session_id": self._session_id},
             )
         # Not on cancel: terminate/restart close the card themselves; after a
         # backend shutdown the next tailer adopts it.
-        await self.dialogs.close()
+        await self.dialogs.close(launch_over)
 
     async def _loop(self) -> None:
         while True:

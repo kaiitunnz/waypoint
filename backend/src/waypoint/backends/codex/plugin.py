@@ -85,6 +85,7 @@ from waypoint.backends.plugin_config import (
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig, _resolve_local_binary
+from waypoint.offload import run_read
 from waypoint.questions import QuestionDecline, QuestionLiveness
 from waypoint.schemas import (
     CommandCompletion,
@@ -489,7 +490,7 @@ class CodexPlugin(DefaultLaunchContract):
         if launch_target is None:
             # The walk covers every rollout the home holds: off the event loop.
             sessions_dir = _local_codex_home(config_dir) / "sessions"
-            return await asyncio.to_thread(_has_rollout, sessions_dir, needle)
+            return await run_read(_has_rollout, sessions_dir, needle)
         root = (
             shlex.quote(config_dir) if config_dir else '"${CODEX_HOME:-$HOME/.codex}"'
         )

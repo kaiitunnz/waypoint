@@ -1,10 +1,11 @@
-"""Work that used to stop the whole backend: deleting a session, and long reads."""
+"""Deletes and long reads leave the rest of the backend answering."""
 
 import asyncio
 import sqlite3
 import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -117,6 +118,10 @@ async def test_a_purge_cut_short_is_finished_at_the_next_start(tmp_path: Path) -
     runtime = make_runtime(tmp_path, telemetry_enabled=True)
     add_session(runtime, "gone", status=SessionStatus.EXITED)
     _fill(runtime.storage, "gone")
+    runtime.attachments.save(
+        "gone", data=b"x", filename="f.txt", content_type="text/plain"
+    )
+    uploads = runtime.settings.attachments_dir / "gone"
     stopping = threading.Event()
     stopping.set()
 
@@ -131,6 +136,44 @@ async def test_a_purge_cut_short_is_finished_at_the_next_start(tmp_path: Path) -
         await until(lambda: restarted.storage.sessions_to_purge() == [])
         assert _count(restarted.storage, "events", "gone") == 0
         assert _count(restarted.storage, "telemetry_facts", "gone") == 0
+        assert not uploads.exists()
+
+
+@pytest.mark.usefixtures("small_batches")
+def test_a_purge_stopped_among_the_telemetry_stays_listed(tmp_path: Path) -> None:
+    runtime = make_runtime(tmp_path, telemetry_enabled=True)
+    add_session(runtime, "gone", status=SessionStatus.EXITED)
+    # Fewer events than a batch, so the stop is first seen among the facts.
+    _fill(runtime.storage, "gone", count=2)
+    stopping = threading.Event()
+    stopping.set()
+
+    runtime.storage.delete_session_record("gone")
+    runtime.storage.purge_session_data("gone", stopping)
+
+    assert _count(runtime.storage, "events", "gone") == 0
+    assert _count(runtime.storage, "telemetry_facts", "gone") > 0
+    assert runtime.storage.sessions_to_purge() == ["gone"]
+
+
+async def test_a_transcript_loads_while_every_default_thread_is_held(
+    tmp_path: Path,
+) -> None:
+    runtime = make_runtime(tmp_path)
+    add_session(runtime, "s1")
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+    release = threading.Event()
+    # As a streaming turn holds one until it ends.
+    held = loop.run_in_executor(None, release.wait, 10)
+
+    try:
+        async with asyncio.timeout(5):
+            await runtime.session_events("s1")
+            await runtime.session_events_page("s1", message_limit=10)
+    finally:
+        release.set()
+        await held
 
 
 async def test_deleting_a_session_leaves_the_loop_free(
@@ -147,6 +190,9 @@ async def test_deleting_a_session_leaves_the_loop_free(
 
     monkeypatch.setattr(runtime, "_remove_worktree", slow_remove)
     monkeypatch.setattr(runtime.attachments, "discard", lambda _: time.sleep(0.5))
+    monkeypatch.setattr(
+        runtime.storage, "purge_session_data", lambda *_: time.sleep(0.5)
+    )
     gaps = [0.0]
 
     async def tick() -> None:
@@ -158,6 +204,8 @@ async def test_deleting_a_session_leaves_the_loop_free(
     ticking = asyncio.create_task(tick())
     await asyncio.sleep(0.02)
     await runtime.delete("s1")
+    # The tick that was waiting records its gap before it is cancelled.
+    await asyncio.sleep(0.02)
     ticking.cancel()
 
     assert removed == [str(tmp_path / "tree")]

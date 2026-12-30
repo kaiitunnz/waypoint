@@ -108,6 +108,7 @@ from waypoint.notifications import (
     intent_from_event,
     intent_from_inbox_item,
 )
+from waypoint.offload import run_cleanup, run_read
 from waypoint.pending_asks import PendingAskFeed
 from waypoint.pending_questions import PendingQuestionTracker
 from waypoint.perf import debug_timer
@@ -4531,23 +4532,23 @@ class SessionRuntime:
             await self._publish_board_update(None, author_session_id=actor_session_id)
         # What can take long, off the loop and after everyone has heard.
         if session.worktree_path is not None:
-            await asyncio.to_thread(
+            await run_cleanup(
                 self._remove_worktree,
                 session.worktree_path,
                 prune_branches=prune_branches,
             )
-        await asyncio.to_thread(self.attachments.discard, session_id)
-        await asyncio.to_thread(
-            self.storage.purge_session_data, session_id, self._purge_stop
-        )
+        await run_cleanup(self._purge_leftovers, session_id)
+
+    def _purge_leftovers(self, session_id: str) -> None:
+        """Remove what a deleted session's row left behind."""
+        self.attachments.discard(session_id)
+        self.storage.purge_session_data(session_id, self._purge_stop)
 
     async def _purge_deleted_sessions(self, session_ids: list[str]) -> None:
         """Finish the purges a stop or crash cut short."""
         for session_id in session_ids:
             try:
-                await asyncio.to_thread(
-                    self.storage.purge_session_data, session_id, self._purge_stop
-                )
+                await run_cleanup(self._purge_leftovers, session_id)
             except Exception:
                 log.exception("could not purge deleted session %s", session_id)
 
@@ -5432,7 +5433,7 @@ class SessionRuntime:
     ) -> list[EventRecord]:
         self.get_session(session_id)
         # A transcript can be long: read it off the loop, beside writes.
-        return await asyncio.to_thread(
+        return await run_read(
             self.storage.read_beside_writes,
             lambda view: view.list_events(session_id, cursor),
         )
@@ -5463,7 +5464,7 @@ class SessionRuntime:
         self.get_session(session_id)
         # Only the tail request carries the sticky todo snapshot; older pages
         # leave it None so the client never clobbers a valid pre-window todo.
-        events, has_more, latest_todo = await asyncio.to_thread(
+        events, has_more, latest_todo = await run_read(
             self.storage.events_window,
             session_id,
             message_limit=message_limit,

@@ -64,6 +64,20 @@ _INSTANCE_CURRENT_META_KEY = "instance_snapshot_current"
 # day-bounded slice from scratch, so accumulating the affected keys across a
 # batch and recomputing each once is byte-identical to recomputing per fact.
 _RollupKey = tuple[str, str, str, str, str, str, int]
+# A rollup key without its day: (backend, model, repo, source, transport,
+# is_child).
+type _RollupDims = tuple[str, str, str, str, str, int]
+
+
+def _rollup_dims(row: sqlite3.Row) -> _RollupDims:
+    return (
+        row["backend"],
+        row["model"],
+        row["repo_name"],
+        row["src_source"],
+        row["transport"],
+        int(row["is_child"]),
+    )
 
 
 def _iso_utc(value: datetime) -> str:
@@ -496,17 +510,7 @@ class TelemetryStore:
         self, session_id: str, day: str, rows: Sequence[sqlite3.Row]
     ) -> None:
         ids = [(row["kind"], row["source"], row["fact_id"]) for row in rows]
-        keys = {
-            (
-                row["backend"],
-                row["model"],
-                row["repo_name"],
-                row["src_source"],
-                row["transport"],
-                int(row["is_child"]),
-            )
-            for row in rows
-        }
+        keys = {_rollup_dims(row) for row in rows}
         with self._lock:
             self._conn.executemany(
                 "DELETE FROM telemetry_fact_tag "
@@ -747,13 +751,9 @@ class TelemetryStore:
             (day, backend, model, repo_name, src_source, transport, is_child), rows
         )
 
-    def _recompute_rollup_day(
-        self, day: str, keys: set[tuple[str, str, str, str, str, int]]
-    ) -> None:
+    def _recompute_rollup_day(self, day: str, keys: set[_RollupDims]) -> None:
         """Recompute several of one day's rollups in one read of its facts."""
-        rows_by_key: dict[tuple[str, str, str, str, str, int], list[sqlite3.Row]] = {
-            key: [] for key in keys
-        }
+        rows_by_key: dict[_RollupDims, list[sqlite3.Row]] = {key: [] for key in keys}
         for row in self._conn.execute(
             """
             SELECT backend, COALESCE(model_at_turn, '') AS model,
@@ -764,15 +764,7 @@ class TelemetryStore:
             """,
             _day_bounds_utc(day),
         ):
-            key = (
-                row["backend"],
-                row["model"],
-                row["repo_name"],
-                row["src_source"],
-                row["transport"],
-                int(row["is_child"]),
-            )
-            if (rows := rows_by_key.get(key)) is not None:
+            if (rows := rows_by_key.get(_rollup_dims(row))) is not None:
                 rows.append(row)
         for key, rows in rows_by_key.items():
             self._write_rollup((day, *key), rows)

@@ -120,6 +120,7 @@ from waypoint.backends.plugin_config import (
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
+from waypoint.offload import run_read
 from waypoint.questions import ASK_QUESTION_ANSWER, QuestionDecline, QuestionLiveness
 from waypoint.schemas import (
     AccountProbeResult,
@@ -1503,7 +1504,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         if launch_target is None:
             projects = claude_projects_root(config_dir)
             # A look into every project directory: off the event loop.
-            return await asyncio.to_thread(
+            return await run_read(
                 lambda: projects.is_dir() and any(projects.glob(f"*/{needle}"))
             )
         # A remote CLAUDE_CONFIG_DIR (unusual, but honor it) roots the search;

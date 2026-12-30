@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
-from typing import Any, NamedTuple, Protocol
+from typing import Any, NamedTuple, Protocol, Self
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -150,9 +150,9 @@ _TODO_TRIGGER_SQL = f"""
 # Above every sequence, for a range with no upper end.
 _MAX_SQLITE_INTEGER = 2**63 - 1
 
-# How many events one batch of a purge deletes, and the pause between batches in
-# which work waiting for the lock gets it.
+# How many events one batch of a purge deletes.
 _PURGE_EVENT_BATCH = 1000
+# The pause between batches, in which work waiting for the lock gets it.
 _PURGE_PAUSE_SECONDS = 0.005
 
 
@@ -1151,10 +1151,10 @@ class Storage:
             reader.row_factory = sqlite3.Row
             yield reader
 
-    def read_beside_writes[R](self, read: Callable[["Storage"], R]) -> R:
-        """Run ``read`` on a view of this storage with a private read-only
-        connection, for a read too long to hold the lock. Call it off the event
-        loop. The view cannot write."""
+    def read_beside_writes[R](self, read: Callable[[Self], R]) -> R:
+        """Run ``read`` on a view of this storage whose session, event and
+        telemetry queries use a private read-only connection, for a read too long
+        to hold the lock. Call it off the event loop, and only to read."""
         with self._reader() as reader:
             view = copy.copy(self)
             view.connection = reader
@@ -3007,12 +3007,12 @@ class Storage:
 
     def events_window(
         self, session_id: str, *, message_limit: int, before_sequence: int | None
-    ) -> "EventsWindow":
+    ) -> EventsWindow:
         """One page of the chat view, read beside writes: call it off the event
         loop. Only the tail page (no ``before_sequence``) carries the latest todo
         event."""
 
-        def read(view: "Storage") -> tuple[list[EventRecord], bool, _TodoRead | None]:
+        def read(view: Self) -> tuple[list[EventRecord], bool, _TodoRead | None]:
             events = view.list_events_by_message_count(
                 session_id,
                 message_limit=message_limit,
@@ -3044,7 +3044,7 @@ class Storage:
             self._record_todo_pointer(session_id, todo)
         return todo.event
 
-    def _read_todo(self, session_id: str) -> "_TodoRead":
+    def _read_todo(self, session_id: str) -> _TodoRead:
         row = self.connection.execute(
             "SELECT latest_todo_event_id FROM sessions WHERE id = ?", [session_id]
         ).fetchone()
@@ -3062,7 +3062,7 @@ class Storage:
         return _TodoRead(event, pointer, searched=True)
 
     @_synchronized
-    def _record_todo_pointer(self, session_id: str, todo: "_TodoRead") -> None:
+    def _record_todo_pointer(self, session_id: str, todo: _TodoRead) -> None:
         # Only over the value the search started from: a newer event, stored
         # since or by another process, has moved the pointer itself.
         self.connection.execute(

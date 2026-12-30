@@ -68,6 +68,7 @@ from waypoint.context_watch.api_models import (
 from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY
 from waypoint.launch_env_inheritance import inherited_launch_env
 from waypoint.notifications.contracts import NotificationStatus
+from waypoint.offload import run_read
 from waypoint.pictures import THUMBNAIL_SIZES
 from waypoint.presets import (
     redact_preset,
@@ -1655,7 +1656,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def read_telemetry[R](read: Callable[[Storage], R]) -> R:
         # A long range takes seconds to add up, so it holds no lock of the
         # writer's.
-        return await asyncio.to_thread(context.storage.read_beside_writes, read)
+        return await run_read(context.storage.read_beside_writes, read)
 
     @app.get("/api/telemetry/overview")
     async def telemetry_overview(
@@ -2794,7 +2795,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             events = await context.runtime.served_events.serve(
                 session_id, await context.runtime.session_events(session_id, cursor)
             )
-            return await asyncio.to_thread(_events_response, events)
+            return await run_read(_events_response, events)
         # Tail / before_sequence path: serve a single bounded window of
         # logical chat messages (deltas of one agent reply or one tool
         # pair count as one). Clamp the client-supplied count to the
@@ -2808,9 +2809,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         page = await context.runtime.served_events.serve_page(session_id, page)
         # A page of long outputs takes a while to encode, too.
-        return await asyncio.to_thread(
-            lambda: JSONResponse(page.model_dump(mode="json"))
-        )
+        return await run_read(lambda: JSONResponse(page.model_dump(mode="json")))
 
     @app.get("/api/pending-asks")
     async def pending_asks(

@@ -98,6 +98,7 @@ from waypoint.backends.transcripts import (
     unpersisted_thread_error,
 )
 from waypoint.builtin_completions import waypoint_builtin_completions
+from waypoint.cli_token import cli_environment
 from waypoint.context_watch.service import ContextWatchService
 from waypoint.credentials import Credentials
 from waypoint.git_meta import resolve_git_meta
@@ -534,7 +535,9 @@ class SessionRuntime:
         # Before anything is started, so nothing inherits them.
         self._credentials = Credentials.capture(settings)
         self.attachments = AttachmentStore(settings.attachments_dir)
-        self.tmux = TmuxAdapter(unset_env=self._credentials.names)
+        self.tmux = TmuxAdapter(
+            unset_env=self._credentials.names, set_env=cli_environment(settings)
+        )
         self.normalizer = TerminalNormalizer()
         self.broadcast = BroadcastHub()
         self.ssh_targets = {

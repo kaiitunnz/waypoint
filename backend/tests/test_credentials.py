@@ -4,15 +4,25 @@ import asyncio
 import os
 from pathlib import Path
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from pydantic import ValidationError
+from typer.testing import CliRunner
 
 from waypoint.api import create_app
 from waypoint.auth import TokenStore, ensure_cli_token
+from waypoint.cli import app as cli
 from waypoint.cli_token import cli_token_path, write_cli_token
+from waypoint.client import WaypointClient
 from waypoint.credentials import Credentials
 from waypoint.runtime import SessionRuntime
-from waypoint.settings import NotificationSettings, Settings, TelegramChannelConfig
+from waypoint.settings import (
+    NotificationSettings,
+    Settings,
+    TelegramChannelConfig,
+    load_settings,
+)
 from waypoint.storage import Storage
 
 _NAMES = (
@@ -69,6 +79,39 @@ def test_an_agent_started_by_the_runtime_gets_none_of_them(tmp_path: Path) -> No
     assert not set(_NAMES) & set(runtime.account_lookup_env("codex", {}))
     # A pane of a tmux server that was running keeps the server's environment.
     assert set(_NAMES) <= set(runtime.tmux._unset_env)
+
+
+def test_a_session_of_a_server_given_its_own_config_can_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "own.yaml").write_text("default_backend: codex\ndata_dir: data\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WAYPOINT_PASSWORD", "made-up")
+    served: list[FastAPI] = []
+    inherited: dict[str, str] = {}
+
+    def serve(server: FastAPI, **_kwargs: object) -> None:
+        served.append(server)
+        inherited.update(os.environ)
+
+    monkeypatch.setattr("waypoint.cli.uvicorn.run", serve)
+
+    result = CliRunner().invoke(cli, ["--config", "own.yaml", "serve"])
+
+    assert result.exit_code == 0, result.output
+    assert "WAYPOINT_PASSWORD" not in inherited
+    pane = served[0].state.context.runtime.tmux._set_env
+    assert pane.items() <= inherited.items()
+
+    # A session runs in its own directory, with what the server hands on.
+    (tmp_path / "project").mkdir()
+    monkeypatch.chdir(tmp_path / "project")
+    monkeypatch.setattr(os, "environ", inherited)
+    refuses = httpx.MockTransport(lambda _request: httpx.Response(401))
+    client = WaypointClient(
+        load_settings(), client=httpx.Client(transport=refuses, base_url="http://test")
+    )
+    assert client.token() == (tmp_path / "data" / "cli-token").read_text()
 
 
 def test_the_token_file_is_kept_valid(tmp_path: Path) -> None:

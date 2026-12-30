@@ -2,7 +2,7 @@ import asyncio
 import re
 import shlex
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,9 +74,15 @@ class TmuxTarget:
 
 
 class TmuxAdapter:
-    def __init__(self, unset_env: Sequence[str] = ()) -> None:
-        # Names a managed session's panes must not be handed.
+    def __init__(
+        self,
+        unset_env: Sequence[str] = (),
+        set_env: Mapping[str, str] | None = None,
+    ) -> None:
+        # Names a managed session's panes must not be handed, and variables they
+        # must get.
         self._unset_env = tuple(unset_env)
+        self._set_env = dict(set_env or {})
 
     async def start_managed_session(
         self,
@@ -84,11 +90,12 @@ class TmuxAdapter:
         cwd: str,
         command: list[str],
     ) -> TmuxTarget:
-        if self._unset_env:
+        if self._unset_env or self._set_env:
             # A server that was already running has its own environment, which
-            # a pane inherits. A name the command sets itself still reaches it.
+            # a pane inherits. What the command sets itself wins.
             flags = [flag for name in self._unset_env for flag in ("-u", name)]
-            command = ["env", *flags, *command]
+            values = [f"{name}={value}" for name, value in self._set_env.items()]
+            command = ["env", *flags, *values, *command]
         command_string = shlex.join(command)
         await self._run(
             "new-session",
@@ -99,13 +106,15 @@ class TmuxAdapter:
             cwd,
             command_string,
         )
-        # ``-r`` leaves the names out of this session's later windows; the
-        # person's own windows keep them.
-        if self._unset_env:
-            removals: list[str] = []
-            for name in self._unset_env:
-                removals += [";", "set-environment", "-t", session_name, "-r", name]
-            await self._run(*removals[1:])
+        # The same for this session's later windows; the person's own windows
+        # keep the server's environment.
+        changes: list[str] = []
+        for name in self._unset_env:
+            changes += [";", "set-environment", "-t", session_name, "-r", name]
+        for name, value in self._set_env.items():
+            changes += [";", "set-environment", "-t", session_name, name, value]
+        if changes:
+            await self._run(*changes[1:])
         # Pin window-size to whatever we explicitly resize to. Default
         # ("latest") tracks the most-recently-attached client's size —
         # we never have a client attached, so tmux can revert the pane

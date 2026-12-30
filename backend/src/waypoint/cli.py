@@ -30,7 +30,7 @@ from waypoint.backends.account_profiles import (
     resolve_account_profiles,
 )
 from waypoint.backends.registry import get_registry
-from waypoint.cli_token import write_cli_token
+from waypoint.cli_token import cli_environment, write_cli_token
 from waypoint.client import (
     _UNSET,
     WaypointClient,
@@ -284,6 +284,7 @@ def serve(
 ) -> None:
     """Run the API server."""
     settings = _settings_from_ctx(ctx)
+    os.environ.update(cli_environment(settings))
     fastapi_app = create_app(settings)
     context = fastapi_app.state.context
     # Issue a local token the same-host `waypoint sessions` CLI (and the

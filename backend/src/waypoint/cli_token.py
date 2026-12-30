@@ -1,10 +1,22 @@
-"""The token file the same-host ``waypoint`` CLI signs in with."""
+"""The token file the same-host ``waypoint`` CLI signs in with, and the variables
+that lead a session's CLI to it."""
 
 from pathlib import Path
 
 from waypoint.settings import Settings
 
 CLI_TOKEN_FILENAME = "cli-token"
+
+
+def cli_environment(settings: Settings) -> dict[str, str]:
+    """The variables that give a session's CLI this server's config and data dir.
+
+    The paths are absolute, as a session runs in its own directory.
+    """
+    environment = {"WAYPOINT_DATA_DIR": str(settings.data_dir.resolve())}
+    if settings.config_path is not None:
+        environment["WAYPOINT_CONFIG_PATH"] = str(settings.config_path.resolve())
+    return environment
 
 
 def cli_token_path(settings: Settings) -> Path:

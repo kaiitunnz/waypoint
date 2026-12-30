@@ -929,7 +929,7 @@ def test_claude_agents_type_pane_input_and_others_paste() -> None:
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
-async def test_the_panes_of_a_managed_session_get_no_unset_names(
+async def test_the_panes_of_a_managed_session_get_their_own_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def tmux(*args: str) -> None:
@@ -961,7 +961,10 @@ async def test_the_panes_of_a_managed_session_get_no_unset_names(
         try:
             monkeypatch.delenv("WAYPOINT_PASSWORD")
             monkeypatch.delenv("WAYPOINT_TOKEN")
-            adapter = TmuxAdapter(unset_env=("WAYPOINT_PASSWORD", "WAYPOINT_TOKEN"))
+            adapter = TmuxAdapter(
+                unset_env=("WAYPOINT_PASSWORD", "WAYPOINT_TOKEN"),
+                set_env={"WAYPOINT_DATA_DIR": "/made-up/a dir", "OWN": "server"},
+            )
             first_seen = Path(folder) / "first.env"
             await adapter.start_managed_session(
                 "ours",
@@ -969,6 +972,7 @@ async def test_the_panes_of_a_managed_session_get_no_unset_names(
                 [
                     "env",
                     "WAYPOINT_TOKEN=own",
+                    "OWN=command",
                     "sh",
                     "-c",
                     f"{dump(first_seen)}; sleep 60",
@@ -985,3 +989,7 @@ async def test_the_panes_of_a_managed_session_get_no_unset_names(
     assert "WAYPOINT_TOKEN=own" in first
     assert "WAYPOINT_PASSWORD=" not in later
     assert "WAYPOINT_PASSWORD=" in mine
+    assert "WAYPOINT_DATA_DIR=/made-up/a dir\n" in first
+    assert "OWN=command\n" in first
+    assert "WAYPOINT_DATA_DIR=/made-up/a dir\n" in later
+    assert "WAYPOINT_DATA_DIR=" not in mine

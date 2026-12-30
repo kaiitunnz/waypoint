@@ -350,7 +350,8 @@ A restore depends on the driver's `has_terminal_pane`:
   Terminate and delete cancel the restore. A plugin that cannot start some of
   these sessions side by side implements `RestoreLanes.restore_lane`: the boot
   restores that answer one lane run one after another, shown `starting` while
-  they wait, and the timeout starts with each one's turn. Codex answers its
+  they wait, and the timeout starts with each one's turn. On an SSH target, once
+  one times out the rest of its lane restore side by side. Codex answers its
   Codex home on each launch target.
 - **Terminal pane** (tmux, `claude_tty`). The session keeps its status, and the
   restore is unbounded and cannot be cancelled. A transport's `ready_for_input`

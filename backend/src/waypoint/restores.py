@@ -69,7 +69,8 @@ class RestoreCoordinator:
         self._awaiting_teardown: dict[str, asyncio.Event] = {}
         # Held by the restore whose turn it is in each lane.
         self._lanes: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
-        # Lanes a restore ran out of time in, where no restore waits for another.
+        # Lanes of an SSH target a restore ran out of time in, where none waits
+        # for another.
         self._stalled_lanes: set[str] = set()
 
     def spawn_boot(self, session_id: str, boot: Coroutine[Any, Any, None]) -> None:
@@ -250,7 +251,7 @@ class RestoreCoordinator:
                     # The bound is on the restore, not on the wait for its turn.
                     await _wait_for_end(call, entry.stop, self._timeout)
                     timed_out = not call.done() and not entry.stop.is_set()
-                    if timed_out and lane is not None:
+                    if timed_out and lane is not None and session.launch_target_id:
                         self._stalled_lanes.add(lane)
                     if not call.done():
                         await _abandon(call)
@@ -288,8 +289,8 @@ class RestoreCoordinator:
     ) -> AsyncIterator[None]:
         """Hold ``lane`` for the block, once the restores ahead in it are done. A
         stop ends the wait early, so the block checks ``stop`` before it starts.
-        In a stalled lane the block runs without it: a host that answers nothing
-        would otherwise cost each session in turn the whole time bound."""
+        In a stalled lane the block runs without it: an SSH target that answers
+        nothing would otherwise cost each session in turn the whole time bound."""
         if lane is None:
             yield
             return

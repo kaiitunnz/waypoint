@@ -353,8 +353,9 @@ class RestoreLanes(Protocol):
     def restore_lane(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> str | None:
-        """The boot restores that answer one lane run one after another; ``None``
-        restores beside every other. Restores without a terminal pane only."""
+        """The boot restores that answer one lane run one after another, though on
+        an SSH target only until one runs out of time; ``None`` restores beside
+        every other. Restores without a terminal pane only."""
         ...
 
 

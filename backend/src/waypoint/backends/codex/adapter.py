@@ -459,6 +459,10 @@ class CodexAppServerAdapter:
                         model=model,
                         effort=effort,
                     )
+                    if terminated.is_set():
+                        # The terminate found no session to close.
+                        await self._close_session(session_id)
+                        raise TransportClosedError("terminated while starting")
                     return state, await self._open_thread(state, bind, state.client)
                 except (TransportClosedError, BrokenPipeError):
                     # A terminate closes the client, which reads the same.

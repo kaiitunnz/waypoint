@@ -637,6 +637,8 @@ class SessionRuntime:
         # Taken by each reset, attach, terminate and reattach of the assistant,
         # which reads the current thread once it holds it.
         self._assistant_lock = asyncio.Lock()
+        # The assistant thread a reattach holding that lock is restoring.
+        self._assistant_reattaching: str | None = None
         self.registry = registry or get_registry()
         # Merges a streamed item's events once the item finishes.
         self.item_streams = ItemStreams(storage, self.registry)
@@ -2842,8 +2844,8 @@ class SessionRuntime:
         # A reattach holds the lock for as long as it restores: stop that restore
         # here, as terminating any session stops one.
         stop_restore: AbstractAsyncContextManager[None] = nullcontext()
-        if (current := self.assistant_session_id) and self._assistant_lock.locked():
-            stop_restore = self.restores.closing(current)
+        if reattaching := self._assistant_reattaching:
+            stop_restore = self.restores.closing(reattaching)
         async with stop_restore, self._assistant_lock:
             # Again, as a reset that failed meanwhile restarts a waiting setup.
             await self.assistant_boot.cancel_waiting()
@@ -2875,7 +2877,11 @@ class SessionRuntime:
                     status_code=status.HTTP_409_CONFLICT,
                     detail="the assistant is disabled",
                 )
-            await self.reattach(session_id)
+            self._assistant_reattaching = session_id
+            try:
+                await self.reattach(session_id)
+            finally:
+                self._assistant_reattaching = None
             return self._require_assistant_summary()
 
     async def dismiss_side_question(

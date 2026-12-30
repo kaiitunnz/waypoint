@@ -169,6 +169,23 @@ async def test_a_terminate_during_a_reset_stops_the_new_thread(
     assert_one_assistant(runtime, "fresh-1", stopped={"assistant"})
 
 
+async def test_a_terminate_waiting_behind_a_reset_leaves_its_restore_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    launches = Launches(runtime, monkeypatch)
+    reset = asyncio.create_task(runtime.reset_assistant())
+    await settle()
+    terminate = asyncio.create_task(runtime.terminate_assistant())
+    await settle()
+
+    assert not runtime.restores.pauses_delivery("assistant")
+
+    await launches.finish(1)
+    async with asyncio.timeout(5):
+        await asyncio.gather(reset, terminate)
+
+
 async def test_a_reset_that_fails_lets_the_next_one_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

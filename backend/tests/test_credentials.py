@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from waypoint.api import create_app
 from waypoint.auth import TokenStore, ensure_cli_token
@@ -42,6 +43,12 @@ def _settings(tmp_path: Path) -> Settings:
 def exported(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in _NAMES:
         monkeypatch.setenv(name, f"made-up-{name.lower()}")
+
+
+@pytest.mark.parametrize("name", ["", "A=B"])
+def test_a_bot_token_env_that_names_no_variable_is_refused(name: str) -> None:
+    with pytest.raises(ValidationError, match="must name an environment variable"):
+        TelegramChannelConfig(id="t", bot_token_env=name)
 
 
 @pytest.mark.usefixtures("exported")

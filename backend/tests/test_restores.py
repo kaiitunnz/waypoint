@@ -28,6 +28,7 @@ from restore_harness import (
     reconnect,
     record_dispatches,
     restore_idle,
+    set_column,
     started,
     stored,
     stub_restores,
@@ -964,21 +965,30 @@ async def test_boot_restores_of_one_lane_run_one_after_another(
         await until(lambda: stored(runtime, queued).status == SessionStatus.IDLE)
 
 
-async def test_a_restore_that_runs_out_of_time_ends_the_queue_in_its_lane(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("target", "started_together"), [("host", 2), (None, 1)], ids=["ssh", "local"]
+)
+async def test_a_restore_that_runs_out_of_time_on_an_ssh_target_ends_the_queue(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str | None,
+    started_together: int,
 ) -> None:
     runtime = make_runtime(tmp_path, session_restore_timeout_seconds=0.3)
     releases = {name: asyncio.Event() for name in ("one-a", "one-b", "one-c")}
     for name in releases:
         add_session(runtime, name)
+        if target is not None:
+            set_column(runtime, name, "launch_target_id", target)
     _stub_lanes(monkeypatch)
     log: list[str] = []
     stub_restores(monkeypatch, _timed(log, releases))
 
     async with started(runtime):
-        # None ends: the two behind the first start together once it gives up.
-        await until(lambda: len(log) == 3)
-        assert all(runtime.restores.is_restoring(entry[1:]) for entry in log[1:])
+        # None ends: what starts once the first gives up.
+        await until(lambda: len(log) > 1)
+        await asyncio.sleep(0.05)
+        assert len(log) == 1 + started_together
         await until(
             lambda: all(
                 stored(runtime, name).status == SessionStatus.ERROR for name in releases

@@ -13,7 +13,7 @@ const drawn = (box: ReturnType<typeof pictureBox>) => size(box.width * box.image
 describe("a picture's room", () => {
   it("is each place's numbers, on a phone and a computer", () => {
     expect([pictureRoom("agent", true), pictureRoom("agent", false)]).toEqual([
-      { maxHeight: 340, maxWidth: Infinity, gridSide: 114, share: 1 },
+      { maxHeight: 240, maxWidth: Infinity, gridSide: 114, share: 1 },
       { maxHeight: 280, maxWidth: 600, gridSide: 150, share: 1 },
     ]);
     expect([pictureRoom("user", true), pictureRoom("user", false)]).toEqual([
@@ -37,6 +37,10 @@ describe("a single picture's box", () => {
     ["10 by 70", size(10, 70)],
     ["70 by 10", size(70, 10)],
     ["60 by 100", size(60, 100)],
+    ["100 by 200", size(100, 200)],
+    ["100 by 400", size(100, 400)],
+    ["750 by 1000", size(750, 1000)],
+    ["740 by 1000", size(740, 1000)],
     ["1440 by 900", size(1440, 900)],
     ["786 by 1704", size(786, 1704)],
     ["1200 by 1200", size(1200, 1200)],
@@ -59,18 +63,21 @@ describe("a single picture's box", () => {
           // Never enlarged: what is drawn is no bigger than the picture's own pixels.
           expect(picture.width).toBeLessThanOrEqual(natural.width + 1e-9);
           expect(picture.height).toBeLessThanOrEqual(natural.height + 1e-9);
-          // Never stretched: the drawn ratio is the shown part's.
+          // Never stretched: the shown part is drawn at one scale, and only a narrow one loses its foot.
           const shown = size(Math.min(natural.width, natural.height * 5), Math.min(natural.height, natural.width / 0.42));
-          expect(picture.width / picture.height).toBeCloseTo(shown.width / shown.height, 6);
+          const scale = picture.width / shown.width;
+          expect(picture.height).toBeLessThanOrEqual(shown.height * scale + 1e-9);
+          if (natural.width / natural.height >= 0.75) expect(picture.height).toBeCloseTo(shown.height * scale, 6);
+          // The mark stands exactly where the whole picture does not show.
+          expect(box.cut).toBe(shown.width < natural.width || picture.height < natural.height * scale - 1e-6);
         }
       }
     }
   });
 
   it("is the largest that fits the height, keeping the ratio", () => {
-    expect(pictureBox(size(1440, 900), "agent", true)).toMatchObject({ width: 544, height: 340, cut: false });
-    expect(pictureBox(size(786, 1704), "agent", false).height).toBe(280);
-    expect(pictureBox(size(786, 1704), "agent", false).width).toBeCloseTo((786 / 1704) * 280, 6);
+    expect(pictureBox(size(1440, 900), "agent", true)).toMatchObject({ width: 384, height: 240, cut: false });
+    expect(pictureBox(size(900, 900), "agent", false)).toMatchObject({ width: 280, height: 280, cut: false });
   });
 
   it("keeps within the width its place allows", () => {
@@ -86,10 +93,6 @@ describe("a single picture's box", () => {
   });
 
   it("shows the start of a very tall or wide picture", () => {
-    const tall = pictureBox(size(800, 4800), "agent", true);
-    expect(tall.cut).toBe(true);
-    expect(tall.width).toBeCloseTo(340 * 0.42, 6);
-    expect(tall.height).toBeCloseTo(340, 6);
     const wide = pictureBox(size(1200, 230), "agent", true);
     expect(wide).toMatchObject({ width: 1150, height: 230, cut: true });
     // At the bounds nothing is cut.
@@ -103,10 +106,23 @@ describe("a single picture's box", () => {
     expect(drawn(box)).toEqual(size(48, 40));
   });
 
-  it("keeps a phone screenshot's own shape under a tool line", () => {
-    const box = pictureBox(size(786, 1704), "tool", true);
-    expect(box.width).toBeCloseTo((786 / 1704) * 120, 6);
-    expect(box.image).toEqual(size(1, 1));
+  it.each([
+    ["a phone screenshot from an agent, on a phone", size(786, 1704), "agent", true, 180, 240, true],
+    ["a phone screenshot from an agent, on a computer", size(786, 1704), "agent", false, 210, 280, true],
+    ["a phone screenshot of the human's", size(786, 1704), "user", false, 180, 240, true],
+    ["a phone screenshot under a tool line, on a phone", size(786, 1704), "tool", true, 90, 120, true],
+    ["a phone screenshot under a tool line, on a computer", size(786, 1704), "tool", false, 97.5, 130, true],
+    ["a very long page", size(800, 4800), "agent", true, 180, 240, true],
+    ["a small upright one that fits", size(100, 200), "agent", true, 100, 200, false],
+    ["the same under a tool line, which it does not fit", size(100, 200), "tool", true, 90, 120, true],
+    ["a small one past its thumbnail's bound", size(100, 400), "agent", true, 100, 100 / 0.42, true],
+    ["one at 3:4", size(750, 1000), "agent", true, 180, 240, false],
+    ["one a little narrower than 3:4", size(740, 1000), "agent", true, 180, 240, true],
+  ] as const)("shows the top of an upright picture: %s", (_name, natural, place, phone, width, height, cut) => {
+    const box = pictureBox(natural, place, phone);
+    expect(box.width).toBeCloseTo(width, 6);
+    expect(box.height).toBeCloseTo(height, 6);
+    expect(box.cut).toBe(cut);
   });
 
   it("raises a side under 44 without enlarging the picture", () => {
@@ -213,6 +229,13 @@ describe("the thumbnail asked for", () => {
     // A phone screenshot in a 114 square at 3 device pixels: 342 px wide, so 742 px on its long side.
     expect(thumbnailSize(size(114, 114), size(786, 1704), 3)).toBe(1280);
     expect(thumbnailSize(size(114, 114), size(1704, 786), 2)).toBe(640);
+  });
+
+  it("stays sharp in the box that shows an upright picture's top", () => {
+    expect(thumbnailSize(size(180, 240), size(786, 1704), 3)).toBe(1280);
+    expect(thumbnailSize(size(210, 280), size(786, 1704), 1)).toBe(640);
+    expect(thumbnailSize(size(180, 240), size(800, 4800), 2)).toBe(1280);
+    expect(thumbnailSize(size(90, 120), size(786, 1704), 2)).toBe(640);
   });
 
   it("measures a cut picture by the part its thumbnail holds", () => {

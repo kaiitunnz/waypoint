@@ -15,6 +15,8 @@ const PICTURE_TILE = 72;
 const BOX_MIN = 44;
 // The narrowest the line of a caption and its time is, under a narrow picture.
 const CAPTION_LINE_MIN = 270;
+// A picture alone that is narrower than this, width over height, shows its top in a box of up to this shape.
+const TOPS_BELOW = 3 / 4;
 const GRID_SHOWN = 9;
 // The side of the square a lone picture of unknown size stands in, where its place allows.
 const UNKNOWN_SIDE = 240;
@@ -35,7 +37,7 @@ export interface PictureRoom {
 export function pictureRoom(place: PicturePlace, phone: boolean): PictureRoom {
   switch (place) {
     case "agent":
-      return { maxHeight: phone ? 340 : 280, maxWidth: phone ? Infinity : 600, gridSide: phone ? 114 : 150, share: 1 };
+      return { maxHeight: phone ? 240 : 280, maxWidth: phone ? Infinity : 600, gridSide: phone ? 114 : 150, share: 1 };
     case "user":
       return { maxHeight: 240, maxWidth: Infinity, gridSide: phone ? 114 : 150, share: phone ? 0.85 : 0.6 };
     case "tool":
@@ -59,6 +61,8 @@ function shownPart({ width, height }: Size): Size {
 }
 
 // The box of a picture that stands alone. It is never enlarged, never past its place's height or width.
+// One narrower than `TOPS_BELOW` is as wide as a box of that shape and its place's height, where it has
+// the width, and shows its top.
 export function pictureBox(natural: Size | null, place: PicturePlace, phone: boolean): PictureBox {
   const { maxHeight, maxWidth } = pictureRoom(place, phone);
   if (!natural) {
@@ -66,8 +70,8 @@ export function pictureBox(natural: Size | null, place: PicturePlace, phone: boo
     return { width: side, height: side, image: { width: 1, height: 1 }, cut: false };
   }
   const part = shownPart(natural);
-  const scale = Math.min(1, maxHeight / part.height, maxWidth / part.width);
-  const drawn = { width: part.width * scale, height: part.height * scale };
+  const scale = Math.min(1, maxWidth / part.width, Math.max(maxHeight / part.height, (maxHeight * TOPS_BELOW) / part.width));
+  const drawn = { width: part.width * scale, height: Math.min(part.height * scale, maxHeight) };
   const floor = drawn.width < PICTURE_TILE && drawn.height < PICTURE_TILE ? PICTURE_TILE : BOX_MIN;
   const width = Math.max(drawn.width, floor);
   const height = Math.max(drawn.height, floor);
@@ -75,7 +79,8 @@ export function pictureBox(natural: Size | null, place: PicturePlace, phone: boo
     width,
     height,
     image: { width: drawn.width / width, height: drawn.height / height },
-    cut: part.width < natural.width || part.height < natural.height,
+    // Short of the whole picture by more than rounding.
+    cut: part.width < natural.width || natural.height * scale - drawn.height > 1e-6,
   };
 }
 

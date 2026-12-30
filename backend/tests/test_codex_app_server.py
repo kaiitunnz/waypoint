@@ -20,6 +20,7 @@ from openai_codex.errors import (
 from openai_codex.generated.v2_all import AgentMessageThreadItem
 
 from restore_harness import until
+from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.approvals import approval_request_id
 from waypoint.backends.codex import adapter as adapter_module
 from waypoint.backends.codex import subagents as subagents_module
@@ -2917,16 +2918,50 @@ async def test_a_turn_whose_stream_fails_keeps_its_diff() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_turn_running_at_terminate_keeps_its_diff() -> None:
+async def test_a_turn_cut_off_keeps_its_diff() -> None:
     emitted: list[Any] = []
-    adapter, fake, _ = await _diffing_turn(emitted)
+    adapter, fake, stream = await _diffing_turn(emitted)
     # The stream asks for a third notification once it has taken both diffs.
     await until(lambda: len(fake.turn_notification_ids) == 3)
     assert _diff_notes(emitted) == []
 
-    await adapter.terminate_session("sess")
+    # As a terminate does; the client stays open, so no stream failure stores it.
+    await cancel_and_wait(stream)
 
     _assert_latest(emitted)
+    await adapter.terminate_session("sess")
+    _assert_latest(emitted)
+
+
+@pytest.mark.asyncio
+async def test_a_diff_that_cannot_be_stored_leaves_the_turn_its_status() -> None:
+    statuses: list[SessionStatus | None] = []
+
+    async def emit(
+        _session_id: str,
+        _kind: EventKind,
+        _text: str,
+        metadata: dict[str, Any],
+        status: SessionStatus | None,
+    ) -> None:
+        if metadata.get("method") == "turn/diff/updated":
+            raise RuntimeError("the store is full")
+        statuses.append(status)
+
+    fake = FakeCodexClient()
+    adapter = CodexAppServerAdapter(
+        emit, client_factory=lambda *_: cast(CodexClient, fake)
+    )
+    await adapter.start_session("sess", "/tmp/work")
+    await adapter.send_input("sess", "edit")
+    stream = adapter._sessions["sess"].stream_task
+    assert stream is not None
+    fake.notifications.put_nowait(_update(_diff("one")))
+    fake.notifications.put_nowait(_completed("completed"))
+    await asyncio.wait_for(stream, 5)
+
+    assert statuses[-1] == SessionStatus.IDLE
+    await adapter.terminate_session("sess")
 
 
 @pytest.mark.asyncio

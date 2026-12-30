@@ -3,14 +3,14 @@ still answers them.
 
 The TUI has no approval channel, so a permission or plan dialog is read off the
 pane. The pane only shows it: the call it asks about is looked up in the
-requests Claude's permission hook filed and in the transcripts (``hook_calls``,
-``pending_calls``) and named when ``call_match`` is certain of it. Such an ask
+requests Claude's permission hook filed and in the transcripts
+(``call_source``) and named when ``call_match`` is certain of it. Such an ask
 has ``call_verified`` true and the call's full input; any other carries the
 pane's reading.
 
 A request is taken as answered, so that its call is not named again, only on
 evidence that it was: a reply's key, another dialog, or an empty composer. A
-composer holding typed text has a request waiting above it, and a screen that
+request can wait above a composer that holds typed text, and a screen that
 can't be read may be a dialog too narrow to read.
 """
 
@@ -76,7 +76,6 @@ _REMATCH_POLLS = 5
 _RESOLVED_CHECK_POLLS = 5
 # Polls a replied-to dialog is given to redraw.
 _REDRAW_POLLS = 2
-# How a card about an edit says its file changed after the diff was made.
 _FILE_CHANGED_NOTE = "Reply not sent: the file has changed since this diff was made"
 _ARROW_DOWN = b"\x1b[B"
 _ARROW_UP = b"\x1b[A"
@@ -107,10 +106,11 @@ class PendingTtyApproval:
     approve_number: int
     # None sends Esc.
     decline_number: int | None
-    # Which request this is: ``call:<id>``, ``pane:<digest>``,
+    # Which request this is: ``call:<call>[:<file digest>]``, ``pane:<digest>``,
     # ``plan:<path>:<digest>[:<call>]`` or ``plan-exit[:<call>]``.
     signature: str
-    # The dialog on screen: a digest of it as drawn, or ``plan:<path>``.
+    # The dialog on screen: a digest of it as drawn, ``plan:<path>`` or
+    # ``plan-exit``.
     identity: str
     # Assigned when the card is registered.
     approval_id: str = ""
@@ -436,7 +436,6 @@ class DialogWatcher:
             if dialog is None or dialog.identity != pending.identity:
                 return STALE_REPLY_NOTE
             # The same words can come from another call, with the named one over.
-            # A transcript that can't be read matches nothing either.
             match = await self._match(dialog)
             if not _is_card_call(match, pending.call):
                 return UNCONFIRMED_REPLY_NOTE
@@ -609,7 +608,7 @@ class DialogWatcher:
         # A resolved call's dialog is gone, so this one asks about another.
         if await asyncio.to_thread(self._calls.is_resolved, call):
             return _DIALOG_CLOSED_NOTE
-        # One that can't be read now says nothing of the card either way.
+        # A file that can't be read now says nothing of the card either way.
         if await asyncio.to_thread(file_changed, self._source, shown.pending.basis):
             return _UPDATED_NOTE
         if call.request_file is None:
@@ -711,8 +710,8 @@ class DialogWatcher:
 
         The card's plan is the text of the file the dialog's footer names, and
         the rest of its input is the call's, which the dialog does not draw: the
-        card is verified only with both. Decline sends Esc, which keeps plan
-        mode.
+        card is verified only with both, or, for "Exit plan mode?", which has no
+        file, with its call. Decline sends Esc, which keeps plan mode.
         """
         dialog = pane_dialog.parse_plan_dialog(snapshot)
         approval = _plan_approve_option(session, dialog) if dialog else None

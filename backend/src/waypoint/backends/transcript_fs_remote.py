@@ -11,10 +11,10 @@ about instead of a bespoke ``ssh`` invocation per op.
 
 Fail-before-destroy: read-only queries (``exists``/``is_dir``/``is_symlink``/
 ``listdir``/``glob``/``glob_artifacts``/``find_clear_successors``/
-``find_copy_successors``/``list_folder``) degrade to a "not found" answer when
-the round-trip itself fails (timeout, dropped connection, bad output) rather
-than raising — the worst outcome is a wrong turn that itself degrades to a
-clean, non-destructive
+``find_copy_successors``) degrade to a "not found" answer when the round-trip
+itself fails (timeout, dropped connection, bad output) rather than raising —
+the worst outcome is a wrong turn that itself degrades to a clean,
+non-destructive
 :class:`~waypoint.backends.transcripts.TranscriptUnavailableError` further down
 the policy (a stale symlink target compares unequal, a copy finds no source, a
 final re-check reports the thread still unavailable). ``copy_boundary`` raises

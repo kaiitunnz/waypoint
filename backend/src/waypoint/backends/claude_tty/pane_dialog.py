@@ -72,8 +72,9 @@ _QUESTION_TOGGLE_MARKERS = (_HINT_TOGGLE, _HINT_CANCEL)
 _CHECKBOX_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?\d+\.\s+\[.\]")
 # The hint under the plan dialog's options, where they end.
 _PLAN_FOOTER = "to approve with this feedback"
-# The dialog of a plan mode left without a plan file.
+# The title of the dialog of a plan mode left without a plan file.
 _EXIT_PLAN_RE = re.compile(r"^\s*Exit plan mode\?\s*$")
+# The text under that title.
 _EXIT_PLAN_BODY = "Claude wants to exit plan mode"
 _MODEL_TITLE = "Select model"
 # The selector's hint for a pick that writes no setting.

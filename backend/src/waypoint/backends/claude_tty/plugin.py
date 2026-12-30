@@ -744,7 +744,7 @@ class ClaudeTtyPlugin:
                     extra={"session_id": session_id},
                     exc_info=True,
                 )
-        # What an earlier launch recorded has no use once this one records none.
+        # An earlier launch's hook folder has no use once this one has none.
         await self._remove_hooks(runtime, session_id, launch_target)
         return None
 

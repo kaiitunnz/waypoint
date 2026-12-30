@@ -1,7 +1,7 @@
 """The ``PermissionRequest`` hook that records each request Claude is about to ask.
 
-A launch loads it as a plugin of its own (``--plugin-dir``), so nobody's settings
-are read or written, and Claude merges it with their hooks. Claude runs it beside
+A launch loads it as a plugin of its own (``--plugin-dir``), so no settings file
+is read or written, and Claude merges it with the person's hooks. Claude runs it beside
 the dialog, on the host the session runs on. It files the request's JSON in the
 launch's requests folder and says nothing, so it neither decides nor changes what
 the person at the terminal sees. A folder that is gone turns it off: it never

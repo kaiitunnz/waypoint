@@ -44,8 +44,8 @@ cors_origins: []
 #   - .git                       #   per path component, case-insensitively.
 #   - .ssh                       # Default hides VCS internals and SSH keys only,
 #                                #   so ordinary dotfiles like .env preview. Use
-#                                #   [".*"] to hide all dotfiles, or [] to hide nothing
-#                                #   but Waypoint's own .waypoint-private, which is
+#                                #   [".*"] to hide all dotfiles, or [] to disable
+#                                #   filtering. Waypoint's own .waypoint-private is
 #                                #   always hidden. Env: WAYPOINT_WORKSPACE_DENYLIST
 #                                #   (comma-separated).
 # workspace_max_file_bytes: 200000   # larger files preview as a placeholder

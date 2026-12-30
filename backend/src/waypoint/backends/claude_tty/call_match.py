@@ -155,9 +155,9 @@ def _plan_calls(
 
 def _newest_alike(calls: Sequence[PendingCall]) -> PendingCall | None:
     """The newest of plan calls asking the same, or None for none or for calls
-    that differ: plan dialogs come one at a time. The plan's text is left out of
-    the comparison, as it is read from its file; the rest, such as the
-    permissions asked for, the dialog does not draw."""
+    that differ: plan dialogs come one at a time. The plan's text is read from
+    its file, so it is not compared; the rest is, as the dialog does not draw
+    it."""
     if not calls:
         return None
     first = {**calls[0].input, "plan": None}

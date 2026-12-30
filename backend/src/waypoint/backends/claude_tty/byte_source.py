@@ -268,8 +268,8 @@ class TranscriptByteSource(Protocol):
 
 
 class TranscriptTreeReader(Protocol):
-    """Reads of the files around a session's transcript, and removal of those
-    Waypoint filed there. None of them raise."""
+    """Reads of files on a session's host, and removal of the requests Waypoint's
+    hook filed there. None of them raise."""
 
     def transcript_file(self) -> str | None:
         """The path of the session's transcript, or None when it can't be

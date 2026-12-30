@@ -9,8 +9,7 @@ model-list requests don't re-spawn the binary.
 
 The cached probes leave SSH out: given a launch target they return ``None``
 (unknown) without touching the network, and callers should treat ``None`` as
-"assume latest". ``probe_remote_claude_cli_version`` asks an SSH host, for a
-launch that must know before it passes a flag an older CLI rejects.
+"assume latest". ``probe_remote_claude_cli_version`` asks the SSH host.
 """
 
 import re

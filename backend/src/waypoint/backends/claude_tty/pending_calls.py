@@ -25,9 +25,6 @@ _FIRST_WINDOW = 4 * 1024 * 1024
 # The most read to catch a followed transcript up; further behind, its end is
 # read afresh. Large enough for any single record, such as an image result.
 _GAP_LIMIT = 16 * 1024 * 1024
-# How long before a request is filed its result can be recorded: a hook of the
-# person's can decide while Waypoint's is still writing.
-_DECIDED_EARLY = 0.5
 
 
 @dataclass(frozen=True)
@@ -121,8 +118,9 @@ class _Unresolved:
         self._transcript = transcript
         self._message_id: str | None = None
         self._calls: dict[str, PendingCall] = {}
-        # When the newest result of each tool's calls was recorded.
-        self.finished: dict[str, float] = {}
+        # When the transcript last moved past its earlier calls, by a new
+        # message, a prompt or an interrupt.
+        self.moved_on: float | None = None
 
     @property
     def calls(self) -> list[PendingCall]:
@@ -139,7 +137,7 @@ class _Unresolved:
                 current = str(message.get("id") or "")
                 if current != self._message_id:
                     self._message_id = current
-                    self._calls = {}
+                    self._move_on(record)
                 for block in blocks:
                     tool_use_id = str(block.get("id") or "")
                     if block.get("type") != "tool_use" or not tool_use_id:
@@ -157,11 +155,14 @@ class _Unresolved:
                 continue
             results = [b for b in blocks if b.get("type") == "tool_result"]
             for block in results:
-                call = self._calls.pop(str(block.get("tool_use_id") or ""), None)
-                if call is not None and (at := _timestamp(record)) is not None:
-                    self.finished[call.name] = at
+                self._calls.pop(str(block.get("tool_use_id") or ""), None)
             if not results and not record.get("isMeta"):
-                self._calls = {}
+                self._move_on(record)
+
+    def _move_on(self, record: dict[str, Any]) -> None:
+        self._calls = {}
+        if (at := _timestamp(record)) is not None:
+            self.moved_on = at
 
 
 class _Followed:
@@ -181,9 +182,9 @@ class _Followed:
     def calls(self) -> list[PendingCall]:
         return self._unresolved.calls
 
-    def finished(self, tool: str) -> float | None:
-        """When the newest result of a call of ``tool`` was recorded."""
-        return self._unresolved.finished.get(tool)
+    @property
+    def moved_on(self) -> float | None:
+        return self._unresolved.moved_on
 
     def read(self, reader: TranscriptTreeReader, path: str) -> bool:
         """Take in what was appended. False when the file can't be read."""
@@ -294,19 +295,22 @@ class TranscriptCalls:
         host's clock, may still wait in the thread of ``transcript``, None for
         the main one.
 
-        It may while that transcript holds a call of the tool with no result, or
-        can't be read. A subagent's call can be recorded after its request is
-        filed, so there a result recorded since is needed too.
+        It may while that transcript holds a call of the tool made by then with no
+        result, or can't be read; a later call is not the request's own. A
+        subagent's call can be recorded after its request is filed, so its
+        transcript also has to have moved past its calls since.
         """
         with self._lock:
             if (followed := self._read_thread(transcript)) is None:
                 return True
-            if any(call.name == tool for call in followed.calls):
+            if any(
+                call.name == tool and (call.made_at is None or call.made_at <= asked)
+                for call in followed.calls
+            ):
                 return True
             if transcript is None:
                 return False
-            finished = followed.finished(tool)
-            return finished is None or finished < asked - _DECIDED_EARLY
+            return followed.moved_on is None or followed.moved_on <= asked
 
     def _read_thread(self, transcript: str | None) -> _Followed | None:
         """The thread's transcript, read up to now; None when it can't be. The

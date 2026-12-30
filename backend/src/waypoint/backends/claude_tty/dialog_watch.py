@@ -10,12 +10,13 @@ names a call has its full input; ``call_verified`` is true only where
 
 A request is taken as answered, so that its call is not named again, only on
 evidence that it was: a reply's key, another dialog, or an input box that stays
-empty with no request over it while the thread that asked has no call of the tool
-left. A request can wait above a composer that holds typed text, not be drawn yet
-once that is cleared or while another hook runs, and a screen that can't be read
-may be a dialog too narrow to read. A filed request counts toward what may be
-confirmed until it is removed, which only a reply's key, such an empty box and
-the end of the launch do: another dialog proves too little.
+empty with no request over it, unless the transcript of the thread that asked
+shows it may still wait. A request can wait above a composer that holds typed
+text, not be drawn yet once that is cleared or while another hook runs, and a
+screen that can't be read may be a dialog too narrow to read. A filed request
+counts toward what may be confirmed until it is removed, which only a reply's
+key, such an empty box and the end of the launch do: another dialog proves too
+little.
 """
 
 import asyncio

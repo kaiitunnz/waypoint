@@ -26,6 +26,7 @@ from claude_tty_transcripts import (
     SUBAGENT_COMMAND,
     append,
     jsonl,
+    prompt,
     result,
     session_tree,
     use,
@@ -1922,12 +1923,19 @@ def _sub_result(tool_use_id: str, at: float) -> bytes:
     return jsonl(result(tool_use_id, at=datetime.fromtimestamp(at, UTC)))
 
 
+def _sub_text(at: float) -> bytes:
+    """A subagent transcript's next message, of words alone, begun ``at``."""
+    record = use("-", "-", {}, msg="msg-2", at=datetime.fromtimestamp(at, UTC))
+    record["message"]["content"] = [{"type": "text", "text": "done"}]
+    return jsonl(record)
+
+
 def _sub_request(
-    requests: Path, asked: float, name: str = "a", agent: str = "a1", **extra: Any
+    requests: Path, asked: float, name: str = "a", agent: str = "a1", **fields: Any
 ) -> Path:
     """A subagent's request filed at ``asked``."""
     filed = write_request(
-        requests / f"{name}.json", {**SUB_BASH, **extra}, "Bash", CWD, agent_id=agent
+        requests / f"{name}.json", SUB_BASH, "Bash", CWD, agent_id=agent, **fields
     )
     os.utime(filed, (asked, asked))
     return filed
@@ -1940,15 +1948,22 @@ def _sub_request(
         ("open", True),
         # Its record is not written yet, as while the message is still streaming.
         ("not written", True),
-        # Only an earlier call of the tool has one.
-        ("an earlier result", True),
+        # Only an earlier message's call has a result.
+        ("an earlier message", True),
+        # A second call of the same message has one, its own record unwritten.
+        ("a sibling's result", True),
+        # A block of the same message, recorded after the filing.
+        ("a sibling recorded later", True),
         ("unreadable", True),
-        ("its result", False),
-        # A hook of the person's decided while Waypoint's was still writing.
-        ("a result just before the filing", False),
+        ("its result and the next message", False),
+        # A hook of the person's denied it while Waypoint's was still writing.
+        ("a denial before the filing", False),
+        ("an interrupt", False),
+        # A later message's open call of another tool.
+        ("another tool running", False),
     ],
 )
-async def test_an_empty_box_keeps_a_subagents_request_until_its_result(
+async def test_an_empty_box_keeps_a_subagents_request_until_its_thread_moves_on(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     transcript: str,
@@ -1957,14 +1972,54 @@ async def test_an_empty_box_keeps_a_subagents_request_until_its_result(
     pane = Pane(tmp_path, "ready.txt")
     requests = _hooked(pane, tmp_path)
     asked = time.time() - 30
+    made = _sub_bash("sub", asked - 0.1)
+    interrupt = prompt(
+        "[Request interrupted by user for tool use]",
+        timestamp=datetime.fromtimestamp(asked + 2, UTC).isoformat(),
+    )
     records = {
-        "open": _sub_bash("sub"),
+        "open": made,
         "not written": b"",
-        "an earlier result": _sub_bash("old") + _sub_result("old", asked - 5),
+        "an earlier message": _sub_bash("old", asked - 9) + _sub_result("old", asked),
+        "a sibling's result": made + _sub_result("sub", asked + 1),
+        "a sibling recorded later": (
+            jsonl(
+                use(
+                    "read",
+                    "Read",
+                    {"file_path": "/a"},
+                    at=datetime.fromtimestamp(asked - 0.5, UTC),
+                ),
+                use(
+                    "sibling",
+                    "Read",
+                    {"file_path": "/b"},
+                    at=datetime.fromtimestamp(asked + 2, UTC),
+                ),
+                result("read"),
+                result("sibling"),
+            )
+        ),
         "unreadable": b"",
-        "its result": _sub_bash("sub") + _sub_result("sub", asked + 5),
-        "a result just before the filing": (
-            _sub_bash("sub") + _sub_result("sub", asked - 0.1)
+        "its result and the next message": (
+            made + _sub_result("sub", asked + 5) + _sub_text(asked + 6)
+        ),
+        "a denial before the filing": (
+            made + _sub_result("sub", asked - 0.05) + _sub_text(asked + 1)
+        ),
+        "an interrupt": made + _sub_result("sub", asked + 2) + jsonl(interrupt),
+        "another tool running": (
+            made
+            + _sub_result("sub", asked + 5)
+            + jsonl(
+                use(
+                    "read",
+                    "Read",
+                    {"file_path": "/a"},
+                    msg="msg-2",
+                    at=datetime.fromtimestamp(asked + 6, UTC),
+                )
+            )
         ),
     }[transcript]
     path = write_subagent(pane.main, "a1", "general-purpose", records)
@@ -1985,14 +2040,63 @@ async def test_an_empty_box_keeps_a_subagents_request_until_its_result(
     assert filed.exists() is kept
 
 
-@pytest.mark.parametrize("finished", [False, True])
-async def test_an_empty_box_keeps_the_main_threads_request_while_its_call_runs(
-    tmp_path: Path, finished: bool
+@pytest.mark.parametrize("answered", [False, True])
+async def test_an_earlier_conversations_subagent_request_is_asked_where_it_was_filed(
+    tmp_path: Path, answered: bool
 ) -> None:
     pane = Pane(tmp_path, "ready.txt")
     requests = _hooked(pane, tmp_path)
-    append(pane.main, use("one", "Bash", BASH))
-    if finished:
+    asked = time.time() - 30
+    # The conversation before a /clear, which the current one does not list.
+    cleared = pane.main.with_name("cleared.jsonl")
+    records = _sub_bash("sub", asked - 0.1)
+    if answered:
+        records += _sub_result("sub", asked + 5) + _sub_text(asked + 6)
+    write_subagent(cleared, "a1", "general-purpose", records)
+    filed = _sub_request(requests, asked, transcript_path=str(cleared))
+    await pane.poll(EMPTY_BOX_POLLS)
+
+    pane.screen = _screen("approval_bash_boxed.txt")
+    await pane.poll()
+
+    assert filed.exists() is not answered
+
+
+@pytest.mark.parametrize("request_file", ["an unlisted subagent's", "garbled"])
+async def test_an_empty_box_keeps_a_request_whose_thread_it_cannot_tell(
+    tmp_path: Path, request_file: str
+) -> None:
+    pane = Pane(tmp_path, "ready.txt")
+    requests = _hooked(pane, tmp_path)
+    before = time.time() - 30
+    if request_file == "garbled":
+        filed = requests / "a.json"
+        filed.write_text("{")
+        os.utime(filed, (before, before))
+    else:
+        filed = _sub_request(requests, before, agent="gone")
+    await pane.poll(EMPTY_BOX_POLLS)
+
+    pane.screen = _screen("approval_bash_boxed.txt")
+    await pane.poll()
+
+    assert filed.exists()
+
+
+@pytest.mark.parametrize(
+    ("running", "kept"),
+    [("its call", True), ("nothing", False), ("another tool's call", False)],
+)
+async def test_an_empty_box_keeps_the_main_threads_request_while_its_call_runs(
+    tmp_path: Path, running: str, kept: bool
+) -> None:
+    pane = Pane(tmp_path, "ready.txt")
+    requests = _hooked(pane, tmp_path)
+    if running == "another tool's call":
+        append(pane.main, use("read", "Read", {"file_path": "/a"}))
+    else:
+        append(pane.main, use("one", "Bash", BASH))
+    if running == "nothing":
         append(pane.main, result("one"))
     filed = _file(requests, BASH)
     before = time.time() - 30
@@ -2002,7 +2106,7 @@ async def test_an_empty_box_keeps_the_main_threads_request_while_its_call_runs(
     pane.screen = _screen("approval_bash_boxed.txt")
     await pane.poll()
 
-    assert filed.exists() is not finished
+    assert filed.exists() is kept
 
 
 async def test_an_undrawn_request_stays_counted_beside_a_later_one(
@@ -2011,13 +2115,12 @@ async def test_an_undrawn_request_stays_counted_beside_a_later_one(
     # Two subagents, the first one's dialog held back by the person's own hook.
     pane = Pane(tmp_path, "ready.txt")
     requests = _hooked(pane, tmp_path)
-    write_subagent(pane.main, "a1", "general-purpose", _sub_bash("one"))
+    # Its call is not recorded yet.
+    write_subagent(pane.main, "a1", "general-purpose", b"")
     first = _sub_request(requests, time.time() - 30, name="first")
     await pane.poll(EMPTY_BOX_POLLS)
     write_subagent(pane.main, "a2", "general-purpose", _sub_bash("two"))
-    second = _sub_request(
-        requests, time.time(), name="second", agent="a2", timeout=1000
-    )
+    second = _sub_request(requests, time.time(), name="second", agent="a2")
 
     pane.screen = _screen("approval_subagent_bash_decoy.txt")
     await pane.poll()
@@ -2665,3 +2768,41 @@ async def test_a_reply_reads_a_file_whose_stamp_was_restored(tmp_path: Path) -> 
     assert pane.notes == [
         "Reply not sent: the file has changed since this diff was made"
     ]
+
+
+@pytest.mark.parametrize("thread", ["main", "subagent"])
+async def test_an_answered_request_goes_though_the_next_call_of_its_tool_is_open(
+    tmp_path: Path, thread: str
+) -> None:
+    pane = Pane(tmp_path, "ready.txt")
+    requests = _hooked(pane, tmp_path)
+    asked = time.time() - 30
+    at = datetime.fromtimestamp(asked - 0.1, UTC)
+    # Asked and answered unseen, as the person's own hook does.
+    done = jsonl(
+        use("old", "Bash", SUB_BASH, at=at),
+        result("old", at=datetime.fromtimestamp(asked + 1, UTC)),
+    )
+    later = jsonl(use("new", "Bash", BASH, msg="msg-2", at=datetime.now(UTC)))
+    if thread == "main":
+        pane.main.write_bytes(done)
+        filed = _file(requests, SUB_BASH, name="old")
+        os.utime(filed, (asked, asked))
+    else:
+        path = write_subagent(pane.main, "a1", "general-purpose", done)
+        filed = _sub_request(requests, asked, name="old")
+    await pane.poll(EMPTY_BOX_POLLS)
+
+    # The next call of the tool is recorded and filed, and its dialog drawn.
+    if thread == "main":
+        with pane.main.open("ab") as transcript:
+            transcript.write(later)
+    else:
+        with path.open("ab") as transcript:
+            transcript.write(later)
+    _file(requests, BASH, name="new")
+    pane.screen = _screen("approval_bash_boxed.txt")
+    await pane.poll()
+
+    assert not filed.exists()
+    assert pane.asks[-1]["call_verified"] is True

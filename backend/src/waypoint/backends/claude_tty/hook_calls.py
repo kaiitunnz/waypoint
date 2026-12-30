@@ -47,6 +47,17 @@ def _subagent_of(
     )
 
 
+def _named_transcript(record: dict[str, Any], agent_id: Any) -> str | None:
+    """Where the subagent's transcript lies under the conversation its request
+    names. A background subagent lives on through ``/clear``, and the new
+    conversation does not list it."""
+    if not isinstance(named := record.get("transcript_path"), str):
+        return None
+    return posixpath.join(
+        named.removesuffix(".jsonl"), "subagents", f"agent-{agent_id}.jsonl"
+    )
+
+
 class _Filed(NamedTuple):
     """A request file as read."""
 
@@ -190,8 +201,9 @@ class HookCalls:
         if (agent_id := record.get("agent_id")) is None:
             return may_be_waiting(None, record["tool_name"], asked)
         subagent = _subagent_of(agent_id, list_subagents())
-        return subagent is None or may_be_waiting(
-            subagent.path, record["tool_name"], asked
+        transcript = subagent.path if subagent else _named_transcript(record, agent_id)
+        return transcript is None or may_be_waiting(
+            transcript, record["tool_name"], asked
         )
 
     def _read(self, path: str, name: str, version: tuple[int, int]) -> _Filed | None:

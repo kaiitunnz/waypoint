@@ -9,6 +9,7 @@ import type { SessionStatus } from "@waypoint/web-core/types";
 
 import { ActionChip } from "@/components/ui/ActionChip";
 import { Icon } from "@/components/ui/Icon";
+import { useViewerOpen } from "@/components/viewer/PictureViewerProvider";
 
 import { EmptyTranscript } from "./EmptyTranscript";
 import { PendingTurn } from "./PendingTurn";
@@ -60,16 +61,18 @@ export function Transcript({
   reveal,
   onRevealed,
 }: TranscriptProps) {
+  const covered = useViewerOpen();
   const {
     scroller,
     content,
+    messages,
     log,
     away,
     onScroll,
     hold,
     jumpToEnd,
     reveal: bringIntoView,
-  } = useTranscriptScroll(turns, pending.length, { jumps, onFollow });
+  } = useTranscriptScroll(turns, pending.length, { covered, jumps, onFollow });
 
   useEffect(() => {
     if (!reveal) return;
@@ -111,7 +114,7 @@ export function Transcript({
       <div ref={scroller} className={styles.scroller} onScroll={onScroll} onClickCapture={onFold}>
         <div ref={content} className={styles.col}>
           <TranscriptHoldProvider value={hold}>
-            <div className={styles.messages}>
+            <div ref={messages} className={styles.messages}>
               {hasOlder ? (
                 <div className={styles.older}>
                   <ActionChip icon="chevron-up" onClick={loadOlder} aria-disabled={loadingOlder}>

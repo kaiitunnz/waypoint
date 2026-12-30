@@ -66,7 +66,18 @@ def _size(ref: dict[str, Any]) -> tuple[int | None, int | None]:
     return ref["width"], ref["height"]
 
 
-def _write_blocks(app: Any, item_id: str, blocks: list[dict[str, Any]]) -> None:
+def _make_old(app: Any, item_id: str, blocks: list[dict[str, Any]]) -> None:
+    """Store ``blocks`` as the item's with no sizes, in its rows or its uploads."""
+    refs = [block["ref"] for block in blocks if block["type"] == "attachment"]
+    refs += [
+        ref
+        for block in blocks
+        if block.get("reply")
+        for ref in block["reply"]["attachments"]
+    ]
+    for ref in refs:
+        del ref["width"], ref["height"]
+        drop_size(_sidecar(app, ref["session_id"], ref["attachment_id"]))
     storage = app.state.context.runtime.storage
     storage.connection.execute(
         "UPDATE inbox_items SET blocks = ? WHERE id = ?",
@@ -87,12 +98,7 @@ async def _post(client: httpx.AsyncClient, *blocks: dict[str, Any]) -> Any:
 async def _old_item(app: Any, client: httpx.AsyncClient, *refs: tuple[str, str]) -> Any:
     """An item whose rows and uploads hold no sizes."""
     item = await _post(client, *(_block(*ref) for ref in refs))
-    blocks = item["blocks"]
-    for block in blocks:
-        del block["ref"]["width"], block["ref"]["height"]
-    _write_blocks(app, item["id"], blocks)
-    for ref in refs:
-        drop_size(_sidecar(app, *ref))
+    _make_old(app, item["id"], item["blocks"])
     return item
 
 
@@ -127,6 +133,57 @@ async def test_reply_records_sizes(tmp_path: Path) -> None:
     assert _size(stored) == (30, 60)
 
 
+async def test_a_reply_ref_that_does_not_resolve_keeps_nothing_sent(
+    tmp_path: Path,
+) -> None:
+    app, token = _app(tmp_path)
+    sent = {
+        "session_id": "s1",
+        "attachment_id": "0" * 32,
+        "filename": "a.png",
+        "kind": "image",
+        "width": 1,
+        "height": 1,
+    }
+    async with _client(app, token) as client:
+        item = await _post(client, {"type": "markdown", "text": "t"})
+        response = await client.post(
+            f"/api/inbox/{item['id']}/blocks/{item['blocks'][0]['id']}",
+            json={"reply": {"attachments": [sent]}},
+        )
+    (ref,) = response.json()["item"]["blocks"][0]["reply"]["attachments"]
+    assert (ref["filename"], ref["kind"], *_size(ref)) == (None, None, None, None)
+    (stored,) = json.loads(_rows(app)[0])[0]["reply"]["attachments"]
+    assert _size(stored) == (None, None)
+
+
+async def test_shown_pictures_are_sized_before_replied_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, token = _app(tmp_path)
+    replied = _save(app, "s1", picture(30, 60), "replied.png")
+    shown = _save(app, "s1", picture(40, 20), "shown.png")
+    async with _client(app, token) as client:
+        item = await _post(
+            client, {"type": "markdown", "text": "t"}, _block("s1", shown)
+        )
+        url = f"/api/inbox/{item['id']}"
+        response = await client.post(
+            f"{url}/blocks/{item['blocks'][0]['id']}",
+            json={
+                "reply": {
+                    "attachments": [{"session_id": "s1", "attachment_id": replied}]
+                }
+            },
+        )
+        _make_old(app, item["id"], response.json()["item"]["blocks"])
+        monkeypatch.setattr("waypoint.served_inbox.MAX_HEADER_READS", 1)
+        served = (await client.get(url)).json()["item"]["blocks"]
+    assert _size(served[1]["ref"]) == (40, 20)
+    (ref,) = served[0]["reply"]["attachments"]
+    assert _size(ref) == (None, None)
+
+
 async def test_old_reply_is_served_sized_and_left_as_stored(tmp_path: Path) -> None:
     app, token = _app(tmp_path)
     shot = _save(app, "s1", picture(30, 60))
@@ -139,11 +196,7 @@ async def test_old_reply_is_served_sized_and_left_as_stored(tmp_path: Path) -> N
                 "reply": {"attachments": [{"session_id": "s1", "attachment_id": shot}]}
             },
         )
-        blocks = replied.json()["item"]["blocks"]
-        (ref,) = blocks[0]["reply"]["attachments"]
-        del ref["width"], ref["height"]
-        _write_blocks(app, item["id"], blocks)
-        drop_size(_sidecar(app, "s1", shot))
+        _make_old(app, item["id"], replied.json()["item"]["blocks"])
         before = _rows(app)
         served = (await client.get(url)).json()["item"]
     (ref,) = served["blocks"][0]["reply"]["attachments"]

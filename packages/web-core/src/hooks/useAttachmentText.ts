@@ -20,6 +20,11 @@ export function failedRead(reason: unknown): AttachmentText | null {
   return { status: "error", message: reason instanceof Error ? reason.message : "failed to read the file" };
 }
 
+// Reads the part of a stored text file that shows in place.
+export function readAttachmentText(host: string, token: string, sessionId: string, attachmentId: string, signal: AbortSignal) {
+  return fetchAttachmentPreview(host, token, sessionId, attachmentId, { maxBytes: TEXT_VIEW_MAX_BYTES, signal });
+}
+
 interface AttachmentTextOptions {
   host: string;
   token: string;
@@ -38,7 +43,7 @@ export function useAttachmentText({ host, token, sessionId, attachmentId, onAuth
   useEffect(() => {
     const controller = new AbortController();
     setState({ status: "loading" });
-    fetchAttachmentPreview(host, token, sessionId, attachmentId, { maxBytes: TEXT_VIEW_MAX_BYTES, signal: controller.signal })
+    readAttachmentText(host, token, sessionId, attachmentId, controller.signal)
       .then((preview) => {
         if (!controller.signal.aborted) setState({ status: "ready", preview });
       })

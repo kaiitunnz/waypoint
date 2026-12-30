@@ -1,7 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, AuthError } from "../api";
-import { failedRead } from "./useAttachmentText";
+import { failedRead, readAttachmentText } from "./useAttachmentText";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("readAttachmentText", () => {
+  it("asks for the first 200 KB, the most the server gives", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ content: "" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    await readAttachmentText("h", "t", "s1", "a", new AbortController().signal);
+    expect(fetch.mock.calls[0][0]).toBe("h/api/sessions/s1/attachments/a/preview?max_bytes=204800");
+  });
+});
 
 describe("failedRead", () => {
   it("says a missing file is gone", () => {

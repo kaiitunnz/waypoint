@@ -22,6 +22,13 @@
   align-items: center;
 }
 
+/* On touch the icons and the close stand in one even row. */
+@media not all and (hover: hover) and (pointer: fine) {
+  .header {
+    margin-right: -8px;
+  }
+}
+
 .content {
   display: flex;
   flex: 1 1 auto;

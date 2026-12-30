@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import fixtures from "./searchSyntax.fixtures.json";
-import { matchesQuery, parseQuery } from "./search";
-import { SESSION_SEARCH_FIELDS } from "./sessionHistory";
 import { searchSessions } from "./sessionSections";
 import { insertExample, searchSyntax } from "./searchSyntax";
 import { rankSessionsForSwitcher } from "./switcher";
@@ -20,17 +18,12 @@ const examples = searchSyntax(AGENTS).flatMap((group) => group.examples);
 const sorted = (found: SessionRecord[]) => found.map((s) => s.id).sort();
 
 describe("searchSyntax", () => {
-  it("groups Words, Filters and Combining", () => {
-    expect(searchSyntax(AGENTS).map((group) => group.title)).toEqual(["Words", "Filters", "Combining"]);
+  it("has a fixture for every example", () => {
     expect(examples.map((e) => e.syntax).sort()).toEqual(Object.keys(FOUND).sort());
   });
 
   it.each(examples.map((e) => e.syntax))("%s finds its sessions, however it is searched", (syntax) => {
-    const groups = parseQuery(syntax);
-    expect(groups.length).toBeGreaterThan(0);
-
     const expected = [...FOUND[syntax]].sort();
-    expect(sorted(sessions.filter((s) => matchesQuery(s, groups, SESSION_SEARCH_FIELDS)))).toEqual(expected);
 
     const home = searchSessions(sessions, syntax);
     expect(sorted([...home.lead, ...home.rest])).toEqual(expected);

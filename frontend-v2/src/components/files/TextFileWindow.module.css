@@ -51,6 +51,12 @@
   border-top: 1px solid var(--line);
 }
 
+/* The body scrolls on a layer of its own: WebKit otherwise repaints the sheet's shadow and what lies
+   behind it on every frame of a long file. */
+.content > :last-child {
+  will-change: transform;
+}
+
 /* The dialog's edge would clip a ring drawn outside the scroller. */
 .content [tabindex]:focus-visible {
   outline-offset: -2px;

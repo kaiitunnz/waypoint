@@ -247,6 +247,23 @@ describe("lifecycle calls that overlap", () => {
     await out;
   });
 
+  it("is not ended by an answer asked for during the replacement before it", async () => {
+    const { store: assistant } = await loaded("a1", "between");
+    const first = hold("reset");
+    const cleared = assistant.reset();
+    const terminated = hold("terminate");
+    const terminating = assistant.terminate();
+    first("a2");
+    await cleared;
+    const second = hold("reset");
+    const out = assistant.reset();
+    terminated("a2");
+    await terminating;
+    await expect(assistant.reset()).rejects.toThrow(BUSY);
+    second("a3");
+    await out;
+  });
+
   it("is not released by the late answer of a replacement that was already over", async () => {
     const { store: assistant } = await loaded("a1", "overtaken");
     const first = hold("reset");

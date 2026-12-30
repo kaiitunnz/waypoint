@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { splitImages } from "@waypoint/web-core/attachments";
 import type { TaskNotificationView } from "@waypoint/web-core/events";
 import { useReportPreview } from "@waypoint/web-core/hooks/useReportPreview";
 import {
@@ -19,6 +20,7 @@ import { useSessionContext } from "../SessionContext";
 import { Attachments } from "./Attachments";
 import { EventTime } from "./EventTime";
 import { FoldedText } from "./FoldedText";
+import { Pictures } from "./Pictures";
 import styles from "./TaskNote.module.css";
 import { ToolGlyph } from "./ToolGlyph";
 
@@ -47,6 +49,7 @@ export function TaskNote({ view, event }: { view: TaskNotificationView; event: E
   const lamp = taskStatusLamp(view);
   const report = taskNoteReport(view, event);
   const { specs, reportSpec, inlineReports } = report;
+  const { images, others } = splitImages(specs);
   const previewState = useReportPreview(credentials, reportSpec, open);
   const { usageParts, unavailable, hasBody, showLinks, supersedes, cutCaption } = taskNoteBody(view, report, previewState);
 
@@ -108,7 +111,12 @@ export function TaskNote({ view, event }: { view: TaskNotificationView; event: E
                 ),
               )}
               {reportSpec ? <ReportPreview state={previewState} /> : null}
-              {showLinks ? <Attachments specs={specs} /> : null}
+              {showLinks ? (
+                <>
+                  <Pictures specs={images} place="tool" />
+                  <Attachments specs={others} />
+                </>
+              ) : null}
             </div>
           ) : unavailable ? (
             <p className={styles.caption}>{unavailable}</p>

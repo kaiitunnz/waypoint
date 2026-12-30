@@ -10,6 +10,13 @@
   align-items: flex-end;
 }
 
+/* With the group's 3px gap, a message with pictures stands 12px from its neighbours, twice the space
+   inside it. */
+.group > * + [data-pictures],
+.group > [data-pictures] + * {
+  margin-top: 9px;
+}
+
 /* The route: a thin line behind the bubbles, seen where runs sit. */
 .routed::before {
   content: "";

@@ -2715,7 +2715,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if cursor is not None:
             events = [
                 event.model_dump(mode="json")
-                for event in await context.runtime.tool_pictures.serve(
+                for event in await context.runtime.served_events.serve(
                     session_id, context.runtime.session_events(session_id, cursor)
                 )
             ]
@@ -2731,7 +2731,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             message_limit=effective_limit,
             before_sequence=before_sequence,
         )
-        page = await context.runtime.tool_pictures.serve_page(session_id, page)
+        page = await context.runtime.served_events.serve_page(session_id, page)
         return page.model_dump(mode="json")
 
     @app.get("/api/pending-asks")

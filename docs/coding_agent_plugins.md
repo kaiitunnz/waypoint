@@ -1116,7 +1116,7 @@ verification](pending_asks.md#call-verification)):
   whole as text. When the file changes while the card is open, the card is
   raised again, and a reply to the old one is refused.
 - A dialog on a pane too narrow for its heading to be read whole stays
-  unverified.
+  unverified, and one whose question cannot be read whole raises no card.
 - A call Waypoint saw answered, by a reply, by its dialog giving way to another,
   or by an empty composer, is not named again. After a request answered while
   unverified, the first look that finds pending calls reading like it and made

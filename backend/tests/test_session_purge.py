@@ -27,15 +27,17 @@ def small_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("waypoint.telemetry.store._DELETE_FACT_BATCH", 2)
 
 
+_DIMS = FactDimensions(
+    backend="codex",
+    repo_name="waypoint",
+    source=SessionSource.MANAGED,
+    transport="codex_app_server",
+    spawner_session_id=None,
+    is_child=False,
+)
+
+
 def _fill(storage: Storage, session_id: str, count: int = 8) -> None:
-    dims = FactDimensions(
-        backend="codex",
-        repo_name="waypoint",
-        source=SessionSource.MANAGED,
-        transport="codex_app_server",
-        spawner_session_id=None,
-        is_child=False,
-    )
     for n in range(count):
         at = _DAY_ONE + timedelta(days=n % 3, minutes=n)
         storage.append_event(
@@ -56,7 +58,7 @@ def _fill(storage: Storage, session_id: str, count: int = 8) -> None:
                         source="codex",
                         session_id=session_id,
                         occurred_at=at,
-                        dims=dims,
+                        dims=_DIMS,
                         turn_kind=TurnKind.AGENT,
                     ),
                     {"team": "a"},
@@ -67,7 +69,7 @@ def _fill(storage: Storage, session_id: str, count: int = 8) -> None:
                         source="codex",
                         session_id=session_id,
                         occurred_at=at,
-                        dims=dims,
+                        dims=_DIMS,
                         tool_name="bash",
                     ),
                     {},
@@ -93,6 +95,17 @@ def test_a_purge_leaves_the_rollups_a_rebuild_would(tmp_path: Path) -> None:
     for name in ("gone", "kept"):
         add_session(runtime, name, status=SessionStatus.EXITED)
         _fill(storage, name)
+    # A partial fact counts in no rollup.
+    partial = TurnFact(
+        fact_id="kept-partial",
+        source="codex",
+        session_id="kept",
+        occurred_at=_DAY_ONE,
+        dims=_DIMS,
+        turn_kind=TurnKind.AGENT,
+        partial=True,
+    )
+    storage.telemetry.ingest_facts([(partial, {})])
 
     assert storage.delete_session_record("gone")
 
@@ -106,7 +119,7 @@ def test_a_purge_leaves_the_rollups_a_rebuild_would(tmp_path: Path) -> None:
     assert _count(storage, "events", "gone") == 0
     assert _count(storage, "telemetry_facts", "gone") == 0
     assert _count(storage, "events", "kept") == 8
-    assert _count(storage, "telemetry_facts", "kept") == 16
+    assert _count(storage, "telemetry_facts", "kept") == 17
     purged = _rollups(storage)
     assert purged
     storage.telemetry.rebuild_rollups_from_facts()

@@ -11,7 +11,8 @@ day/backend/model/repo/source/transport/is_child key, cheap at personal-
 instance scale) and both ``ingest_fact`` and ``rebuild_rollups_from_facts``
 call it. This makes delta-update and full-rebuild the same code path by
 construction, instead of two independently-maintained implementations that
-could drift apart.
+could drift apart. A session's deletion reads a day once for all its keys
+(``_recompute_rollup_day``) and counts them with the same ``_write_rollup``.
 """
 
 import json

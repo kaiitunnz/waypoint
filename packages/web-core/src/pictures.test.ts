@@ -7,6 +7,7 @@ import {
   dismisses,
   fitPicture,
   inboxPictures,
+  markdownPictureName,
   isDismissDrag,
   isDoubleTap,
   loadedIndexes,
@@ -290,5 +291,13 @@ describe("inboxPictures", () => {
   it("names a ref without a filename by its id", () => {
     const entries = [{ key: "b1", ref: { session_id: "s", attachment_id: "a", kind: "image" as const } }];
     expect(inboxPictures(entries, "h", "t")[0].name).toBe("a");
+  });
+});
+
+describe("markdownPictureName", () => {
+  it("takes the file the source names, else the picture's text", () => {
+    expect(markdownPictureName("./out/chart.png?v=2", "a chart")).toBe("chart.png");
+    expect(markdownPictureName("http://h/api/sessions/s/attachments/abc123?token=t", "a chart")).toBe("a chart");
+    expect(markdownPictureName("data:image/png;base64,AAAA", "")).toBe("picture");
   });
 });

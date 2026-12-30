@@ -13,8 +13,11 @@ import {
   rehypeAppendReserve,
 } from "@waypoint/web-core/markdown";
 import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
+import { markdownPictureName } from "@waypoint/web-core/pictures";
 import { sessionFilesHref } from "@waypoint/web-core/shellNav";
 import { isWorkspacePathHref, remarkLinkifyPaths } from "@waypoint/web-core/workspacePaths";
+
+import { useImageTrigger } from "@/components/viewer/useImageTrigger";
 
 import { useSessionContext } from "../SessionContext";
 import { CodeBlock } from "./CodeBlock";
@@ -27,6 +30,9 @@ import { useScrollFit } from "./useScrollFit";
 const REMARK_PLUGINS = [...COMMON_REMARK_PLUGINS, remarkLinkifyPaths];
 const REHYPE_PLUGINS = COMMON_REHYPE_PLUGINS;
 const REHYPE_PLUGINS_RESERVED = [...COMMON_REHYPE_PLUGINS, rehypeAppendReserve];
+
+// A picture inside a link is part of the link.
+const InLink = createContext(false);
 
 function MarkdownAnchor({ href, title, children, ...rest }: ComponentPropsWithoutRef<"a">) {
   const { sessionId, openPath } = useSessionContext();
@@ -46,13 +52,13 @@ function MarkdownAnchor({ href, title, children, ...rest }: ComponentPropsWithou
           openPath(href, { bare });
         }}
       >
-        {children}
+        <InLink.Provider value>{children}</InLink.Provider>
       </Link>
     );
   }
   return (
     <a href={href} title={title} rel="noreferrer" target="_blank">
-      {children}
+      <InLink.Provider value>{children}</InLink.Provider>
     </a>
   );
 }
@@ -63,9 +69,23 @@ const ImageSrc = createContext<MarkdownImageSrc | undefined>(undefined);
 
 function MarkdownImage({ src, alt, title, width, height }: ComponentPropsWithoutRef<"img">) {
   const resolve = useContext(ImageSrc);
-  const resolved = typeof src === "string" ? resolve?.(src) : undefined;
+  const inLink = useContext(InLink);
+  const written = typeof src === "string" ? src : undefined;
+  const url = (written && resolve?.(written)) || written;
+  const trigger = useImageTrigger(
+    !inLink && url
+      ? (image) => ({
+          key: url,
+          name: markdownPictureName(written ?? url, alt),
+          url,
+          previewUrl: url,
+          width: image.naturalWidth || null,
+          height: image.naturalHeight || null,
+        })
+      : null,
+  );
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={resolved ?? src} alt={alt} title={title} width={width} height={height} />;
+  return <img src={url ?? src} alt={alt} title={title} width={width} height={height} aria-label={"role" in trigger && !alt ? "Picture" : undefined} {...trigger} />;
 }
 
 function MarkdownTable({ children }: ComponentPropsWithoutRef<"table">) {

@@ -67,6 +67,14 @@ export function inboxPictures(entries: readonly { key: string; ref: InboxAttachm
   );
 }
 
+// What a Markdown picture is called: the file its source names, else its text.
+export function markdownPictureName(src: string, alt: string | undefined): string {
+  const path = src.startsWith("data:") ? "" : src.split(/[?#]/)[0];
+  const last = path.slice(path.lastIndexOf("/") + 1);
+  if (/\.[a-z0-9]+$/i.test(last)) return last;
+  return alt?.trim() || "picture";
+}
+
 // The message box's pictures, uploaded or not.
 export function pendingPictures(items: readonly PendingAttachment[]): Picture[] {
   return items.flatMap((item) =>

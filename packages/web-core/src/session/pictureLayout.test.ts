@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Size } from "../pictures";
-import { pictureBox, pictureGrid, pictureRoom, thumbnailSize, type PicturePlace } from "./pictureLayout";
+import { pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PicturePlace } from "./pictureLayout";
 
 const PLACES: PicturePlace[] = ["agent", "user", "tool"];
 const DEVICES = [true, false];
@@ -161,6 +161,25 @@ describe("a grid", () => {
     expect(pictureGrid(6, "user", false).lastRow).toBeNull();
     expect(pictureGrid(12, "user", false).lastRow).toBeNull();
     expect(pictureGrid(5, "agent", true).lastRow).toBeNull();
+  });
+});
+
+describe("a picture in a grid square", () => {
+  it("takes no more than its own size, so that a square smaller than the grid's side shows it whole", () => {
+    expect(squareImageMax(size(128, 128))).toEqual(size(128, 128));
+    expect(squareImageMax(size(100, 400))).toEqual(size(100, 238));
+    expect(squareImageMax(size(1440, 900))).toEqual(size(1440, 900));
+  });
+
+  it("takes only the part its thumbnail holds, where it is beyond the thumbnails' bounds", () => {
+    expect(squareImageMax(size(1000, 100))).toEqual(size(500, 100));
+    expect(squareImageMax(size(10, 70))).toEqual(size(10, 23));
+  });
+
+  it("fills the square where the size is unknown", () => {
+    expect(squareImageMax(null)).toBeNull();
+    // What a browser reports for a drawing with no size of its own.
+    expect(squareImageMax(size(0, 0))).toBeNull();
   });
 });
 

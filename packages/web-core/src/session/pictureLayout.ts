@@ -108,6 +108,16 @@ export function pictureGrid(count: number, place: PicturePlace, phone: boolean):
   };
 }
 
+// The most a picture takes of a grid square, in CSS px: the part of it that shows, at its own size. A
+// picture that fits stands whole in the middle, and a larger one is cut past its start, whatever side the
+// square has in its column. Null where the size is unknown.
+export function squareImageMax(natural: Size | null): Size | null {
+  if (!natural || !(natural.width > 0 && natural.height > 0)) return null;
+  const part = shownPart(natural);
+  // A thumbnail holds the part in whole pixels, rounded down.
+  return { width: Math.floor(part.width), height: Math.floor(part.height) };
+}
+
 // The width of a message's picture box or grid, in CSS px.
 export function picturesWidth(pictures: readonly { width?: number | null; height?: number | null }[], place: PicturePlace, phone: boolean): number {
   return pictures.length === 1 ? pictureBox(pictureSize(pictures[0]), place, phone).width : pictureGrid(pictures.length, place, phone).width;

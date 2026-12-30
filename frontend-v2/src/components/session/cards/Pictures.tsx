@@ -4,8 +4,8 @@ import { useRef, useState, type CSSProperties } from "react";
 
 import { attachmentThumbnailUrl, attachmentUrl } from "@waypoint/web-core/api";
 import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
-import { attachmentPictures, pictureSize, tileFit, type Size } from "@waypoint/web-core/pictures";
-import { PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, thumbnailSize, type PictureBox, type PicturePlace } from "@waypoint/web-core/session/pictureLayout";
+import { attachmentPictures, pictureSize, type Size } from "@waypoint/web-core/pictures";
+import { PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PictureBox, type PicturePlace } from "@waypoint/web-core/session/pictureLayout";
 import { previewRound, type PreviewRound } from "@waypoint/web-core/session/picturePreview";
 import type { AttachmentSpec } from "@waypoint/web-core/types";
 
@@ -39,6 +39,16 @@ function placed(image: Size): CSSProperties {
   };
 }
 
+// In the middle of a square and no larger than `max`, from its start where the square is smaller.
+function centred(max: Size): CSSProperties {
+  return {
+    left: `max(0px, 50% - ${max.width / 2}px)`,
+    top: `max(0px, 50% - ${max.height / 2}px)`,
+    width: `min(100%, ${max.width}px)`,
+    height: `min(100%, ${max.height}px)`,
+  };
+}
+
 interface PictureLinkProps {
   spec: AttachmentSpec;
   frame: Frame;
@@ -66,8 +76,7 @@ function PictureLink({ spec, frame, className, style, onView, onShown }: Picture
   if (current !== round) setRound(current);
   const src: string | undefined = sources[round.failed];
   const arrived = loaded !== null && loaded.url === src;
-  // A square holds a picture smaller than it at its own size.
-  const fit = "side" in frame ? tileFit(natural ?? (arrived ? loaded.size : null), frame.side) : null;
+  const squareMax = "side" in frame ? squareImageMax(natural ?? (arrived ? loaded.size : null)) : null;
   // A lone picture of unknown size shows whole: a cut to its square could hide part of it.
   const whole = "box" in frame && natural === null;
   const more = "side" in frame ? frame.more : 0;
@@ -102,7 +111,7 @@ function PictureLink({ spec, frame, className, style, onView, onShown }: Picture
             loading="lazy"
             decoding="async"
             draggable={false}
-            style={{ ...("box" in frame ? placed(frame.box.image) : null), ...(fit ? { objectFit: fit.fit, objectPosition: fit.position } : null) }}
+            style={"box" in frame ? placed(frame.box.image) : squareMax ? centred(squareMax) : undefined}
             onLoad={(event) => {
               setLoaded({ url: src, size: { width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight } });
               onShown(src);

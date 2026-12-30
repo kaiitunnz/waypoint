@@ -108,7 +108,7 @@ function holdBy(el: Element, anchors: Anchor[]): boolean {
   return true;
 }
 
-// What was in view: its turns, and the first part that starts there.
+// What was in view: its turns, and the part its place is held by.
 interface Placed {
   anchors: Anchor[];
   part: Anchor | null;
@@ -154,6 +154,10 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   const width = useRef<number | null>(null);
   // When a jump still on its way to the end was asked for. A reflow would stop it short.
   const jumpedAt = useRef(-Infinity);
+  // The jump arrived, or the person took the view over.
+  const endJump = useCallback(() => {
+    jumpedAt.current = -Infinity;
+  }, []);
   const firstKey = useRef<string | null>(null);
   const jumped = useRef(jumps);
   const [away, setAway] = useState(false);
@@ -204,9 +208,10 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       setFollow(next);
       setAway(!next.following);
     }
-    if (next.following) jumpedAt.current = -Infinity;
+    // A jump only scrolls down, so a move back up is the person's.
+    if (next.following || el.scrollTop < (placed.current?.top ?? 0)) endJump();
     remember();
-  }, [remember, setFollow]);
+  }, [remember, setFollow, endJump]);
 
   // Call before a fold changes size. Opening one leaves the view where it is; closing
   // one also keeps `toggle` where the person pressed it.
@@ -214,6 +219,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     (toggle: Element, closing: boolean) => {
       const el = scroller.current;
       if (!el) return;
+      endJump();
       const top = toggle.getBoundingClientRect().top;
       const next = toggled(follow.current, el.scrollTop);
       setFollow(next);
@@ -226,7 +232,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
         remember();
       });
     },
-    [remember, setFollow],
+    [remember, setFollow, endJump],
   );
 
   const endRestore = useCallback(
@@ -361,8 +367,15 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     });
     observer.observe(node);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [remember, endRestore, setFollow]);
+    // A touch halts a jump without scrolling back.
+    el.addEventListener("pointerdown", endJump, { passive: true });
+    el.addEventListener("wheel", endJump, { passive: true });
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("pointerdown", endJump);
+      el.removeEventListener("wheel", endJump);
+    };
+  }, [remember, endRestore, setFollow, endJump]);
 
   const jumpToEnd = useCallback(() => {
     restore.current = null;
@@ -378,13 +391,13 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       const el = scroller.current;
       if (!el) return;
       restore.current = null;
-      jumpedAt.current = -Infinity;
+      endJump();
       setFollow({ following: false, hold: null });
       target.scrollIntoView({ block: "center" });
       setAway(fromEnd(el) > 1);
       remember();
     },
-    [remember, setFollow],
+    [remember, setFollow, endJump],
   );
 
   return { scroller, content, messages, log, away, onScroll, hold, jumpToEnd, reveal };

@@ -1,19 +1,24 @@
 """Which tool calls are waiting on a Claude TUI session's permission dialogs.
 
 The TUI has no structured approval channel, so a dialog read off the pane is
-matched against calls recorded elsewhere. A :class:`CallSource` supplies those
-candidates; :class:`TranscriptCalls` reads them from the session's main and
-subagent transcripts.
+matched against calls recorded elsewhere. :class:`TranscriptCalls` reads them
+from the session's main and subagent transcripts, ``hook_calls`` from the
+requests Claude's own permission hook filed, and ``call_source`` joins the two.
 """
 
 import json
 import threading
+from collections.abc import Container
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any
 
 from waypoint.backends.claude_code.normalize import iter_content_blocks
-from waypoint.backends.claude_tty.byte_source import TranscriptTreeReader
+from waypoint.backends.claude_tty.byte_source import (
+    SubagentListing,
+    SubagentTranscript,
+    TranscriptTreeReader,
+)
 
 # What is first read of a transcript. A pending call's own record has to fit in it.
 _FIRST_WINDOW = 4 * 1024 * 1024
@@ -26,7 +31,8 @@ _GAP_LIMIT = 16 * 1024 * 1024
 class PendingCall:
     """A tool call with no result yet."""
 
-    tool_use_id: str
+    # Claude's id for the call; None for one only the hook has reported.
+    tool_use_id: str | None
     name: str
     input: dict[str, Any]
     cwd: str | None = None
@@ -37,32 +43,43 @@ class PendingCall:
     # When Claude made the call, by the session host's clock. A record written
     # late keeps this time.
     made_at: float | None = None
+    # The hook's file for the request, where it filed one.
+    request_file: str | None = None
+    # Whether the look that named the call also confirmed it, as ``call_match``
+    # decides.
+    confirmed: bool = False
 
+    @property
+    def key(self) -> str:
+        """What the call is known by from the first time it is seen."""
+        return self.request_file or self.tool_use_id or ""
 
-class CallSource(Protocol):
-    """Where a dialog's call is looked up. Neither method raises.
+    @property
+    def filed(self) -> bool:
+        """Whether Claude's hook filed the request. Only a filed one can confirm
+        an ask: a transcript record can be of another call than the one asking."""
+        return self.request_file is not None
 
-    Three things are relied on of the calls a source returns. Their
-    ``transcript`` groups calls that prompt in submission order: of identical
-    calls of one transcript the oldest is named. Their ``home`` is set wherever a
-    dialog may print the call's path under ``~``. Their ``made_at`` says when
-    Claude made them: after a request answered unnamed, only calls made before
-    the answer are excluded, and one without ``made_at`` counts as made before
-    it, so a source that leaves it unset has every similar call excluded.
-    """
+    def known_as(self, ids: Container[str]) -> bool:
+        """Whether either of the call's names is in ``ids``."""
+        return self.key in ids or (
+            self.tool_use_id is not None and self.tool_use_id in ids
+        )
 
-    def candidates(self, agent: str | None) -> list[PendingCall]:
-        """Pending calls a dialog may be asking about, oldest first.
+    def same_request(self, other: "PendingCall") -> bool:
+        """Whether the two are one request, by either of its names."""
+        return self.key == other.key or (
+            self.tool_use_id is not None and self.tool_use_id == other.tool_use_id
+        )
 
-        ``agent`` is the subagent a dialog names, None for the main thread.
-        Empty when they can't all be read, since a partial set could make one
-        call look like the only one.
-        """
-        ...
-
-    def is_resolved(self, call: PendingCall) -> bool:
-        """Whether ``call`` has a result by now."""
-        ...
+    def same_call(self, other: "PendingCall") -> bool:
+        """Whether the two ask for the same thing of one thread, as a call's
+        record and its filed request do."""
+        return (self.transcript, self.name, self.input) == (
+            other.transcript,
+            other.name,
+            other.input,
+        )
 
 
 def _records(data: bytes) -> list[dict[str, Any]]:
@@ -101,6 +118,9 @@ class _Unresolved:
         self._transcript = transcript
         self._message_id: str | None = None
         self._calls: dict[str, PendingCall] = {}
+        # When the transcript last moved past its earlier calls, by a new
+        # message, a prompt or an interrupt.
+        self.moved_on: float | None = None
 
     @property
     def calls(self) -> list[PendingCall]:
@@ -116,8 +136,11 @@ class _Unresolved:
             if kind == "assistant":
                 current = str(message.get("id") or "")
                 if current != self._message_id:
+                    # The first message read may be the rest of one begun in
+                    # another file, as after ``/clear``.
+                    if self._message_id is not None:
+                        self._move_on(record)
                     self._message_id = current
-                    self._calls = {}
                 for block in blocks:
                     tool_use_id = str(block.get("id") or "")
                     if block.get("type") != "tool_use" or not tool_use_id:
@@ -137,7 +160,12 @@ class _Unresolved:
             for block in results:
                 self._calls.pop(str(block.get("tool_use_id") or ""), None)
             if not results and not record.get("isMeta"):
-                self._calls = {}
+                self._move_on(record)
+
+    def _move_on(self, record: dict[str, Any]) -> None:
+        self._calls = {}
+        if (at := _timestamp(record)) is not None:
+            self.moved_on = at
 
 
 class _Followed:
@@ -156,6 +184,10 @@ class _Followed:
     @property
     def calls(self) -> list[PendingCall]:
         return self._unresolved.calls
+
+    @property
+    def moved_on(self) -> float | None:
+        return self._unresolved.moved_on
 
     def read(self, reader: TranscriptTreeReader, path: str) -> bool:
         """Take in what was appended. False when the file can't be read."""
@@ -205,25 +237,34 @@ class TranscriptCalls:
         # A poll and a reply's check can look at once, each from its own thread.
         self._lock = threading.Lock()
 
-    def candidates(self, agent: str | None) -> list[PendingCall]:
+    def list_subagents(self) -> list[SubagentTranscript] | None:
+        return self._reader.list_subagents()
+
+    def candidates(
+        self, agent: str | None, subagents: SubagentListing
+    ) -> list[PendingCall] | None:
+        """The transcripts' pending calls of ``agent``, oldest first; None when
+        they can't all be read. ``subagents`` lists the subagent transcripts."""
         with self._lock:
-            calls = self._pending(agent)
+            calls = self._pending(agent, subagents)
         if not calls:
-            return []
+            return calls
         home = self._reader.home_dir()
         return [replace(call, home=home) for call in calls]
 
-    def _pending(self, agent: str | None) -> list[PendingCall]:
+    def _pending(
+        self, agent: str | None, list_subagents: SubagentListing
+    ) -> list[PendingCall] | None:
         if agent is None:
             path = self._reader.transcript_file()
             if path is None or not self._main.read(self._reader, path):
-                return []
+                return None
             return self._main.calls
-        if (subagents := self._reader.list_subagents()) is None:
-            return []
+        if (subagents := list_subagents()) is None:
+            return None
         calls: list[PendingCall] = []
         for subagent in subagents:
-            if subagent.finished or agent not in (subagent.agent_type, subagent.name):
+            if not subagent.may_be_asking(agent):
                 continue
             followed = self._follow(subagent.path)
             if followed.version != subagent.version:
@@ -234,7 +275,7 @@ class TranscriptCalls:
                 )
                 read = followed.restart if rewritten else followed.read
                 if not read(self._reader, subagent.path):
-                    return []
+                    return None
                 followed.version = subagent.version
             calls += followed.calls
         return calls
@@ -247,10 +288,40 @@ class TranscriptCalls:
     def is_resolved(self, call: PendingCall) -> bool:
         """The call has a result, or the transcript has moved past it."""
         with self._lock:
-            if call.transcript is None:
-                followed, path = self._main, self._reader.transcript_file()
-            else:
-                followed, path = self._follow(call.transcript), call.transcript
-            if path is None or not followed.read(self._reader, path):
+            followed = self._read_thread(call.transcript)
+            return followed is not None and call.tool_use_id not in {
+                c.tool_use_id for c in followed.calls
+            }
+
+    def may_be_waiting(self, transcript: str | None, tool: str, asked: float) -> bool:
+        """Whether a request of ``tool`` asked at ``asked``, by the session
+        host's clock, may still wait in the thread of ``transcript``, None for
+        the main one.
+
+        It may while that transcript holds a call of the tool made by then with no
+        result, or can't be read; a later call is not the request's own. A
+        subagent's call can be recorded after its request is filed, so its
+        transcript also has to have moved past its calls since.
+        """
+        with self._lock:
+            if (followed := self._read_thread(transcript)) is None:
+                return True
+            if any(
+                call.name == tool and (call.made_at is None or call.made_at <= asked)
+                for call in followed.calls
+            ):
+                return True
+            if transcript is None:
                 return False
-            return call.tool_use_id not in {c.tool_use_id for c in followed.calls}
+            return followed.moved_on is None or followed.moved_on <= asked
+
+    def _read_thread(self, transcript: str | None) -> _Followed | None:
+        """The thread's transcript, read up to now; None when it can't be. The
+        lock is held."""
+        if transcript is None:
+            followed, path = self._main, self._reader.transcript_file()
+        else:
+            followed, path = self._follow(transcript), transcript
+        if path is None or not followed.read(self._reader, path):
+            return None
+        return followed

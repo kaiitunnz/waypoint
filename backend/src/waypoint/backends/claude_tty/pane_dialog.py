@@ -24,8 +24,9 @@ import hashlib
 import re
 import unicodedata
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
+from itertools import pairwise, takewhile
 from textwrap import dedent
 from typing import Any, NamedTuple, Self
 
@@ -71,6 +72,10 @@ _QUESTION_TOGGLE_MARKERS = (_HINT_TOGGLE, _HINT_CANCEL)
 _CHECKBOX_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?\d+\.\s+\[.\]")
 # The hint under the plan dialog's options, where they end.
 _PLAN_FOOTER = "to approve with this feedback"
+# The title of the dialog of a plan mode left without a plan file.
+_EXIT_PLAN_RE = re.compile(r"^\s*Exit plan mode\?\s*$")
+# The text under that title.
+_EXIT_PLAN_BODY = "Claude wants to exit plan mode"
 _MODEL_TITLE = "Select model"
 # The selector's hint for a pick that writes no setting.
 _HINT_SESSION_ONLY = "s to use this session only"
@@ -103,6 +108,10 @@ _TRUST_OPTION = "Yes, I trust this folder"
 _OPTION_RE = re.compile(r"^\s*(❯)?\s*(\d+)\.\s+(.*\S)\s*$")
 _QUESTION_RE = re.compile(r"^\s*(Do you want to .*\?)\s*$", re.MULTILINE)
 _QUESTION_START_RE = re.compile(r"^\s*Do you want to ")
+# How a dialog's question starts, on the first row where a narrow pane wraps it.
+_ASK_OPENER_RE = re.compile(r"^\s*(?:Do you want to|Would you like to)\b")
+# The most rows a wrapped question takes.
+_ASK_ROWS = 4
 _PLAN_QUESTION_RE = re.compile(r"Would you like to proceed\?")
 # The plan file the dialog footer names ("… · ~/.claude/plans/<slug>.md"), in
 # whichever config dir the session runs with. A footer too long for the pane cuts
@@ -148,6 +157,8 @@ _DASHED_RULE_RE = re.compile(r"[╌─]{20,}")
 # The hint a heading line ends with, right-aligned, where the footer has no room
 # for it.
 _REPORT_HINT_RE = re.compile(rf"\s{{2,}}{re.escape(_HINT_REPORT)}\s*$", re.I)
+# "1 of 2", right-aligned on a heading line while more requests wait.
+_COUNTER_RE = re.compile(r"\s{2,}\d+ of \d+\s*$")
 # Where a subagent's suffix starts on the heading line, and the suffix whole.
 _AGENT_MARK_RE = re.compile(r"(?<= )·(?= from\b|$)")
 _AGENT_SUFFIX_RE = re.compile(r"· from the (.+?) agent")
@@ -165,11 +176,21 @@ _AUTO_MODE_TIP = (
 )
 # The indent of an option's wrapped label or description.
 _OPTION_DETAIL_INDENT = " " * 5
+# Characters with no column of their own: marks on the character before, and
+# format characters.
+_ZERO_WIDTH_CATEGORIES = frozenset({"Mn", "Me", "Cf"})
+# The skin tones an emoji takes.
+_EMOJI_MODIFIERS = range(0x1F3FB, 0x1F400)
+_ZERO_WIDTH_JOINER = "\u200d"
+# The columns a dialog can leave clear at the right where it wraps prose.
+_PROSE_MARGIN = 4
 
 
-def digest(text: str) -> str:
+def digest(data: str | bytes) -> str:
     """A short fingerprint of what was on screen or on disk."""
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+    if isinstance(data, str):
+        data = data.encode()
+    return hashlib.sha256(data).hexdigest()[:16]
 
 
 def _strip_ansi(text: str) -> str:
@@ -236,15 +257,20 @@ def unboxed(line: str) -> str:
 
 
 def columns(text: str) -> int:
-    """The terminal columns ``text`` takes."""
-    return sum(
-        (
-            2
-            if unicodedata.east_asian_width(char) in "WF"
-            else 0 if unicodedata.combining(char) else 1
-        )
-        for char in text
-    )
+    """The terminal columns ``text`` takes, erring low: a row counted wider than
+    drawn reads as full, and is joined to the next without its space."""
+    total, previous = 0, ""
+    for char in text:
+        category = unicodedata.category(char)
+        # An emoji joined to the one before is drawn as part of it.
+        if not (
+            category in _ZERO_WIDTH_CATEGORIES
+            or ord(char) in _EMOJI_MODIFIERS
+            or (previous == _ZERO_WIDTH_JOINER and category == "So")
+        ):
+            total += 2 if unicodedata.east_asian_width(char) in "WF" else 1
+        previous = char
+    return total
 
 
 def wraps(line: str, below: str, width: int) -> bool:
@@ -252,6 +278,31 @@ def wraps(line: str, below: str, width: int) -> bool:
     its first word did not fit."""
     words = unboxed(below).split()
     return bool(words) and columns(line.rstrip()) + 1 + columns(words[0]) >= width
+
+
+def unwrapped(rows: Iterable[str], width: int) -> list[str]:
+    """A dialog's ``rows`` as the lines of prose it wrapped, without their bars:
+    a row goes on in the next where that one's first word did not fit, and is all
+    barred or all not."""
+    lines: list[str] = []
+    above: str | None = None
+    for row in rows:
+        if not (text := unboxed(row).strip()):
+            above = None
+            continue
+        if (
+            above is not None
+            and (unboxed(above) == above) == (unboxed(row) == row)
+            and width
+            and wraps(above, row, width - _PROSE_MARGIN)
+        ):
+            # A row filled to the pane's edge cut its word in two.
+            cut = columns(above.rstrip()) >= width - 1
+            lines[-1] += ("" if cut else " ") + text
+        else:
+            lines.append(text)
+        above = row
+    return lines
 
 
 @dataclass
@@ -290,6 +341,24 @@ class ApprovalDialog:
     width: int
 
     @property
+    def path_rows(self) -> list[str]:
+        """The rows a dialog about a file draws its path on, without their bars.
+        A Read's also hold the range asked for, after the path."""
+        match _HEADING_TOOLS.get(self.heading or ""):
+            case "Read":
+                rows = [
+                    row for line in self.body or [] if (row := unboxed(line).strip())
+                ]
+                if rows:
+                    rows[0] = rows[0].removeprefix("Read(")
+                    rows[-1] = rows[-1].removesuffix(")")
+                return rows
+            case "NotebookEdit":
+                return [unboxed(line) for line in notebook_path_rows(self.header)]
+            case _:
+                return [unboxed(line) for line in self.header]
+
+    @property
     def described_header(self) -> list[str]:
         """The header without blank lines and the auto-mode tip."""
         lines = [line for line in self.header if line.strip()]
@@ -323,26 +392,11 @@ class ApprovalDialog:
         ]
         return digest("\n".join(part.rstrip() for part in parts))
 
-    @property
-    def approve_option(self) -> DialogOption | None:
-        """Option 1 ("Yes") — the unconditional approve."""
-        for opt in self.options:
-            if opt.number == 1 and opt.label.lower().startswith("yes"):
-                return opt
-        return None
-
-    @property
-    def decline_option(self) -> DialogOption | None:
-        """The "No" option — the decline that does not widen permissions."""
-        for opt in self.options:
-            if opt.label.lower().startswith("no"):
-                return opt
-        return None
-
 
 @dataclass
 class PlanDialog:
-    """The ExitPlanMode "ready to proceed" dialog raised in plan mode.
+    """The ExitPlanMode "ready to proceed" dialog raised in plan mode, or the
+    "Exit plan mode?" one (``exit_only``) of a plan mode left without a plan.
 
     The accept options vary by Claude subscription plan, so they are selected by
     label, never by position: ``manual_option`` exits to ``default`` (edits still
@@ -354,6 +408,7 @@ class PlanDialog:
     # The plan file as the footer shows it: whole, or cut short with "…" where the
     # footer is too long for the pane.
     plan_path: str | None
+    exit_only: bool = False
 
     @property
     def path_elided(self) -> bool:
@@ -417,6 +472,14 @@ def _is_placeholder(text: str, *, idle_hint: bool) -> bool:
 _HIDDEN_ABOVE_RE = re.compile(r"^─{1,4} [^─]*(↑ \d+ more) ")
 # The bottom border's count of rows hidden below.
 _HIDDEN_BELOW_RE = re.compile(r"^─{1,4} [^─]*(↓ \d+ more) ")
+# How the placeholder of the agents view's box starts. That box is not the
+# session's own, and no request is drawn over it.
+_AGENTS_VIEW_PLACEHOLDER = "describe a task"
+# What stands over the box while a request is on its way to being drawn, as for
+# a plan's after a half-typed message is cleared, and how many rows over the box
+# can hold it: a hint may stand under it.
+_PERMISSION_WAIT = "Waiting for permission"
+_BOX_STATUS_ROWS = 3
 # What the composer draws in place of an image path or a long paste.
 _CHIP_RE = re.compile(r"\[(?:Image #\d+|Pasted text #\d+[^\]]*)\]")
 # The shortest piece showing that a message left in the composer is still there.
@@ -685,12 +748,85 @@ def composer_is_empty(screen: str) -> bool:
     return after_prompt == "" or _is_placeholder(after_prompt, idle_hint=True)
 
 
+def shows_no_request(screen: str) -> bool:
+    """Whether the pane shows that no request waits on it: the session's own
+    input box, empty, with no request over it, drawn or said to be coming.
+
+    Claude keeps a request above a message being typed, and for a moment after
+    the box is emptied.
+    """
+    lines = _plain_lines(screen)
+    if (frame := _drawn_frame(lines)) is None or not composer_is_empty(screen):
+        return False
+    top = frame[0]
+    above = lines[:top]
+    status = [line for line in above if line.strip()][-_BOX_STATUS_ROWS:]
+    return (
+        _AGENTS_VIEW_PLACEHOLDER not in lines[top + 1]
+        and not any(_PERMISSION_WAIT in line for line in status)
+        and not _asks_above(above)
+    )
+
+
+def _asks_above(lines: list[str]) -> bool:
+    """Whether a question with numbered options stands under the last rule, as
+    in a request drawn above the input box. A tall request's top rule scrolls
+    away, leaving the dashed one over its question."""
+    if (ruled := _last_index(lines, _is_dashed_rule)) is None:
+        return False
+    asked = _first_index(lines, lambda line: line.rstrip().endswith("?"), ruled + 1)
+    return _first_index(lines, _is_first_option, asked + 1) < len(lines)
+
+
+def _bounds_question(line: str) -> bool:
+    """Whether ``line`` sets a dialog's question apart from what it asks about: a
+    blank line, a rule, or a row of a barred note."""
+    return not line.strip() or _is_dashed_rule(line) or unboxed(line) != line
+
+
+def _unwrap_asks(lines: list[str]) -> list[str]:
+    """``lines`` with the dialog's question on one row where a narrow pane wrapped it.
+
+    The question is the block right above the options, from the first row there
+    that opens one. What the dialog asks about is set apart from that block, and
+    may hold the same words.
+    """
+    if (opened := _last_index(lines, _ASK_OPENER_RE.match)) is None:
+        return lines
+    # The first option list under it: a later "1." is a label's or a message's.
+    options = _first_index(lines, _is_first_option, opened)
+    if (
+        options == len(lines)
+        or (end := _last_index(lines[:options], str.strip)) is None
+    ):
+        return lines
+    top = end
+    while top and not _bounds_question(lines[top - 1]):
+        top -= 1
+    start = _first_index(lines[: end + 1], _ASK_OPENER_RE.match, top)
+    rows = lines[start : end + 1]
+    # One question over several rows, which only its last row ends.
+    if not 1 < len(rows) <= _ASK_ROWS or [
+        row.rstrip().endswith("?") for row in rows
+    ] != [False] * (len(rows) - 1) + [True]:
+        return lines
+    width = max(
+        (len(line.rstrip()) for line in lines if _is_column0_rule(line)), default=0
+    )
+    asked = rows[0].rstrip()
+    for above, row in pairwise(rows):
+        # A row filled to the pane's edge cut its word in two.
+        cut = width and len(above.rstrip()) >= width - 1
+        asked += ("" if cut else " ") + row.strip()
+    return [*lines[:start], asked, *lines[end + 1 :]]
+
+
 def classify(screen: str) -> PaneScreen:
     # Match only within the active region (the bottom-most dialog/composer block),
     # not the whole pane: substring/compact matching against scrollback would let
     # a marker quoted in transcript content read as a live dialog.
     screen_lines = _strip_ansi(screen).splitlines()
-    lines = _active_region(screen_lines)
+    lines = _unwrap_asks(_active_region(screen_lines))
     region = _Folded.of(lines)
     # Read by structure before any marker: these quote no other dialog.
     if _read_model_dialog(lines) is not None:
@@ -702,6 +838,9 @@ def classify(screen: str) -> PaneScreen:
     if _is_ruled_approval(lines):
         return PaneScreen.APPROVAL
     if _asks_plan(lines):
+        return PaneScreen.PLAN
+    # A dialog takes the composer's place; an agent may quote this one above it.
+    if _exit_plan_title(lines) is not None and not composer_drawn(screen):
         return PaneScreen.PLAN
     # Below the approval and plan checks, whose text may quote the popup's choices,
     # and above the question one, which this popup otherwise reads as.
@@ -753,6 +892,18 @@ def _asks_plan(lines: list[str]) -> bool:
     return footer is not None and _Folded.of(footer).has_all(_PLAN_FOOTER)
 
 
+def _exit_plan_title(lines: list[str]) -> int | None:
+    """The row titling an "Exit plan mode?" dialog: the last such title, with the
+    dialog's text, options and footer under it."""
+    footer = _footer_below_options(lines, _EXIT_PLAN_RE.match)
+    if footer is None or not _Folded.of(footer).has_all(_HINT_CONFIRM, _HINT_CANCEL):
+        return None
+    title = _last_index(lines, _EXIT_PLAN_RE.match)
+    if title is None or not _Folded.of(lines[title + 1 :]).has_all(_EXIT_PLAN_BODY):
+        return None
+    return title
+
+
 def _is_auto_mode_teaching(screen_lines: list[str], active: list[str]) -> bool:
     """Whether the popup below the last border is the auto-mode consent modal.
 
@@ -777,10 +928,18 @@ def _is_multiple_choice_tab(lines: list[str]) -> bool:
     )
 
 
-def _question_index(lines: list[str]) -> int | None:
-    # The live dialog is the lowest block, so a question quoted higher in the
-    # transcript must not be parsed in place of the real prompt.
-    return _last_index(lines, _QUESTION_RE.match)
+def _asked_index(lines: list[str], asks: Callable[[str], Any]) -> int | None:
+    """The row the dialog asks its question on: the lowest ``asks`` accepts, below
+    the rules that frame what it asks about, with no row under it opening another
+    question. None where the dialog's own isn't read whole, as a higher one is
+    then part of what it asks about, or of the transcript."""
+    if (asked := _last_index(lines, asks)) is None:
+        return None
+    if (framed := _last_index(lines, _is_dashed_rule)) is not None and asked < framed:
+        return None
+    if _first_index(lines, _ASK_OPENER_RE.match, asked + 1) < len(lines):
+        return None
+    return asked
 
 
 def _is_ruled_approval(lines: list[str]) -> bool:
@@ -792,7 +951,7 @@ def _is_ruled_approval(lines: list[str]) -> bool:
     The call's rules tell it from a question popup and from a startup prompt, and
     the last option must be "No": a question popup ends in its free-text row.
     """
-    if (question := _question_index(lines)) is None:
+    if (question := _asked_index(lines, _QUESTION_RE.match)) is None:
         return False
     top = _last_rule_index(lines[:question])
     if top is None or not any(map(_is_dashed_rule, lines[top + 1 : question])):
@@ -800,17 +959,24 @@ def _is_ruled_approval(lines: list[str]) -> bool:
     below = [line for line in lines[question + 1 :] if line.strip()]
     options = _numbered_run(_parse_options(below))
     labels = [option.label.lower() for option in options]
-    return (
-        any(option.selected for option in options)
-        and any(label.startswith("yes") for label in labels)
-        and labels[-1].startswith("no")
-        and all(
+    footer = [
+        line
+        for line in below
+        if not (
             _OPTION_RE.match(line)
             or _is_composer_line(line)
             or line.startswith(_OPTION_DETAIL_INDENT)
             or _is_scroll_hint(line)
-            or _is_approval_footer(line)
-            for line in below
+        )
+    ]
+    return (
+        any(option.selected for option in options)
+        and any(label.startswith("yes") for label in labels)
+        and labels[-1].startswith("no")
+        and (
+            all(map(_is_approval_footer, footer))
+            # A narrow pane breaks the footer between rows.
+            or _is_approval_footer(" ".join(line.strip() for line in footer))
         )
     )
 
@@ -952,13 +1118,35 @@ def _parse_options(lines: list[str]) -> list[DialogOption]:
     return options
 
 
+def _parse_wrapped_options(lines: list[str]) -> list[DialogOption]:
+    """``_parse_options`` for a dialog whose labels a narrow pane wraps: a row
+    indented to the label's column goes on it. A label is how a plan's options
+    are told apart."""
+    options: list[DialogOption] = []
+    column: int | None = None
+    for line in lines:
+        if match := _OPTION_RE.match(line):
+            options.extend(_parse_options([line]))
+            column = match.start(3)
+        elif (
+            column is not None
+            and line.strip()
+            and len(line) - len(line.lstrip()) >= column
+        ):
+            label = f"{options[-1].label} {line.strip()}"
+            options[-1] = replace(options[-1], label=label)
+        else:
+            column = None
+    return options
+
+
 def parse_approval(screen: str) -> ApprovalDialog | None:
     """Parse a tool-permission dialog, or None if the screen is not one."""
     screen = _strip_ansi(screen)
     if classify(screen) is not PaneScreen.APPROVAL:
         return None
-    lines = _active_region(screen.splitlines())
-    if (question_idx := _question_index(lines)) is None:
+    lines = _unwrap_asks(_active_region(screen.splitlines()))
+    if (question_idx := _asked_index(lines, _QUESTION_RE.match)) is None:
         return None
     match = _QUESTION_RE.match(lines[question_idx])
     assert match is not None
@@ -1008,6 +1196,7 @@ def _read_heading(lines: list[str], start: int) -> tuple[str, str | None, int, b
     without one is the call's, which the model wrote.
     """
     first = _REPORT_HINT_RE.sub("", lines[start]).rstrip()
+    first = _COUNTER_RE.sub("", first)
     if (mark := _AGENT_MARK_RE.search(first)) is None:
         below = lines[start + 1].strip() if start + 1 < len(lines) else ""
         # A suffix on a line of its own is no known layout.
@@ -1071,8 +1260,11 @@ def parse_plan_dialog(screen: str) -> PlanDialog | None:
     screen = _strip_ansi(screen)
     if classify(screen) is not PaneScreen.PLAN:
         return None
-    lines = _active_region(screen.splitlines())
-    if (question_idx := _last_index(lines, _PLAN_QUESTION_RE.search)) is None:
+    lines = _unwrap_asks(_active_region(screen.splitlines()))
+    if not _asks_plan(lines) and (title := _exit_plan_title(lines)) is not None:
+        options = _numbered_run(_parse_wrapped_options(lines[title + 1 :]))
+        return PlanDialog(options=options, plan_path=None, exit_only=True)
+    if (question_idx := _asked_index(lines, _PLAN_QUESTION_RE.search)) is None:
         return None
 
     # Bound the option slice on the sub-hint that sits directly below the
@@ -1082,7 +1274,7 @@ def parse_plan_dialog(screen: str) -> PlanDialog | None:
     footer_idx = _first_index(
         lines, lambda line: _shows_any(line, _PLAN_FOOTER), question_idx
     )
-    options = _parse_options(lines[question_idx + 1 : footer_idx])
+    options = _parse_wrapped_options(lines[question_idx + 1 : footer_idx])
 
     # Below the sub-hint, where a long path wraps onto the following lines.
     below = lines[footer_idx + 1 if footer_idx < len(lines) else question_idx + 1 :]
@@ -1127,6 +1319,23 @@ def _extract_bash_command(header: list[str], body: list[str] | None) -> str | No
     return next((line.strip() for line in header if line.strip()), None)
 
 
+def _header_path(header: list[str]) -> str | None:
+    """The path under a file dialog's title. A narrow pane wraps it over rows it
+    marks with a bar."""
+    rows = [line for line in header if line.strip()]
+    if not rows:
+        return None
+    if unboxed(rows[0]) == rows[0]:
+        return rows[0].strip()
+    return joined([unboxed(r) for r in takewhile(lambda r: unboxed(r) != r, rows)])
+
+
+def notebook_path_rows(header: list[str]) -> list[str]:
+    """The header rows above the last that reads as the change made: a folder's
+    name can read as one too."""
+    return header[: _last_index(header, _NOTEBOOK_CHANGE_RE.match)]
+
+
 def _read_tool_target(
     heading: str | None, header: list[str], body: list[str] | None, question: str
 ) -> tuple[str | None, str | None]:
@@ -1141,17 +1350,9 @@ def _read_tool_target(
             case "Bash":
                 return "Bash", _extract_bash_command(header, body)
             case "Write" | "Edit" as tool:
-                return tool, next((s.strip() for s in header if s.strip()), None)
+                return tool, _header_path(header)
             case "NotebookEdit":
-                path = next(
-                    (
-                        i
-                        for i, line in enumerate(header)
-                        if _NOTEBOOK_CHANGE_RE.match(line)
-                    ),
-                    len(header),
-                )
-                return "NotebookEdit", joined(header[:path])
+                return "NotebookEdit", joined(notebook_path_rows(header))
             case "Read":
                 call = joined(body or [])
                 return "Read", call.removeprefix("Read(").removesuffix(")")

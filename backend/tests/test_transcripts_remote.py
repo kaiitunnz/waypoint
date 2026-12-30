@@ -9,20 +9,31 @@ copy_thread_on_switch path, but through the remote seam, asserting the
 sequence of emitted remote commands and fail-before-destroy ordering.
 """
 
+import asyncio
 import contextlib
 import io
 import json
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from claude_tty_transcripts import pane_launch, tty_runtime
 from waypoint.backends import transcript_fs_remote as remote_mod
 from waypoint.backends import transcript_fs_remote_script as script_mod
 from waypoint.backends.base import BackendPlugin
 from waypoint.backends.bootstrap import build_default_registry
+from waypoint.backends.claude_tty import plugin as tty_plugin
+from waypoint.backends.claude_tty.approval_hook import HOOK_STATE_KEY
+from waypoint.backends.claude_tty.byte_source import (
+    Absent,
+    RemoteClaudeTranscriptByteSource,
+)
+from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.backends.transcript_fs_remote import (
+    FolderListing,
     RemoteMissing,
     RemoteRead,
     RemoteTranscriptFilesystem,
@@ -506,6 +517,17 @@ def test_remote_read_range_metadata_only_with_zero_limit(
     assert read.size == 10
 
 
+def test_remote_read_range_reports_the_modification_time(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    target = tmp_path / "t.jsonl"
+    target.write_bytes(b"0123456789")
+    fs = RemoteTranscriptFilesystem(_launch_target())
+    read = fs.read_range(str(target), 0, 0)
+    assert isinstance(read, RemoteRead)
+    assert read.mtime_ns == target.stat().st_mtime_ns
+
+
 def test_remote_read_range_offset_past_eof_returns_empty(
     tmp_path: Path, fake_remote: _FakeRemote
 ) -> None:
@@ -597,3 +619,198 @@ def test_remote_script_ops_expand_tilde_against_the_running_host() -> None:
     payload_tilde = _dispatch_script("exists", ("~",))
     line_tilde = payload_tilde.decode().split(script_mod.SENTINEL, 1)[1]
     assert json.loads(line_tilde) == {"exists": True}
+
+
+def _hook_root(tmp_path: Path) -> Path:
+    return tmp_path / ".waypoint" / ".waypoint-private" / "claude-hook" / "s1"
+
+
+def test_remote_hook_folder_is_written_read_only_and_replaced(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _FakeRemote(monkeypatch)
+    fs = RemoteTranscriptFilesystem(_launch_target())
+    root = _hook_root(tmp_path)
+    files = {"plugin/hooks/hooks.json": "{}", "requests/": ""}
+
+    fs.replace_tree(str(root), "one", files)
+    fs.replace_tree(str(root), "two", files)
+
+    assert [p.name for p in root.iterdir()] == ["two"]
+    hooks = root / "two" / "plugin" / "hooks"
+    assert (hooks / "hooks.json").stat().st_mode & 0o777 == 0o400
+    assert (root / "two" / "requests").stat().st_mode & 0o777 == 0o700
+
+    fs.remove_tree(str(root))
+
+    assert not root.exists()
+    fs.remove_tree(str(root))
+
+
+def test_remote_requests_are_listed_and_removed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _FakeRemote(monkeypatch)
+    fs = RemoteTranscriptFilesystem(_launch_target())
+    requests = tmp_path / "requests"
+    requests.mkdir()
+    (requests / "a.json").write_text("{}")
+    (requests / "folder").mkdir()
+
+    listing = fs.list_folder(str(requests))
+
+    assert isinstance(listing, FolderListing)
+    assert [(f.name, f.size) for f in listing.files] == [("a.json", 2)]
+    fs.remove_files([str(requests / "a.json"), str(requests / "gone.json")])
+    assert [p.name for p in requests.iterdir()] == ["folder"]
+    assert isinstance(fs.list_folder(str(tmp_path / "none")), RemoteMissing)
+
+
+def test_remote_trees_outside_waypoints_private_folder_are_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _FakeRemote(monkeypatch)
+    fs = RemoteTranscriptFilesystem(_launch_target())
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    (kept / "file").write_text("x")
+    escaping = _hook_root(tmp_path) / ".." / ".." / ".."
+
+    for path in (str(kept), str(escaping / "kept")):
+        with pytest.raises(TranscriptUnavailableError):
+            fs.remove_tree(path)
+        with pytest.raises(TranscriptUnavailableError):
+            fs.replace_tree(path, "one", {"a": "b"})
+
+    assert (kept / "file").read_text() == "x"
+
+
+def test_remote_source_reads_a_whole_file_or_says_it_is_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _FakeRemote(monkeypatch)
+    source = RemoteClaudeTranscriptByteSource(
+        MagicMock(), "s1", TID, _launch_target(), None
+    )
+    path = tmp_path / "file"
+    path.write_bytes(b"abc")
+
+    assert source.read_whole(str(path), 3) == b"abc"
+    assert source.read_whole(str(path), 2) is None
+    assert source.read_whole(str(tmp_path / "none"), 3) is Absent.ABSENT
+    listing = source.list_folder(str(tmp_path / "no-folder"))
+    assert listing is not None and listing.files == []
+    source.remove_files([str(path)])
+    assert not path.exists()
+
+
+# ── a claude_tty launch over SSH, with its approval hook ──
+
+
+def _remote_hooks() -> Path:
+    """Where the sessions' hooks sit under the remote home."""
+    return Path.home() / ".waypoint" / ".waypoint-private" / "claude-hook"
+
+
+def _ssh_session(state: dict[str, str]) -> SessionRecord:
+    return _session("claude_code").model_copy(
+        update={"launch_target_id": "remote-1", "transport_state": state}
+    )
+
+
+@pytest.fixture
+def remote_cli(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, ...] | None]:
+    """The version the SSH host's ``claude`` reports; set ``[0]`` to change it."""
+    reported: list[tuple[int, ...] | None] = [(2, 1, 358)]
+    monkeypatch.setattr(
+        tty_plugin, "probe_remote_claude_cli_version", lambda *_: reported[0]
+    )
+    return reported
+
+
+async def _ssh_launch(
+    plugin: ClaudeTtyPlugin, runtime: MagicMock
+) -> tuple[list[str], dict[str, str]]:
+    return await pane_launch(
+        plugin, runtime, launch_target=_launch_target(), cwd="/srv"
+    )
+
+
+async def test_an_ssh_launch_writes_its_hook_on_the_claude_host(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    remote_cli: list[tuple[int, ...] | None],
+) -> None:
+    _FakeRemote(monkeypatch)
+    runtime = tty_runtime(tmp_path / "sessions", _launch_target())
+
+    command, state = await _ssh_launch(ClaudeTtyPlugin(), runtime)
+
+    folder = Path(state[HOOK_STATE_KEY])
+    assert folder.parent == _remote_hooks() / "s1"
+    assert command == ["--plugin-dir", str(folder / "plugin")]
+    assert (folder / "plugin" / "hooks" / "hooks.json").exists()
+    assert (folder / "requests").is_dir()
+    assert not (tmp_path / "sessions").exists()
+
+
+@pytest.mark.parametrize("version", [(2, 0, 9), None])
+async def test_an_ssh_relaunch_without_the_hook_removes_the_earlier_folder(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    remote_cli: list[tuple[int, ...] | None],
+    version: tuple[int, ...] | None,
+) -> None:
+    _FakeRemote(monkeypatch)
+    plugin, runtime = ClaudeTtyPlugin(), tty_runtime(
+        tmp_path / "sessions", _launch_target()
+    )
+    _, state = await _ssh_launch(plugin, runtime)
+    (Path(state[HOOK_STATE_KEY]) / "requests" / "a.json").write_text("{}")
+
+    remote_cli[0] = version
+    command, state = await _ssh_launch(plugin, runtime)
+
+    assert (command, state) == ([], {})
+    assert not (_remote_hooks() / "s1").exists()
+
+
+async def test_an_ssh_launch_goes_on_when_the_hook_cannot_be_written(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    remote_cli: list[tuple[int, ...] | None],
+) -> None:
+    remote = _FakeRemote(monkeypatch)
+    remote.force_error("replace_tree", "No space left on device")
+
+    command, state = await _ssh_launch(
+        ClaudeTtyPlugin(), tty_runtime(tmp_path / "sessions", _launch_target())
+    )
+
+    assert (command, state) == ([], {})
+
+
+@pytest.mark.parametrize("end", ["terminate", "delete"])
+async def test_ending_an_ssh_session_removes_its_hook_from_the_host(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    remote_cli: list[tuple[int, ...] | None],
+    end: str,
+) -> None:
+    _FakeRemote(monkeypatch)
+    plugin, runtime = ClaudeTtyPlugin(), tty_runtime(
+        tmp_path / "sessions", _launch_target()
+    )
+    plugin._tmux = MagicMock()
+    plugin._tmux.terminate_session = AsyncMock()
+    await _ssh_launch(plugin, runtime)
+    # A later launch that recorded no hook leaves no name for the folder.
+    session = _ssh_session({})
+
+    if end == "terminate":
+        await plugin.terminate_session(runtime, session)
+    else:
+        plugin.on_session_deleted(runtime, session)
+        await asyncio.gather(*plugin._removals)
+
+    assert not (_remote_hooks() / "s1").exists()

@@ -1,0 +1,50 @@
+ [2m  85 [0mline 84
+ [2m  86 [0mline 85                  
+ [2m  87 [0mline 86                          
+ [2m  88 [0mline 87                                     
+ [2m  89 [0mline 88
+ [2m  90 [0mline 89
+ [2m  91 [0mline 90                                                                                                           
+ [2m  92 [0mline 91
+ [2m  93 [0mline 92
+ [2m  94 [0mline 93
+ [2m  95 [0mline 94
+ [2m  96 [0mline 95
+ [2m  97 [0mline 96
+ [2m  98 [0mline 97
+ [2m  99 [0mline 98
+ [2m 100 [0mline 99
+ [2m 101 [0mline 100
+ [2m 102 [0mline 101
+ [2m 103 [0mline 102
+ [2m 104 [0mline 103
+ [2m 105 [0mline 104
+ [2m 106 [0mline 105
+ [2m 107 [0mline 106
+ [2m 108 [0mline 107
+ [2m 109 [0mline 108
+ [2m 110 [0mline 109
+ [2m 111 [0mline 110
+ [2m 112 [0mline 111
+ [2m 113 [0mline 112
+ [2m 114 [0mline 113
+ [2m 115 [0mline 114
+ [2m 116 [0mline 115
+ [2m 117 [0mline 116
+ [2m 118 [0mline 117
+ [2m 119 [0mline 118
+ [2m 120 [0mline 119
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[39m Do you want to create [1mtyped-tall.txt[0m?
+   [38;5;248m1. Yes
+[39m   [38;5;248m2. Yes, and switch to [1maccept edits (auto-approve file edits and common file commands)[0m[38;5;248m for this session; Yes, and 
+[39m      [38;5;248malways allow access to [1m/tmp/probe/waypoint-fixture/proje/cwd[0m[38;5;248m for this session 
+[39m   [38;5;248m3. No
+[38;5;220m ↑ 89 more lines 
+[39m  [38;5;248mYou can answer in a moment[39m                            
+                                                                                          [38;5;248mctrl+y to paste deleted text
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[38;5;248m❯ [7m[39m [0m                          
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;248m⏸ manual mode on · esc to interrupt · ← for agents

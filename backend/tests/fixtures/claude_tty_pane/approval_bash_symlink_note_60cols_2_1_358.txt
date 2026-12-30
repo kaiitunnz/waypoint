@@ -1,0 +1,50 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/probe/waypoint-fixture/project/cwd
+
+
+[48;5;236m❯ [38;5;231mgo:f-link-write[39m                                           
+
+[38;5;248m[49m [39m Updating the notes
+[38;5;248m  ⎿  $ echo hello > notes-link.txt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;153m────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mBash command
+[0m [38;5;248mUpdate the notes
+
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m echo hello > notes-link.txt
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[39m [2m│[0m /tmp/probe/waypoint-fixture/project/cwd/notes-link.txt
+ [2m│[0m resolves through a symlink to
+ [2m│[0m /tmp/probe/waypoint-fixture/project/outside/bashrc,
+ [2m│[0m which is outside the allowed working directories
+
+ Do you want to proceed?
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes
+[39m   [38;5;248m2. [39mYes, and always allow access to
+      [1m/tmp/probe/waypoint-fixture/project/outside[0m from this
+      project                                               
+   [38;5;248m3. [39mNo          
+
+ [38;5;248mtab to amend · esc to cancel[39m                       

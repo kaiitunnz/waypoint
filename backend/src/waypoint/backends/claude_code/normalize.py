@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from waypoint.backends.claude_code.edit_preview import EDIT_TOOLS
 from waypoint.backends.claude_code.thinking_signature import is_narration_signature
 from waypoint.backends.events import (
     description_input,
@@ -82,7 +83,7 @@ def format_approval_text(payload: dict[str, Any]) -> str:
     if tool_name == "Bash":
         command = tool_input.get("command") or ""
         return f"Approve Bash command:\n{command}"
-    if tool_name in {"Edit", "Write", "MultiEdit"}:
+    if tool_name in EDIT_TOOLS:
         path = tool_input.get("file_path") or tool_input.get("path") or ""
         return f"Approve {tool_name} on {path}"
     if tool_name == "ExitPlanMode":

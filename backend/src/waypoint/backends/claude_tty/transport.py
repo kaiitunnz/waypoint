@@ -12,8 +12,9 @@ Thin subclass of ``TmuxTransport`` that overrides:
 - ``send_input`` raises ``InputNotSubmittedError`` when it cannot confirm the
   submit, or while an earlier send's text is still in the composer.
 - ``has_pending_approval`` / ``respond_to_approval`` — drive tool-permission
-  dialogs by pressing the option's digit in the TUI pane, after checking the
-  pane still shows what the ask was raised for. Pending state is owned by the
+  dialogs in the TUI pane, approving with the option's digit and declining with
+  Esc, after checking the pane still shows what the ask was raised for. Pending
+  state is owned by the
   plugin singleton (``ClaudeTtyPlugin``).
 - ``answer_model_dialog`` does the same for a safeguard dialog's card, and
   ``send_input`` first removes the text a stopped turn left in the composer.
@@ -691,11 +692,8 @@ class ClaudeTtyTransport(TmuxTransport):
             await self.adapter.send_input(
                 target, str(pending.approve_number), submit=False
             )
-        elif pending.decline_number is not None:
-            # Decline: send the No-labelled option's digit, never position 2
-            # ("allow all this session"). Fall back to Esc if no explicit No.
-            await self.adapter.send_input(
-                target, str(pending.decline_number), submit=False
-            )
         else:
+            # Esc leaves what "No" leaves. No text a dialog draws can stand for
+            # it, and on a dialog drawn since it cancels, where a digit could
+            # pick any option.
             await self.adapter.send_bytes(target, b"\x1b")

@@ -6,15 +6,21 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 from waypoint.backends.claude_tty.byte_source import (
+    Absent,
     FileChunk,
+    FileStamp,
+    FolderListing,
     LocalTranscriptByteSource,
     SubagentTranscript,
-    Tail,
     TranscriptRead,
     transcript_path,
 )
+from waypoint.backends.claude_tty.pending_calls import PendingCall, TranscriptCalls
+from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
+from waypoint.launch_targets import SshLaunchTargetConfig
 
 FIXTURES = Path(__file__).parent / "fixtures" / "claude_tty_pane"
 THREAD = "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -65,8 +71,11 @@ def use(
     }
 
 
-def result(tool_use_id: str, content: str = "ok") -> dict[str, Any]:
+def result(
+    tool_use_id: str, content: str = "ok", at: datetime | None = None
+) -> dict[str, Any]:
     return {
+        **({"timestamp": at.isoformat()} if at else {}),
         "type": "user",
         "message": {
             "content": [
@@ -157,6 +166,56 @@ def append(path: Path, *records: dict[str, Any]) -> None:
         fh.write(jsonl(*records))
 
 
+def listed(calls: TranscriptCalls, agent: str | None = None) -> list[PendingCall]:
+    """``calls``' pending calls of ``agent``, where they can all be read."""
+    found = calls.candidates(agent, calls.list_subagents)
+    assert found is not None
+    return found
+
+
+def write_request(
+    path: Path,
+    tool_input: dict[str, Any],
+    tool: str = "Bash",
+    cwd: str = CWD,
+    **fields: Any,
+) -> Path:
+    """Write at ``path`` a request as the permission hook files it."""
+    record = {
+        "hook_event_name": "PermissionRequest",
+        "tool_name": tool,
+        "tool_input": tool_input,
+        "cwd": cwd,
+        **fields,
+    }
+    path.write_text(json.dumps(record))
+    return path
+
+
+def tty_runtime(sessions_dir: Path, launch_target: object = None) -> MagicMock:
+    """A runtime as a claude_tty launch reads it, whose pane command is the
+    arguments it would pass to ``claude``."""
+    runtime = MagicMock()
+    runtime.settings.sessions_dir = sessions_dir
+    runtime.settings.plugin_config.return_value = None
+    runtime._find_launch_target.return_value = launch_target
+    runtime._command_for_backend.side_effect = lambda _, args, *a, **kw: list(args)
+    return runtime
+
+
+async def pane_launch(
+    plugin: ClaudeTtyPlugin,
+    runtime: MagicMock,
+    session_id: str = "s1",
+    launch_target: SshLaunchTargetConfig | None = None,
+    cwd: str = "/tmp",
+) -> tuple[list[str], dict[str, str]]:
+    """The command of a new pane and the ``transport_state`` entries of its
+    launch."""
+    launch = await plugin._pane_command(runtime, session_id, [], launch_target, cwd, {})
+    return launch.command, launch.state()
+
+
 def write_subagent(
     main: Path,
     agent_id: str,
@@ -184,9 +243,6 @@ class NoTranscriptTree:
     def list_subagents(self) -> list[SubagentTranscript] | None:
         return None
 
-    def read_tail(self, path: str, limit: int) -> Tail | None:
-        return None
-
     def file_size(self, path: str) -> int | None:
         return None
 
@@ -194,6 +250,18 @@ class NoTranscriptTree:
         return None
 
     def home_dir(self) -> str | None:
+        return None
+
+    def list_folder(self, path: str) -> FolderListing | None:
+        return None
+
+    def file_stamp(self, path: str) -> FileStamp | None:
+        return None
+
+    def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
+        return None
+
+    def remove_files(self, paths: Sequence[str]) -> None:
         return None
 
 

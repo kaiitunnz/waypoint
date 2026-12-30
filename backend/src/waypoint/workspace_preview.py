@@ -23,8 +23,11 @@ from typing import Any, Literal, TypedDict
 # The denylist is the single filter knob. By default only VCS internals and
 # SSH key material are hidden; ordinary dotfiles (.env, .gitignore, …) preview
 # fine. Add globs like ".*" to hide all dotfiles, or set the denylist to an
-# explicit empty list to disable filtering entirely.
+# explicit empty list to hide only PRIVATE_FOLDER.
 DEFAULT_WORKSPACE_DENYLIST = [".git", ".ssh"]
+# Waypoint's own private state, such as a session's pending requests: never
+# listed or served, whatever the denylist.
+PRIVATE_FOLDER = ".waypoint-private"
 
 WorkspaceEntryKind = Literal["file", "dir", "symlink"]
 
@@ -101,9 +104,7 @@ def is_denied(
     denylist: list[str] | None = None,
 ) -> bool:
     patterns = DEFAULT_WORKSPACE_DENYLIST if denylist is None else denylist
-    deny_patterns = [pattern.lower() for pattern in patterns]
-    if not deny_patterns:
-        return False
+    deny_patterns = [pattern.lower() for pattern in [*patterns, PRIVATE_FOLDER]]
     path = Path(name_or_path)
     parts = [part for part in path.parts if part not in {"", "."}]
     if not parts:

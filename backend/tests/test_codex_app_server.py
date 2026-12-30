@@ -3039,6 +3039,36 @@ async def test_a_terminate_during_a_start_starts_no_other_server() -> None:
     assert "sess" not in adapter._sessions
 
 
+class HeldSpawning(FakeCodexClient):
+    """An app-server that is still coming up until released."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def initialize(self) -> None:
+        self.entered.set()
+        self.release.wait(5)
+
+
+@pytest.mark.asyncio
+async def test_a_terminate_during_a_spawn_closes_the_server() -> None:
+    held = HeldSpawning()
+    adapter = _adapter_over(held, FakeCodexClient())
+    start = asyncio.create_task(adapter.start_session("sess", "/tmp/work"))
+    await _until(held.entered.is_set)
+
+    # There is no session to close yet.
+    assert await adapter.terminate_session("sess") is False
+    held.release.set()
+
+    with pytest.raises(TransportClosedError):
+        await start
+    assert held.closed
+    assert "sess" not in adapter._sessions
+
+
 @pytest.mark.asyncio
 async def test_a_terminate_while_waiting_to_start_again_ends_the_start(
     monkeypatch: pytest.MonkeyPatch,

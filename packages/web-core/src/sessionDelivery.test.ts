@@ -131,6 +131,13 @@ describe("submitTerminalMessage", () => {
       ...patch,
     });
 
+  it("types /new into the pane where control commands go to the agent as text", async () => {
+    const sendOverSocket = vi.fn(() => true);
+    await expect(submit("/new x", { controlCommands: false, sendOverSocket })).resolves.toEqual({ result: "ok", openSessionId: null });
+    expect(sendOverSocket).toHaveBeenCalledWith("/new x");
+    expect(cloneSession).not.toHaveBeenCalled();
+  });
+
   it("types plain text into the pane over the socket", async () => {
     const sendOverSocket = vi.fn(() => true);
     await expect(submit("ls", { sendOverSocket })).resolves.toEqual({ result: "ok", openSessionId: null });

@@ -2,7 +2,7 @@ import { liveTerminal, supportsFork, supportsReattachAfterExit, type BackendCata
 import type { SessionRecord } from "../types";
 
 // The backend process has stopped (clean shutdown or crash).
-export function isExitedSession(session: SessionRecord | null): boolean {
+export function isExitedSession(session: Pick<SessionRecord, "status"> | null): boolean {
   return session !== null && (session.status === "exited" || session.status === "error");
 }
 

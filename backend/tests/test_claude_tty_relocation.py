@@ -236,7 +236,7 @@ async def test_remote_tailer_reads_the_tail_for_an_earlier_move(
     def read_range(path: str, offset: int, limit: int) -> RemoteRead:
         offsets.append(offset)
         data = content[offset : offset + limit]
-        return RemoteRead(data=data, size=len(content), device=1, inode=2)
+        return RemoteRead(data=data, size=len(content), device=1, inode=2, mtime_ns=0)
 
     runtime = _runtime(_session("/srv/app", launch_target_id="remote-1"))
     source = RemoteClaudeTranscriptByteSource(

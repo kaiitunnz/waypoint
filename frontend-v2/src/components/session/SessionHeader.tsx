@@ -3,12 +3,14 @@
 import type { ReactNode } from "react";
 
 import type { TitleEditControls } from "@waypoint/web-core/hooks/useTitleEdit";
+import type { FixedHeading } from "@waypoint/web-core/session/screenChrome";
 import type { SessionStanding } from "@waypoint/web-core/sessionPresentation";
 
 import { GlassBar } from "@/components/ui/GlassBar";
 import { Icon } from "@/components/ui/Icon";
 
 import { PanelButton, type PanelControl } from "./PanelButton";
+import { ScreenHeading } from "./ScreenHeading";
 import { SessionStatusLine } from "./SessionStatusLine";
 import { TitleInput } from "./TitleInput";
 import { useSessionTitle, type SessionTitleSource } from "./useSessionTitle";
@@ -18,11 +20,14 @@ interface SessionHeaderProps extends SessionTitleSource {
   standing: SessionStanding | null;
   agent: string;
   onSwitch: () => void;
-  rail: PanelControl;
+  // Absent on a screen without the session rail.
+  rail?: PanelControl;
   pane: PanelControl;
   view: ReactNode;
   density: ReactNode;
   overflow: ReactNode;
+  // Takes the title's place.
+  heading: FixedHeading | null;
 }
 
 interface EditableTitleProps {
@@ -67,14 +72,16 @@ function EditableTitle({ title, edit, onSwitch }: EditableTitleProps) {
   );
 }
 
-export function SessionHeader({ session, agentName, rename, standing, agent, onSwitch, rail, pane, view, density, overflow }: SessionHeaderProps) {
-  const { title, edit } = useSessionTitle({ session, agentName, rename });
+export function SessionHeader({ session, agentName, rename, standing, agent, onSwitch, rail, pane, view, density, overflow, heading }: SessionHeaderProps) {
+  const { title, edit } = useSessionTitle({ session: heading ? null : session, agentName, rename });
   return (
     <GlassBar>
       <div className={styles.bar}>
-        <PanelButton panel="rail" control={rail} inHeader />
+        {rail ? <PanelButton panel="rail" control={rail} inHeader /> : null}
         <div className={styles.ttl}>
-          {edit ? (
+          {heading ? (
+            <ScreenHeading {...heading} nameClass={styles.name} />
+          ) : edit ? (
             <EditableTitle title={title} edit={edit} onSwitch={onSwitch} />
           ) : (
             <button

@@ -7,7 +7,7 @@ import { useApprovalRequest } from "@waypoint/web-core/hooks/useApprovalRequest"
 import { useAskQuestionState, type AskQuestionController } from "@waypoint/web-core/hooks/useAskQuestionState";
 import { useServerNow } from "@waypoint/web-core/hooks/useServerNow";
 import { askUserQuestions } from "@waypoint/web-core/needsYou";
-import { answersScreenDialog, askTitle, decideAsk, decisionView } from "@waypoint/web-core/pendingAskActions";
+import { askTitle, decideAsk, decisionView, needsTerminal } from "@waypoint/web-core/pendingAskActions";
 import { approvalCopyText } from "@waypoint/web-core/session/approvals";
 import { askFormView } from "@waypoint/web-core/session/askQuestion";
 import { formatSessionTime } from "@waypoint/web-core/sessionPresentation";
@@ -18,6 +18,7 @@ import type { PendingApprovalAsk, PendingAsk, PendingPlanAsk, PendingQuestionAsk
 import { ApprovalBody } from "@/components/session/attention/ApprovalBody";
 import { AskFormView } from "@/components/session/attention/AskForm";
 import { DecisionCard } from "@/components/session/attention/DecisionCard";
+import { RequestWarnings } from "@/components/session/attention/RequestWarnings";
 import { AskControllerProvider, SessionContextProvider } from "@/components/session/SessionContext";
 import { useAskLocks } from "@/components/sessions/AskLocks";
 import { SourceLine } from "@/components/sessions/SourceLine";
@@ -142,11 +143,7 @@ function RequestDetail({ ask, session, agent }: RequestDetailProps) {
       >
         {shown ? (
           <>
-            {shown.warnings.map((warning) => (
-              <p key={warning} className={styles.warn}>
-                {warning}
-              </p>
-            ))}
+            <RequestWarnings warnings={shown.warnings} />
             {view ? <ApprovalBody body={view} whole /> : null}
             <RequestFields fields={shown.fields} />
             {shown.lockNote ? <p className={styles.note}>{shown.lockNote}</p> : null}
@@ -168,8 +165,7 @@ function AskView({ ask }: { ask: PendingAsk }) {
   const agent = humaniseBackend(ask.session_backend, catalog);
   const askSession = useAskSessions();
   const session = askSession(ask.session_id);
-  // An approval read off the screen is not decided here.
-  const terminal = ask.kind !== "question" && answersScreenDialog(ask, session.fromScreen);
+  const terminal = ask.kind !== "question" && needsTerminal(ask, session.fromScreen);
   const href = terminal ? sessionTerminalHref(ask.session_id) : sessionHref(ask.session_id);
   const source = (
     <SourceLine

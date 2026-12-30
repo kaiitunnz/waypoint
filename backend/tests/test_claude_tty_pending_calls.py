@@ -10,6 +10,7 @@ from claude_tty_transcripts import (
     THREAD,
     append,
     jsonl,
+    listed,
     prompt,
     result,
     session_tree,
@@ -18,6 +19,7 @@ from claude_tty_transcripts import (
 )
 from waypoint.backends.claude_tty import pending_calls as pending_calls_mod
 from waypoint.backends.claude_tty.byte_source import (
+    Absent,
     FileChunk,
     LocalTranscriptByteSource,
 )
@@ -27,11 +29,11 @@ from waypoint.backends.claude_tty.pending_calls import PendingCall, TranscriptCa
 def pending(tmp_path: Path, data: bytes) -> list[PendingCall]:
     source, main = session_tree(tmp_path)
     main.write_bytes(data)
-    return TranscriptCalls(source).candidates(None)
+    return listed(TranscriptCalls(source))
 
 
 def ids(calls: list[PendingCall]) -> list[str]:
-    return [c.tool_use_id for c in calls]
+    return [c.key for c in calls]
 
 
 def test_calls_without_a_result_are_pending(tmp_path: Path) -> None:
@@ -78,10 +80,10 @@ def test_history_copies_are_ignored_and_a_partial_line_waits(tmp_path: Path) -> 
     second = jsonl(use("b", "Bash", {"command": "ls"}))
     main.write_bytes(jsonl(use("a", "Bash", {"command": "ls"}), blob) + second[:20])
     calls = TranscriptCalls(source)
-    assert ids(calls.candidates(None)) == ["a"]
+    assert ids(listed(calls)) == ["a"]
     with main.open("ab") as fh:
         fh.write(second[20:])
-    assert ids(calls.candidates(None)) == ["a", "b"]
+    assert ids(listed(calls)) == ["a", "b"]
 
 
 def test_a_window_starting_mid_record_skips_it(
@@ -114,13 +116,13 @@ def test_a_followed_transcript_is_read_only_for_what_was_appended(
     main.write_bytes(jsonl(use("a", "Bash", {"command": "x" * 1000})))
     source = _Counting(CWD, THREAD, str(tmp_path / "config"))
     calls = TranscriptCalls(source)
-    calls.candidates(None)
+    listed(calls)
     added = jsonl(use("b", "Bash", {"command": "ls"}))
     with main.open("ab") as fh:
         fh.write(added)
     source.reads.clear()
-    assert ids(calls.candidates(None)) == ["a", "b"]
-    assert ids(calls.candidates(None)) == ["a", "b"]
+    assert ids(listed(calls)) == ["a", "b"]
+    assert ids(listed(calls)) == ["a", "b"]
     assert source.reads == [len(added), 0]
 
 
@@ -131,7 +133,7 @@ def test_a_transcript_that_cannot_be_followed_is_read_afresh(
     source, main = session_tree(tmp_path)
     main.write_bytes(jsonl(use("a", "Bash", {"command": "ls"})))
     calls = TranscriptCalls(source)
-    (first,) = calls.candidates(None)
+    (first,) = listed(calls)
     fresh = jsonl(use("b", "Bash", {"command": "ls"}, msg="msg-2"))
     if change == "replaced":
         other = main.with_suffix(".new")
@@ -142,7 +144,7 @@ def test_a_transcript_that_cannot_be_followed_is_read_afresh(
         monkeypatch.setattr(pending_calls_mod, "_FIRST_WINDOW", len(fresh) + 5)
         with main.open("ab") as fh:
             fh.write(jsonl(prompt("p" * 500)) + fresh)
-    assert ids(calls.candidates(None)) == ["b"]
+    assert ids(listed(calls)) == ["b"]
     assert calls.is_resolved(first)
 
 
@@ -172,7 +174,7 @@ def test_candidates_come_from_the_transcript_the_dialog_names(tmp_path: Path) ->
     calls = TranscriptCalls(source)
 
     def found(agent: str | None) -> list[str]:
-        return [c.tool_use_id for c in calls.candidates(agent)]
+        return [c.key for c in listed(calls, agent)]
 
     assert found(None) == ["main-1"]
     assert found("general-purpose") == ["sub-1", "flow-1"]
@@ -189,7 +191,8 @@ def test_an_unreadable_subagent_yields_no_candidates(tmp_path: Path) -> None:
     broken = write_subagent(main, "a2", "general-purpose", b"")
     broken.unlink()
     broken.mkdir()
-    assert TranscriptCalls(source).candidates("general-purpose") == []
+    calls = TranscriptCalls(source)
+    assert calls.candidates("general-purpose", source.list_subagents) is None
 
 
 def test_resolution_is_read_from_the_calls_own_transcript(tmp_path: Path) -> None:
@@ -199,8 +202,8 @@ def test_resolution_is_read_from_the_calls_own_transcript(tmp_path: Path) -> Non
         main, "a1", "general-purpose", jsonl(use("sub-1", "Bash", {"command": "ls"}))
     )
     calls = TranscriptCalls(source)
-    (main_call,) = calls.candidates(None)
-    (sub_call,) = calls.candidates("general-purpose")
+    (main_call,) = listed(calls)
+    (sub_call,) = listed(calls, "general-purpose")
 
     assert not calls.is_resolved(main_call)
     assert not calls.is_resolved(sub_call)
@@ -223,7 +226,7 @@ def test_a_call_behind_a_large_result_is_still_pending(tmp_path: Path) -> None:
         )
     )
     calls = TranscriptCalls(source)
-    _, bash = calls.candidates(None)
+    _, bash = listed(calls)
 
     # The sibling's result pushes the call's own record out of the window.
     append(main, result("read-1", "x" * (2 * 1024 * 1024)))
@@ -247,7 +250,7 @@ def test_a_call_ends_only_on_what_ends_it(
     source, main = session_tree(tmp_path)
     main.write_bytes(jsonl(use("a", "Bash", {"command": "ls"})))
     calls = TranscriptCalls(source)
-    (call,) = calls.candidates(None)
+    (call,) = listed(calls)
     assert not calls.is_resolved(call)
     append(main, record)
     assert calls.is_resolved(call) is resolved
@@ -259,18 +262,18 @@ def test_a_subagent_transcript_is_read_again_once_it_grows(tmp_path: Path) -> No
         main, "a1", "general-purpose", jsonl(use("sub-1", "Bash", {"command": "ls"}))
     )
     calls = TranscriptCalls(source)
-    assert [c.tool_use_id for c in calls.candidates("general-purpose")] == ["sub-1"]
-    assert [c.tool_use_id for c in calls.candidates("general-purpose")] == ["sub-1"]
+    assert [c.tool_use_id for c in listed(calls, "general-purpose")] == ["sub-1"]
+    assert [c.tool_use_id for c in listed(calls, "general-purpose")] == ["sub-1"]
     append(sub, result("sub-1"))
-    assert calls.candidates("general-purpose") == []
+    assert listed(calls, "general-purpose") == []
 
 
-def test_missing_transcript_yields_nothing(tmp_path: Path) -> None:
+def test_missing_transcript_cannot_be_read(tmp_path: Path) -> None:
     source = LocalTranscriptByteSource(CWD, THREAD, str(tmp_path / "config"))
     calls = TranscriptCalls(source)
-    assert calls.candidates(None) == []
-    assert calls.candidates("general-purpose") == []
-    assert source.read_tail(str(tmp_path / "plan.md"), 10) is None
+    assert calls.candidates(None, source.list_subagents) is None
+    assert listed(calls, "general-purpose") == []
+    assert source.read_whole(str(tmp_path / "plan.md"), 10) is Absent.ABSENT
     assert source.read_range(str(tmp_path / "plan.md"), 0, 10) is None
 
 
@@ -281,11 +284,11 @@ def test_a_resumed_subagent_is_a_candidate_again(tmp_path: Path) -> None:
         main, "a1", "general-purpose", records, meta={"finished": True}
     )
     calls = TranscriptCalls(source)
-    assert calls.candidates("general-purpose") == []
+    assert listed(calls, "general-purpose") == []
     # Resuming it rewrites the meta without ``finished``.
     sub.with_suffix(".meta.json").write_text('{"agentType": "general-purpose"}')
     append(sub, use("sub-2", "Bash", {"command": "pwd"}, msg="msg-2"))
-    assert ids(calls.candidates("general-purpose")) == ["sub-2"]
+    assert ids(listed(calls, "general-purpose")) == ["sub-2"]
 
 
 def test_a_rewritten_subagent_transcript_is_read_afresh(tmp_path: Path) -> None:
@@ -293,11 +296,11 @@ def test_a_rewritten_subagent_transcript_is_read_afresh(tmp_path: Path) -> None:
     before = jsonl(use("sub-1", "Bash", {"command": "ls"}))
     sub = write_subagent(main, "a1", "general-purpose", before)
     calls = TranscriptCalls(source)
-    assert ids(calls.candidates("general-purpose")) == ["sub-1"]
+    assert ids(listed(calls, "general-purpose")) == ["sub-1"]
 
     # The same size, so only the modification time says it changed.
     after = before.replace(b"sub-1", b"sub-9")
     sub.write_bytes(after)
     stat = sub.stat()
     os.utime(sub, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
-    assert ids(calls.candidates("general-purpose")) == ["sub-9"]
+    assert ids(listed(calls, "general-purpose")) == ["sub-9"]

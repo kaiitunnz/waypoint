@@ -86,10 +86,9 @@ export function TerminalCompose({
   const handleRef = useRef<HTMLButtonElement | null>(null);
 
   // ``/new`` is a Waypoint control command the host intercepts (see
-  // ``handleTerminalSubmit``) rather than forwarding to the wrapped CLI, so
-  // we keep the default local fallback to surface it instantly. ``/fork`` is
-  // not offered here — the backend omits it from tmux completions. Other
-  // entries come from the wrapped backend (CC built-ins, workspace skills).
+  // ``handleTerminalSubmit``) rather than forwarding to the wrapped CLI.
+  // ``/fork`` is not offered here — the backend omits it from tmux completions.
+  // Other entries come from the wrapped backend (CC built-ins, workspace skills).
   const {
     suggestions,
     suggestionsOpen,

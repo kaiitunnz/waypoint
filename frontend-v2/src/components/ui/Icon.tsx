@@ -7,6 +7,7 @@ export type IconName =
   | "chevron-up"
   | "search"
   | "refresh"
+  | "eraser"
   | "reset"
   | "eye"
   | "eye-off"
@@ -74,6 +75,7 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M20 20l-4.2-4.2" />
     </>
   ),
+  eraser: <path d="M8.5 19.5h11M4.8 15.6a1.8 1.8 0 010-2.5l8.3-8.3a1.8 1.8 0 012.5 0l3.6 3.6a1.8 1.8 0 010 2.5l-8.6 8.6H8.2zM9.2 8.7l6.1 6.1" />,
   reset: (
     <>
       <path d="M4 9a8 8 0 1 1-.5 5" />

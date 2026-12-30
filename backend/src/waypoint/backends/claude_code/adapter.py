@@ -17,6 +17,7 @@ from typing import Any
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.attachments import ResolvedAttachment, append_attachment_paths
 from waypoint.backends.approvals import is_approve_decision
+from waypoint.backends.claude_code.edit_preview import EDIT_TOOLS, edit_preview
 from waypoint.backends.claude_code.model_fallback import (
     ModelSwitch,
     read_model_switch,
@@ -58,12 +59,6 @@ from waypoint.backends.claude_code.turn_boundaries import (
     is_interrupted_result,
     turn_activity_status,
     turn_end_metadata,
-)
-from waypoint.backends.diff_preview import (
-    ChangeType,
-    build_preview,
-    file_from_old_new,
-    unavailable_file,
 )
 from waypoint.backends.events import (
     INTERACTION_METADATA_KEY,
@@ -186,11 +181,7 @@ def _auto_approve_for_mode(
             "permissionDecision": "allow",
             "permissionDecisionReason": "auto-approved by mode=acceptEdits",
         }
-    if (
-        mode == "plan"
-        and tool_name in ("Write", "Edit", "MultiEdit")
-        and tool_input is not None
-    ):
+    if mode == "plan" and tool_name in EDIT_TOOLS and tool_input is not None:
         path = str(tool_input.get("file_path") or "")
         if _is_plan_file_path(path, config_dir):
             return {
@@ -231,23 +222,6 @@ def _apply_plan_edit(content: str, tool_name: str, tool_input: dict[str, Any]) -
             new = str(edit.get("new_string") or "")
             content = content.replace(old, new, 1)
     return content
-
-
-def _apply_edit(content: str, edit: dict[str, Any]) -> str:
-    """Apply a single Edit/MultiEdit patch, raising ``ValueError`` on mismatch.
-
-    Used to render a full-context diff preview from the current file content.
-    """
-    old = edit.get("old_string")
-    new = edit.get("new_string")
-    if not isinstance(old, str) or not isinstance(new, str):
-        raise ValueError("edit payload did not include old_string/new_string")
-    if old == "":
-        raise ValueError("edit payload old_string was empty")
-    if old not in content:
-        raise ValueError("old_string was not found in the current file")
-    count = -1 if bool(edit.get("replace_all", False)) else 1
-    return content.replace(old, new, count)
 
 
 def _is_plan_file_path(path: str, config_dir: str | None = None) -> bool:
@@ -1080,7 +1054,7 @@ class ClaudeCliAdapter:
                 # to Claude in the same shape the binary's TUI uses.
                 if (
                     state.permission_mode == "plan"
-                    and tool_name in ("Write", "Edit", "MultiEdit")
+                    and tool_name in EDIT_TOOLS
                     and tool_input_dict is not None
                 ):
                     path = str(tool_input_dict.get("file_path") or "")
@@ -1247,7 +1221,7 @@ class ClaudeCliAdapter:
         tool_input: dict[str, Any] | None,
         cwd: str,
     ) -> dict[str, Any] | None:
-        if tool_name not in ("Edit", "Write", "MultiEdit") or tool_input is None:
+        if tool_name not in EDIT_TOOLS or tool_input is None:
             return None
         path_text = tool_input.get("file_path") or tool_input.get("path")
         if not isinstance(path_text, str) or not path_text:
@@ -1259,47 +1233,11 @@ class ClaudeCliAdapter:
         resolved = Path(path_text).expanduser()
         if not resolved.is_absolute() and cwd:
             resolved = Path(cwd).expanduser() / resolved
-        old = ""
-        readable = False
-        try:
+        old: str | None = None
+        with suppress(OSError):
             if resolved.exists():
                 old = resolved.read_text(encoding="utf-8")
-                readable = True
-        except OSError:
-            readable = False
-        try:
-            change_type: ChangeType
-            if tool_name == "Write":
-                new = str(tool_input.get("content") or "")
-                change_type = "update" if readable and old else "add"
-                if not readable:
-                    old = ""
-            elif tool_name == "Edit":
-                if readable:
-                    new = _apply_edit(old, tool_input)
-                else:
-                    old = str(tool_input.get("old_string") or "")
-                    new = str(tool_input.get("new_string") or "")
-                change_type = "update"
-            else:  # MultiEdit
-                edits = [
-                    e for e in (tool_input.get("edits") or []) if isinstance(e, dict)
-                ]
-                if readable:
-                    new = old
-                    for edit in edits:
-                        new = _apply_edit(new, edit)
-                else:
-                    old = "\n".join(str(e.get("old_string") or "") for e in edits)
-                    new = "\n".join(str(e.get("new_string") or "") for e in edits)
-                change_type = "update"
-        except ValueError as exc:
-            preview = build_preview("proposed", [unavailable_file(path_text, str(exc))])
-            return preview.model_dump(mode="json") if preview else None
-        preview = build_preview(
-            "proposed", [file_from_old_new(path_text, old, new, change_type)]
-        )
-        return preview.model_dump(mode="json") if preview else None
+        return edit_preview(str(tool_name), tool_input, path_text, old)
 
     async def _emit_tool_diff_preview(
         self, state: ClaudeSessionState, payload: dict[str, Any]
@@ -1311,7 +1249,7 @@ class ClaudeCliAdapter:
         if not isinstance(diff_preview, dict):
             return
         tool_name = str(payload.get("tool_name") or "tool")
-        if tool_name not in {"Edit", "Write", "MultiEdit"}:
+        if tool_name not in EDIT_TOOLS:
             return
         state.emitted_diff_preview_tool_ids.add(tool_use_id)
         await self._emit_event(

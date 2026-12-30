@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useRef, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { insertTrigger, useCommandCompletions } from "@waypoint/web-core/composer-completions";
@@ -9,6 +9,7 @@ import { useFileMentions } from "@waypoint/web-core/hooks/use-file-mentions";
 import { useAttachments } from "@waypoint/web-core/hooks/useAttachments";
 import { useFileDragVisible } from "@waypoint/web-core/hooks/useFileDragVisible";
 import { useSessionDraft } from "@waypoint/web-core/hooks/useSessionDraft";
+import type { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
 import {
   shellCommandOf,
   shellDraftOf,
@@ -28,6 +29,7 @@ import { DropOverlay } from "./DropOverlay";
 import { ScheduleMessageDialog } from "./ScheduleMessageDialog";
 import { SessionFilesDialog } from "./SessionFilesDialog";
 import { CommandMenu, MentionMenu, suggestionId } from "./SuggestionMenu";
+import { useFieldHandoff } from "./useFieldHandoff";
 
 interface FieldOptions {
   sessionId: string;
@@ -40,6 +42,12 @@ interface FieldOptions {
   mentions: boolean;
   // The session runs shell commands: a `!` at the start of the field is shell mode.
   shells: boolean;
+  // False where `/new` and `/fork` go to the agent as text.
+  controlCommands: boolean;
+  // The name the unsent text is kept under, or null for the session's own.
+  draftName: string | null;
+  // Where the screen behind the field can be replaced: what it hands to the next field.
+  handoff?: ComposerHandoff;
 }
 
 // A composer's text field with its attachments, completions and mentions. It opens with the
@@ -51,10 +59,13 @@ export function useComposerField({
   paths,
   mentions: mentionsEnabled,
   shells,
+  controlCommands,
+  draftName,
+  handoff,
 }: FieldOptions) {
   const { host, token } = useShellData();
   const { toast } = useToast();
-  const stored = useSessionDraft(host, sessionId);
+  const stored = useSessionDraft(host, sessionId, draftName);
   const { draft, setDraft } = stored;
   // Shell mode is the `!` the field starts with, so the unsent draft keeps it. The field shows the
   // command without it.
@@ -70,6 +81,11 @@ export function useComposerField({
     [toast],
   );
   const attachments = useAttachments({ host, token, sessionId, onError: reportError });
+  const filesWaiting = attachments.items.length > 0;
+  useEffect(() => {
+    handoff?.reportFiles(filesWaiting);
+    return () => handoff?.reportFiles(false);
+  }, [handoff, filesWaiting]);
   const completions = useCommandCompletions({
     host,
     token,
@@ -78,6 +94,7 @@ export function useComposerField({
     setDraft,
     enabled: commands && !shellField.shell,
     pathEnabled: paths && !shellField.shell,
+    controlCommands,
     textareaRef: field,
   });
   const mentions = useFileMentions({
@@ -96,6 +113,7 @@ export function useComposerField({
 
   return {
     sessionId,
+    handoff,
     attachmentsEnabled,
     draft,
     setDraft,
@@ -159,7 +177,8 @@ interface ComposerInputProps {
 }
 
 export function ComposerInput({ field, placeholder, label, disabled, onKeyDown }: ComposerInputProps) {
-  const { field: ref, shell, text, onEdit, onPaste, highlighted, menuId } = field;
+  const { field: ref, shell, text, onEdit, onPaste, highlighted, menuId, handoff, sessionId } = field;
+  useFieldHandoff(ref, handoff, sessionId, disabled);
   return (
     <div className={styles.fieldBox}>
       {shell ? (

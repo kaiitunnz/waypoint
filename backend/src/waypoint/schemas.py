@@ -1444,14 +1444,16 @@ class PendingAskApproval(BaseModel):
     tool_input_truncated: bool
     decisions: list[str]
     supports_note: bool
-    # Whether the request names the call it answers; None when the transport's
-    # requests always do.
+    # Whether the call shown is confirmed as what a reply answers; None when the
+    # transport's always are.
     call_verified: bool | None = None
     tool_use_id: str | None = None
     # The type or name of the Claude subagent asking, when it is one.
     subagent: str | None = None
     # The agent's description of the call.
     summary: str | None = None
+    # What the agent's prompt says besides the call, such as why it asks.
+    dialog_notes: list[str] | None = None
 
 
 class PendingAskPlan(BaseModel):

@@ -14,11 +14,12 @@ from typing import Any
 from uuid import uuid4
 
 from openai_codex.client import CodexClient, CodexConfig, _resolve_codex_bin
-from openai_codex.errors import InvalidRequestError
+from openai_codex.errors import InvalidRequestError, MethodNotFoundError
 from openai_codex.generated.v2_all import (
     ModelListResponse,
     SkillsListResponse,
     ThreadShellCommandResponse,
+    ThreadTurnsListResponse,
 )
 
 from waypoint.asyncio_tasks import cancel_and_wait
@@ -85,6 +86,20 @@ COMPACTION_TURN_TIMEOUT_SECONDS = 10.0
 _STREAM_END_WAIT_SECONDS = 5.0
 # What the app server answers a steer into a turn that has ended.
 _NO_ACTIVE_TURN = "no active turn to steer"
+
+
+def _newest_turn_id(client: CodexClient, thread_id: str) -> str | None:
+    """The id of the thread's last turn. Blocking."""
+    try:
+        turns: list[Any] = client.request(
+            "thread/turns/list",
+            {"threadId": thread_id, "limit": 1, "sortDirection": "desc"},
+            response_model=ThreadTurnsListResponse,
+        ).data
+    except (InvalidRequestError, MethodNotFoundError):
+        # A CLI without the paginated reads hydrates the whole thread.
+        turns = client.thread_read(thread_id, True).thread.turns[-1:]
+    return turns[0].id if turns else None
 
 
 class CodexCompactingError(RuntimeError):
@@ -411,9 +426,9 @@ class CodexAppServerAdapter:
     ) -> None:
         """Fail, and archive the fork, unless it ends at ``last_turn_id``: an app
         server that does not know the parameter forks the whole thread."""
-        read = await self._open_thread(state, state.client.thread_read, thread_id, True)
-        turns = read.thread.turns
-        if turns and turns[-1].id == last_turn_id:
+        if await self._open_thread(state, _newest_turn_id, state.client, thread_id) == (
+            last_turn_id
+        ):
             return
         with suppress(Exception):
             await self._call_client(state, state.client.thread_archive, thread_id)

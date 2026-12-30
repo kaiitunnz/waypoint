@@ -2845,9 +2845,13 @@ class _ForkingClient(FakeCodexClient):
         self.calls.append(("thread_fork", (thread_id, params)))
         return FakeStartResponse(FakeThread(id="thread-forked"))
 
-    def thread_read(self, thread_id: str, include_turns: bool = False) -> Any:
-        turns = [SimpleNamespace(id=turn) for turn in self.forked_turns]
-        return SimpleNamespace(thread=SimpleNamespace(turns=turns))
+    def request(
+        self, method: str, params: dict[str, Any], *, response_model: Any
+    ) -> Any:
+        assert method == "thread/turns/list"
+        assert (params["limit"], params["sortDirection"]) == (1, "desc")
+        newest = [SimpleNamespace(id=turn) for turn in self.forked_turns[-1:]]
+        return SimpleNamespace(data=newest)
 
     def thread_archive(self, thread_id: str) -> None:
         self.calls.append(("thread_archive", (thread_id,)))

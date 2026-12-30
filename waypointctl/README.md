@@ -240,8 +240,9 @@ config directory, stay. Without a daemon, `start` and `restart`
 start the services from the calling shell's environment, session variables
 included.
 
-A session does not inherit the password or the bot and provider tokens. Keep
-tokens in `.env`, and the password there or in `waypoint.yaml`: a start from
+A session does not inherit the password, the bot and provider tokens or the
+Tailscale key ([what agent sessions inherit](../README.md#what-agent-sessions-inherit)).
+Keep tokens in `.env`, and the password there or in `waypoint.yaml`: a start from
 inside a session that would begin a backend is refused without one.
 
 ### Out-of-band remote control

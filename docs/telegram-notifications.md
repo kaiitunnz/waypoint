@@ -155,7 +155,7 @@ large ids keep their exact form.
 | `signals.plan` | `true` | Notify on plan approvals. |
 | `signals.permission` | `true` | Notify on permission approvals. |
 | `signals.question` | `true` | Notify on user questions. |
-| `channels[].bot_token_env` | — | Env var holding the bot token. The backend takes it out of its environment at startup, so sessions do not inherit it. |
+| `channels[].bot_token_env` | — | Env var holding the bot token, named with letters, digits and underscores; any other name is refused at startup. The backend takes it out of its environment at startup, so sessions do not inherit it. |
 | `channels[].chat_ids` | `[]` | Target chat ids, as strings. |
 
 ## Delivery behavior

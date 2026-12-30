@@ -57,6 +57,11 @@ inspection is unaffected.
   session's. A reset gives a new thread without a terminal pane
   `session_restore_timeout_seconds` to start, then returns `504` and leaves the
   assistant as it was.
+- A reset or attach stops the replaced thread once the new one is the
+  assistant, so a stop that hangs delays no later call. A terminate whose stop
+  outlasts `session_restore_timeout_seconds` returns `504` while the stop goes
+  on. A reconnect meanwhile waits for it, then returns `409` if it is still
+  running.
 - On startup the runtime refreshes the assistant workspace asset links, then
   reuses the assistant thread that lives in the managed workspace,
   **regardless of its agent or interface**. The thread is the source of truth,
@@ -192,13 +197,8 @@ password), caching the result back to the file. A running backend keeps the
 file valid, and a token it refuses gives way to the one in the file. On the same
 host the assistant needs no secret — it reads the token file.
 
-Sessions do not inherit `WAYPOINT_PASSWORD`, `WAYPOINT_TOKEN`,
-`WAYPOINT_TELEGRAM_BOT_TOKEN` or a configured `bot_token_env` or `token_env`:
-the backend takes them out of its environment at startup, and a session's CLI
-signs in with the token file. A session's own launch environment can still set
-one. This stops inheritance only: an agent runs as the same user, so it can
-still read `.env`, `waypoint.yaml`, the token file and the backend's initial
-environment.
+Sessions do not inherit the password or Waypoint's tokens; see
+[what agent sessions inherit](../README.md#what-agent-sessions-inherit).
 
 ## Security
 

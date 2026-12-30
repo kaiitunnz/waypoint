@@ -1364,6 +1364,10 @@ human) or the turn's own activity. Any other record (bookkeeping, background tas
 progress, compaction results, queued or transcript-only messages) carries `None`,
 since it can arrive while the session is idle.
 
+Codex reports a turn's whole diff again each time it grows. The adapter stores
+one `Turn changes: +N -M` note as the turn ends, from the last report, with a
+size-capped preview of the diff and no status.
+
 ### Deferred results
 
 A `tool_result` with `metadata.result_deferred: true` only acknowledges that the

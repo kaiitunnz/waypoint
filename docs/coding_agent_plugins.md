@@ -1135,11 +1135,11 @@ verification](pending_asks.md#call-verification)):
   away (on the 120x50 pane of a session, a new file of more than 37 lines, or an
   edit replacing one line with more than 34); and a `Write` of text with CRLF
   line endings.
-- A call Waypoint saw answered, by a reply, by its dialog giving way to another,
-  or by an empty composer, is not named again. After a request answered while no
-  call was named, the first look that finds pending calls reading like it and made
-  before the answer, by their timestamps, excludes those calls, and the request
-  is then forgotten.
+- A call Waypoint saw answered, by a reply or by an empty composer, is not named
+  again, nor is one known only from its record once another dialog follows its
+  own. After a request answered while no call was named, the first look that
+  finds records reading like it and made before the answer, by their timestamps,
+  excludes them, and the request is then forgotten.
 
 Approving presses the digit of the Yes option and declining presses Esc, only
 while the pane still shows the request. Messages are typed only while the
@@ -1295,15 +1295,16 @@ The plugin and the requests sit in
 `~/.waypoint/.waypoint-private/claude-hook/<session>/` on an SSH session's host,
 readable by the user alone. A request can hold a command or a file's content.
 The workspace explorer never serves `.waypoint-private`. A launch keeps at most
-16 requests of 2 MiB each. A request is removed once Waypoint sees it answered,
-once a later dialog finds it stale, or when the pane stops, so one a person's
-own hook answers, or one answered while no call was named, can stay until then,
-and while it stays no other request of its tool is confirmed. The folder is
-removed when the session is terminated or deleted. A request that cannot be read
-whole is left out together with the rest, and the transcript stands alone, as it
-does while the folder holds 16, since an older one may be gone. A `PreToolUse`
-hook that rewrites a call leaves the transcript and the request disagreeing, so
-a dialog that both fit stays unverified.
+16 requests of 2 MiB each. Waypoint removes a request once it replies to it,
+once the input box shows empty after it, or when the pane stops. Another dialog
+following it removes nothing, so one answered at the terminal, by a person's own
+hook or while no call was named can stay until the input box is next empty, and
+while it stays no other request of its tool is confirmed. The folder is removed
+when the session is terminated or deleted. A request that cannot be read whole
+is left out together with the rest, and the transcript stands alone, as it does
+while the folder holds 16, since an older one may be gone. A `PreToolUse` hook
+that rewrites a call leaves the transcript and the request disagreeing, so a
+dialog that both fit stays unverified.
 
 ## The event envelope
 

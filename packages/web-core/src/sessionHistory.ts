@@ -109,8 +109,8 @@ function belongsTo(entry: HistoryEntry, session: SessionRecord): boolean {
 
 function reconcile(entry: HistoryEntry, session: SessionRecord): HistoryEntry {
   const items = entry.items;
-  // A view without rows cannot tell whether its total has this session. One that joins or
-  // leaves history changes the list frame's revision, which rereads the total.
+  // A view without rows cannot tell whether its total counts this session. A session that
+  // joins or leaves history changes the list frame's revision, which rereads the total.
   if (items === null) return entry;
   const belongs = belongsTo(entry, session);
   if (items.some((item) => item.id === session.id)) {
@@ -186,7 +186,7 @@ export function clearSessionHistory(host: string): void {
   emit();
 }
 
-// The store's entry for a view, made on first use.
+// The key of a view's entry in the store, making the entry on first use.
 export function openHistoryEntry(
   host: string,
   query: string,
@@ -406,8 +406,7 @@ export function useSessionHistory({
 }: SessionHistoryOptions): SessionHistoryView {
   const trimmed = query.trim();
   const debouncedQuery = useDebouncedValue(trimmed, QUERY_DEBOUNCE_MS);
-  // Seeding the store during render is idempotent and lets the first render read a
-  // stable snapshot instead of a placeholder.
+  // Opened during render, so the first render reads a stable snapshot.
   const key = enabled && host && token ? openHistoryEntry(host, debouncedQuery, excludeSources, withItems) : null;
   const entry = useSyncExternalStore(
     subscribe,

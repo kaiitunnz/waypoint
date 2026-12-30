@@ -15,7 +15,6 @@
   border-top: 1px solid var(--line);
 }
 
-/* Touch: the meaning under the syntax, and the insert arrow beside both. */
 .example {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 24px;
@@ -81,7 +80,7 @@
     border-top: 0;
   }
 
-  /* One column for every example, so the meanings line up. */
+  /* A fixed syntax column lines the descriptions up across rows. */
   .example {
     grid-template-columns: 160px minmax(0, 1fr) 16px;
     align-items: baseline;

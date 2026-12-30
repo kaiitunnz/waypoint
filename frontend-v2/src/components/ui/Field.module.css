@@ -52,7 +52,7 @@
   appearance: none;
 }
 
-/* WebKit still draws its own beside Clear. A field without one keeps it. */
+/* `appearance: none` leaves Safari's button drawn. A field with no Clear of its own keeps it. */
 .input.withTrail::-webkit-search-cancel-button {
   display: none;
 }

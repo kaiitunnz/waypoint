@@ -278,7 +278,6 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M9.7 9.7a2.4 2.4 0 1 1 3.3 2.2c-.6.3-1 .8-1 1.5v.4M12 16.7v.1" />
     </>
   ),
-  // Puts what follows into the field above.
   insert: <path d="M17 17L7.5 7.5M7 15V7h8" />,
 };
 

@@ -19,7 +19,6 @@ interface SearchSyntaxProps {
   focusFirst: boolean;
 }
 
-// The session query syntax, each example a button that puts it in the search field.
 export function SearchSyntax({ agents, onPick, focusFirst }: SearchSyntaxProps) {
   const pointer = usePointerUI();
   const root = useRef<HTMLDivElement>(null);
@@ -27,7 +26,8 @@ export function SearchSyntax({ agents, onPick, focusFirst }: SearchSyntaxProps) 
   const groups = searchSyntax(agents);
   const examples = () => Array.from(root.current?.querySelectorAll<HTMLElement>("[data-example]") ?? []);
 
-  // A sheet focuses its `data-autofocus` itself, and notes who had the focus first.
+  // A sheet focuses its `data-autofocus` after noting the opener, which a focus from here
+  // would replace.
   useEffect(() => {
     if (focusFirst && pointer) examples()[0]?.focus({ preventScroll: true });
   }, [focusFirst, pointer]);

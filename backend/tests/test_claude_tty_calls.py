@@ -30,6 +30,7 @@ from claude_tty_transcripts import (
     write_subagent,
 )
 from waypoint.backends.claude_tty.approval_hook import HOOK_STATE_KEY
+from waypoint.backends.claude_tty.byte_source import FolderListing
 from waypoint.backends.claude_tty.pending_calls import PendingCall
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin, _TailerRun
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
@@ -792,6 +793,37 @@ async def test_a_filed_request_confirms_a_dialog_its_record_is_late_for(
     assert not filed.exists()
 
 
+async def test_a_request_after_one_answered_unnamed_is_named_on_a_host_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    behind = 60.0
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    list_folder = pane.source.list_folder
+
+    def on_a_host_behind(path: str) -> FolderListing | None:
+        listing = list_folder(path)
+        assert listing is not None
+        return replace(listing, now=listing.now - behind)
+
+    monkeypatch.setattr(pane.source, "list_folder", on_a_host_behind)
+    await pane.poll()
+    assert _named(pane.asks[-1]) == (False, None)
+    dialog = pane.screen
+    assert await pane.reply() is True
+    pane.screen = _screen("ready.txt")
+    await pane.poll(1)
+
+    # Asked again after the answer, as the host's clock tells it.
+    filed = _file(requests, BASH)
+    asked = time.time() - behind + 5
+    os.utime(filed, (asked, asked))
+    pane.screen = dialog
+    await pane.poll()
+
+    assert pane.asks[-1]["call_verified"] is True
+
+
 async def test_a_filed_card_is_not_answered_once_its_dialog_is_replaced(
     tmp_path: Path,
 ) -> None:
@@ -1232,6 +1264,49 @@ async def test_a_plan_call_that_replaces_another_raises_the_card_again(
     )
     assert pane.asks[-1]["call_verified"] is True
     assert pane.notes == ["Approval request updated"]
+
+
+async def test_a_plan_look_that_fails_after_another_raises_no_second_card(
+    tmp_path: Path, plan_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pane, requests = _plan_pane(tmp_path)
+    await pane.poll()
+    _plan_request(requests, plan_file)
+    reads = pane.tailer.dialogs._calls
+    candidates = reads.candidates
+    looks = 0
+
+    def find_once(
+        agent: str | None, excluded: Container[str] = ()
+    ) -> list[PendingCall]:
+        nonlocal looks
+        looks += 1
+        return candidates(agent, excluded) if looks == 1 else []
+
+    monkeypatch.setattr(reads, "candidates", find_once)
+
+    await pane.poll(1)
+
+    assert looks == 2
+    assert len(pane.asks) == 1
+    assert pane.notes == []
+
+
+async def test_a_plan_file_that_fails_to_read_leaves_the_card_its_text(
+    tmp_path: Path, plan_file: Path
+) -> None:
+    pane, requests = _plan_pane(tmp_path)
+    await pane.poll()
+    _plan_request(requests, plan_file)
+
+    plan_file.unlink()
+    await pane.poll(1)
+    assert len(pane.asks) == 1
+
+    plan_file.write_text("- step one\n")
+    await pane.poll(1)
+    assert pane.asks[-1]["call_verified"] is True
+    assert pane.asks[-1]["tool_input"]["plan"] == "- step one\n"
 
 
 async def test_a_plan_reply_is_refused_when_the_pane_moves_during_its_reads(

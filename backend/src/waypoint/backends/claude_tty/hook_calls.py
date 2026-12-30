@@ -300,6 +300,9 @@ class CombinedCalls:
             if call.request_file is None or call.tool_use_id is None:
                 self._answered.append(_Answered(call, self._hooks.host_now()))
 
+    def host_now(self) -> float:
+        return self._hooks.host_now()
+
     def note_clear(self, at: float) -> None:
         self._hooks.clear_at = at
 

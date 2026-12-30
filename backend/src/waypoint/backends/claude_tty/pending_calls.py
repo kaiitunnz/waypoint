@@ -62,9 +62,10 @@ class CallSource(Protocol):
     ``transcript`` groups calls that prompt in submission order: of identical
     calls of one transcript the oldest is named. Their ``home`` is set wherever a
     dialog may print the call's path under ``~``. Their ``made_at`` says when
-    Claude made them: after a request answered unnamed, only calls made before
-    the answer are excluded, and one without ``made_at`` counts as made before
-    it, so a source that leaves it unset has every similar call excluded.
+    Claude made them, by the clock ``host_now`` reads: after a request answered
+    unnamed, only calls made before the answer are excluded, and one without
+    ``made_at`` counts as made before it, so a source that leaves it unset has
+    every similar call excluded.
     """
 
     def candidates(
@@ -91,6 +92,10 @@ class CallSource(Protocol):
 
     def consume(self, call: PendingCall) -> None:
         """Note that ``call``'s request was answered."""
+        ...
+
+    def host_now(self) -> float:
+        """The session host's clock."""
         ...
 
     def note_clear(self, at: float) -> None:

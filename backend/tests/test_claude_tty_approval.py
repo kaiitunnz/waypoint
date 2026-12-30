@@ -13,6 +13,7 @@ Verifies:
 """
 
 import json
+import time
 from collections.abc import Container
 from datetime import UTC, datetime
 from pathlib import Path
@@ -125,6 +126,9 @@ class _Calls:
 
     def consume(self, call: PendingCall) -> None:
         return None
+
+    def host_now(self) -> float:
+        return time.time()
 
     def note_clear(self, at: float) -> None:
         return None

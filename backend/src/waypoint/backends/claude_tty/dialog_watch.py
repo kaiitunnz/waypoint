@@ -418,7 +418,8 @@ class DialogWatcher:
         if pending.call is not None:
             self._answer(pending.call)
         elif pending.dialog is not None:
-            self._unnamed[pending.dialog.identity] = (pending.dialog, time.time())
+            answered_at = self._calls.host_now()
+            self._unnamed[pending.dialog.identity] = (pending.dialog, answered_at)
 
     def _answer(self, call: PendingCall) -> None:
         self._answered.add(call.key)
@@ -763,8 +764,14 @@ class DialogWatcher:
             restore_mode=restore_mode,
             plan_signature=plan.signature,
         )
-        if shown is not None and same_dialog and card_open:
-            self._drop_request(shown.pending)  # the same request, read anew
+        if shown is not None and card_open:
+            if shown.pending.signature == pending.signature:
+                # This look found what the card was raised for, the last did not.
+                shown.pending.approve_number = option.number
+                shown.pending.restore_mode = restore_mode
+                return
+            if same_dialog:
+                self._drop_request(shown.pending)  # the same request, read anew
         closing_note = _UPDATED_NOTE if same_dialog else _DIALOG_CLOSED_NOTE
         if await self._register(pending, closing_note):
             verified = call is not None and (
@@ -777,9 +784,10 @@ class DialogWatcher:
     ) -> bool:
         """Whether the open card of the plan dialog on screen needs raising
         again: the plan's text or the call asking changed."""
-        # A failed read is not a changed plan.
-        if plan.content is not None and plan.signature != shown.pending.plan_signature:
-            return True
+        if plan.signature != shown.pending.plan_signature:
+            # A failed read is not a changed plan, and a card raised on one would
+            # lose the text.
+            return plan.content is not None
         shown.polls += 1
         if (call := shown.pending.call) is None:
             # A record written late can still name the call.
@@ -1029,8 +1037,8 @@ class DialogWatcher:
         if pending.call is not None:
             if pending.call.tool_use_id is not None:
                 metadata["tool_use_id"] = pending.call.tool_use_id
-            # Only the call's own record: an unverified card's input is read off
-            # the screen.
+            # Only the call's own description: without a call the input is the
+            # screen's reading.
             set_summary(metadata, call_summary(pending.call.name, pending.call.input))
         await self._runtime._emit_adapter_event(
             self._session_id,

@@ -114,6 +114,12 @@ class TurnMap:
             )
         return turn
 
+    def ends_at(self, turn: int | None, compaction: CompactionPoint | None) -> bool:
+        """Whether ending with ``turn`` ends with ``compaction``: the turn it ends."""
+        return (
+            compaction is not None and turn == compaction.turn and not compaction.after
+        )
+
     def through(self, turn: int) -> list[int]:
         """The positions of the events up to and including ``turn``."""
         return [] if turn < 0 else self._up_to(turn)

@@ -247,6 +247,11 @@ def _plan(
         message = turn_map.opening_message(end_turn, positions)
         if end_turn >= 0:
             cut = ClaudeCut(scanned.ends[end_turn])
+    at_compaction = isinstance(end, ForkAtCompaction) or turn_map.ends_at(
+        end_turn, point
+    )
+    if at_compaction:
+        message = None
     if start is None:
         if isinstance(end, ForkAtCompaction):
             assert compaction is not None and point is not None
@@ -257,7 +262,7 @@ def _plan(
             sequences=turn_map.sequences(positions),
             cut=cut,
             through_message=message,
-            to_compaction=isinstance(end, ForkAtCompaction),
+            to_compaction=at_compaction,
         )
     assert compaction is not None and point is not None
     if isinstance(end, ForkAtCompaction):
@@ -274,7 +279,7 @@ def _plan(
         sequences=turn_map.sequences(positions),
         cut=cut,
         through_message=message,
-        to_compaction=isinstance(end, ForkAtCompaction),
+        to_compaction=at_compaction,
         summary=compaction.summary,
         compacted_at=compaction.at,
     )

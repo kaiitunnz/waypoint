@@ -14,6 +14,7 @@ from waypoint.schemas import (
     EventKind,
     EventRecord,
     ForkAtCompaction,
+    ForkBefore,
     ForkFromCompaction,
     ForkThrough,
     SessionStatus,
@@ -166,6 +167,9 @@ async def test_a_fork_from_a_compaction_or_to_one_cuts_at_its_messages() -> None
 
 @pytest.mark.asyncio
 async def test_an_end_at_a_message_and_what_cannot_be_honoured() -> None:
+    edit = await _plan(_COMPACTED, None, ForkBefore(kind="before", sequence=4))
+    assert (edit.to_compaction, edit.through_message) == (True, None)
+
     first = await _plan(_COMPACTED, None, ForkThrough(kind="through", sequence=1))
     assert (first.cut, first.through_message) == (forking.OpenCodeCut("m6"), "first")
 

@@ -1569,13 +1569,18 @@ class OpenCodePlugin(DefaultLaunchContract):
             assert point is not None
             cut = read.cut_after(point.turn)
             positions = turn_map.until_compaction(point, forking.opencode_keys)
+        at_compaction = isinstance(end, ForkAtCompaction) or turn_map.ends_at(
+            end_turn, point
+        )
+        if at_compaction:
+            message = None
         if start is None:
             return ForkPlan(
                 kind="through",
                 sequences=turn_map.sequences(positions),
                 cut=cut,
                 through_message=message,
-                to_compaction=isinstance(end, ForkAtCompaction),
+                to_compaction=at_compaction,
             )
         assert compaction is not None and point is not None
         kept = (
@@ -1590,7 +1595,7 @@ class OpenCodePlugin(DefaultLaunchContract):
             sequences=turn_map.sequences(kept),
             cut=cut,
             through_message=message,
-            to_compaction=isinstance(end, ForkAtCompaction),
+            to_compaction=at_compaction,
             summary=compaction.summary,
             compacted_at=compaction.at,
         )

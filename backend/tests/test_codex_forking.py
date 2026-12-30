@@ -19,6 +19,7 @@ from waypoint.schemas import (
     EventKind,
     EventRecord,
     ForkAtCompaction,
+    ForkBefore,
     ForkFromCompaction,
     ForkThrough,
 )
@@ -205,6 +206,11 @@ async def test_the_points_of_a_fork_become_turns_of_the_thread(
     summary_only = await _plan(monkeypatch, _TURNS, _FROM, _AT)
     assert summary_only.cut == CodexCut("t2")
     assert not summary_only.sequences
+
+    edit = await _plan(
+        monkeypatch, _TURNS, _FROM, ForkBefore(kind="before", sequence=4)
+    )
+    assert (edit.to_compaction, edit.through_message) == (True, None)
 
     first = await _plan(
         monkeypatch, _TURNS, None, ForkThrough(kind="through", sequence=1)

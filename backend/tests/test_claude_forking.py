@@ -420,6 +420,10 @@ def test_an_end_at_a_message_cuts_after_its_turn(
 
     assert plan(None, ForkBefore(kind="before", sequence=1)).kind == "nothing"
 
+    # Before the first message after a manual compaction is at the compaction.
+    edit = plan(_FROM, ForkBefore(kind="before", sequence=7))
+    assert (edit.to_compaction, edit.through_message) == (True, None)
+
 
 def test_a_fork_from_the_compaction_cannot_end_before_it(
     monkeypatch: pytest.MonkeyPatch,

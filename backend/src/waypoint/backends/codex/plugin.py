@@ -1250,13 +1250,18 @@ class CodexPlugin(DefaultLaunchContract):
                 )
             cut = CodexCut(turns[point.turn].id)
             positions = turn_map.until_compaction(point, forking.codex_keys)
+        at_compaction = isinstance(end, ForkAtCompaction) or turn_map.ends_at(
+            end_turn, point
+        )
+        if at_compaction:
+            message = None
         if start is None:
             return ForkPlan(
                 kind="through",
                 sequences=turn_map.sequences(positions),
                 cut=cut,
                 through_message=message,
-                to_compaction=isinstance(end, ForkAtCompaction),
+                to_compaction=at_compaction,
             )
         assert point is not None
         kept = (
@@ -1274,7 +1279,7 @@ class CodexPlugin(DefaultLaunchContract):
             sequences=turn_map.sequences(kept),
             cut=cut,
             through_message=message,
-            to_compaction=isinstance(end, ForkAtCompaction),
+            to_compaction=at_compaction,
             summary=summary,
             compacted_at=datetime.fromtimestamp(started, UTC) if started else None,
         )

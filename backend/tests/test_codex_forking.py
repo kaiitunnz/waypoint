@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi import HTTPException
@@ -12,7 +12,7 @@ from openai_codex.generated.v2_all import Turn
 
 from waypoint.backends.base import ForkPlan
 from waypoint.backends.codex import forking
-from waypoint.backends.codex.forking import CodexCut
+from waypoint.backends.codex.forking import CodexCut, CodexStart
 from waypoint.backends.codex.plugin import CodexPlugin
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
@@ -21,6 +21,7 @@ from waypoint.schemas import (
     ForkAtCompaction,
     ForkBefore,
     ForkFromCompaction,
+    ForkFromMessage,
     ForkThrough,
 )
 
@@ -132,6 +133,17 @@ def _compacted(item_id: str) -> dict[str, Any]:
     return {"type": "contextCompaction", "id": item_id}
 
 
+async def _copied(
+    runtime: Any,
+    session: Any,
+    thread: Any,
+    turns: list[Turn],
+    first: int,
+    last: int,
+) -> tuple[dict[str, Any], ...]:
+    return tuple({"turn": turn.id} for turn in turns[first : last + 1])
+
+
 async def _plan(
     monkeypatch: pytest.MonkeyPatch,
     turns: list[Turn],
@@ -171,6 +183,7 @@ async def _plan(
     plugin: Any = SimpleNamespace(
         _takes_a_cut=takes,
         _read_session_thread=read_thread,
+        _read_items=_copied,
         compact_command="/compact",
         compaction_note="Context compacted",
     )
@@ -243,3 +256,158 @@ async def test_a_compaction_inside_a_turn_cannot_end_a_fork(
         await _plan(monkeypatch, turns, None, _AT)
 
     assert "did not end its turn" in excinfo.value.detail
+
+
+# The same turns where the second one is an ordinary one.
+_PLAIN_TURNS = [_TURNS[0], _turn("t2", _answered("c1")), _TURNS[2]]
+
+
+def _starting_at(sequence: int) -> ForkFromMessage:
+    return ForkFromMessage(kind="message", sequence=sequence)
+
+
+@pytest.mark.asyncio
+async def test_a_start_at_a_message_copies_from_its_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = await _plan(monkeypatch, _TURNS, _starting_at(4), None)
+
+    assert (plan.kind, plan.from_message) == ("message", "after")
+    assert plan.cut == CodexStart(({"turn": "t3"},))
+    assert sorted(plan.sequences) == [4, 5]
+
+    until = await _plan(
+        monkeypatch,
+        _PLAIN_TURNS,
+        _starting_at(1),
+        ForkThrough(kind="through", sequence=1),
+    )
+    # From the first turn, the thread's own fork takes it.
+    assert (until.kind, until.cut) == ("message", CodexCut("t1"))
+    assert (until.from_message, until.through_message) == ("first", "first")
+    assert (await _plan(monkeypatch, _PLAIN_TURNS, _starting_at(1), None)).cut is None
+
+
+@pytest.mark.asyncio
+async def test_a_start_behind_a_compaction_or_on_an_older_codex_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(HTTPException) as excinfo:
+        await _plan(monkeypatch, _TURNS, _starting_at(1), None)
+    assert "already summarizes" in excinfo.value.detail
+
+    with pytest.raises(HTTPException) as excinfo:
+        await _plan(monkeypatch, _PLAIN_TURNS, _starting_at(4), None, takes_a_cut=False)
+    assert "0.143.0" in excinfo.value.detail
+
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _records(version: str) -> list[bytes]:
+    path = _FIXTURES / f"codex_fork_rollout_{version}.jsonl"
+    return path.read_bytes().splitlines(keepends=True)
+
+
+def _turn_ids(lines: list[bytes]) -> list[str]:
+    payloads = [json.loads(line)["payload"] for line in lines]
+    return [p["turn_id"] for p in payloads if p.get("type") == "task_started"]
+
+
+def _said(items: tuple[dict[str, Any], ...]) -> list[str]:
+    return [
+        (
+            f"{item['role']}: {item['content'][0]['text'].splitlines()[0]}"
+            if item["type"] == "message"
+            else item["type"]
+        )
+        for item in items
+    ]
+
+
+@pytest.mark.parametrize("version", ["0136", "0180"])
+def test_a_copy_holds_what_was_said_and_done_in_its_turns(version: str) -> None:
+    lines = _records(version)
+    ids = _turn_ids(lines)
+
+    items = forking.carried_items(lines, ids[1:4])
+
+    assert _said(items) == [
+        "user: code word TWO-22 RUNTWO",
+        "function_call",
+        "function_call",
+        "function_call_output",
+        "function_call_output",
+        "assistant: SEEN ONE-11, TWO-22, TOOLOUT-70, TOOLOUT-71",
+        "user: code word THREE-33 THINKHARD",
+        "assistant: SEEN ONE-11, TWO-22, TOOLOUT-70, TOOLOUT-71, THREE-33",
+        # A command the human ran is theirs.
+        "user: <user_shell_command>",
+    ]
+    assert not any("id" in item for item in items)
+    # From the first turn, what Codex wrote about the session stays behind.
+    whole = forking.carried_items(lines, ids)
+    assert _said(whole)[:2] == ["user: code word ONE-11", "assistant: SEEN ONE-11"]
+    kinds = [part["type"] for part in whole[-2]["content"]]
+    assert "input_image" in kinds
+
+
+def _record(kind: str, payload: dict[str, Any]) -> bytes:
+    return json.dumps({"type": kind, "payload": payload}).encode() + b"\n"
+
+
+@pytest.mark.parametrize(
+    ("extra", "turns", "why"),
+    [
+        ([], ["gone"], "not in it"),
+        ([_record("response_item", {"type": "hologram"})], [], "kind 'hologram'"),
+        ([_record("compacted", {"message": "summary"})], [], "compaction"),
+        ([b"not json\n"], [], "not as expected"),
+        (
+            [_record("event_msg", {"type": "task_started", "turn_id": "empty"})],
+            ["empty"],
+            "no message",
+        ),
+    ],
+)
+def test_a_rollout_not_as_expected_is_refused(
+    extra: list[bytes], turns: list[str], why: str
+) -> None:
+    lines = _records("0180")
+    wanted = turns or _turn_ids(lines)[-1:]
+
+    with pytest.raises(forking.RolloutFormatError, match=why):
+        forking.carried_items([*lines, *extra], wanted)
+
+
+def test_a_record_still_being_written_is_left_out() -> None:
+    lines = _records("0180")
+    last = _turn_ids(lines)[-1:]
+    whole = forking.carried_items(lines, last)
+
+    partial = [*lines, b'{"type": "response_item", "payload": {"ty']
+
+    assert forking.carried_items(partial, last) == whole
+
+
+@pytest.mark.asyncio
+async def test_a_rollout_that_cannot_be_copied_from_is_named(tmp_path: Path) -> None:
+    runtime: Any = SimpleNamespace(_find_launch_target=lambda target_id: None)
+    session: Any = SimpleNamespace(launch_target_id=None)
+    odd = tmp_path / "rollout.jsonl"
+    odd.write_bytes(b"not json\n")
+
+    async def read(path: str) -> Any:
+        thread: Any = SimpleNamespace(path=path)
+        return await CodexPlugin._read_items(
+            cast(Any, None), runtime, session, thread, _TURNS, 2, 2
+        )
+
+    with pytest.raises(HTTPException) as excinfo:
+        await read(str(odd))
+    assert "newer Codex" in excinfo.value.detail
+
+    for path in (str(tmp_path / "gone.jsonl"), ""):
+        with pytest.raises(HTTPException) as excinfo:
+            await read(path)
+        assert excinfo.value.status_code == 409

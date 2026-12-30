@@ -15,7 +15,7 @@ import logging
 import os
 import re
 import shlex
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from fastapi import HTTPException, status
 from openai_codex.client import CodexClient
+from openai_codex.generated.v2_all import Turn
 from pydantic import BaseModel, Field
 
 from waypoint.backends.base import (
@@ -42,11 +43,17 @@ from waypoint.backends.codex import forking
 from waypoint.backends.codex.adapter import (
     ClientFactory,
     CodexAppServerAdapter,
+    CodexItemsRefusedError,
     _apply_codex_args,
     default_client_factory,
 )
 from waypoint.backends.codex.event_registry import stream_mark
-from waypoint.backends.codex.forking import CodexCut, CodexVersions
+from waypoint.backends.codex.forking import (
+    CodexCut,
+    CodexStart,
+    CodexVersions,
+    RolloutFormatError,
+)
 from waypoint.backends.codex.history import (
     subagent_report_sources,
     turns_to_events,
@@ -86,7 +93,15 @@ from waypoint.backends.plugin_config import (
     PluginLaunchTargetConfig,
 )
 from waypoint.backends.tmux.plugin import TmuxPlugin
-from waypoint.fork_points import CompactionCommand, map_events, refused
+from waypoint.backends.transcripts import TranscriptUnavailableError
+from waypoint.fork_points import (
+    CONVERSATION_FROM_KEY,
+    CompactionCommand,
+    carried_state,
+    map_events,
+    refused,
+    unknown_format,
+)
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig, _resolve_local_binary
 from waypoint.questions import QuestionDecline, QuestionLiveness
@@ -100,6 +115,7 @@ from waypoint.schemas import (
     ForkCompactionOption,
     ForkEnd,
     ForkFromCompaction,
+    ForkFromMessage,
     ForkMessagesOption,
     ForkOptions,
     ForkThrough,
@@ -215,7 +231,7 @@ class CodexPlugin(DefaultLaunchContract):
         supports_thread_import=True,
         supports_thread_delete=True,
         supports_fork=True,
-        fork_keeps=("through", "compaction"),
+        fork_keeps=("through", "from", "compaction"),
         supports_plan_approval=True,
         supports_slash_compact=True,
         supports_approval_note=False,
@@ -1095,25 +1111,37 @@ class CodexPlugin(DefaultLaunchContract):
             self.id, session.launch_env, session_id=new_session_id
         )
 
-        try:
-            new_thread_id = await self._require_adapter().fork_session(
-                new_session_id,
-                session.cwd,
-                thread_id,
-                self.client_factory(
-                    runtime,
-                    session.launch_target_id,
-                    custom_args=effective_cli_args,
-                    custom_config_overrides=effective_config_overrides,
-                    launch_env=process_env,
-                ),
-                model=session.model,
-                effort=session.effort,
+        launch: dict[str, Any] = {
+            "client_factory_override": self.client_factory(
+                runtime,
+                session.launch_target_id,
                 custom_args=effective_cli_args,
-                config_overrides=effective_config_overrides,
+                custom_config_overrides=effective_config_overrides,
                 launch_env=process_env,
-                **({"last_turn_id": cut.turn_id} if isinstance(cut, CodexCut) else {}),
-            )
+            ),
+            "model": session.model,
+            "effort": session.effort,
+            "custom_args": effective_cli_args,
+            "config_overrides": effective_config_overrides,
+            "launch_env": process_env,
+        }
+        adapter = self._require_adapter()
+        try:
+            if isinstance(cut, CodexStart):
+                new_thread_id = await adapter.start_thread_with_items(
+                    new_session_id, session.cwd, cut.items, **launch
+                )
+            else:
+                if isinstance(cut, CodexCut):
+                    launch["last_turn_id"] = cut.turn_id
+                new_thread_id = await adapter.fork_session(
+                    new_session_id, session.cwd, thread_id, **launch
+                )
+        except CodexItemsRefusedError as exc:
+            raise refused(
+                "cannot start a fork at that message: Codex did not take the "
+                f"copied conversation ({exc}), which a newer Codex may have changed"
+            ) from exc
         except Exception as exc:  # noqa: BLE001
             log.exception(
                 "codex fork failed",
@@ -1129,7 +1157,10 @@ class CodexPlugin(DefaultLaunchContract):
 
         now = datetime.now(UTC)
         raw_log.touch(exist_ok=True)
-        forked_transport_state: dict[str, Any] = {"thread_id": new_thread_id}
+        forked_transport_state: dict[str, Any] = {
+            "thread_id": new_thread_id,
+            **carried_state(session.transport_state),
+        }
         pre_plan_mode = session.transport_state.get("pre_plan_mode")
         if pre_plan_mode is not None:
             forked_transport_state["pre_plan_mode"] = pre_plan_mode
@@ -1163,6 +1194,14 @@ class CodexPlugin(DefaultLaunchContract):
         try:
             runtime.storage.create_session(new_session)
             await runtime.clone_transcript(session.id, new_session_id, plan)
+            if isinstance(cut, CodexStart):
+                # What was copied in is in no turn of the new thread.
+                forked_transport_state[CONVERSATION_FROM_KEY] = (
+                    runtime.storage.next_sequence(new_session_id)
+                )
+                runtime.storage.update_session(
+                    new_session_id, transport_state=forked_transport_state
+                )
             await self._register_rate_limit_probe(
                 runtime,
                 new_session_id,
@@ -1192,7 +1231,8 @@ class CodexPlugin(DefaultLaunchContract):
         takes_a_cut = await self._takes_a_cut(runtime, session)
         options = ForkOptions()
         if takes_a_cut:
-            options.messages = ForkMessagesOption(from_sequence=1)
+            floor = carried_state(session.transport_state).get(CONVERSATION_FROM_KEY)
+            options.messages = ForkMessagesOption(from_sequence=floor or 1, start=True)
         compacted = await asyncio.to_thread(
             self._last_compaction_note, runtime, session.id
         )
@@ -1210,16 +1250,19 @@ class CodexPlugin(DefaultLaunchContract):
         start: ForkFromCompaction | None,
         end: ForkEnd | None,
     ) -> ForkPlan:
-        # Without an end the whole thread is forked, which every Codex does.
-        if end is not None and not await self._takes_a_cut(runtime, session):
+        # Without a point the whole thread is forked, which every Codex does.
+        chosen = end is not None or isinstance(start, ForkFromMessage)
+        if chosen and not await self._takes_a_cut(runtime, session):
             raise refused(
-                "this Codex forks only the whole thread; ending a fork before now "
-                "needs 0.143.0 or newer"
+                "this Codex forks only the whole thread; choosing where a fork "
+                "starts or ends needs 0.143.0 or newer"
             )
         thread = await self._read_session_thread(runtime, session, include_turns=True)
         turns = thread.turns
         point = forking.last_compaction(turns)
-        if point is None and (start is not None or isinstance(end, ForkAtCompaction)):
+        if point is None and (
+            isinstance(start, ForkFromCompaction) or isinstance(end, ForkAtCompaction)
+        ):
             raise refused("the conversation has no compaction")
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
         turn_map = await asyncio.to_thread(
@@ -1248,8 +1291,30 @@ class CodexPlugin(DefaultLaunchContract):
                     "the last compaction did not end its turn, so a fork cannot "
                     "end with it"
                 )
+            end_turn = point.turn
             cut = CodexCut(turns[point.turn].id)
             positions = turn_map.until_compaction(point, forking.codex_keys)
+        if isinstance(start, ForkFromMessage):
+            last = len(turns) - 1 if end_turn is None else end_turn
+            first = turn_map.turn_from(
+                start.sequence,
+                end_turn=last,
+                compacted=forking.compacted_turns(turns),
+            )
+            positions = turn_map.between(first, last)
+            # From the first turn, the thread's own fork takes it all.
+            start_cut: CodexCut | CodexStart | None = cut
+            if first:
+                start_cut = CodexStart(
+                    await self._read_items(runtime, session, thread, turns, first, last)
+                )
+            return ForkPlan(
+                kind="message",
+                sequences=turn_map.sequences(positions),
+                cut=start_cut,
+                from_message=turn_map.opening_message(first, positions),
+                through_message=message,
+            )
         at_compaction = isinstance(end, ForkAtCompaction) or turn_map.ends_at(
             end_turn, point
         )
@@ -1283,6 +1348,30 @@ class CodexPlugin(DefaultLaunchContract):
             summary=summary,
             compacted_at=datetime.fromtimestamp(started, UTC) if started else None,
         )
+
+    async def _read_items(
+        self,
+        runtime: "SessionRuntime",
+        session: SessionRecord,
+        thread: Any,
+        turns: Sequence[Turn],
+        first: int,
+        last: int,
+    ) -> tuple[dict[str, Any], ...]:
+        """What the turns ``first`` to ``last`` hold in the thread's rollout."""
+        if not thread.path:
+            raise refused("the thread has no rollout to copy from")
+        try:
+            return await asyncio.to_thread(
+                forking.read_items,
+                str(thread.path),
+                runtime._find_launch_target(session.launch_target_id),
+                [turn.id for turn in turns[first : last + 1]],
+            )
+        except RolloutFormatError as exc:
+            raise unknown_format("rollout", str(exc), "Codex") from exc
+        except (OSError, TranscriptUnavailableError) as exc:
+            raise refused(f"cannot read the thread's rollout: {exc}") from exc
 
     async def compaction_summary(
         self, runtime: "SessionRuntime", session: SessionRecord

@@ -2,10 +2,12 @@
 
 ``thread/fork`` takes the last turn the fork keeps from Codex 0.143.0 on, and an
 older app server ignores it and forks the whole thread, so the binary that will
-run the fork is asked its version first and the fork is read back after.
+run the fork is asked its version first and the fork is read back after. A fork
+that starts at a later turn is a new thread given the source rollout's items.
 """
 
 import asyncio
+import json
 import logging
 import re
 import subprocess
@@ -37,6 +39,33 @@ _REMOTE_VERSION_SECONDS = 300.0
 # What Codex writes before a compaction's summary, addressed to the next model.
 _HANDOFF_END = "to assist with your own analysis:"
 _COMPACTION_ITEM = "contextCompaction"
+# The kinds of rollout item a copy of some of a thread's turns carries over.
+_CARRIED_ITEMS = frozenset(
+    {
+        "agent_message",
+        "custom_tool_call",
+        "custom_tool_call_output",
+        "function_call",
+        "function_call_output",
+        "image_generation_call",
+        "local_shell_call",
+        "message",
+        "tool_search_call",
+        "tool_search_output",
+        "web_search_call",
+    }
+)
+# The kinds it leaves: reasoning, which the model wrote against what came before
+# it, and what Codex keeps for itself.
+_LEFT_ITEMS = frozenset(
+    {
+        "additional_tools",
+        "compaction_trigger",
+        "configuration_update",
+        "ghost_snapshot",
+        "reasoning",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -44,6 +73,17 @@ class CodexCut:
     """The last turn the fork keeps."""
 
     turn_id: str
+
+
+@dataclass(frozen=True)
+class CodexStart:
+    """The items a new thread is given, for a fork that starts at a later turn."""
+
+    items: tuple[dict[str, Any], ...]
+
+
+class RolloutFormatError(ValueError):
+    """A rollout is not in the form a copy of some of its turns reads."""
 
 
 class CodexVersions:
@@ -148,6 +188,16 @@ def is_running(turns: Sequence[Turn]) -> bool:
     return bool(turns) and turns[-1].status == TurnStatus.in_progress
 
 
+def compacted_turns(turns: Sequence[Turn]) -> list[int]:
+    return [
+        index
+        for index, turn in enumerate(turns)
+        if any(
+            getattr(item.root, "type", "") == _COMPACTION_ITEM for item in turn.items
+        )
+    ]
+
+
 def last_compaction(turns: Sequence[Turn]) -> CompactionPoint | None:
     """The last compaction, and what its turn holds after it."""
     for index in range(len(turns) - 1, -1, -1):
@@ -166,6 +216,87 @@ def last_compaction(turns: Sequence[Turn]) -> CompactionPoint | None:
         )
         return CompactionPoint(index, after=after)
     return None
+
+
+def read_items(
+    rollout: str,
+    launch_target: SshLaunchTargetConfig | None,
+    turn_ids: Sequence[str],
+) -> tuple[dict[str, Any], ...]:
+    """``carried_items`` of the rollout file, on its host. Blocking."""
+    if launch_target is None:
+        with Path(rollout).open("rb") as handle:
+            return carried_items(handle, turn_ids)
+    return carried_items(
+        RemoteTranscriptFilesystem(launch_target).lines(rollout), turn_ids
+    )
+
+
+def carried_items(
+    lines: Iterable[bytes], turn_ids: Sequence[str]
+) -> tuple[dict[str, Any], ...]:
+    """What the model was told and answered in the turns ``turn_ids``, as
+    ``thread/inject_items`` takes it: without the ids their thread gave them."""
+    wanted = frozenset(turn_ids)
+    found: set[str] = set()
+    items: list[dict[str, Any]] = []
+    taking = False
+    for line in lines:
+        try:
+            record = json.loads(line)
+            kind, payload = record["type"], record["payload"]
+            if not isinstance(payload, dict):
+                raise TypeError
+        except (ValueError, TypeError, KeyError):
+            # The last line of a running thread may still be being written.
+            if not line.endswith(b"\n"):
+                break
+            raise RolloutFormatError("a record is not as expected") from None
+        if kind == "event_msg" and payload.get("type") == "task_started":
+            turn_id = payload.get("turn_id")
+            taking = turn_id in wanted
+            if taking:
+                found.add(str(turn_id))
+        elif taking and kind == "compacted":
+            raise RolloutFormatError("a turn holds a compaction")
+        elif taking and kind == "response_item":
+            if item := _carried(payload):
+                items.append(item)
+    if found != wanted:
+        raise RolloutFormatError("a turn of the conversation is not in it")
+    if not items:
+        raise RolloutFormatError("its turns hold no message")
+    return tuple(items)
+
+
+def _carried(item: dict[str, Any]) -> dict[str, Any] | None:
+    kind = str(item.get("type"))
+    if kind in _LEFT_ITEMS:
+        return None
+    if kind not in _CARRIED_ITEMS:
+        raise RolloutFormatError(f"it holds an item of kind {kind!r}")
+    if kind == "message" and _is_codex_context(item):
+        return None
+    return {key: value for key, value in item.items() if key != "id"}
+
+
+def _is_codex_context(message: dict[str, Any]) -> bool:
+    """Whether Codex wrote the message itself to describe the session: its new
+    thread writes its own."""
+    role = message.get("role")
+    if role != "user":
+        return role in ("developer", "system")
+    # What the human sent, shell commands among it, stays.
+    passthrough = message.get("internal_chat_message_metadata_passthrough")
+    if isinstance(passthrough, dict) and (
+        kinds := passthrough.get("content_item_kinds")
+    ):
+        return all(str(kind).startswith("environments.") for kind in kinds)
+    # Before the kinds were recorded, only the text says.
+    content = message.get("content")
+    first = content[0] if isinstance(content, list) and content else None
+    text = first.get("text") if isinstance(first, dict) else None
+    return isinstance(text, str) and text.startswith("<environment_context>")
 
 
 def read_summary(

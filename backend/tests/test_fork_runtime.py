@@ -17,7 +17,7 @@ from test_runtime import (
 )
 from waypoint import fork_summaries
 from waypoint.backends.base import ForkPlan
-from waypoint.backends.codex.forking import CodexCut
+from waypoint.backends.codex.forking import CodexCut, CodexStart
 from waypoint.events import (
     FORK_FAILED_METHOD,
     FORK_ORIGIN_METHOD,
@@ -28,6 +28,7 @@ from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     EventKind,
     EventRecord,
+    ForkMessagesOption,
     HeldMessageOrigin,
     SessionForkRequest,
     SessionInputRequest,
@@ -40,6 +41,7 @@ class _Adapter(FakeCodexRuntimeAdapter):
     def __init__(self) -> None:
         super().__init__()
         self.forks: list[dict[str, Any]] = []
+        self.seeded: list[Any] = []
         self.archived: list[str] = []
         self.compactions: list[str] = []
         self.interrupts: list[str] = []
@@ -48,6 +50,12 @@ class _Adapter(FakeCodexRuntimeAdapter):
     async def fork_session(self, *args: Any, **kwargs: Any) -> str:
         self.forks.append(kwargs)
         return "thread-forked"
+
+    async def start_thread_with_items(
+        self, session_id: str, cwd: str, items: Any, **kwargs: Any
+    ) -> str:
+        self.seeded.append(items)
+        return "thread-seeded"
 
     async def archive_thread(self, session_id: str) -> None:
         self.archived.append(session_id)
@@ -492,3 +500,66 @@ async def test_a_cut_before_the_first_turn_is_a_clone(
 
     assert cloned == [source]
     assert adapter.forks == []
+
+
+@pytest.mark.asyncio
+async def test_a_fork_from_a_message_starts_a_thread_with_its_turns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, storage, adapter, source = _setup(tmp_path)
+    await _say(runtime, "first")
+    await _agent(runtime, EventKind.AGENT_OUTPUT, "one", item_id="i1")
+    second = await _say(runtime, "second")
+    reply = await _agent(runtime, EventKind.AGENT_OUTPUT, "two", item_id="i2")
+    item = {"type": "message", "role": "user", "content": []}
+    _plan_fork(
+        _codex_plugin(runtime),
+        monkeypatch,
+        ForkPlan(
+            kind="message",
+            sequences=frozenset({second, reply}),
+            cut=CodexStart((item,)),
+            from_message="second",
+        ),
+    )
+
+    forked = await runtime.fork_session(
+        source, SessionForkRequest(start={"kind": "message", "sequence": second})
+    )
+
+    assert (adapter.seeded, adapter.forks) == ([(item,)], [])
+    assert forked.transport_state["thread_id"] == "thread-seeded"
+    events = _events(runtime, forked.id)
+    assert [e.text for e in events] == [
+        "Forked from “Session” · from “second”",
+        "second",
+        "two",
+    ]
+    # What was copied in is in no turn of the thread, so no message before the
+    # next is offered to fork at.
+    floor = forked.transport_state["conversation_from_sequence"]
+    assert floor == events[-1].sequence + 1
+
+
+@pytest.mark.asyncio
+async def test_codex_offers_messages_from_where_its_thread_has_turns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, storage, adapter, source = _setup(tmp_path)
+    plugin = _codex_plugin(runtime)
+
+    async def takes(*args: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(plugin, "_takes_a_cut", takes)
+    session = runtime.get_session(source)
+    assert (await plugin.fork_options(runtime, session)).messages == (
+        ForkMessagesOption(from_sequence=1, start=True)
+    )
+
+    storage.update_session(
+        source,
+        transport_state={**session.transport_state, "conversation_from_sequence": 7},
+    )
+    options = await plugin.fork_options(runtime, runtime.get_session(source))
+    assert options.messages == ForkMessagesOption(from_sequence=7, start=True)

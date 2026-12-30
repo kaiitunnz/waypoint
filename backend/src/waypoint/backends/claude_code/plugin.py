@@ -121,6 +121,7 @@ from waypoint.backends.plugin_config import (
 )
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.backends.transcripts import TranscriptUnavailableError
+from waypoint.fork_points import carried_state
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.questions import ASK_QUESTION_ANSWER, QuestionDecline, QuestionLiveness
@@ -1327,7 +1328,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 structured_log_path=str(structured_log),
                 transport_state={
                     "thread_id": new_claude_session_id,
-                    **forking.carried_state(session),
+                    **carried_state(session.transport_state),
                 },
                 permission_mode=session.permission_mode,
                 model=session.model,

@@ -31,11 +31,13 @@ from waypoint.backends.transcript_fs_remote_script import (
 )
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.fork_points import (
+    CONVERSATION_FROM_KEY,
     CompactionCommand,
     CompactionPoint,
     event_keys,
     map_events,
     refused,
+    unknown_format,
 )
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
@@ -56,8 +58,6 @@ from waypoint.schemas import (
 if TYPE_CHECKING:
     from waypoint.runtime import SessionRuntime
 
-# In ``transport_state``: the first event of the conversation a ``/clear`` began.
-CONVERSATION_FROM_KEY = "conversation_from_sequence"
 _COMPACTION = CompactionCommand("/compact", "Context compacted")
 _RUNNING = frozenset(
     {SessionStatus.RUNNING, SessionStatus.STARTING, SessionStatus.WAITING_INPUT}
@@ -355,19 +355,6 @@ async def write_cut(
         await asyncio.to_thread(copy.remove)
         raise
     except TranscriptFormatError as exc:
-        raise refused(format_refusal(str(exc))) from exc
+        raise unknown_format("transcript", str(exc), "Claude Code") from exc
     except (OSError, TranscriptUnavailableError) as exc:
         raise refused(f"cannot copy the conversation's transcript: {exc}") from exc
-
-
-def format_refusal(why: str) -> str:
-    return (
-        "cannot start a fork at that message: the transcript is not as Waypoint "
-        f"knows it ({why}), which a newer Claude Code may have changed"
-    )
-
-
-def carried_state(session: SessionRecord) -> dict[str, int]:
-    """What a cut fork keeps of where its conversation began."""
-    value = session.transport_state.get(CONVERSATION_FROM_KEY)
-    return {CONVERSATION_FROM_KEY: value} if isinstance(value, int) else {}

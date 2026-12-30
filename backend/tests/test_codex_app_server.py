@@ -24,6 +24,7 @@ from waypoint.backends.codex import subagents as subagents_module
 from waypoint.backends.codex.adapter import (
     CodexAppServerAdapter,
     CodexCompactingError,
+    CodexItemsRefusedError,
     CodexSessionState,
     PendingApproval,
     _context_usage_snapshot_from_thread_token_usage,
@@ -2882,3 +2883,51 @@ async def test_a_fork_that_kept_more_than_asked_is_archived_and_fails() -> None:
 
     assert ("thread_archive", ("thread-forked",)) in client.calls
     assert client.closed
+
+
+class _SeededClient(FakeCodexClient):
+    """An app server that is given a new thread's items."""
+
+    def __init__(self, *, refuses: bool = False) -> None:
+        super().__init__()
+        self.refuses = refuses
+
+    def request(
+        self, method: str, params: dict[str, Any], *, response_model: Any
+    ) -> Any:
+        self.calls.append(("request", (method, params)))
+        if self.refuses:
+            raise RuntimeError("invalid item")
+        return response_model.model_validate({})
+
+    def thread_archive(self, thread_id: str) -> None:
+        self.calls.append(("thread_archive", (thread_id,)))
+
+
+@pytest.mark.asyncio
+async def test_a_thread_can_start_with_items() -> None:
+    client = _SeededClient()
+    adapter = _adapter_for(client)
+    item = {"type": "message", "role": "user", "content": []}
+
+    thread_id = await adapter.start_thread_with_items("sess", "/tmp/work", [item])
+
+    assert thread_id == "thread-1"
+    assert (
+        "request",
+        ("thread/inject_items", {"threadId": "thread-1", "items": [item]}),
+    ) in client.calls
+    await adapter.terminate_session("sess")
+
+
+@pytest.mark.asyncio
+async def test_a_thread_whose_items_are_refused_is_archived() -> None:
+    client = _SeededClient(refuses=True)
+    adapter = _adapter_for(client)
+
+    with pytest.raises(CodexItemsRefusedError, match="invalid item"):
+        await adapter.start_thread_with_items("sess", "/tmp/work", [{}])
+
+    assert ("thread_archive", ("thread-1",)) in client.calls
+    assert client.closed
+    assert "sess" not in adapter._sessions

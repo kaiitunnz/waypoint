@@ -5,9 +5,10 @@ conversation does. Each agent reads its own record into ``AgentTurn``s; this
 module places the session's events among them and names the events a cut keeps.
 """
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from fastapi import HTTPException, status
 
@@ -21,6 +22,9 @@ from waypoint.schemas import (
     SessionStatus,
 )
 
+# In ``transport_state``: the first event of the agent's current conversation, for
+# a session whose earlier events are not in it.
+CONVERSATION_FROM_KEY = "conversation_from_sequence"
 # The turn of an event that came before the agent's conversation.
 BEFORE = -1
 # A compaction's note is its own when it was written this close to it.
@@ -292,8 +296,22 @@ class TurnMap:
         ]
 
 
+def carried_state(transport_state: Mapping[str, Any]) -> dict[str, int]:
+    """What a fork keeps of where its source's conversation began."""
+    value = transport_state.get(CONVERSATION_FROM_KEY)
+    return {CONVERSATION_FROM_KEY: value} if isinstance(value, int) else {}
+
+
 def refused(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+
+def unknown_format(record: str, why: str, program: str) -> HTTPException:
+    """The refusal of a start at a message over a record not in the expected form."""
+    return refused(
+        f"cannot start a fork at that message: the {record} is not as Waypoint "
+        f"knows it ({why}), which a newer {program} may have changed"
+    )
 
 
 def _ends_turn(event: EventRecord) -> bool:

@@ -6,7 +6,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -18,6 +18,7 @@ from openai_codex.errors import InvalidRequestError, MethodNotFoundError
 from openai_codex.generated.v2_all import (
     ModelListResponse,
     SkillsListResponse,
+    ThreadInjectItemsResponse,
     ThreadShellCommandResponse,
     ThreadTurnsListResponse,
 )
@@ -100,6 +101,20 @@ def _newest_turn_id(client: CodexClient, thread_id: str) -> str | None:
         # A CLI without the paginated reads hydrates the whole thread.
         turns = client.thread_read(thread_id, True).thread.turns[-1:]
     return turns[0].id if turns else None
+
+
+def _inject_items(
+    client: CodexClient, thread_id: str, items: list[dict[str, Any]]
+) -> None:
+    """Give the thread ``items`` as its history. Blocking."""
+    params: dict[str, Any] = {"threadId": thread_id, "items": items}
+    client.request(
+        "thread/inject_items", params, response_model=ThreadInjectItemsResponse
+    )
+
+
+class CodexItemsRefusedError(RuntimeError):
+    """The app server did not take the items a new thread was to start with."""
 
 
 class CodexCompactingError(RuntimeError):
@@ -377,6 +392,44 @@ class CodexAppServerAdapter:
         resumed = await self._open_thread(state, state.client.thread_resume, thread_id)
         state.model = model or getattr(resumed, "model", None)
         self._start_notification_pump(state)
+
+    async def start_thread_with_items(
+        self,
+        session_id: str,
+        cwd: str,
+        items: Sequence[dict[str, Any]],
+        client_factory_override: ClientFactory | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+        custom_args: list[str] | None = None,
+        config_overrides: list[str] | None = None,
+        launch_env: dict[str, str] | None = None,
+    ) -> str:
+        """Start a thread whose history is ``items``. It is archived if they are
+        not taken."""
+        thread_id = await self.start_session(
+            session_id,
+            cwd,
+            client_factory_override=client_factory_override,
+            model=model,
+            effort=effort,
+            custom_args=custom_args,
+            config_overrides=config_overrides,
+            launch_env=launch_env,
+        )
+        state = self._require_session(session_id)
+        try:
+            await self._call_client(
+                state, _inject_items, state.client, thread_id, list(items)
+            )
+        except BaseException as exc:
+            with suppress(Exception):
+                await self.archive_thread(session_id)
+            await self.terminate_session(session_id)
+            if isinstance(exc, Exception):
+                raise CodexItemsRefusedError(str(exc)) from exc
+            raise
+        return thread_id
 
     async def fork_session(
         self,

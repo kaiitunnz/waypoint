@@ -784,8 +784,8 @@ describe("describeCall pictures", () => {
     const functionCall = codexItem("tool_result", "docs:shot", "functionCallOutput", { output: [inputImage, inputFile] }, "[input_image]\n[input_file]");
     expect(only(call, functionCall)?.reply).toEqual(output("[input_file]"));
     const inputText = { type: "inputText", text: "[inputImage]", waypoint_picture: true };
-    const nested = { type: "inputAudio", audio: { data: "UklGR" } };
-    const dynamic = codexItem("tool_result", "docs:shot", "dynamicToolCall", { contentItems: [inputText, nested] }, "docs:shot");
+    const audio = { type: "inputAudio", audioUrl: "data:audio/wav;base64,UklGR" };
+    const dynamic = codexItem("tool_result", "docs:shot", "dynamicToolCall", { contentItems: [inputText, audio] }, "docs:shot");
     expect(only(call, dynamic)?.reply).toEqual(output("[inputAudio]"));
   });
 

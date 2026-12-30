@@ -13,6 +13,8 @@
 .wrap {
   position: relative;
   display: block;
+  --accessory: 44px;
+  --accessory-end: 2px;
 }
 
 .input {
@@ -50,6 +52,11 @@
   appearance: none;
 }
 
+/* `appearance: none` leaves Safari's button drawn. A field with no Clear of its own keeps it. */
+.input.withTrail::-webkit-search-cancel-button {
+  display: none;
+}
+
 .mono {
   font-family: var(--mono);
 }
@@ -85,6 +92,27 @@
   padding-right: 44px;
 }
 
+.accessory {
+  position: absolute;
+  top: 0;
+  right: var(--accessory-end);
+  bottom: 0;
+  display: grid;
+  width: var(--accessory);
+}
+
+.trail.beforeAccessory {
+  right: calc(var(--accessory-end) + var(--accessory));
+}
+
+.input.withAccessory {
+  padding-right: calc(var(--accessory-end) + var(--accessory));
+}
+
+.input.withTrail.withAccessory {
+  padding-right: calc(44px + var(--accessory-end) + var(--accessory));
+}
+
 @media (hover: hover) and (pointer: fine) {
   .input {
     min-height: 38px;
@@ -114,6 +142,11 @@
 
   .compact .input.withTrail {
     padding-right: 36px;
+  }
+
+  .wrap {
+    --accessory: 32px;
+    --accessory-end: 3px;
   }
 }
 

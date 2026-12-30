@@ -16,15 +16,20 @@ interface PopoverProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   triggerRef: RefObject<HTMLElement | null>;
+  // What the panel is placed against, when that is not the trigger.
+  anchorRef?: RefObject<HTMLElement | null>;
   label: string;
   width?: number;
-  align?: "left" | "right";
+  // `auto` is web-core's `popoverAlign`.
+  align?: "left" | "right" | "auto";
   // `top` for a trigger near the bottom edge.
   side?: "bottom" | "top";
   // The storage key that lets a person resize the panel and keeps their size.
   resizeKey?: string;
   // False leaves the focus where it is, for a panel a field's key opened.
   autoFocus?: boolean;
+  // Escape closes this panel ahead of the field and the dialog it was opened from.
+  claimEscape?: boolean;
   children: ReactNode;
 }
 
@@ -32,20 +37,22 @@ export function Popover({
   open,
   onOpenChange,
   triggerRef,
+  anchorRef,
   label,
   width = 360,
   align = "left",
   side = "bottom",
   resizeKey,
   autoFocus = true,
+  claimEscape,
   children,
 }: PopoverProps) {
   const panel = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const anchor = usePopoverAnchor(triggerRef, open, align, { gap: 8 }, side === "top" ? "rise" : "dropdown");
-  usePopoverDismiss(open, onOpenChange, triggerRef, panel, triggerRef, { keepOutsideFocus: !autoFocus });
-  // The free edges are the ones away from the trigger.
-  const direction = { width: align === "right" ? -1 : 1, height: side === "top" ? -1 : 1 } as const;
+  const anchor = usePopoverAnchor(anchorRef ?? triggerRef, open, align, { gap: 8, panelWidth: width }, side === "top" ? "rise" : "dropdown");
+  usePopoverDismiss(open, onOpenChange, triggerRef, panel, triggerRef, { keepOutsideFocus: !autoFocus, claimEscape });
+  // The free edges are the ones away from the anchor.
+  const direction = { width: anchor.align === "right" ? -1 : 1, height: side === "top" ? -1 : 1 } as const;
   const placed = open && anchor.style !== null;
   const { style: sized, resizable, custom, rendered, startResize, onResizeKey, reset } = useResizablePopover({
     storageKey: resizeKey ?? "",

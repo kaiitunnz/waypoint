@@ -1,5 +1,6 @@
 """Live-only session list frames, paged session history, and history search."""
 
+import json
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -189,6 +190,24 @@ ROW = {
 def test_search_matches_frontend_semantics(query: str, expected: bool) -> None:
     deadline = time.monotonic() + 5
     assert matches(ROW, parse_query(query), deadline) is expected
+
+
+# Shared with packages/web-core/src/searchSyntax.test.ts, which holds the client's search
+# to the same examples.
+SYNTAX: dict[str, Any] = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "packages/web-core/src/searchSyntax.fixtures.json"
+    ).read_text()
+)
+
+
+@pytest.mark.parametrize("query", SYNTAX["examples"])
+def test_search_syntax_examples_match_the_frontend(query: str) -> None:
+    deadline = time.monotonic() + 5
+    parsed = parse_query(query)
+    found = [row["id"] for row in SYNTAX["sessions"] if matches(row, parsed, deadline)]
+    assert sorted(found) == sorted(SYNTAX["examples"][query])
 
 
 def test_search_virtual_status_for_exited_rows() -> None:

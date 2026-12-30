@@ -44,9 +44,10 @@
 }
 
 /* On touch a chip that ends the body has a 44px target reaching 8px under it: the body
-   takes that room in, and gives it back to the layout. */
+   takes that room in, and gives it back to the layout, at its cap as below it. */
 @media not all and (hover: hover) and (pointer: fine) {
   .body {
+    max-height: min(calc(var(--visible-height) * 0.4 + 8px), 368px);
     margin-bottom: -8px;
     padding-bottom: 8px;
   }

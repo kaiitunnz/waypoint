@@ -609,14 +609,6 @@ def test_start_tailer_builds_remote_source_with_target(monkeypatch) -> None:
     assert source._launch_target_id == "remote-1"
 
 
-def test_local_read_tail_marks_a_cut_window(tmp_path: Path) -> None:
-    path = tmp_path / "file"
-    path.write_bytes(b"0123456789")
-    source = LocalTranscriptByteSource(CWD, TID, None)
-    assert source.read_tail(str(path), 4) == bs.Tail(b"6789", truncated=True)
-    assert source.read_tail(str(path), 40) == bs.Tail(b"0123456789")
-
-
 def test_remote_reads_the_files_around_the_transcript() -> None:
     base = f"/home/u/.claude/projects/p/{TID}"
     subagent = f"{base}/subagents/agent-a1.jsonl"
@@ -638,8 +630,10 @@ def test_remote_reads_the_files_around_the_transcript() -> None:
     assert [(c.tool_use_id, c.home) for c in listed(calls)] == [("main-1", "/home/u")]
     assert [c.tool_use_id for c in listed(calls, "general-purpose")] == ["sub-1"]
     plan = "/home/u/.claude/plans/p.md"
-    assert source.read_tail(plan, 4) == bs.Tail(b"6789", truncated=True)
-    assert source.read_tail("/home/u/.claude/plans/missing.md", 4) is None
+    assert source.read_whole(plan, 40) == b"0123456789"
+    assert source.read_whole(plan, 4) is None
+    missing = "/home/u/.claude/plans/missing.md"
+    assert source.read_whole(missing, 4) is bs.Absent.ABSENT
 
     # One of the two listings fails: what the other found is not the whole set.
     fs.unreachable = {"workflows/*/agent-*"}

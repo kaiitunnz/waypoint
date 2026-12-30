@@ -16,18 +16,16 @@ can't be read may be a dialog too narrow to read.
 
 import asyncio
 import logging
-import posixpath
 import time
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from waypoint.backends.approvals import open_approval_requests
-from waypoint.backends.claude_code.edit_preview import EDIT_TOOLS, edit_preview
 from waypoint.backends.claude_code.normalize import call_summary, format_approval_text
 from waypoint.backends.claude_tty import pane_dialog
 from waypoint.backends.claude_tty.approval_hook import HOOK_STATE_KEY
-from waypoint.backends.claude_tty.byte_source import Absent, TranscriptTreeReader
+from waypoint.backends.claude_tty.byte_source import TranscriptTreeReader
 from waypoint.backends.claude_tty.call_match import (
     NEW_FILE_HEADINGS,
     calls_shown,
@@ -36,6 +34,13 @@ from waypoint.backends.claude_tty.call_match import (
     match_plan_call,
 )
 from waypoint.backends.claude_tty.call_source import CallSource, CombinedCalls
+from waypoint.backends.claude_tty.card_files import (
+    DiffBasis,
+    expand_home,
+    file_changed,
+    read_diff,
+    read_plan,
+)
 from waypoint.backends.claude_tty.hook_calls import HookCalls
 from waypoint.backends.claude_tty.model_dialog import ModelDialogWatcher
 from waypoint.backends.claude_tty.pane_polls import (
@@ -49,7 +54,6 @@ from waypoint.backends.claude_tty.pending_calls import (
     PendingCall,
     TranscriptCalls,
 )
-from waypoint.backends.diff_preview import DEFAULT_MAX_FILE_BYTES
 from waypoint.backends.events import (
     INTERACTION_METADATA_KEY,
     InteractionChoice,
@@ -72,8 +76,6 @@ _REMATCH_POLLS = 5
 _RESOLVED_CHECK_POLLS = 5
 # Polls a replied-to dialog is given to redraw.
 _REDRAW_POLLS = 2
-# The most of a plan file read; a longer plan counts as unreadable.
-_PLAN_LIMIT = 1024 * 1024
 # How a card about an edit says its file changed after the diff was made.
 _FILE_CHANGED_NOTE = "Reply not sent: the file has changed since this diff was made"
 _ARROW_DOWN = b"\x1b[B"
@@ -95,15 +97,6 @@ _EXPIRED_NOTE = "Pending approval expired"
 STALE_REPLY_NOTE = "Reply not sent: the terminal no longer shows this request"
 # The terminal may still show it: what it asks about could not be checked.
 UNCONFIRMED_REPLY_NOTE = "Reply not sent: this request couldn't be confirmed"
-
-
-class _DiffBasis(NamedTuple):
-    """The file a card's diff was made from."""
-
-    # Its whole path on the session's host.
-    path: str
-    # A digest of its bytes then; None when it wasn't there.
-    digest: str | None
 
 
 @dataclass
@@ -132,7 +125,7 @@ class PendingTtyApproval:
     # A reply is being delivered, so the pane is about to move.
     replying: bool = False
     # The file an edit's diff was made from; None for a card without one.
-    basis: _DiffBasis | None = None
+    basis: DiffBasis | None = None
     # What a plan card's text was read from: ``plan:<path>:<digest>`` or
     # ``plan-exit``. Empty for a tool approval.
     plan_signature: str = ""
@@ -447,7 +440,7 @@ class DialogWatcher:
             match = await self._match(dialog)
             if not _is_card_call(match, pending.call):
                 return UNCONFIRMED_REPLY_NOTE
-            match await asyncio.to_thread(self._file_changed, pending):
+            match await asyncio.to_thread(file_changed, self._source, pending.basis):
                 case True:
                     return _FILE_CHANGED_NOTE
                 case None:
@@ -617,7 +610,7 @@ class DialogWatcher:
         if await asyncio.to_thread(self._calls.is_resolved, call):
             return _DIALOG_CLOSED_NOTE
         # One that can't be read now says nothing of the card either way.
-        if await asyncio.to_thread(self._file_changed, shown.pending):
+        if await asyncio.to_thread(file_changed, self._source, shown.pending.basis):
             return _UPDATED_NOTE
         if call.request_file is None:
             return None
@@ -663,7 +656,10 @@ class DialogWatcher:
                 return
 
         call = await self._match(dialog)
-        preview, basis = await asyncio.to_thread(self._diff_of, dialog, call)
+        new_file = dialog.heading in NEW_FILE_HEADINGS
+        preview, basis = await asyncio.to_thread(
+            read_diff, self._source, call, new_file
+        )
         # After the last read: a reply can land while the host is asked.
         if self._overtaken(entry):
             return
@@ -850,7 +846,7 @@ class DialogWatcher:
         if dialog.exit_only:
             return _PlanRead(None, None, "plan-exit")
         file = await self._plan_file(dialog)
-        content = await asyncio.to_thread(self._read_plan, file)
+        content = await asyncio.to_thread(read_plan, self._source, file)
         return _PlanRead(
             file, content, _plan_signature(file or dialog.plan_path, content)
         )
@@ -862,7 +858,7 @@ class DialogWatcher:
         shown = dialog.plan_path
         if shown is None or not dialog.path_elided:
             # Asks an SSH host for its home the first time.
-            return await asyncio.to_thread(self._expanded, shown)
+            return await asyncio.to_thread(expand_home, self._source, shown)
         if (known := self._plan_path) is not None and known.drawn == shown:
             return known.whole
         call = await self._plan_call(dialog)
@@ -872,81 +868,9 @@ class DialogWatcher:
         self._plan_path = _PlanPath(shown, named)
         return named
 
-    def _expanded(self, path: str | None) -> str | None:
-        """``path`` with ``~`` as the session host's home, so a plan is known by
-        one name however its footer draws it."""
-        if path is None or not path.startswith("~/"):
-            return path
-        home = self._source.home_dir()
-        return posixpath.join(home, path[2:]) if home else path
-
     async def _plan_on_screen(self, pane: str) -> pane_dialog.PlanDialog | None:
         snapshot = await self._runtime.tmux.capture_snapshot(pane)
         return pane_dialog.parse_plan_dialog(snapshot)
-
-    def _read_plan(self, path: str | None) -> str | None:
-        """The plan file's text as Claude holds it, or None when it can't be
-        read whole."""
-        if path is None:
-            return None
-        tail = self._source.read_tail(path, _PLAN_LIMIT)
-        if tail is None or tail.truncated:
-            return None
-        try:
-            text = tail.data.decode()
-        except UnicodeDecodeError:
-            return None
-        return text if text.strip() else None
-
-    # ── diffs ──
-
-    def _diff_of(
-        self, dialog: pane_dialog.ApprovalDialog, call: PendingCall | None
-    ) -> tuple[dict[str, Any] | None, _DiffBasis | None]:
-        """The diff a verified edit proposes and the file it was made from. None
-        for one whose file can't be read whole, which leaves the card without
-        the change. Blocking."""
-        if call is None or call.name not in EDIT_TOOLS:
-            return None, None
-        path = call.input.get("file_path")
-        if not isinstance(path, str) or not path:
-            return None, None
-        target = path if path.startswith(("/", "~")) else None
-        if target is None:
-            if not call.cwd:
-                return None, None
-            target = posixpath.join(call.cwd, path)
-        data = self._source.read_whole(target, DEFAULT_MAX_FILE_BYTES)
-        new_file = dialog.heading in NEW_FILE_HEADINGS
-        if data is Absent.ABSENT:
-            # Only a new file has no old text; anything else was read wrong.
-            if not (call.name == "Write" and new_file):
-                return None, None
-            return edit_preview(call.name, call.input, path, None), _DiffBasis(
-                target, None
-            )
-        if data is None:
-            return None, None
-        try:
-            text = data.decode()
-        except UnicodeDecodeError:
-            return None, None
-        current = text.replace("\r\n", "\n")
-        return (
-            edit_preview(call.name, call.input, path, current),
-            _DiffBasis(target, pane_dialog.digest(data)),
-        )
-
-    def _file_changed(self, pending: PendingTtyApproval) -> bool | None:
-        """Whether the file behind the card's diff is no longer as it was; None
-        when it can't be read now. Blocking."""
-        if (basis := pending.basis) is None:
-            return False
-        data = self._source.read_whole(basis.path, DEFAULT_MAX_FILE_BYTES)
-        if data is None:
-            return None
-        current = None if data is Absent.ABSENT else pane_dialog.digest(data)
-        return current != basis.digest
 
     # ── cards ──
 

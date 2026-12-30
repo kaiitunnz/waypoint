@@ -19,6 +19,7 @@ from claude_tty_transcripts import (
 )
 from waypoint.backends.claude_tty import pending_calls as pending_calls_mod
 from waypoint.backends.claude_tty.byte_source import (
+    Absent,
     FileChunk,
     LocalTranscriptByteSource,
 )
@@ -271,7 +272,7 @@ def test_missing_transcript_cannot_be_read(tmp_path: Path) -> None:
     calls = TranscriptCalls(source)
     assert calls.candidates(None) is None
     assert listed(calls, "general-purpose") == []
-    assert source.read_tail(str(tmp_path / "plan.md"), 10) is None
+    assert source.read_whole(str(tmp_path / "plan.md"), 10) is Absent.ABSENT
     assert source.read_range(str(tmp_path / "plan.md"), 0, 10) is None
 
 

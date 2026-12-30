@@ -204,14 +204,6 @@ class TranscriptRead:
 
 
 @dataclass(frozen=True)
-class Tail:
-    """The end of a file. ``truncated`` says earlier bytes were left out."""
-
-    data: bytes
-    truncated: bool = False
-
-
-@dataclass(frozen=True)
 class FileChunk:
     """Bytes read from an offset, with the file's size and ``(device, inode)``."""
 
@@ -292,11 +284,6 @@ class TranscriptTreeReader(Protocol):
     def list_subagents(self) -> list[SubagentTranscript] | None:
         """The transcript's subagent transcripts, or None when they can't all
         be listed."""
-        ...
-
-    def read_tail(self, path: str, limit: int) -> Tail | None:
-        """The last ``limit`` bytes of a file on the session's host, or None
-        when it can't be read."""
         ...
 
     def file_size(self, path: str) -> int | None:
@@ -430,15 +417,6 @@ class LocalTranscriptByteSource:
     def file_size(self, path: str) -> int | None:
         try:
             return Path(path).expanduser().stat().st_size
-        except (OSError, RuntimeError):
-            return None
-
-    def read_tail(self, path: str, limit: int) -> Tail | None:
-        try:
-            with Path(path).expanduser().open("rb") as fh:
-                start = max(0, os.fstat(fh.fileno()).st_size - limit)
-                fh.seek(start)
-                return Tail(fh.read(limit), truncated=start > 0)
         except (OSError, RuntimeError):
             return None
 
@@ -721,15 +699,6 @@ class RemoteClaudeTranscriptByteSource:
     def file_size(self, path: str) -> int | None:
         chunk = self.read_range(path, 0, 0)
         return None if chunk is None else chunk.size
-
-    def read_tail(self, path: str, limit: int) -> Tail | None:
-        # Sized first, so a long file's head is not downloaded to be dropped.
-        if (size := self.file_size(path)) is None:
-            return None
-        start = max(0, size - limit)
-        if (chunk := self.read_range(path, start, limit)) is None:
-            return None
-        return Tail(chunk.data, truncated=start > 0)
 
     def read_range(self, path: str, offset: int, limit: int) -> FileChunk | None:
         try:

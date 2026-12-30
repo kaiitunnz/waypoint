@@ -29,6 +29,7 @@ from claude_tty_transcripts import (
     use,
     write_subagent,
 )
+from waypoint.backends.claude_tty import dialog_watch
 from waypoint.backends.claude_tty.approval_hook import HOOK_STATE_KEY
 from waypoint.backends.claude_tty.byte_source import FolderListing
 from waypoint.backends.claude_tty.pending_calls import PendingCall
@@ -1406,14 +1407,13 @@ async def test_a_reply_landing_while_a_diff_is_read_raises_no_card(
     notes.write_bytes(b"zero\nalpha\nbeta\nalpha\ngamma\n")
     # The next poll is the one that finds the file changed and reads it again.
     await pane.poll(4)
-    dialogs = pane.tailer.dialogs
-    diff_of = dialogs._diff_of
+    read_diff = dialog_watch.read_diff
 
     def replied(*args: Any) -> Any:
         pane.plugin._pending_approvals.pop("s1")
-        return diff_of(*args)
+        return read_diff(*args)
 
-    monkeypatch.setattr(dialogs, "_diff_of", replied)
+    monkeypatch.setattr(dialog_watch, "read_diff", replied)
     await pane.poll(1)
 
     assert len(pane.asks) == 1

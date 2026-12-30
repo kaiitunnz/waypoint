@@ -13,7 +13,6 @@ from waypoint.backends.claude_tty.byte_source import (
     FolderListing,
     LocalTranscriptByteSource,
     SubagentTranscript,
-    Tail,
     TranscriptRead,
     transcript_path,
 )
@@ -192,9 +191,6 @@ class NoTranscriptTree:
         return None
 
     def list_subagents(self) -> list[SubagentTranscript] | None:
-        return None
-
-    def read_tail(self, path: str, limit: int) -> Tail | None:
         return None
 
     def file_size(self, path: str) -> int | None:

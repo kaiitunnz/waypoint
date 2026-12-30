@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 import { forkSession } from "@waypoint/web-core/api";
@@ -46,11 +46,6 @@ export function MessageForkProvider({ session, catalog, events, children }: Mess
   const options = useForkOptions(host, token, session, canFork(session, catalog));
   const forkable = useMemo(() => forkableMessages(events, options), [events, options]);
   const startable = useMemo(() => new Set(forkStartMessages(options, null, events).map((point) => point.sequence)), [events, options]);
-  // Read when a menu entry is chosen, so a new event does not redraw every message.
-  const latest = useRef({ events, options });
-  useLayoutEffect(() => {
-    latest.current = { events, options };
-  });
   const forking = useRef(false);
 
   const fork = useCallback(
@@ -77,12 +72,12 @@ export function MessageForkProvider({ session, catalog, events, children }: Mess
         ? {
             forkable,
             startable,
-            from: (sequence) => void fork(forkPointsAt("from", sequence, latest.current.options, latest.current.events)),
-            upTo: (sequence) => void fork(forkPointsAt("through", sequence, latest.current.options, latest.current.events)),
-            edit: (sequence, text) => void fork(forkPointsAt("before", sequence, latest.current.options, latest.current.events), text),
+            from: (sequence) => void fork(forkPointsAt("from", sequence, options, events)),
+            upTo: (sequence) => void fork(forkPointsAt("through", sequence, options, events)),
+            edit: (sequence, text) => void fork(forkPointsAt("before", sequence, options, events), text),
           }
         : null,
-    [offered, forkable, startable, fork],
+    [offered, forkable, startable, fork, options, events],
   );
 
   return <Context.Provider value={value}>{children}</Context.Provider>;

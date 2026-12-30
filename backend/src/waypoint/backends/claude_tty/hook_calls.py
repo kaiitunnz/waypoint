@@ -24,12 +24,11 @@ from waypoint.backends.claude_tty.byte_source import (
     TranscriptTreeReader,
 )
 from waypoint.backends.claude_tty.pending_calls import PendingCall
+from waypoint.questions import ASK_USER_QUESTION_TOOL
 
 # How long before an empty composer was last seen a request has to be filed to be
 # taken as answered. The hook files a request just before its dialog is drawn.
 _AGE_MARGIN = 2.0
-# A tool whose popup is a question, not a permission request.
-_QUESTION_TOOL = "AskUserQuestion"
 
 
 class _Filed(NamedTuple):
@@ -117,10 +116,7 @@ class HookCalls:
                 )
                 if subagent is None:
                     return None
-                if subagent.finished or agent not in (
-                    subagent.agent_type,
-                    subagent.name,
-                ):
+                if not subagent.may_be_asking(agent):
                     continue
                 transcript = subagent.path
             elif agent is not None:
@@ -161,7 +157,7 @@ class HookCalls:
             return None
         if (
             record.get("hook_event_name") != "PermissionRequest"
-            or record.get("tool_name") == _QUESTION_TOOL
+            or record.get("tool_name") == ASK_USER_QUESTION_TOOL
         ):
             filed = self._filed[name] = _Filed(version, None)
             return filed

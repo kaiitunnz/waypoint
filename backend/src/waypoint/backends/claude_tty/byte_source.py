@@ -58,7 +58,7 @@ from waypoint.backends.claude_code.threads import (
 )
 from waypoint.backends.transcript_fs_remote import (
     FileEntry,
-    RemoteFolder,
+    FolderListing,
     RemoteMissing,
     RemoteRead,
     RemoteStat,
@@ -221,6 +221,10 @@ class SubagentTranscript:
     # The transcript's size and modification time when it was listed.
     version: tuple[int, int] = (0, 0)
 
+    def may_be_asking(self, agent: str) -> bool:
+        """Whether a dialog naming ``agent``, by type or name, may be this one's."""
+        return not self.finished and agent in (self.agent_type, self.name)
+
 
 def _subagent(path: str, meta: bytes, version: tuple[int, int]) -> SubagentTranscript:
     try:
@@ -243,15 +247,6 @@ class Absent(Enum):
     """The host answered, and there is no file."""
 
     ABSENT = "absent"
-
-
-@dataclass(frozen=True)
-class FolderListing:
-    """A folder's regular files and the host's clock when it was listed."""
-
-    files: list[FileEntry]
-    # Seconds since the epoch, by the host.
-    now: float
 
 
 def _meta_path(transcript: str) -> str:
@@ -718,9 +713,7 @@ class RemoteClaudeTranscriptByteSource:
             return None
         if isinstance(folder, RemoteMissing):
             return FolderListing([], time.time())
-        if not isinstance(folder, RemoteFolder):
-            return None
-        return FolderListing(folder.files, folder.now)
+        return folder
 
     def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
         try:

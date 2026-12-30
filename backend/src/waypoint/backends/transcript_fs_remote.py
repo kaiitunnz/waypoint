@@ -96,7 +96,7 @@ class FileEntry(NamedTuple):
 
 
 @dataclass(frozen=True)
-class RemoteFolder:
+class FolderListing:
     """A folder's files and the host's clock when it was listed."""
 
     files: list[FileEntry]
@@ -271,7 +271,7 @@ class RemoteTranscriptFilesystem:
     def copy_file(self, src: str, dst: str, mode: int) -> None:
         self._mutate("copy_file", src, dst, str(mode))
 
-    def list_folder(self, path: str) -> RemoteFolder | RemoteMissing | None:
+    def list_folder(self, path: str) -> FolderListing | RemoteMissing | None:
         """A folder's regular files and the host's time. Never raises."""
         result = self._run("list_folder", path)
         if result.get("missing"):
@@ -286,7 +286,7 @@ class RemoteTranscriptFilesystem:
                     found.append(FileEntry(name, size, mtime_ns))
                 case _:
                     return None
-        return RemoteFolder(found, float(now))
+        return FolderListing(found, float(now))
 
     def remove_files(self, paths: list[str]) -> None:
         self._mutate("remove_files", *paths)

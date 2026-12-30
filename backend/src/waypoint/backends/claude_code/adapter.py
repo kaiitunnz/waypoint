@@ -181,11 +181,7 @@ def _auto_approve_for_mode(
             "permissionDecision": "allow",
             "permissionDecisionReason": "auto-approved by mode=acceptEdits",
         }
-    if (
-        mode == "plan"
-        and tool_name in ("Write", "Edit", "MultiEdit")
-        and tool_input is not None
-    ):
+    if mode == "plan" and tool_name in EDIT_TOOLS and tool_input is not None:
         path = str(tool_input.get("file_path") or "")
         if _is_plan_file_path(path, config_dir):
             return {
@@ -1058,7 +1054,7 @@ class ClaudeCliAdapter:
                 # to Claude in the same shape the binary's TUI uses.
                 if (
                     state.permission_mode == "plan"
-                    and tool_name in ("Write", "Edit", "MultiEdit")
+                    and tool_name in EDIT_TOOLS
                     and tool_input_dict is not None
                 ):
                     path = str(tool_input_dict.get("file_path") or "")
@@ -1238,11 +1234,9 @@ class ClaudeCliAdapter:
         if not resolved.is_absolute() and cwd:
             resolved = Path(cwd).expanduser() / resolved
         old: str | None = None
-        try:
+        with suppress(OSError):
             if resolved.exists():
                 old = resolved.read_text(encoding="utf-8")
-        except OSError:
-            old = None
         return edit_preview(str(tool_name), tool_input, path_text, old)
 
     async def _emit_tool_diff_preview(
@@ -1255,7 +1249,7 @@ class ClaudeCliAdapter:
         if not isinstance(diff_preview, dict):
             return
         tool_name = str(payload.get("tool_name") or "tool")
-        if tool_name not in {"Edit", "Write", "MultiEdit"}:
+        if tool_name not in EDIT_TOOLS:
             return
         state.emitted_diff_preview_tool_ids.add(tool_use_id)
         await self._emit_event(

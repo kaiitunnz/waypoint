@@ -229,7 +229,7 @@ class TranscriptCalls:
             return None
         calls: list[PendingCall] = []
         for subagent in subagents:
-            if subagent.finished or agent not in (subagent.agent_type, subagent.name):
+            if not subagent.may_be_asking(agent):
                 continue
             followed = self._follow(subagent.path)
             if followed.version != subagent.version:

@@ -32,7 +32,7 @@ from waypoint.backends.claude_tty.byte_source import (
 )
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.backends.transcript_fs_remote import (
-    RemoteFolder,
+    FolderListing,
     RemoteMissing,
     RemoteRead,
     RemoteTranscriptFilesystem,
@@ -647,7 +647,7 @@ def test_remote_requests_are_listed_and_removed(
 
     listing = fs.list_folder(str(requests))
 
-    assert isinstance(listing, RemoteFolder)
+    assert isinstance(listing, FolderListing)
     assert [(f.name, f.size) for f in listing.files] == [("a.json", 2)]
     fs.remove_files([str(requests / "a.json"), str(requests / "gone.json")])
     assert [p.name for p in requests.iterdir()] == ["folder"]

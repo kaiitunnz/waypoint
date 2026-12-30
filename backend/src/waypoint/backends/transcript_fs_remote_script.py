@@ -194,7 +194,8 @@ def op_glob_stat(root, pattern):
     emit({"files": files})
 
 
-# Only Waypoint's own folder is ever removed as a tree.
+# ``workspace_preview.PRIVATE_FOLDER``, repeated as this script runs without
+# waypoint. Only that folder is removed as a tree.
 _PRIVATE_FOLDER = ".waypoint-private"
 
 
@@ -231,8 +232,8 @@ def _private(path):
 
 
 def remove_tree(path):
-    """Remove ``path`` and everything in it. A folder that is not there is left
-    so."""
+    """Remove ``path`` and everything in it. Anything but a real folder is left
+    alone."""
     _private(path)
     if not os.path.isdir(path) or os.path.islink(path):
         return
@@ -244,7 +245,6 @@ def replace_tree(root, name, files):
     path to text, ``/`` separated) read-only in it. A file ending in ``/`` is an
     empty folder. Folders stay writable, so a tree holding this one can be
     removed."""
-    _private(root)
     remove_tree(root)
     base = os.path.join(root, name)
     os.makedirs(base, mode=0o700)

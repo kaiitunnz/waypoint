@@ -744,7 +744,7 @@ def classify(screen: str) -> PaneScreen:
     if _asks_plan(lines):
         return PaneScreen.PLAN
     # A dialog takes the composer's place; an agent may quote this one above it.
-    if _asks_exit_plan(lines) and not composer_drawn(screen):
+    if _exit_plan_title(lines) is not None and not composer_drawn(screen):
         return PaneScreen.PLAN
     # Below the approval and plan checks, whose text may quote the popup's choices,
     # and above the question one, which this popup otherwise reads as.
@@ -796,15 +796,16 @@ def _asks_plan(lines: list[str]) -> bool:
     return footer is not None and _Folded.of(footer).has_all(_PLAN_FOOTER)
 
 
-def _asks_exit_plan(lines: list[str]) -> bool:
-    """Whether the last "Exit plan mode?" title has the dialog's text, options and
-    footer under it."""
+def _exit_plan_title(lines: list[str]) -> int | None:
+    """The row titling an "Exit plan mode?" dialog: the last such title, with the
+    dialog's text, options and footer under it."""
     footer = _footer_below_options(lines, _EXIT_PLAN_RE.match)
     if footer is None or not _Folded.of(footer).has_all(_HINT_CONFIRM, _HINT_CANCEL):
-        return False
+        return None
     title = _last_index(lines, _EXIT_PLAN_RE.match)
-    assert title is not None
-    return _Folded.of(lines[title + 1 :]).has_all(_EXIT_PLAN_BODY)
+    if title is None or not _Folded.of(lines[title + 1 :]).has_all(_EXIT_PLAN_BODY):
+        return None
+    return title
 
 
 def _is_auto_mode_teaching(screen_lines: list[str], active: list[str]) -> bool:
@@ -1155,9 +1156,7 @@ def parse_plan_dialog(screen: str) -> PlanDialog | None:
     if classify(screen) is not PaneScreen.PLAN:
         return None
     lines = _unwrap_asks(_active_region(screen.splitlines()))
-    if not _asks_plan(lines) and _asks_exit_plan(lines):
-        title = _last_index(lines, _EXIT_PLAN_RE.match)
-        assert title is not None
+    if not _asks_plan(lines) and (title := _exit_plan_title(lines)) is not None:
         options = _numbered_run(_parse_wrapped_options(lines[title + 1 :]))
         return PlanDialog(options=options, plan_path=None, exit_only=True)
     if (question_idx := _last_index(lines, _PLAN_QUESTION_RE.search)) is None:
@@ -1219,8 +1218,10 @@ def _header_path(header: list[str]) -> str | None:
     """The path under a file dialog's title. A narrow pane wraps it over rows it
     marks with a bar."""
     rows = [line for line in header if line.strip()]
-    if not rows or unboxed(rows[0]) == rows[0]:
-        return rows[0].strip() if rows else None
+    if not rows:
+        return None
+    if unboxed(rows[0]) == rows[0]:
+        return rows[0].strip()
     return joined([unboxed(r) for r in takewhile(lambda r: unboxed(r) != r, rows)])
 
 

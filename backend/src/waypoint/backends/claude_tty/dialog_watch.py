@@ -676,7 +676,7 @@ class DialogWatcher:
             return
 
         tool_name, tool_input = (
-            (call.name, dict(call.input)) if call else _pane_reading(dialog)
+            (call.name, call.input) if call else _pane_reading(dialog)
         )
         pending = PendingTtyApproval(
             tool_name=tool_name,
@@ -737,7 +737,7 @@ class DialogWatcher:
         call = await self._plan_call(dialog)
         if self._overtaken(entry):
             return
-        tool_input: dict[str, Any] = dict(call.input) if call else {}
+        tool_input: dict[str, Any] = call.input.copy() if call else {}
         tool_input["plan"] = plan.content or ""
         if call is None and plan.file:
             tool_input["planFilePath"] = plan.file

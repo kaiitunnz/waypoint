@@ -1102,11 +1102,15 @@ verification](pending_asks.md#call-verification)):
   on. It matches a call with `dangerouslyDisableSandbox`, and the plain heading
   one without.
 - A plan approval is verified when its text is the content of the plan file the
-  dialog names. A footer too long for the pane cuts the path short, which the
-  pending ExitPlanMode call completes. Without that call, or with an unreadable
-  file, the card has no text. Claude's "Exit plan mode?" dialog, raised when
-  plan mode is left without a plan file, is a plan approval without text,
-  verified by its ExitPlanMode call; approving it returns to `default`.
+  dialog names and its ExitPlanMode call is found: the newest for that file,
+  where all of them ask the same besides the plan's text. The card carries the
+  call's whole input, such as the `allowedPrompts` the dialog does not draw. A
+  footer too long for the pane cuts the path short, which the call completes.
+  Without the call the card is unverified, and has the file's text only where
+  the path is drawn whole; with an unreadable file it has no text. Claude's
+  "Exit plan mode?" dialog, raised when plan mode is left without a plan file,
+  is a plan approval without text, verified by its ExitPlanMode call; approving
+  it returns to `default`.
 - A verified `Edit`, `MultiEdit` or `Write` carries the diff of the change to
   the file as it is on the session's host, and none when the file cannot be read
   whole as text. When the file changes while the card is open, the card is
@@ -1129,8 +1133,8 @@ Every launch of a session loads a plugin named `waypoint-approvals` with
 `--plugin-dir`, which holds a `PermissionRequest` command hook. Claude lists it
 under `/plugin` and `/hooks`. The hook files each request's JSON and prints
 nothing, so it neither decides nor changes the dialog. Claude merges it with the
-person's own hooks, settings files and `--settings`, which Waypoint neither
-reads nor writes. A launch adds it for Claude Code 2.1.0 or newer. An older
+person's own hooks, from their settings files and `--settings`, and the hook
+leaves those as they are. A launch adds it for Claude Code 2.1.0 or newer. An older
 CLI, an SSH host whose `claude --version` cannot be read, and a hook that cannot
 be written leave the session without it, and `disableAllHooks` or a managed-only
 hook policy silences it. Claude reads the hook at startup, and again on

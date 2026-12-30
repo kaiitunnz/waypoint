@@ -74,8 +74,8 @@ whether they name the call a reply answers:
 
 | Field | Meaning |
 | --- | --- |
-| `call_verified` | `true`: `tool_name` and `tool_input` are a pending call consistent with what the screen shows, or the plan `text` is the content of the plan file the screen names, a path the footer cuts short being completed from the pending ExitPlanMode call. `false`: they are the screen's reading, which may be partial or wrong |
-| `tool_use_id` | The matched call, when one was matched |
+| `call_verified` | `true`: the item is a pending call consistent with what the screen shows. An approval's `tool_name` and `tool_input` are the call's. A plan's `text` is the content of the plan file the screen names, and its ExitPlanMode call was found, which also completes a path the footer cuts short; Claude's "Exit plan mode?" dialog has no text, so its call alone verifies it. `false`: the item is not tied to a call, and what it shows may be partial or wrong |
+| `tool_use_id` | The matched call's id, where the transcript holds the call; null for a call verified from the permission hook alone |
 | `subagent` | The type or name of the Claude subagent asking, when the request is one's |
 
 These fields are `null` on items from a transport that names its calls natively,
@@ -87,8 +87,8 @@ For `claude_tty`
 ([matching rules](coding_agent_plugins.md#the-claude_tty-composition)):
 
 - Claude files each permission request with Waypoint as it asks it, so a request
-  is verified while the transcript does not hold the call yet. A session without
-  that [hook](coding_agent_plugins.md#the-claude_tty-composition) is verified
+  can be verified while the transcript does not hold the call yet. A session
+  without that [hook](coding_agent_plugins.md#the-permission-hook) is verified
   from the transcript alone, which often lacks a main-thread call while its
   dialog is up.
 - A verified tool approval names a call that is consistent with everything the

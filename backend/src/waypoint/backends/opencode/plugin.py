@@ -42,8 +42,10 @@ from waypoint.fork_points import (
     CompactionCommand,
     CompactionPoint,
     map_events,
+    noted_compaction,
     plan_turns,
     refused,
+    turn_running,
     unknown_format,
 )
 from waypoint.git_meta import GitMeta
@@ -1525,17 +1527,10 @@ class OpenCodePlugin(DefaultLaunchContract):
     ) -> ForkOptions:
         options = ForkOptions(messages=ForkMessagesOption(from_sequence=1, start=True))
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
-        compacted = next(
-            (
-                event.ts
-                for event in reversed(events)
-                if event.kind == EventKind.SYSTEM_NOTE
-                and event.text.startswith(self.compaction_note)
-            ),
-            None,
-        )
+        compacted = noted_compaction(events, self.compaction_note)
         if compacted is not None:
-            options.compaction = ForkCompactionOption(at=compacted)
+            at, ends = compacted
+            options.compaction = ForkCompactionOption(at=at, ends=ends)
         return options
 
     async def plan_fork(
@@ -1571,7 +1566,7 @@ class OpenCodePlugin(DefaultLaunchContract):
             end,
             compaction=point,
             compacted=read.compacted(),
-            running=session.status == SessionStatus.RUNNING,
+            running=turn_running(session),
             keys_of=forking.opencode_keys,
         )
         plan = turns.plan

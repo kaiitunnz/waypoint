@@ -98,6 +98,7 @@ from waypoint.builtin_completions import waypoint_builtin_completions
 from waypoint.context_watch.capabilities import resolve_compaction
 from waypoint.context_watch.service import ContextWatchService
 from waypoint.events import (
+    FORK_COMPACTED_AT_KEY,
     FORK_ORIGIN_METHOD,
     FORK_SUMMARY_COMING_KEY,
     FORK_SUMMARY_METHOD,
@@ -3022,7 +3023,15 @@ class SessionRuntime:
             await self._discard_fork(new_session_id)
             raise
         if summary_command is not None:
-            await self.fork_summaries.begin(new_session_id, base_title, summary_command)
+            assert plan is not None
+            # A summary with no end leaves the agent the whole conversation.
+            ends_early = plan.cut is not None or plan.to_compaction
+            await self.fork_summaries.begin(
+                new_session_id,
+                base_title,
+                summary_command,
+                _fork_end_words(plan) if ends_early else None,
+            )
             new_session = self.get_session(new_session_id)
         new_session = self._launched_read(new_session)
         self._warm_command_completions(new_session)
@@ -3118,7 +3127,7 @@ class SessionRuntime:
             notes.append((f"{name} · {words}", metadata))
         elif plan.kind == "compaction":
             if plan.compacted_at is not None:
-                metadata["compacted_at"] = plan.compacted_at.isoformat()
+                metadata[FORK_COMPACTED_AT_KEY] = plan.compacted_at.isoformat()
             if plan.to_compaction:
                 where = "at its last compaction"
             elif cut_at_message:

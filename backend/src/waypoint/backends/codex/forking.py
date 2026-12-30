@@ -32,7 +32,8 @@ from waypoint.schemas import EventRecord
 log = logging.getLogger(__name__)
 
 MIN_PARTIAL_FORK_VERSION = (0, 143, 0)
-_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+# As ``--version`` prints it; a shell's startup files can print numbers of their own.
+_VERSION_RE = re.compile(r"codex(?:-cli)? (\d+)\.(\d+)\.(\d+)")
 _VERSION_TIMEOUT_SECONDS = 15.0
 # How long a launch target's version is taken as read.
 _REMOTE_VERSION_SECONDS = 300.0
@@ -125,7 +126,7 @@ class CodexVersions:
             return None
         if (version := self._local.get(key)) is None:
             # A busy host can fail to answer once, so only an answer is kept.
-            if version := await asyncio.to_thread(_ask_version, [path]):
+            if version := await asyncio.to_thread(_ask_version, [path, "--version"]):
                 self._local[key] = version
         return version
 
@@ -137,7 +138,8 @@ class CodexVersions:
         held = self._remote.get(key)
         if held is not None and now - held[0] <= _REMOTE_VERSION_SECONDS:
             return held[1]
-        argv = list(launch_target.build_remote_exec_args([remote_bin]))
+        # Part of the remote command: after it, the remote shell takes the flag.
+        argv = list(launch_target.build_remote_exec_args([remote_bin, "--version"]))
         if version := await asyncio.to_thread(_ask_version, argv):
             self._remote[key] = (now, version)
         return version
@@ -146,7 +148,8 @@ class CodexVersions:
 def _ask_version(argv: list[str]) -> tuple[int, ...] | None:
     try:
         completed = subprocess.run(
-            [*argv, "--version"],
+            argv,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=_VERSION_TIMEOUT_SECONDS,

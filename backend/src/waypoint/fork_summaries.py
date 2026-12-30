@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.base import ForkPoints
+from waypoint.backends.events import mark_important
 from waypoint.context_watch.capabilities import resolve_compaction
 from waypoint.events import (
     FORK_FAILED_METHOD,
@@ -54,9 +55,21 @@ class ForkSummaries:
         if (queue := self._events.get(event.session_id)) is not None:
             queue.put_nowait(event)
 
-    async def begin(self, session_id: str, source_title: str, command: str) -> None:
+    async def begin(
+        self, session_id: str, source_title: str, command: str, end: str | None
+    ) -> None:
         """Send a new fork ``command``, which makes its summary, and note how that
-        ends."""
+        ends. ``end`` says where the fork's conversation stops short of the
+        source's, ``None`` where it holds all of it."""
+        # A conversation compacted before still holds that summary until the new
+        # one is written.
+        earlier = await self._compaction_summary(session_id)
+        holds = f"the conversation of “{source_title}”"
+        holds = (
+            f"the whole {holds.removeprefix('the ')}"
+            if end is None
+            else f"{holds} {end}"
+        )
         # Before the send, which can bring the compaction's note with it.
         events = self._events[session_id] = asyncio.Queue()
         try:
@@ -66,10 +79,10 @@ class ForkSummaries:
         except Exception as exc:
             self.forget(session_id)
             why = exc.detail if isinstance(exc, HTTPException) else str(exc)
-            await self._note_failure(session_id, source_title, str(why))
+            await self._note_failure(session_id, holds, str(why))
             return
         self._tasks[session_id] = asyncio.create_task(
-            self._follow(session_id, source_title, command, events)
+            self._follow(session_id, holds, command, events, earlier)
         )
 
     def forget(self, session_id: str) -> None:
@@ -86,16 +99,17 @@ class ForkSummaries:
     async def _follow(
         self,
         session_id: str,
-        source_title: str,
+        holds: str,
         command: str,
         events: asyncio.Queue[EventRecord],
+        earlier: str | None,
     ) -> None:
         try:
             why = await self._outcome(session_id, command, events)
             if why is None:
-                await self._note_summary(session_id)
+                await self._note_summary(session_id, earlier)
             else:
-                await self._note_failure(session_id, source_title, why)
+                await self._note_failure(session_id, holds, why)
         finally:
             self._events.pop(session_id, None)
             self._tasks.pop(session_id, None)
@@ -141,43 +155,47 @@ class ForkSummaries:
         except TimeoutError:
             return why if ending else "it took too long"
 
-    async def _note_summary(self, session_id: str) -> None:
-        summary = await self._read_summary(session_id)
+    async def _note_summary(self, session_id: str, earlier: str | None) -> None:
+        summary = await self._read_summary(session_id, earlier)
         if self._runtime.storage.get_session(session_id) is not None:
             await self._runtime._record_system_event(
                 session_id,
                 summary or _UNREAD,
-                metadata={"method": FORK_SUMMARY_METHOD},
+                metadata=mark_important({"method": FORK_SUMMARY_METHOD}),
             )
 
-    async def _note_failure(self, session_id: str, source_title: str, why: str) -> None:
+    async def _note_failure(self, session_id: str, holds: str, why: str) -> None:
         if self._runtime.storage.get_session(session_id) is None:
             return
         because = f": {why}" if why else ""
         await self._runtime._record_system_event(
             session_id,
-            f"The summary could not be made{because}. This session knows the whole "
-            f"conversation of “{source_title}”.",
-            metadata={"method": FORK_FAILED_METHOD},
+            f"The summary could not be made{because}. This session knows {holds}.",
+            metadata=mark_important({"method": FORK_FAILED_METHOD}),
         )
 
-    async def _read_summary(self, session_id: str) -> str | None:
+    async def _read_summary(self, session_id: str, earlier: str | None) -> str | None:
+        """The summary of the compaction just made, which is not ``earlier``."""
         for wait in (*_READ_RETRY_SECONDS, None):
-            session = self._runtime.storage.get_session(session_id)
-            if session is None:
-                return None
-            plugin = self._runtime.registry.plugin_for(session)
-            if not isinstance(plugin, ForkPoints):
-                return None
-            try:
-                summary = await plugin.compaction_summary(self._runtime, session)
-            except Exception:  # noqa: BLE001
-                log.warning("cannot read the summary of %s", session_id, exc_info=True)
-                summary = None
-            if summary or wait is None:
+            summary = await self._compaction_summary(session_id)
+            if summary and summary != earlier:
                 return summary
-            await asyncio.sleep(wait)
+            if wait is not None:
+                await asyncio.sleep(wait)
         return None
+
+    async def _compaction_summary(self, session_id: str) -> str | None:
+        session = self._runtime.storage.get_session(session_id)
+        if session is None:
+            return None
+        plugin = self._runtime.registry.plugin_for(session)
+        if not isinstance(plugin, ForkPoints):
+            return None
+        try:
+            return await plugin.compaction_summary(self._runtime, session)
+        except Exception:  # noqa: BLE001
+            log.warning("cannot read the summary of %s", session_id, exc_info=True)
+            return None
 
 
 def _reason(text: str) -> str:

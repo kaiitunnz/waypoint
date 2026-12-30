@@ -736,6 +736,8 @@ class Storage:
         self._ensure_column("sessions", "tags", "TEXT NOT NULL DEFAULT '{}'")
         self._ensure_column("sessions", "preset_id", "TEXT")
         self._ensure_column("sessions", "preset_name", "TEXT")
+        # The first event of the agent's conversation, where earlier ones are not in it.
+        self._ensure_column("sessions", "conversation_from_sequence", "INTEGER")
         self._ensure_column("sessions", "account_profile_id", "TEXT")
         self._ensure_column("sessions", "account_profile_label", "TEXT")
         self._ensure_column("sessions", "verified_account_key", "TEXT")
@@ -2485,7 +2487,8 @@ class Storage:
     ) -> int:
         """Copy the source's events to the target, all of them or those at
         ``sequences``, with ``preamble`` numbered before the first, in one
-        transaction. Returns the number of rows the target holds.
+        transaction. Where events are copied, so is the place among them where the
+        source's conversation starts. Returns the number of rows the target holds.
         """
         where = "session_id = ?"
         params: list[Any] = [source_session_id]
@@ -2532,9 +2535,39 @@ class Storage:
                 """,
                 (shift, source_session_id, target_session_id),
             )
+            if first is not None:
+                self.connection.execute(
+                    """
+                    UPDATE sessions
+                    SET conversation_from_sequence = (
+                        SELECT conversation_from_sequence + ? FROM sessions
+                        WHERE id = ?
+                    )
+                    WHERE id = ?
+                    """,
+                    (shift, source_session_id, target_session_id),
+                )
         return self.connection.execute(
             "SELECT COUNT(*) FROM events WHERE session_id = ?", (target_session_id,)
         ).fetchone()[0]
+
+    @_synchronized
+    def conversation_from(self, session_id: str) -> int | None:
+        """The first event of the session's agent conversation, or ``None`` where
+        it holds them all."""
+        row = self.connection.execute(
+            "SELECT conversation_from_sequence FROM sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        return None if row is None else row[0]
+
+    @_synchronized
+    def set_conversation_from(self, session_id: str, sequence: int) -> None:
+        with self.connection:
+            self.connection.execute(
+                "UPDATE sessions SET conversation_from_sequence = ? WHERE id = ?",
+                (sequence, session_id),
+            )
 
     @_synchronized
     def rename_item_ids(self, session_id: str, renamed: Mapping[str, str]) -> None:

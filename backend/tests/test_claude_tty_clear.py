@@ -232,6 +232,10 @@ def test_local_command_note(command: str, expected: str) -> None:
 class _Store:
     def __init__(self, session: SessionRecord) -> None:
         self.session = session
+        self.conversation_from: int | None = None
+
+    def set_conversation_from(self, session_id: str, sequence: int) -> None:
+        self.conversation_from = sequence
 
     def get_session(self, session_id: str) -> SessionRecord | None:
         return self.session
@@ -316,9 +320,9 @@ async def test_follow_clear_rebinds_after_the_old_tailer_drains(
     assert session.transport_state == {
         "thread_id": CHILD,
         "tmux_pane": "%0",
-        # Where the new conversation's events begin, which a fork reads.
-        "conversation_from_sequence": 1,
     }
+    # Where the new conversation's events begin, which a fork reads.
+    assert runtime.storage.conversation_from == 1
     assert session.context_usage is None
     # The old conversation's questions cannot be answered in the new one.
     runtime.questions.close_open.assert_awaited_once()

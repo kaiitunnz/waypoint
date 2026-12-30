@@ -6,6 +6,7 @@ which either interface then resumes.
 
 import asyncio
 import posixpath
+import shutil
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -30,13 +31,13 @@ from waypoint.backends.transcript_fs_remote_script import (
 )
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.fork_points import (
-    CONVERSATION_FROM_KEY,
     CompactionCommand,
     CompactionPoint,
     event_keys,
     map_events,
     plan_turns,
     refused,
+    turn_running,
     unknown_format,
 )
 from waypoint.launch_targets import SshLaunchTargetConfig
@@ -50,16 +51,12 @@ from waypoint.schemas import (
     ForkMessagesOption,
     ForkOptions,
     SessionRecord,
-    SessionStatus,
 )
 
 if TYPE_CHECKING:
     from waypoint.runtime import SessionRuntime
 
 _COMPACTION = CompactionCommand("/compact", "Context compacted")
-_RUNNING = frozenset(
-    {SessionStatus.RUNNING, SessionStatus.STARTING, SessionStatus.WAITING_INPUT}
-)
 
 
 @dataclass(frozen=True)
@@ -92,17 +89,22 @@ class TranscriptFile:
 
     def copy_as(self, thread_id: str, cut: ClaudeCut) -> "TranscriptFile":
         """Write what ``cut`` takes as ``thread_id``'s transcript."""
+        whole = cut.end is None and not cut.start
         end = -1 if cut.end is None else cut.end
         if self.launch_target is None:
             path = str(Path(self.path).parent / f"{thread_id}.jsonl")
-            if cut.start:
+            if whole:
+                shutil.copy2(self.path, path)
+            elif cut.start:
                 copy_range(self.path, path, cut.start, end)
             else:
                 copy_prefix(self.path, path, end)
         else:
             path = posixpath.join(posixpath.dirname(self.path), f"{thread_id}.jsonl")
             fs = RemoteTranscriptFilesystem(self.launch_target)
-            if cut.start:
+            if whole:
+                fs.copy_file(self.path, path, 0o600)
+            elif cut.start:
                 fs.copy_range(self.path, path, cut.start, end)
             else:
                 fs.copy_prefix(self.path, path, end)
@@ -149,12 +151,9 @@ async def fork_options(
     plugin: BackendPlugin,
     config_dir: str | None,
 ) -> ForkOptions:
-    from_sequence = session.transport_state.get(CONVERSATION_FROM_KEY)
+    from_sequence = runtime.storage.conversation_from(session.id) or 1
     options = ForkOptions(
-        messages=ForkMessagesOption(
-            from_sequence=from_sequence if isinstance(from_sequence, int) else 1,
-            start=True,
-        )
+        messages=ForkMessagesOption(from_sequence=from_sequence, start=True)
     )
     try:
         stamp = await asyncio.to_thread(
@@ -234,9 +233,10 @@ def _plan(
         end,
         compaction=point,
         compacted=[made.turn for made in scanned.compactions],
-        running=session.status in _RUNNING and not session.awaiting_answer,
+        running=turn_running(session),
         keys_of=_claude_keys,
         matches=prompt_matches,
+        cuts_inside_turns=True,
     )
     plan = turns.plan
     if plan.kind == "nothing":

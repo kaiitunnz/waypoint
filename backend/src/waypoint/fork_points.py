@@ -5,16 +5,19 @@ conversation does. Each agent reads its own record into ``AgentTurn``s; this
 module places the session's events among them and names the events a cut keeps.
 """
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 
 from fastapi import HTTPException, status
 
 from waypoint.attachments import without_listing
 from waypoint.backends.base import ForkPlan
-from waypoint.events import NOT_DELIVERED_KEY, USER_SHELL_REFUSED_KEY
+from waypoint.events import (
+    FORK_COMPACTED_AT_KEY,
+    NOT_DELIVERED_KEY,
+    USER_SHELL_REFUSED_KEY,
+)
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -24,14 +27,15 @@ from waypoint.schemas import (
     ForkFromCompaction,
     ForkFromMessage,
     ForkThrough,
+    SessionRecord,
     SessionStatus,
 )
 
-# In ``transport_state``: the first event of the agent's current conversation, for
-# a session whose earlier events are not in it.
-CONVERSATION_FROM_KEY = "conversation_from_sequence"
 # The turn of an event that came before the agent's conversation.
 BEFORE = -1
+_RUNNING = frozenset(
+    {SessionStatus.RUNNING, SessionStatus.STARTING, SessionStatus.WAITING_INPUT}
+)
 # A compaction's note is its own when it was written this close to it.
 _COMPACTION_NOTE_SECONDS = 600.0
 # The notes older servers left on a message the agent did not take.
@@ -335,13 +339,15 @@ def plan_turns(
     keys_of: EventKeys = event_keys,
     matches: PromptMatcher = same_prompt,
     carries_over: bool = False,
+    cuts_inside_turns: bool = False,
 ) -> TurnPlan:
     """The turns and events a fork from ``start`` to ``end`` keeps.
 
     ``compaction`` is the conversation's last one, ``compacted`` the turns any ran
     in, and ``running`` whether its latest turn still runs. ``carries_over`` says
     the conversation holds something before its first turn, which the session's
-    page shows. Raises a 409 naming the point that cannot be honoured.
+    page shows, and ``cuts_inside_turns`` that the agent can end a fork part way
+    through one. Raises a 409 naming the point that cannot be honoured.
     """
     if compaction is None and (
         isinstance(start, ForkFromCompaction) or isinstance(end, ForkAtCompaction)
@@ -363,6 +369,10 @@ def plan_turns(
             positions = turn_map.before_first_turn()
     elif isinstance(end, ForkAtCompaction):
         assert compaction is not None
+        if compaction.after and not cuts_inside_turns:
+            raise refused(
+                "the last compaction did not end its turn, so a fork cannot end with it"
+            )
         last = compaction.turn
         positions = turn_map.until_compaction(compaction, keys_of)
     if isinstance(start, ForkFromMessage):
@@ -397,10 +407,31 @@ def plan_turns(
     return TurnPlan(kept_plan, last=last)
 
 
-def carried_state(transport_state: Mapping[str, Any]) -> dict[str, int]:
-    """What a fork keeps of where its source's conversation began."""
-    value = transport_state.get(CONVERSATION_FROM_KEY)
-    return {CONVERSATION_FROM_KEY: value} if isinstance(value, int) else {}
+def turn_running(session: SessionRecord) -> bool:
+    """Whether the session's latest turn still runs, waiting on the human
+    included."""
+    return session.status in _RUNNING and not session.awaiting_answer
+
+
+def noted_compaction(
+    events: Sequence[EventRecord], note: str
+) -> tuple[datetime, bool] | None:
+    """When the last compaction ran and whether a fork can end with it, as the
+    session's events show it: ``note`` marks one, and a fork that started from one
+    says so in its origin note, without the turn to end at."""
+    went_on = False
+    for event in reversed(events):
+        if event.kind == EventKind.USER_INPUT:
+            went_on = False
+        elif event.kind in (EventKind.AGENT_OUTPUT, EventKind.TOOL_CALL):
+            went_on = True
+        elif event.kind != EventKind.SYSTEM_NOTE:
+            continue
+        elif event.text.startswith(note):
+            return event.ts, not went_on
+        elif (at := event.metadata.get(FORK_COMPACTED_AT_KEY)) and isinstance(at, str):
+            return datetime.fromisoformat(at), False
+    return None
 
 
 def refused(detail: str) -> HTTPException:

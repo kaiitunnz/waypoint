@@ -135,7 +135,6 @@ from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
 from waypoint.backends.transcripts import TranscriptUnavailableError
-from waypoint.fork_points import CONVERSATION_FROM_KEY, carried_state
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.questions import QuestionDecline, QuestionLiveness
@@ -1012,8 +1011,8 @@ class ClaudeTtyPlugin:
         if copy is None:
             # A copy carries the conversation, and so its context.
             fields["context_usage"] = None
-            fields["transport_state"][CONVERSATION_FROM_KEY] = (
-                runtime.storage.next_sequence(seen.id)
+            runtime.storage.set_conversation_from(
+                seen.id, runtime.storage.next_sequence(seen.id)
             )
         await runtime.update_session_fields(seen.id, **fields)
         await runtime.questions.close_open(seen.id, closed)
@@ -1599,7 +1598,6 @@ class ClaudeTtyPlugin:
                     "launch_args": launch_args,
                     **launch.state(),
                     **_carried_state(session.permission_mode, session.transport_state),
-                    **carried_state(session.transport_state),
                 },
                 permission_mode=session.permission_mode,
                 model=session.model,

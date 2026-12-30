@@ -96,10 +96,9 @@ from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.fork_points import (
     BEFORE,
-    CONVERSATION_FROM_KEY,
     CompactionCommand,
-    carried_state,
     map_events,
+    noted_compaction,
     plan_turns,
     refused,
     unknown_format,
@@ -110,9 +109,7 @@ from waypoint.questions import QuestionDecline, QuestionLiveness
 from waypoint.schemas import (
     CommandCompletion,
     CompletionDispatch,
-    EventKind,
     EventRecord,
-    ForkAtCompaction,
     ForkCompactionOption,
     ForkEnd,
     ForkFromCompaction,
@@ -1159,7 +1156,6 @@ class CodexPlugin(DefaultLaunchContract):
         raw_log.touch(exist_ok=True)
         forked_transport_state: dict[str, Any] = {
             "thread_id": new_thread_id,
-            **carried_state(session.transport_state),
         }
         pre_plan_mode = session.transport_state.get("pre_plan_mode")
         if pre_plan_mode is not None:
@@ -1196,11 +1192,8 @@ class CodexPlugin(DefaultLaunchContract):
             await runtime.clone_transcript(session.id, new_session_id, plan)
             if isinstance(cut, CodexStart):
                 # What was copied in is in no turn of the new thread.
-                forked_transport_state[CONVERSATION_FROM_KEY] = (
-                    runtime.storage.next_sequence(new_session_id)
-                )
-                runtime.storage.update_session(
-                    new_session_id, transport_state=forked_transport_state
+                runtime.storage.set_conversation_from(
+                    new_session_id, runtime.storage.next_sequence(new_session_id)
                 )
             await self._register_rate_limit_probe(
                 runtime,
@@ -1231,23 +1224,20 @@ class CodexPlugin(DefaultLaunchContract):
         takes_a_cut = await self._takes_a_cut(runtime, session)
         options = ForkOptions()
         if takes_a_cut:
-            floor = carried_state(session.transport_state).get(CONVERSATION_FROM_KEY)
+            floor = runtime.storage.conversation_from(session.id)
             options.messages = ForkMessagesOption(from_sequence=floor or 1, start=True)
-        compacted = await asyncio.to_thread(
-            self._last_compaction_note, runtime, session.id
-        )
+        events = await asyncio.to_thread(runtime.storage.list_events, session.id)
+        compacted = noted_compaction(events, self.compaction_note)
         if compacted is not None:
-            at, ended_its_turn = compacted
-            options.compaction = ForkCompactionOption(
-                at=at, ends=takes_a_cut and ended_its_turn
-            )
+            at, ends = compacted
+            options.compaction = ForkCompactionOption(at=at, ends=takes_a_cut and ends)
         return options
 
     async def plan_fork(
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        start: ForkFromCompaction | None,
+        start: ForkFromCompaction | ForkFromMessage | None,
         end: ForkEnd | None,
     ) -> ForkPlan:
         # Without a point the whole thread is forked, which every Codex does.
@@ -1269,7 +1259,7 @@ class CodexPlugin(DefaultLaunchContract):
             keys_of=forking.codex_keys,
         )
         # What a thread was given stands before its first turn (see ``fork_session``).
-        carries_over = CONVERSATION_FROM_KEY in session.transport_state
+        carries_over = runtime.storage.conversation_from(session.id) is not None
         planned = plan_turns(
             turn_map,
             start,
@@ -1283,10 +1273,6 @@ class CodexPlugin(DefaultLaunchContract):
         plan = planned.plan
         if plan.kind == "nothing":
             return plan
-        if isinstance(end, ForkAtCompaction) and point is not None and point.after:
-            raise refused(
-                "the last compaction did not end its turn, so a fork cannot end with it"
-            )
         cut: CodexCut | CodexStart | None = None
         # The thread's own fork also takes what stands before its first turn.
         if plan.kind == "message" and (planned.first or carries_over):
@@ -1416,27 +1402,6 @@ class CodexPlugin(DefaultLaunchContract):
         except FileNotFoundError:
             return False
         return await self._versions.takes_a_cut(local_bin, None, None)
-
-    def _last_compaction_note(
-        self, runtime: "SessionRuntime", session_id: str
-    ) -> tuple[datetime, bool] | None:
-        """When the last compaction ran and whether it ended its turn, from the
-        events."""
-        events = runtime.storage.list_events(session_id)
-        for position in range(len(events) - 1, -1, -1):
-            event = events[position]
-            if event.kind != EventKind.SYSTEM_NOTE or not event.text.startswith(
-                self.compaction_note
-            ):
-                continue
-            turn_ids = set(forking.codex_keys(event))
-            went_on = any(
-                later.kind in {EventKind.AGENT_OUTPUT, EventKind.TOOL_CALL}
-                and turn_ids.intersection(forking.codex_keys(later))
-                for later in events[position + 1 :]
-            )
-            return event.ts, not went_on
-        return None
 
     async def restore_session(
         self, runtime: "SessionRuntime", session: SessionRecord

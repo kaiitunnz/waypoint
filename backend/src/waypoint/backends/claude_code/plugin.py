@@ -121,7 +121,6 @@ from waypoint.backends.plugin_config import (
 )
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.backends.transcripts import TranscriptUnavailableError
-from waypoint.fork_points import carried_state
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.questions import ASK_QUESTION_ANSWER, QuestionDecline, QuestionLiveness
@@ -1254,15 +1253,26 @@ class ClaudeCodePlugin(DefaultLaunchContract):
 
         new_claude_session_id = self.generate_session_id()
         cut_copy: forking.TranscriptFile | None = None
-        if plan is not None and plan.cut is not None:
-            # A cut has no other way to be made, so a failure ends the fork.
+        # A native fork writes its transcript with its first turn, and until then
+        # could not be forked at a message, so the whole conversation is copied too.
+        cut = None if plan is None else plan.cut
+        try:
             cut_copy = await forking.write_cut(
                 runtime,
                 session,
                 self,
                 config_dir_for(self.capabilities, session.launch_env),
                 new_claude_session_id,
-                plan.cut,
+                cut or forking.ClaudeCut(None),
+            )
+        except HTTPException:
+            # A cut has no other way to be made, so a failure ends the fork.
+            if cut is not None:
+                raise
+            log.warning(
+                "cannot copy the transcript to fork; falling back to a native fork",
+                extra={"session_id": session.id, "claude_session_id": thread_id},
+                exc_info=True,
             )
         try:
             try:
@@ -1326,10 +1336,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
                 last_event_at=now,
                 raw_log_path=str(raw_log),
                 structured_log_path=str(structured_log),
-                transport_state={
-                    "thread_id": new_claude_session_id,
-                    **carried_state(session.transport_state),
-                },
+                transport_state={"thread_id": new_claude_session_id},
                 permission_mode=session.permission_mode,
                 model=session.model,
                 effort=session.effort,

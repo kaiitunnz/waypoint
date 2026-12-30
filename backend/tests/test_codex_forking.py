@@ -14,7 +14,6 @@ from waypoint.backends.base import ForkPlan
 from waypoint.backends.codex import forking
 from waypoint.backends.codex.forking import CodexCut, CodexStart
 from waypoint.backends.codex.plugin import CodexPlugin
-from waypoint.fork_points import CONVERSATION_FROM_KEY
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
     EventKind,
@@ -59,7 +58,28 @@ async def test_a_binary_forks_part_of_a_thread_from_0_143(
     assert await versions.takes_a_cut(str(binary), None, None) is takes
     assert await versions.takes_a_cut(str(binary), None, None) is takes
     # Only a version that was read is kept.
-    assert asked == [[str(binary)]] * (1 if reported else 2)
+    assert asked == [[str(binary), "--version"]] * (1 if reported else 2)
+
+
+@pytest.mark.asyncio
+async def test_a_remote_binary_is_asked_inside_the_remote_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        ran.append(argv)
+        printed = "Welcome, ubuntu 22.04.1\ncodex-cli 0.150.0\n"
+        return SimpleNamespace(returncode=0, stdout=printed)
+
+    monkeypatch.setattr(forking.subprocess, "run", run)
+    target = SshLaunchTargetConfig(id="t", name="T", ssh_destination="host")
+
+    assert await forking.CodexVersions().takes_a_cut(None, target, "codex")
+
+    [argv] = ran
+    # An argument after the command is the remote shell's, and codex gets none.
+    assert "codex --version" in argv[-1]
 
 
 def _rollout(tmp_path: Path, *messages: str) -> str:
@@ -209,14 +229,13 @@ async def _plan(
         compaction_note="Context compacted",
     )
     runtime: Any = SimpleNamespace(
-        storage=SimpleNamespace(list_events=lambda session_id: events),
+        storage=SimpleNamespace(
+            list_events=lambda session_id: events,
+            conversation_from=lambda session_id: 1 if given else None,
+        ),
         _find_launch_target=lambda target_id: None,
     )
-    session: Any = SimpleNamespace(
-        id="s",
-        launch_target_id=None,
-        transport_state={CONVERSATION_FROM_KEY: 1} if given else {},
-    )
+    session: Any = SimpleNamespace(id="s", launch_target_id=None)
     return await CodexPlugin.plan_fork(plugin, runtime, session, start, end)
 
 

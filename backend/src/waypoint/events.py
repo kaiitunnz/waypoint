@@ -23,6 +23,8 @@ SEQUENCE_REFERENCE_KEYS = (
 )
 # The notes on a fork's page: where it came from, and the summary it keeps.
 FORK_ORIGIN_METHOD = "waypoint.fork_origin"
+# On the origin note of a fork that starts from a compaction: when that one ran.
+FORK_COMPACTED_AT_KEY = "compacted_at"
 FORK_SUMMARY_METHOD = "waypoint.fork_summary"
 FORK_FAILED_METHOD = "waypoint.fork_failed"
 # On the origin note of a fork whose summary is still to come.

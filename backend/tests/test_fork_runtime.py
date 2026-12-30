@@ -18,6 +18,7 @@ from test_runtime import (
 from waypoint import fork_summaries
 from waypoint.backends.base import ForkPlan
 from waypoint.backends.codex.forking import CodexCut, CodexStart
+from waypoint.backends.codex.plugin import CodexPlugin
 from waypoint.events import (
     FORK_FAILED_METHOD,
     FORK_ORIGIN_METHOD,
@@ -72,6 +73,17 @@ class _Adapter(FakeCodexRuntimeAdapter):
 
     async def compact_thread(self, session_id: str, *, reserved: bool = False) -> None:
         self.compactions.append(session_id)
+
+
+@pytest.fixture(autouse=True)
+def _no_compaction_to_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reading a Codex thread starts its app server; a test with a summary to read
+    stubs it on the plugin."""
+
+    async def read(*args: Any) -> str | None:
+        return None
+
+    monkeypatch.setattr(CodexPlugin, "compaction_summary", read)
 
 
 def _setup(
@@ -292,13 +304,22 @@ def _noted(runtime: SessionRuntime, session_id: str, method: str) -> list[str]:
 
 
 def _summary_reads(
-    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch, summary: str | None
+    runtime: SessionRuntime,
+    monkeypatch: pytest.MonkeyPatch,
+    summary: str | None,
+    *,
+    earlier: str | None = None,
+    late: int = 0,
 ) -> None:
+    """The conversation holds ``earlier``'s compaction until the new one is written,
+    ``late`` reads after its note."""
+    stale = [earlier] * (1 + late)
+
     async def read(*args: Any) -> str | None:
-        return summary
+        return stale.pop() if stale else summary
 
     monkeypatch.setattr(_codex_plugin(runtime), "compaction_summary", read)
-    monkeypatch.setattr(fork_summaries, "_READ_RETRY_SECONDS", ())
+    monkeypatch.setattr(fork_summaries, "_READ_RETRY_SECONDS", (0.0,) * late)
 
 
 @pytest.mark.asyncio
@@ -336,6 +357,28 @@ async def test_a_new_summary_is_noted_once_the_fork_has_compacted(
     await _until(lambda: _noted(runtime, forked, FORK_SUMMARY_METHOD) == [noted])
     assert _noted(runtime, forked, FORK_FAILED_METHOD) == []
     assert storage.list_held_messages(forked) == []
+
+
+@pytest.mark.asyncio
+async def test_the_earlier_compactions_summary_is_not_noted_as_the_new_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, _, adapter, _ = _setup(tmp_path)
+    _summary_reads(runtime, monkeypatch, "New.", earlier="Old.", late=2)
+    forked = await _summarizing_fork(runtime, adapter)
+
+    await runtime._record_system_event(
+        forked, "Context compacted", status=SessionStatus.IDLE
+    )
+
+    await _until(lambda: _noted(runtime, forked, FORK_SUMMARY_METHOD) == ["New."])
+    [note] = [
+        e
+        for e in _events(runtime, forked)
+        if e.metadata.get("method") == FORK_SUMMARY_METHOD
+    ]
+    # Shown in the summary view too.
+    assert note.metadata["visibility"] == "important"
 
 
 @pytest.mark.asyncio
@@ -537,8 +580,7 @@ async def test_a_fork_from_a_message_starts_a_thread_with_its_turns(
     ]
     # What was copied in is in no turn of the thread, so no message before the
     # next is offered to fork at.
-    floor = forked.transport_state["conversation_from_sequence"]
-    assert floor == events[-1].sequence + 1
+    assert storage.conversation_from(forked.id) == events[-1].sequence + 1
 
 
 @pytest.mark.asyncio
@@ -557,9 +599,6 @@ async def test_codex_offers_messages_from_where_its_thread_has_turns(
         ForkMessagesOption(from_sequence=1, start=True)
     )
 
-    storage.update_session(
-        source,
-        transport_state={**session.transport_state, "conversation_from_sequence": 7},
-    )
+    storage.set_conversation_from(source, 7)
     options = await plugin.fork_options(runtime, runtime.get_session(source))
     assert options.messages == ForkMessagesOption(from_sequence=7, start=True)

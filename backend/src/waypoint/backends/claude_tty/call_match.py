@@ -92,11 +92,7 @@ def match_call(
     if not (hits := calls_shown(dialog, calls, excluded)):
         return None
     first = hits[0]
-    if any(
-        (call.transcript, call.name, call.input)
-        != (first.transcript, first.name, first.input)
-        for call in hits
-    ):
+    if not all(call.same_call(first) for call in hits):
         return None
     return first
 

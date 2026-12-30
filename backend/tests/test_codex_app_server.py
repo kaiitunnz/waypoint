@@ -19,6 +19,7 @@ from openai_codex.errors import (
 )
 from openai_codex.generated.v2_all import AgentMessageThreadItem
 
+from restore_harness import until
 from waypoint.backends.approvals import approval_request_id
 from waypoint.backends.codex import adapter as adapter_module
 from waypoint.backends.codex import subagents as subagents_module
@@ -2836,9 +2837,6 @@ async def test_cancelled_resume_releases_its_thread_when_the_executor_is_full() 
     assert "sess" not in adapter._sessions
 
 
-# Codex resends a turn's whole diff at every edit; one note per turn keeps it.
-
-
 def _diff(*lines: str) -> str:
     body = "".join(f"+{line}\n" for line in lines)
     return f"--- a/app.py\n+++ b/app.py\n@@ -0,0 +1,{len(lines)} @@\n{body}"
@@ -2890,12 +2888,6 @@ def _assert_latest(emitted: list[Any]) -> None:
     assert status is None and "status" not in metadata
 
 
-async def _until(condition: Any) -> None:
-    async with asyncio.timeout(5):
-        while not condition():
-            await asyncio.sleep(0.01)
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["completed", "interrupted", "failed"])
 async def test_a_turn_keeps_its_latest_diff_however_it_ends(status: str) -> None:
@@ -2927,9 +2919,9 @@ async def test_a_turn_whose_stream_fails_keeps_its_diff() -> None:
 @pytest.mark.asyncio
 async def test_a_turn_running_at_terminate_keeps_its_diff() -> None:
     emitted: list[Any] = []
-    adapter, _, _ = await _diffing_turn(emitted)
-    held = adapter._sessions["sess"].turn_diffs
-    await _until(lambda: "+two" in held.get("turn-1", {}).get("diff", ""))
+    adapter, fake, _ = await _diffing_turn(emitted)
+    # The stream asks for a third notification once it has taken both diffs.
+    await until(lambda: len(fake.turn_notification_ids) == 3)
     assert _diff_notes(emitted) == []
 
     await adapter.terminate_session("sess")
@@ -2943,7 +2935,7 @@ async def test_a_diff_for_an_ended_turn_is_stored_as_it_comes() -> None:
     adapter, fake = make_adapter(emitted)
     await adapter.start_session("sess", "/tmp/work")
     fake.global_notifications.put_nowait(_update(_diff("one", "two")))
-    await _until(lambda: _diff_notes(emitted))
+    await until(lambda: bool(_diff_notes(emitted)))
 
     _assert_latest(emitted)
     await adapter.terminate_session("sess")
@@ -2977,10 +2969,11 @@ def _adapter_over(*clients: FakeCodexClient) -> CodexAppServerAdapter:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["start", "restore", "fork"])
 async def test_an_app_server_that_dies_starting_is_started_once_more(
-    action: str,
+    action: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dying, sound = DyingServer(), FakeCodexClient()
-    sound.thread_fork = lambda *_: FakeStartResponse(FakeThread(id="forked"))  # type: ignore[attr-defined]
+    forked = FakeStartResponse(FakeThread(id="forked"))
+    monkeypatch.setattr(sound, "thread_fork", lambda *_: forked, raising=False)
     adapter = _adapter_over(dying, sound)
 
     match action:
@@ -3030,7 +3023,7 @@ async def test_a_terminate_during_a_start_starts_no_other_server() -> None:
     starting = ClosedWhileStarting()
     adapter = _adapter_over(starting, FakeCodexClient())
     start = asyncio.create_task(adapter.start_session("sess", "/tmp/work"))
-    await _until(starting.entered.is_set)
+    await until(starting.entered.is_set)
 
     assert await adapter.terminate_session("sess") is True
 
@@ -3057,7 +3050,7 @@ async def test_a_terminate_during_a_spawn_closes_the_server() -> None:
     held = HeldSpawning()
     adapter = _adapter_over(held, FakeCodexClient())
     start = asyncio.create_task(adapter.start_session("sess", "/tmp/work"))
-    await _until(held.entered.is_set)
+    await until(held.entered.is_set)
 
     # There is no session to close yet.
     assert await adapter.terminate_session("sess") is False
@@ -3077,7 +3070,7 @@ async def test_a_terminate_while_waiting_to_start_again_ends_the_start(
     dying = DyingServer()
     adapter = _adapter_over(dying, FakeCodexClient())
     start = asyncio.create_task(adapter.start_session("sess", "/tmp/work"))
-    await _until(lambda: dying.closed and "sess" not in adapter._sessions)
+    await until(lambda: dying.closed and "sess" not in adapter._sessions)
 
     await adapter.terminate_session("sess")
 

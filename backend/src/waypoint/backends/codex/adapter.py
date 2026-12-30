@@ -251,9 +251,6 @@ class CodexSessionState:
     unknown_methods_logged: set[str] = field(default_factory=set)
     logged_methods: set[str] = field(default_factory=set)
     file_diff_previews: dict[str, DiffPreviewPayload] = field(default_factory=dict)
-    # The latest ``turn/diff/updated`` of each streaming turn, stored as one note
-    # when the turn ends: each carries the whole diff again.
-    turn_diffs: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Most recent model selection. Codex's protocol exposes model as a per-turn
     # override that persists, so we apply it on every turn_start to keep the
     # waypoint contract — "set once, apply going forward" — even across
@@ -579,7 +576,7 @@ class CodexAppServerAdapter:
             return await self._call_client(state, func, *args)
         except BaseException as exc:
             if isinstance(exc, asyncio.CancelledError):
-                # ``terminate_session`` closes on the executor, so this goes first.
+                # ``_close_session`` closes on the executor, so this goes first.
                 _close_detached(state.client)
             await self._close_session(state.session_id)
             raise
@@ -1078,20 +1075,15 @@ class CodexAppServerAdapter:
         if state.stream_task is not None:
             with suppress(Exception):
                 await cancel_and_wait(state.stream_task)
-        # A turn cut off here reports no end to store its diff at.
-        for turn_id in list(state.turn_diffs):
-            try:
-                await self._store_turn_diff(state, turn_id)
-            except Exception:  # noqa: BLE001
-                log.exception(
-                    "codex turn diff not stored", extra={"session_id": session_id}
-                )
         return True
 
     async def _stream_turn(self, state: CodexSessionState, turn_id: str) -> None:
         # One note per consecutive run of retryable errors; any other
         # notification ends the run.
         in_retry_streak = False
+        # The latest turn diff, stored once when the turn ends: each update
+        # carries the whole diff again.
+        diff: dict[str, Any] | None = None
         try:
             while True:
                 notification = await asyncio.to_thread(
@@ -1110,6 +1102,9 @@ class CodexAppServerAdapter:
                     in_retry_streak = True
                 else:
                     in_retry_streak = False
+                if method == TURN_DIFF_METHOD:
+                    diff = payload
+                    continue
                 if method == "thread/tokenUsage/updated":
                     snapshot = _context_usage_snapshot_from_thread_token_usage(payload)
                     if snapshot is not None:
@@ -1126,6 +1121,10 @@ class CodexAppServerAdapter:
                         "id": payload.get("turnId"),
                         "items": plan_todo_items(payload.get("plan")),
                     }
+                if method == "turn/completed":
+                    # Ahead of the idle status, which releases held messages.
+                    await self._store_turn_diff(state, diff)
+                    diff = None
                 await self._emit_notification(state, method, payload, settle=True)
                 if method == "turn/completed":
                     _end_turn(state)
@@ -1138,7 +1137,8 @@ class CodexAppServerAdapter:
                 "codex stream failed",
                 extra={"session_id": state.session_id, "thread_id": state.thread_id},
             )
-            await self._store_turn_diff(state, turn_id)
+            await self._store_turn_diff(state, diff)
+            diff = None
             await self._emit_event(
                 state.session_id,
                 EventKind.SYSTEM_NOTE,
@@ -1147,6 +1147,8 @@ class CodexAppServerAdapter:
                 SessionStatus.ERROR,
             )
         finally:
+            # A terminate cancels a turn that has reported no end.
+            await self._store_turn_diff(state, diff)
             with suppress(Exception):
                 state.client.unregister_turn_notifications(turn_id)
 
@@ -1244,17 +1246,6 @@ class CodexAppServerAdapter:
     ) -> None:
         """Emit one notification, then report the item it completed, so a merge
         sees every event of it. A completion may emit no event."""
-        # Only a streaming turn's diff is held: one that arrives for a turn no
-        # stream follows is stored as it comes.
-        if method == TURN_DIFF_METHOD and settle:
-            if isinstance(turn_id := payload.get("turnId"), str):
-                state.turn_diffs[turn_id] = payload
-                return
-        if method == "turn/completed":
-            turn = payload.get("turn")
-            if isinstance(turn, dict) and isinstance(turn_id := turn.get("id"), str):
-                # Ahead of the idle status, which releases held messages.
-                await self._store_turn_diff(state, turn_id)
         await self._emit_rendered(state, method, payload, settle=settle)
         if method != "item/completed" or self._finish_item is None:
             return
@@ -1262,11 +1253,19 @@ class CodexAppServerAdapter:
         if item_id is not None:
             self._finish_item(state.session_id, item_id)
 
-    async def _store_turn_diff(self, state: CodexSessionState, turn_id: str) -> None:
-        """Store the diff held for a turn that is ending, if it made one. The note
+    async def _store_turn_diff(
+        self, state: CodexSessionState, diff: dict[str, Any] | None
+    ) -> None:
+        """Store the diff of a turn that is ending, if it made one. The note
         carries no status: the turn may have failed."""
-        if (payload := state.turn_diffs.pop(turn_id, None)) is not None:
-            await self._emit_rendered(state, TURN_DIFF_METHOD, payload, settle=False)
+        if diff is None:
+            return
+        try:
+            await self._emit_rendered(state, TURN_DIFF_METHOD, diff, settle=False)
+        except Exception:
+            log.exception(
+                "codex turn diff not stored", extra={"session_id": state.session_id}
+            )
 
     async def _emit_rendered(
         self,

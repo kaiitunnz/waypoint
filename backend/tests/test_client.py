@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -6,10 +8,10 @@ from typing import Any
 import httpx
 import pytest
 
+from waypoint.cli_token import cli_token_path
 from waypoint.client import (
     WaypointClient,
     WaypointError,
-    cli_token_path,
     is_event_envelope,
     session_status_from_envelope,
     websocket_url,
@@ -665,6 +667,81 @@ def test_download_attachment_falls_back_to_id_without_header(
         content, filename = client.download_attachment("s1", "d" * 32)
     assert content == b"raw"
     assert filename == "d" * 32
+
+
+def test_download_attachment_reads_a_non_latin_name(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=b"raw",
+            headers={
+                "content-disposition": "inline; filename*=utf-8''..%2F%E0%B8%81%20a.txt"
+            },
+        )
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
+    with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as client:
+        _, filename = client.download_attachment("s1", "d" * 32)
+    assert filename == "\u0e01 a.txt"
+
+
+@pytest.mark.parametrize(
+    "send",
+    [
+        lambda client, path: client.upload_attachment("s1", path),
+        lambda client, path: client.post_files("s1", [path], None),
+    ],
+    ids=["upload", "post-files"],
+)
+@pytest.mark.skipif(sys.platform == "darwin", reason="APFS refuses such a name")
+def test_a_name_that_is_not_utf8_is_sent_with_replacement_characters(
+    tmp_path: Path, send: Callable[[WaypointClient, Path], object]
+) -> None:
+    path = tmp_path / os.fsdecode(b"report\xe9.txt")
+    path.write_text("x")
+    bodies: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.read())
+        return httpx.Response(200, json={})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
+    with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as client:
+        send(client, path)
+    assert 'filename="report\ufffd.txt"'.encode() in bodies[0]
+
+
+def test_a_token_refused_is_replaced_by_the_one_in_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a password, as inside a session, the file the server keeps valid
+    is what signs the CLI in again."""
+    monkeypatch.delenv("WAYPOINT_PASSWORD", raising=False)
+    settings = Settings(data_dir=tmp_path / "data")
+    settings.ensure_dirs()
+    cli_token_path(settings).write_text(VALID_TOKEN, encoding="utf-8")
+    state: dict = {}
+    with _client(settings, state, token="expired") as client:
+        assert client.list_sessions() == [{"id": "s1"}]
+    assert state["logins"] == 0
+
+
+def test_a_download_retries_with_the_fresh_token_in_its_address(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("WAYPOINT_TOKEN", raising=False)
+    settings = _settings(tmp_path)
+    cli_token_path(settings).write_text(VALID_TOKEN, encoding="utf-8")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("token") != VALID_TOKEN:
+            return httpx.Response(401, json={"detail": "invalid token"})
+        return httpx.Response(200, content=b"raw")
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
+    with WaypointClient(settings, token="expired", client=http) as client:
+        content, _ = client.download_attachment("s1", "d" * 32)
+    assert content == b"raw"
 
 
 def test_delete_attachment_and_all(

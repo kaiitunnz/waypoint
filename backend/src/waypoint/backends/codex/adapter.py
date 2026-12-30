@@ -14,7 +14,11 @@ from typing import Any
 from uuid import uuid4
 
 from openai_codex.client import CodexClient, CodexConfig, _resolve_codex_bin
-from openai_codex.errors import InvalidRequestError, MethodNotFoundError
+from openai_codex.errors import (
+    InvalidRequestError,
+    MethodNotFoundError,
+    TransportClosedError,
+)
 from openai_codex.generated.v2_all import (
     ModelListResponse,
     SkillsListResponse,
@@ -41,6 +45,7 @@ from waypoint.backends.codex.event_registry import (
     render_notification,
 )
 from waypoint.backends.codex.normalize import (
+    TURN_DIFF_METHOD,
     diff_preview_for_approval,
     diff_preview_for_notification,
     error_text,
@@ -85,6 +90,8 @@ log = logging.getLogger("waypoint.codex")
 COMPACTION_TURN_TIMEOUT_SECONDS = 10.0
 # How long a turn the server opened waits for the stream of the turn it follows.
 _STREAM_END_WAIT_SECONDS = 5.0
+# Lets the app-server that won a start race finish with the Codex home.
+_RESTART_DELAY_SECONDS = 1.0
 # What the app server answers a steer into a turn that has ended.
 _NO_ACTIVE_TURN = "no active turn to steer"
 
@@ -322,6 +329,9 @@ class CodexAppServerAdapter:
         self._on_token_usage = on_token_usage
         self._client_factory = client_factory or default_client_factory
         self._sessions: dict[str, CodexSessionState] = {}
+        # Sessions whose app-server is starting, each with the event that a
+        # terminate sets.
+        self._starting: dict[str, asyncio.Event] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
 
     async def start_session(
@@ -341,13 +351,6 @@ class CodexAppServerAdapter:
             tuple(config_overrides or []),
             launch_env or {},
         )
-        state = await self._spawn_session(
-            session_id,
-            cwd,
-            client_factory_override=effective_factory,
-            model=model,
-            effort=effort,
-        )
         thread_params: dict[str, Any] = {"cwd": cwd}
         if model:
             thread_params["model"] = model
@@ -355,8 +358,13 @@ class CodexAppServerAdapter:
             # Codex SDK accepts the level under thread `config` per
             # `model_reasoning_effort`; this seeds the thread default.
             thread_params["config"] = {"model_reasoning_effort": effort}
-        started = await self._open_thread(
-            state, state.client.thread_start, thread_params
+        state, started = await self._start_server(
+            session_id,
+            cwd,
+            lambda client: client.thread_start(thread_params),
+            client_factory_override=effective_factory,
+            model=model,
+            effort=effort,
         )
         state.thread_id = started.thread.id
         state.model = model or getattr(started, "model", None)
@@ -381,15 +389,15 @@ class CodexAppServerAdapter:
             tuple(config_overrides or []),
             launch_env or {},
         )
-        state = await self._spawn_session(
+        state, resumed = await self._start_server(
             session_id,
             cwd,
+            lambda client: client.thread_resume(thread_id),
             thread_id=thread_id,
             client_factory_override=effective_factory,
             model=model,
             effort=effort,
         )
-        resumed = await self._open_thread(state, state.client.thread_resume, thread_id)
         state.model = model or getattr(resumed, "model", None)
         self._start_notification_pump(state)
 
@@ -450,13 +458,6 @@ class CodexAppServerAdapter:
             tuple(config_overrides or []),
             launch_env or {},
         )
-        state = await self._spawn_session(
-            session_id,
-            cwd,
-            client_factory_override=effective_factory,
-            model=model,
-            effort=effort,
-        )
         fork_params: dict[str, Any] = {}
         if model:
             fork_params["model"] = model
@@ -464,8 +465,13 @@ class CodexAppServerAdapter:
             fork_params["config"] = {"model_reasoning_effort": effort}
         if last_turn_id:
             fork_params["lastTurnId"] = last_turn_id
-        forked = await self._open_thread(
-            state, state.client.thread_fork, thread_id, fork_params
+        state, forked = await self._start_server(
+            session_id,
+            cwd,
+            lambda client: client.thread_fork(thread_id, fork_params),
+            client_factory_override=effective_factory,
+            model=model,
+            effort=effort,
         )
         if last_turn_id:
             await self._require_cut(state, forked.thread.id, last_turn_id)
@@ -517,6 +523,57 @@ class CodexAppServerAdapter:
         if state is None:
             return
         await self._refresh_rate_limit_usage(state)
+
+    async def _start_server(
+        self,
+        session_id: str,
+        cwd: str,
+        bind: Callable[[CodexClient], Any],
+        *,
+        thread_id: str = "",
+        client_factory_override: ClientFactory | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> tuple[CodexSessionState, Any]:
+        """Start an app-server and bind it to its thread with ``bind``, once more
+        if the server dies on the way: two starting at once on one Codex home can
+        race on its state databases, and one exits."""
+        attempts = 2
+        terminated = self._starting[session_id] = asyncio.Event()
+        try:
+            while True:
+                attempts -= 1
+                try:
+                    state = await self._spawn_session(
+                        session_id,
+                        cwd,
+                        thread_id=thread_id,
+                        client_factory_override=client_factory_override,
+                        model=model,
+                        effort=effort,
+                    )
+                    if terminated.is_set():
+                        # The terminate found no session to close.
+                        await self._close_session(session_id)
+                        raise TransportClosedError("terminated while starting")
+                    return state, await self._open_thread(state, bind, state.client)
+                except (TransportClosedError, BrokenPipeError):
+                    # A terminate closes the client, which reads the same.
+                    if not attempts or terminated.is_set():
+                        raise
+                    log.warning(
+                        "codex app-server exited while starting; starting it again",
+                        exc_info=True,
+                        extra={"session_id": session_id},
+                    )
+                    with suppress(TimeoutError):
+                        async with asyncio.timeout(_RESTART_DELAY_SECONDS):
+                            await terminated.wait()
+                    if terminated.is_set():
+                        raise
+        finally:
+            if self._starting.get(session_id) is terminated:
+                del self._starting[session_id]
 
     async def _spawn_session(
         self,
@@ -615,9 +672,9 @@ class CodexAppServerAdapter:
             return await self._call_client(state, func, *args)
         except BaseException as exc:
             if isinstance(exc, asyncio.CancelledError):
-                # ``terminate_session`` closes on the executor, so this goes first.
+                # ``_close_session`` closes on the executor, so this goes first.
                 _close_detached(state.client)
-            await self.terminate_session(state.session_id)
+            await self._close_session(state.session_id)
             raise
 
     def _start_notification_pump(self, state: CodexSessionState) -> None:
@@ -1086,6 +1143,11 @@ class CodexAppServerAdapter:
             await self.terminate_session(session_id)
 
     async def terminate_session(self, session_id: str) -> bool:
+        if starting := self._starting.get(session_id):
+            starting.set()
+        return await self._close_session(session_id)
+
+    async def _close_session(self, session_id: str) -> bool:
         state = self._sessions.pop(session_id, None)
         if state is None:
             return False
@@ -1115,6 +1177,9 @@ class CodexAppServerAdapter:
         # One note per consecutive run of retryable errors; any other
         # notification ends the run.
         in_retry_streak = False
+        # The latest turn diff, stored once when the turn ends: each update
+        # carries the whole diff again.
+        diff: dict[str, Any] | None = None
         try:
             while True:
                 notification = await asyncio.to_thread(
@@ -1133,6 +1198,9 @@ class CodexAppServerAdapter:
                     in_retry_streak = True
                 else:
                     in_retry_streak = False
+                if method == TURN_DIFF_METHOD:
+                    diff = payload
+                    continue
                 if method == "thread/tokenUsage/updated":
                     snapshot = _context_usage_snapshot_from_thread_token_usage(payload)
                     if snapshot is not None:
@@ -1149,6 +1217,10 @@ class CodexAppServerAdapter:
                         "id": payload.get("turnId"),
                         "items": plan_todo_items(payload.get("plan")),
                     }
+                if method == "turn/completed":
+                    # Ahead of the idle status, which releases held messages.
+                    await self._store_turn_diff(state, diff)
+                    diff = None
                 await self._emit_notification(state, method, payload, settle=True)
                 if method == "turn/completed":
                     _end_turn(state)
@@ -1161,6 +1233,8 @@ class CodexAppServerAdapter:
                 "codex stream failed",
                 extra={"session_id": state.session_id, "thread_id": state.thread_id},
             )
+            await self._store_turn_diff(state, diff)
+            diff = None
             await self._emit_event(
                 state.session_id,
                 EventKind.SYSTEM_NOTE,
@@ -1169,6 +1243,8 @@ class CodexAppServerAdapter:
                 SessionStatus.ERROR,
             )
         finally:
+            # A terminate cancels a turn that has reported no end.
+            await self._store_turn_diff(state, diff)
             with suppress(Exception):
                 state.client.unregister_turn_notifications(turn_id)
 
@@ -1273,6 +1349,20 @@ class CodexAppServerAdapter:
         if item_id is not None:
             self._finish_item(state.session_id, item_id)
 
+    async def _store_turn_diff(
+        self, state: CodexSessionState, diff: dict[str, Any] | None
+    ) -> None:
+        """Store the diff of a turn that is ending, if it made one. The note
+        carries no status: the turn may have failed."""
+        if diff is None:
+            return
+        try:
+            await self._emit_rendered(state, TURN_DIFF_METHOD, diff, settle=False)
+        except Exception:
+            log.exception(
+                "codex turn diff not stored", extra={"session_id": state.session_id}
+            )
+
     async def _emit_rendered(
         self,
         state: CodexSessionState,
@@ -1305,6 +1395,9 @@ class CodexAppServerAdapter:
         kind = rendered.kind
         status: SessionStatus | None = rendered.status
         diff_preview = diff_preview_for_notification(method, payload)
+        if method == TURN_DIFF_METHOD:
+            # The preview carries the diff; the payload would be a second copy.
+            payload = {key: value for key, value in payload.items() if key != "diff"}
         metadata: dict[str, Any] = {
             "method": method,
             "payload": payload,

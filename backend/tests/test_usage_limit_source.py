@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
+from session_deletion import delete_session
 from waypoint.presets import resolve_session_create_request
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
@@ -353,7 +354,7 @@ async def test_provider_poll_lets_the_loop_run_between_sessions(
 
     def change_the_next_ones() -> None:
         storage.update_session("switched", usage_limit_source="plugin")
-        storage.delete_session("deleted")
+        delete_session(storage, "deleted")
 
     async def update_then_queue_the_changes(session_id: str, **fields: Any) -> Any:
         written.append(session_id)
@@ -726,7 +727,7 @@ def _assistant_runtime(
         return None
 
     monkeypatch.setattr(runtime, "_create_assistant_session", fake_create)
-    monkeypatch.setattr(runtime, "_retire_previous_assistant", fake_retire)
+    monkeypatch.setattr(runtime, "_stop_retired_assistant", fake_retire)
     return runtime, captured
 
 

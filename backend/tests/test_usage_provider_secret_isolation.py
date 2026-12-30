@@ -19,6 +19,14 @@ _LUMID = "CANARY_LUMID"
 _OCGO = "OPENCODE_API_KEY"
 _DISABLED = "CANARY_DISABLED"
 _UNRELATED = "CANARY_UNRELATED"
+# Waypoint's own names, taken whatever is configured.
+_OWN = (
+    "WAYPOINT_PASSWORD",
+    "WAYPOINT_TOKEN",
+    "WAYPOINT_TELEGRAM_BOT_TOKEN",
+    "LUMID_TOKENS",
+    "TS_AUTHKEY",
+)
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -70,11 +78,11 @@ async def test_startup_takes_every_configured_key_out_of_the_environment(
     # A variable no entry names is left alone.
     assert os.environ[_UNRELATED] == "kept"
 
-    secrets = runtime._usage_provider_secrets
-    assert secrets.names == (_LUMID, _OCGO, _DISABLED)
-    assert secrets.get(_LUMID) == "canary-lumid"
-    assert secrets.get(_OCGO) == "canary-ocgo"
-    assert secrets.get(_DISABLED) == "canary-disabled"
+    credentials = runtime._credentials
+    assert credentials.names == (*_OWN, _LUMID, _OCGO, _DISABLED)
+    assert credentials.get(_LUMID) == "canary-lumid"
+    assert credentials.get(_OCGO) == "canary-ocgo"
+    assert credentials.get(_DISABLED) == "canary-disabled"
     # Two entries may name the same variable; both get its value.
     assert runtime.usage_providers is not None
     providers = runtime.usage_providers._providers
@@ -83,28 +91,18 @@ async def test_startup_takes_every_configured_key_out_of_the_environment(
     assert [p._read_token_env() for p in ocgo] == ["canary-ocgo", "canary-ocgo"]
 
     # The store has no repr showing values or names, and nothing was logged.
-    assert "canary" not in repr(secrets)
-    assert _OCGO not in repr(secrets)
+    assert "canary" not in repr(credentials)
+    assert _OCGO not in repr(credentials)
     logs = "\n".join(record.getMessage() for record in caplog.records)
     for value in ("canary-lumid", "canary-ocgo", "canary-disabled"):
         assert value not in logs
 
 
-def test_local_terminal_launch_unsets_keys_even_without_extra_env(
+def test_panes_are_handed_none_of_the_configured_keys(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime = _configured_runtime(tmp_path, monkeypatch)
-    command = runtime._command_for_backend("opencode", ["serve"], launch_env={})
-    assert command[:7] == [
-        "env",
-        "-u",
-        _LUMID,
-        "-u",
-        _OCGO,
-        "-u",
-        _DISABLED,
-    ]
-    assert command[-1] == "serve"
+    assert {_LUMID, _OCGO, _DISABLED} <= set(runtime.tmux._unset_env)
 
 
 def test_an_explicit_launch_env_value_still_reaches_the_session(
@@ -117,15 +115,10 @@ def test_an_explicit_launch_env_value_still_reaches_the_session(
         launch_env={_OCGO: "human-set"},
     )
     assert command[0] == "env"
-    assert command[1:3] == ["-u", _LUMID]
-    assert command[3:5] == ["-u", _DISABLED]
-    assert _OCGO not in command
     assert f"{_OCGO}=human-set" in command
-    # The explicit assignment comes after the -u flags and wins.
-    assert command[-3] == f"{_OCGO}=human-set"
 
 
-def test_local_terminal_launch_unsets_a_configured_key_the_backend_lacks(
+def test_panes_are_not_handed_a_configured_key_the_backend_lacks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("CANARY_ABSENT", raising=False)
@@ -141,9 +134,7 @@ def test_local_terminal_launch_unsets_a_configured_key_the_backend_lacks(
     )
     settings.ensure_dirs()
     runtime = SessionRuntime(settings, Storage(settings.database_path))
-    command = runtime._command_for_backend("opencode", ["serve"], launch_env={})
-    assert command[:3] == ["env", "-u", "CANARY_ABSENT"]
-    assert command[-1] == "serve"
+    assert "CANARY_ABSENT" in runtime.tmux._unset_env
 
 
 def test_remote_launch_sends_only_the_sessions_own_env(

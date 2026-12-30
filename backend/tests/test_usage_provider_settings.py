@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from waypoint.credentials import Credentials
 from waypoint.settings import (
     LumidUsageProviderConfig,
     OpenCodeGoUsageProviderConfig,
@@ -12,7 +13,6 @@ from waypoint.storage import Storage
 from waypoint.usage_providers.lumid import LumidUsageProvider
 from waypoint.usage_providers.opencode_go import OpenCodeGoUsageProvider
 from waypoint.usage_providers.registry import build_providers
-from waypoint.usage_providers.secrets import UsageProviderSecrets
 
 
 def test_disabled_by_default() -> None:
@@ -119,7 +119,7 @@ def test_build_providers_dispatches_both_config_types(tmp_path: Path) -> None:
         settings,
         Storage(tmp_path / "db.sqlite").usage_providers,
         5.0,
-        UsageProviderSecrets(("LUMID_TOKENS", "OPENCODE_API_KEY"), {}),
+        Credentials(("LUMID_TOKENS", "OPENCODE_API_KEY"), {}),
     )
     assert [type(provider) for provider in providers] == [
         LumidUsageProvider,

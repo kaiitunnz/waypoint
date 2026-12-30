@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from fastapi import HTTPException
 
+from session_deletion import delete_session
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     IdleMessageBatchMode,
@@ -453,6 +454,7 @@ async def test_create_recurring_message_sets_next_run(tmp_path) -> None:
     session = make_session(runtime.settings, "sess-1")
     runtime.storage.create_session(session)
 
+    before = datetime.now(UTC)
     record = runtime.scheduler.create_message_schedule(
         "sess-1",
         ScheduledMessageCreateRequest(
@@ -464,7 +466,7 @@ async def test_create_recurring_message_sets_next_run(tmp_path) -> None:
     assert record.status == ScheduledMessageStatus.PENDING
     assert record.cron == "0 9 * * 1-5"
     assert record.timezone == "Asia/Singapore"
-    assert record.scheduled_at > datetime.now(UTC)
+    assert record.scheduled_at > before
 
 
 @pytest.mark.asyncio
@@ -511,12 +513,13 @@ async def test_recurring_message_stays_pending_and_advances(
 
     monkeypatch.setattr(runtime, "handle_input", fake_handle_input)
 
+    before = datetime.now(UTC)
     await runtime.scheduler._fire_due_schedules()
 
     refreshed = runtime.storage.get_scheduled_message(record.id)
     assert refreshed is not None
     assert refreshed.status == ScheduledMessageStatus.PENDING
-    assert refreshed.scheduled_at > datetime.now(UTC)
+    assert refreshed.scheduled_at > before
     assert refreshed.last_run_status == "sent"
     assert refreshed.last_run_at == occurrence
     assert sends == 1
@@ -1149,7 +1152,7 @@ async def test_send_now_records_a_missing_session(tmp_path, monkeypatch) -> None
         "sess-1",
         ScheduledMessageCreateRequest(text="tick", cron="0 9 * * *", timezone="UTC"),
     )
-    runtime.storage.delete_session("sess-1")
+    delete_session(runtime.storage, "sess-1")
 
     with pytest.raises(HTTPException) as caught:
         await runtime.scheduler.send_message_now(record.id)

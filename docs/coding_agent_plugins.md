@@ -157,7 +157,7 @@ Properties of the CLI/protocol itself, the same whichever transport drives it.
 | `supports_terminal_launch_model`, `supports_terminal_launch_effort` | `bool` | Whether `launch_flags` carry the model / the effort, so a terminal (tmux) launch honours the choice; the launch form hides the field when `False`. Default `True`. |
 | `cli_binary` | `str \| None` | Default CLI for local launches and tmux fallback; `None` opts out. Override via `plugin_configs.<id>.local_bin` (local) or `ssh_targets[*].plugin_configs.<id>.remote_bin` (per SSH target). |
 | `config_dir_env_var` | `str \| None` | The env var that scopes the agent's config/account state (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). Non-`None` lets the agent host named account profiles and support restart-and-resume account switching — see [`account_profiles.md`](account_profiles.md). |
-| `shell_session_env_var` | `str \| None` | For an agent whose sessions share one process: the env var its shell tool sets to the agent's own session id (`OPENCODE_SESSION_ID`). `post-files` reads it and asks `GET /api/backends/{id}/shell-sessions/{native_id}` for the Waypoint session, which the plugin answers through `ShellSessionLookup`. |
+| `shell_session_env_var` | `str \| None` | For an agent whose sessions share one process: the env var its shell tool sets to the agent's own session id (`OPENCODE_SESSION_ID`). The CLI reads it and asks `GET /api/backends/{id}/shell-sessions/{native_id}` for the Waypoint session, for every command that defaults to the caller's own session; the plugin answers that request through `ShellSessionLookup`. List the variable in `waypointctl`'s `session_env.py` too, so a stack restarted from such a shell does not get it. |
 | `target_aliases` | `tuple[str, ...]` | Substrings used to infer this agent from a tmux pane name. |
 | `badges` | `dict[str, str]` | UI palette: `{"glyph": "X", "color": "#34d399"}`. |
 
@@ -342,12 +342,18 @@ connection are left as stored.
 A restore depends on the driver's `has_terminal_pane`:
 
 - **No terminal pane** (a native structured adapter). The session shows
-  `starting` for at most `session_restore_timeout_seconds` (default 90).
+  `starting` while it waits its turn in a restore lane and for at most
+  `session_restore_timeout_seconds` (default 90) while it restores.
   Requests that drive the agent return `409`. Agent sends, scheduled messages
   and wakes are held until the session can take them, from before a reconnect or
   settings change stops the old process. The same timeout bounds stopping that
   process; a later restart waits for a stop still running, or returns `409`.
-  Terminate and delete cancel the restore.
+  Terminate and delete cancel the restore. A plugin that cannot start some of
+  these sessions side by side implements `RestoreLanes.restore_lane`. Boot
+  restores with the same lane run one after another, and each one's timeout
+  starts with its turn. On an SSH target, once one times out, the rest of its
+  lane restore side by side. Codex uses one lane per Codex home on each launch
+  target.
 - **Terminal pane** (tmux, `claude_tty`). The session keeps its status, and the
   restore is unbounded and cannot be cancelled. A transport's `ready_for_input`
   holds a release back while its pane boots, which `claude_tty` reads from the
@@ -360,6 +366,9 @@ messages held for it go out in order after a successful reconnect. An agent or
 scheduled send to an exited session that still holds messages reopens it and
 goes after them. A held message whose send fails as a restart begins is sent
 again, so the agent can receive it twice.
+
+A Codex app-server that exits while it starts or binds its thread is started
+once more, unless the session is terminated.
 
 A plugin that raises in `setup`, `transport_view` or `register_routes` is
 unavailable, as is a backend or transport no plugin provides. It is logged by
@@ -915,7 +924,7 @@ stream will not, or may not, show it raises `ShellOutputUnavailable`: the call
 succeeds, and the runtime notes it. An exited session is reattached as `/input`
 does.
 
-A request with `sender_session_id` (the CLI stamps `$WAYPOINT_SESSION_ID`) is
+A request with `sender_session_id` (the CLI stamps the caller's session id) is
 delivered through the held queue as an agent's message is, with a held record
 that has `shell` set and the command as its `text`: Focus, a dialog or a restore
 hold it, and a release delivers it as a command. The message the runtime records
@@ -1136,9 +1145,9 @@ password Waypoint generates. A 1.x server is refused with an upgrade message.
   with a note when a session is launched with it.
 - The tmux transport passes `--standalone`, so the TUI's tools see the session's
   environment. A custom `--server` argument conflicts with it.
-- Sessions share a server, so its shells have no `WAYPOINT_SESSION_ID`.
-  `post-files` finds the Waypoint session from `OPENCODE_SESSION_ID`, in a
-  subagent's shell too.
+- Sessions share a server, so its shells have no `WAYPOINT_SESSION_ID`. The
+  CLI finds the Waypoint session from `OPENCODE_SESSION_ID`, in a subagent's
+  shell too, for every command that defaults to the caller's own session.
 - A local server stops with the backend, including when the backend is killed
   without a clean shutdown (Linux). A server spawn gets the same by passing
   `die_with_parent()` from `waypoint.process_lifetime` as its `preexec_fn`.
@@ -1447,6 +1456,10 @@ human) or the turn's own activity. Any other record (bookkeeping, background tas
 progress, compaction results, queued or transcript-only messages) carries `None`,
 since it can arrive while the session is idle.
 
+Codex reports a turn's whole diff again each time it grows. The adapter stores
+one `Turn changes: +N -M` note as the turn ends, from the last report, with a
+size-capped preview of the diff and no status.
+
 ### Deferred results
 
 A `tool_result` with `metadata.result_deferred: true` only acknowledges that the
@@ -1554,6 +1567,25 @@ Before storing the event, the runtime waits up to 2 s for the transport's
 `settle_transcript(session)`, in which a transport that tails a transcript
 (`claude_tty`) stores what the agent has recorded, so the shell call precedes
 the files. The event is stored either way.
+
+### Opening a served file
+
+The attachment and workspace raw routes take the token in the address. Only a
+raster image, audio, video or a PDF is served at that address, as a browser can
+send the address of anything it renders as markup on to another server. A request
+for any other file with the token is redirected to an address that holds a key
+for that one file instead, so a client that fetches a file follows redirects. A
+key opens its own file for up to 24 hours and grants nothing else; reopen the
+file from Waypoint for a new one. The server's log shows neither the token nor a
+key.
+
+Every type but `application/pdf` carries `Content-Security-Policy: sandbox`, and
+only an HTML or XHTML file runs scripts. Audio and video add `allow-same-origin`,
+which a browser's player needs to load them. Every served file carries
+`Referrer-Policy: no-referrer`. An HTML or XHTML file is served
+`sandbox allow-scripts` (with forms, dialogs, new tabs and downloads) in an
+origin of its own. The page cannot call the API, and `localStorage` and cookies
+are not available to it.
 
 ### Visibility
 

@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import threading
 import uuid
 from collections import defaultdict
 from collections.abc import (
@@ -21,9 +22,15 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import asynccontextmanager, suppress
+from contextlib import (
+    AbstractAsyncContextManager,
+    asynccontextmanager,
+    nullcontext,
+    suppress,
+)
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from time import monotonic
 from typing import IO, Any, TextIO, cast
@@ -57,6 +64,7 @@ from waypoint.backends.base import (
     ForkPoints,
     FreshThreadRestarting,
     InPlaceSwitchBack,
+    RestoreLanes,
     ShellCommands,
     ShellOutputUnavailable,
     SwitchBackOutcome,
@@ -95,8 +103,10 @@ from waypoint.backends.transcripts import (
     unpersisted_thread_error,
 )
 from waypoint.builtin_completions import waypoint_builtin_completions
+from waypoint.cli_token import cli_environment
 from waypoint.context_watch.capabilities import resolve_compaction
 from waypoint.context_watch.service import ContextWatchService
+from waypoint.credentials import Credentials
 from waypoint.events import (
     FORK_COMPACTED_AT_KEY,
     FORK_ORIGIN_METHOD,
@@ -118,6 +128,7 @@ from waypoint.notifications import (
     intent_from_event,
     intent_from_inbox_item,
 )
+from waypoint.offload import run_cleanup, run_read
 from waypoint.pending_asks import PendingAskFeed
 from waypoint.pending_questions import PendingQuestionTracker
 from waypoint.perf import debug_timer
@@ -225,7 +236,6 @@ from waypoint.transports import (
 )
 from waypoint.usage_providers import UsageProviderService, profile_default
 from waypoint.usage_providers.registry import build_providers
-from waypoint.usage_providers.secrets import UsageProviderSecrets
 from waypoint.workspace_preview import read_text_prefix
 
 TMUX_TRANSPORT_ID = "tmux"
@@ -574,11 +584,12 @@ class SessionRuntime:
     ) -> None:
         self.settings = settings
         self.storage = storage
-        # Remove configured usage-provider credentials from the environment
-        # before any agent or probe can inherit it.
-        self._usage_provider_secrets = UsageProviderSecrets.capture(settings)
+        # Before anything is started, so nothing inherits them.
+        self._credentials = Credentials.capture(settings)
         self.attachments = AttachmentStore(settings.attachments_dir)
-        self.tmux = TmuxAdapter()
+        self.tmux = TmuxAdapter(
+            unset_env=self._credentials.names, set_env=cli_environment(settings)
+        )
         self.normalizer = TerminalNormalizer()
         self.broadcast = BroadcastHub()
         self.ssh_targets = {
@@ -610,6 +621,8 @@ class SessionRuntime:
         # switch is a terminate→restore sequence that must not interleave with
         # another switch/reattach/terminate on the same session).
         self._session_locks: dict[str, asyncio.Lock] = {}
+        # Sessions being deleted, until their row is gone.
+        self._deleting: set[str] = set()
         # Thumbnails being written, which later requests for one of them await.
         self._thumbnail_jobs: dict[tuple[str, str, int], asyncio.Task[Path | None]] = {}
         # Resolved remote ``$HOME`` (or ``~user``) per (target id, tilde prefix),
@@ -646,6 +659,9 @@ class SessionRuntime:
         self._history_mutations = 0
         self._delete_exited_task: asyncio.Task[int] | None = None
         self._delete_exited_stopping = False
+        # Set at shutdown, so a purge in a thread stops between batches.
+        self._purge_stop = threading.Event()
+        self._purge_task: asyncio.Task[None] | None = None
         self._broadcast_flusher: asyncio.Task[None] | None = None
         # Board/inbox wake dispatch and delivery tasks, cancelled on stop.
         self._wake_tasks: set[asyncio.Task[None]] = set()
@@ -675,6 +691,9 @@ class SessionRuntime:
         # ``_ensure_assistant_session`` during ``start``. ``None`` when the
         # assistant is disabled or its bootstrap failed.
         self.assistant_session_id: str | None = None
+        # Taken by each reset, attach, terminate and reattach of the assistant,
+        # which reads the current thread once it holds it.
+        self._assistant_lock = asyncio.Lock()
         self.registry = registry or get_registry()
         # Merges a streamed item's events once the item finishes.
         self.item_streams = ItemStreams(storage, self.registry)
@@ -719,6 +738,7 @@ class SessionRuntime:
             NotificationService(
                 settings.notifications,
                 storage,
+                token_source=self._credentials.get,
                 suppression_reason=self._notification_suppression_reason,
             )
             if settings.notifications.enabled
@@ -746,7 +766,7 @@ class SessionRuntime:
                     settings,
                     storage.usage_providers,
                     _USAGE_PROVIDER_HTTP_TIMEOUT,
-                    self._usage_provider_secrets,
+                    self._credentials,
                 ),
                 telemetry_hook=hook,
                 observer=self._project_provider_sessions,
@@ -839,6 +859,10 @@ class SessionRuntime:
         self._oneshot_sweep_task = asyncio.create_task(
             self._sweep_orphaned_oneshot_sessions(), name="oneshot-sweep"
         )
+        if unpurged := self.storage.sessions_to_purge():
+            self._purge_task = asyncio.create_task(
+                self._purge_deleted_sessions(unpurged), name="purge-deleted"
+            )
         # Ahead of the assistant and the scheduler: a launch takes its account
         # profile's usage source from the accounts the providers have loaded.
         if self.usage_providers is not None:
@@ -934,6 +958,10 @@ class SessionRuntime:
         self._wake_tasks.clear()
         await cancel_and_wait(*wake_tasks)
         await self.assistant_boot.stop()
+        self._purge_stop.set()
+        if self._purge_task is not None:
+            await self._purge_task
+            self._purge_task = None
         if self._oneshot_sweep_task is not None:
             await cancel_and_wait(self._oneshot_sweep_task)
             self._oneshot_sweep_task = None
@@ -2042,10 +2070,7 @@ class SessionRuntime:
                     resolved_effort=resolved_effort,
                 )
         except (TimeoutError, asyncio.CancelledError):
-            if (
-                launch_timeout is not None
-                and self.storage.get_session(session_id) is not None
-            ):
+            if launch_timeout is not None:
                 await self._record_system_event(
                     session_id,
                     "Session launch did not finish",
@@ -2316,7 +2341,6 @@ class SessionRuntime:
                 permission_mode=assistant.permission_mode,
                 transport=assistant.transport,
                 account_profile_id=assistant.account_profile_id,
-                launch_timeout=self.settings.session_restore_timeout_seconds,
             )
         self.assistant_session_id = created.id
         for session in existing:
@@ -2334,7 +2358,6 @@ class SessionRuntime:
         transport: str | None,
         account_profile_id: str | None = None,
         usage_selection: UsageSelection | None = None,
-        launch_timeout: float | None = None,
     ) -> SessionRecord:
         plugin = self.registry.get(backend)
         validated_mode = (
@@ -2354,7 +2377,10 @@ class SessionRuntime:
             account_profile_id=account_profile_id,
             **(usage_selection.as_fields() if usage_selection else {}),
         )
-        session = await self.create_session(request, launch_timeout=launch_timeout)
+        # Bounded, as later lifecycle calls wait behind it.
+        session = await self.create_session(
+            request, launch_timeout=self.settings.session_restore_timeout_seconds
+        )
         return self.storage.update_session(
             session.id,
             source=SessionSource.ASSISTANT,
@@ -2626,57 +2652,68 @@ class SessionRuntime:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="the assistant is disabled",
             )
-        old_id = self.assistant_session_id
-        old = self.storage.get_session(old_id) if old_id is not None else None
-        chosen = backend or (old.backend if old is not None else target_backend)
-        if not self.registry.has_backend(chosen):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"unknown backend: {chosen}",
-            )
-        # Inherit the live thread's config when staying on the same backend;
-        # an explicit request value always wins. A backend switch starts from
-        # that backend's defaults because model/effort/transport don't transfer.
-        if old is not None and chosen == old.backend:
-            model = model if model is not None else old.model
-            effort = effort if effort is not None else old.effort
-            permission_mode = (
-                permission_mode if permission_mode is not None else old.permission_mode
-            )
-            transport = transport if transport is not None else old.transport
-        if account_profile_supplied:
-            selected_profile_id = account_profile_id
-        elif old is not None and chosen == old.backend:
-            selected_profile_id = old.account_profile_id
-        else:
-            selected_profile_id = None
-        # None leaves the launch to apply the profile's default.
-        if (
-            usage is None
-            and old is not None
-            and self._same_agent_account(old, chosen, None, selected_profile_id)
-        ):
-            usage = self._validate_inherited_usage_selection(
-                old, "start a new thread from"
-            )
-        # Spawn the replacement before touching the current thread so a failed
-        # launch (e.g. a misconfigured backend) leaves the live, pinned
-        # assistant intact rather than orphaning the pointer at a stopped row.
-        # Reset is the way out of a restore that never ends, so it does not wait
-        # for the boot setup.
-        async with self.assistant_boot.replacing():
-            created = await self._create_assistant_session(
-                chosen,
-                model=model,
-                effort=effort,
-                permission_mode=permission_mode,
-                transport=transport,
-                account_profile_id=selected_profile_id,
-                usage_selection=usage,
-            )
-        self.assistant_session_id = created.id
-        await self._retire_previous_assistant(old, created.id)
-        return self._require_assistant_summary()
+        async with self._assistant_lock:
+            old_id = self.assistant_session_id
+            old = self.storage.get_session(old_id) if old_id is not None else None
+            chosen = backend or (old.backend if old is not None else target_backend)
+            if not self.registry.has_backend(chosen):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"unknown backend: {chosen}",
+                )
+            # Inherit the live thread's config when staying on the same backend;
+            # an explicit request value always wins. A backend switch starts from
+            # that backend's defaults because model/effort/transport don't transfer.
+            if old is not None and chosen == old.backend:
+                model = model if model is not None else old.model
+                effort = effort if effort is not None else old.effort
+                permission_mode = (
+                    permission_mode
+                    if permission_mode is not None
+                    else old.permission_mode
+                )
+                transport = transport if transport is not None else old.transport
+            if account_profile_supplied:
+                selected_profile_id = account_profile_id
+            elif old is not None and chosen == old.backend:
+                selected_profile_id = old.account_profile_id
+            else:
+                selected_profile_id = None
+            # None leaves the launch to apply the profile's default.
+            if (
+                usage is None
+                and old is not None
+                and self._same_agent_account(old, chosen, None, selected_profile_id)
+            ):
+                usage = self._validate_inherited_usage_selection(
+                    old, "start a new thread from"
+                )
+            # Spawn the replacement before touching the current thread so a failed
+            # launch (e.g. a misconfigured backend) leaves the live, pinned
+            # assistant intact rather than orphaning the pointer at a stopped row.
+            # Reset is the way out of a restore that never ends, so it does not wait
+            # for the boot setup.
+            try:
+                async with self.assistant_boot.replacing():
+                    created = await self._create_assistant_session(
+                        chosen,
+                        model=model,
+                        effort=effort,
+                        permission_mode=permission_mode,
+                        transport=transport,
+                        account_profile_id=selected_profile_id,
+                        usage_selection=usage,
+                    )
+            except TimeoutError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                    detail="the new assistant thread did not start in time",
+                ) from exc
+            self.assistant_session_id = created.id
+            retired = self._demote_previous_assistant(old, created.id)
+            summary = self._require_assistant_summary()
+        await self._stop_retired_assistant(retired)
+        return summary
 
     async def import_thread(
         self,
@@ -2811,12 +2848,11 @@ class SessionRuntime:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="the assistant is disabled",
             )
-        old_id = self.assistant_session_id
-        old = self.storage.get_session(old_id) if old_id is not None else None
         # Import before touching the current thread so a failed import (unknown
-        # thread, already imported) leaves the live assistant intact. The
-        # assistant always adopts a thread over the agent's native transport,
-        # so no transport is pinned here.
+        # thread, already imported) leaves the live assistant intact, and before
+        # taking the lock: nothing bounds an import, and one that hangs must not
+        # hold up a reset. The assistant always adopts a thread over the agent's
+        # native transport, so no transport is pinned here.
         imported = await self.import_thread(
             backend,
             {
@@ -2826,29 +2862,48 @@ class SessionRuntime:
             },
             usage=usage,
         )
-        adopted = self.storage.update_session(
-            imported.id, source=SessionSource.ASSISTANT, pinned_at=datetime.now(UTC)
-        )
-        self.assistant_session_id = adopted.id
-        await self._retire_previous_assistant(old, adopted.id)
-        return self._require_assistant_summary()
+        # A reset that failed during the import has restarted the setup.
+        async with self._assistant_lock, self.assistant_boot.replacing():
+            if (
+                imported.id in self._deleting
+                or self.storage.get_session(imported.id) is None
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="the thread was deleted while it was being attached",
+                )
+            old_id = self.assistant_session_id
+            old = self.storage.get_session(old_id) if old_id is not None else None
+            adopted = self.storage.update_session(
+                imported.id,
+                source=SessionSource.ASSISTANT,
+                pinned_at=datetime.now(UTC),
+            )
+            self.assistant_session_id = adopted.id
+            retired = self._demote_previous_assistant(old, adopted.id)
+            summary = self._require_assistant_summary()
+        await self._stop_retired_assistant(retired)
+        return summary
 
-    async def _retire_previous_assistant(
+    def _demote_previous_assistant(
         self, old: SessionRecord | None, new_id: str
-    ) -> None:
-        """Demote the prior assistant thread to a normal stopped session.
-
-        Releases the protection guard, then best-effort stops it. The demoted
-        row lingers in the normal session list so its transcript is preserved —
-        it is never deleted.
-        """
+    ) -> str | None:
+        """Make the prior assistant thread an ordinary session, and return its id
+        for ``_stop_retired_assistant``. Its row stays in the session list, so its
+        transcript is kept: it is never deleted."""
         if old is None or old.id == new_id:
-            return
+            return None
         self.storage.update_session(
             old.id, source=SessionSource.MANAGED, pinned_at=None
         )
-        with suppress(Exception):
-            await self.terminate(old.id)
+        return old.id
+
+    async def _stop_retired_assistant(self, session_id: str | None) -> None:
+        """Stop a demoted thread, best effort. Call it without the assistant's
+        lock, as a stop can hang."""
+        if session_id is not None:
+            with suppress(Exception):
+                await self.terminate(session_id)
 
     async def terminate_assistant(self) -> AssistantSummary:
         """Stop the assistant thread while keeping it the pinned singleton.
@@ -2857,32 +2912,64 @@ class SessionRuntime:
         ``reattach_assistant`` can resume the same conversation.
         """
         await self.assistant_boot.cancel_waiting()
-        session_id = self.assistant_session_id
-        if session_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="the assistant is disabled",
-            )
-        async with self.restores.closing(session_id), self._session_lock(session_id):
-            session = self.get_session(session_id)
-            if session.status != SessionStatus.EXITED:
-                await self._terminate_agent(session)
-                await self._record_system_event(
-                    session.id, "Assistant terminated", status=SessionStatus.EXITED
+        # A reattach holds the lock for as long as it restores: stop that restore
+        # here, as terminating any session stops one.
+        stop_restore: AbstractAsyncContextManager[None] = nullcontext()
+        current = self.assistant_session_id
+        if current is not None and self.restores.holds_sends(current):
+            stop_restore = self.restores.closing(current)
+        async with stop_restore, self._assistant_lock:
+            # Again: a reset that failed while this one waited has restarted the
+            # setup.
+            await self.assistant_boot.cancel_waiting()
+            session_id = self.assistant_session_id
+            if session_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="the assistant is disabled",
                 )
-                self.storage.update_session(session.id, status=SessionStatus.EXITED)
-        return self._require_assistant_summary()
+            async with (
+                self.restores.closing(session_id),
+                self._session_lock(session_id),
+            ):
+                session = self.get_session(session_id)
+                if session.status != SessionStatus.EXITED:
+                    await self._stop_assistant_thread(session)
+            return self._require_assistant_summary()
+
+    async def _stop_assistant_thread(self, session: SessionRecord) -> None:
+        """Stop the assistant's thread. A stop that outlasts the restore timeout
+        goes on, and this raises 504."""
+        if not await self.restores.tear_down_within_timeout(
+            session.id, partial(self._finish_assistant_stop, session)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="the assistant is still stopping",
+            )
+
+    async def _finish_assistant_stop(self, session: SessionRecord) -> None:
+        await self._terminate_agent(session)
+        current = self.storage.get_session(session.id)
+        # A reset can have retired the thread and recorded its stop meanwhile.
+        if current is None or current.status == SessionStatus.EXITED:
+            return
+        await self._record_system_event(
+            session.id, "Assistant terminated", status=SessionStatus.EXITED
+        )
+        self.storage.update_session(session.id, status=SessionStatus.EXITED)
 
     async def reattach_assistant(self) -> AssistantSummary:
-        self.assistant_boot.require_done()
-        session_id = self.assistant_session_id
-        if session_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="the assistant is disabled",
-            )
-        await self.reattach(session_id)
-        return self._require_assistant_summary()
+        async with self._assistant_lock:
+            self.assistant_boot.require_done()
+            session_id = self.assistant_session_id
+            if session_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="the assistant is disabled",
+                )
+            await self.reattach(session_id)
+            return self._require_assistant_summary()
 
     async def dismiss_side_question(
         self, session_id: str, side_question_id: str
@@ -3537,9 +3624,14 @@ class SessionRuntime:
     async def _restore_session_and_warm_completions(
         self, plugin: Any, session: SessionRecord
     ) -> None:
+        lane = (
+            plugin.restore_lane(self, session)
+            if isinstance(plugin, RestoreLanes)
+            else None
+        )
         try:
             async with self._keep_read(session.id):
-                await self.restores.run(session, plugin.restore_session)
+                await self.restores.run(session, plugin.restore_session, lane)
         except HTTPException:
             # Closed or deleted: start nothing for this session.
             return
@@ -4713,6 +4805,50 @@ class SessionRuntime:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="the assistant session cannot be deleted",
             )
+        plugin = self.availability.driver(session)
+        self._deleting.add(session_id)
+        try:
+            await self._delete_row(session, plugin, force=force)
+        finally:
+            self._deleting.discard(session_id)
+        # Marked once the row is gone, so the next flush drops the session.
+        self.asks.mark_dirty(session_id)
+        # If this session ran `manager init` for any project(s), it owns those
+        # managers; tear their state down with it so no orphaned backlog lingers.
+        self.managers.deinit_owned_by(session_id)
+        # Drop the per-session lock along with the record so the registry
+        # doesn't grow unbounded over a long-lived server's session churn.
+        self._session_locks.pop(session_id, None)
+        self.tool_pictures.forget(session_id)
+        self.session_presence.drop_session(session_id)
+        self.context_watch.forget(session_id)
+        self.fork_summaries.forget(session_id)
+        # Drop this session's blackboard posts along with its record. The prune's
+        # broadcast carries the deleting actor so the reaping session (a manager
+        # reaping a child) is self-excluded from its own broad board wake.
+        pruned = self.storage.prune_board_for_session(session_id)
+        # Drop any scheduled messages queued for the now-deleted session; the
+        # scheduled_messages FK is declarative only (foreign_keys pragma is off).
+        await self.scheduler.purge_session_messages(session_id)
+        if plugin is not None:
+            plugin.on_session_deleted(self, session)
+        await self.broadcast_session_list()
+        if pruned:
+            await self._publish_board_update(None, author_session_id=actor_session_id)
+        # What can take long, off the loop and after everyone has heard.
+        if session.worktree_path is not None:
+            await run_cleanup(
+                self._remove_worktree,
+                session.worktree_path,
+                prune_branches=prune_branches,
+            )
+        await self.purge_deleted_session(session_id)
+
+    async def _delete_row(
+        self, session: SessionRecord, plugin: BackendPlugin | None, *, force: bool
+    ) -> None:
+        """Stop a session being deleted and drop its row."""
+        session_id = session.id
         if session.status != SessionStatus.EXITED:
             if force:
                 # Last-resort path for sessions whose adapter is wedged
@@ -4728,7 +4864,6 @@ class SessionRuntime:
         await self._cancel_context_usage_source(session_id)
         self._close_structured_log(session_id)
         self.questions.forget(session_id)
-        plugin = self.availability.driver(session)
         # Optional async cleanup hook; not part of the BackendPlugin protocol.
         # Run it BEFORE deleting the row so it can read fresh side-question state
         # under lock and honor a concurrent fork-promotion that claimed an aside
@@ -4736,35 +4871,29 @@ class SessionRuntime:
         cleanup = getattr(plugin, "cleanup_side_questions_on_delete", None)
         if cleanup is not None and asyncio.iscoroutinefunction(cleanup):
             await cleanup(self, session)
-        self.storage.delete_session(session_id)
-        # Marked once the row is gone, so the next flush drops the session.
-        self.asks.mark_dirty(session_id)
-        # If this session ran `manager init` for any project(s), it owns those
-        # managers; tear their state down with it so no orphaned backlog lingers.
-        self.managers.deinit_owned_by(session_id)
-        # Drop the per-session lock along with the record so the registry
-        # doesn't grow unbounded over a long-lived server's session churn.
-        self._session_locks.pop(session_id, None)
-        self.tool_pictures.forget(session_id)
-        self.session_presence.drop_session(session_id)
-        self.context_watch.forget(session_id)
-        self.fork_summaries.forget(session_id)
-        if session.worktree_path is not None:
-            self._remove_worktree(session.worktree_path, prune_branches=prune_branches)
-        # Reclaim the session's uploaded blobs, which can be large.
+        self.storage.delete_session_record(session_id)
+
+    async def purge_deleted_session(self, session_id: str) -> None:
+        """Purge what a session whose record is gone left behind, off the loop."""
+        # Drained after the purge, a queued fact would stay for good.
+        if self.telemetry_ingester is not None:
+            self.telemetry_ingester.forget(session_id)
+        await run_cleanup(self._purge_leftovers, session_id)
+
+    def _purge_leftovers(self, session_id: str) -> None:
+        """Remove what a deleted session's row left behind."""
         self.attachments.discard(session_id)
-        # Drop this session's blackboard posts along with its record. The prune's
-        # broadcast carries the deleting actor so the reaping session (a manager
-        # reaping a child) is self-excluded from its own broad board wake.
-        pruned = self.storage.prune_board_for_session(session_id)
-        # Drop any scheduled messages queued for the now-deleted session; the
-        # scheduled_messages FK is declarative only (foreign_keys pragma is off).
-        await self.scheduler.purge_session_messages(session_id)
-        if plugin is not None:
-            plugin.on_session_deleted(self, session)
-        await self.broadcast_session_list()
-        if pruned:
-            await self._publish_board_update(None, author_session_id=actor_session_id)
+        self.storage.purge_session_data(session_id, self._purge_stop)
+
+    async def _purge_deleted_sessions(self, session_ids: list[str]) -> None:
+        """Finish the purges a stop or crash cut short."""
+        for session_id in session_ids:
+            if self._purge_stop.is_set():
+                return
+            try:
+                await run_cleanup(self._purge_leftovers, session_id)
+            except Exception:
+                log.exception("could not purge deleted session %s", session_id)
 
     @staticmethod
     def _git_capture(cwd: str, *args: str) -> str | None:
@@ -5642,13 +5771,17 @@ class SessionRuntime:
             self, session, request.plan_item_id, request.decision, request.text
         )
 
-    def session_events(
+    async def session_events(
         self, session_id: str, cursor: int | None = None
     ) -> list[EventRecord]:
         self.get_session(session_id)
-        return self.storage.list_events(session_id, cursor)
+        # A transcript can be long: read it off the loop, beside writes.
+        return await run_read(
+            self.storage.read_beside_writes,
+            lambda view: view.list_events(session_id, cursor),
+        )
 
-    def session_events_page(
+    async def session_events_page(
         self,
         session_id: str,
         *,
@@ -5672,23 +5805,13 @@ class SessionRuntime:
           that sequence (used by the chat view's "Load older").
         """
         self.get_session(session_id)
-        events = self.storage.list_events_by_message_count(
+        # Only the tail request carries the sticky todo snapshot; older pages
+        # leave it None so the client never clobbers a valid pre-window todo.
+        events, has_more, latest_todo = await run_read(
+            self.storage.events_window,
             session_id,
             message_limit=message_limit,
             before_sequence=before_sequence,
-        )
-        oldest_in_window = events[0].sequence if events else before_sequence
-        has_more = False
-        if oldest_in_window is not None:
-            has_more = self.storage.has_events_before_sequence(
-                session_id, oldest_in_window
-            )
-        # Only the tail request carries the sticky todo snapshot; older pages
-        # leave it None so the client never clobbers a valid pre-window todo.
-        latest_todo = (
-            self.storage.latest_todo_event(session_id)
-            if before_sequence is None
-            else None
         )
         pending_questions = None
         if before_sequence is None:
@@ -5926,6 +6049,9 @@ class SessionRuntime:
         status: SessionStatus | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
+        # Work a session started, such as an import, can end after its delete.
+        if self.storage.get_session(session_id) is None:
+            return
         event_metadata = dict(metadata or {})
         status, awaiting = self.questions.settle_idle(
             session_id, status, event_metadata.get("tool_use_id")
@@ -6699,20 +6825,11 @@ class SessionRuntime:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"backend {backend} has no CLI binary configured",
                 )
-            # A tmux server started before capture keeps its own environment
-            # for new panes; unset provider token names unless the session sets
-            # one explicitly.
-            unset_names = [
-                name
-                for name in self._usage_provider_secrets.names
-                if name not in extra_env
-            ]
-            if unset_names or extra_env:
-                # ``env -u NAME KEY=VAL ... cmd`` is portable across macOS/Linux
-                # and lets tmux's pane shell exec the CLI with the env vars set.
+            if extra_env:
+                # ``env KEY=VAL ... cmd`` is portable across macOS/Linux and
+                # lets tmux's pane shell exec the CLI with the env vars set.
                 env_prefix = [
                     "env",
-                    *(flag for name in unset_names for flag in ("-u", name)),
                     *(f"{k}={v}" for k, v in sorted(extra_env.items())),
                 ]
                 return [*env_prefix, executable, *args]

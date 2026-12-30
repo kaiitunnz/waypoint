@@ -10,6 +10,7 @@ import json
 import os
 from collections.abc import AsyncIterator, Mapping
 from contextlib import ExitStack
+from email.message import Message
 from pathlib import Path
 from typing import Any, Self
 from urllib.parse import quote
@@ -17,9 +18,8 @@ from urllib.parse import quote
 import httpx
 from websockets.asyncio.client import connect as ws_connect
 
+from waypoint.cli_token import cli_token_path, write_cli_token
 from waypoint.settings import Settings
-
-CLI_TOKEN_FILENAME = "cli-token"
 
 
 class _Unset:
@@ -88,27 +88,18 @@ def is_event_envelope(envelope: Mapping[str, Any]) -> bool:
 
 
 def _content_disposition_filename(response: httpx.Response, fallback: str) -> str:
-    """Extract the ``filename`` from a response's Content-Disposition header,
-    falling back to ``fallback`` when it is absent or unparsable."""
-    header = response.headers.get("content-disposition", "")
-    for part in header.split(";"):
-        key, sep, value = part.strip().partition("=")
-        if sep and key.lower() == "filename":
-            return value.strip().strip('"') or fallback
-    return fallback
+    """The file name a response's Content-Disposition header gives, or
+    ``fallback``. Only a bare name is returned, never a path."""
+    message = Message()
+    message["content-disposition"] = response.headers.get("content-disposition", "")
+    name = Path(message.get_filename() or "").name
+    return fallback if name in ("", "..") else name
 
 
-def cli_token_path(settings: Settings) -> Path:
-    return settings.data_dir / CLI_TOKEN_FILENAME
-
-
-def write_cli_token(settings: Settings, token: str) -> Path:
-    """Persist ``token`` to the local token file with 0600 permissions."""
-    path = cli_token_path(settings)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(token, encoding="utf-8")
-    path.chmod(0o600)
-    return path
+def _upload_name(path: Path) -> str:
+    """The name ``path`` is uploaded under. One that is not UTF-8 gets
+    replacement characters, as a multipart header cannot carry its bytes."""
+    return os.fsencode(path.name).decode("utf-8", "replace")
 
 
 def base_url(settings: Settings) -> str:
@@ -166,12 +157,14 @@ class WaypointClient:
         env_token = os.environ.get("WAYPOINT_TOKEN")
         if env_token:
             return env_token
-        path = cli_token_path(self.settings)
-        if path.exists():
-            cached = path.read_text(encoding="utf-8").strip()
-            if cached:
-                return cached
-        return self._login()
+        return self._cached_token() or self._login()
+
+    def _cached_token(self) -> str | None:
+        try:
+            cached = cli_token_path(self.settings).read_text(encoding="utf-8")
+        except OSError:
+            return None
+        return cached.strip() or None
 
     def _login(self) -> str:
         password = os.environ.get("WAYPOINT_PASSWORD") or self.settings.password
@@ -192,15 +185,35 @@ class WaypointClient:
             pass
         return token
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
-        headers = {"Authorization": f"Bearer {self.token()}"}
+    def _request(
+        self, method: str, path: str, *, query_token: bool = False, **kwargs: Any
+    ) -> httpx.Response:
+        """Call the API signed in. ``query_token`` also puts the token in the
+        address, for a route that reads it there."""
+        params: dict[str, Any] | None = kwargs.pop("params", None)
+
+        def send() -> httpx.Response:
+            token = self.token()
+            return self._client.request(
+                method,
+                path,
+                headers={"Authorization": f"Bearer {token}"},
+                params={**(params or {}), "token": token} if query_token else params,
+                **kwargs,
+            )
+
         try:
-            response = self._client.request(method, path, headers=headers, **kwargs)
-            # A stale cached/env token gets one transparent re-login + retry.
+            response = send()
+            # A token that no longer works gives way to the one in the file,
+            # which the server keeps valid, and then to a login.
             if response.status_code == httpx.codes.UNAUTHORIZED:
-                self._token = None
-                headers = {"Authorization": f"Bearer {self._login()}"}
-                response = self._client.request(method, path, headers=headers, **kwargs)
+                cached = self._cached_token()
+                if cached and cached != self._token:
+                    self._token = cached
+                    response = send()
+            if response.status_code == httpx.codes.UNAUTHORIZED:
+                self._login()
+                response = send()
         except httpx.HTTPError as exc:
             raise WaypointError(f"{method} {path} failed: {exc}") from exc
         if response.status_code >= httpx.codes.BAD_REQUEST:
@@ -516,7 +529,10 @@ class WaypointClient:
                 "POST",
                 f"/api/sessions/{session_id}/posted-files",
                 files=[
-                    ("files", (path.name, opened.enter_context(path.open("rb"))))
+                    (
+                        "files",
+                        (_upload_name(path), opened.enter_context(path.open("rb"))),
+                    )
                     for path in paths
                 ],
                 data={"caption": caption} if caption else None,
@@ -544,7 +560,7 @@ class WaypointClient:
             spec: dict[str, Any] = self._request(
                 "POST",
                 f"/api/sessions/{session_id}/attachments",
-                files={"file": (path.name, handle)},
+                files={"file": (_upload_name(path), handle)},
                 data={"pin": "true"} if pin else None,
             ).json()
         return spec
@@ -567,7 +583,10 @@ class WaypointClient:
         response = self._request(
             "GET",
             f"/api/sessions/{session_id}/attachments/{attachment_id}",
-            params={"token": self.token()},
+            query_token=True,
+            # A file a browser could render as markup answers with its address
+            # that holds no token.
+            follow_redirects=True,
         )
         return response.content, _content_disposition_filename(response, attachment_id)
 

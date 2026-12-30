@@ -796,7 +796,6 @@ class ManagerManager:
                     )
                 )
 
-        sessions = {s.id: s for s in self._storage.list_sessions()}
         dead_leads: list[ReconcileDeadLead] = []
         for ticket in tickets:
             if ticket.state not in _RESUMABLE_STATES:
@@ -813,7 +812,7 @@ class ManagerManager:
             ):
                 continue
             session = (
-                sessions.get(ticket.lead_session_id)
+                self._storage.get_session(ticket.lead_session_id)
                 if ticket.lead_session_id is not None
                 else None
             )

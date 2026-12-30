@@ -2,11 +2,11 @@
 picture sizes filled in, without rewriting their rows.
 """
 
-import asyncio
 from collections.abc import Iterator, Mapping
 from typing import Any, TypeGuard
 
 from waypoint.attachments import AttachmentStore, PictureSize
+from waypoint.offload import run_read
 from waypoint.schemas import AttachmentKind, EventRecord, EventsPageResponse
 from waypoint.storage import Storage
 from waypoint.tool_pictures import ToolPictures
@@ -56,7 +56,7 @@ class ServedEvents:
         ]
         if not unsized:
             return events
-        sizes = await asyncio.to_thread(
+        sizes = await run_read(
             self._attachments.picture_sizes, session_id, unsized, MAX_HEADER_READS
         )
         return [_with_sizes(event, sizes) for event in events]

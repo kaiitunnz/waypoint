@@ -12,6 +12,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from session_deletion import delete_session
 from waypoint.schemas import (
     SessionRecord,
     SessionSource,
@@ -223,7 +224,7 @@ def test_delete_session_prunes_ledger(tmp_path: Path) -> None:
     storage.record_token_usage(
         "s1", _record("m1", now, totals={"input_tokens": 100}), init=_init(now)
     )
-    storage.delete_session("s1")
+    delete_session(storage, "s1")
     raw = sqlite3.connect(str(db))
     count = raw.execute(
         "SELECT COUNT(*) FROM session_token_usage_records WHERE session_id = 's1'"

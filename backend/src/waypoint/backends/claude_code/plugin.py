@@ -123,6 +123,7 @@ from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig
+from waypoint.offload import run_read
 from waypoint.questions import ASK_QUESTION_ANSWER, QuestionDecline, QuestionLiveness
 from waypoint.schemas import (
     AccountProbeResult,
@@ -1597,9 +1598,10 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         needle = f"{thread_id}.jsonl"
         if launch_target is None:
             projects = claude_projects_root(config_dir)
-            if not projects.is_dir():
-                return False
-            return any(projects.glob(f"*/{needle}"))
+            # A look into every project directory: off the event loop.
+            return await run_read(
+                lambda: projects.is_dir() and any(projects.glob(f"*/{needle}"))
+            )
         # A remote CLAUDE_CONFIG_DIR (unusual, but honor it) roots the search;
         # otherwise the shell expands the default ``$HOME/.claude``. ``$HOME``
         # / ``$CLAUDE_CONFIG_DIR`` stay outside the quoted needle so the remote

@@ -2,7 +2,7 @@
 
 Covers dedup/revision-replace on ``ingest_fact``, that the recompute-on-write
 rollup path agrees with a full ``rebuild_rollups_from_facts``, that
-``Storage.delete_session`` cascades to telemetry facts/tags/rollups without
+deleting a session cascades to telemetry facts/tags/rollups without
 touching another session's transcript, and that retention pruning drops old
 facts while the longer-lived daily rollup survives.
 """
@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from session_deletion import delete_session
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -408,7 +409,7 @@ def test_delete_session_cascades_without_touching_other_sessions(
         )
     )
 
-    storage.delete_session("a")
+    delete_session(storage, "a")
 
     remaining = storage.connection.execute(
         "SELECT session_id FROM telemetry_facts"

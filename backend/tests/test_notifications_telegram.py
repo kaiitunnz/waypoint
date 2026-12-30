@@ -1,3 +1,4 @@
+import os
 from typing import Any
 
 from waypoint.notifications.contracts import OutboundMessage
@@ -36,6 +37,7 @@ def _channel(chat_ids: list[str] | None = None) -> TelegramChannel:
     return TelegramChannel(
         channel_id="tg",
         bot_token_env="WAYPOINT_TEST_TG_TOKEN",
+        token_source=lambda name: os.environ.get(name, ""),
         chat_ids=chat_ids or ["12345"],
         http_timeout_seconds=10.0,
     )

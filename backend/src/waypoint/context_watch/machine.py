@@ -222,6 +222,11 @@ def _poll(
     """The threshold, reminder and stall rules."""
     cfg, st = watch.config, watch.state
     target = obs.target
+    # Ahead of the return below: nothing but the lead's return evaluates an
+    # exited target's watch.
+    if st.lead_gone and not obs.lead_gone:
+        st.lead_gone = False
+        plan.changed = True
     if target.status in GONE:
         return None
     if obs.lead_gone:
@@ -234,9 +239,6 @@ def _poll(
                 f"lead {cfg.lead_id} gone; holding alerts (set the lead to re-point)",
             )
         return None
-    if st.lead_gone:
-        st.lead_gone = False
-        plan.changed = True
     usage = target.usage
     pct = target.fraction
     if pct is None or usage is None:

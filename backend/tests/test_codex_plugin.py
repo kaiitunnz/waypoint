@@ -536,3 +536,19 @@ async def test_rollout_drain_publishes_and_dedupes(tmp_path: Path) -> None:
     assert all(
         c.args[0] == "sess-1" for c in runtime.update_session_fields.call_args_list
     )
+
+
+def test_sessions_of_one_codex_home_share_a_restore_lane(
+    plugin: CodexPlugin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
+
+    def lane(launch_env: dict[str, str], launch_target_id: str | None = None) -> Any:
+        session = MagicMock(launch_env=launch_env, launch_target_id=launch_target_id)
+        return plugin.restore_lane(MagicMock(), session)
+
+    assert lane({}) == lane({"CODEX_HOME": str(tmp_path / "home")})
+    assert lane({}) != lane({"CODEX_HOME": str(tmp_path / "profile")})
+    # A launch target keeps its homes on its own host.
+    assert lane({}, "s0") == lane({}, "s0")
+    assert lane({}, "s0") != lane({}) and lane({}, "s0") != lane({}, "s1")

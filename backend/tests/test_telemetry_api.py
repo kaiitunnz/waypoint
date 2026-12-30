@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 from starlette.testclient import TestClient
 
 from waypoint.api import create_app
@@ -85,6 +86,30 @@ def _seed_session(context: Any, session_id: str) -> None:
             structured_log_path="/tmp/events.jsonl",
         )
     )
+
+
+async def test_telemetry_is_read_beside_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, token = _build(tmp_path)
+    storage = app.state.context.storage
+    views: list[Any] = []
+    beside = storage.read_beside_writes
+
+    def spy(read: Any) -> Any:
+        def recording(view: Any) -> Any:
+            views.append(view)
+            return read(view)
+
+        return beside(recording)
+
+    monkeypatch.setattr(storage, "read_beside_writes", spy)
+
+    async with _client(app) as client:
+        resp = await client.get("/api/telemetry/overview", headers=_auth(token))
+
+    assert resp.status_code == 200
+    assert [view.connection is storage.connection for view in views] == [False]
 
 
 async def test_requires_auth(tmp_path: Path) -> None:

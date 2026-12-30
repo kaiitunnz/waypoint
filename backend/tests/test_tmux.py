@@ -1,4 +1,6 @@
 import asyncio
+import shutil
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -924,3 +926,70 @@ def test_claude_agents_type_pane_input_and_others_paste() -> None:
     assert ClaudeTtyPlugin().pane_typing_spec() == ClaudeCodePlugin().pane_typing_spec()
     assert not isinstance(CodexPlugin(), PaneTypedInput)
     assert not isinstance(OpenCodePlugin(), PaneTypedInput)
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
+async def test_the_panes_of_a_managed_session_get_their_own_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def tmux(*args: str) -> None:
+        process = await asyncio.create_subprocess_exec("tmux", *args)
+        assert await process.wait() == 0
+
+    def dump(seen: Path) -> str:
+        return f"env > {seen}.part; mv {seen}.part {seen}"
+
+    async def read(seen: Path) -> str:
+        async with asyncio.timeout(10):
+            while not seen.exists():
+                await asyncio.sleep(0.02)
+        return seen.read_text()
+
+    async def new_window_environment(session: str, seen: Path) -> str:
+        await tmux("new-window", "-t", session, dump(seen))
+        return await read(seen)
+
+    # A short folder, as socket paths are limited, for a tmux server apart from
+    # the developer's.
+    with tempfile.TemporaryDirectory(prefix="wp-", dir="/tmp") as folder:
+        monkeypatch.setenv("TMUX_TMPDIR", folder)
+        monkeypatch.delenv("TMUX", raising=False)
+        monkeypatch.setenv("WAYPOINT_PASSWORD", "made-up")
+        monkeypatch.setenv("WAYPOINT_TOKEN", "made-up")
+        # A server of the person's own, started while the variables were exported.
+        await tmux("-f", "/dev/null", "new-session", "-d", "-s", "mine", "sleep 60")
+        try:
+            monkeypatch.delenv("WAYPOINT_PASSWORD")
+            monkeypatch.delenv("WAYPOINT_TOKEN")
+            adapter = TmuxAdapter(
+                unset_env=("WAYPOINT_PASSWORD", "WAYPOINT_TOKEN"),
+                set_env={"WAYPOINT_DATA_DIR": "/made-up/a dir", "OWN": "server"},
+            )
+            first_seen = Path(folder) / "first.env"
+            await adapter.start_managed_session(
+                "ours",
+                folder,
+                [
+                    "env",
+                    "WAYPOINT_TOKEN=own",
+                    "OWN=command",
+                    "sh",
+                    "-c",
+                    f"{dump(first_seen)}; sleep 60",
+                ],
+            )
+
+            first = await read(first_seen)
+            later = await new_window_environment("ours", Path(folder) / "later.env")
+            mine = await new_window_environment("mine", Path(folder) / "mine.env")
+        finally:
+            await tmux("kill-server")
+
+    assert "WAYPOINT_PASSWORD=" not in first
+    assert "WAYPOINT_TOKEN=own" in first
+    assert "WAYPOINT_PASSWORD=" not in later
+    assert "WAYPOINT_PASSWORD=" in mine
+    assert "WAYPOINT_DATA_DIR=/made-up/a dir\n" in first
+    assert "OWN=command\n" in first
+    assert "WAYPOINT_DATA_DIR=/made-up/a dir\n" in later
+    assert "WAYPOINT_DATA_DIR=" not in mine

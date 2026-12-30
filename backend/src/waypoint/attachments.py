@@ -8,6 +8,7 @@ import re
 import shutil
 import threading
 import time
+import unicodedata
 import uuid
 from collections.abc import Collection, Sequence
 from contextlib import suppress
@@ -27,6 +28,10 @@ log = logging.getLogger(__name__)
 
 _UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 _ATTACHMENT_ID = re.compile(r"[0-9a-f]{32}")
+# A file system takes 255 bytes in a name; this leaves room for a " (n)" suffix.
+_MAX_NAME_BYTES = 200
+# A suffix longer than this is part of the name, not an extension.
+_MAX_SUFFIX_BYTES = 32
 _DEFAULT_MIME = "application/octet-stream"
 _IMAGE_MIME_PREFIX = "image/"
 _LISTING_HEADING = "Attached files:"
@@ -71,6 +76,28 @@ _DECLARED_IMAGE_TYPES = {
 def _sanitize_component(value: str, *, fallback: str) -> str:
     cleaned = _UNSAFE_CHARS.sub("_", Path(value).name).strip("._")
     return (cleaned or fallback)[:128]
+
+
+def _safe_filename(value: str, *, fallback: str) -> str:
+    """A name for an upload's file: ``value``'s last component, with each run of
+    anything but a letter, mark or digit of any script, or one of ``._-``, as
+    ``_``. It keeps its extension, fits a file system, and is not a sidecar's."""
+    kept = "".join(
+        char if char in "._-" or unicodedata.category(char)[0] in "LMN" else "\0"
+        for char in Path(value).name
+    )
+    stem, suffix = os.path.splitext(re.sub("\0+", "_", kept))
+    stem, suffix = stem.lstrip("._"), suffix.rstrip("._")
+    if len(suffix.encode()) > _MAX_SUFFIX_BYTES:
+        stem, suffix = stem + suffix, ""
+    if not suffix:
+        stem = stem.rstrip("._")
+    budget = _MAX_NAME_BYTES - len(suffix.encode())
+    stem = stem.encode()[:budget].decode(errors="ignore") or fallback
+    # A file named like a sidecar would be read as one.
+    if suffix == ".json" and _ATTACHMENT_ID.fullmatch(stem):
+        stem += "_"
+    return stem + suffix
 
 
 def _kind_for(mime: str) -> AttachmentKind:
@@ -200,11 +227,21 @@ def _is_sidecar(path: Path) -> bool:
     return path.suffix == ".json" and _ATTACHMENT_ID.fullmatch(path.stem) is not None
 
 
-def _find_sidecar(session_dir: Path, attachment_id: str) -> Path | None:
+def _find_sidecar(
+    session_dir: Path, attachment_id: str
+) -> tuple[Path, dict[str, Any]] | None:
+    """The attachment's sidecar and what it holds. A file of that name that does
+    not record the id is someone's upload."""
     name = f"{attachment_id}.json"
     for folder in (session_dir, session_dir / _PICTURES_DIR):
-        if (sidecar := folder / name).is_file():
-            return sidecar
+        if not (sidecar := folder / name).is_file():
+            continue
+        try:
+            recorded = json.loads(sidecar.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if isinstance(recorded, dict) and recorded.get("id") == attachment_id:
+            return sidecar, recorded
     return None
 
 
@@ -220,9 +257,9 @@ class _Located(NamedTuple):
 def _locate(session_dir: Path, attachment_id: str) -> _Located | None:
     if not _ATTACHMENT_ID.fullmatch(attachment_id):
         return None
-    if (sidecar := _find_sidecar(session_dir, attachment_id)) is None:
+    if (found := _find_sidecar(session_dir, attachment_id)) is None:
         return None
-    recorded = json.loads(sidecar.read_text(encoding="utf-8"))
+    sidecar, recorded = found
     if (stored_name := _stored_name(recorded)) is None:
         return None
     return _Located(sidecar, recorded, session_dir / stored_name)
@@ -315,7 +352,7 @@ class AttachmentStore:
         origin: AttachmentOrigin | None = None,
     ) -> AttachmentSpec:
         attachment_id = uuid.uuid4().hex
-        clean_name = _sanitize_component(filename, fallback="file")
+        clean_name = _safe_filename(filename, fallback="file")
         mime = content_type or mimetypes.guess_type(clean_name)[0] or _DEFAULT_MIME
         session_dir = self._session_dir(session_id)
         session_dir.mkdir(parents=True, exist_ok=True)
@@ -379,7 +416,7 @@ class AttachmentStore:
         _write_atomic(pictures_dir / stored_name, data)
         spec = AttachmentSpec(
             id=attachment_id,
-            filename=_sanitize_component(filename or "", fallback=f"image.{extension}"),
+            filename=_safe_filename(filename or "", fallback=f"image.{extension}"),
             mime=mime,
             size=len(data),
             kind=_kind_for(mime),
@@ -535,13 +572,14 @@ class AttachmentStore:
         if not _ATTACHMENT_ID.fullmatch(attachment_id):
             return False
         session_dir = self._session_dir(session_id)
-        if (sidecar := _find_sidecar(session_dir, attachment_id)) is None:
-            return False
         try:
-            raw = json.loads(sidecar.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raw = None
-        if stored_name := _stored_name(raw):
+            found = _find_sidecar(session_dir, attachment_id)
+        except OSError:
+            found = None
+        if found is None:
+            return False
+        sidecar, recorded = found
+        if stored_name := _stored_name(recorded):
             (session_dir / stored_name).unlink(missing_ok=True)
         sidecar.unlink(missing_ok=True)
         for size in THUMBNAIL_SIZES:

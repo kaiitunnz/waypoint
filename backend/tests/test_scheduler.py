@@ -418,6 +418,7 @@ async def test_fire_passes_transport_to_create_session(tmp_path, monkeypatch) ->
 @pytest.mark.asyncio
 async def test_create_recurring_schedule_sets_next_run(tmp_path) -> None:
     runtime = make_runtime(tmp_path)
+    before = datetime.now(UTC)
     schedule = runtime.scheduler.create_schedule(
         ScheduleCreateRequest(
             backend="codex",
@@ -429,7 +430,7 @@ async def test_create_recurring_schedule_sets_next_run(tmp_path) -> None:
     assert schedule.status == ScheduleStatus.PENDING
     assert schedule.cron == "0 9 * * 1-5"
     assert schedule.timezone == "Asia/Singapore"
-    assert schedule.scheduled_at > datetime.now(UTC)
+    assert schedule.scheduled_at > before
     assert schedule.last_run_at is None
 
 
@@ -493,12 +494,13 @@ async def test_recurring_schedule_stays_pending_and_advances(
     monkeypatch.setattr(runtime, "create_session", fake_create_session)
     monkeypatch.setattr(runtime, "handle_input", fake_handle_input)
 
+    before = datetime.now(UTC)
     await runtime.scheduler._fire_due_schedules()
 
     refreshed = runtime.storage.get_schedule(schedule.id)
     assert refreshed is not None
     assert refreshed.status == ScheduleStatus.PENDING  # never terminal
-    assert refreshed.scheduled_at > datetime.now(UTC)  # advanced
+    assert refreshed.scheduled_at > before  # advanced
     assert refreshed.last_run_status == "launched"
     assert refreshed.last_run_at == occurrence  # claimed occurrence, not now
     assert refreshed.last_failure_reason is None
@@ -572,13 +574,14 @@ async def test_recurring_missed_occurrence_skips_action_but_advances(
 
     monkeypatch.setattr(runtime, "create_session", fake_create_session)
 
+    before = datetime.now(UTC)
     await runtime.scheduler._fire_due_schedules()
 
     refreshed = runtime.storage.get_schedule(schedule.id)
     assert refreshed is not None
     assert launches == 0  # no backlog replay
     assert refreshed.status == ScheduleStatus.PENDING
-    assert refreshed.scheduled_at > datetime.now(UTC)  # still advanced
+    assert refreshed.scheduled_at > before  # still advanced
     assert refreshed.last_run_status is None  # never ran
 
 

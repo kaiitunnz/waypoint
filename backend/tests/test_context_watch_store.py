@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from session_deletion import delete_session
 from waypoint.context_watch.contracts import Pair, WatchConfig, WatchRecord
 from waypoint.schemas import (
     AWAITING_ANSWER_KEY,
@@ -161,7 +162,7 @@ def test_deleting_a_session_deletes_its_watch(tmp_path: Path) -> None:
     )
     listener = Listener(storage)
 
-    storage.delete_session("t")
+    delete_session(storage, "t")
 
     assert storage.context_watches.get("t") is None
     assert "t" not in storage.context_watches.summaries

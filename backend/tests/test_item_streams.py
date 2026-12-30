@@ -14,6 +14,7 @@ from item_stream_harness import (
     seed_session,
 )
 from restore_harness import add_session, make_runtime, started, stub_restores
+from session_deletion import delete_session
 from waypoint import events as events_module
 from waypoint.backends.base import StreamedItems
 from waypoint.backends.codex.adapter import CodexClient, CodexSessionState
@@ -458,7 +459,7 @@ async def test_a_completed_item_merges_through_the_adapter_the_plugin_builds(
         await plugin.adapter._emit_notification(
             state, AGENT_DELTA, {**ids, "delta": piece}, settle=False
         )
-    assert [event.text for event in runtime.session_events(SESSION)] == [
+    assert [event.text for event in await runtime.session_events(SESSION)] == [
         "The ",
         "end",
     ]
@@ -473,7 +474,9 @@ async def test_a_completed_item_merges_through_the_adapter_the_plugin_builds(
         settle=False,
     )
 
-    assert [event.text for event in runtime.session_events(SESSION)] == ["The end"]
+    assert [event.text for event in await runtime.session_events(SESSION)] == [
+        "The end"
+    ]
 
 
 def test_live_merge_skips_agents_without_streamed_items(tmp_path: Path) -> None:
@@ -509,7 +512,9 @@ async def test_runtime_streams_every_piece_and_stores_one(tmp_path: Path) -> Non
         for frame in frames
         if frame["type"] == "event"
     ] == ["The ", "end"]
-    assert [event.text for event in runtime.session_events(SESSION)] == ["The end"]
+    assert [event.text for event in await runtime.session_events(SESSION)] == [
+        "The end"
+    ]
 
 
 def _spans(storage: Storage, session_ended: bool = False) -> list[str]:
@@ -1045,7 +1050,7 @@ async def test_the_runtime_merges_items_of_a_session_that_exits(
 
         assert [
             event.text
-            for event in runtime.session_events(SESSION)
+            for event in await runtime.session_events(SESSION)
             if event.kind == EventKind.AGENT_OUTPUT
         ] == ["The end"]
     assert runtime.item_streams not in runtime.storage._session_write_listeners
@@ -1107,7 +1112,7 @@ async def test_a_deleted_session_is_forgotten(tmp_path: Path) -> None:
     _observe(streams, *_reply(storage, "one", "a", "b"))
     assert SESSION in streams._items
 
-    storage.delete_session(SESSION)
+    delete_session(storage, SESSION)
     await asyncio.sleep(0)
 
     assert (SESSION in streams._items, SESSION in streams._watched_from) == (

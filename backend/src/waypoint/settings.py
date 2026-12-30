@@ -138,6 +138,9 @@ class TelemetryNLConfig(BaseModel):
     preset: str | None = None
 
 
+_ENV_VAR_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
 class TelegramChannelConfig(BaseModel):
     """A Telegram delivery target. The bot token is never a YAML literal — it
     is named by ``bot_token_env`` and read from the environment at startup."""
@@ -150,6 +153,13 @@ class TelegramChannelConfig(BaseModel):
     bot_token_env: str
     # Strings so private and negative group/channel ids keep their exact form.
     chat_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("bot_token_env")
+    @classmethod
+    def _validate_bot_token_env(cls, value: str) -> str:
+        if not _ENV_VAR_NAME_PATTERN.match(value):
+            raise ValueError("bot_token_env must be a valid environment variable name")
+        return value
 
 
 # Channel-config dispatch registry. Adding WhatsApp/Slack later registers a
@@ -257,9 +267,6 @@ def _normalize_public_base_url(value: str) -> str:
     return f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}"
 
 
-_ENV_VAR_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-
 class _UsageProviderConfigBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -357,8 +364,9 @@ class Settings(BaseModel):
     database_name: str = "waypoint.db"
     token_ttl_seconds: int = 60 * 60 * 24 * 30
     stream_poll_interval: float = 1.0
-    # Bound on restoring a session without a terminal pane, and on launching such
-    # an assistant at startup. Env: ``WAYPOINT_SESSION_RESTORE_TIMEOUT_SECONDS``.
+    # Bound on restoring a session without a terminal pane, on launching such an
+    # assistant, and on waiting for the assistant to stop.
+    # Env: ``WAYPOINT_SESSION_RESTORE_TIMEOUT_SECONDS``.
     session_restore_timeout_seconds: float = Field(default=90.0, gt=0)
     # tmux pane liveness/pid refresh runs on this slower cadence than the
     # raw-output ingest above: describe_target spawns a tmux subprocess per
@@ -548,6 +556,10 @@ class Settings(BaseModel):
 
     def enabled_usage_providers(self) -> list[UsageProviderConfig]:
         return [p for p in self.usage_providers if p.enabled]
+
+    def notification_token_envs(self) -> list[str]:
+        """Every configured channel's ``bot_token_env``, disabled ones included."""
+        return list(dict.fromkeys(c.bot_token_env for c in self.notifications.channels))
 
     def usage_provider_token_envs(self) -> list[str]:
         """Every configured entry's ``token_env`` name, disabled entries included."""

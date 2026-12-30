@@ -322,15 +322,11 @@ def test_command_for_backend_local_injects_plugin_extra_env(tmp_path) -> None:
     assert command[cli_idx:] == ["claude", "--session-id", "abc"]
 
 
-def test_command_for_backend_local_omits_env_wrapper_when_plugin_has_none(
+def test_command_for_backend_local_omits_env_prefix_when_there_is_no_env(
     tmp_path,
 ) -> None:
-    """Plugins with empty ``extra_env`` shouldn't pay an ``env`` exec —
-    keep the local command minimal so behavior is unchanged for tmux /
-    codex / opencode."""
     runtime, _, _ = make_runtime(tmp_path)
     command = runtime._command_for_backend("codex", ["resume", "abc"])
-    assert command[0] != "env"
     assert command == ["codex", "resume", "abc"]
 
 
@@ -508,11 +504,13 @@ def test_session_events_page_surfaces_latest_todo_in_tail_mode(tmp_path) -> None
             )
         )
 
-    tail = runtime.session_events_page("sess", message_limit=1)
+    tail = asyncio.run(runtime.session_events_page("sess", message_limit=1))
     assert tail.latest_todo is not None
     assert tail.latest_todo.sequence == 1
 
-    older = runtime.session_events_page("sess", message_limit=1, before_sequence=5)
+    older = asyncio.run(
+        runtime.session_events_page("sess", message_limit=1, before_sequence=5)
+    )
     assert older.latest_todo is None
 
 
@@ -4721,7 +4719,7 @@ def test_session_events_page_tail_returns_latest_with_has_more_flag(tmp_path) ->
     runtime, storage, settings = make_runtime(tmp_path)
     session = _seed_session_with_events(storage, settings, count=10)
 
-    page = runtime.session_events_page(session.id, message_limit=4)
+    page = asyncio.run(runtime.session_events_page(session.id, message_limit=4))
 
     assert [event.sequence for event in page.events] == [7, 8, 9, 10]
     assert page.has_more is True
@@ -4731,7 +4729,9 @@ def test_session_events_page_before_sequence_returns_older_window(tmp_path) -> N
     runtime, storage, settings = make_runtime(tmp_path)
     session = _seed_session_with_events(storage, settings, count=10)
 
-    page = runtime.session_events_page(session.id, message_limit=3, before_sequence=7)
+    page = asyncio.run(
+        runtime.session_events_page(session.id, message_limit=3, before_sequence=7)
+    )
 
     assert [event.sequence for event in page.events] == [4, 5, 6]
     assert page.has_more is True
@@ -4741,7 +4741,9 @@ def test_session_events_page_clears_has_more_at_start_of_history(tmp_path) -> No
     runtime, storage, settings = make_runtime(tmp_path)
     session = _seed_session_with_events(storage, settings, count=4)
 
-    page = runtime.session_events_page(session.id, message_limit=10, before_sequence=3)
+    page = asyncio.run(
+        runtime.session_events_page(session.id, message_limit=10, before_sequence=3)
+    )
 
     assert [event.sequence for event in page.events] == [1, 2]
     # No events with sequence < 1 → caller should hide the load-more affordance.
@@ -4753,7 +4755,7 @@ def test_session_events_page_empty_session_reports_no_more(tmp_path) -> None:
     session = make_session(settings)
     storage.create_session(session)
 
-    page = runtime.session_events_page(session.id, message_limit=5)
+    page = asyncio.run(runtime.session_events_page(session.id, message_limit=5))
 
     assert page.events == []
     assert page.has_more is False
@@ -4790,13 +4792,13 @@ def test_session_events_page_collapses_codex_style_delta_run(tmp_path) -> None:
 
     # 1 message = the full agent reply. has_more=True because the older
     # user_input is still off-page.
-    page = runtime.session_events_page(session.id, message_limit=1)
+    page = asyncio.run(runtime.session_events_page(session.id, message_limit=1))
     assert len(page.events) == 50
     assert {event.kind for event in page.events} == {EventKind.AGENT_OUTPUT}
     assert page.has_more is True
 
     # 2 messages = user_input + the entire agent reply. has_more=False.
-    page = runtime.session_events_page(session.id, message_limit=2)
+    page = asyncio.run(runtime.session_events_page(session.id, message_limit=2))
     assert page.events[0].kind == EventKind.USER_INPUT
     assert page.events[0].sequence == 1
     assert len(page.events) == 51

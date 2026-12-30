@@ -12,7 +12,6 @@ import asyncio
 import concurrent.futures
 import json
 import logging
-import os
 import re
 import shlex
 from collections.abc import Awaitable, Callable, Mapping
@@ -48,6 +47,7 @@ from waypoint.backends.codex.history import (
     subagent_report_sources,
     turns_to_events,
 )
+from waypoint.backends.codex.home import local_codex_home
 from waypoint.backends.codex.normalize import PLAN_DECISIONS
 from waypoint.backends.codex.pane import composer_ready, composer_submitted
 from waypoint.backends.codex.permission_modes import (
@@ -85,6 +85,7 @@ from waypoint.backends.plugin_config import (
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.git_meta import GitMeta
 from waypoint.launch_targets import SshLaunchTargetConfig, _resolve_local_binary
+from waypoint.offload import run_read
 from waypoint.questions import QuestionDecline, QuestionLiveness
 from waypoint.schemas import (
     CommandCompletion,
@@ -113,6 +114,13 @@ def _event_thread_id(event: EventRecord) -> str | None:
     payload = event.metadata.get("payload")
     thread_id = payload.get("threadId") if isinstance(payload, dict) else None
     return thread_id if isinstance(thread_id, str) and thread_id else None
+
+
+def _has_rollout(sessions_dir: Path, suffix: str) -> bool:
+    return sessions_dir.is_dir() and any(
+        entry.name.endswith(suffix)
+        for entry in sessions_dir.glob("*/*/*/rollout-*.jsonl")
+    )
 
 
 _PLAN_PREFIX = "plan: "
@@ -476,16 +484,9 @@ class CodexPlugin(DefaultLaunchContract):
         _ = cwd
         needle = f"-{thread_id}.jsonl"
         if launch_target is None:
-            home = Path(
-                config_dir or os.environ.get("CODEX_HOME") or "~/.codex"
-            ).expanduser()
-            sessions_dir = home / "sessions"
-            if not sessions_dir.is_dir():
-                return False
-            return any(
-                entry.name.endswith(needle)
-                for entry in sessions_dir.glob("*/*/*/rollout-*.jsonl")
-            )
+            # The walk covers every rollout the home holds: off the event loop.
+            sessions_dir = local_codex_home(config_dir) / "sessions"
+            return await run_read(_has_rollout, sessions_dir, needle)
         root = (
             shlex.quote(config_dir) if config_dir else '"${CODEX_HOME:-$HOME/.codex}"'
         )
@@ -512,10 +513,7 @@ class CodexPlugin(DefaultLaunchContract):
                 self.id, launch_target, account_profile_id
             )
             config_dir = config_dir_for(self.capabilities, env)
-            home = Path(
-                config_dir or os.environ.get("CODEX_HOME") or "~/.codex"
-            ).expanduser()
-            sessions_dir = home / "sessions"
+            sessions_dir = local_codex_home(config_dir) / "sessions"
             if not sessions_dir.is_dir():
                 return False
             for entry in sessions_dir.glob("*/*/*/rollout-*.jsonl"):
@@ -901,6 +899,16 @@ class CodexPlugin(DefaultLaunchContract):
             event.metadata.get("item_type") == "plan"
             or event.metadata.get("plan_decision") is not None
         )
+
+    def restore_lane(
+        self, runtime: "SessionRuntime", session: SessionRecord
+    ) -> str | None:
+        # App-servers of one Codex home that start at once race on its state
+        # databases. Each launch target has its own homes.
+        home = config_dir_for(self.capabilities, session.launch_env)
+        if session.launch_target_id is None:
+            home = str(local_codex_home(home))
+        return f"codex:{session.launch_target_id or ''}:{home or ''}"
 
     def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark:
         return stream_mark(metadata)
@@ -1431,9 +1439,7 @@ class CodexPlugin(DefaultLaunchContract):
     def _find_codex_thread_id_local(
         self, cwd: str, since: datetime, config_dir: str | None = None
     ) -> str | None:
-        codex_home = Path(
-            config_dir or os.environ.get("CODEX_HOME") or "~/.codex"
-        ).expanduser()
+        codex_home = local_codex_home(config_dir)
         sessions_dir = codex_home / "sessions"
         if not sessions_dir.is_dir():
             return None

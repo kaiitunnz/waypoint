@@ -6,6 +6,7 @@ import errno
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -15,6 +16,7 @@ import pytest
 from openai_codex.generated.v2_all import Turn
 
 from picture_files import SVG, b64, picture, rotated
+from session_deletion import delete_session
 from waypoint.api import create_app
 from waypoint.backends.claude_code.adapter import (
     ClaudeCliAdapter,
@@ -664,7 +666,9 @@ async def test_a_result_saved_after_its_session_was_deleted_is_dropped(
     _, runtime, _ = _app(tmp_path)
     _session(runtime, tmp_path)
 
-    await _emit_while_it_ends(runtime, monkeypatch, runtime.storage.delete_session)
+    await _emit_while_it_ends(
+        runtime, monkeypatch, partial(delete_session, runtime.storage)
+    )
 
     assert _stored(runtime) == []
     assert not (runtime.settings.attachments_dir / "s1").exists()
@@ -679,7 +683,7 @@ async def test_a_history_whose_session_is_deleted_as_it_imports_leaves_nothing(
     save = runtime.tool_pictures.save
 
     def deleting(session_id: str, pictures: list[InlinePicture]) -> Any:
-        runtime.storage.delete_session(session_id)
+        delete_session(runtime.storage, session_id)
         return save(session_id, pictures)
 
     async def read() -> list[EventRecord]:
@@ -688,6 +692,8 @@ async def test_a_history_whose_session_is_deleted_as_it_imports_leaves_nothing(
     monkeypatch.setattr(runtime.tool_pictures, "save", deleting)
 
     assert await runtime.seed_thread_history("s1", read, enabled=True) == 0
+    # The importing plugin ends with its note.
+    await runtime._record_system_event("s1", "Imported stored Claude thread")
     assert _stored(runtime) == []
     assert not (runtime.settings.attachments_dir / "s1").exists()
 
@@ -1003,7 +1009,7 @@ async def test_a_session_deleted_while_its_page_is_read_leaves_no_files(
 
     def then_delete(session_id: str, pictures: list[Any]) -> Any:
         specs = save(session_id, pictures)
-        runtime.storage.delete_session(session_id)
+        delete_session(runtime.storage, session_id)
         return specs
 
     monkeypatch.setattr(runtime.tool_pictures, "save", then_delete)
@@ -1047,6 +1053,7 @@ async def test_thumbnails_are_served_cached_and_only_with_a_token(
     assert again.headers["content-type"] == "image/webp"
     assert "immutable" in again.headers["cache-control"]
     assert again.headers["x-content-type-options"] == "nosniff"
+    assert again.headers["content-security-policy"] == "sandbox"
     assert (no_token.status_code, bad_token.status_code) == (401, 401)
     assert bad_size.status_code == 422
 
@@ -1090,11 +1097,13 @@ async def test_originals_are_served_with_the_right_headers(tmp_path: Path) -> No
         ]
 
     png, vector, html = headers
-    assert "immutable" in png["cache-control"] and "content-security-policy" not in png
-    assert vector["content-security-policy"] == "sandbox"
-    # A page an agent sends runs its scripts.
-    assert "content-security-policy" not in html and "cache-control" not in html
-    assert {h["x-content-type-options"] for h in headers} == {"nosniff"}
+    assert "immutable" in png["cache-control"]
+    assert png["content-security-policy"] == "sandbox"
+    assert png["x-content-type-options"] == "nosniff"
+    # An SVG and a page are sent on to addresses that hold no token.
+    for sent_on in (vector, html):
+        assert sent_on["location"].startswith("?key=")
+        assert sent_on["cache-control"] == "no-store"
 
 
 @pytest.mark.asyncio

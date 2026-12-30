@@ -49,8 +49,20 @@ inspection is unaffected.
 ## Lifecycle
 
 - The assistant is set up in the background. Until that finishes, attach and
-  reconnect return `409`. Once a new thread is launching, so do reset and
-  terminate, and messages to the thread being replaced.
+  reconnect return `409`. Once the setup is launching a new
+  thread, so do reset and terminate, and messages to the thread being replaced.
+- Reset, attach, terminate and reattach run one after another, each on the thread
+  that is current when its turn comes. An attach holds up none of them while it
+  imports its thread, and terminate cancels a reattach's restore as it does any
+  session's. A reset gives a new thread without a terminal pane
+  `session_restore_timeout_seconds` to start, then returns `504` and leaves the
+  assistant as it was.
+- A reset or attach stops the replaced thread once the new one is the
+  assistant, and answers when that stop ends; a hung stop holds up no other
+  call. A terminate whose stop outlasts `session_restore_timeout_seconds`
+  returns `504` while the stop goes on, and the thread is exited once it ends,
+  also where a reconnect began that stop. A reconnect meanwhile waits for it,
+  then returns `409` if it is still running.
 - On startup the runtime refreshes the assistant workspace asset links, then
   reuses the assistant thread that lives in the managed workspace,
   **regardless of its agent or interface**. The thread is the source of truth,
@@ -182,8 +194,12 @@ first, then re-run with `--restart`. See the `waypoint` skill's
 `waypoint serve` writes a token to `<data_dir>/cli-token` (mode `0600`) on
 startup. The CLI resolves auth in order: the `WAYPOINT_TOKEN` env var, that
 token file, then a password login (`WAYPOINT_PASSWORD` or the configured
-password), caching the result back to the file. On the same host the assistant
-needs no secret — it reads the token file.
+password), caching the result back to the file. A running backend keeps the
+file valid, and a token it refuses gives way to the one in the file. On the same
+host the assistant needs no secret — it reads the token file.
+
+Sessions do not inherit the password or Waypoint's tokens; see
+[what agent sessions inherit](../README.md#what-agent-sessions-inherit).
 
 ## Security
 

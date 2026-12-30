@@ -27,14 +27,11 @@ from importlib.resources import files
 from urllib.parse import parse_qs, urlsplit
 
 from waypointctl import commands, operation
+from waypointctl.config import INSECURE_PASSWORDS
 from waypointctl.operation import Operation, OperationBusy
 from waypointctl.services import ServiceResult
 from waypointctl.stack import WaypointStack
 from waypointctl.update import run as run_update
-
-# A blank or default password would expose an unauthenticated control surface
-# on the tailnet, so the console refuses to act until a real one is set.
-INSECURE_PASSWORDS = frozenset({"", "change-me"})
 
 TOKEN_TTL_SECONDS = 30 * 60
 LOGIN_WINDOW_SECONDS = 60.0

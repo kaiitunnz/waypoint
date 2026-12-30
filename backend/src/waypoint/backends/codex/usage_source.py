@@ -9,13 +9,13 @@ camelCase fields in the app-server notification path.
 import asyncio
 import json
 import logging
-import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from waypoint.backends.codex.adapter import _positive_int
+from waypoint.backends.codex.home import local_codex_home
 from waypoint.backends.context_usage_source import ContextUsageSource
 from waypoint.schemas import SessionContextUsage, SessionTokenUsage
 
@@ -42,8 +42,7 @@ def find_codex_rollout(thread_id: str, codex_home: str | None = None) -> Path | 
     # Codex thread ids are UUIDs; guard before it reaches a glob pattern.
     if not _UUID_RE.match(thread_id):
         return None
-    home = Path(codex_home or os.environ.get("CODEX_HOME") or "~/.codex").expanduser()
-    sessions_dir = home / "sessions"
+    sessions_dir = local_codex_home(codex_home) / "sessions"
     if not sessions_dir.is_dir():
         return None
     suffix = f"-{thread_id}.jsonl"

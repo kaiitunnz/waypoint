@@ -19,6 +19,7 @@ from waypointctl.client import (
     DaemonClient,
     DaemonUnavailableError,
     daemon_available,
+    daemon_instance,
     ensure_daemon,
     live_daemon_pid,
 )
@@ -28,11 +29,13 @@ from waypointctl.paths import (
     pid_file_for,
     resolve_state_dir,
     resolve_waypoint_home,
+    waypoint_log_path,
     waypoint_pid_path,
     waypoint_socket_path,
 )
 from waypointctl.process import remove_pid_file, running_pid
 from waypointctl.protocol import DaemonResult
+from waypointctl.session_env import inside_session, session_start_refusal
 from waypointctl.skills import run_skills_helper
 from waypointctl.stack import WaypointStack
 from waypointctl.tailscale import preflight_tailscale_command, run_tailscale_helper
@@ -471,12 +474,51 @@ def daemon_stop(
     _warn_if_services_running()
 
 
+def _reexec_daemon(home: Path) -> bool:
+    """Have the running daemon replace itself, in its own environment. ``False``
+    where no daemon can."""
+    if (old := daemon_instance(home)) is None:
+        return False
+    result = DaemonClient(home).request("reexec", [])
+    if not result.ok:
+        typer.echo(f"failed to restart waypointd: {result.error}", err=True)
+        raise typer.Exit(code=1)
+    deadline = time.monotonic() + _DAEMON_STOP_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if (instance := daemon_instance(home)) is not None and instance != old:
+            return True
+        time.sleep(0.1)
+    typer.echo(
+        f"waypointd did not come back within "
+        f"{int(_DAEMON_STOP_TIMEOUT_SECONDS)}s; see {waypoint_log_path()}",
+        err=True,
+    )
+    raise typer.Exit(code=1)
+
+
 @daemon_app.command("restart")
 def daemon_restart(ctx: typer.Context) -> None:
-    """Stop the daemon (waiting for full exit) and start a fresh one."""
+    """Stop the daemon (waiting for full exit) and start a fresh one.
+
+    From inside an agent session the running daemon re-executes itself, so the
+    stack keeps the daemon's environment and gets nothing of the session's.
+    """
     home = _ctx_home(ctx)
     _load_config(home)
     if (pid := live_daemon_pid()) is not None:
+        if inside_session(os.environ):
+            if _reexec_daemon(home):
+                typer.echo("waypointd restarted")
+                typer.echo(
+                    "note: it kept the environment it was started with, not this "
+                    "session's; put settings in .env",
+                    err=True,
+                )
+                return
+            # Checked before the old one stops, so a refusal leaves it running.
+            if refusal := session_start_refusal(home, os.environ):
+                typer.echo(f"not restarting waypointd: {refusal}", err=True)
+                raise typer.Exit(code=1)
         os.kill(pid, signal.SIGTERM)
         if not _wait_for_daemon_stop(home):
             typer.echo(
@@ -562,6 +604,15 @@ def _exit_with_result(result: DaemonResult) -> None:
 
 def _run_in_process(home: Path, command: str, args: list[str]) -> None:
     stack = WaypointStack(_load_config(home))
+    spawns = stack.select(args[0] if args else "all") or ()
+    begins_backend = stack.backend in spawns and (
+        command == "restart"
+        or (command == "start" and running_pid(stack.backend.pid_path) is None)
+    )
+    # Checked before a restart stops anything.
+    if begins_backend and (refusal := session_start_refusal(home, os.environ)):
+        typer.echo(f"not running {command}: {refusal}", err=True)
+        raise typer.Exit(code=1)
 
     def log(stream: str, line: str) -> None:
         typer.echo(line, err=(stream == "stderr"))

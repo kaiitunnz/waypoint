@@ -2,13 +2,13 @@
 
 Delivers via the Bot API ``sendMessage`` with a URL-only inline keyboard, so a
 click opens Waypoint's own authenticated UI and the channel stays one-way. The
-bot token is read once from an environment variable at startup and travels only
+bot token is read once, from its credential variable at startup, and travels only
 inside the HTTPS request URL — never persisted, logged, or returned by status.
 """
 
 import html
 import logging
-import os
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -51,19 +51,21 @@ class TelegramChannel:
         *,
         channel_id: str,
         bot_token_env: str,
+        token_source: Callable[[str], str],
         chat_ids: list[str],
         http_timeout_seconds: float,
     ) -> None:
         self.id = channel_id
         self.capabilities = ChannelCapabilities(supports_inbound=False)
         self._bot_token_env = bot_token_env
+        self._token_source = token_source
         self._chat_ids = list(chat_ids)
         self._timeout = aiohttp.ClientTimeout(total=http_timeout_seconds)
         self._token: str | None = None
         self._session: aiohttp.ClientSession | None = None
 
     async def start(self) -> ChannelHealth:
-        token = os.environ.get(self._bot_token_env, "").strip()
+        token = self._token_source(self._bot_token_env).strip()
         if not token:
             return ChannelHealth(
                 channel_id=self.id,

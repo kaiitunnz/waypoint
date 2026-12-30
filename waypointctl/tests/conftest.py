@@ -1,8 +1,13 @@
 import os
+import shutil
+import tempfile
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from service_guard import ServiceGuard
+
+from waypointctl.session_env import SESSION_VARIABLES
 
 
 def _waypoint_variables() -> list[str]:
@@ -23,6 +28,10 @@ def service_guard(
     """No test reaches the developer's stack, and every bind host is loopback."""
     for name in _waypoint_variables():
         monkeypatch.delenv(name)
+    # The tests may run inside an agent's session, which changes what a daemon
+    # start does.
+    for name in SESSION_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
     # It would point a test's checkout at the developer's backend environment.
     monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
     root = tmp_path_factory.mktemp("isolation")
@@ -49,3 +58,15 @@ def service_guard(
     yield guard
     if calls := guard.take():
         pytest.fail(f"the test tried to start a real service: {calls}")
+
+
+@pytest.fixture
+def state_dir(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    # AF_UNIX paths are capped at ~104 chars on macOS, so pytest's tmp_path
+    # can be too deep. Use a short root.
+    path = Path(tempfile.mkdtemp(prefix="wpctl-", dir="/tmp"))
+    monkeypatch.setenv("WAYPOINTCTL_STATE_DIR", str(path))
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)

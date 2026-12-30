@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
+from session_deletion import delete_session
 from waypoint.context_watch import machine
 from waypoint.context_watch.contracts import (
     ALERT_RETRY_SEC,
@@ -415,7 +416,7 @@ async def test_a_gone_lead_holds_alerts_and_a_returning_lead_gets_them(
 async def test_a_deleted_lead_is_gone_and_set_lead_repoints(world: World) -> None:
     world.session("lead-2")
     await world.start_watch()
-    world.runtime.storage.delete_session(L)
+    delete_session(world.runtime.storage, L)
     await world.idle()
     assert world.runtime.get_session(T).context_watch.lead_gone  # type: ignore[union-attr]
     status = await world.service.update_watch(T, lead_id="lead-2")
@@ -693,7 +694,7 @@ async def test_stopping_a_watch_during_a_send_does_not_resurrect_it(
 
 async def test_deleting_the_target_drops_its_watch(world: World) -> None:
     await world.start_watch()
-    world.runtime.storage.delete_session(T)
+    delete_session(world.runtime.storage, T)
     await world.idle()
     assert T not in world.service._index.live
     assert world.runtime.storage.context_watches.load_all() == []

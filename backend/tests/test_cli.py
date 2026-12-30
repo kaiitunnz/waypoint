@@ -24,6 +24,7 @@ from waypoint.cli import (
     reached_wait_status,
 )
 from waypoint.client import WaypointClient
+from waypoint.log_redaction import RedactCredentials
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -60,6 +61,24 @@ def test_help_lists_command_groups() -> None:
         "schedule",
     ):
         assert name in result.stdout
+
+
+def test_serve_keeps_credentials_out_of_its_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    served: dict[str, Any] = {}
+    monkeypatch.setattr(
+        "waypoint.cli.uvicorn.run", lambda _app, **kwargs: served.update(kwargs)
+    )
+
+    result = runner.invoke(app, ["--config", str(_config(tmp_path)), "serve"])
+
+    assert result.exit_code == 0, result.output
+    config = served["log_config"]
+    assert config["filters"]["credentials"]["()"] is RedactCredentials
+    assert [h["filters"] for h in config["handlers"].values()] == [
+        ["credentials"]
+    ] * len(config["handlers"])
 
 
 def test_in_process_session_group_is_gone() -> None:
@@ -543,7 +562,7 @@ def test_sessions_list_mine_errors_when_env_unset(
         ["--config", str(_config(tmp_path)), "sessions", "list", "--mine"],
     )
     assert result.exit_code != 0
-    assert "WAYPOINT_SESSION_ID" in result.output
+    assert "--spawned-by" in error_text(result.output)
 
 
 def test_sessions_list_recursive_passes_param(

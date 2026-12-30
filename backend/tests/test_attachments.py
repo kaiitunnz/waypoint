@@ -430,3 +430,66 @@ def test_discard_removes_session_dir(tmp_path: Path) -> None:
     assert store.resolve("s", spec.id) is None
     # Discarding a session with no attachments is a no-op, never raises.
     store.discard("never-existed")
+
+
+@pytest.mark.parametrize(
+    ("uploaded", "stored"),
+    [
+        ("ก.txt", "ก.txt"),
+        ("ไฟล์ ทดสอบ (ร่าง).pdf", "ไฟล์_ทดสอบ_ร่าง_.pdf"),
+        ("résumé.pdf", "résumé.pdf"),
+        ("報告 2.md", "報告_2.md"),
+        ("🎉.png", "file.png"),
+        ("...", "file"),
+        ("_sent.json", "sent.json"),
+        ("../../etc/passwd", "passwd"),
+        ("a\u202etxt.exe", "a_txt.exe"),
+        ("a\x00b\nc.txt", "a_b_c.txt"),
+        ("dir\\evil.txt", "dir_evil.txt"),
+        ("my report (final).PDF", "my_report_final_.PDF"),
+    ],
+)
+def test_an_upload_keeps_its_name_in_any_script(
+    tmp_path: Path, uploaded: str, stored: str
+) -> None:
+    spec = _store(tmp_path).save("s", data=b"x", filename=uploaded, content_type=None)
+
+    assert spec.filename == stored
+
+
+@pytest.mark.parametrize("stem", ["ก" * 300, "a" * 300])
+def test_a_long_name_is_cut_in_bytes_and_keeps_its_extension(
+    tmp_path: Path, stem: str
+) -> None:
+    store = _store(tmp_path)
+
+    first = store.save("s", data=b"1", filename=f"{stem}.txt", content_type=None)
+    second = store.save("s", data=b"2", filename=f"{stem}.txt", content_type=None)
+
+    assert first.filename.endswith(".txt") and second.filename.endswith(" (1).txt")
+    assert len(second.filename.encode()) <= 255
+
+
+def test_an_upload_named_like_a_sidecar_is_renamed(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+
+    spec = store.save("s", data=b"{}", filename=f"{'a' * 32}.json", content_type=None)
+
+    assert spec.filename == f"{'a' * 32}_.json"
+
+
+def test_a_stored_upload_named_like_a_sidecar_is_not_swept(tmp_path: Path) -> None:
+    """A file with a sidecar's name that records another id is an upload."""
+    store = _store(tmp_path)
+    spec = store.save("s", data=b"data", filename="keep.txt", content_type=None)
+    store.mark_pinned("s", [spec.id])
+    resolved = store.resolve("s", spec.id)
+    assert resolved is not None
+    session_dir = resolved[1].parent
+    stray = session_dir / f"{'a' * 32}.json"
+    stray.write_text('{"id": "other", "stored_name": "keep.txt"}', encoding="utf-8")
+    os.utime(stray, (1000, 1000))
+
+    assert store.sweep("s", ttl_seconds=60) == 0
+    assert not store.delete("s", "a" * 32)
+    assert stray.is_file() and resolved[1].read_bytes() == b"data"

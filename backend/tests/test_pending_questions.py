@@ -126,8 +126,8 @@ async def test_snapshot_covers_questions_outside_the_tail_page(
     for index in range(5):
         await runtime._record_user_event("s1", f"filler {index}", submit=True)
 
-    page = runtime.session_events_page("s1", message_limit=2)
-    older = runtime.session_events_page("s1", message_limit=2, before_sequence=3)
+    page = await runtime.session_events_page("s1", message_limit=2)
+    older = await runtime.session_events_page("s1", message_limit=2, before_sequence=3)
 
     assert all(event.metadata.get("tool_use_id") != "old" for event in page.events)
     assert page.pending_questions is not None
@@ -301,7 +301,7 @@ async def test_hydration_recheck_does_not_rebroadcast_the_session_list(
     runtime = make_runtime(tmp_path, monkeypatch, FakeQuestionPlugin())
     runtime._session_list_dirty = False
 
-    runtime.session_events_page("s1", message_limit=10)
+    await runtime.session_events_page("s1", message_limit=10)
 
     assert "s1" in runtime.questions._dirty
     assert "s1" not in runtime._dirty_session_states

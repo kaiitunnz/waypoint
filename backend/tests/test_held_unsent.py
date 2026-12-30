@@ -383,6 +383,7 @@ async def test_send_now_keeps_an_unsent_message_and_does_not_fire_it_again(
             schedule.id, scheduled_at=datetime.now(UTC) - timedelta(seconds=1)
         )
 
+    before = datetime.now(UTC)
     with pytest.raises(UnsentMessageKeptError):
         await runtime.scheduler.send_message_now(schedule.id)
 
@@ -392,7 +393,7 @@ async def test_send_now_keeps_an_unsent_message_and_does_not_fire_it_again(
     if cron:
         assert record.status is ScheduledMessageStatus.PENDING
         assert record.last_run_status == ScheduledMessageStatus.FAILED.value
-        assert record.scheduled_at > datetime.now(UTC)
+        assert record.scheduled_at > before
     else:
         assert record.status is ScheduledMessageStatus.FAILED
 

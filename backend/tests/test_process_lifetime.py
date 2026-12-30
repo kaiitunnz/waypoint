@@ -16,6 +16,9 @@ linux_only = pytest.mark.skipif(
 
 _ENV = {**os.environ, "PYTHONPATH": str(Path(lifetime.__file__).resolve().parents[1])}
 
+# A parent that imports the backend takes many seconds on a loaded machine.
+_PARENT_START_SECONDS = 60
+
 # The parent holds uvicorn's kind of Python-level SIGTERM handler, which the child
 # inherits. The sleep in the hook stands for the time from arming to exec.
 _UNDER_UVICORN = """
@@ -78,8 +81,10 @@ async def _child_dies_with_its_parent(script: str, pid_file: Path, *args: str) -
     )
     child = 0
     try:
-        async with asyncio.timeout(20):
+        async with asyncio.timeout(_PARENT_START_SECONDS):
             while not (pid_file.exists() and pid_file.read_text()):
+                # Its error is on this test's captured stderr.
+                assert parent.returncode is None, "the parent exited early"
                 await asyncio.sleep(0.05)
         child = int(pid_file.read_text())
         assert _is_running(child)

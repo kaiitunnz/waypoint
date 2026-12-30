@@ -1,3 +1,4 @@
+import copy
 import functools
 import itertools
 import json
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
-from typing import Any, NamedTuple, Protocol
+from typing import Any, NamedTuple, Protocol, Self
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -148,6 +149,27 @@ _TODO_TRIGGER_SQL = f"""
 
 # Above every sequence, for a range with no upper end.
 _MAX_SQLITE_INTEGER = 2**63 - 1
+
+# How many events one batch of a purge deletes.
+_PURGE_EVENT_BATCH = 1000
+# The pause between batches, in which work waiting for the lock gets it.
+_PURGE_PAUSE_SECONDS = 0.005
+
+
+class EventsWindow(NamedTuple):
+    """One page of the chat view."""
+
+    events: list[EventRecord]
+    has_more: bool
+    latest_todo: EventRecord | None
+
+
+class _TodoRead(NamedTuple):
+    event: EventRecord | None
+    # The session's pointer as it was read.
+    pointer: int | None
+    # Whether the events had to be searched, so the result is to be recorded.
+    searched: bool
 
 
 class EventMark(NamedTuple):
@@ -657,6 +679,11 @@ class Storage:
             CREATE UNIQUE INDEX IF NOT EXISTS idx_session_presets_name_nocase
                 ON session_presets(LOWER(name));
 
+            -- Deleted sessions whose events and telemetry are still to be purged.
+            CREATE TABLE IF NOT EXISTS session_purges (
+                session_id TEXT PRIMARY KEY
+            );
+
             -- A session's standing wake subscriptions. ``channel_globs``/``kinds``
             -- are JSON lists; ``wake_on_inbox`` is a 0/1 flag. Read fresh on every
             -- board/inbox mutation, so no in-memory re-registration on boot.
@@ -1124,6 +1151,17 @@ class Storage:
             reader.row_factory = sqlite3.Row
             yield reader
 
+    def read_beside_writes[R](self, read: Callable[[Self], R]) -> R:
+        """Run ``read`` on a view of this storage whose session, event and
+        telemetry queries use a private read-only connection, for a read too long
+        to hold the lock. Call it off the event loop, and only to read."""
+        with self._reader() as reader:
+            view = copy.copy(self)
+            view.connection = reader
+            view._lock = threading.RLock()
+            view.telemetry = TelemetryStore(reader, view._lock)
+            return read(view)
+
     def history_search_rows(
         self, columns: Sequence[str], exclude_sources: Sequence[str] = ()
     ) -> list[dict[str, Any]]:
@@ -1307,36 +1345,69 @@ class Storage:
         )
 
     @_synchronized
-    def delete_session(self, session_id: str) -> bool:
-        cursor = self.connection.execute(
-            "DELETE FROM events WHERE session_id = ?",
-            (session_id,),
-        )
-        events_deleted = cursor.rowcount or 0
-        # No FK cascade is enforced (PRAGMA foreign_keys is off), so prune the
-        # per-turn token ledger explicitly in the same synchronized transaction.
+    def delete_session_record(self, session_id: str) -> bool:
+        """Delete the session's row and small tables, and note that its events
+        and telemetry are still to be purged, in one transaction. Nothing can
+        reach the session afterwards."""
+        # No FK cascade is enforced (PRAGMA foreign_keys is off), so each table
+        # is pruned explicitly.
+        for table in (
+            "session_token_usage_records",
+            "wake_subscriptions",
+            "held_messages",
+        ):
+            self.connection.execute(
+                f"DELETE FROM {table} WHERE session_id = ?", (session_id,)
+            )
         self.connection.execute(
-            "DELETE FROM session_token_usage_records WHERE session_id = ?",
+            "INSERT OR IGNORE INTO session_purges (session_id) VALUES (?)",
             (session_id,),
         )
-        self.connection.execute(
-            "DELETE FROM wake_subscriptions WHERE session_id = ?",
-            (session_id,),
-        )
-        self.connection.execute(
-            "DELETE FROM held_messages WHERE session_id = ?",
-            (session_id,),
-        )
-        self.telemetry.delete_session(session_id)
         self.context_watches.delete_session(session_id)
         cursor = self.connection.execute(
             "DELETE FROM sessions WHERE id = ?",
             (session_id,),
         )
-        sessions_deleted = cursor.rowcount or 0
         self.connection.commit()
         self._notify_session_write(session_id, {"deleted": True})
-        return sessions_deleted > 0 or events_deleted > 0
+        return (cursor.rowcount or 0) > 0
+
+    def purge_session_data(
+        self, session_id: str, stop: threading.Event | None = None
+    ) -> None:
+        """Delete a deleted session's events and telemetry, a batch at a time so
+        that other work reaches the database between batches. Once ``stop`` is
+        set it leaves the rest, which ``sessions_to_purge`` then still lists."""
+        stop = stop or threading.Event()
+
+        def go_on() -> bool:
+            return not stop.wait(_PURGE_PAUSE_SECONDS)
+
+        while self._purge_events(session_id) == _PURGE_EVENT_BATCH:
+            if not go_on():
+                return
+        if not self.telemetry.delete_session(session_id, go_on):
+            return
+        with self._lock:
+            self.connection.execute(
+                "DELETE FROM session_purges WHERE session_id = ?", (session_id,)
+            )
+            self.connection.commit()
+
+    @_synchronized
+    def _purge_events(self, session_id: str) -> int:
+        cursor = self.connection.execute(
+            "DELETE FROM events WHERE id IN "
+            "(SELECT id FROM events WHERE session_id = ? LIMIT ?)",
+            (session_id, _PURGE_EVENT_BATCH),
+        )
+        self.connection.commit()
+        return cursor.rowcount or 0
+
+    @_synchronized
+    def sessions_to_purge(self) -> list[str]:
+        rows = self.connection.execute("SELECT session_id FROM session_purges")
+        return [row["session_id"] for row in rows.fetchall()]
 
     @_synchronized
     def record_token_usage(
@@ -2928,6 +2999,31 @@ class Storage:
         ).fetchone()
         return row is not None
 
+    def events_window(
+        self, session_id: str, *, message_limit: int, before_sequence: int | None
+    ) -> EventsWindow:
+        """One page of the chat view, read beside writes: call it off the event
+        loop. Only the tail page (no ``before_sequence``) carries the latest todo
+        event."""
+
+        def read(view: Self) -> tuple[list[EventRecord], bool, _TodoRead | None]:
+            events = view.list_events_by_message_count(
+                session_id,
+                message_limit=message_limit,
+                before_sequence=before_sequence,
+            )
+            oldest = events[0].sequence if events else before_sequence
+            has_more = oldest is not None and view.has_events_before_sequence(
+                session_id, oldest
+            )
+            todo = view._read_todo(session_id) if before_sequence is None else None
+            return events, has_more, todo
+
+        events, has_more, todo = self.read_beside_writes(read)
+        if todo is not None and todo.searched:
+            self._record_todo_pointer(session_id, todo)
+        return EventsWindow(events, has_more, todo.event if todo else None)
+
     @_synchronized
     def latest_todo_event(self, session_id: str) -> EventRecord | None:
         """Return the most recent todo/task event, or ``None``.
@@ -2937,32 +3033,42 @@ class Storage:
         which transcript window the client has paginated into. The session row
         points at it; a session with no pointer yet is searched once.
         """
-        pointer = self.connection.execute(
+        todo = self._read_todo(session_id)
+        if todo.searched:
+            self._record_todo_pointer(session_id, todo)
+        return todo.event
+
+    def _read_todo(self, session_id: str) -> _TodoRead:
+        row = self.connection.execute(
             "SELECT latest_todo_event_id FROM sessions WHERE id = ?", [session_id]
         ).fetchone()
-        if pointer is not None and pointer[0] is not None:
-            if pointer[0] == _NO_TODO_EVENT:
-                return None
-            row = self.connection.execute(
+        pointer = None if row is None else row[0]
+        if pointer == _NO_TODO_EVENT:
+            return _TodoRead(None, pointer, searched=False)
+        if pointer is not None:
+            found = self.connection.execute(
                 "SELECT * FROM events WHERE id = ? AND session_id = ?",
-                [pointer[0], session_id],
+                [pointer, session_id],
             ).fetchone()
-            if row is not None:
-                return self._event_from_row(row)
+            if found is not None:
+                return _TodoRead(self._event_from_row(found), pointer, searched=False)
         event = self._find_latest_todo_event(session_id)
-        # Only over the value just read: another process (a maintenance run
-        # beside the server) may have recorded a newer one since.
+        return _TodoRead(event, pointer, searched=True)
+
+    @_synchronized
+    def _record_todo_pointer(self, session_id: str, todo: _TodoRead) -> None:
+        # Only over the value the search started from: a newer event, stored
+        # since or by another process, has moved the pointer itself.
         self.connection.execute(
             "UPDATE sessions SET latest_todo_event_id = ? "
             "WHERE id = ? AND latest_todo_event_id IS ?",
             [
-                _NO_TODO_EVENT if event is None else event.id,
+                _NO_TODO_EVENT if todo.event is None else todo.event.id,
                 session_id,
-                None if pointer is None else pointer[0],
+                todo.pointer,
             ],
         )
         self.connection.commit()
-        return event
 
     def _find_latest_todo_event(self, session_id: str) -> EventRecord | None:
         row = self.connection.execute(

@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from picture_files import SVG, drop_size, picture, rotated
+from session_deletion import delete_session
 from waypoint.api import create_app
 from waypoint.attachments import PictureSize
 from waypoint.pictures import PictureInfo, read_picture_info, replacing
@@ -301,7 +302,7 @@ async def test_a_session_deleted_while_it_is_sized_leaves_no_files(
     sizes = runtime.attachments.picture_sizes
 
     def then_delete(*args: Any) -> dict[str, PictureSize]:
-        runtime.storage.delete_session("s1")
+        delete_session(runtime.storage, "s1")
         return sizes(*args)
 
     monkeypatch.setattr(runtime.attachments, "picture_sizes", then_delete)

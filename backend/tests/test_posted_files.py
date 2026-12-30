@@ -12,11 +12,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 from claude_tty_transcripts import FedSource, jsonl, use
+from cli_harness import run_cli
 from cli_output import error_text
 from picture_files import picture
+from session_deletion import delete_session
 from waypoint import attachments as attachments_module
 from waypoint import runtime as runtime_module
 from waypoint.api import MAX_CAPTION_CHARS, MAX_POSTED_FILES, create_app
@@ -29,8 +30,6 @@ from waypoint.backends.claude_tty.plugin import (
 )
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.backends.opencode.plugin import OpenCodePlugin
-from waypoint.cli import app as cli_app
-from waypoint.client import WaypointClient
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import EventRecord, SessionRecord, SessionSource, SessionStatus
 from waypoint.settings import Settings
@@ -389,7 +388,7 @@ async def test_a_session_deleted_during_a_post_keeps_nothing(
 
     def save_then_delete(session_id: str, files: Any) -> Any:
         specs = save(session_id, files)
-        runtime.storage.delete_session(session_id)
+        delete_session(runtime.storage, session_id)
         return specs
 
     monkeypatch.setattr(runtime, "_save_posted_files", save_then_delete)
@@ -742,21 +741,6 @@ class _Server:
         body = request.read()
         self.requests.append((request.method, request.url.path, body))
         match request.url.path:
-            case "/api/backends":
-                return httpx.Response(
-                    200,
-                    json={
-                        "backends": [
-                            {"id": "codex", "capabilities": {}},
-                            {
-                                "id": "opencode",
-                                "capabilities": {
-                                    "shell_session_env_var": "OPENCODE_SESSION_ID"
-                                },
-                            },
-                        ]
-                    },
-                )
             case "/api/backends/opencode/shell-sessions/ses_root":
                 return httpx.Response(200, json={"session_id": "from-opencode"})
             case path if path.endswith("/posted-files"):
@@ -779,20 +763,14 @@ def _run_cli(
     *args: str,
     env: dict[str, str] | None = None,
 ) -> Any:
-    def client(settings: Settings, **_: object) -> WaypointClient:
-        http = httpx.Client(
-            transport=httpx.MockTransport(server.handler), base_url="http://t"
-        )
-        return WaypointClient(settings, token="t", client=http)
-
-    monkeypatch.setattr("waypoint.cli.WaypointClient", client)
-    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
-    for name, value in (env or {}).items():
-        monkeypatch.setenv(name, value)
-    config = tmp_path / "waypoint.yaml"
-    config.write_text(f"data_dir: {tmp_path / 'cli-data'}\n")
-    return CliRunner().invoke(
-        cli_app, ["--config", str(config), "sessions", "post-files", *args]
+    return run_cli(
+        tmp_path,
+        monkeypatch,
+        server.handler,
+        "sessions",
+        "post-files",
+        *args,
+        env=env,
     )
 
 

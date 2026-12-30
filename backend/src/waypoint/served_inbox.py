@@ -2,11 +2,11 @@
 without rewriting their rows.
 """
 
-import asyncio
 from collections.abc import Iterator, Mapping
 from typing import Any
 
 from waypoint.attachments import AttachmentStore, PictureSize
+from waypoint.offload import run_read
 from waypoint.schemas import (
     AttachmentKind,
     InboxAttachmentBlock,
@@ -73,7 +73,7 @@ class ServedInbox:
         ]
         if not unsized:
             return None
-        return await asyncio.to_thread(
+        return await run_read(
             self._attachments.picture_sizes_of, unsized, MAX_HEADER_READS
         )
 

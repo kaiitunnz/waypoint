@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from session_deletion import delete_session
 from waypoint import runtime as runtime_module
 from waypoint.runtime import SessionRuntime, _assemble_agent_reply
 from waypoint.schemas import (
@@ -214,7 +215,7 @@ async def test_run_oneshot_returns_assembled_reply_and_tears_down(
 
     async def fake_delete(session_id: str, **_kwargs: Any) -> None:
         torn_down.append(("delete", session_id))
-        storage.delete_session(session_id)
+        delete_session(storage, session_id)
 
     runtime.create_session = fake_create_session  # type: ignore[method-assign, assignment]
     runtime.handle_input = fake_handle_input  # type: ignore[method-assign]
@@ -261,7 +262,7 @@ async def test_run_oneshot_relabels_session_to_telemetry_source(
         pass
 
     async def fake_delete(session_id: str, **_kwargs: Any) -> None:
-        storage.delete_session(session_id)
+        delete_session(storage, session_id)
 
     runtime.create_session = fake_create_session  # type: ignore[method-assign, assignment]
     runtime.handle_input = fake_handle_input  # type: ignore[method-assign]
@@ -357,7 +358,7 @@ async def test_run_oneshot_returns_none_on_backend_error_status(
         pass
 
     async def fake_delete(session_id: str, **_kwargs: Any) -> None:
-        storage.delete_session(session_id)
+        delete_session(storage, session_id)
 
     runtime.create_session = fake_create_session  # type: ignore[method-assign, assignment]
     runtime.handle_input = fake_handle_input  # type: ignore[method-assign]
@@ -398,7 +399,7 @@ async def test_sweep_orphaned_oneshot_sessions_reaps_only_telemetry_source(
 
     async def fake_delete(session_id: str, **_kwargs: Any) -> None:
         deleted.append(session_id)
-        storage.delete_session(session_id)
+        delete_session(storage, session_id)
 
     runtime.terminate = fake_terminate  # type: ignore[method-assign, assignment]
     runtime.delete = fake_delete  # type: ignore[method-assign]
@@ -448,7 +449,7 @@ async def test_run_oneshot_pane_transport_uses_file_handoff(tmp_path: Path) -> N
         pass
 
     async def fake_delete(session_id: str, **_kwargs: Any) -> None:
-        storage.delete_session(session_id)
+        delete_session(storage, session_id)
 
     runtime.create_session = fake_create_session  # type: ignore[method-assign, assignment]
     runtime.handle_input = fake_handle_input  # type: ignore[method-assign]
@@ -509,7 +510,7 @@ async def test_run_oneshot_programmatic_transport_sends_full_payload_in_prompt(
         pass
 
     async def fake_delete(session_id: str, **_kwargs: Any) -> None:
-        storage.delete_session(session_id)
+        delete_session(storage, session_id)
 
     runtime.create_session = fake_create_session  # type: ignore[method-assign, assignment]
     runtime.handle_input = fake_handle_input  # type: ignore[method-assign]

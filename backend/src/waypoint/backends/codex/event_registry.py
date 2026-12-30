@@ -20,6 +20,7 @@ from waypoint.backends.base import StreamMark
 from waypoint.backends.codex import subagents
 from waypoint.backends.codex.command_line import unwrap_shell_command
 from waypoint.backends.codex.normalize import (
+    TURN_DIFF_METHOD,
     command_summary,
     error_text,
     extract_item,
@@ -712,7 +713,7 @@ NOTIFICATIONS: dict[str, NotificationSpec] = {
     "item/commandExecution/terminalInteraction": Ignored(
         "Stdin written to a running command; its output carries the effect"
     ),
-    "turn/diff/updated": _turn_diff_updated,
+    TURN_DIFF_METHOD: _turn_diff_updated,
     "turn/started": lambda payload: _detail_note("Turn started"),
     "turn/completed": _turn_completed,
     # Codex's update_plan tool, surfaced as a todo_list result so it renders in

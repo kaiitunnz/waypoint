@@ -15,9 +15,12 @@ from openai_codex.client import CodexClient
 from openai_codex.errors import (
     InvalidRequestError,
     MethodNotFoundError,
+    TransportClosedError,
 )
 from openai_codex.generated.v2_all import AgentMessageThreadItem
 
+from restore_harness import until
+from waypoint.asyncio_tasks import cancel_and_wait
 from waypoint.backends.approvals import approval_request_id
 from waypoint.backends.codex import adapter as adapter_module
 from waypoint.backends.codex import subagents as subagents_module
@@ -28,6 +31,7 @@ from waypoint.backends.codex.adapter import (
     PendingApproval,
     _context_usage_snapshot_from_thread_token_usage,
 )
+from waypoint.backends.codex.event_registry import stream_mark
 from waypoint.backends.codex.normalize import tool_result_is_error
 from waypoint.backends.codex.subagents import (
     REPORT_UNAVAILABLE,
@@ -2832,3 +2836,309 @@ async def test_cancelled_resume_releases_its_thread_when_the_executor_is_full() 
 
     assert client.released.is_set()
     assert "sess" not in adapter._sessions
+
+
+def _diff(*lines: str) -> str:
+    body = "".join(f"+{line}\n" for line in lines)
+    return f"--- a/app.py\n+++ b/app.py\n@@ -0,0 +1,{len(lines)} @@\n{body}"
+
+
+def _update(diff: str) -> FakeNotification:
+    return FakeNotification(
+        "turn/diff/updated",
+        {"threadId": "thread-1", "turnId": "turn-1", "diff": diff},
+    )
+
+
+def _completed(status: str) -> FakeNotification:
+    return FakeNotification(
+        "turn/completed",
+        {"threadId": "thread-1", "turn": {"id": "turn-1", "status": status}},
+    )
+
+
+async def _diffing_turn(
+    emitted: list[Any],
+) -> tuple[CodexAppServerAdapter, FakeCodexClient, asyncio.Task[None]]:
+    adapter, fake = make_adapter(emitted)
+    await adapter.start_session("sess", "/tmp/work")
+    await adapter.send_input("sess", "edit")
+    stream = adapter._sessions["sess"].stream_task
+    assert stream is not None
+    fake.notifications.put_nowait(_update(_diff("one")))
+    fake.notifications.put_nowait(_update(_diff("one", "two")))
+    return adapter, fake, stream
+
+
+def _notes(emitted: list[Any]) -> list[Any]:
+    """Each event as its method, or its text where it has none."""
+    return [event[3].get("method", event[2]) for event in emitted]
+
+
+def _diff_notes(emitted: list[Any]) -> list[Any]:
+    return [e for e in emitted if e[3].get("method") == "turn/diff/updated"]
+
+
+def _assert_latest(emitted: list[Any]) -> None:
+    ((_, _, text, metadata, status),) = _diff_notes(emitted)
+    assert text == "Turn changes: +2 -0"
+    assert metadata["diff_preview"]["total_additions"] == 2
+    assert "diff" not in metadata["payload"]
+    assert stream_mark(metadata).turn == "turn-1"
+    # The note never moves the session's status.
+    assert status is None and "status" not in metadata
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["completed", "interrupted", "failed"])
+async def test_a_turn_keeps_its_latest_diff_however_it_ends(status: str) -> None:
+    emitted: list[Any] = []
+    adapter, fake, stream = await _diffing_turn(emitted)
+    fake.notifications.put_nowait(_completed(status))
+    await asyncio.wait_for(stream, 5)
+
+    _assert_latest(emitted)
+    # Stored ahead of the turn's end, whose idle status releases held messages.
+    assert _notes(emitted)[-2:] == ["turn/diff/updated", "turn/completed"]
+    await adapter.terminate_session("sess")
+    _assert_latest(emitted)
+
+
+@pytest.mark.asyncio
+async def test_a_turn_whose_stream_fails_keeps_its_diff() -> None:
+    emitted: list[Any] = []
+    adapter, fake, stream = await _diffing_turn(emitted)
+    fake.close()
+    await asyncio.wait_for(stream, 5)
+
+    _assert_latest(emitted)
+    assert _notes(emitted)[-2] == "turn/diff/updated"
+    assert emitted[-1][2].startswith("Codex app-server stream failed")
+    await adapter.terminate_session("sess")
+
+
+@pytest.mark.asyncio
+async def test_a_turn_cut_off_keeps_its_diff() -> None:
+    emitted: list[Any] = []
+    adapter, fake, stream = await _diffing_turn(emitted)
+    # The stream asks for a third notification once it has taken both diffs.
+    await until(lambda: len(fake.turn_notification_ids) == 3)
+    assert _diff_notes(emitted) == []
+
+    # As a terminate does; the client stays open, so no stream failure stores it.
+    await cancel_and_wait(stream)
+
+    _assert_latest(emitted)
+    await adapter.terminate_session("sess")
+    _assert_latest(emitted)
+
+
+@pytest.mark.asyncio
+async def test_a_diff_that_cannot_be_stored_leaves_the_turn_its_status() -> None:
+    statuses: list[SessionStatus | None] = []
+
+    async def emit(
+        _session_id: str,
+        _kind: EventKind,
+        _text: str,
+        metadata: dict[str, Any],
+        status: SessionStatus | None,
+    ) -> None:
+        if metadata.get("method") == "turn/diff/updated":
+            raise RuntimeError("the store is full")
+        statuses.append(status)
+
+    fake = FakeCodexClient()
+    adapter = CodexAppServerAdapter(
+        emit, client_factory=lambda *_: cast(CodexClient, fake)
+    )
+    await adapter.start_session("sess", "/tmp/work")
+    await adapter.send_input("sess", "edit")
+    stream = adapter._sessions["sess"].stream_task
+    assert stream is not None
+    fake.notifications.put_nowait(_update(_diff("one")))
+    fake.notifications.put_nowait(_completed("completed"))
+    await asyncio.wait_for(stream, 5)
+
+    assert statuses[-1] == SessionStatus.IDLE
+    await adapter.terminate_session("sess")
+
+
+@pytest.mark.asyncio
+async def test_a_diff_for_an_ended_turn_is_stored_as_it_comes() -> None:
+    emitted: list[Any] = []
+    adapter, fake = make_adapter(emitted)
+    await adapter.start_session("sess", "/tmp/work")
+    fake.global_notifications.put_nowait(_update(_diff("one", "two")))
+    await until(lambda: bool(_diff_notes(emitted)))
+
+    _assert_latest(emitted)
+    await adapter.terminate_session("sess")
+
+
+class DyingServer(FakeCodexClient):
+    """An app-server that exits as it starts, as one of two starting at once on a
+    Codex home can."""
+
+    def initialize(self) -> None:
+        raise TransportClosedError("Codex process closed stdout. stderr_tail=")
+
+
+@pytest.fixture
+def no_restart_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(adapter_module, "_RESTART_DELAY_SECONDS", 0.0)
+
+
+def _adapter_over(*clients: FakeCodexClient) -> CodexAppServerAdapter:
+    remaining = iter(clients)
+
+    async def emit(*_args: Any) -> None:
+        return None
+
+    return CodexAppServerAdapter(
+        emit, client_factory=lambda *_: cast(CodexClient, next(remaining))
+    )
+
+
+@pytest.mark.usefixtures("no_restart_delay")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["start", "restore", "fork"])
+async def test_an_app_server_that_dies_starting_is_started_once_more(
+    action: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dying, sound = DyingServer(), FakeCodexClient()
+    forked = FakeStartResponse(FakeThread(id="forked"))
+    monkeypatch.setattr(sound, "thread_fork", lambda *_: forked, raising=False)
+    adapter = _adapter_over(dying, sound)
+
+    match action:
+        case "start":
+            await adapter.start_session("sess", "/tmp/work")
+        case "restore":
+            await adapter.restore_session("sess", "/tmp/work", "thread-9")
+        case "fork":
+            await adapter.fork_session("sess", "/tmp/work", "thread-9")
+
+    assert adapter._sessions["sess"].client is sound
+    await adapter.terminate_session("sess")
+
+
+@pytest.mark.usefixtures("no_restart_delay")
+@pytest.mark.asyncio
+async def test_a_second_death_is_reported() -> None:
+    adapter = _adapter_over(DyingServer(), DyingServer(), FakeCodexClient())
+
+    with pytest.raises(TransportClosedError):
+        await adapter.restore_session("sess", "/tmp/work", "thread-9")
+
+    assert "sess" not in adapter._sessions
+
+
+class ClosedWhileStarting(FakeCodexClient):
+    """An app-server whose thread start ends only when its client is closed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+        self.shut = threading.Event()
+
+    def thread_start(self, params: dict[str, Any]) -> FakeStartResponse:
+        self.entered.set()
+        self.shut.wait(5)
+        raise TransportClosedError("Codex process closed stdout. stderr_tail=")
+
+    def close(self) -> None:
+        super().close()
+        self.shut.set()
+
+
+@pytest.mark.usefixtures("no_restart_delay")
+@pytest.mark.asyncio
+async def test_a_terminate_during_a_start_starts_no_other_server() -> None:
+    starting = ClosedWhileStarting()
+    adapter = _adapter_over(starting, FakeCodexClient())
+    start = asyncio.create_task(adapter.start_session("sess", "/tmp/work"))
+    await until(starting.entered.is_set)
+
+    assert await adapter.terminate_session("sess") is True
+
+    with pytest.raises(TransportClosedError):
+        await start
+    assert "sess" not in adapter._sessions
+
+
+class HeldSpawning(FakeCodexClient):
+    """An app-server that is still coming up until released."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def initialize(self) -> None:
+        self.entered.set()
+        self.release.wait(5)
+
+
+@pytest.mark.asyncio
+async def test_a_terminate_during_a_spawn_closes_the_server() -> None:
+    held = HeldSpawning()
+    adapter = _adapter_over(held, FakeCodexClient())
+    start = asyncio.create_task(adapter.start_session("sess", "/tmp/work"))
+    await until(held.entered.is_set)
+
+    # There is no session to close yet.
+    assert await adapter.terminate_session("sess") is False
+    held.release.set()
+
+    with pytest.raises(TransportClosedError):
+        await start
+    assert held.closed
+    assert "sess" not in adapter._sessions
+
+
+@pytest.mark.asyncio
+async def test_a_terminate_while_waiting_to_start_again_ends_the_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(adapter_module, "_RESTART_DELAY_SECONDS", 30.0)
+    dying = DyingServer()
+    adapter = _adapter_over(dying, FakeCodexClient())
+    start = asyncio.create_task(adapter.start_session("sess", "/tmp/work"))
+    await until(lambda: dying.closed and "sess" not in adapter._sessions)
+
+    await adapter.terminate_session("sess")
+
+    async with asyncio.timeout(5):
+        with pytest.raises(TransportClosedError):
+            await start
+    assert "sess" not in adapter._sessions
+
+
+@pytest.mark.usefixtures("no_restart_delay")
+@pytest.mark.asyncio
+async def test_a_server_that_dies_resuming_is_started_once_more() -> None:
+    class DiesResuming(FakeCodexClient):
+        def thread_resume(self, thread_id: str) -> dict[str, Any]:
+            raise BrokenPipeError
+
+    dying, sound = DiesResuming(), FakeCodexClient()
+    adapter = _adapter_over(dying, sound)
+
+    await adapter.restore_session("sess", "/tmp/work", "thread-9")
+
+    assert dying.closed
+    assert adapter._sessions["sess"].client is sound
+    await adapter.terminate_session("sess")
+
+
+@pytest.mark.asyncio
+async def test_other_failures_are_not_retried() -> None:
+    class Refuses(FakeCodexClient):
+        def thread_resume(self, thread_id: str) -> dict[str, Any]:
+            raise RuntimeError("no such thread")
+
+    adapter = _adapter_over(Refuses(), FakeCodexClient())
+
+    with pytest.raises(RuntimeError, match="no such thread"):
+        await adapter.restore_session("sess", "/tmp/work", "thread-9")

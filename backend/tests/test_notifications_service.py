@@ -42,6 +42,10 @@ class FakeChannel:
         self.stopped = True
 
 
+def _no_token(_name: str) -> str:
+    return ""
+
+
 def _settings(**kwargs) -> NotificationSettings:
     return NotificationSettings(
         enabled=True,
@@ -56,7 +60,7 @@ async def _service_with(
     # Prepare channels without spawning the background worker, so tests drive
     # ``_drain_once`` deterministically (no loop racing the assertions).
     storage = Storage(tmp_path / "waypoint.db")
-    service = NotificationService(_settings(**kwargs), storage)
+    service = NotificationService(_settings(**kwargs), storage, token_source=_no_token)
     service._channels = {channel.id: channel}
     await service._prepare_channels()
     return service, storage
@@ -81,7 +85,10 @@ async def _service_with_suppression(
 ) -> tuple[NotificationService, Storage]:
     storage = Storage(tmp_path / "waypoint.db")
     service = NotificationService(
-        _settings(**kwargs), storage, suppression_reason=reason
+        _settings(**kwargs),
+        storage,
+        token_source=_no_token,
+        suppression_reason=reason,
     )
     service._channels = {channel.id: channel}
     await service._prepare_channels()
@@ -267,7 +274,7 @@ async def test_recovers_stale_sending_on_start(tmp_path) -> None:
     assert item is not None
     storage.claim_due_deliveries(now=datetime.now(UTC), limit=10, lease_seconds=120)
     assert storage.count_deliveries_by_status() == {"sending": 1}
-    service = NotificationService(_settings(), storage)
+    service = NotificationService(_settings(), storage, token_source=_no_token)
     service._channels = {"fake": FakeChannel()}
     await service._prepare_channels()  # recovers the stale 'sending' row
     assert storage.count_deliveries_by_status() == {"queued": 1}
@@ -276,7 +283,7 @@ async def test_recovers_stale_sending_on_start(tmp_path) -> None:
 async def test_worker_loop_delivers_end_to_end(tmp_path) -> None:
     channel = FakeChannel()
     storage = Storage(tmp_path / "waypoint.db")
-    service = NotificationService(_settings(), storage)
+    service = NotificationService(_settings(), storage, token_source=_no_token)
     service._channels = {channel.id: channel}
     await service.start()  # spawns the background worker
     try:

@@ -26,11 +26,14 @@ from fastapi import (
     status,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+)
 from pydantic import TypeAdapter
 
 from waypoint.asyncio_tasks import cancel_and_wait
-from waypoint.auth import TokenStore, require_token
+from waypoint.auth import TokenStore, keep_cli_token, require_token
 from waypoint.backends import BackendRegistry
 from waypoint.backends.account_profiles import (
     backend_hosts_account_profiles,
@@ -63,6 +66,7 @@ from waypoint.context_watch.api_models import (
 from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY
 from waypoint.launch_env_inheritance import inherited_launch_env
 from waypoint.notifications.contracts import NotificationStatus
+from waypoint.offload import run_read
 from waypoint.pictures import THUMBNAIL_SIZES
 from waypoint.presets import (
     redact_preset,
@@ -150,6 +154,13 @@ from waypoint.schemas import (
     WakeRegisterRequest,
     WakeSubscriptionListResponse,
 )
+from waypoint.served_files import (
+    FileKeys,
+    keyed_file_headers,
+    redirect_to_key,
+    served_file_headers,
+    stays_at_token_address,
+)
 from waypoint.session_search import SearchBudgetExceeded
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import (
@@ -201,13 +212,14 @@ TEXT_VIEW_MAX_BYTES = 200 * 1024
 
 
 def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
-    headers = {"X-Content-Type-Options": "nosniff"}
+    headers = served_file_headers(spec.mime)
     if spec.kind == AttachmentKind.IMAGE:
         headers["Cache-Control"] = _IMMUTABLE
-    if spec.mime.partition(";")[0].strip().lower() == "image/svg+xml":
-        # An SVG opened as a page can run scripts, and its URL carries the token.
-        headers["Content-Security-Policy"] = "sandbox"
     return headers
+
+
+def _media_type(name: str) -> str:
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
 
 
 def _file_matches(paths: list[str]) -> list[dict[str, str]]:
@@ -336,6 +348,7 @@ class AppContext:
         self.storage = Storage(self.settings.database_path)
         self.runtime = SessionRuntime(self.settings, self.storage)
         self.tokens = TokenStore(self.settings, self.storage)
+        self.file_keys = FileKeys.load(self.settings.data_dir / "file-key")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -344,9 +357,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await context.runtime.start()
+        token_keeper = asyncio.create_task(
+            keep_cli_token(context.settings, context.tokens), name="cli-token"
+        )
         try:
             yield
         finally:
+            await cancel_and_wait(token_keeper)
             await context.runtime.stop()
 
     app = FastAPI(title="Waypoint API", lifespan=lifespan)
@@ -962,30 +979,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await asyncio.to_thread(context.runtime.attachments.discard_files, session_id)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    def _admit_file(token: str, key: str, *file: str) -> Response | None:
+        """Admit a request for ``file`` by the token or the file's own key,
+        answering a refused key with why."""
+        if key:
+            return context.file_keys.refusal(key, *file)
+        if not context.tokens.validate(token):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token"
+            )
+        return None
+
     @app.get("/api/sessions/{session_id}/attachments/{attachment_id}")
     async def serve_attachment(
         session_id: str,
         attachment_id: str,
         token: Annotated[str, Query()] = "",
-    ) -> FileResponse:
+        key: Annotated[str, Query()] = "",
+    ) -> Response:
         # ``<img>`` tags can't send an Authorization header, so this mirrors
         # the WebSocket endpoints and takes the token as a query parameter.
-        if not context.tokens.validate(token):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token"
-            )
+        file = ("attachment", session_id, attachment_id)
+        if refusal := _admit_file(token, key, *file):
+            return refusal
         resolved = context.runtime.attachments.resolve(session_id, attachment_id)
         if resolved is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="attachment not found"
             )
         spec, path = resolved
+        headers = _attachment_headers(spec)
+        if not stays_at_token_address(spec.mime):
+            if not key:
+                return redirect_to_key({"key": context.file_keys.issue(*file)})
+            headers |= keyed_file_headers(spec.mime)
         return FileResponse(
             path,
             media_type=spec.mime,
             filename=spec.filename,
             content_disposition_type="inline",
-            headers=_attachment_headers(spec),
+            headers=headers,
         )
 
     @app.get("/api/sessions/{session_id}/attachments/{attachment_id}/thumbnail")
@@ -1014,7 +1047,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return FileResponse(
             path,
             media_type="image/webp",
-            headers={"Cache-Control": _IMMUTABLE, "X-Content-Type-Options": "nosniff"},
+            headers={
+                "Cache-Control": _IMMUTABLE,
+                **served_file_headers("image/webp"),
+            },
         )
 
     @app.get("/api/sessions/{session_id}/attachments/{attachment_id}/preview")
@@ -1198,37 +1234,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         path: Annotated[str, Query()] = "",
         raw: Annotated[bool, Query()] = False,
         token: Annotated[str, Query()] = "",
+        key: Annotated[str, Query()] = "",
     ) -> Any:
+        file = ("workspace", session_id, path)
         if raw:
             # ``<img>`` tags cannot send an Authorization header.
-            if not context.tokens.validate(token):
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token"
-                )
+            if refusal := _admit_file(token, key, *file):
+                return refusal
         else:
             require_token(authorization, context.tokens)
         session, fs, base = _workspace(session_id)
         if raw:
+
+            def send_on() -> Response:
+                file_key = context.file_keys.issue(*file)
+                return redirect_to_key({"path": path, "raw": "1", "key": file_key})
+
+            # Ahead of the read, which on a remote target is a transfer.
+            if not key and not stays_at_token_address(_media_type(path)):
+                return send_on()
             async with _workspace_errors():
                 raw_file = await fs.read_raw(base, path)
-            media_type = (
-                mimetypes.guess_type(raw_file.name)[0] or "application/octet-stream"
-            )
+            media_type = _media_type(raw_file.name)
+            headers = served_file_headers(media_type)
+            if not stays_at_token_address(media_type):
+                # A link can name a file of another type.
+                if not key:
+                    return send_on()
+                headers = keyed_file_headers(media_type)
             if isinstance(raw_file.content, Path):
                 return FileResponse(
                     raw_file.content,
                     media_type=media_type,
                     filename=raw_file.name,
                     content_disposition_type="inline",
+                    headers=headers,
                 )
+            headers["Content-Disposition"] = (
+                f"inline; filename*=utf-8''{quote(raw_file.name)}"
+            )
             return Response(
-                content=raw_file.content,
-                media_type=media_type,
-                headers={
-                    "Content-Disposition": (
-                        f"inline; filename*=utf-8''{quote(raw_file.name)}"
-                    )
-                },
+                content=raw_file.content, media_type=media_type, headers=headers
             )
         async with _workspace_errors():
             return await fs.read_file(
@@ -1573,6 +1619,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
             )
 
+    async def read_telemetry[R](read: Callable[[Storage], R]) -> R:
+        # A long range takes seconds to add up, so it holds no lock of the
+        # writer's.
+        return await run_read(context.storage.read_beside_writes, read)
+
     @app.get("/api/telemetry/overview")
     async def telemetry_overview(
         request: Request,
@@ -1580,12 +1631,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        overview = await asyncio.to_thread(
-            telemetry_aggregate.build_overview,
-            context.storage,
-            context.settings,
-            rng,
-            flt,
+        overview = await read_telemetry(
+            lambda view: telemetry_aggregate.build_overview(
+                view, context.settings, rng, flt
+            )
         )
         return overview.model_dump(mode="json")
 
@@ -1597,8 +1646,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        tokens = await asyncio.to_thread(
-            telemetry_aggregate.build_tokens, context.storage, rng, flt, group_by
+        tokens = await read_telemetry(
+            lambda view: telemetry_aggregate.build_tokens(view, rng, flt, group_by)
         )
         return tokens.model_dump(mode="json")
 
@@ -1609,8 +1658,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        activity = await asyncio.to_thread(
-            telemetry_aggregate.build_activity, context.storage, rng, flt
+        activity = await read_telemetry(
+            lambda view: telemetry_aggregate.build_activity(view, rng, flt)
         )
         return activity.model_dump(mode="json")
 
@@ -1621,12 +1670,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        health = await asyncio.to_thread(
-            telemetry_aggregate.build_health,
-            context.storage,
-            context.settings,
-            rng,
-            flt,
+        health = await read_telemetry(
+            lambda view: telemetry_aggregate.build_health(
+                view, context.settings, rng, flt
+            )
         )
         return health.model_dump(mode="json")
 
@@ -1640,14 +1687,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        drilldown = await asyncio.to_thread(
-            telemetry_aggregate.build_drilldown,
-            context.storage,
-            rng,
-            flt,
-            kind,
-            page,
-            page_size,
+        drilldown = await read_telemetry(
+            lambda view: telemetry_aggregate.build_drilldown(
+                view, rng, flt, kind, page, page_size
+            )
         )
         return drilldown.model_dump(mode="json")
 
@@ -1658,12 +1701,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Any:
         require_telemetry_enabled()
         rng, flt = parse_range_filter(request, context.settings)
-        insights = await asyncio.to_thread(
-            telemetry_insights.compute_insights,
-            context.storage,
-            context.settings,
-            rng,
-            flt,
+        insights = await read_telemetry(
+            lambda view: telemetry_insights.compute_insights(
+                view, context.settings, rng, flt
+            )
         )
         return TelemetryInsightsResponse(insights=insights).model_dump(mode="json")
 
@@ -2717,26 +2758,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # caller still passes it, honor those semantics and return *all*
         # events newer than the cursor with no clamp.
         if cursor is not None:
-            events = [
-                event.model_dump(mode="json")
-                for event in await context.runtime.served_events.serve(
-                    session_id, context.runtime.session_events(session_id, cursor)
+            events = await context.runtime.served_events.serve(
+                session_id, await context.runtime.session_events(session_id, cursor)
+            )
+            return await run_read(
+                lambda: JSONResponse(
+                    {
+                        "events": [event.model_dump(mode="json") for event in events],
+                        "has_more": False,
+                    }
                 )
-            ]
-            return {"events": events, "has_more": False}
+            )
         # Tail / before_sequence path: serve a single bounded window of
         # logical chat messages (deltas of one agent reply or one tool
         # pair count as one). Clamp the client-supplied count to the
         # configured page size as both default and upper bound.
         max_page = context.settings.chat_page_messages
         effective_limit = max_page if messages is None else min(messages, max_page)
-        page = context.runtime.session_events_page(
+        page = await context.runtime.session_events_page(
             session_id,
             message_limit=effective_limit,
             before_sequence=before_sequence,
         )
         page = await context.runtime.served_events.serve_page(session_id, page)
-        return page.model_dump(mode="json")
+        # A page of long outputs takes a while to encode, too.
+        return await run_read(lambda: JSONResponse(page.model_dump(mode="json")))
 
     @app.get("/api/pending-asks")
     async def pending_asks(

@@ -4,7 +4,6 @@ attachments.
 Each agent says where its results carry them (``ResultPictures``).
 """
 
-import asyncio
 import base64
 import logging
 from collections.abc import Iterable
@@ -15,6 +14,7 @@ from waypoint.attachments import AttachmentStore, append_attachments
 from waypoint.backends.base import ResultPictures
 from waypoint.backends.pictures import InlinePicture, PictureSplit
 from waypoint.backends.registry import BackendRegistry
+from waypoint.offload import run_read
 from waypoint.pictures import read_picture_info
 from waypoint.schemas import (
     AttachmentSpec,
@@ -92,7 +92,7 @@ class ToolPictures:
                 if _keeps_pictures(events[index].kind)
             }
 
-        specs = await asyncio.to_thread(save_all)
+        specs = await run_read(save_all)
         served = list(events)
         for index, split in splits.items():
             append_attachments(split.metadata, specs.get(index, []))

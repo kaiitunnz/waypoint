@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from session_deletion import delete_session
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -1848,7 +1849,7 @@ def test_board_author_label_survives_session_delete(tmp_path) -> None:
     entry = storage.add_board_entry(
         "topic:a", "done", author_session_id="s1", author_label="Worker One"
     )
-    storage.delete_session("s1")
+    delete_session(storage, "s1")
     # Log post survives; author_label still readable.
     remaining = storage.list_board_entries("topic:a")
     assert len(remaining) == 1
@@ -1900,7 +1901,7 @@ def test_board_regression_log_post_survives_session_delete_and_list(tmp_path) ->
         "job:test", "running", key="status", author_session_id="worker"
     )
     storage.prune_board_for_session("worker")
-    storage.delete_session("worker")
+    delete_session(storage, "worker")
     entries = storage.list_board_entries("job:test")
     assert any(e.id == log_post.id for e in entries)
     log_entries = [e for e in entries if e.key is None]

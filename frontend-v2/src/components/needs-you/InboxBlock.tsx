@@ -22,7 +22,7 @@ import { StatusLamp } from "@/components/ui/StatusLamp";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
 
-import { FileChips, FileTile } from "./InboxFiles";
+import { FileTile, ReplyFiles } from "./InboxFiles";
 import { OptionRows } from "./OptionRows";
 import styles from "./InboxBlock.module.css";
 
@@ -75,7 +75,7 @@ function ReplyEditor({ block, controller }: { block: InboxBlock; controller: Inb
       {carried.length > 0 ? (
         <div className={styles.echo}>
           <span className={styles.echoLabel}>Attached</span>
-          <FileChips refs={carried} />
+          <ReplyFiles refs={carried} />
         </div>
       ) : null}
       <TextArea
@@ -147,7 +147,7 @@ function Committed({ block, controller }: { block: InboxBlock; controller: Inbox
           <span className={styles.echoLabel}>Reply</span>
           <span className={styles.echoReply}>
             {block.reply.notes ? <span>{block.reply.notes}</span> : null}
-            <FileChips refs={block.reply.attachments} />
+            <ReplyFiles refs={block.reply.attachments} />
           </span>
         </div>
       ) : null}

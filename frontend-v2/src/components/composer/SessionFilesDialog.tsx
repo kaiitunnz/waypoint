@@ -1,13 +1,16 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
 import { attachmentUrl } from "@waypoint/web-core/api";
-import { filesSummary, formatFileSize, typeTag } from "@waypoint/web-core/attachments";
+import { filesSummary, formatFileSize, opensAsText, typeTag } from "@waypoint/web-core/attachments";
 import { useSessionFiles } from "@waypoint/web-core/hooks/useSessionFiles";
+import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
+import { attachmentPictures } from "@waypoint/web-core/pictures";
 import type { SessionAttachment } from "@waypoint/web-core/types";
 import { formatRelativeTime } from "@waypoint/web-core/usage";
 
+import { useTextFileLink } from "@/components/files/TextFileProvider";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Dialog } from "@/components/ui/Dialog";
@@ -16,6 +19,7 @@ import { FileThumb } from "@/components/ui/FileThumb";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
 import { useToast } from "@/components/ui/Toast";
+import { pictureTriggerProps, useOpenPictures } from "@/components/viewer/PictureViewerProvider";
 
 import styles from "./SessionFilesDialog.module.css";
 
@@ -53,6 +57,9 @@ export function SessionFilesDialog({
   );
 
   const { toast } = useToast();
+  const textLink = useTextFileLink();
+  const openPictures = useOpenPictures();
+  const pictures = attachmentPictures(items ?? [], host, token, sessionId);
   const content = useRef<HTMLDivElement>(null);
   // A control about to go or be disabled hands its focus to a row's link, or to
   // the list when no row is left.
@@ -71,6 +78,23 @@ export function SessionFilesDialog({
       keepFocus(null);
       onDeleted(ids);
     }
+  }
+
+  // What a plain click on a file's thumbnail and name does; null where the row offers nothing of its own.
+  function viewLink(file: SessionAttachment): AnchorHTMLAttributes<HTMLAnchorElement> | null {
+    const at = pictures.findIndex((picture) => picture.key === file.id);
+    if (at >= 0) {
+      return {
+        "aria-haspopup": "dialog",
+        ...pictureTriggerProps,
+        onClick: (event: MouseEvent) => {
+          if (!isPlainPrimaryClick(event)) return;
+          event.preventDefault();
+          openPictures(pictures, at);
+        },
+      };
+    }
+    return opensAsText(file.filename) ? textLink({ host, token, sessionId, attachmentId: file.id, name: file.filename }) : null;
   }
 
   const footer =
@@ -101,9 +125,11 @@ export function SessionFilesDialog({
             {(items ?? []).map((file) => {
               const url = attachmentUrl(host, token, sessionId, file.id);
               const added = referencedIds.has(file.id);
-              return (
-                <li key={file.id} className={styles.row}>
-                  <FileThumb className={styles.thumb} src={file.kind === "image" ? url : null} />
+              const view = viewLink(file);
+              const thumbnail = pictures.find((picture) => picture.key === file.id)?.thumbnailUrl;
+              const face = (
+                <>
+                  <FileThumb className={styles.thumb} src={thumbnail ?? null} fallback={thumbnail ? url : undefined} />
                   <span className={styles.text}>
                     <FileName name={file.filename} title={file.filename} className={styles.name} />
                     <span className={styles.meta}>
@@ -113,6 +139,17 @@ export function SessionFilesDialog({
                       <span>{formatRelativeTime(new Date(file.uploaded_at * 1000).toISOString())}</span>
                     </span>
                   </span>
+                </>
+              );
+              return (
+                <li key={file.id} className={styles.row}>
+                  {view ? (
+                    <a className={styles.main} href={url} target="_blank" rel="noreferrer" {...view}>
+                      {face}
+                    </a>
+                  ) : (
+                    <span className={styles.main}>{face}</span>
+                  )}
                   <IconButton
                     label={added ? `${file.filename} added to message` : `Add ${file.filename} to message`}
                     size="sm"

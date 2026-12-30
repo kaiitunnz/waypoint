@@ -84,6 +84,10 @@ class RestoreCoordinator:
     def is_restoring(self, session_id: str) -> bool:
         return session_id in self._restoring
 
+    def is_tearing_down(self, session_id: str) -> bool:
+        """Whether a process of the session is still being stopped."""
+        return session_id in self._teardowns
+
     def holds_sends(self, session_id: str) -> bool:
         """Whether sends queue for the session: it is restoring or about to."""
         return self.is_restoring(session_id) or session_id in self._restarting

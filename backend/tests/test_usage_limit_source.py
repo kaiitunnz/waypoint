@@ -726,7 +726,7 @@ def _assistant_runtime(
         return None
 
     monkeypatch.setattr(runtime, "_create_assistant_session", fake_create)
-    monkeypatch.setattr(runtime, "_retire_previous_assistant", fake_retire)
+    monkeypatch.setattr(runtime, "_stop_retired_assistant", fake_retire)
     return runtime, captured
 
 

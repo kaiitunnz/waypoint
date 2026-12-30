@@ -383,7 +383,7 @@ def _assistant_runtime(
     async def retire(*_: Any) -> None:
         return None
 
-    monkeypatch.setattr(runtime, "_retire_previous_assistant", retire)
+    monkeypatch.setattr(runtime, "_stop_retired_assistant", retire)
     return runtime
 
 

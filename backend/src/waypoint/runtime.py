@@ -2646,8 +2646,10 @@ class SessionRuntime:
                     detail="the new assistant thread did not start in time",
                 ) from exc
             self.assistant_session_id = created.id
-            await self._retire_previous_assistant(old, created.id)
-            return self._require_assistant_summary()
+            retired = self._demote_previous_assistant(old, created.id)
+            summary = self._require_assistant_summary()
+        await self._stop_retired_assistant(retired)
+        return summary
 
     async def import_thread(
         self,
@@ -2807,25 +2809,30 @@ class SessionRuntime:
                 pinned_at=datetime.now(UTC),
             )
             self.assistant_session_id = adopted.id
-            await self._retire_previous_assistant(old, adopted.id)
-            return self._require_assistant_summary()
+            retired = self._demote_previous_assistant(old, adopted.id)
+            summary = self._require_assistant_summary()
+        await self._stop_retired_assistant(retired)
+        return summary
 
-    async def _retire_previous_assistant(
+    def _demote_previous_assistant(
         self, old: SessionRecord | None, new_id: str
-    ) -> None:
-        """Demote the prior assistant thread to a normal stopped session.
-
-        Releases the protection guard, then best-effort stops it. The demoted
-        row lingers in the normal session list so its transcript is preserved —
-        it is never deleted.
-        """
+    ) -> str | None:
+        """Make the prior assistant thread an ordinary session, and return its id
+        for ``_stop_retired_assistant``. Its row stays in the session list, so its
+        transcript is kept: it is never deleted."""
         if old is None or old.id == new_id:
-            return
+            return None
         self.storage.update_session(
             old.id, source=SessionSource.MANAGED, pinned_at=None
         )
-        with suppress(Exception):
-            await self.terminate(old.id)
+        return old.id
+
+    async def _stop_retired_assistant(self, session_id: str | None) -> None:
+        """Stop a demoted thread, best effort. Call it without the assistant's
+        lock, as a stop can hang."""
+        if session_id is not None:
+            with suppress(Exception):
+                await self.terminate(session_id)
 
     async def terminate_assistant(self) -> AssistantSummary:
         """Stop the assistant thread while keeping it the pinned singleton.
@@ -2856,12 +2863,40 @@ class SessionRuntime:
             ):
                 session = self.get_session(session_id)
                 if session.status != SessionStatus.EXITED:
-                    await self._terminate_agent(session)
-                    await self._record_system_event(
-                        session.id, "Assistant terminated", status=SessionStatus.EXITED
-                    )
-                    self.storage.update_session(session.id, status=SessionStatus.EXITED)
+                    await self._stop_assistant_thread(session)
             return self._require_assistant_summary()
+
+    async def _stop_assistant_thread(self, session: SessionRecord) -> None:
+        """Stop the assistant's thread within the restore timeout. A stop that
+        takes longer goes on while the caller, which holds the assistant's lock,
+        gets a 504."""
+        still_stopping = HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="the assistant is still stopping",
+        )
+        if self.restores.is_tearing_down(session.id):
+            raise still_stopping
+        deadline = asyncio.timeout(self.settings.session_restore_timeout_seconds)
+        try:
+            async with deadline:
+                await self.restores.tear_down(
+                    session.id, self._finish_assistant_stop(session)
+                )
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+            raise still_stopping from None
+
+    async def _finish_assistant_stop(self, session: SessionRecord) -> None:
+        await self._terminate_agent(session)
+        current = self.storage.get_session(session.id)
+        # A reset can have retired the thread and recorded its stop meanwhile.
+        if current is None or current.status == SessionStatus.EXITED:
+            return
+        await self._record_system_event(
+            session.id, "Assistant terminated", status=SessionStatus.EXITED
+        )
+        self.storage.update_session(session.id, status=SessionStatus.EXITED)
 
     async def reattach_assistant(self) -> AssistantSummary:
         async with self._assistant_lock:

@@ -229,3 +229,63 @@ async def test_a_terminate_stops_a_reattach_that_hangs(
 
     assert summary.status == SessionStatus.EXITED
     await assert_refused(reattach, 409, "cancelled")
+
+
+def hang_stopping(
+    runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch, session_id: str
+) -> asyncio.Event:
+    """Make the stop of ``session_id``'s agent wait for the returned event."""
+    release = asyncio.Event()
+    stop = runtime._terminate_agent
+
+    async def terminate_agent(session: SessionRecord) -> None:
+        if session.id == session_id:
+            await release.wait()
+        await stop(session)
+
+    monkeypatch.setattr(runtime, "_terminate_agent", terminate_agent)
+    return release
+
+
+async def test_a_reset_whose_old_thread_never_stops_holds_up_no_later_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    launches = Launches(runtime, monkeypatch)
+    hang_stopping(runtime, monkeypatch, "assistant")
+
+    first = asyncio.create_task(runtime.reset_assistant())
+    await launches.finish(1)
+    await settle()
+    second = asyncio.create_task(runtime.reset_assistant())
+    await launches.finish(2)
+    async with asyncio.timeout(5):
+        await second
+        summary = await runtime.terminate_assistant()
+
+    assert (summary.session_id, summary.status) == ("fresh-2", SessionStatus.EXITED)
+    assert not first.done()
+    await cancel_and_wait(first)
+
+
+async def test_a_terminate_that_hangs_gives_the_lock_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(
+        tmp_path, monkeypatch, session_restore_timeout_seconds=0.2
+    )
+    launches = Launches(runtime, monkeypatch)
+    release = hang_stopping(runtime, monkeypatch, "assistant")
+
+    async with asyncio.timeout(5):
+        for _ in range(2):
+            await assert_refused(runtime.terminate_assistant(), 504, "still stopping")
+        reset = asyncio.create_task(runtime.reset_assistant())
+        await launches.finish(1)
+        await until(lambda: runtime.assistant_session_id == "fresh-1")
+
+    # The stop went on, and is recorded once it ends.
+    release.set()
+    await reset
+    await until(lambda: stored(runtime, "assistant").status == SessionStatus.EXITED)
+    assert_one_assistant(runtime, "fresh-1", stopped={"assistant"})

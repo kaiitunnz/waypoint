@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 
-import { popoverSide, type PopoverSide } from "../popoverPlacement";
+import { popoverSide, type PopoverSide } from "../popoverSide";
 
 // Where the popover is pinned relative to its anchor, usually its trigger. ``dropdown``
 // drops the panel just below the anchor and is portaled to ``document.body`` with

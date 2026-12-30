@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { popoverSide } from "./popoverPlacement";
+import { popoverSide } from "./popoverSide";
 
 describe("popoverSide", () => {
   it.each([

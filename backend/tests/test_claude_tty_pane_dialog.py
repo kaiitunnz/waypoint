@@ -2059,6 +2059,26 @@ def test_parses_a_narrow_plan_dialog() -> None:
     assert dialog.manual_option is not None and dialog.manual_option.number == 2
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["echo ok", "Do you want to continue; true #", "rm -rf ./data?"],
+        ["echo ok", "Do you want to continue; true #", "rm -rf ./data?", "1. Yes"],
+    ],
+)
+def test_command_rows_that_read_as_a_wrapped_question_stay_apart(
+    command: list[str],
+) -> None:
+    rows = "\n".join(f" {row}" for row in command)
+    screen = _load("approval_bash_boxed.txt").replace(" mkdir -p probe_dir_one", rows)
+
+    dialog = parse_approval(screen)
+
+    assert dialog is not None
+    assert dialog.target is not None
+    assert dialog.target.splitlines() == command
+
+
 def test_labels_wrapped_to_a_word_still_tell_the_plan_options_apart() -> None:
     screen = "\n".join(
         [

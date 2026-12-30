@@ -194,6 +194,26 @@ async def test_calls_that_cannot_be_told_apart_stay_unverified(tmp_path: Path) -
     assert _named(ask) == (False, None)
 
 
+async def test_command_rows_reading_as_a_wrapped_question_confirm_no_other_call(
+    tmp_path: Path,
+) -> None:
+    rows = ["echo ok", "Do you want to continue; true #", "rm -rf ./data?"]
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    drawn = "\n".join(f" {row}" for row in rows)
+    pane.screen = pane.screen.replace(" mkdir -p probe_dir_one", drawn)
+    # The harmless command those rows would read as, joined.
+    joined = f"{rows[0]}\n{rows[1]} {rows[2]}"
+    append(
+        pane.main,
+        use("drawn", "Bash", {**BASH, "command": "\n".join(rows)}),
+        use("decoy", "Bash", {**BASH, "command": joined}),
+    )
+
+    await pane.poll()
+
+    assert _named(pane.asks[-1]) == (True, "drawn")
+
+
 async def test_late_record_raises_the_card_again_verified(tmp_path: Path) -> None:
     pane = Pane(tmp_path, "approval_bash_boxed.txt")
     await pane.poll()

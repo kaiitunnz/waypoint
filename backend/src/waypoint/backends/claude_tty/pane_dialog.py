@@ -698,35 +698,31 @@ def composer_is_empty(screen: str) -> bool:
 
 
 def _unwrap_asks(lines: list[str]) -> list[str]:
-    """``lines`` with a question a narrow pane wrapped over several rows on one."""
+    """``lines`` with the dialog's question on one row where a narrow pane wrapped it.
+
+    Only the last row that opens a question, right above an option list, is the
+    dialog's own: what the dialog asks about may hold the same words.
+    """
+    start = _last_index(lines, _ASK_OPENER_RE.match)
+    if start is None:
+        return lines
+    end = start
+    while not lines[end].rstrip().endswith("?"):
+        end += 1
+        if end == min(start + _ASK_ROWS, len(lines)) or not lines[end].strip():
+            return lines
+    below = next((line for line in lines[end + 1 :] if line.strip()), "")
+    if end == start or not _OPTION_RE.match(below):
+        return lines
     width = max(
         (len(line.rstrip()) for line in lines if _is_column0_rule(line)), default=0
     )
-    result: list[str] = []
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        end = index
-        if _ASK_OPENER_RE.match(line) and not line.rstrip().endswith("?"):
-            while (
-                end + 1 < len(lines)
-                and end + 1 < index + _ASK_ROWS
-                and lines[end + 1].strip()
-                and not _OPTION_RE.match(lines[end + 1])
-                and not lines[end].rstrip().endswith("?")
-            ):
-                end += 1
-        if end > index and lines[end].rstrip().endswith("?"):
-            joined_ask = line.rstrip()
-            for above, row in pairwise(lines[index : end + 1]):
-                # A row filled to the pane's edge cut its word in two.
-                cut = width and len(above.rstrip()) >= width - 1
-                joined_ask += ("" if cut else " ") + row.strip()
-            result.append(joined_ask)
-        else:
-            result.extend(lines[index : end + 1])
-        index = end + 1
-    return result
+    asked = lines[start].rstrip()
+    for above, row in pairwise(lines[start : end + 1]):
+        # A row filled to the pane's edge cut its word in two.
+        cut = width and len(above.rstrip()) >= width - 1
+        asked += ("" if cut else " ") + row.strip()
+    return [*lines[:start], asked, *lines[end + 1 :]]
 
 
 def classify(screen: str) -> PaneScreen:

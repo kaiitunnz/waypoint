@@ -5,6 +5,7 @@
 ```bash
 waypoint sessions fork <session-id> ["<first message>"] [--title <t>] [--tag k=v]
 waypoint sessions fork <session-id> [--from <sequence>|compaction|summary] [--through <sequence>|compaction]
+waypoint sessions fork <session-id> --from nothing
 waypoint sessions fork <session-id> --before <sequence>
 waypoint sessions fork <session-id> --from summary [--focus "<what to keep>"]
 waypoint sessions clone <session-id> ["<first message>"] [--title <t>] [--tag k=v]
@@ -18,7 +19,9 @@ waypoint sessions clone <session-id> ["<first message>"] [--title <t>] [--tag k=
   (default the beginning), `--through` or `--before` where it ends (default now).
   `--from <sequence>` starts with the turn that holds that event,
   `--from compaction` at the last compaction's summary, `--from summary` at a
-  summary made for the fork, with a `--focus` where the agent takes one.
+  summary made for the fork, with a `--focus` where the agent takes one, and
+  `--from nothing` with none of the conversation: the source's launch settings,
+  as `clone` has them, under a fork's title with a note of where it came from.
   `--through <sequence>` ends with the turn that holds that event (`sessions
   events` shows sequences), `--before <sequence>` just before it, and `--through
   compaction` with the last compaction. A start at a message leaves out the

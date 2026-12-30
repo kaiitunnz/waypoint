@@ -823,17 +823,20 @@ the beginning and ends now.
 | `{"kind": "compaction"}` | What the last compaction left: its summary, the messages it kept, and what followed. |
 | `{"kind": "message", "sequence": n}` | The turn that holds event `n` and what followed, without the model's earlier reasoning in them. |
 | `{"kind": "summary", "focus": "..."}` | A summary of everything up to the end, made for the fork by the agent's compaction command. |
+| `{"kind": "nothing"}` | None of the conversation. It takes no `end`. |
 
 | `end` | The fork's agent knows nothing after |
 |-------|--------------------------------------|
 | `{"kind": "through", "sequence": n}` | The turn that holds event `n`. |
-| `{"kind": "before", "sequence": n}` | The turn before the one that holds event `n`. Before the first turn that is nothing, and the fork is a clone. |
+| `{"kind": "before", "sequence": n}` | The turn before the one that holds event `n`. Before the first turn that is nothing, as with a `start` of `nothing`. |
 | `{"kind": "compaction"}` | The last compaction. |
 
 A start at the compaction takes an end at or after it. A start at a message
 takes an end at or after it, with no compaction between them, since that
-compaction's summary already covers what the fork would leave out. A fork of no
-conversation is `POST /api/sessions/{id}/clone`.
+compaction's summary already covers what the fork would leave out. A fork of
+nothing is a new session with the source's launch settings, as `POST
+/api/sessions/{id}/clone` makes, with a fork's title and a note of where it came
+from; it needs no `ForkPoints`.
 
 `GET /api/sessions/{id}/fork-options` says what the session offers: `messages`
 (a message can end the fork, from `from_sequence` on, and start it where

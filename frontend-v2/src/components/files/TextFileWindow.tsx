@@ -109,15 +109,15 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
           {pointer ? (
             <>
               {canCopy ? (
-                <ActionChip icon={copied.copied ? "check" : "copy"} disabled={!source} onClick={copy}>
-                  {copyLabel}
+                <ActionChip icon={copied.copied ? "check" : "copy"} disabled={!source} title={copyLabel} onClick={copy}>
+                  <span className={styles.label}>{copyLabel}</span>
                 </ActionChip>
               ) : null}
-              <ActionLink icon="external" href={rawUrl} target="_blank" rel="noreferrer">
-                Open in new tab
+              <ActionLink icon="external" href={rawUrl} target="_blank" rel="noreferrer" title="Open in new tab">
+                <span className={styles.label}>Open in new tab</span>
               </ActionLink>
-              <ActionChip icon="download" onClick={download}>
-                Download
+              <ActionChip icon="download" title="Download" onClick={download}>
+                <span className={styles.label}>Download</span>
               </ActionChip>
             </>
           ) : (

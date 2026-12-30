@@ -1,5 +1,6 @@
 /* The dialog's heading: the name takes what the actions leave. */
 .header {
+  container-type: inline-size;
   display: flex;
   flex: 1 1 auto;
   align-items: center;
@@ -26,6 +27,18 @@
 @media not all and (hover: hover) and (pointer: fine) {
   .header {
     margin-right: -8px;
+  }
+}
+
+/* Too narrow for names beside the icons: each stays for assistive technology and as a tooltip. */
+@container (max-width: 620px) {
+  .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    white-space: nowrap;
+    clip-path: inset(50%);
   }
 }
 

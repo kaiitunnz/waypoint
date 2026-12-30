@@ -4,11 +4,11 @@ import { assistantRedirect, screenChrome } from "./screenChrome";
 
 describe("screenChrome", () => {
   it("leaves a session its title, switcher, rail and control commands", () => {
-    expect(screenChrome(false)).toEqual({ fixedTitle: null, switcher: true, rail: true, controlCommands: true, placeholder: null, newSessionFromHere: true });
+    expect(screenChrome(false)).toEqual({ fixedTitle: null, switcher: true, rail: true, controlCommands: true, placeholder: null, newSessionFromHere: true, draftKey: null });
   });
 
   it("gives the assistant a fixed title and none of the others", () => {
-    expect(screenChrome(true)).toEqual({ fixedTitle: "Assistant", switcher: false, rail: false, controlCommands: false, placeholder: "Ask your assistant", newSessionFromHere: false });
+    expect(screenChrome(true)).toEqual({ fixedTitle: "Assistant", switcher: false, rail: false, controlCommands: false, placeholder: "Ask your assistant", newSessionFromHere: false, draftKey: "assistant" });
   });
 });
 

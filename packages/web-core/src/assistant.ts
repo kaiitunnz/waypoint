@@ -1,6 +1,6 @@
 // The Personal Assistant's rules that both apps share: its threads, the session list's view of which
 // session it is, and what its settings can offer.
-import type { BackendCatalog } from "./backends";
+import { humaniseBackend, transportLabel, type BackendCatalog } from "./backends";
 import type {
   AssistantAttachRequest,
   AssistantResetRequest,
@@ -11,6 +11,7 @@ import type {
   BackendDescriptor,
   EventRecord,
   SessionRecord,
+  SessionStatus,
 } from "./types";
 
 // The prompts an empty conversation offers; each is sent as it is.
@@ -93,4 +94,48 @@ export function assistantSettingsSource(
     },
     listThreads: actions.listThreads,
   };
+}
+
+// What a confirmation asks, before an action that stops, revives or replaces the conversation.
+export interface AssistantQuestion {
+  title: string;
+  detail: string;
+  confirmLabel: string;
+  tone: "danger" | "primary";
+}
+
+export type AssistantAction = "clear" | "terminate" | "reconnect";
+
+const KEPT = "The current conversation is kept as an exited session.";
+
+export function lifecycleQuestion(action: AssistantAction, supportsReattach: boolean): AssistantQuestion {
+  switch (action) {
+    case "clear":
+      return { title: "Clear context?", detail: `This starts a new conversation. ${KEPT}`, confirmLabel: "Clear context", tone: "primary" };
+    case "terminate":
+      return {
+        title: "Terminate the assistant?",
+        detail: supportsReattach ? "You can reconnect later to resume this conversation." : "Clear context then starts a new conversation.",
+        confirmLabel: "Terminate",
+        tone: "danger",
+      };
+    case "reconnect":
+      return { title: "Reconnect the assistant?", detail: "This resumes the conversation.", confirmLabel: "Reconnect", tone: "primary" };
+  }
+}
+
+export function replacementQuestion(
+  replacement: { backend: Backend; transport: string; threadId: string | null },
+  catalog?: BackendCatalog,
+): AssistantQuestion {
+  if (replacement.threadId) return { title: "Resume this thread?", detail: KEPT, confirmLabel: "Resume", tone: "primary" };
+  const to = `${humaniseBackend(replacement.backend, catalog)}, ${transportLabel(replacement.transport, catalog) ?? replacement.transport}`;
+  return { title: `Switch to ${to}?`, detail: `This starts a new conversation. ${KEPT}`, confirmLabel: "Switch", tone: "primary" };
+}
+
+// The line above the composer while the assistant is not running, with the one action that brings a
+// conversation back.
+export function assistantStrip(status: SessionStatus, supportsReattach: boolean): { label: string; action: "reconnect" | "clear" } | null {
+  if (status !== "exited" && status !== "error") return null;
+  return { label: status === "error" ? "Assistant in error" : "Assistant exited", action: supportsReattach ? "reconnect" : "clear" };
 }

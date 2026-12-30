@@ -13,12 +13,14 @@ export interface ScreenChrome {
   placeholder: string | null;
   // The New session form starts from this session; without it, from the home's target.
   newSessionFromHere: boolean;
+  // The name the unsent text is kept under, or null for the session's own.
+  draftKey: string | null;
 }
 
 export function screenChrome(assistant: boolean): ScreenChrome {
   return assistant
-    ? { fixedTitle: "Assistant", switcher: false, rail: false, controlCommands: false, placeholder: "Ask your assistant", newSessionFromHere: false }
-    : { fixedTitle: null, switcher: true, rail: true, controlCommands: true, placeholder: null, newSessionFromHere: true };
+    ? { fixedTitle: "Assistant", switcher: false, rail: false, controlCommands: false, placeholder: "Ask your assistant", newSessionFromHere: false, draftKey: "assistant" }
+    : { fixedTitle: null, switcher: true, rail: true, controlCommands: true, placeholder: null, newSessionFromHere: true, draftKey: null };
 }
 
 // The page a session's own route gives way to: the current assistant has one of its own.

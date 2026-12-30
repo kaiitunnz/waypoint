@@ -1,6 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { assistantMoved, assistantRowIds, assistantSettingsSource, assistantThreadIsEmpty, assistantThreadOption, canResumeAssistantThread, threadTimestamp } from "./assistant";
+import {
+  assistantMoved,
+  assistantRowIds,
+  assistantSettingsSource,
+  assistantStrip,
+  assistantThreadIsEmpty,
+  assistantThreadOption,
+  canResumeAssistantThread,
+  lifecycleQuestion,
+  replacementQuestion,
+  threadTimestamp,
+} from "./assistant";
 import { claudeTtyCatalog, ev } from "./test-helpers";
 import type { BackendDescriptor } from "./types";
 
@@ -69,5 +80,34 @@ describe("assistantSettingsSource", () => {
     expect(reset).toHaveBeenCalledWith({ backend: "codex", transport: "tmux", account_profile_id: null, usage_limit_source: "plugin" });
     expect(attach).toHaveBeenCalledWith({ backend: "codex", thread_id: "t1", account_profile_id: "work" });
     expect(source.listThreads).toBe(listThreads);
+  });
+});
+
+describe("lifecycleQuestion", () => {
+  it("asks before clearing, terminating and reconnecting", () => {
+    expect(lifecycleQuestion("clear", true)).toMatchObject({ confirmLabel: "Clear context", tone: "primary" });
+    expect(lifecycleQuestion("terminate", true)).toMatchObject({ confirmLabel: "Terminate", tone: "danger", detail: expect.stringContaining("reconnect") });
+    expect(lifecycleQuestion("terminate", false).detail).toContain("Clear context");
+    expect(lifecycleQuestion("reconnect", true)).toMatchObject({ confirmLabel: "Reconnect", tone: "primary" });
+  });
+});
+
+describe("replacementQuestion", () => {
+  it("names the agent and interface of a switch", () => {
+    expect(replacementQuestion({ backend: "codex", transport: "tmux", threadId: null }, claudeTtyCatalog({})).title).toBe("Switch to Codex, Terminal?");
+  });
+
+  it("asks to resume a picked thread", () => {
+    expect(replacementQuestion({ backend: "codex", transport: "tmux", threadId: "t1" })).toMatchObject({ title: "Resume this thread?", confirmLabel: "Resume" });
+  });
+});
+
+describe("assistantStrip", () => {
+  it("shows while the assistant is not running, with Reconnect only where it can revive", () => {
+    expect(assistantStrip("idle", true)).toBeNull();
+    expect(assistantStrip("running", true)).toBeNull();
+    expect(assistantStrip("exited", true)).toEqual({ label: "Assistant exited", action: "reconnect" });
+    expect(assistantStrip("error", true)).toEqual({ label: "Assistant in error", action: "reconnect" });
+    expect(assistantStrip("exited", false)).toEqual({ label: "Assistant exited", action: "clear" });
   });
 });

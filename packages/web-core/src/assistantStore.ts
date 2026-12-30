@@ -18,11 +18,17 @@ const ASSISTANT_BUSY = "The assistant is still working on your last change.";
 // A replacement is a reset or an attach.
 type LifecycleCall = "replacement" | "reattach" | "terminate";
 
+interface Replacement {
+  // The assistant it started on.
+  from: string | null;
+}
+
 // The calls out on each host. The server does not order two, and a second reset leaves a second assistant, so
-// a replacement waits for a replacement, a reattach for a replacement or a reattach, and a terminate for
-// nothing. An answer can go missing, so a replacement is also over once the server names another assistant
-// than the one it started on. Kept outside the store: a page left and opened again makes a new one.
-const replacements = new Map<string, { from: string | null }>();
+// a replacement is refused while another is out, a reattach while a replacement or a reattach is, and a
+// terminate never. An answer can go missing, so a replacement is also over once the server, asked after it,
+// names another assistant than the one it started on. Kept outside the store: a page left and opened again
+// makes a new one.
+const replacements = new Map<string, Replacement>();
 const reattaches = new Set<string>();
 
 export class AssistantStore implements AssistantThreadCalls {
@@ -62,8 +68,6 @@ export class AssistantStore implements AssistantThreadCalls {
 
   private set(next: AssistantState) {
     if (this.closed) return;
-    const replacement = replacements.get(this.host);
-    if (replacement && next.assistant && next.assistant.session_id !== replacement.from) replacements.delete(this.host);
     this.state = next;
     this.listeners.forEach((listener) => listener());
   }
@@ -77,12 +81,14 @@ export class AssistantStore implements AssistantThreadCalls {
   private async read(quiet: boolean): Promise<void> {
     const reading = ++this.reads;
     const adopted = this.adoptions;
+    const outWhenAsked = replacements.get(this.host);
     if (!quiet) this.set({ ...this.state, load: "loading" });
     const stale = () => this.closed || reading !== this.reads || adopted !== this.adoptions;
     try {
       const me = await fetchMe(this.host, this.token);
       if (stale()) return;
       const assistant = me.assistant ?? null;
+      this.endReplacement(outWhenAsked, assistant);
       this.set({ load: assistant ? "ready" : "disabled", assistant, backends: me.backends ?? [] });
     } catch (error) {
       if (stale()) return;
@@ -106,20 +112,26 @@ export class AssistantStore implements AssistantThreadCalls {
     if (assistantMoved(current, rows)) void this.refresh();
   };
 
+  private endReplacement(outWhenAsked: Replacement | undefined, assistant: AssistantSummary | null) {
+    if (outWhenAsked && outWhenAsked === replacements.get(this.host) && assistant && assistant.session_id !== outWhenAsked.from) replacements.delete(this.host);
+  }
+
   private signedOut() {
     if (!this.closed) this.onAuthFailure();
   }
 
   // Adopts the summary a lifecycle call returns. An auth failure answers null; any other is thrown, as is a
-  // call that has to wait.
+  // refused call.
   private async act(call: LifecycleCall, run: () => Promise<AssistantSummary>): Promise<AssistantSummary | null> {
-    const waits = call !== "terminate" && (replacements.has(this.host) || (call === "reattach" && reattaches.has(this.host)));
-    if (waits) throw new Error(ASSISTANT_BUSY);
+    const outWhenAsked = replacements.get(this.host);
+    const refused = call !== "terminate" && (outWhenAsked !== undefined || (call === "reattach" && reattaches.has(this.host)));
+    if (refused) throw new Error(ASSISTANT_BUSY);
     const replacement = call === "replacement" ? { from: this.state.assistant?.session_id ?? null } : null;
     if (replacement) replacements.set(this.host, replacement);
     if (call === "reattach") reattaches.add(this.host);
     try {
       const assistant = await run();
+      this.endReplacement(outWhenAsked, assistant);
       this.adoptions += 1;
       // The answer drops any read still out, so the next list is followed up afresh.
       this.followed = "";

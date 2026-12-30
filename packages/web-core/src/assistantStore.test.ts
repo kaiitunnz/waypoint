@@ -158,7 +158,7 @@ describe("lifecycle calls that overlap", () => {
     ["attach", "reset"],
     ["reattach", "reattach"],
   ])("makes no second request: a %s is out, then a %s", async (first, second) => {
-    const { store: assistant } = await loaded("a1", `waits-${first}-${second}`);
+    const { store: assistant } = await loaded("a1", `refused-${first}-${second}`);
     const answer = hold(first);
     const out = CALLS[first].make(assistant);
     await expect(CALLS[second].make(assistant)).rejects.toThrow(BUSY);
@@ -206,6 +206,45 @@ describe("lifecycle calls that overlap", () => {
     const { store: second } = await loaded("a2", "lost-and-left");
     vi.mocked(resetAssistant).mockResolvedValueOnce(summary("a3"));
     await expect(second.reset()).resolves.toMatchObject({ session_id: "a3" });
+  });
+
+  it("lets a replacement go once another call's answer names another assistant", async () => {
+    const { store: assistant } = await loaded("a1", "named-by-terminate");
+    hold("reset");
+    void assistant.reset();
+    vi.mocked(terminateAssistant).mockResolvedValueOnce(summary("a2", { status: "exited" }));
+    await assistant.terminate();
+    vi.mocked(resetAssistant).mockResolvedValueOnce(summary("a3"));
+    await expect(assistant.reset()).resolves.toMatchObject({ session_id: "a3" });
+  });
+
+  it("is not ended by a read asked for before it", async () => {
+    const { store: assistant } = await loaded("a1", "old-read");
+    let read: (value: MeResponse) => void = () => undefined;
+    vi.mocked(fetchMe).mockReturnValueOnce(new Promise<MeResponse>((resolve) => (read = resolve)));
+    const reading = assistant.refresh();
+    const answer = hold("reset");
+    const out = assistant.reset();
+    read(me(summary("a9")));
+    await reading;
+    await expect(assistant.reset()).rejects.toThrow(BUSY);
+    answer("a2");
+    await out;
+  });
+
+  it("is not ended by the late answer of a terminate asked for before it", async () => {
+    const { store: assistant } = await loaded("a1", "old-terminate");
+    const terminated = hold("terminate");
+    const terminating = assistant.terminate();
+    vi.mocked(resetAssistant).mockResolvedValueOnce(summary("a2"));
+    await assistant.reset();
+    const answer = hold("reset");
+    const out = assistant.reset();
+    terminated("a1");
+    await terminating;
+    await expect(assistant.reset()).rejects.toThrow(BUSY);
+    answer("a3");
+    await out;
   });
 
   it("is not released by the late answer of a replacement that was already over", async () => {

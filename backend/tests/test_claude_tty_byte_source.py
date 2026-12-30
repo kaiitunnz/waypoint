@@ -1,5 +1,6 @@
 """Unit tests for claude_tty transcript byte sources."""
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -607,6 +608,14 @@ def test_start_tailer_builds_remote_source_with_target(monkeypatch) -> None:
     assert isinstance(source, bs.RemoteClaudeTranscriptByteSource)
     assert source._config_dir == "/home/u/.claude-work"
     assert source._launch_target_id == "remote-1"
+
+
+def test_local_read_whole_refuses_what_is_no_regular_file(tmp_path: Path) -> None:
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    source = LocalTranscriptByteSource(CWD, TID, None)
+    assert source.read_whole(str(pipe), 10) is None
+    assert source.read_whole(str(tmp_path), 10) is None
 
 
 def test_remote_reads_the_files_around_the_transcript() -> None:

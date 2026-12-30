@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from claude_tty_transcripts import pane_launch, tty_runtime
 from waypoint.backends import transcript_fs_remote as remote_mod
 from waypoint.backends import transcript_fs_remote_script as script_mod
 from waypoint.backends.base import BackendPlugin
@@ -695,15 +696,6 @@ def test_remote_source_reads_a_whole_file_or_says_it_is_absent(
 # ── a claude_tty launch over SSH, with its approval hook ──
 
 
-def _tty_runtime(tmp_path: Path) -> MagicMock:
-    runtime = MagicMock()
-    runtime.settings.sessions_dir = tmp_path / "sessions"
-    runtime.settings.plugin_config.return_value = None
-    runtime._find_launch_target.return_value = _launch_target()
-    runtime._command_for_backend.side_effect = lambda _, args, *a, **kw: list(args)
-    return runtime
-
-
 def _remote_hooks() -> Path:
     """Where the sessions' hooks sit under the remote home."""
     return Path.home() / ".waypoint" / ".waypoint-private" / "claude-hook"
@@ -728,8 +720,9 @@ def remote_cli(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, ...] | None]:
 async def _ssh_launch(
     plugin: ClaudeTtyPlugin, runtime: MagicMock
 ) -> tuple[list[str], dict[str, str]]:
-    launch = await plugin._pane_command(runtime, "s1", [], _launch_target(), "/srv", {})
-    return launch.command, launch.state()
+    return await pane_launch(
+        plugin, runtime, launch_target=_launch_target(), cwd="/srv"
+    )
 
 
 async def test_an_ssh_launch_writes_its_hook_on_the_claude_host(
@@ -738,7 +731,7 @@ async def test_an_ssh_launch_writes_its_hook_on_the_claude_host(
     remote_cli: list[tuple[int, ...] | None],
 ) -> None:
     _FakeRemote(monkeypatch)
-    runtime = _tty_runtime(tmp_path)
+    runtime = tty_runtime(tmp_path / "sessions", _launch_target())
 
     command, state = await _ssh_launch(ClaudeTtyPlugin(), runtime)
 
@@ -758,7 +751,9 @@ async def test_an_ssh_relaunch_without_the_hook_removes_the_earlier_folder(
     version: tuple[int, ...] | None,
 ) -> None:
     _FakeRemote(monkeypatch)
-    plugin, runtime = ClaudeTtyPlugin(), _tty_runtime(tmp_path)
+    plugin, runtime = ClaudeTtyPlugin(), tty_runtime(
+        tmp_path / "sessions", _launch_target()
+    )
     _, state = await _ssh_launch(plugin, runtime)
     (Path(state[HOOK_STATE_KEY]) / "requests" / "a.json").write_text("{}")
 
@@ -777,7 +772,9 @@ async def test_an_ssh_launch_goes_on_when_the_hook_cannot_be_written(
     remote = _FakeRemote(monkeypatch)
     remote.force_error("replace_tree", "No space left on device")
 
-    command, state = await _ssh_launch(ClaudeTtyPlugin(), _tty_runtime(tmp_path))
+    command, state = await _ssh_launch(
+        ClaudeTtyPlugin(), tty_runtime(tmp_path / "sessions", _launch_target())
+    )
 
     assert (command, state) == ([], {})
 
@@ -790,7 +787,9 @@ async def test_ending_an_ssh_session_removes_its_hook_from_the_host(
     end: str,
 ) -> None:
     _FakeRemote(monkeypatch)
-    plugin, runtime = ClaudeTtyPlugin(), _tty_runtime(tmp_path)
+    plugin, runtime = ClaudeTtyPlugin(), tty_runtime(
+        tmp_path / "sessions", _launch_target()
+    )
     plugin._tmux = MagicMock()
     plugin._tmux.terminate_session = AsyncMock()
     await _ssh_launch(plugin, runtime)

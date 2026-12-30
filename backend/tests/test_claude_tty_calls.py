@@ -4,7 +4,6 @@ Captured panes against fake transcripts on disk, through the tailer that raises
 the ask and the transport that replies to it.
 """
 
-import json
 import os
 import threading
 import time
@@ -27,6 +26,7 @@ from claude_tty_transcripts import (
     result,
     session_tree,
     use,
+    write_request,
     write_subagent,
 )
 from waypoint.backends.claude_tty import dialog_watch
@@ -784,15 +784,7 @@ def _file(
     name: str = "a",
     cwd: str = CWD,
 ) -> Path:
-    path = requests / f"{name}.json"
-    record = {
-        "hook_event_name": "PermissionRequest",
-        "tool_name": tool,
-        "tool_input": tool_input,
-        "cwd": cwd,
-    }
-    path.write_text(json.dumps(record))
-    return path
+    return write_request(requests / f"{name}.json", tool_input, tool, cwd)
 
 
 async def test_a_filed_request_confirms_a_dialog_its_record_is_late_for(
@@ -934,7 +926,7 @@ async def test_typed_text_under_a_dialog_neither_answers_nor_ages_a_request(
     pane.screen = dialog
     await pane.poll()
 
-    assert _named(pane.asks[-1]) == (True, None)
+    assert [_named(ask) for ask in pane.asks] == [(True, None), (True, None)]
 
 
 async def test_an_empty_composer_answers_the_filed_request(tmp_path: Path) -> None:
@@ -1091,31 +1083,19 @@ async def test_declining_the_exit_plan_mode_dialog_sends_esc(tmp_path: Path) -> 
     pane.runtime.tmux.send_input.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "pre_plan_mode, key, mode",
-    [
-        (None, "2", "default"),
-        ("default", "2", "default"),
-        ("acceptEdits", "2", "default"),
-        ("bypassPermissions", "2", "default"),
-        ("dontAsk", "2", "default"),
-        ("plan", "2", "default"),
-        ("auto", "1", "auto"),
-    ],
-)
-async def test_approving_a_plan_lands_in_auto_only_from_auto(
-    tmp_path: Path, plan_file: Path, pre_plan_mode: str | None, key: str, mode: str
+@pytest.mark.parametrize("pre_plan_mode", ["bypassPermissions", "dontAsk", "plan"])
+async def test_approving_a_plan_never_restores_a_wider_mode(
+    tmp_path: Path, plan_file: Path, pre_plan_mode: str
 ) -> None:
     pane = Pane(tmp_path, "plan_approval_file_footer.txt", permission_mode="plan")
-    if pre_plan_mode is not None:
-        pane.session.transport_state["pre_plan_mode"] = pre_plan_mode
+    pane.session.transport_state["pre_plan_mode"] = pre_plan_mode
     await pane.poll()
 
     assert await pane.reply() is True
 
-    pane.runtime.tmux.send_input.assert_called_once_with("%0", key, submit=False)
+    pane.runtime.tmux.send_input.assert_called_once_with("%0", "2", submit=False)
     pane.runtime.update_session_fields.assert_awaited_once_with(
-        "s1", permission_mode=mode
+        "s1", permission_mode="default"
     )
 
 
@@ -1379,7 +1359,7 @@ async def test_the_exit_card_is_tied_to_its_request(tmp_path: Path) -> None:
     await pane.poll()
     _file(requests, {}, tool="ExitPlanMode", name="b")
     await pane.poll()
-    assert pane.asks[-1]["call_verified"] is True
+    assert [ask["call_verified"] for ask in pane.asks] == [True, False, True]
 
 
 async def test_another_exit_request_raises_the_exit_card_again(tmp_path: Path) -> None:

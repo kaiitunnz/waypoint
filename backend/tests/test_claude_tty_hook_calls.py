@@ -1,7 +1,6 @@
 """The hook's filed requests and the transcripts' pending calls, read as one set of
 candidates for a dialog. Real files stand in for the session host's."""
 
-import json
 import os
 import threading
 import time
@@ -18,6 +17,7 @@ from claude_tty_transcripts import (
     result,
     session_tree,
     use,
+    write_request,
     write_subagent,
 )
 from waypoint.backends.claude_tty.approval_hook import REQUEST_LIMIT
@@ -53,15 +53,7 @@ class Host:
         **fields: Any,
     ) -> str:
         """A request as the hook files it, made ``at`` (now by default)."""
-        record = {
-            "hook_event_name": "PermissionRequest",
-            "tool_name": tool,
-            "tool_input": tool_input,
-            "cwd": CWD,
-            **fields,
-        }
-        path = self.requests / f"{name}.json"
-        path.write_text(json.dumps(record))
+        path = write_request(self.requests / f"{name}.json", tool_input, tool, **fields)
         if at is not None:
             os.utime(path, (at, at))
         return str(path)

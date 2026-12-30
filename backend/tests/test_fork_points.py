@@ -448,3 +448,26 @@ def test_a_compaction_inside_a_turn_splits_it() -> None:
         3,
         4,
     ]
+
+
+def test_a_cut_drops_the_exit_at_its_end_and_keeps_one_inside_it() -> None:
+    exited = {"status": "exited"}
+    events = [
+        said(1, "first"),
+        reply(2, "a1"),
+        note(3, "exited", **exited),
+        said(4, "second"),
+        reply(5, "a2"),
+        done(6),
+        note(7, "exited", **exited),
+    ]
+    turn_map = map_events(events, [turn("first", "a1"), turn("second", "a2")])
+
+    assert turn_map.sequences(turn_map.through(1)) == {1, 2, 3, 4, 5, 6}
+    assert turn_map.sequences(turn_map.between(1, 1)) == {4, 5, 6}
+    compaction = CompactionPoint(0)
+    assert turn_map.sequences(turn_map.from_compaction(compaction, event_keys)) == {
+        4,
+        5,
+        6,
+    }

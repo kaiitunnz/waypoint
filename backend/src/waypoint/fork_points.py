@@ -150,7 +150,7 @@ class TurnMap:
 
     def through(self, turn: int) -> list[int]:
         """The positions of the events up to and including ``turn``."""
-        return [] if turn < 0 else self._up_to(turn)
+        return [] if turn < 0 else self._without_exit(self._up_to(turn))
 
     def until_compaction(
         self, compaction: CompactionPoint, keys_of: EventKeys
@@ -180,7 +180,14 @@ class TurnMap:
         if end_turn is not None:
             later &= set(self._up_to(end_turn))
         kept = self.kept_tail(compaction.kept, compaction.kept_prompts, matches)
-        return sorted(later.union(kept))
+        return self._without_exit(sorted(later.union(kept)))
+
+    def _without_exit(self, positions: list[int]) -> list[int]:
+        """Drop the notes of the source's exit from the end: the fork's page is of
+        a session that runs."""
+        while positions and _exit_note(self.events[positions[-1]]):
+            positions.pop()
+        return positions
 
     def _after(self, compaction: CompactionPoint, keys_of: EventKeys) -> set[int]:
         first = next(
@@ -311,6 +318,13 @@ def unknown_format(record: str, why: str, program: str) -> HTTPException:
     return refused(
         f"cannot start a fork at that message: the {record} is not as Waypoint "
         f"knows it ({why}), which a newer {program} may have changed"
+    )
+
+
+def _exit_note(event: EventRecord) -> bool:
+    return (
+        event.kind == EventKind.SYSTEM_NOTE
+        and event.metadata.get("status") == SessionStatus.EXITED
     )
 
 

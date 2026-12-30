@@ -11,16 +11,16 @@ about instead of a bespoke ``ssh`` invocation per op.
 
 Fail-before-destroy: read-only queries (``exists``/``is_dir``/``is_symlink``/
 ``listdir``/``glob``/``glob_artifacts``/``find_clear_successors``/
-``find_copy_successors``) degrade to a "not found" answer when the round-trip
-itself fails (timeout, dropped connection, bad output) rather than raising — the
+``find_copy_successors``/``list_folder``) degrade to a "not found" answer when
+the round-trip itself fails (timeout, dropped connection, bad output) rather than raising — the
 worst outcome is a wrong turn that itself degrades to a clean, non-destructive
 :class:`~waypoint.backends.transcripts.TranscriptUnavailableError` further down
 the policy (a stale symlink target compares unequal, a copy finds
 no source, a final re-check reports the thread still unavailable).
 ``copy_boundary`` raises that error instead: its caller waits for a copy that is
 not written yet, and must not wait for a host that could not be asked. Mutating
-ops (``mkdir``/``chmod``/``rmdir``/``symlink``/``copy_file``/``readlink``)
-instead raise immediately on any failure — remote or transport — since there
+ops (``mkdir``/``chmod``/``rmdir``/``symlink``/``copy_file``/``readlink``/
+``remove_files``/``replace_tree``/``remove_tree``) instead raise immediately on any failure — remote or transport — since there
 is no safe default for "did the write happen".
 
 ``shared_transcript_dir`` remote-locality is validated implicitly, not with a
@@ -39,7 +39,7 @@ import json
 import logging
 import subprocess
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.launch_targets import SshLaunchTargetConfig
@@ -85,12 +85,20 @@ class RemoteStat:
     mtime_ns: int
 
 
+class FileEntry(NamedTuple):
+    """A regular file in a listed folder."""
+
+    name: str
+    size: int
+    mtime_ns: int
+
+
 @dataclass(frozen=True)
 class RemoteFolder:
-    """A folder's files, their ``path`` being their name, and the host's clock
-    when it was listed."""
+    """A folder's files and the host's clock when it was listed."""
 
-    files: list[RemoteStat]
+    files: list[FileEntry]
+    # Seconds since the epoch, by the host.
     now: float
 
 
@@ -273,7 +281,7 @@ class RemoteTranscriptFilesystem:
         for entry in files:
             match entry:
                 case [str(name), int(size), int(mtime_ns)]:
-                    found.append(RemoteStat(name, size, mtime_ns))
+                    found.append(FileEntry(name, size, mtime_ns))
                 case _:
                     return None
         return RemoteFolder(found, float(now))

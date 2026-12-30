@@ -117,25 +117,24 @@ def calls_shown(
 def match_plan_call(
     calls: Sequence[PendingCall], shown_path: str, excluded: Container[str] = ()
 ) -> PendingCall | None:
-    """The pending ExitPlanMode call for the plan file the dialog names, the
-    newest where several name that file: plan dialogs come one at a time. None
-    when the path could name different files."""
-    hits = [
-        call
-        for call in _plan_calls(calls, excluded)
-        if _path_matches(shown_path, str(call.input.get("planFilePath")), call)
-    ]
-    if len({call.input.get("planFilePath") for call in hits}) != 1:
-        return None
-    return _newest(hits)
+    """The pending ExitPlanMode call for the plan file the dialog names, or None
+    when that is not certain: the path could name different files, or its calls
+    ask for different things."""
+    return _newest_alike(
+        [
+            call
+            for call in _plan_calls(calls, excluded)
+            if _path_matches(shown_path, str(call.input.get("planFilePath")), call)
+        ]
+    )
 
 
 def match_exit_plan_call(
     calls: Sequence[PendingCall], excluded: Container[str] = ()
 ) -> PendingCall | None:
-    """The newest pending ExitPlanMode call that names no plan file, which is
-    what the "Exit plan mode?" dialog asks about."""
-    return _newest(
+    """The pending ExitPlanMode call that names no plan file, which is what the
+    "Exit plan mode?" dialog asks about, or None when that is not certain."""
+    return _newest_alike(
         [
             call
             for call in _plan_calls(calls, excluded)
@@ -154,8 +153,17 @@ def _plan_calls(
     ]
 
 
-def _newest(calls: Sequence[PendingCall]) -> PendingCall | None:
-    return max(calls, key=lambda call: call.made_at or 0.0, default=None)
+def _newest_alike(calls: Sequence[PendingCall]) -> PendingCall | None:
+    """The newest of plan calls asking the same, or None for none or for calls
+    that differ: plan dialogs come one at a time. The plan's text is left out of
+    the comparison, as it is read from its file; the rest, such as the
+    permissions asked for, the dialog does not draw."""
+    if not calls:
+        return None
+    first = {**calls[0].input, "plan": None}
+    if any({**call.input, "plan": None} != first for call in calls):
+        return None
+    return max(calls, key=lambda call: call.made_at or 0.0)
 
 
 def _consistent(dialog: ApprovalDialog, call: PendingCall) -> bool:

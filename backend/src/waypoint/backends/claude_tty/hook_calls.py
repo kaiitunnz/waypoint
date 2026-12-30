@@ -35,8 +35,8 @@ from waypoint.backends.claude_tty.pending_calls import PendingCall, TranscriptCa
 # How long before an empty composer was last seen a request has to be filed to be
 # taken as answered. The hook files a request just before its dialog is drawn.
 _AGE_MARGIN = 2.0
-# Calls remembered as answered whose other record had not appeared.
-_SPENT_LIMIT = 16
+# Answered calls remembered until their other record appears.
+_ANSWERED_LIMIT = 16
 # A tool whose popup is a question, not a permission request.
 _QUESTION_TOOL = "AskUserQuestion"
 
@@ -62,27 +62,39 @@ class HookCalls:
         self._filed: dict[str, _Filed] = {}
         # When the pane last showed an empty composer, by this host's clock.
         self.clear_at: float | None = None
+        # The session host's clock less this one's, as of the last listing.
+        self._offset = 0.0
+        # A poll and a reply's check can look at once, each from its own thread.
+        self._lock = threading.Lock()
+
+    def host_now(self) -> float:
+        """The session host's clock, which the requests' times are by."""
+        return time.time() + self._offset
 
     def pending(self, agent: str | None) -> list[PendingCall] | None:
         """The requests waiting from ``agent``, oldest first; None when they
         can't all be read, since a partial set could make one look like the
         only one. A launch without the hook has none."""
+        with self._lock:
+            return self._pending(agent)
+
+    def _pending(self, agent: str | None) -> list[PendingCall] | None:
         if (folder := self._folder()) is None:
             return []
         requests = posixpath.join(folder, REQUESTS_FOLDER)
         if (listing := self._reader.list_folder(requests)) is None:
             return None
-        # The session host's clock against this one's.
-        offset = listing.now - time.time()
+        self._offset = listing.now - time.time()
         files = {
-            name: (size, mtime_ns)
-            for name, size, mtime_ns in listing.files
-            if name.endswith(REQUEST_SUFFIX)
+            entry.name: (entry.size, entry.mtime_ns)
+            for entry in listing.files
+            if entry.name.endswith(REQUEST_SUFFIX)
         }
         self._filed = {name: f for name, f in self._filed.items() if name in files}
-        made = {name: mtime_ns / 1e9 - offset for name, (_, mtime_ns) in files.items()}
+        made = {name: mtime_ns / 1e9 for name, (_, mtime_ns) in files.items()}
         if (clear_at := self.clear_at) is not None:
-            stale = [n for n, at in made.items() if at < clear_at - _AGE_MARGIN]
+            oldest = clear_at + self._offset - _AGE_MARGIN
+            stale = [n for n, at in made.items() if at < oldest]
             self._reader.remove_files([posixpath.join(requests, n) for n in stale])
             for name in stale:
                 del made[name]
@@ -91,8 +103,7 @@ class HookCalls:
         subagents: list[SubagentTranscript] | None = None
         for name in sorted(made, key=made.__getitem__):
             path = posixpath.join(requests, name)
-            filed = self._read(path, name, files[name])
-            if filed is None:
+            if (filed := self._read(path, name, files[name])) is None:
                 return None
             if (record := filed.record) is None:
                 continue
@@ -178,24 +189,22 @@ class HookCalls:
             return
         requests = posixpath.join(folder, REQUESTS_FOLDER)
         if listing := self._reader.list_folder(requests):
-            self.remove([posixpath.join(requests, n) for n, _, _ in listing.files])
+            self.remove([posixpath.join(requests, f.name) for f in listing.files])
 
 
-class _Spent(NamedTuple):
+class _Answered(NamedTuple):
     """An answered call known from one side only, whose counterpart is to be
     excluded when it appears."""
 
-    transcript: str | None
-    name: str
-    input: dict[str, Any]
-    # Which side is still to appear.
-    request: bool
+    call: PendingCall
+    # When it was answered, by the session host's clock.
+    at: float
 
-    def is_of(self, call: PendingCall) -> bool:
-        return (
-            call.transcript == self.transcript
-            and call.name == self.name
-            and call.input == self.input
+    def is_counterpart(self, other: PendingCall) -> bool:
+        """Whether ``other`` is the answered call seen from the other side: the
+        same call, made before the answer. A later one asks anew."""
+        return _same_call(self.call, other) and (
+            other.made_at is None or other.made_at <= self.at
         )
 
 
@@ -214,8 +223,10 @@ class CombinedCalls:
     def __init__(self, transcript: TranscriptCalls, hooks: HookCalls) -> None:
         self._transcript = transcript
         self._hooks = hooks
+        # Whether the last look read all of the hook's requests.
         self._readable = True
-        self._spent: deque[_Spent] = deque(maxlen=_SPENT_LIMIT)
+        # Answered calls whose other side is still to appear.
+        self._answered: deque[_Answered] = deque(maxlen=_ANSWERED_LIMIT)
         # Request files of answered calls, still to remove.
         self._doomed: set[str] = set()
         # Ids of records that turned out to be answered calls'.
@@ -240,7 +251,7 @@ class CombinedCalls:
             if filed is None:
                 return records
             filed = [c for c in filed if not c.known_as(excluded)]
-            records, filed = self._spend(records, filed)
+            records, filed = self._drop_counterparts(records, filed)
         self.flush()
         combined = []
         unpaired = list(records)
@@ -252,15 +263,16 @@ class CombinedCalls:
             combined.append(request)
         return combined + unpaired
 
-    def _spend(
+    def _drop_counterparts(
         self, records: list[PendingCall], filed: list[PendingCall]
     ) -> tuple[list[PendingCall], list[PendingCall]]:
         """Both lists without the counterparts of answered calls."""
-        for spent in list(self._spent):
-            side = filed if spent.request else records
-            if (found := next((c for c in side if spent.is_of(c)), None)) is None:
+        for answered in list(self._answered):
+            side = filed if answered.call.request_file is None else records
+            found = next((c for c in side if answered.is_counterpart(c)), None)
+            if found is None:
                 continue
-            self._spent.remove(spent)
+            self._answered.remove(answered)
             side.remove(found)
             if found.request_file is not None:
                 self._doomed.add(found.request_file)
@@ -286,14 +298,7 @@ class CombinedCalls:
             if call.request_file is not None:
                 self._doomed.add(call.request_file)
             if call.request_file is None or call.tool_use_id is None:
-                self._spent.append(
-                    _Spent(
-                        call.transcript,
-                        call.name,
-                        call.input,
-                        request=call.request_file is None,
-                    )
-                )
+                self._answered.append(_Answered(call, self._hooks.host_now()))
 
     def note_clear(self, at: float) -> None:
         self._hooks.clear_at = at

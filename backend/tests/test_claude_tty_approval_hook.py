@@ -4,6 +4,7 @@ launch loads it and a session ends it."""
 import asyncio
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -14,15 +15,17 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from waypoint.backends.claude_tty import approval_hook
+from waypoint.backends.claude_code import version as version_mod
 from waypoint.backends.claude_tty import plugin as plugin_mod
 from waypoint.backends.claude_tty.approval_hook import (
+    HOOK_STATE_KEY,
     PLUGIN_ARG,
     REQUEST_KEEP,
     REQUEST_LIMIT,
     hook_command,
 )
-from waypoint.backends.claude_tty.dialog_watch import HOOK_STATE_KEY
+from waypoint.backends.claude_tty.byte_source import LocalTranscriptByteSource
+from waypoint.backends.claude_tty.hook_calls import HookCalls
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin
 from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 
@@ -105,12 +108,14 @@ def test_a_hook_killed_while_reading_leaves_no_part_of_the_request(
         start_new_session=True,
     )
     assert hook.stdin is not None
-    hook.stdin.write(b'{"tool_name": "Write", "tool_input": {"content": "secret')
+    start = b'{"tool_name": "Write", "tool_input": {"content": "secret'
+    # Enough to be written out, which happens only once the hook can clean up.
+    hook.stdin.write(start + b"x" * 65536)
     hook.stdin.flush()
     deadline = time.monotonic() + 10
-    while not list(tmp_path.iterdir()) and time.monotonic() < deadline:
+    while not any(p.stat().st_size for p in tmp_path.iterdir()):
+        assert time.monotonic() < deadline
         time.sleep(0.05)
-    assert list(tmp_path.iterdir())
 
     os.killpg(hook.pid, signal.SIGTERM)
     hook.wait(timeout=10)
@@ -165,7 +170,6 @@ async def test_a_launch_loads_the_hook_as_a_plugin_of_its_own(
     assert state == {HOOK_STATE_KEY: str(folder)}
     assert folder.is_relative_to(tmp_path / "s1" / ".waypoint-private")
     assert json.loads((plugin_dir / "hooks" / "hooks.json").read_text())
-    assert stat.S_IMODE((plugin_dir / "hooks").stat().st_mode) == 0o500
     assert stat.S_IMODE((plugin_dir / "hooks" / "hooks.json").stat().st_mode) == 0o400
     assert list((folder / "requests").iterdir()) == []
 
@@ -205,7 +209,7 @@ async def test_each_launch_and_each_session_has_a_folder_of_its_own(
 async def test_an_ssh_launch_without_a_readable_version_has_no_hook(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(plugin_mod, "remote_cli_version", lambda *_: None)
+    monkeypatch.setattr(plugin_mod, "probe_remote_claude_cli_version", lambda *_: None)
     target = MagicMock()
     target.default_cwd = "/srv"
 
@@ -253,6 +257,62 @@ async def _hooked_session(
     return session, hooks
 
 
+async def test_claude_is_given_a_permission_hook_that_files_what_waypoint_reads(
+    tmp_path: Path, cli_version: list[tuple[int, ...] | None]
+) -> None:
+    command, state = await _command(ClaudeTtyPlugin(), _runtime(tmp_path))
+    hooks = json.loads((_hook_of(command) / "hooks" / "hooks.json").read_text())
+
+    ((event, (entry,)),) = hooks["hooks"].items()
+    (hook,) = entry["hooks"]
+    assert (event, entry["matcher"], hook["type"]) == (
+        "PermissionRequest",
+        "*",
+        "command",
+    )
+
+    # Run as Claude runs it, and read as the watcher does.
+    request = {
+        "hook_event_name": "PermissionRequest",
+        "tool_name": "Bash",
+        "tool_input": {"command": "ls"},
+        "cwd": "/tmp",
+    }
+    done = subprocess.run(
+        ["sh", "-c", hook["command"]],
+        input=json.dumps(request).encode(),
+        capture_output=True,
+        timeout=30,
+    )
+    assert _silent_success(done)
+    reader = LocalTranscriptByteSource("/tmp", "thread", str(tmp_path / "config"))
+    (call,) = HookCalls(reader, lambda: state[HOOK_STATE_KEY]).pending(None) or []
+    assert (call.name, call.input) == ("Bash", {"command": "ls"})
+
+
+async def test_a_data_folder_holding_a_hook_can_be_removed(
+    tmp_path: Path, cli_version: list[tuple[int, ...] | None]
+) -> None:
+    command, _ = await _command(ClaudeTtyPlugin(), _runtime(tmp_path / "sessions"))
+    assert _hook_of(command).exists()
+
+    shutil.rmtree(tmp_path / "sessions")
+
+
+async def test_a_relaunch_without_the_hook_removes_the_earlier_folder(
+    tmp_path: Path, cli_version: list[tuple[int, ...] | None]
+) -> None:
+    plugin, runtime = ClaudeTtyPlugin(), _runtime(tmp_path)
+    folder = _hook_of((await _command(plugin, runtime))[0]).parent
+    (folder / "requests" / "a.json").write_text("{}")
+
+    cli_version[0] = (2, 0, 0)
+    _, state = await _command(plugin, runtime)
+
+    assert state == {}
+    assert not folder.exists()
+
+
 async def test_terminating_a_session_removes_its_hook_folders(
     tmp_path: Path, cli_version: list[tuple[int, ...] | None]
 ) -> None:
@@ -262,6 +322,8 @@ async def test_terminating_a_session_removes_its_hook_folders(
     runtime = _runtime(tmp_path)
     session, hooks = await _hooked_session(plugin, runtime)
 
+    # Whatever its latest launch recorded.
+    session.transport_state.clear()
     await plugin.terminate_session(runtime, session)
 
     assert not hooks.exists()
@@ -299,9 +361,28 @@ def test_reads_the_version_of_the_claude_an_ssh_pane_starts(
     target = MagicMock()
     target.build_remote_exec_args.return_value = ["ssh", "host"]
     monkeypatch.setattr(
-        approval_hook.subprocess,
+        version_mod.subprocess,
         "run",
         lambda *a, **kw: subprocess.CompletedProcess(a[0], code, stdout, b""),
     )
 
-    assert approval_hook.remote_cli_version(target, "claude", "/srv", {}) == version
+    assert (
+        version_mod.probe_remote_claude_cli_version(target, "claude", "/srv", {})
+        == version
+    )
+
+
+def test_an_ssh_host_too_slow_to_name_its_version_names_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def hang(*args: object, **kwargs: object) -> None:
+        raise subprocess.TimeoutExpired("ssh", 1)
+
+    target = MagicMock()
+    target.build_remote_exec_args.return_value = ["ssh", "host"]
+    monkeypatch.setattr(version_mod.subprocess, "run", hang)
+
+    assert (
+        version_mod.probe_remote_claude_cli_version(target, "claude", "/srv", {})
+        is None
+    )

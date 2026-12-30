@@ -12,18 +12,16 @@ Each launch gets a folder of its own, so nothing left of an earlier one is read.
 
 import json
 import posixpath
-import re
 import secrets
 import shlex
-import subprocess
-from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
 from waypoint.backends import transcript_fs_remote_script as host_fs
-from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.workspace_preview import PRIVATE_FOLDER
 
+# The session's ``transport_state`` entry naming the launch's hook folder.
+HOOK_STATE_KEY = "approval_hook"
 # The folders of a launch.
 PLUGIN_FOLDER = "plugin"
 REQUESTS_FOLDER = "requests"
@@ -38,9 +36,6 @@ HOOK_TIMEOUT_SECONDS = 10
 PLUGIN_ARG = "--plugin-dir"
 # The folder the sessions' hooks sit in, under Waypoint's private one.
 _HOOKS_FOLDER = "claude-hook"
-# The line ``claude --version`` prints, possibly among a login shell's own.
-_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)\s*\(Claude Code\)")
-_PROBE_TIMEOUT_SECONDS = 20.0
 _PLUGIN = {
     "name": "waypoint-approvals",
     "version": "1.0.0",
@@ -106,7 +101,7 @@ def remote_root(home: str, session_id: str) -> str:
     return posixpath.join(home, ".waypoint", PRIVATE_FOLDER, _HOOKS_FOLDER, session_id)
 
 
-def plugin_files(folder: str) -> Mapping[str, str]:
+def plugin_files(folder: str) -> dict[str, str]:
     """A launch's folder: the plugin, filing its requests beside it."""
     command = hook_command(posixpath.join(folder, REQUESTS_FOLDER))
     hooks = {
@@ -139,31 +134,5 @@ def install(host: HookHost, root: str) -> LaunchHook:
     """
     name = secrets.token_hex(8)
     folder = posixpath.join(root, name)
-    host.replace_tree(root, name, dict(plugin_files(folder)))
+    host.replace_tree(root, name, plugin_files(folder))
     return LaunchHook(folder, posixpath.join(folder, PLUGIN_FOLDER))
-
-
-def remote_cli_version(
-    launch_target: SshLaunchTargetConfig,
-    executable: str,
-    cwd: str | None,
-    env: dict[str, str],
-) -> tuple[int, ...] | None:
-    """The version of the ``claude`` an SSH pane would start, asked the way the
-    pane starts it; None when it can't be read. Blocking."""
-    argv = launch_target.build_remote_exec_args(
-        [executable, "--version"], cwd, extra_env=env
-    )
-    try:
-        done = subprocess.run(
-            argv,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=_PROBE_TIMEOUT_SECONDS,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    found = _VERSION_RE.search(done.stdout.decode(errors="replace"))
-    if done.returncode != 0 or found is None:
-        return None
-    return tuple(int(part) for part in found.groups())

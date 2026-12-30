@@ -7,10 +7,10 @@ it either rejects the flag or silently downgrades. This module probes the
 local ``claude --version`` output, with a short TTL cache so repeated
 model-list requests don't re-spawn the binary.
 
-Version detection over SSH is out of scope: every function here accepts an
-optional launch target and returns ``None`` (unknown) whenever one is given,
-without touching the network. Callers should treat ``None`` as "assume
-latest".
+The cached probes leave SSH out: given a launch target they return ``None``
+(unknown) without touching the network, and callers should treat ``None`` as
+"assume latest". ``probe_remote_claude_cli_version`` asks an SSH host, for a
+launch that must know before it passes a flag an older CLI rejects.
 """
 
 import re
@@ -31,6 +31,9 @@ _VERSION_CACHE_TTL_SECONDS = 300.0
 _VERSION_STRING_CACHE: dict[str, tuple[float, str | None]] = {}
 
 _VERSION_SEGMENT_RE = re.compile(r"\d+(?:\.\d+)+")
+# The line ``claude --version`` prints, possibly among a login shell's own.
+_VERSION_LINE_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)\s*\(Claude Code\)")
+_REMOTE_PROBE_TIMEOUT_SECONDS = 20.0
 
 
 def _probe_claude_version_string(binary: str) -> str | None:
@@ -106,3 +109,30 @@ def detect_claude_cli_version(
         return tuple(int(part) for part in match.group(0).split("."))
     except ValueError:
         return None
+
+
+def probe_remote_claude_cli_version(
+    launch_target: SshLaunchTargetConfig,
+    executable: str,
+    cwd: str | None,
+    env: dict[str, str],
+) -> tuple[int, ...] | None:
+    """The version of the ``claude`` an SSH pane would start, asked the way the
+    pane starts it; None when it can't be read. Uncached and blocking."""
+    argv = launch_target.build_remote_exec_args(
+        [executable, "--version"], cwd, extra_env=env
+    )
+    try:
+        completed = subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=_REMOTE_PROBE_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = _VERSION_LINE_RE.search(completed.stdout.decode(errors="replace"))
+    if completed.returncode != 0 or found is None:
+        return None
+    return tuple(int(part) for part in found.groups())

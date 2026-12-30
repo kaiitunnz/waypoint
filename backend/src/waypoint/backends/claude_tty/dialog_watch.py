@@ -15,7 +15,6 @@ can't be read may be a dialog too narrow to read.
 """
 
 import asyncio
-import hashlib
 import logging
 import posixpath
 import time
@@ -27,6 +26,7 @@ from waypoint.backends.approvals import open_approval_requests
 from waypoint.backends.claude_code.edit_preview import EDIT_TOOLS, edit_preview
 from waypoint.backends.claude_code.normalize import call_summary, format_approval_text
 from waypoint.backends.claude_tty import pane_dialog
+from waypoint.backends.claude_tty.approval_hook import HOOK_STATE_KEY
 from waypoint.backends.claude_tty.byte_source import Absent, TranscriptTreeReader
 from waypoint.backends.claude_tty.call_match import (
     NEW_FILE_HEADINGS,
@@ -74,8 +74,6 @@ _RESOLVED_CHECK_POLLS = 5
 _REDRAW_POLLS = 2
 # The most of a plan file read; a longer plan counts as unreadable.
 _PLAN_LIMIT = 1024 * 1024
-# The session's ``transport_state`` entry naming the launch's hook folder.
-HOOK_STATE_KEY = "approval_hook"
 # How a card about an edit says its file changed after the diff was made.
 _FILE_CHANGED_NOTE = "Reply not sent: the file has changed since this diff was made"
 _ARROW_DOWN = b"\x1b[B"
@@ -102,6 +100,7 @@ UNCONFIRMED_REPLY_NOTE = "Reply not sent: this request couldn't be confirmed"
 class _DiffBasis(NamedTuple):
     """The file a card's diff was made from."""
 
+    # Its whole path on the session's host.
     path: str
     # A digest of its bytes then; None when it wasn't there.
     digest: str | None
@@ -115,8 +114,8 @@ class PendingTtyApproval:
     approve_number: int
     # None sends Esc.
     decline_number: int | None
-    # Which request this is: ``call:<id>``, ``pane:<digest>`` or
-    # ``plan:<path>:<digest>``.
+    # Which request this is: ``call:<id>``, ``pane:<digest>``,
+    # ``plan:<path>:<digest>[:<call>]`` or ``plan-exit[:<call>]``.
     signature: str
     # The dialog on screen: a digest of it as drawn, or ``plan:<path>``.
     identity: str
@@ -134,6 +133,9 @@ class PendingTtyApproval:
     replying: bool = False
     # The file an edit's diff was made from; None for a card without one.
     basis: _DiffBasis | None = None
+    # What a plan card's text was read from: ``plan:<path>:<digest>`` or
+    # ``plan-exit``. Empty for a tool approval.
+    plan_signature: str = ""
 
 
 class _PlanRead(NamedTuple):
@@ -143,7 +145,7 @@ class _PlanRead(NamedTuple):
     file: str | None
     # The plan's text; None when the file cannot be read whole.
     content: str | None
-    # Names the request a card was raised for; changes with the plan's text.
+    # Names the text a card was raised for, and changes with it.
     signature: str
 
 
@@ -187,8 +189,11 @@ def _same_request(one: PendingCall, other: PendingCall) -> bool:
     )
 
 
-def _digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()[:16]
+def _is_card_call(current: PendingCall | None, shown: PendingCall | None) -> bool:
+    """Whether the call asking now is the one a card showed, or both are none."""
+    if current is None or shown is None:
+        return current is shown
+    return _same_request(current, shown)
 
 
 def _reply_numbers(dialog: pane_dialog.ApprovalDialog) -> tuple[int, int | None]:
@@ -447,8 +452,11 @@ class DialogWatcher:
             match = await self._match(dialog)
             if match is None or not _same_request(match, pending.call):
                 return UNCONFIRMED_REPLY_NOTE
-            if await asyncio.to_thread(self._file_changed, pending):
-                return _FILE_CHANGED_NOTE
+            match await asyncio.to_thread(self._file_changed, pending):
+                case True:
+                    return _FILE_CHANGED_NOTE
+                case None:
+                    return UNCONFIRMED_REPLY_NOTE
         dialog = await self._approval_on_screen(pane)
         if (
             dialog is None
@@ -613,6 +621,7 @@ class DialogWatcher:
         # A resolved call's dialog is gone, so this one asks about another.
         if await asyncio.to_thread(self._calls.is_resolved, call):
             return _DIALOG_CLOSED_NOTE
+        # One that can't be read now says nothing of the card either way.
         if await asyncio.to_thread(self._file_changed, shown.pending):
             return _UPDATED_NOTE
         if call.request_file is None:
@@ -659,9 +668,10 @@ class DialogWatcher:
                 return
 
         call = await self._match(dialog)
+        preview, basis = await asyncio.to_thread(self._diff_of, dialog, call)
+        # After the last read: a reply can land while the host is asked.
         if self._overtaken(entry):
             return
-        preview, basis = await asyncio.to_thread(self._diff_of, dialog, call)
         signature = f"call:{call.key}" if call else f"pane:{dialog.identity}"
         if basis is not None:
             signature += f":{basis.digest}"
@@ -708,9 +718,10 @@ class DialogWatcher:
     ) -> None:
         """Raise the ExitPlanMode dialog as the approval card Chat shows.
 
-        The card's plan is the text of the file the dialog's footer names; a plan
-        that can't be read is left out and the card is unverified. Decline sends
-        Esc, which keeps plan mode.
+        The card's plan is the text of the file the dialog's footer names, and
+        the rest of its input is the call's, which the dialog does not draw: the
+        card is verified only with both. Decline sends Esc, which keeps plan
+        mode.
         """
         dialog = pane_dialog.parse_plan_dialog(snapshot)
         approval = _plan_approve_option(session, dialog) if dialog else None
@@ -722,52 +733,88 @@ class DialogWatcher:
 
         plan = await self._read_plan_of(dialog)
         identity = _plan_identity(dialog, plan.file or dialog.plan_path)
-        call = None
-        if dialog.exit_only:
-            calls = await self._candidates(None)
-            call = match_exit_plan_call(calls, self._answered)
-            plan = plan._replace(signature=f"plan-exit:{call.key if call else ''}")
         shown = self._surfaced
         same_dialog = shown is not None and shown.pending.identity == identity
+        card_open = shown is not None and self._card_open(shown)
         if shown is not None and same_dialog:
-            unchanged = plan.signature == shown.pending.signature
-            if self._card_open(shown):
-                # A failed read is not a changed plan.
-                if unchanged or (plan.content is None and not dialog.exit_only):
+            if card_open:
+                if not await self._plan_card_outdated(dialog, plan, shown):
                     return
-            else:
-                shown.polls_since_reply += 1
-                if shown.polls_since_reply < _REDRAW_POLLS or (
-                    unchanged and shown.polls_since_reply < LOST_REPLY_POLLS
-                ):
-                    return
+            elif not await self._replied_plan_remains(dialog, plan, shown):
+                return
 
-        if not dialog.exit_only and dialog.plan_path is not None:
-            calls = await self._candidates(None)
-            call = match_plan_call(calls, dialog.plan_path, self._answered)
+        call = await self._plan_call(dialog)
         if self._overtaken(entry):
             return
-        tool_input: dict[str, Any] = {"plan": plan.content or ""}
-        if plan_path := call.input.get("planFilePath") if call else plan.file:
-            tool_input["planFilePath"] = plan_path
+        tool_input: dict[str, Any] = dict(call.input) if call else {}
+        tool_input["plan"] = plan.content or ""
+        if call is None and plan.file:
+            tool_input["planFilePath"] = plan.file
 
         option, restore_mode = approval
         pending = PendingTtyApproval(
             tool_name="ExitPlanMode",
             approve_number=option.number,
             decline_number=None,
-            signature=plan.signature,
+            signature=f"{plan.signature}:{call.key}" if call else plan.signature,
             identity=identity,
             call=call,
             is_plan=True,
             restore_mode=restore_mode,
+            plan_signature=plan.signature,
         )
+        if shown is not None and same_dialog and card_open:
+            self._drop_request(shown.pending)  # the same request, read anew
         closing_note = _UPDATED_NOTE if same_dialog else _DIALOG_CLOSED_NOTE
         if await self._register(pending, closing_note):
-            verified = (
-                call is not None if dialog.exit_only else plan.content is not None
+            verified = call is not None and (
+                dialog.exit_only or plan.content is not None
             )
             await self._emit_card(pending, tool_input, verified=verified)
+
+    async def _plan_card_outdated(
+        self, dialog: pane_dialog.PlanDialog, plan: _PlanRead, shown: _Surfaced
+    ) -> bool:
+        """Whether the open card of the plan dialog on screen needs raising
+        again: the plan's text or the call asking changed."""
+        # A failed read is not a changed plan.
+        if plan.content is not None and plan.signature != shown.pending.plan_signature:
+            return True
+        shown.polls += 1
+        if (call := shown.pending.call) is None:
+            # A record written late can still name the call.
+            return (
+                shown.polls <= _REMATCH_POLLS
+                and await self._plan_call(dialog) is not None
+            )
+        if shown.polls % _RESOLVED_CHECK_POLLS:
+            return False
+        current = await self._plan_call(dialog)
+        return self._calls.readable() and not _is_card_call(current, call)
+
+    async def _replied_plan_remains(
+        self, dialog: pane_dialog.PlanDialog, plan: _PlanRead, shown: _Surfaced
+    ) -> bool:
+        """``_replied_dialog_remains`` for a plan dialog."""
+        shown.polls_since_reply += 1
+        if shown.polls_since_reply < _REDRAW_POLLS:
+            return False
+        if (
+            shown.polls_since_reply >= LOST_REPLY_POLLS
+            or plan.signature != shown.pending.plan_signature
+        ):
+            return True
+        return await self._plan_call(dialog) is not None
+
+    async def _plan_call(self, dialog: pane_dialog.PlanDialog) -> PendingCall | None:
+        """The call a plan dialog asks about, when that is certain."""
+        if dialog.exit_only:
+            calls = await self._candidates(None)
+            return match_exit_plan_call(calls, self._answered)
+        if dialog.plan_path is None:
+            return None
+        calls = await self._candidates(None)
+        return match_plan_call(calls, dialog.plan_path, self._answered)
 
     async def _plan_refusal(
         self, session: SessionRecord, pane: str, pending: PendingTtyApproval
@@ -775,20 +822,14 @@ class DialogWatcher:
         dialog = await self._plan_on_screen(pane)
         if dialog is None:
             return STALE_REPLY_NOTE
-        if dialog.exit_only:
-            if pending.call is not None:
-                call = match_exit_plan_call(
-                    await self._candidates(None), self._answered
-                )
-                if call is None or not _same_request(call, pending.call):
-                    return UNCONFIRMED_REPLY_NOTE
-        else:
-            plan = await self._read_plan_of(dialog)
-            if plan.signature != pending.signature:
-                # A plan that can't be read may well be unchanged.
-                return (
-                    UNCONFIRMED_REPLY_NOTE if plan.content is None else STALE_REPLY_NOTE
-                )
+        plan = await self._read_plan_of(dialog)
+        if plan.signature != pending.plan_signature:
+            # A plan that can't be read may well be unchanged.
+            unread = plan.content is None and not dialog.exit_only
+            return UNCONFIRMED_REPLY_NOTE if unread else STALE_REPLY_NOTE
+        # The card carries the call's input, which the dialog does not draw.
+        if not _is_card_call(await self._plan_call(dialog), pending.call):
+            return UNCONFIRMED_REPLY_NOTE
         dialog = await self._plan_on_screen(pane)
         if dialog is None or (
             _plan_identity(dialog, await self._plan_file(dialog) or dialog.plan_path)
@@ -804,6 +845,8 @@ class DialogWatcher:
         return None
 
     async def _read_plan_of(self, dialog: pane_dialog.PlanDialog) -> _PlanRead:
+        if dialog.exit_only:
+            return _PlanRead(None, None, "plan-exit")
         file = await self._plan_file(dialog)
         content = await asyncio.to_thread(self._read_plan, file)
         return _PlanRead(
@@ -816,11 +859,11 @@ class DialogWatcher:
         one. None when it cannot be resolved."""
         shown = dialog.plan_path
         if shown is None or not dialog.path_elided:
-            return self._expanded(shown)
+            # Asks an SSH host for its home the first time.
+            return await asyncio.to_thread(self._expanded, shown)
         if (known := self._plan_path) is not None and known.drawn == shown:
             return known.whole
-        calls = await self._candidates(None)
-        call = match_plan_call(calls, shown, self._answered)
+        call = await self._plan_call(dialog)
         named = call.input.get("planFilePath") if call else None
         if not isinstance(named, str) or not named:
             return None
@@ -889,18 +932,18 @@ class DialogWatcher:
         current = text.replace("\r\n", "\n")
         return (
             edit_preview(call.name, call.input, path, current),
-            _DiffBasis(target, _digest(data)),
+            _DiffBasis(target, pane_dialog.digest(data)),
         )
 
-    def _file_changed(self, pending: PendingTtyApproval) -> bool:
-        """Whether the file behind the card's diff is no longer as it was. A file
-        that can't be read now says nothing either way. Blocking."""
+    def _file_changed(self, pending: PendingTtyApproval) -> bool | None:
+        """Whether the file behind the card's diff is no longer as it was; None
+        when it can't be read now. Blocking."""
         if (basis := pending.basis) is None:
             return False
         data = self._source.read_whole(basis.path, DEFAULT_MAX_FILE_BYTES)
         if data is None:
-            return False
-        current = None if data is Absent.ABSENT else _digest(data)
+            return None
+        current = None if data is Absent.ABSENT else pane_dialog.digest(data)
         return current != basis.digest
 
     # ── cards ──

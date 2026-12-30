@@ -57,6 +57,7 @@ from waypoint.backends.claude_code.threads import (
     local_claude_thread_artifacts,
 )
 from waypoint.backends.transcript_fs_remote import (
+    FileEntry,
     RemoteFolder,
     RemoteMissing,
     RemoteRead,
@@ -252,15 +253,12 @@ class Absent(Enum):
     ABSENT = "absent"
 
 
-ABSENT = Absent.ABSENT
-
-
 @dataclass(frozen=True)
 class FolderListing:
-    """A folder's regular files as ``(name, size, mtime_ns)``, and the host's
-    clock when it was listed."""
+    """A folder's regular files and the host's clock when it was listed."""
 
-    files: list[tuple[str, int, int]]
+    files: list[FileEntry]
+    # Seconds since the epoch, by the host.
     now: float
 
 
@@ -283,7 +281,8 @@ class TranscriptByteSource(Protocol):
 
 
 class TranscriptTreeReader(Protocol):
-    """Reads of the files around a session's transcript. None of them raise."""
+    """Reads of the files around a session's transcript, and removal of those
+    Waypoint filed there. None of them raise."""
 
     def transcript_file(self) -> str | None:
         """The path of the session's transcript, or None when it can't be
@@ -321,7 +320,7 @@ class TranscriptTreeReader(Protocol):
         ...
 
     def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
-        """A whole file's bytes; ``ABSENT`` when there is none; None when it
+        """A whole file's bytes; ``Absent.ABSENT`` when there is none; None when it
         can't be read, is not a regular file or is longer than ``limit``."""
         ...
 
@@ -457,7 +456,7 @@ class LocalTranscriptByteSource:
             files = host_fs.list_folder(os.path.expanduser(path))
         except OSError:
             return None
-        return FolderListing(files or [], time.time())
+        return FolderListing([FileEntry(*f) for f in files or []], time.time())
 
     def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
         target = os.path.expanduser(path)
@@ -469,7 +468,7 @@ class LocalTranscriptByteSource:
             with open(target, "rb") as fh:
                 data = fh.read(limit + 1)
         except FileNotFoundError:
-            return ABSENT
+            return Absent.ABSENT
         except OSError:
             return None
         return data if len(data) <= limit else None
@@ -752,10 +751,7 @@ class RemoteClaudeTranscriptByteSource:
             return FolderListing([], time.time())
         if not isinstance(folder, RemoteFolder):
             return None
-        return FolderListing(
-            [(file.path, file.size, file.mtime_ns) for file in folder.files],
-            folder.now,
-        )
+        return FolderListing(folder.files, folder.now)
 
     def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
         try:
@@ -764,7 +760,7 @@ class RemoteClaudeTranscriptByteSource:
             self._warn_once("tail", "remote file read failed")
             return None
         if isinstance(read, RemoteMissing):
-            return ABSENT
+            return Absent.ABSENT
         if not isinstance(read, RemoteRead) or read.size > limit:
             return None
         return read.data if len(read.data) <= limit else None

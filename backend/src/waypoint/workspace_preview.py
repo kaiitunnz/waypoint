@@ -23,7 +23,7 @@ from typing import Any, Literal, TypedDict
 # The denylist is the single filter knob. By default only VCS internals and
 # SSH key material are hidden; ordinary dotfiles (.env, .gitignore, …) preview
 # fine. Add globs like ".*" to hide all dotfiles, or set the denylist to an
-# explicit empty list to disable filtering entirely.
+# explicit empty list to hide only PRIVATE_FOLDER.
 DEFAULT_WORKSPACE_DENYLIST = [".git", ".ssh"]
 # Waypoint's own private state, such as a session's pending requests: never
 # listed or served, whatever the denylist.

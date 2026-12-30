@@ -175,9 +175,11 @@ _AUTO_MODE_TIP = (
 _OPTION_DETAIL_INDENT = " " * 5
 
 
-def digest(text: str) -> str:
+def digest(data: str | bytes) -> str:
     """A short fingerprint of what was on screen or on disk."""
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+    if isinstance(data, str):
+        data = data.encode()
+    return hashlib.sha256(data).hexdigest()[:16]
 
 
 def _strip_ansi(text: str) -> str:

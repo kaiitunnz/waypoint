@@ -3,7 +3,9 @@ candidates for a dialog. Real files stand in for the session host's."""
 
 import json
 import os
+import threading
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,7 @@ from claude_tty_transcripts import (
     write_subagent,
 )
 from waypoint.backends.claude_tty.approval_hook import REQUEST_LIMIT
+from waypoint.backends.claude_tty.byte_source import Absent, FolderListing
 from waypoint.backends.claude_tty.hook_calls import CombinedCalls, HookCalls
 from waypoint.backends.claude_tty.pending_calls import PendingCall, TranscriptCalls
 
@@ -277,10 +280,33 @@ def test_the_late_request_of_an_answered_record_is_not_asking(tmp_path: Path) ->
     (call,) = host.look()
     host.calls.consume(call)
     append(host.main, result("t1"))
-    host.file("late")
+    host.file("late", at=time.time() - 1)
 
     assert host.look() == []
     assert host.filed() == []
+
+
+@pytest.mark.parametrize("known", ["filed", "recorded"])
+def test_the_same_call_made_after_an_answer_asks_anew(
+    tmp_path: Path, known: str
+) -> None:
+    host = Host(tmp_path)
+    if known == "filed":
+        host.file("a")
+    else:
+        append(host.main, use("t1", "Bash", BASH))
+    (call,) = host.look()
+    host.calls.consume(call)
+    # Its other record never showed up unresolved; the command then runs again.
+    if known == "recorded":
+        append(host.main, result("t1"))
+    else:
+        append(host.main, use("t1", "Bash", BASH), result("t1"))
+    later = datetime.now(UTC) + timedelta(seconds=5)
+    append(host.main, use("t2", "Bash", BASH, msg="msg-2", at=later))
+    host.file("b", at=later.timestamp())
+
+    assert _ids(host.look()) == [("t2", "b.json")]
 
 
 def test_one_answer_spends_one_counterpart(tmp_path: Path) -> None:
@@ -315,3 +341,74 @@ def test_only_a_recorded_call_can_be_resolved(tmp_path: Path) -> None:
     append(host.main, result("t1"))
 
     assert host.calls.is_resolved(paired)
+
+
+@pytest.mark.parametrize("skew", [-3600.0, 3600.0])
+def test_requests_are_aged_by_the_clock_of_the_host_that_filed_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, skew: float
+) -> None:
+    host = Host(tmp_path)
+    now = time.time()
+    host.file("old", at=now - 30)
+    host.file("new", {"command": "ls"}, at=now - 1)
+    list_folder = host.source.list_folder
+
+    def on_a_host_off_by_skew(path: str) -> FolderListing:
+        listing = list_folder(path)
+        assert listing is not None
+        shifted = [
+            f._replace(mtime_ns=f.mtime_ns + int(skew * 1e9)) for f in listing.files
+        ]
+        return FolderListing(shifted, listing.now + skew)
+
+    monkeypatch.setattr(host.source, "list_folder", on_a_host_off_by_skew)
+    host.calls.note_clear(now - 2)
+
+    (call,) = host.look()
+
+    assert host.filed() == ["new.json"]
+    assert call.made_at == pytest.approx(now - 1 + skew, abs=1.0)
+
+
+def test_two_looks_at_once_take_turns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = Host(tmp_path)
+    host.file("a")
+    inside, release = threading.Event(), threading.Event()
+    read_whole, list_folder = host.source.read_whole, host.source.list_folder
+    listed: list[str] = []
+
+    def slow(path: str, limit: int) -> bytes | Absent | None:
+        inside.set()
+        release.wait(10)
+        return read_whole(path, limit)
+
+    def counted(path: str) -> FolderListing | None:
+        listed.append(path)
+        return list_folder(path)
+
+    monkeypatch.setattr(host.source, "read_whole", slow)
+    monkeypatch.setattr(host.source, "list_folder", counted)
+    first = threading.Thread(target=host.hooks.pending, args=(None,))
+    second = threading.Thread(target=host.hooks.pending, args=(None,))
+
+    first.start()
+    assert inside.wait(10)
+    second.start()
+    second.join(0.3)
+    waited, looks = second.is_alive(), len(listed)
+    release.set()
+    first.join(10)
+    second.join(10)
+
+    assert (waited, looks, len(listed)) == (True, 1, 2)
+
+
+def test_a_subagents_request_is_found_by_its_name_too(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    write_subagent(host.main, "a1", "general-purpose", b"", meta={"name": "helper"})
+    host.file("a", agent_id="a1")
+
+    assert len(host.look("helper")) == 1
+    assert host.look("another") == []

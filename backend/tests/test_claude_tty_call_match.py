@@ -934,3 +934,21 @@ def test_the_exit_plan_mode_dialog_is_about_the_newest_plan_without_a_file() -> 
     assert match_exit_plan_call(calls) is calls[2]
     assert match_exit_plan_call(calls, excluded={"new"}) is calls[1]
     assert match_exit_plan_call(calls[:1]) is None
+
+
+def test_plan_calls_asking_for_different_things_name_neither() -> None:
+    path = "/h/.claude/plans/a.md"
+
+    def call(name: str, made_at: float, **tool_input: Any) -> PendingCall:
+        return PendingCall(name, "ExitPlanMode", tool_input, made_at=made_at)
+
+    prompts = [{"tool": "Bash", "prompt": "run tests"}]
+    plain = call("plain", 1.0, planFilePath=path, plan="one")
+    wider = call("wider", 2.0, planFilePath=path, plan="one", allowedPrompts=prompts)
+    # The text is read from the file, so it tells nothing apart.
+    reworded = call("reworded", 3.0, planFilePath=path, plan="two")
+
+    assert match_plan_call([plain, wider], path) is None
+    assert match_plan_call([plain, reworded], path) is reworded
+    bare = [call("a", 1.0), call("b", 2.0, allowedPrompts=prompts)]
+    assert match_exit_plan_call(bare) is None

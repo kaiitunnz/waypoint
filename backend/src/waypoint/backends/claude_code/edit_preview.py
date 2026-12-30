@@ -45,8 +45,6 @@ def edit_preview(
         if tool_name == "Write":
             new = str(tool_input.get("content") or "")
             change_type = "update" if readable and old else "add"
-            if not readable:
-                old = ""
         elif tool_name == "Edit":
             if readable:
                 new = _apply_edit(old, tool_input)

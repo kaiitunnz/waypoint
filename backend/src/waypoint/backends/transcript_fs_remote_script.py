@@ -231,37 +231,32 @@ def _private(path):
 
 
 def remove_tree(path):
-    """Remove ``path`` and everything in it, read-only folders included. A folder
-    that is not there is left so."""
+    """Remove ``path`` and everything in it. A folder that is not there is left
+    so."""
     _private(path)
     if not os.path.isdir(path) or os.path.islink(path):
         return
-    for folder, _, _ in os.walk(path):
-        os.chmod(folder, 0o700)
     shutil.rmtree(path)
 
 
 def replace_tree(root, name, files):
     """Make ``root`` hold the folder ``name`` alone, with ``files`` (relative
     path to text, ``/`` separated) read-only in it. A file ending in ``/`` is an
-    empty folder the owner may write to."""
+    empty folder. Folders stay writable, so a tree holding this one can be
+    removed."""
     _private(root)
     remove_tree(root)
     base = os.path.join(root, name)
     os.makedirs(base, mode=0o700)
-    folders = []
     for relative, text in files.items():
         target = os.path.join(base, *relative.strip("/").split("/"))
         if relative.endswith("/"):
             os.makedirs(target, mode=0o700, exist_ok=True)
             continue
         os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
-        folders.append(os.path.dirname(target))
         handle = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
         with os.fdopen(handle, "w", encoding="utf-8") as out:
             out.write(text)
-    for folder in sorted(folders, key=len, reverse=True):
-        os.chmod(folder, 0o500)
 
 
 def op_list_folder(path):

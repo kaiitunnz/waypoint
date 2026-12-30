@@ -101,15 +101,18 @@ from waypoint.backends.claude_code.threads import (
     local_claude_thread_artifacts,
 )
 from waypoint.backends.claude_code.turn_boundaries import ExpectedInterrupt
-from waypoint.backends.claude_code.version import detect_claude_cli_version
+from waypoint.backends.claude_code.version import (
+    detect_claude_cli_version,
+    probe_remote_claude_cli_version,
+)
 from waypoint.backends.claude_tty import model_dialog, model_picker, pane_dialog
 from waypoint.backends.claude_tty.approval_hook import (
+    HOOK_STATE_KEY,
     PLUGIN_ARG,
     LaunchHook,
     LocalHookHost,
     install,
     local_root,
-    remote_cli_version,
     remote_root,
 )
 from waypoint.backends.claude_tty.byte_source import (
@@ -120,7 +123,6 @@ from waypoint.backends.claude_tty.byte_source import (
     resolve_remote_config_root,
 )
 from waypoint.backends.claude_tty.dialog_watch import (
-    HOOK_STATE_KEY,
     UNCONFIRMED_REPLY_NOTE,
     PendingTtyApproval,
 )
@@ -721,8 +723,6 @@ class ClaudeTtyPlugin:
     ) -> LaunchHook | None:
         """Write the launch's approval hook; None where the CLI can't take one
         or it can't be written, so the launch goes on without."""
-        if not await self._takes_plugins(runtime, launch_target, cwd, launch_env):
-            return None
 
         def write() -> LaunchHook:
             if launch_target is None:
@@ -731,15 +731,18 @@ class ClaudeTtyPlugin:
             fs = RemoteTranscriptFilesystem(launch_target)
             return install(fs, remote_root(fs.expanduser("~"), session_id))
 
-        try:
-            return await asyncio.to_thread(write)
-        except (OSError, TranscriptUnavailableError):
-            log.warning(
-                "could not write the approval hook",
-                extra={"session_id": session_id},
-                exc_info=True,
-            )
-            return None
+        if await self._takes_plugins(runtime, launch_target, cwd, launch_env):
+            try:
+                return await asyncio.to_thread(write)
+            except (OSError, TranscriptUnavailableError):
+                log.warning(
+                    "could not write the approval hook",
+                    extra={"session_id": session_id},
+                    exc_info=True,
+                )
+        # What an earlier launch recorded has no use once this one records none.
+        await self._remove_hooks(runtime, session_id, launch_target)
+        return None
 
     async def _takes_plugins(
         self,
@@ -757,7 +760,7 @@ class ClaudeTtyPlugin:
             )
             return version is None or version >= _PLUGIN_CLI_VERSION
         version = await asyncio.to_thread(
-            remote_cli_version,
+            probe_remote_claude_cli_version,
             launch_target,
             self.remote_executable(launch_target),
             cwd or launch_target.default_cwd,
@@ -768,29 +771,37 @@ class ClaudeTtyPlugin:
     async def _remove_hook(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> None:
-        """Remove every launch's hook folder of a session that had one."""
-        if not session.transport_state.get(HOOK_STATE_KEY):
-            return
-        launch_target = runtime._find_launch_target(session.launch_target_id)
-        if session.launch_target_id and launch_target is None:
-            return
+        """Remove the session's hook folders, whichever of its launches wrote
+        them."""
+        launch_target = None
+        if session.launch_target_id:
+            launch_target = runtime._find_launch_target(session.launch_target_id)
+            if launch_target is None:
+                return
+        await self._remove_hooks(runtime, session.id, launch_target)
 
+    async def _remove_hooks(
+        self,
+        runtime: "SessionRuntime",
+        session_id: str,
+        launch_target: SshLaunchTargetConfig | None,
+    ) -> None:
         def remove() -> None:
             if launch_target is None:
-                root = local_root(runtime.settings.sessions_dir, session.id)
+                root = local_root(runtime.settings.sessions_dir, session_id)
                 LocalHookHost().remove_tree(root)
                 return
             fs = RemoteTranscriptFilesystem(
                 launch_target, timeout_seconds=_REMOVE_TIMEOUT_SECONDS
             )
-            fs.remove_tree(remote_root(fs.expanduser("~"), session.id))
+            fs.remove_tree(remote_root(fs.expanduser("~"), session_id))
 
         try:
             await asyncio.to_thread(remove)
         except (OSError, TranscriptUnavailableError):
             log.warning(
                 "could not remove the approval hook",
-                extra={"session_id": session.id},
+                extra={"session_id": session_id},
                 exc_info=True,
             )
 
@@ -2329,6 +2340,7 @@ def _carried_state(
 
 
 class _PaneLaunch(NamedTuple):
+    # What the pane runs.
     command: list[str]
     # The launch's hook folder; None where it has no hook.
     hook: str | None

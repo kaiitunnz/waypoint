@@ -72,10 +72,12 @@ class CallSource(Protocol):
     ) -> list[PendingCall]:
         """Pending calls a dialog may be asking about, oldest first.
 
-        ``agent`` is the subagent a dialog names, None for the main thread.
-        Empty when they can't all be read, since a partial set could make one
-        call look like the only one. ``excluded`` are names of calls that
-        cannot be asking, which a source may use to tell two records apart.
+        ``agent`` is the subagent a dialog names, None for the main thread. Calls
+        that can't all be read are left out whole, since a partial set could
+        make one look like the only one; a source that still has another to
+        stand on returns that one's and is not ``readable``. ``excluded`` are
+        names of calls that cannot be asking, which a source may use to tell
+        two records apart.
         """
         ...
 
@@ -245,30 +247,15 @@ class TranscriptCalls:
         # A poll and a reply's check can look at once, each from its own thread.
         self._lock = threading.Lock()
 
-    def candidates(
-        self, agent: str | None, excluded: Container[str] = ()
-    ) -> list[PendingCall]:
+    def candidates(self, agent: str | None) -> list[PendingCall]:
+        """The transcripts' pending calls of ``agent``, oldest first; none when
+        they can't all be read."""
         with self._lock:
             calls = self._pending(agent)
         if not calls:
             return []
         home = self._reader.home_dir()
         return [replace(call, home=home) for call in calls]
-
-    def readable(self) -> bool:
-        return True
-
-    def consume(self, call: PendingCall) -> None:
-        return None
-
-    def note_clear(self, at: float) -> None:
-        return None
-
-    def flush(self) -> None:
-        return None
-
-    def discard_requests(self) -> None:
-        return None
 
     def _pending(self, agent: str | None) -> list[PendingCall]:
         if agent is None:

@@ -115,11 +115,13 @@ export function picturesWidth(pictures: readonly { width?: number | null; height
 
 // The smallest thumbnail that stays sharp where it covers `cover` (CSS px) on a screen of `density`
 // device pixels to one. A thumbnail has its picture's shown ratio, and the size asked for is its
-// longest side. A picture of unknown size may be as wide as a thumbnail shows.
+// longest side. A picture of unknown size may be as wide as a thumbnail shows. A square takes the
+// thumbnail's size as that picture's, so it needs one image pixel to a CSS px at least.
 export function thumbnailSize(cover: Size, natural: Size | null, density: number): ThumbnailSize {
   const part = natural ? shownPart(natural) : null;
   const ratio = part ? part.width / part.height : WIDE_RATIO;
-  const longest = density * Math.max(cover.width * Math.max(1, 1 / ratio), cover.height * Math.max(1, ratio));
+  const pixels = part ? density : Math.max(1, density);
+  const longest = pixels * Math.max(cover.width * Math.max(1, 1 / ratio), cover.height * Math.max(1, ratio));
   // Rounding must not take a box that a thumbnail just covers to the next one.
   return THUMBNAIL_SIZES.find((size) => size >= longest - 0.5) ?? 1280;
 }

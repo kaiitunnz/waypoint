@@ -191,6 +191,12 @@ describe("the thumbnail asked for", () => {
     expect(thumbnailSize(size(72, 72), null, 1)).toBe(640);
   });
 
+  it("asks an unknown picture for no less than one image pixel to a CSS px", () => {
+    // A 1280 thumbnail of a 5:1 picture is 256 high and covers a 150 square; a 640 one is 128.
+    expect(thumbnailSize(size(150, 150), null, 0.8)).toBe(1280);
+    expect(thumbnailSize(size(150, 150), size(2000, 400), 0.8)).toBe(640);
+  });
+
   it("is at most the largest there is", () => {
     expect(thumbnailSize(size(600, 600), size(100, 100), 4)).toBe(1280);
   });

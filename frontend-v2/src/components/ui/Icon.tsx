@@ -28,6 +28,9 @@ export type IconName =
   | "stop"
   | "paperclip"
   | "files"
+  | "image"
+  | "image-off"
+  | "expand"
   | "file"
   | "clock"
   | "slash"
@@ -269,6 +272,21 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M8 13.5h8M8 16h5" />
     </>
   ),
+  image: (
+    <>
+      <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+      <circle cx="9" cy="10" r="1.5" />
+      <path d="M4 17l5-4.5 3.5 3 3-2.5 4.5 4" />
+    </>
+  ),
+  "image-off": (
+    <>
+      <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+      <circle cx="9" cy="10" r="1.5" />
+      <path d="M4 17l5-4.5 3.5 3 3-2.5 4.5 4M4 3l16 18" />
+    </>
+  ),
+  expand: <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />,
   fold: <path d="M12 3.5v5M9.5 6L12 8.5 14.5 6M12 20.5v-5M9.5 18L12 15.5 14.5 18M3.5 12h3M10.5 12h3M17.5 12h3" />,
   "expand-all": <path d="M7 9l5-4 5 4M7 15l5 4 5-4" />,
   fullscreen: <path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15" />,

@@ -25,6 +25,8 @@ interface SessionContextValue {
   openPath: ((href: string, options?: { bare?: boolean }) => void) | null;
   // Opens a changed file's diff in the explorer; null as `openPath`.
   openDiff: ((path: string) => void) | null;
+  // The stream's `socketOpens`; absent where no socket feeds the content.
+  socketOpens?: number;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);

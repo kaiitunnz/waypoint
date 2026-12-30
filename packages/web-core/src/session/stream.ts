@@ -29,6 +29,8 @@ export interface StreamState extends TrimState {
   // The latest `/copy` result for the clipboard; `seq` tells a repeat from a standing one.
   clipboard: { text: string; seq: number } | null;
   connection: ConnectionState;
+  // How many times the socket has opened; a picture that could not load is tried again when this moves.
+  socketOpens: number;
   error: string | null;
   // The HTTP status behind `error`, when it came from one.
   errorStatus: number | null;
@@ -52,6 +54,7 @@ export const INITIAL_STREAM_STATE: StreamState = {
   modelNotice: null,
   clipboard: null,
   connection: "connecting",
+  socketOpens: 0,
   error: null,
   errorStatus: null,
   errorCount: 0,
@@ -190,7 +193,7 @@ function apply(state: StreamState, action: StreamAction): StreamState {
         pendingQuestions: mergePendingQuestionSnapshot(state.pendingQuestions, action.snapshot, action.replace),
       };
     case "connection":
-      return { ...state, connection: action.connection };
+      return { ...state, connection: action.connection, socketOpens: state.socketOpens + (action.connection === "open" ? 1 : 0) };
     case "error":
       return {
         ...state,

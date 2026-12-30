@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from waypoint.pictures import (
     THUMBNAIL_SIZES,
@@ -76,6 +76,13 @@ def _kind_for(mime: str) -> AttachmentKind:
     if mime.startswith(_IMAGE_MIME_PREFIX):
         return AttachmentKind.IMAGE
     return AttachmentKind.FILE
+
+
+class PictureSize(NamedTuple):
+    """A picture's size in pixels, as displayed."""
+
+    width: int
+    height: int
 
 
 @dataclass(frozen=True)
@@ -180,12 +187,58 @@ def _stored_name(sidecar: Any) -> str | None:
     return None if path.is_absolute() or ".." in path.parts else name
 
 
+def _is_sidecar(path: Path) -> bool:
+    return path.suffix == ".json" and _ATTACHMENT_ID.fullmatch(path.stem) is not None
+
+
 def _find_sidecar(session_dir: Path, attachment_id: str) -> Path | None:
     name = f"{attachment_id}.json"
     for folder in (session_dir, session_dir / _PICTURES_DIR):
         if (sidecar := folder / name).is_file():
             return sidecar
     return None
+
+
+class _Located(NamedTuple):
+    # The attachment's sidecar.
+    sidecar: Path
+    # What the sidecar holds.
+    recorded: dict[str, Any]
+    # The file the sidecar names, which may be gone.
+    blob: Path
+
+
+def _locate(session_dir: Path, attachment_id: str) -> _Located | None:
+    if not _ATTACHMENT_ID.fullmatch(attachment_id):
+        return None
+    if (sidecar := _find_sidecar(session_dir, attachment_id)) is None:
+        return None
+    recorded = json.loads(sidecar.read_text(encoding="utf-8"))
+    if (stored_name := _stored_name(recorded)) is None:
+        return None
+    return _Located(sidecar, recorded, session_dir / stored_name)
+
+
+def _record_size(located: _Located) -> dict[str, Any]:
+    """What a sidecar holds with the size its picture's header gives, or a null one
+    for a header that gives none, written back to it."""
+    with located.blob.open("rb") as handle:
+        info = read_picture_info(handle)
+    sized = {
+        **located.recorded,
+        "width": info.width if info else None,
+        "height": info.height if info else None,
+    }
+    before = located.sidecar.stat()
+    with replacing(located.sidecar) as partial:
+        partial.write_bytes(json.dumps(sized).encode("utf-8"))
+        # The files list and the sweep read an upload's time off its sidecar.
+        os.utime(partial, ns=(before.st_atime_ns, before.st_mtime_ns))
+    # A delete removes the file before its sidecar: with the file gone, drop what
+    # was just written.
+    if not located.blob.is_file():
+        located.sidecar.unlink(missing_ok=True)
+    return sized
 
 
 def append_attachments(
@@ -338,17 +391,41 @@ class AttachmentStore:
     def resolve(
         self, session_id: str, attachment_id: str
     ) -> tuple[AttachmentSpec, Path] | None:
-        if not _ATTACHMENT_ID.fullmatch(attachment_id):
+        located = _locate(self._session_dir(session_id), attachment_id)
+        if located is None or not located.blob.is_file():
             return None
+        return AttachmentSpec.model_validate(located.recorded), located.blob
+
+    def picture_sizes(
+        self, session_id: str, attachment_ids: Sequence[str], max_reads: int
+    ) -> dict[str, PictureSize]:
+        """The size of each of ``attachment_ids`` that has one. A sidecar without
+        sizes gets them from its picture's header, at most ``max_reads`` in the order
+        given. Blocking."""
         session_dir = self._session_dir(session_id)
-        if (sidecar := _find_sidecar(session_dir, attachment_id)) is None:
-            return None
-        raw = json.loads(sidecar.read_text(encoding="utf-8"))
-        if (stored_name := _stored_name(raw)) is None:
-            return None
-        if not (blob := session_dir / stored_name).is_file():
-            return None
-        return AttachmentSpec.model_validate(raw), blob
+        sizes: dict[str, PictureSize] = {}
+        for attachment_id in dict.fromkeys(attachment_ids):
+            try:
+                if (located := _locate(session_dir, attachment_id)) is None:
+                    continue
+                recorded = located.recorded
+                if "width" not in recorded:
+                    if max_reads <= 0 or not located.blob.is_file():
+                        continue
+                    max_reads -= 1
+                    recorded = _record_size(located)
+            except (OSError, ValueError):
+                log.warning(
+                    "cannot size attachment %s of %s",
+                    attachment_id,
+                    session_id,
+                    exc_info=True,
+                )
+                continue
+            width, height = recorded.get("width"), recorded.get("height")
+            if isinstance(width, int) and isinstance(height, int):
+                sizes[attachment_id] = PictureSize(width, height)
+        return sizes
 
     def cached_thumbnail(
         self, session_id: str, attachment_id: str, size: int
@@ -386,7 +463,7 @@ class AttachmentStore:
             *source.glob("*.json"),
             *source.glob(f"{_PICTURES_DIR}/*.json"),
         ]:
-            if not _ATTACHMENT_ID.fullmatch(sidecar.stem):
+            if not _is_sidecar(sidecar):
                 continue
             try:
                 raw = json.loads(sidecar.read_text(encoding="utf-8"))
@@ -415,7 +492,7 @@ class AttachmentStore:
             return []
         out: list[tuple[AttachmentSpec, float]] = []
         for sidecar in session_dir.glob("*.json"):
-            if not _ATTACHMENT_ID.fullmatch(sidecar.stem):
+            if not _is_sidecar(sidecar):
                 continue
             try:
                 raw = json.loads(sidecar.read_text(encoding="utf-8"))
@@ -674,7 +751,7 @@ class AttachmentStore:
         removed = 0
         for sidecar in session_dir.glob("*.json"):
             attachment_id = sidecar.stem
-            if not _ATTACHMENT_ID.fullmatch(attachment_id) or attachment_id in kept:
+            if not _is_sidecar(sidecar) or attachment_id in kept:
                 continue
             try:
                 if sidecar.stat().st_mtime >= cutoff:
@@ -715,7 +792,10 @@ class AttachmentStore:
         """Remove every file of the session, keeping the pictures its transcript
         shows. Best-effort; never raises."""
         with suppress(OSError):
-            for child in self._session_dir(session_id).iterdir():
+            # Sidecars last, so that one written back meanwhile finds its file gone.
+            for child in sorted(
+                self._session_dir(session_id).iterdir(), key=_is_sidecar
+            ):
                 if child.name == _PICTURES_DIR:
                     continue
                 if child.is_dir():

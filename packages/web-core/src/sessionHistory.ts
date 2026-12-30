@@ -108,10 +108,12 @@ function belongsTo(entry: HistoryEntry, session: SessionRecord): boolean {
 }
 
 function reconcile(entry: HistoryEntry, session: SessionRecord): HistoryEntry {
-  const belongs = belongsTo(entry, session);
   const items = entry.items;
-  const present = items?.some((item) => item.id === session.id) ?? false;
-  if (present && items) {
+  // A view without rows cannot tell whether its total has this session. One that joins or
+  // leaves history changes the list frame's revision, which rereads the total.
+  if (items === null) return entry;
+  const belongs = belongsTo(entry, session);
+  if (items.some((item) => item.id === session.id)) {
     const rest = items.filter((item) => item.id !== session.id);
     if (!belongs) {
       return { ...entry, items: rest, total: entry.total === null ? null : Math.max(0, entry.total - 1) };
@@ -122,13 +124,14 @@ function reconcile(entry: HistoryEntry, session: SessionRecord): HistoryEntry {
   // A session that just exited carries the newest activity, so it lands inside
   // the loaded window; anything older is left for the next revalidation so the
   // loaded prefix stays correctly ordered.
-  const oldest = items && items.length > 0 ? items[items.length - 1].last_event_at : null;
-  const inWindow = items !== null && (!entry.hasMore || (oldest !== null && session.last_event_at >= oldest));
-  if (items !== null && !inWindow) return entry;
+  const oldest = items.length > 0 ? items[items.length - 1].last_event_at : null;
+  if (entry.hasMore && (oldest === null || session.last_event_at < oldest)) return entry;
   return {
     ...entry,
-    items: items === null ? null : [...items, session].sort(byRecency),
-    total: entry.total === null ? null : entry.total + 1,
+    items: [...items, session].sort(byRecency),
+    // Only a view holding every match knows the session is new to it: with more to load,
+    // it may be one the total already has.
+    total: entry.total === null || entry.hasMore ? entry.total : entry.total + 1,
   };
 }
 
@@ -181,6 +184,37 @@ export function clearSessionHistory(host: string): void {
     entries.delete(key);
   }
   emit();
+}
+
+// The store's entry for a view, made on first use.
+export function openHistoryEntry(
+  host: string,
+  query: string,
+  excludeSources: readonly string[],
+  withItems: boolean,
+): string {
+  const key = entryKey(host, query, excludeSources, withItems);
+  if (!entries.has(key)) {
+    entries.set(key, {
+      host,
+      query,
+      excludeSources,
+      withItems,
+      items: null,
+      cursor: null,
+      hasMore: withItems,
+      total: null,
+      revision: null,
+      stale: false,
+      loading: false,
+      error: null,
+    });
+  }
+  return key;
+}
+
+export function readHistoryEntry(key: string): Readonly<HistoryEntry> | undefined {
+  return entries.get(key);
 }
 
 function retain(key: string): void {
@@ -245,7 +279,7 @@ async function settle(
 
 // Refetch from the top, as many rows as are loaded, and swap atomically so a
 // row deleted, revived, or pinned elsewhere never lingers in a later page.
-function revalidate(
+export function revalidate(
   key: string,
   token: string,
   revision: string,
@@ -372,25 +406,9 @@ export function useSessionHistory({
 }: SessionHistoryOptions): SessionHistoryView {
   const trimmed = query.trim();
   const debouncedQuery = useDebouncedValue(trimmed, QUERY_DEBOUNCE_MS);
-  const key = enabled && host && token ? entryKey(host, debouncedQuery, excludeSources, withItems) : null;
-  if (key && !entries.has(key)) {
-    // Seeding the store during render is idempotent and lets the first render
-    // read a stable snapshot instead of a placeholder.
-    entries.set(key, {
-      host,
-      query: debouncedQuery,
-      excludeSources,
-      withItems,
-      items: null,
-      cursor: null,
-      hasMore: withItems,
-      total: null,
-      revision: null,
-      stale: false,
-      loading: false,
-      error: null,
-    });
-  }
+  // Seeding the store during render is idempotent and lets the first render read a
+  // stable snapshot instead of a placeholder.
+  const key = enabled && host && token ? openHistoryEntry(host, debouncedQuery, excludeSources, withItems) : null;
   const entry = useSyncExternalStore(
     subscribe,
     () => (key ? entries.get(key) ?? null : null),

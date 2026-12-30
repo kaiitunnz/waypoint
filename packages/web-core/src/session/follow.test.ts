@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { arrivedUnder, FOLLOW_PX, FOLLOWING, moved, regained, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "./follow";
+import { arrivedUnder, FOLLOW_PX, FOLLOWING, moved, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "./follow";
 
 const away: Follow = { following: false, hold: null };
 // Toggled by a person who was at the end, or who was not.
@@ -51,6 +51,20 @@ describe("scrolled", () => {
   it("follows near the end", () => {
     expect(scrolled(away, 900, FOLLOW_PX - 1).following).toBe(true);
     expect(scrolled(FOLLOWING, 600, FOLLOW_PX).following).toBe(false);
+  });
+});
+
+describe("a resized view", () => {
+  it("follows again where the resize moved it to the end", () => {
+    expect(resized(away, true, 0)).toEqual(FOLLOWING);
+    expect(resized(away, true, 1)).toEqual(FOLLOWING);
+  });
+
+  it("is left as it was short of the end, or where nothing moved", () => {
+    expect(resized(away, true, 2)).toBe(away);
+    // A transcript that fits the view is at its end without having moved, so its opened fold stays held.
+    const held = settled(atEnd, false, 0, 0);
+    expect(resized(held, false, 0)).toBe(held);
   });
 });
 

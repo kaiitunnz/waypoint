@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { arrivedUnder, FOLLOWING, moved, regained, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "@waypoint/web-core/session/follow";
+import { arrivedUnder, FOLLOWING, moved, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "@waypoint/web-core/session/follow";
 import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 
 // How many turns in view are remembered, so one that is replaced or hidden leaves another to hold by.
@@ -21,21 +21,24 @@ interface Anchor {
 
 const offsetIn = (element: Element, edge: number) => element.getBoundingClientRect().top - edge;
 
-// The first part of `turn` that starts in view, else the turn. A turn may be many screens tall, too
+// The first part of a turn in view that starts in view, or null. A turn may be many screens tall, too
 // coarse to keep a place by while it reflows. Marks and icons come and go, and an empty spacer moves as a
 // reply streams in before it, so none is taken.
-function partIn(turn: Element, view: DOMRect): Anchor {
-  const parts = document.createTreeWalker(turn, NodeFilter.SHOW_ELEMENT, (node) => {
-    const part = node as Element;
-    if (part.ariaHidden === "true" || (part.childElementCount === 0 && !part.textContent)) return NodeFilter.FILTER_REJECT;
-    const box = part.getBoundingClientRect();
-    // What has no box of its own, and what the top edge cuts, may hold a part that starts in view.
-    if (box.height === 0) return NodeFilter.FILTER_SKIP;
-    if (box.bottom <= view.top || box.top >= view.bottom) return NodeFilter.FILTER_REJECT;
-    return box.top < view.top ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT;
-  });
-  const element = (parts.nextNode() as Element | null) ?? turn;
-  return { element, offset: offsetIn(element, view.top) };
+function partIn(turns: Anchor[], view: DOMRect): Anchor | null {
+  for (const turn of turns) {
+    const parts = document.createTreeWalker(turn.element, NodeFilter.SHOW_ELEMENT, (node) => {
+      const part = node as Element;
+      if (part.ariaHidden === "true" || (part.childElementCount === 0 && !part.textContent)) return NodeFilter.FILTER_REJECT;
+      const box = part.getBoundingClientRect();
+      // What has no box of its own, and what the top edge cuts, may hold a part that starts in view.
+      if (box.height === 0) return NodeFilter.FILTER_SKIP;
+      if (box.bottom <= view.top || box.top >= view.bottom) return NodeFilter.FILTER_REJECT;
+      return box.top < view.top ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT;
+    });
+    const element = parts.nextNode() as Element | null;
+    if (element) return { element, offset: offsetIn(element, view.top) };
+  }
+  return null;
 }
 
 interface ViewSize {
@@ -75,7 +78,7 @@ type SavedView = CoveredView & Placed & { width: number };
 // A held view goes back by what was in it, as older turns may have landed above. One that follows, or
 // whose anchors were all replaced, keeps its distance from the end, which a page above leaves alone.
 const putBack = (el: Element, view: SavedView) => {
-  if (view.follow.following || !holdBy(el, view.anchors)) el.scrollTop = el.scrollHeight - el.clientHeight - view.gap;
+  if (view.follow.following || !holdThroughResize(el, view)) el.scrollTop = el.scrollHeight - el.clientHeight - view.gap;
 };
 
 interface ScrollOptions {
@@ -142,7 +145,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       anchors.push({ element: rows[index], offset });
     }
     const last = placed.current?.part;
-    const part = last && stayed(last, box) ? last : anchors.length > 0 ? partIn(anchors[0].element, box) : null;
+    const part = last && stayed(last, box) ? last : partIn(anchors, box);
     placed.current = { anchors, part, height: view.scrollHeight, top: view.scrollTop };
   }, []);
 
@@ -278,7 +281,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     if (!el || !node || typeof ResizeObserver === "undefined") return;
     size.current = sizeOf(el);
     const observer = new ResizeObserver(() => {
-      const resized = size.current !== null && resizedFrom(el, size.current);
+      const sizeChanged = size.current !== null && resizedFrom(el, size.current);
       size.current = sizeOf(el);
       if (under.current) return;
       const back = restore.current;
@@ -296,13 +299,14 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       if (follow.current.following) {
         el.scrollTop = el.scrollHeight;
       } else {
-        if (resized && placed.current && holdThroughResize(el, placed.current)) setFollow(moved(follow.current, el.scrollTop));
-        // A view that a resize leaves at its end follows again, as a scroll there would.
-        if (resized && fromEnd(el) <= 1) {
-          setFollow(FOLLOWING);
-          setAway(false);
+        if (sizeChanged && placed.current) {
+          // Whether the resize moved the view itself, before it is put back.
+          const shifted = el.scrollTop !== placed.current.top;
+          if (holdThroughResize(el, placed.current)) setFollow(moved(follow.current, el.scrollTop));
+          setFollow(resized(follow.current, shifted, fromEnd(el)));
         }
         // Held short of the end, content arriving below raises "Jump to latest".
+        if (follow.current.following) setAway(false);
         else if (follow.current.hold) setAway(fromEnd(el) > 1);
       }
       remember();

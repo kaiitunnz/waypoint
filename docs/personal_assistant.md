@@ -139,7 +139,9 @@ In **v1**:
   picking a thread there, stages an inline confirm, since each replaces the
   conversation. Resume thread shows for agents that support thread discovery and
   import.
-- `/new` and `/fork` typed in the message box go to the agent as text.
+- `/new` and `/fork` typed in the chat composer go to the agent as text. The
+  Terminal view's quick compose runs `/new`, which the server refuses for the
+  assistant.
 
 A terminated assistant survives reattach only within the running deployment; a
 redeploy cannot reattach an exited thread, so it demotes that thread to a normal

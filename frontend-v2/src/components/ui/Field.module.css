@@ -52,6 +52,11 @@
   appearance: none;
 }
 
+/* WebKit still draws its own beside Clear. A field without one keeps it. */
+.input.withTrail::-webkit-search-cancel-button {
+  display: none;
+}
+
 .mono {
   font-family: var(--mono);
 }

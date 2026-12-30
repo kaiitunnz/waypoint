@@ -52,6 +52,13 @@ export function forkableMessages(events: EventRecord[], options: ForkOptions | n
   );
 }
 
+// Whether messages before those held can be forked at.
+export function olderForkMessages(events: EventRecord[], options: ForkOptions | null): boolean {
+  const from = options?.messages?.from_sequence;
+  const oldest = events[0];
+  return from !== undefined && oldest !== undefined && oldest.sequence > from;
+}
+
 export interface ForkPoint {
   sequence: number;
   ts: string;

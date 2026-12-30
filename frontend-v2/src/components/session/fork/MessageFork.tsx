@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 import { forkSession } from "@waypoint/web-core/api";
@@ -47,6 +47,13 @@ export function MessageForkProvider({ session, catalog, events, children }: Mess
   const forkable = useMemo(() => forkableMessages(events, options), [events, options]);
   const startable = useMemo(() => new Set(forkStartMessages(options, null, events).map((point) => point.sequence)), [events, options]);
   const forking = useRef(false);
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
 
   const fork = useCallback(
     async (points: ForkPoints | undefined, draft?: string) => {
@@ -55,7 +62,8 @@ export function MessageForkProvider({ session, catalog, events, children }: Mess
       try {
         const made = await forkSession(host, token, session.id, points);
         if (draft !== undefined) draftStore.write(host, made.id, draft);
-        router.push(`/session/${made.id}`);
+        // A person who left the conversation stays where they went.
+        if (open.current) router.push(`/session/${made.id}`);
       } catch (error) {
         reportFailure(error, "Couldn't fork the session");
       } finally {

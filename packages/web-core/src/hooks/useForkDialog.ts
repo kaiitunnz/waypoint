@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { fetchEvents, getForkOptions, isAuthError } from "../api";
+import { olderForkMessages } from "../session/fork";
 import type { EventRecord, ForkOptions } from "../types";
 
 // How many messages one read of the dialog's lists takes.
@@ -19,7 +20,8 @@ export interface ForkSource {
   loaded: Loaded | null;
   failed: string | null;
   retry: () => void;
-  // Reads the messages before those held, unless a read runs; ``null`` while there are none.
+  // Reads the messages before those held, unless a read runs; ``null`` while none of those can
+  // be forked at.
   older: (() => void) | null;
   loadingOlder: boolean;
 }
@@ -58,7 +60,7 @@ export function useForkDialog(host: string, token: string, sessionId: string, on
 
   const oldest = loaded?.events[0]?.sequence;
   const older =
-    loaded?.hasOlder && oldest !== undefined
+    loaded?.hasOlder && oldest !== undefined && olderForkMessages(loaded.events, loaded.options)
       ? () => {
           if (reading) return;
           setReading(true);

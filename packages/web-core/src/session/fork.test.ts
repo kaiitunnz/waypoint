@@ -14,6 +14,7 @@ import {
   forkableMessages,
   isSummarizing,
   keptForkStart,
+  olderForkMessages,
   olderForkStarts,
 } from "./fork";
 import { buildTranscriptItems } from "./transcript";
@@ -150,6 +151,20 @@ describe("the messages a fork can be cut at", () => {
     expect(shown({ ...all, compaction: { at: "2026-01-01T00:00:10Z", ends: false } })).toEqual(["after", "first"]);
     // Older than every message loaded so far.
     expect(forkEndRows(events.slice(2), all).map((row) => row.kind)).toEqual(["message", "compaction"]);
+  });
+});
+
+describe("the messages before those held", () => {
+  const events = [{ ...said("first held"), sequence: 40 }];
+  const from = (sequence: number): ForkOptions => ({ ...all, messages: { from_sequence: sequence, start: true } });
+
+  it("are read only while one of them can be forked at", () => {
+    expect(olderForkMessages(events, from(1))).toBe(true);
+    expect(olderForkMessages(events, from(39))).toBe(true);
+    expect(olderForkMessages(events, from(40))).toBe(false);
+    expect(olderForkMessages(events, from(41))).toBe(false);
+    expect(olderForkMessages(events, none)).toBe(false);
+    expect(olderForkMessages([], all)).toBe(false);
   });
 });
 

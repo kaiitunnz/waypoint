@@ -52,13 +52,15 @@ with "(Recommended)", ignoring case and surrounding whitespace. Where
 decline with `.../cancel-question`. The answer response's `returned_input` is
 text the answer made the agent hand back unsent, else null.
 
-**`approval`** — `{approval_id, tool_name, tool_input, tool_input_truncated, decisions, supports_note, call_verified, tool_use_id, subagent, summary}`.
+**`approval`** — `{approval_id, tool_name, tool_input, tool_input_truncated, decisions, supports_note, call_verified, tool_use_id, subagent, summary, dialog_notes}`.
 `decisions` is the agent's approval vocabulary and `supports_note` says whether
 a note may accompany the decision. Answer with
 `POST /api/sessions/{id}/approve` (`decision`, `text`, `approval_id`).
 `call_verified`, `tool_use_id` and `subagent` are
 [call verification](#call-verification). `summary` is the agent's
 [description of the call](coding_agent_plugins.md#call-summaries), or null.
+`dialog_notes` lists what the agent's prompt says besides the call, such as why
+it asks, or is null.
 
 **`plan`** (on `plan_approval` items) — `{plan_id, text, decisions, supports_note, resolve_via, call_verified, tool_use_id}`.
 `resolve_via` names the endpoint: `approve` answers through
@@ -74,8 +76,8 @@ whether they name the call a reply answers:
 
 | Field | Meaning |
 | --- | --- |
-| `call_verified` | `true`: the item is a pending call consistent with what the screen shows. An approval's `tool_name` and `tool_input` are the call's; a plan's `text` is the content of the plan file the screen names. `false`: the item is not confirmed against a call, and what it shows may be partial or wrong |
-| `tool_use_id` | The matched call's id, where the transcript holds the call; null for a call verified from the permission hook alone |
+| `call_verified` | `true`: the agent itself filed the request, and it is consistent with what the screen shows. An approval's `tool_name` and `tool_input` are the call's; a plan's `text` is the content of the plan file the screen names. `false`: the item is not confirmed, and what it shows may not be what a reply answers |
+| `tool_use_id` | The matched call's id, where the transcript holds the call; else null |
 | `subagent` | The type or name of the Claude subagent asking, when the request is one's |
 
 These fields are `null` on items from a transport that names its calls natively,
@@ -86,11 +88,11 @@ the session's Terminal view.
 For `claude_tty`
 ([matching rules](coding_agent_plugins.md#the-claude_tty-composition)):
 
-- Claude files each permission request with Waypoint as it asks it, so a request
-  can be verified while the transcript does not hold the call yet. A session
-  without that [hook](coding_agent_plugins.md#the-permission-hook) is verified
-  from the transcript alone, which often lacks a main-thread call while its
-  dialog is up.
+- Claude files each permission request with Waypoint as it asks it, and only a
+  filed request is verified. A session without that
+  [hook](coding_agent_plugins.md#the-permission-hook) has no verified item; its
+  requests are decided on the session's page or in the terminal. An item whose
+  call is read from the transcript alone still carries the call's input.
 - Inputs the dialog does not draw, such as a Bash `timeout` or an `Agent`
   prompt, are not compared with the screen.
 - A reply is refused with `400` when the terminal no longer shows the request,

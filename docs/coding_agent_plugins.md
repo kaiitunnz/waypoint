@@ -1087,12 +1087,19 @@ about when that is certain ([call
 verification](pending_asks.md#call-verification)):
 
 - The candidates are the pending calls of the main transcript, or of the named
-  subagent's, together with the requests the permission hook filed. A record and
-  a request of one call count once. A tool approval is verified when those
-  consistent with everything the dialog draws are a single call, or identical
-  calls of one transcript, of which the oldest is named. `tool_input` is that
-  call's whole input.
-- Commands, diffs and new files are compared line by line. A run of whitespace
+  subagent's, together with the requests the [permission
+  hook](#the-permission-hook) filed. A record and a request of one call count
+  once. A dialog names a call when those consistent with everything it draws are
+  a single call, or identical calls of one transcript, of which the oldest is
+  named. The ask then has that call's whole input.
+- A tool approval is verified only when the hook filed the call it names. A
+  transcript record alone names a call without verifying it.
+- An ask also carries, as `dialog_notes`, what the dialog says besides the call:
+  the lines the call is not compared with, such as why Claude asks or that a
+  path resolves through a symlink.
+- Commands, diffs and new files are compared line by line. A line number drawn
+  twice, as Claude draws a line holding a break of its own such as a carriage
+  return, matches nothing. A run of whitespace
   within a line reads as one space, so its length is not compared, nor is a run
   at a line's end or a command line's indentation. Words are joined across
   wrapped rows without a space only where the upper row is filled to the
@@ -1102,21 +1109,24 @@ verification](pending_asks.md#call-verification)):
   on. It matches a call with `dangerouslyDisableSandbox`, and the plain heading
   one without.
 - A plan approval is verified when its text is the content of the plan file the
-  dialog names and its ExitPlanMode call is found: the newest for that file,
-  where all of them ask the same besides the plan's text. The card carries the
-  call's whole input, such as the `allowedPrompts` the dialog does not draw. A
-  footer too long for the pane cuts the path short, which the call completes.
-  Without the call the card is unverified, and has the file's text only where
-  the path is drawn whole; with an unreadable file it has no text. Claude's
-  "Exit plan mode?" dialog, raised when plan mode is left without a plan file,
-  is a plan approval without text, verified by its ExitPlanMode call; approving
-  it returns to `default`.
+  dialog names and the hook filed its ExitPlanMode call: the newest for that
+  file, where all of them ask the same besides the plan's text. The card carries
+  the call's whole input, such as the `allowedPrompts` the dialog does not draw.
+  A footer too long for the pane cuts the path short, which the call completes.
+  Without a call the card has the file's text only where the path is drawn
+  whole, and with an unreadable file it has no text. Claude's "Exit plan mode?"
+  dialog, raised when plan mode is left without a plan file, is a plan approval
+  without text, verified by its filed ExitPlanMode call; approving it returns to
+  `default`.
 - A verified `Edit`, `MultiEdit` or `Write` carries the diff of the change to
   the file as it is on the session's host, and none when the file cannot be read
   whole as text. When the file changes while the card is open, the card is
   raised again, and a reply to the old one is refused.
-- A dialog on a pane too narrow for its heading to be read whole stays
-  unverified.
+- Some dialogs cannot be compared whole and stay unverified: on a pane too
+  narrow for the heading; a request taller than the pane, whose heading scrolls
+  away (on the 120x50 pane of a session, a new file of more than 37 lines, or an
+  edit replacing one line with more than 34); and a `Write` of text with CRLF
+  line endings.
 - A call Waypoint saw answered, by a reply, by its dialog giving way to another,
   or by an empty composer, is not named again. After a request answered while
   unverified, the first look that finds pending calls reading like it and made
@@ -1277,8 +1287,10 @@ The plugin and the requests sit in
 `~/.waypoint/.waypoint-private/claude-hook/<session>/` on an SSH session's host,
 readable by the user alone. A request can hold a command or a file's content.
 The workspace explorer never serves `.waypoint-private`. A launch keeps at most
-16 requests of 2 MiB each; they are removed once answered and when the pane
-stops, and the folder when the session is terminated or deleted. A request that
+16 requests of 2 MiB each. A request is removed once Waypoint sees it answered,
+once a later dialog finds it stale, or when the pane stops, so one a person's
+own hook answers, or one answered while unverified, can stay until then. The
+folder is removed when the session is terminated or deleted. A request that
 cannot be read whole is left out together with the rest, and the transcript
 stands alone. A `PreToolUse` hook that rewrites a call leaves the transcript and
 the request disagreeing, so a dialog that both fit stays unverified.

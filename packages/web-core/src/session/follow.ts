@@ -23,6 +23,19 @@ export function settled(state: Follow, closing: boolean, scrollTop: number, from
   return { following: false, hold: { scrollTop, resumeOnSend: state.hold?.resumeOnSend ?? false } };
 }
 
+// The view's offset and its content's height.
+export interface Extent {
+  top: number;
+  height: number;
+}
+
+// Whether a scroll of a view that follows its end only reports its content's growth: the content is taller than
+// when the view was last placed, and the view has not moved back. A picture can lay out between a move to the end
+// and the scroll event for it, which then finds the view far short of the end, though no person left it.
+export function outgrown(state: Follow, now: Extent, placed: Extent): boolean {
+  return state.following && now.height > placed.height && now.top >= placed.top;
+}
+
 export function scrolled(state: Follow, scrollTop: number, fromEnd: number): Follow {
   // A scroll that leaves the held view where it was put is not the person's.
   if (state.hold?.scrollTop === scrollTop) return state;

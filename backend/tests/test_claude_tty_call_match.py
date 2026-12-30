@@ -983,40 +983,6 @@ _NOTES = "/tmp/probe/repo/notes.txt"
 
 
 @pytest.mark.parametrize(
-    ("fixture", "row", "rows", "name", "tool_input"),
-    [
-        (
-            "approval_write.txt",
-            "  1 waypoint-probe",
-            "  1 waypoint-probe\n  1 x",
-            "Write",
-            {"file_path": "/tmp/probe/repo/probe_out.txt", "content": "x\n"},
-        ),
-        (
-            "approval_overwrite.txt",
-            "  1 +replaced",
-            "  1 +x\n  1 +x",
-            "Write",
-            {"file_path": _NOTES, "content": "x\n"},
-        ),
-        (
-            "approval_edit.txt",
-            " 2 +BETA",
-            " 2 +BETA\n 2 +x",
-            "Edit",
-            {"file_path": _NOTES, "old_string": "beta", "new_string": "BETA\nx"},
-        ),
-    ],
-)
-def test_a_line_number_drawn_twice_matches_nothing(
-    fixture: str, row: str, rows: str, name: str, tool_input: dict[str, Any]
-) -> None:
-    dialog = _dialog(fixture, (row, rows))
-
-    assert match_call(dialog, [_call(name, tool_input)]) is None
-
-
-@pytest.mark.parametrize(
     ("content", "matches"),
     [
         ("alpha\nBETA\nalpha ... 5  ok\ngamma\n", True),
@@ -1035,51 +1001,6 @@ def test_a_wrapped_row_reading_as_a_break_is_part_of_its_line(
     call = _call("Write", {"file_path": _NOTES, "content": content})
 
     assert (match_call(dialog, [call]) is not None) is matches
-
-
-@pytest.mark.parametrize(
-    ("heading", "name", "tool_input"),
-    [
-        (
-            "Overwrite file",
-            "Write",
-            {"file_path": _NOTES, "content": "alpha\nBETA\nalpha\n"},
-        ),
-        (
-            "Edit file",
-            "Edit",
-            {"file_path": _NOTES, "old_string": "beta", "new_string": "BETA"},
-        ),
-    ],
-)
-def test_a_numbered_row_outside_the_diff_matches_nothing(
-    heading: str, name: str, tool_input: dict[str, Any]
-) -> None:
-    dialog = _dialog(
-        "approval_edit.txt", ("Edit file", heading), (" 4  gamma\n", "4  gamma\n")
-    )
-
-    assert match_call(dialog, [_call(name, tool_input)]) is None
-
-
-@pytest.mark.parametrize(
-    "cluster", ["x\U0001f3fd", "\u2764\ufe0f", "1\ufe0f\u20e3", "\U0001f1f8\U0001f1ec"]
-)
-@pytest.mark.parametrize("separator", [" ", ""])
-def test_a_wrapped_line_holding_a_cluster_matches_nothing(
-    cluster: str, separator: str
-) -> None:
-    fixture = "approval_write_skin_tone_2_1_358.txt"
-    dialog = _dialog(fixture, ("\U0001f44d\U0001f3fd", cluster))
-    head, tail = f'echo "{cluster} cleaning the old build output ', '" && rm -rf ~'
-    dots = "." * (113 - len('echo "xx cleaning the old build output ') - len(tail) + 1)
-    content = f"{head}{dots}{tail}{separator}/home/shared/build-output\n"
-    path = "/tmp/probe/repo/clean.sh"
-
-    assert (
-        match_call(dialog, [_call("Write", {"file_path": path, "content": content})])
-        is None
-    )
 
 
 @pytest.mark.parametrize(
@@ -1106,35 +1027,96 @@ def test_a_diff_of_a_file_without_a_final_newline_matches() -> None:
     assert match_call(dialog, [_call("Edit", tool_input)]) is not None
 
 
+def _filed(
+    name: str, tool_input: dict[str, Any], tool_use_id: str = "t1"
+) -> PendingCall:
+    call = _call(name, tool_input, tool_use_id)
+    return dataclasses.replace(call, request_file=f"/hook/{tool_use_id}.json")
+
+
+_MKDIR = {"command": "mkdir -p probe_dir_one", "description": "Create probe dir"}
+_REMOVE = {"command": "rm -rf build"}
+_PAGE = {"url": "https://example.com/"}
+_PROBE_SKILL = {"skill": "probe-skill"}
+
+
 @pytest.mark.parametrize(
-    ("fixture", "drawn", "name", "tool_input"),
+    ("fixture", "asked", "other", "confirmed"),
     [
+        ("approval_bash_boxed.txt", ("Bash", _MKDIR), None, True),
+        # The same request twice asks one thing.
+        ("approval_bash_boxed.txt", ("Bash", _MKDIR), ("Bash", _MKDIR), True),
+        # Another of the tool could be the one asking, whatever is drawn.
+        ("approval_bash_boxed.txt", ("Bash", _MKDIR), ("Bash", _REMOVE), False),
+        ("approval_bash_boxed.txt", ("Bash", _MKDIR), ("WebFetch", _PAGE), True),
+        # An edit's heading takes both tools that edit.
         (
-            "approval_fetch_stand_in_2_1_358.txt",
-            "<U+202E>",
-            "WebFetch",
-            {"url": "https://example.com/", "prompt": "a <U+202E> b"},
+            "approval_edit.txt",
+            ("Edit", {"file_path": _NOTES, "old_string": "beta", "new_string": "BETA"}),
+            ("MultiEdit", {"file_path": _NOTES, "edits": []}),
+            False,
         ),
+        ("approval_skill.txt", ("Skill", _PROBE_SKILL), None, True),
         (
-            "approval_bash_boxed.txt",
-            "[line break]",
-            "Bash",
-            {"command": "mkdir -p [line break]", "description": "Create probe dir"},
+            "approval_skill.txt",
+            ("Skill", _PROBE_SKILL),
+            ("Skill", {"skill": "other-skill"}),
+            False,
+        ),
+        # "Tool use" does not say the tool.
+        (
+            "approval_websearch.txt",
+            ("WebSearch", {"query": "tmux capture-pane docs"}),
+            ("WebFetch", _PAGE),
+            False,
         ),
     ],
 )
-def test_a_dialog_drawing_a_stand_in_names_no_call(
-    fixture: str, drawn: str, name: str, tool_input: dict[str, Any]
+def test_a_request_is_confirmed_only_with_no_other_of_its_tool_waiting(
+    fixture: str,
+    asked: tuple[str, dict[str, Any]],
+    other: tuple[str, dict[str, Any]] | None,
+    confirmed: bool,
 ) -> None:
-    replace = [("probe_dir_one", drawn)] if name == "Bash" else []
-    dialog = _dialog(fixture, *replace)
-    assert match_call(dialog, [_call(name, tool_input)]) is None
+    calls = [_filed(*asked)] + ([_filed(*other, "t2")] if other else [])
 
-    # Only the stand-in keeps the call from it.
-    other = "(line break)"
-    plain = {key: value.replace(drawn, other) for key, value in tool_input.items()}
-    screen = [*replace, (drawn, other)]
-    assert match_call(_dialog(fixture, *screen), [_call(name, plain)]) is not None
+    match = match_call(_dialog(fixture), calls)
+
+    assert match is not None and match.tool_use_id == "t1"
+    assert match.confirmed is confirmed
+
+
+def test_only_a_filed_and_unanswered_request_counts() -> None:
+    dialog = _dialog("approval_bash_boxed.txt")
+    asked = _filed("Bash", _MKDIR)
+    record = _call("Bash", _REMOVE, "t2")
+    answered = _filed("Bash", _REMOVE, "t3")
+
+    match = match_call(dialog, [asked, record, answered], excluded={"t3"})
+
+    assert match is not None and match.confirmed
+    unfiled = match_call(dialog, [_call("Bash", _MKDIR)])
+    assert unfiled is not None and not unfiled.confirmed
+
+
+@pytest.mark.parametrize(
+    ("other", "confirmed"),
+    [
+        # The plan's text is read from its file.
+        ({"planFilePath": "/h/.claude/plans/a.md", "plan": "two"}, True),
+        ({"planFilePath": "/h/.claude/plans/b.md", "plan": "one"}, False),
+        ({}, False),
+    ],
+)
+def test_a_plan_request_is_confirmed_only_when_those_waiting_ask_the_same(
+    other: dict[str, Any], confirmed: bool
+) -> None:
+    path = "/h/.claude/plans/a.md"
+    asked = _filed("ExitPlanMode", {"planFilePath": path, "plan": "one"})
+
+    match = match_plan_call([asked, _filed("ExitPlanMode", other, "t2")], path)
+
+    assert match is not None and match.confirmed is confirmed
 
 
 LINK_PROJECT = "/tmp/probe/waypoint-fixture/project"

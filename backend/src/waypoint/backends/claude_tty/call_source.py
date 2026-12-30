@@ -3,10 +3,11 @@
 :class:`CombinedCalls` reads the transcripts' pending calls and the permission
 hook's filed requests as one set of candidates, and ``call_match`` names a call
 only when every candidate the dialog fits is the same call. Only a filed request
-confirms the ask it is named for (:attr:`PendingCall.filed`): the transcripts
-can name a call, disagree with a request, give it its id and tell that it was
-answered. The hook's folder is the session user's to write, as its transcripts
-are: a forged request beside the real one makes the two disagree.
+can confirm the ask it is named for (:attr:`PendingCall.filed`), and only where
+no other of its tool waits: the transcripts can name a call, give a request its
+id and tell that it was answered. The hook's folder is the session user's to
+write, as its transcripts are: a forged request beside the real one makes two
+wait.
 """
 
 import threading
@@ -26,15 +27,16 @@ _ANSWERED_LIMIT = 16
 class CallSource(Protocol):
     """The candidates of a session's dialogs. No method raises.
 
-    Four things are relied on of the calls a source returns. Their
-    ``request_file`` is set for a request the agent itself filed, and only such a
-    call confirms an ask. Their ``transcript`` groups calls that prompt in submission order: of identical
-    calls of one transcript the oldest is named. Their ``home`` is set wherever a
-    dialog may print the call's path under ``~``. Their ``made_at`` says when
-    Claude made them, by the session host's clock: after a request answered
-    unnamed, only calls made before the answer, as ``host_now`` told it, are
-    excluded, and one without ``made_at`` counts as made before it, so a source
-    that leaves it unset has every similar call excluded.
+    What is relied on of the calls a source returns. ``request_file`` is set for
+    a request the agent itself filed, and only such a call can confirm an ask;
+    every filed request waiting is returned, or none, since one left out could
+    let its rival be confirmed. ``transcript`` groups calls that prompt in
+    submission order: of identical calls of one transcript the oldest is named.
+    ``home`` is set wherever a dialog may print the call's path under ``~``.
+    ``made_at`` says when Claude made them, by the session host's clock: after a
+    request answered unnamed, only calls made before the answer, as ``host_now``
+    told it, are excluded, and one without ``made_at`` counts as made before it,
+    so a source that leaves it unset has every similar call excluded.
     """
 
     def candidates(

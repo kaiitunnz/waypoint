@@ -181,9 +181,7 @@ _OPTION_DETAIL_INDENT = " " * 5
 _ZERO_WIDTH_CATEGORIES = frozenset({"Mn", "Me", "Cf"})
 # The skin tones an emoji takes.
 _EMOJI_MODIFIERS = range(0x1F3FB, 0x1F400)
-# What makes the characters around it one cluster, drawn at a width of its own:
-# the joiner, the variation selectors, the keycap mark and a flag's halves.
-_CLUSTER_RE = re.compile("[\u200d\u20e3\ufe0e\ufe0f\U0001f1e6-\U0001f1ff]")
+_ZERO_WIDTH_JOINER = "\u200d"
 # The columns a dialog can leave clear at the right where it wraps prose.
 _PROSE_MARGIN = 4
 
@@ -258,35 +256,28 @@ def unboxed(line: str) -> str:
     return re.sub(r"^\s*│", "", line)
 
 
-def measurable(text: str) -> bool:
-    """Whether ``columns`` can tell how wide ``text`` is drawn: not with an emoji
-    cluster, nor with a skin tone that follows no emoji."""
-    return not _CLUSTER_RE.search(text) and all(
-        ord(char) not in _EMOJI_MODIFIERS or unicodedata.category(above) == "So"
-        for above, char in pairwise(f" {text}")
-    )
-
-
 def columns(text: str) -> int:
-    """The terminal columns ``text`` takes, where it is ``measurable``."""
-    return sum(
-        2 if unicodedata.east_asian_width(char) in "WF" else 1
-        for char in text
-        if unicodedata.category(char) not in _ZERO_WIDTH_CATEGORIES
-        and ord(char) not in _EMOJI_MODIFIERS
-    )
+    """The terminal columns ``text`` takes, erring low: a row counted wider than
+    drawn reads as full, and is joined to the next without its space."""
+    total, previous = 0, ""
+    for char in text:
+        category = unicodedata.category(char)
+        # An emoji joined to the one before is drawn as part of it.
+        if not (
+            category in _ZERO_WIDTH_CATEGORIES
+            or ord(char) in _EMOJI_MODIFIERS
+            or (previous == _ZERO_WIDTH_JOINER and category == "So")
+        ):
+            total += 2 if unicodedata.east_asian_width(char) in "WF" else 1
+        previous = char
+    return total
 
 
 def wraps(line: str, below: str, width: int) -> bool:
     """Whether ``below`` may continue ``line`` in a dialog ``width`` columns wide:
-    its first word did not fit. Not where either can't be measured."""
+    its first word did not fit."""
     words = unboxed(below).split()
-    return (
-        bool(words)
-        and measurable(line)
-        and measurable(words[0])
-        and columns(line.rstrip()) + 1 + columns(words[0]) >= width
-    )
+    return bool(words) and columns(line.rstrip()) + 1 + columns(words[0]) >= width
 
 
 def unwrapped(rows: Iterable[str], width: int) -> list[str]:

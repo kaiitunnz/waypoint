@@ -5,8 +5,8 @@ The TUI has no approval channel, so a permission or plan dialog is read off the
 pane. The pane only shows it: the call it asks about is looked up in the
 requests Claude's permission hook filed and in the transcripts
 (``call_source``) and named when ``call_match`` is certain of it. An ask that
-names a call has its full input; ``call_verified`` is true only where that call
-is a filed request. Any other ask carries the pane's reading.
+names a call has its full input; ``call_verified`` is true only where
+``call_match`` confirms it. Any other ask carries the pane's reading.
 
 A request is taken as answered, so that its call is not named again, only on
 evidence that it was: a reply's key, another dialog, or an empty composer. A
@@ -112,7 +112,8 @@ class PendingTtyApproval:
     approve_number: int
     # Which request this is: ``call:<call>[:<file digest>]`` or ``pane:<digest>``,
     # each with ``:<notes digest>`` where it has notes;
-    # ``plan:<path>:<digest>[:<call>]`` or ``plan-exit[:<call>]``.
+    # ``plan:<path>:<digest>[:<call>]`` or ``plan-exit[:<call>]``. ``<call>`` ends
+    # in ``:unconfirmed`` where it is.
     signature: str
     # The dialog on screen: a digest of it as drawn, ``plan:<path>`` or
     # ``plan-exit``.
@@ -186,7 +187,12 @@ def _is_card_call(current: PendingCall | None, shown: PendingCall | None) -> boo
     and a card that was confirmed still is."""
     if current is None or shown is None:
         return current is shown
-    return current.same_request(shown) and (current.filed or not shown.filed)
+    return current.same_request(shown) and (current.confirmed or not shown.confirmed)
+
+
+def _call_part(call: PendingCall) -> str:
+    """What a card's signature says of its call."""
+    return call.key if call.confirmed else f"{call.key}:unconfirmed"
 
 
 def _says_more(current: PendingCall | None, shown: PendingCall | None) -> bool:
@@ -194,7 +200,7 @@ def _says_more(current: PendingCall | None, shown: PendingCall | None) -> bool:
     found by looking again: a call where it had none, or a confirmed one."""
     if current is None:
         return False
-    return shown is None or (current.filed and not shown.filed)
+    return shown is None or (current.confirmed and not shown.confirmed)
 
 
 def _plan_approve_option(
@@ -602,7 +608,7 @@ class DialogWatcher:
         shown.polls += 1
         call = shown.pending.call
         # A request or a record written late can still name or confirm the card.
-        if (call is None or not call.filed) and shown.polls <= _REMATCH_POLLS:
+        if (call is None or not call.confirmed) and shown.polls <= _REMATCH_POLLS:
             if _says_more(await self._match(dialog), call):
                 return _UPDATED_NOTE
         if shown.polls % _RESOLVED_CHECK_POLLS:
@@ -616,12 +622,11 @@ class DialogWatcher:
                 file_changed, self._source, shown.pending.basis, trust_stamp=True
             ):
                 return _UPDATED_NOTE
-        if call is None or not call.filed:
-            # A request filed this late can still confirm the card.
+        if call is None or not call.confirmed:
+            # A late request, or a rival answered, can still confirm the card.
             match = await self._match(dialog)
-            return _UPDATED_NOTE if match is not None and match.filed else None
-        # A request filed since may read the same: the card names its call only
-        # while every candidate that fits the dialog is that call.
+            return _UPDATED_NOTE if match is not None and match.confirmed else None
+        # A request filed since takes the confirmation off the card.
         match = await self._match(dialog)
         if not self._calls.readable():
             return None
@@ -670,7 +675,7 @@ class DialogWatcher:
         if self._overtaken(entry):
             return
         notes = dialog_notes(dialog, call)
-        signature = f"call:{call.key}" if call else f"pane:{dialog.identity}"
+        signature = f"call:{_call_part(call)}" if call else f"pane:{dialog.identity}"
         if basis is not None:
             signature += f":{basis.digest}"
         if notes:
@@ -699,7 +704,7 @@ class DialogWatcher:
             await self._emit_card(
                 pending,
                 tool_input,
-                verified=call is not None and call.filed,
+                verified=call is not None and call.confirmed,
                 subagent=dialog.agent,
                 diff_preview=preview,
                 notes=notes,
@@ -753,7 +758,9 @@ class DialogWatcher:
         pending = PendingTtyApproval(
             tool_name="ExitPlanMode",
             approve_number=option.number,
-            signature=f"{plan.signature}:{call.key}" if call else plan.signature,
+            signature=(
+                f"{plan.signature}:{_call_part(call)}" if call else plan.signature
+            ),
             identity=identity,
             call=call,
             is_plan=True,
@@ -772,7 +779,7 @@ class DialogWatcher:
         if await self._register(pending, closing_note):
             verified = (
                 call is not None
-                and call.filed
+                and call.confirmed
                 and (dialog.exit_only or plan.content is not None)
             )
             await self._emit_card(pending, tool_input, verified=verified)
@@ -789,15 +796,15 @@ class DialogWatcher:
         shown.polls += 1
         call = shown.pending.call
         # A request or a record written late can still name or confirm the card.
-        if (call is None or not call.filed) and shown.polls <= _REMATCH_POLLS:
+        if (call is None or not call.confirmed) and shown.polls <= _REMATCH_POLLS:
             if _says_more(await self._plan_call(dialog), call):
                 return True
         if shown.polls % _RESOLVED_CHECK_POLLS:
             return False
         current = await self._plan_call(dialog)
-        if call is None or not call.filed:
-            # A request filed this late can still confirm the card.
-            return current is not None and current.filed
+        if call is None or not call.confirmed:
+            # A late request, or a rival answered, can still confirm the card.
+            return current is not None and current.confirmed
         return self._calls.readable() and not _is_card_call(current, call)
 
     async def _replied_plan_remains(

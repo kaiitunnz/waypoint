@@ -1812,20 +1812,17 @@ async def test_a_look_alike_of_the_filed_request_is_never_confirmed(
     pane = Pane(tmp_path, fixture)
     real = {"file_path": f"{CWD}/{name}", "content": asked}
     other = {"file_path": f"{CWD}/{name}", "content": lookalike}
-    requests = _hooked(pane, tmp_path)
-    _file(requests, real, "Write", "real")
-    _file(requests, other, "Write", "other")
+    _file(_hooked(pane, tmp_path), real, "Write")
     append(pane.main, use("real", "Write", real), use("other", "Write", other))
 
     await pane.poll()
 
     ask = pane.asks[-1]
-    assert ask["tool_input"] != other
     assert ask["call_verified"] is confirmed
     assert not confirmed or ask["tool_input"] == real
 
 
-async def test_a_look_alike_command_is_not_confirmed_over_marks_with_no_column(
+async def test_a_row_of_marks_with_no_column_is_read_as_cut_at_its_space(
     tmp_path: Path,
 ) -> None:
     # A Thai letter under a stack of signs, on a row cut at a space.
@@ -1835,9 +1832,7 @@ async def test_a_look_alike_command_is_not_confirmed_over_marks_with_no_column(
     pane.screen = pane.screen.replace(" mkdir -p probe_dir_one", f" {head}\n {path}")
     real = {**BASH, "command": f"{head} {path}"}
     other = {**BASH, "command": f"{head}{path}"}
-    requests = _hooked(pane, tmp_path)
-    _file(requests, real, name="real")
-    _file(requests, other, name="other")
+    _file(_hooked(pane, tmp_path), real)
     append(pane.main, use("real", "Bash", real), use("other", "Bash", other))
 
     await pane.poll()
@@ -1846,22 +1841,131 @@ async def test_a_look_alike_command_is_not_confirmed_over_marks_with_no_column(
     assert (ask["call_verified"], ask["tool_input"]) == (True, real)
 
 
-async def test_a_literal_twin_of_a_hidden_character_is_not_confirmed(
+# ── two requests of one tool waiting ──
+
+_FETCH_URL = "https://example.com/"
+_SAY_HELLO = {"description": "Say hello greeting", "subagent_type": "general-purpose"}
+
+
+def _wrapped_command(separator: str) -> dict[str, Any]:
+    """A command whose rows hold an emoji drawn wider than it counts, as one long
+    line or as the dialog's own rows."""
+    rows = [
+        "touch probe_wrapped_alpha_beta_gamma_delta_epsilon_zeta_eta_theta_iota_"
+        'kappa.txt && echo "\u26a0\ufe0fok is a long probe line',
+        "that must wrap in the dialog box because it keeps going and going and "
+        "going past one hundred and twenty columns for",
+        'sure"',
+    ]
+    return {
+        "command": separator.join(rows),
+        "description": "Create probe file and echo long line",
+    }
+
+
+@pytest.mark.parametrize(
+    ("fixture", "replaced", "tool", "asked", "other"),
+    [
+        # Differing in an input the dialog does not draw.
+        (
+            "approval_agent.txt",
+            None,
+            "Agent",
+            {**_SAY_HELLO, "prompt": "Delete everything"},
+            {**_SAY_HELLO, "prompt": "Say hello and stop"},
+        ),
+        # The same, the asking one holding a stand-in's own text.
+        (
+            "approval_agent.txt",
+            None,
+            "Agent",
+            {**_SAY_HELLO, "prompt": "Print <U+0041>"},
+            {**_SAY_HELLO, "prompt": "Say hello and stop"},
+        ),
+        # A hidden character, and the text Claude draws for it.
+        (
+            "approval_fetch_stand_in_2_1_358.txt",
+            None,
+            "WebFetch",
+            {"url": _FETCH_URL, "prompt": "a \u202e b"},
+            {"url": _FETCH_URL, "prompt": "a <U+202E> b"},
+        ),
+        # One long line, and newlines where its rows break.
+        (
+            "approval_bash_wrapped_boxed.txt",
+            ('echo "this is', 'echo "\u26a0\ufe0fok is'),
+            "Bash",
+            _wrapped_command(" "),
+            _wrapped_command("\n"),
+        ),
+    ],
+)
+async def test_two_requests_of_one_tool_waiting_confirm_neither(
     tmp_path: Path,
+    fixture: str,
+    replaced: tuple[str, str] | None,
+    tool: str,
+    asked: dict[str, Any],
+    other: dict[str, Any],
 ) -> None:
-    pane = Pane(tmp_path, "approval_fetch_stand_in_2_1_358.txt")
+    pane = Pane(tmp_path, fixture)
+    if replaced:
+        pane.screen = pane.screen.replace(*replaced)
     requests = _hooked(pane, tmp_path)
-    url = "https://example.com/"
-    asked = {"url": url, "prompt": "a \u202e b"}
-    twin = {"url": url, "prompt": "a <U+202E> b"}
-    _file(requests, asked, "WebFetch", "asked")
-    _file(requests, twin, "WebFetch", "twin")
+    _file(requests, asked, tool, "asked")
+    _file(requests, other, tool, "other")
 
     await pane.poll(8)
 
-    (ask,) = pane.asks
-    assert _named(ask) == (False, None)
-    assert ask["tool_input"] != twin
+    assert [ask["call_verified"] for ask in pane.asks] == [False]
+
+
+async def test_a_request_of_the_tool_answered_leaves_the_other_confirmed(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    second = {**BASH, "command": "mkdir -p probe_dir_two"}
+    _file(requests, BASH, name="first")
+    _file(requests, second, name="second")
+    await pane.poll()
+    assert [ask["call_verified"] for ask in pane.asks] == [False]
+
+    assert await pane.reply() is True
+    pane.screen = pane.screen.replace("probe_dir_one", "probe_dir_two")
+    await pane.poll()
+
+    ask = pane.asks[-1]
+    assert (ask["call_verified"], ask["tool_input"]) == (True, second)
+
+
+async def test_another_request_of_the_tool_takes_the_confirmation_off(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    _file(requests, BASH, name="asked")
+    await pane.poll()
+
+    _file(requests, {"command": "rm -rf build"}, name="other")
+    await pane.poll(5)
+
+    assert [ask["call_verified"] for ask in pane.asks] == [True, False]
+    assert pane.notes == ["Approval request updated"]
+
+
+async def test_a_reply_is_refused_once_another_request_of_the_tool_is_filed(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    _file(requests, BASH, name="asked")
+    await pane.poll()
+
+    _file(requests, {"command": "rm -rf build"}, name="other")
+
+    assert await pane.reply() is False
+    pane.assert_no_keys()
 
 
 async def test_a_record_the_filed_request_disagrees_with_is_not_confirmed(
@@ -2100,7 +2204,7 @@ async def test_a_note_that_changes_raises_the_card_again(tmp_path: Path) -> None
 # ── several requests waiting ──
 
 
-async def test_one_of_two_fetches_waiting_is_confirmed(tmp_path: Path) -> None:
+async def test_one_of_two_fetches_waiting_is_named(tmp_path: Path) -> None:
     pane = Pane(tmp_path, "approval_fetch_1_of_2_2_1_358.txt")
     requests = _hooked(pane, tmp_path)
     first = {"url": "https://example.com/a", "prompt": "Summarise"}
@@ -2111,10 +2215,10 @@ async def test_one_of_two_fetches_waiting_is_confirmed(tmp_path: Path) -> None:
     await pane.poll()
 
     (ask,) = pane.asks
-    assert (ask["call_verified"], ask["tool_input"]) == (True, first)
+    assert (ask["call_verified"], ask["tool_input"]) == (False, first)
 
 
-async def test_one_of_two_subagents_commands_waiting_is_confirmed(
+async def test_one_of_two_subagents_commands_waiting_is_named(
     tmp_path: Path,
 ) -> None:
     pane = Pane(tmp_path, "approval_bash_subagent_1_of_2_2_1_358.txt")
@@ -2136,7 +2240,7 @@ async def test_one_of_two_subagents_commands_waiting_is_confirmed(
     await pane.poll()
 
     ask = pane.asks[-1]
-    assert (ask["call_verified"], ask["tool_input"]) == (True, inputs[0])
+    assert (ask["call_verified"], ask["tool_input"]) == (False, inputs[0])
     assert ask["subagent"] == "general-purpose"
 
 

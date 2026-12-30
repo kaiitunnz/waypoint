@@ -338,7 +338,8 @@ _HINTED_COMMAND = (
 async def test_auto_hint_dialog_surfaces_command_not_tip(recorded: bool) -> None:
     plugin = ClaudeTtyPlugin()
     runtime = _make_runtime(_make_session(), _load("approval_bash_auto_hint.txt"))
-    # An earlier tool can still be running when this dialog appears.
+    # An earlier tool can still be running when this dialog appears. It raised no
+    # dialog of its own, so only the call asking has a filed request.
     calls = _Calls(
         PendingCall("tu-1", "Bash", {"command": "earlier running command"}),
         *(
@@ -358,7 +359,7 @@ async def test_auto_hint_dialog_surfaces_command_not_tip(recorded: bool) -> None
             else []
         ),
     )
-    calls.calls = [_filed(call) for call in calls.calls]
+    calls.calls = [calls.calls[0], *map(_filed, calls.calls[1:])]
     tailer = _make_tailer(plugin, runtime, calls=calls)
     await tailer.dialogs.poll()
     await tailer.dialogs.poll()
@@ -1579,7 +1580,8 @@ async def test_bash_approval_2_1_345_names_its_call() -> None:
     assert meta["call_verified"] is False
     assert meta["tool_use_id"] == "tu-bash"
     assert meta["summary"] == "Create probe_subdir directory in work folder"
-    assert plugin._pending_approvals["sess-1"].signature == "call:tu-bash"
+    signature = plugin._pending_approvals["sess-1"].signature
+    assert signature == "call:tu-bash:unconfirmed"
 
 
 async def test_fetch_approval_2_1_345_names_its_subagent_call() -> None:

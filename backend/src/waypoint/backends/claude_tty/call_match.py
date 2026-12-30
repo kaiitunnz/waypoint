@@ -5,6 +5,10 @@ it agrees, and only one call can be meant. Anything unread or unrecognized
 matches nothing, since a wrong name gets another call approved. An input the
 dialog does not draw is not compared.
 
+A named call is confirmed only where it is a filed request and no other request
+waiting could be the one asking, whether or not that one fits what is drawn: a
+misread dialog then cannot confirm a rival.
+
 Whitespace in commands and file lines is compared run by run: any run counts as
 one space, so its length is not compared, and a run at a line's end is not
 either. Wrapped rows are joined without a space only where the upper row is
@@ -14,7 +18,8 @@ filled to the dialog's edge.
 import json
 import posixpath
 import re
-from collections.abc import Container, Sequence
+from collections.abc import Callable, Container, Sequence
+from dataclasses import replace
 from itertools import dropwhile, takewhile
 from typing import Any, NamedTuple
 from urllib.parse import quote, urlsplit
@@ -26,7 +31,6 @@ from waypoint.backends.claude_tty.pane_dialog import (
     ApprovalDialog,
     columns,
     joined,
-    measurable,
     notebook_path_rows,
     unboxed,
     unwrapped,
@@ -51,9 +55,6 @@ _DIFF_HEADINGS = frozenset({"Overwrite file", "Edit file", "Update file"})
 _RULES_HINT = "/permissions to update rules"
 # What opens the row over an MCP tool's own description.
 _DESCRIPTION_OPENER = "About the "
-# What Claude draws in place of a character it does not print, or of a break
-# inside a line.
-_STAND_IN_RE = re.compile(r"<U\+[0-9A-Fa-f]{4,6}>|\[line break\]")
 # How a notebook dialog words each ``edit_mode``.
 _NOTEBOOK_CHANGES = {
     "replace": "Replace cell contents",
@@ -101,13 +102,38 @@ def match_call(
     ``calls`` are oldest first; ``excluded`` are ids that cannot be asking.
     Identical calls of one transcript prompt in order, so the oldest of them is
     meant. Differing calls, or calls from several transcripts, are ambiguous.
+    The call is ``confirmed`` when the filed requests of the tools the dialog's
+    heading takes all ask the same.
     """
     if not (hits := calls_shown(dialog, calls, excluded)):
         return None
     first = hits[0]
     if not all(call.same_call(first) for call in hits):
         return None
-    return first
+    heading = dialog.heading or ""
+    waiting = [
+        call
+        for call in calls
+        if not call.known_as(excluded) and _heading_takes(heading, call.name)
+    ]
+    return _confirmed_if_alone(first, waiting, _request)
+
+
+def _confirmed_if_alone(
+    call: PendingCall,
+    waiting: Sequence[PendingCall],
+    asks: Callable[[PendingCall], object],
+) -> PendingCall:
+    """``call``, confirmed where it is a filed request and every filed one of
+    ``waiting`` asks the same, as ``asks`` tells."""
+    alone = call.filed and all(
+        asks(other) == asks(call) for other in waiting if other.filed
+    )
+    return replace(call, confirmed=True) if alone else call
+
+
+def _request(call: PendingCall) -> tuple[str | None, str, dict[str, Any]]:
+    return call.transcript, call.name, call.input
 
 
 def calls_shown(
@@ -119,17 +145,8 @@ def calls_shown(
     return [
         call
         for call in calls
-        if not call.known_as(excluded)
-        and not _holds_stand_in(call)
-        and _consistent(dialog, call)
+        if not call.known_as(excluded) and _consistent(dialog, call)
     ]
-
-
-def _holds_stand_in(call: PendingCall) -> bool:
-    """Whether ``call`` holds as text what Claude draws in place of a character or
-    a break it does not print. A dialog drawing that can be another call's, one
-    holding the character itself, so no dialog is taken to show ``call``."""
-    return bool(_STAND_IN_RE.search(json.dumps(call.input, ensure_ascii=False)))
 
 
 def match_plan_call(
@@ -138,12 +155,14 @@ def match_plan_call(
     """The pending ExitPlanMode call for the plan file the dialog names, or None
     when that is not certain: the path could name different files, or its calls
     ask for different things."""
+    plans = _plan_calls(calls, excluded)
     return _newest_alike(
         [
             call
-            for call in _plan_calls(calls, excluded)
+            for call in plans
             if _path_matches([shown_path], str(call.input.get("planFilePath")), call)
-        ]
+        ],
+        plans,
     )
 
 
@@ -152,12 +171,9 @@ def match_exit_plan_call(
 ) -> PendingCall | None:
     """The pending ExitPlanMode call that names no plan file, which is what the
     "Exit plan mode?" dialog asks about, or None when that is not certain."""
+    plans = _plan_calls(calls, excluded)
     return _newest_alike(
-        [
-            call
-            for call in _plan_calls(calls, excluded)
-            if not call.input.get("planFilePath")
-        ]
+        [call for call in plans if not call.input.get("planFilePath")], plans
     )
 
 
@@ -171,32 +187,53 @@ def _plan_calls(
     ]
 
 
-def _newest_alike(calls: Sequence[PendingCall]) -> PendingCall | None:
+def _newest_alike(
+    calls: Sequence[PendingCall], waiting: Sequence[PendingCall]
+) -> PendingCall | None:
     """The newest of plan calls asking the same, or None for none or for calls
-    that differ: plan dialogs come one at a time. The plan's text is read from
-    its file, so it is not compared; the rest is, as the dialog does not draw
-    it."""
+    that differ: plan dialogs come one at a time. It is ``confirmed`` when the
+    filed requests among all the plan calls ``waiting`` ask the same too."""
     if not calls:
         return None
-    first = {**calls[0].input, "plan": None}
-    if any({**call.input, "plan": None} != first for call in calls):
+    if any(_beside_the_plan(call) != _beside_the_plan(calls[0]) for call in calls):
         return None
-    return max(calls, key=lambda call: call.made_at or 0.0)
+    newest = max(calls, key=lambda call: call.made_at or 0.0)
+    return _confirmed_if_alone(newest, waiting, _beside_the_plan)
+
+
+def _beside_the_plan(call: PendingCall) -> dict[str, Any]:
+    """What a plan call asks for besides the plan's text, which is read from its
+    file; the dialog does not draw it."""
+    return {**call.input, "plan": None}
+
+
+def _heading_takes(heading: str, name: str) -> bool:
+    """Whether a dialog under ``heading`` can be of a call of the tool ``name``.
+    "Tool use" does not say the tool."""
+    if heading in ("Bash command", UNSANDBOXED_BASH_HEADING):
+        return name == "Bash"
+    if names := _FILE_HEADINGS.get(heading):
+        return name in names
+    if heading == "Fetch":
+        return name == "WebFetch"
+    if SKILL_HEADING_RE.match(heading):
+        return name == "Skill"
+    return heading == TOOL_USE_HEADING
 
 
 def _consistent(dialog: ApprovalDialog, call: PendingCall) -> bool:
     heading = dialog.heading or ""
-    if heading in ("Bash command", UNSANDBOXED_BASH_HEADING):
-        return call.name == "Bash" and _bash_matches(dialog, call)
-    if names := _FILE_HEADINGS.get(heading):
-        return call.name in names and _file_matches(dialog, heading, call)
+    if not _heading_takes(heading, call.name):
+        return False
+    if heading in _FILE_HEADINGS:
+        return _file_matches(dialog, heading, call)
     if heading == "Fetch":
-        return call.name == "WebFetch" and _fetch_matches(dialog, call)
+        return _fetch_matches(dialog, call)
     if heading == TOOL_USE_HEADING:
         return _tool_use_matches(dialog, call)
     if skill := SKILL_HEADING_RE.match(heading):
-        return call.name == "Skill" and call.input.get("skill") == skill.group(1)
-    return False
+        return call.input.get("skill") == skill.group(1)
+    return _bash_matches(dialog, call)
 
 
 # ── what the dialog says besides the call ──
@@ -312,17 +349,14 @@ def _as_drawn(text: str) -> str:
     return "\n".join([*(_collapse(line).rstrip() for line in lines), _collapse(last)])
 
 
-def _unwrap(rows: list[tuple[str, str]], width: int, margin: int) -> str | None:
-    """The file line drawn over ``rows``, each ``(row, its part of the line)``;
-    None where how full a row is can't be told.
+def _unwrap(rows: list[tuple[str, str]], width: int, margin: int) -> str:
+    """The file line drawn over ``rows``, each ``(row, its part of the line)``.
 
     A row filled to ``margin`` columns short of ``width`` goes straight on into
     the next, as does one a column shorter when a double-width character, which
     did not fit, comes next. A shorter row was cut at a space, which the capture
     trims.
     """
-    if len(rows) > 1 and not all(measurable(row) for row, _ in rows):
-        return None
     drawn, above = "", None
     for row, part in rows:
         if above is not None:
@@ -522,11 +556,7 @@ def _new_file_matches(body: list[str], content: str, width: int, margin: int) ->
             current.append((line, line[gutter:]))
         elif numbered := _NUMBERED_RE.match(line.rstrip()):
             gutter = numbered.end(1) + 1
-            # Claude draws a line holding a break of its own, such as a carriage
-            # return, as a further row under its number.
-            if (number := int(numbered.group(1))) in shown:
-                return False
-            current = shown[number] = [(line, numbered.group(2) or "")]
+            current = shown[int(numbered.group(1))] = [(line, numbered.group(2) or "")]
         elif line.strip():
             return not content.strip()
     lines = content.splitlines() if content.strip() else []
@@ -589,27 +619,11 @@ def _diff_entries(body: list[str]) -> _Diff:
     return _Diff(entries, others)
 
 
-def _misread(diff: _Diff) -> bool:
-    """Whether a diff can't be compared line by line: it draws two rows under one
-    line number of one side, as Claude does for a line holding a break of its
-    own, or a numbered row was not read as one of its lines."""
-    new = [number for number, marker, _ in diff.entries if marker != "-"]
-    old = [number for number, marker, _ in diff.entries if marker == "-"]
-    return (
-        len(set(new)) < len(new)
-        or len(set(old)) < len(old)
-        or any(_NUMBERED_RE.match(line.rstrip()) for line in diff.others)
-    )
-
-
 def _overwrite_matches(body: list[str], content: str, width: int) -> bool:
     """Whether the diff's new side is ``content``: its lines under their numbers,
     and nothing left out where a diff would have shown it."""
     lines = content.splitlines()
-    diff = _diff_entries(body)
-    if _misread(diff):
-        return False
-    entries = diff.entries
+    entries = _diff_entries(body).entries
     new = [entry for entry in entries if entry[1] != "-"]
     if not new:
         return not content.strip()
@@ -626,28 +640,23 @@ def _overwrite_matches(body: list[str], content: str, width: int) -> bool:
     )
 
 
-def _side(entries: list[_DiffEntry], without: str, width: int) -> str | None:
+def _side(entries: list[_DiffEntry], without: str, width: int) -> str:
     """One side of a diff: all its lines but those marked ``without``, each ended
-    by a newline; None where a line can't be read."""
-    drawn = [
-        _unwrap(rows, width, _EDIT_MARGIN)
+    by a newline."""
+    return "".join(
+        _unwrap(rows, width, _EDIT_MARGIN) + "\n"
         for _, marker, rows in entries
         if marker != without
-    ]
-    lines = [line for line in drawn if line is not None]
-    return "".join(f"{line}\n" for line in lines) if len(lines) == len(drawn) else None
+    )
 
 
 def _edits_match(body: list[str], edits: list[Any], width: int) -> bool:
     """Whether making ``edits`` to what the diff removes from gives what it adds,
     line for line, so the diff shows these edits and no other change."""
-    diff = _diff_entries(body)
-    if all(marker == " " for _, marker, _ in diff.entries) or _misread(diff):
+    entries = _diff_entries(body).entries
+    if all(marker == " " for _, marker, _ in entries):
         return False
-    text = _side(diff.entries, "+", width)
-    after = _side(diff.entries, "-", width)
-    if text is None or after is None:
-        return False
+    text = _side(entries, "+", width)
     for edit in edits:
         if not isinstance(edit, dict):
             return False
@@ -663,7 +672,7 @@ def _edits_match(body: list[str], edits: list[Any], width: int) -> bool:
             return False
         text = text.replace(target, _as_drawn(new))
     # What a replacement leaves can hold a run of two spaces, or one at an end.
-    return _as_drawn(text) == after
+    return _as_drawn(text) == _side(entries, "-", width)
 
 
 # ── other tools ──

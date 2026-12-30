@@ -45,6 +45,9 @@ class PendingCall:
     made_at: float | None = None
     # The hook's file for the request, where it filed one.
     request_file: str | None = None
+    # Whether the look that named the call also confirmed it, as ``call_match``
+    # decides.
+    confirmed: bool = False
 
     @property
     def key(self) -> str:
@@ -53,8 +56,8 @@ class PendingCall:
 
     @property
     def filed(self) -> bool:
-        """Whether Claude's hook filed the request. Only a filed one confirms an
-        ask: a transcript record can be of another call than the one asking."""
+        """Whether Claude's hook filed the request. Only a filed one can confirm
+        an ask: a transcript record can be of another call than the one asking."""
         return self.request_file is not None
 
     def known_as(self, ids: Container[str]) -> bool:

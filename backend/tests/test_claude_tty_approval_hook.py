@@ -8,6 +8,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +23,7 @@ from waypoint.backends.claude_tty.approval_hook import (
     PLUGIN_ARG,
     REQUEST_KEEP,
     REQUEST_LIMIT,
+    LocalHookHost,
     hook_command,
 )
 from waypoint.backends.claude_tty.byte_source import LocalTranscriptByteSource
@@ -340,6 +342,31 @@ async def test_deleting_a_session_removes_its_hook_folders(
     await asyncio.gather(*plugin._removals)
 
     assert not hooks.exists()
+
+
+async def test_deleted_sessions_hooks_are_removed_a_few_at_a_time(
+    tmp_path: Path,
+    cli_version: list[tuple[int, ...] | None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plugin, runtime = ClaudeTtyPlugin(), _runtime(tmp_path)
+    session, _ = await _hooked_session(plugin, runtime)
+    release = threading.Event()
+    begun: list[str] = []
+
+    def unanswered(host: LocalHookHost, path: str) -> None:
+        begun.append(path)
+        release.wait(5)
+
+    monkeypatch.setattr(LocalHookHost, "remove_tree", unanswered)
+    for _ in range(5):
+        plugin.on_session_deleted(runtime, session)
+    await asyncio.sleep(0.2)
+    running = len(begun)
+    release.set()
+    await asyncio.gather(*plugin._removals)
+
+    assert (running, len(begun)) == (2, 5)
 
 
 @pytest.mark.parametrize(

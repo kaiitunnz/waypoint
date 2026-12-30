@@ -163,6 +163,9 @@ log = logging.getLogger("waypoint.backends.claude_tty")
 _PLUGIN_CLI_VERSION = (2, 1, 0)
 # How long removing an SSH session's hook folder may take.
 _REMOVE_TIMEOUT_SECONDS = 8.0
+# Deleted sessions' hooks removed at once. A host that doesn't answer holds a
+# thread of the pool every session's reads share.
+_DELETED_REMOVALS_AT_ONCE = 2
 
 # Sentinel distinguishing "argument not passed" from "explicitly set to None"
 # in the control-swap helper, so a caller can clear a flag (effort=None) while
@@ -310,6 +313,7 @@ class ClaudeTtyPlugin:
         self._pending_approvals: dict[str, PendingTtyApproval] = {}
         # Hook removals still running for deleted sessions.
         self._removals: set[asyncio.Task[None]] = set()
+        self._removal_slots = asyncio.Semaphore(_DELETED_REMOVALS_AT_ONCE)
         # Resolver from this transport's own config, used only by the
         # backend=claude_tty rebase hook (the sole path with no runtime handle to
         # read the session's agent config). The per-session tailer/seed/import
@@ -427,8 +431,13 @@ class ClaudeTtyPlugin:
     def on_session_deleted(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> None:
-        # Again, for one an SSH host did not answer for when it was terminated.
-        task = asyncio.create_task(self._remove_hook(runtime, session))
+        # A session that exited on its own was never terminated; for one that
+        # was, this retries an SSH host that did not answer.
+        async def remove() -> None:
+            async with self._removal_slots:
+                await self._remove_hook(runtime, session)
+
+        task = asyncio.create_task(remove())
         self._removals.add(task)
         task.add_done_callback(self._removals.discard)
 

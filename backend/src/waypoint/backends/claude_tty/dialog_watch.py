@@ -479,8 +479,7 @@ class DialogWatcher:
     async def close(self, launch_over: bool) -> None:
         """Close the cards of a tailer that stopped on its own (pane gone,
         session stopped, crash): no dialog it tracked can still be answered.
-        ``launch_over`` is False for a crash, which can leave the pane asking, so
-        its requests stay."""
+        The requests left are removed only when ``launch_over``."""
         if self._runtime.storage.get_session(self._session_id) is None:
             self._plugin._pending_approvals.pop(self._session_id, None)
             return

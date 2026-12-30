@@ -595,16 +595,16 @@ class TranscriptTailer:
         return not info.pane_dead
 
     async def run(self) -> None:
-        launch_over = True
+        # A crash can leave the pane asking.
+        launch_over = False
         try:
             self.dialogs.adopt_open_cards()
             await self._replay_earlier_hops()
             await self._catch_up()
-            await self._loop()
+            launch_over = await self._loop()
             if self._stop_requested:
                 return
         except Exception:
-            launch_over = False
             log.exception(
                 "transcript tailer crashed",
                 extra={"session_id": self._session_id},
@@ -613,14 +613,16 @@ class TranscriptTailer:
         # backend shutdown the next tailer adopts it.
         await self.dialogs.close(launch_over)
 
-    async def _loop(self) -> None:
+    async def _loop(self) -> bool:
+        """Follow the session until its tailer is done, and say whether the
+        launch is over: an errored session's pane may still be asking."""
         while True:
             if self._stop_requested:
                 await self._drain_rest()
-                return
+                return False
             session = self._runtime.storage.get_session(self._session_id)
             if session is None:
-                return
+                return True
 
             # Those who ask during this read wait for the next one.
             settling = len(self._settling)
@@ -646,7 +648,7 @@ class TranscriptTailer:
                 # One final drain in case records landed between the status
                 # check and this point.
                 await self._drain_rest()
-                return
+                return session.status == SessionStatus.EXITED
 
             if self._live is not None:
                 self._registry_elapsed += _POLL_INTERVAL
@@ -677,6 +679,6 @@ class TranscriptTailer:
                         "Claude TUI session exited",
                         status=SessionStatus.EXITED,
                     )
-                    return
+                    return True
 
             await asyncio.sleep(_POLL_INTERVAL)

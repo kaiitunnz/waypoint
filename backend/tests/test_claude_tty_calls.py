@@ -1276,20 +1276,34 @@ async def test_a_late_record_claimed_removes_no_filed_request(tmp_path: Path) ->
     assert filed.exists()
 
 
-@pytest.mark.parametrize("crashed", [True, False])
+@pytest.mark.parametrize(
+    ("status", "removed"),
+    [
+        (SessionStatus.EXITED, True),
+        # An errored session's pane may still be asking, as may a crash's.
+        (SessionStatus.ERROR, False),
+        (None, False),
+    ],
+)
 async def test_only_a_launch_that_is_over_loses_its_requests(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crashed: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: SessionStatus | None,
+    removed: bool,
 ) -> None:
     pane = Pane(tmp_path, "approval_bash_boxed.txt")
     filed = _file(_hooked(pane, tmp_path), BASH)
-    error = RuntimeError("boom") if crashed else None
     for name in ("_replay_earlier_hops", "_catch_up"):
         monkeypatch.setattr(pane.tailer, name, AsyncMock())
-    monkeypatch.setattr(pane.tailer, "_loop", AsyncMock(side_effect=error))
+    if status is None:
+        crash = AsyncMock(side_effect=RuntimeError("boom"))
+        monkeypatch.setattr(pane.tailer, "_loop", crash)
+    else:
+        pane.session.status = status
 
     await pane.tailer.run()
 
-    assert filed.exists() is crashed
+    assert filed.exists() is not removed
 
 
 def _edit_pane(tmp_path: Path, before: bytes) -> tuple[Pane, Path]:

@@ -79,19 +79,24 @@ whether they name the call a reply answers:
 | `subagent` | The type or name of the Claude subagent asking, when the request is one's |
 
 These fields are `null` on items from a transport that names its calls natively,
-so a client gates only screen-read transports on `call_verified`.
+so a client gates only screen-read transports on `call_verified`. The v2 app
+decides a verified item like any other agent's, and sends an unverified one to
+the session's Terminal view.
 
 For `claude_tty`
 ([matching rules](coding_agent_plugins.md#the-claude_tty-composition)):
 
-- A verified tool approval names a pending call that is consistent with
-  everything the dialog draws. Inputs the dialog does not draw, such as a Bash
-  `timeout` or an `Agent` prompt, are not compared
-  ([#646](https://github.com/kaiitunnz/waypoint/issues/646)).
-- Calls of the main thread are often unverified.
-- A reply is refused with `400` when the terminal no longer shows the request or
-  it cannot be confirmed there, and the request on screen is raised as a new
-  item.
+- Claude files each permission request with Waypoint as it asks it, so a request
+  is verified while the transcript does not hold the call yet. A session without
+  that [hook](coding_agent_plugins.md#the-claude_tty-composition) is verified
+  from the transcript alone, which often lacks a main-thread call while its
+  dialog is up.
+- A verified tool approval names a call that is consistent with everything the
+  dialog draws. Inputs the dialog does not draw, such as a Bash `timeout` or an
+  `Agent` prompt, are not compared with the screen.
+- A reply is refused with `400` when the terminal no longer shows the request,
+  it cannot be confirmed there, or the file behind an edit's diff has changed,
+  and the request on screen is raised as a new item.
 
 ## Bounded payloads
 

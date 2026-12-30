@@ -1087,9 +1087,11 @@ about when that is certain ([call
 verification](pending_asks.md#call-verification)):
 
 - The candidates are the pending calls of the main transcript, or of the named
-  subagent's. A tool approval is verified when those consistent with everything
-  the dialog draws are a single call, or identical calls of one transcript, of
-  which the oldest is named. `tool_input` is that call's whole input.
+  subagent's, together with the requests the permission hook filed. A record and
+  a request of one call count once. A tool approval is verified when those
+  consistent with everything the dialog draws are a single call, or identical
+  calls of one transcript, of which the oldest is named. `tool_input` is that
+  call's whole input.
 - Commands, diffs and new files are compared line by line. A run of whitespace
   within a line reads as one space, so its length is not compared, nor is a run
   at a line's end or a command line's indentation. Words are joined across
@@ -1102,18 +1104,48 @@ verification](pending_asks.md#call-verification)):
 - A plan approval is verified when its text is the content of the plan file the
   dialog names. A footer too long for the pane cuts the path short, which the
   pending ExitPlanMode call completes. Without that call, or with an unreadable
-  file, the card has no text.
-- A call Claude has not written to its transcript while the dialog is up, which
-  is common on the main thread, stays unverified. So does a dialog on a pane too
-  narrow for its heading to be read whole.
-- A call Waypoint saw answered, by a reply or by its dialog closing or giving
-  way to another, is not named again. After a request answered while unverified,
-  the first look that finds pending calls reading like it and made before the
-  answer, by their transcript timestamps, excludes those calls, and the request
+  file, the card has no text. Claude's "Exit plan mode?" dialog, raised when
+  plan mode is left without a plan file, is a plan approval without text,
+  verified by its ExitPlanMode call; approving it returns to `default`.
+- A verified `Edit`, `MultiEdit` or `Write` carries the diff of the change to
+  the file as it is on the session's host, and none when the file cannot be read
+  whole as text. When the file changes while the card is open, the card is
+  raised again, and a reply to the old one is refused.
+- A dialog on a pane too narrow for its heading to be read whole stays
+  unverified, as does, without the hook, a call Claude has not written to its
+  transcript while the dialog is up.
+- A call Waypoint saw answered, by a reply, by its dialog giving way to another,
+  or by an empty composer, is not named again. After a request answered while
+  unverified, the first look that finds pending calls reading like it and made
+  before the answer, by their timestamps, excludes those calls, and the request
   is then forgotten.
 
 A reply presses the option's digit only while the pane still shows the request,
 and messages are typed only while the composer is drawn.
+
+#### The permission hook
+
+Every launch of a session loads a plugin named `waypoint-approvals` with
+`--plugin-dir`, which holds a `PermissionRequest` command hook. Claude lists it
+under `/plugin` and `/hooks`. The hook files each request's JSON and prints
+nothing, so it neither decides nor changes the dialog. Claude merges it with the
+person's own hooks, settings files and `--settings`, which Waypoint neither
+reads nor writes. A launch adds it for Claude Code 2.1.0 or newer. An older
+CLI, an SSH host whose `claude --version` cannot be read, and a hook that cannot
+be written leave the session without it, and `disableAllHooks` or a managed-only
+hook policy silences it. Claude reads the hook at startup, and again on
+`/reload-plugins`.
+
+The plugin and the requests sit in
+`<data dir>/sessions/<session>/.waypoint-private/claude-hook/`, or in
+`~/.waypoint/.waypoint-private/claude-hook/<session>/` on an SSH session's host,
+readable by the user alone. A request can hold a command or a file's content.
+The workspace explorer never serves `.waypoint-private`. A launch keeps at most
+16 requests of 2 MiB each; they are removed once answered and when the pane
+stops, and the folder when the session is terminated or deleted. A request that
+cannot be read whole is left out together with the rest, and the transcript
+stands alone. A `PreToolUse` hook that rewrites a call leaves the transcript and
+the request disagreeing, so a dialog that both fit stays unverified.
 
 When Claude's safeguards flag a message, Claude Code either switches models by
 itself or opens a dialog: a "Model switch" popup the first time, and "Session

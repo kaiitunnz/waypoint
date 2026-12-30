@@ -120,8 +120,8 @@ export function squareImageMax(natural: Size | null): Size | null {
   return { width: Math.floor(part.width), height: Math.floor(part.height) };
 }
 
-// The largest width of the line under a sent message's pictures, which holds its caption and time: that
-// of its picture box or grid, in CSS px.
+// The largest width of the line under a sent message's pictures, which holds its caption and time, in
+// CSS px: that of its picture box or grid, and at least CAPTION_LINE_MIN.
 export function captionLineWidth(pictures: readonly { width?: number | null; height?: number | null }[], phone: boolean): number {
   const width = pictures.length === 1 ? pictureBox(pictureSize(pictures[0]), "agent", phone).width : pictureGrid(pictures.length, "agent", phone).width;
   return Math.max(width, CAPTION_LINE_MIN);

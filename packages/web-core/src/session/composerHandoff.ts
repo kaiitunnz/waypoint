@@ -43,7 +43,7 @@ export class ComposerHandoff {
     try {
       return await call();
     } catch (error) {
-      if (mine) this.replacing = null;
+      if (mine && this.replacing === sessionId) this.replacing = null;
       throw error;
     }
   }

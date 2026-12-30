@@ -22,7 +22,7 @@ const authError = () => new AuthError("signed out");
 
 const settled = () => new Promise((done) => setTimeout(done, 0));
 
-// A test that holds a call out passes its own host: the store's busy hosts outlive a test.
+// A test that holds a call out passes its own host: the calls out outlive a test.
 function store(onAuthFailure = vi.fn(), host = "h") {
   return { store: new AssistantStore(host, "t", onAuthFailure), onAuthFailure };
 }
@@ -133,22 +133,94 @@ describe("lifecycle calls", () => {
   });
 });
 
-describe("one lifecycle call at a time", () => {
-  it.each([
-    ["reset", (assistant: AssistantStore) => assistant.reset()],
-    ["attach", (assistant: AssistantStore) => assistant.attach({ backend: "codex", thread_id: "t1" })],
-    ["terminate", (assistant: AssistantStore) => assistant.terminate()],
-    ["reattach", (assistant: AssistantStore) => assistant.reattach()],
-  ] as const)("makes no request for a %s while a reset is out", async (name, second) => {
-    const { store: assistant } = await loaded("a1", `held-${name}`);
-    let answer: (value: AssistantSummary) => void = () => undefined;
-    vi.mocked(resetAssistant).mockReturnValueOnce(new Promise<AssistantSummary>((resolve) => (answer = resolve)));
-    const first = assistant.reset();
-    await expect(second(assistant)).rejects.toThrow("still working on your last change");
-    expect(resetAssistant).toHaveBeenCalledTimes(1);
-    for (const call of [attachAssistant, terminateAssistant, reattachAssistant]) expect(call).not.toHaveBeenCalled();
-    answer(summary("a2"));
-    await expect(first).resolves.toMatchObject({ session_id: "a2" });
+const CALLS = {
+  reset: { request: () => vi.mocked(resetAssistant), make: (assistant: AssistantStore) => assistant.reset() },
+  attach: { request: () => vi.mocked(attachAssistant), make: (assistant: AssistantStore) => assistant.attach({ backend: "codex", thread_id: "t1" }) },
+  terminate: { request: () => vi.mocked(terminateAssistant), make: (assistant: AssistantStore) => assistant.terminate() },
+  reattach: { request: () => vi.mocked(reattachAssistant), make: (assistant: AssistantStore) => assistant.reattach() },
+};
+type Call = keyof typeof CALLS;
+
+// The next request of `call` stays out until answered.
+function hold(call: Call) {
+  let answer: (value: AssistantSummary) => void = () => undefined;
+  CALLS[call].request().mockReturnValueOnce(new Promise<AssistantSummary>((resolve) => (answer = resolve)));
+  return (id = "a1") => answer(summary(id));
+}
+
+const BUSY = "still working on your last change";
+
+describe("lifecycle calls that overlap", () => {
+  it.each<[Call, Call]>([
+    ["reset", "reset"],
+    ["reset", "attach"],
+    ["reset", "reattach"],
+    ["attach", "reset"],
+    ["reattach", "reattach"],
+  ])("makes no second request: a %s is out, then a %s", async (first, second) => {
+    const { store: assistant } = await loaded("a1", `waits-${first}-${second}`);
+    const answer = hold(first);
+    const out = CALLS[first].make(assistant);
+    await expect(CALLS[second].make(assistant)).rejects.toThrow(BUSY);
+    expect(CALLS[second].request()).toHaveBeenCalledTimes(first === second ? 1 : 0);
+    answer();
+    await out;
+  });
+
+  it.each<[Call, Call]>([
+    ["reset", "terminate"],
+    ["attach", "terminate"],
+    ["reattach", "terminate"],
+    ["reattach", "reset"],
+    ["reattach", "attach"],
+    ["terminate", "reset"],
+    ["terminate", "reattach"],
+    ["terminate", "terminate"],
+  ])("goes: a %s is out, then a %s", async (first, second) => {
+    const { store: assistant } = await loaded("a1", `goes-${first}-${second}`);
+    const answer = hold(first);
+    const out = CALLS[first].make(assistant);
+    CALLS[second].request().mockResolvedValueOnce(summary("a1"));
+    await expect(CALLS[second].make(assistant)).resolves.toMatchObject({ session_id: "a1" });
+    answer();
+    await out;
+  });
+
+  it("lets a replacement go once a read names another assistant than the unanswered one started on", async () => {
+    const { store: assistant } = await loaded("a1", "lost");
+    hold("reset");
+    void assistant.reset();
+    vi.mocked(fetchMe).mockResolvedValueOnce(me(summary("a1"))).mockResolvedValueOnce(me(summary("a2")));
+    await assistant.refresh();
+    await expect(assistant.reset()).rejects.toThrow(BUSY);
+    assistant.noteLiveSessions([row("a2")]);
+    await settled();
+    vi.mocked(resetAssistant).mockResolvedValueOnce(summary("a3"));
+    await expect(assistant.reset()).resolves.toMatchObject({ session_id: "a3" });
+  });
+
+  it("lets a page opened again replace what an unanswered call already has", async () => {
+    const { store: first } = await loaded("a1", "lost-and-left");
+    hold("reset");
+    void first.reset();
+    const { store: second } = await loaded("a2", "lost-and-left");
+    vi.mocked(resetAssistant).mockResolvedValueOnce(summary("a3"));
+    await expect(second.reset()).resolves.toMatchObject({ session_id: "a3" });
+  });
+
+  it("is not released by the late answer of a replacement that was already over", async () => {
+    const { store: assistant } = await loaded("a1", "overtaken");
+    const first = hold("reset");
+    const lost = assistant.reset();
+    vi.mocked(fetchMe).mockResolvedValueOnce(me(summary("a2")));
+    await assistant.refresh();
+    const second = hold("reset");
+    const out = assistant.reset();
+    first("a2");
+    await lost;
+    await expect(assistant.reset()).rejects.toThrow(BUSY);
+    second("a3");
+    await out;
   });
 
   it("holds for a page opened again while the call is out", async () => {
@@ -159,7 +231,7 @@ describe("one lifecycle call at a time", () => {
       .mockReturnValueOnce(new Promise<AssistantSummary>((resolve) => (answer = resolve)))
       .mockResolvedValueOnce(summary("a3"));
     const call = first.reset();
-    await expect(second.reset()).rejects.toThrow("still working on your last change");
+    await expect(second.reset()).rejects.toThrow(BUSY);
     expect(resetAssistant).toHaveBeenCalledTimes(1);
     answer(summary("a2"));
     await call;
@@ -175,11 +247,11 @@ describe("one lifecycle call at a time", () => {
     expect(terminateAssistant).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the next call go after a failed one", async () => {
+  it.each<Call>(["reset", "reattach"])("lets the next %s go after a failed one", async (call) => {
     const { store: assistant } = await loaded();
-    vi.mocked(resetAssistant).mockRejectedValueOnce(new Error("launch failed")).mockResolvedValueOnce(summary("a2"));
-    await expect(assistant.reset()).rejects.toThrow("launch failed");
-    await expect(assistant.reset()).resolves.toMatchObject({ session_id: "a2" });
+    CALLS[call].request().mockRejectedValueOnce(new Error("launch failed")).mockResolvedValueOnce(summary("a2"));
+    await expect(CALLS[call].make(assistant)).rejects.toThrow("launch failed");
+    await expect(CALLS[call].make(assistant)).resolves.toMatchObject({ session_id: "a2" });
   });
 });
 

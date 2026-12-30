@@ -15,9 +15,15 @@ const INITIAL: AssistantState = { load: "loading", assistant: null, backends: []
 
 const ASSISTANT_BUSY = "The assistant is still working on your last change.";
 
-// The hosts with a lifecycle call out. It outlives a store, since a page left and opened again makes a new
-// one while the call is still out. The server does not order two, and a second reset leaves a second assistant.
-const busyHosts = new Set<string>();
+// A replacement is a reset or an attach.
+type LifecycleCall = "replacement" | "reattach" | "terminate";
+
+// The calls out on each host. The server does not order two, and a second reset leaves a second assistant, so
+// a replacement waits for a replacement, a reattach for a replacement or a reattach, and a terminate for
+// nothing. An answer can go missing, so a replacement is also over once the server names another assistant
+// than the one it started on. Kept outside the store: a page left and opened again makes a new one.
+const replacements = new Map<string, { from: string | null }>();
+const reattaches = new Set<string>();
 
 export class AssistantStore implements AssistantThreadCalls {
   private state: AssistantState = INITIAL;
@@ -45,6 +51,8 @@ export class AssistantStore implements AssistantThreadCalls {
   };
 
   private set(next: AssistantState) {
+    const replacement = replacements.get(this.host);
+    if (replacement && next.assistant && next.assistant.session_id !== replacement.from) replacements.delete(this.host);
     this.state = next;
     this.listeners.forEach((listener) => listener());
   }
@@ -88,10 +96,13 @@ export class AssistantStore implements AssistantThreadCalls {
   };
 
   // Adopts the summary a lifecycle call returns. An auth failure answers null; any other is thrown, as is a
-  // call made while one is out.
-  private async act(run: () => Promise<AssistantSummary>): Promise<AssistantSummary | null> {
-    if (busyHosts.has(this.host)) throw new Error(ASSISTANT_BUSY);
-    busyHosts.add(this.host);
+  // call that has to wait.
+  private async act(call: LifecycleCall, run: () => Promise<AssistantSummary>): Promise<AssistantSummary | null> {
+    const waits = call !== "terminate" && (replacements.has(this.host) || (call === "reattach" && reattaches.has(this.host)));
+    if (waits) throw new Error(ASSISTANT_BUSY);
+    const replacement = call === "replacement" ? { from: this.state.assistant?.session_id ?? null } : null;
+    if (replacement) replacements.set(this.host, replacement);
+    if (call === "reattach") reattaches.add(this.host);
     try {
       const assistant = await run();
       this.adoptions += 1;
@@ -106,14 +117,15 @@ export class AssistantStore implements AssistantThreadCalls {
       }
       throw error;
     } finally {
-      busyHosts.delete(this.host);
+      if (replacement && replacements.get(this.host) === replacement) replacements.delete(this.host);
+      if (call === "reattach") reattaches.delete(this.host);
     }
   }
 
-  reset = (request: AssistantResetRequest = {}) => this.act(() => resetAssistant(this.host, this.token, request));
-  attach = (request: AssistantAttachRequest) => this.act(() => attachAssistant(this.host, this.token, request));
-  terminate = () => this.act(() => terminateAssistant(this.host, this.token));
-  reattach = () => this.act(() => reattachAssistant(this.host, this.token));
+  reset = (request: AssistantResetRequest = {}) => this.act("replacement", () => resetAssistant(this.host, this.token, request));
+  attach = (request: AssistantAttachRequest) => this.act("replacement", () => attachAssistant(this.host, this.token, request));
+  terminate = () => this.act("terminate", () => terminateAssistant(this.host, this.token));
+  reattach = () => this.act("reattach", () => reattachAssistant(this.host, this.token));
 
   listThreads = async (backend: Backend, accountProfileId: string | null): Promise<AssistantThreadOption[]> => {
     try {

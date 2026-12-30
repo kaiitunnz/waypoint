@@ -81,6 +81,17 @@ describe("ComposerHandoff", () => {
     expect(handoff.wants("s3")).toBe(true);
   });
 
+  it("keeps a later replacement's expectation when an earlier one fails late", async () => {
+    const handoff = new ComposerHandoff();
+    let fail: (error: Error) => void = () => undefined;
+    const lost = handoff.duringReplacement("s1", true, () => new Promise((_, reject) => (fail = reject)));
+    expect(handoff.take("s2", 4)).not.toBeNull();
+    await replaced(handoff, "s2", true);
+    fail(new Error("dropped"));
+    await expect(lost).rejects.toThrow("dropped");
+    expect(handoff.take("s3", 4)).toEqual({ start: 4, end: 4 });
+  });
+
   it("keeps the first call's expectation when a second one fails", async () => {
     const handoff = new ComposerHandoff();
     void handoff.duringReplacement("s1", true, () => new Promise(() => undefined));

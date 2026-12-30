@@ -65,7 +65,8 @@ export function TerminalCompose({
   const { host, token } = useShellData();
   const router = useRouter();
   const pointer = usePointerUI();
-  const [open, setOpen] = useState(false);
+  // Folded, unless the box it replaces had the focus or the person's own clear or switch asks for it.
+  const [open, setOpen] = useState(() => handoff?.wants(sessionId) ?? false);
   const [sending, setSending] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const regionId = useId();

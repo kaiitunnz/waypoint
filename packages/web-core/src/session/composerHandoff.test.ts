@@ -51,6 +51,17 @@ describe("ComposerHandoff", () => {
     expect(handoff.take("s2", 4)).toBeNull();
   });
 
+  it("says whether a box is about to take the focus, without taking it", () => {
+    const handoff = new ComposerHandoff();
+    expect(handoff.wants("s2")).toBe(false);
+    handoff.leave("s1", caret);
+    expect(handoff.wants("s1")).toBe(false);
+    expect(handoff.wants("s2")).toBe(true);
+    expect(handoff.take("s2", 10)).toEqual(caret);
+    handoff.expect("s2", true);
+    expect(handoff.wants("s3")).toBe(true);
+  });
+
   it("keeps the first call's expectation when a second one fails", () => {
     const handoff = new ComposerHandoff();
     handoff.expect("s1", true);

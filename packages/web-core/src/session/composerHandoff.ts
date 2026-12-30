@@ -31,12 +31,17 @@ export class ComposerHandoff {
     };
   }
 
+  // Whether the box of `sessionId` is about to take the focus, so a folded one opens for it.
+  wants(sessionId: string): boolean {
+    return this.held ? this.held.from !== sessionId : this.replacing !== null && this.replacing !== sessionId;
+  }
+
   // Where the box of `sessionId` puts its caret as it takes the focus, or null to leave the focus alone.
   take(sessionId: string, length: number): Caret | null {
     const held = this.held;
+    const replaced = this.wants(sessionId);
     // A box of the same session is not a replacement, as when the view changes.
     this.held = null;
-    const replaced = held ? held.from !== sessionId : this.replacing !== null && this.replacing !== sessionId;
     if (!replaced) return null;
     this.replacing = null;
     return held ? { start: held.start, end: held.end } : { start: length, end: length };

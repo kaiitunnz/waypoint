@@ -120,11 +120,18 @@ describe("sessionDetails", () => {
     expect(row(sessionDetails(session({ source: "attached_tmux" })), "source")?.value).toBe("Attached");
   });
 
-  it("gives the assistant no folder or interface", () => {
+  it("gives the assistant no folder, and its interface", () => {
     const rows = sessionDetails(session({ source: "assistant" }));
     expect(ids(rows)).not.toContain("folder");
-    expect(ids(rows)).not.toContain("interface");
+    expect(ids(rows)).toContain("interface");
     expect(row(rows, "source")?.value).toBe("Assistant");
+  });
+
+  it("takes the thread id the agent resumes by over the record's", () => {
+    const record = session({ source: "assistant", transport_state: { thread_id: "recorded" } });
+    expect(row(sessionDetails(record, { threadId: "native" }), "thread")?.value).toBe("native");
+    expect(row(sessionDetails(record, { threadId: null }), "thread")?.value).toBe("recorded");
+    expect(row(sessionDetails(session({ source: "assistant" }), { threadId: "native" }), "thread")?.value).toBe("native");
   });
 
   it("shows plain words in sans, and ids, paths and the branch as machine strings", () => {

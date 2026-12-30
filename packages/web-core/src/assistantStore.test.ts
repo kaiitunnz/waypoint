@@ -1,0 +1,187 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AuthError, attachAssistant, fetchBackendThreads, fetchMe, reattachAssistant, resetAssistant, terminateAssistant } from "./api";
+import { AssistantStore } from "./assistantStore";
+import type { AssistantSummary, MeResponse, SessionRecord } from "./types";
+
+vi.mock("./api", async (original) => ({
+  ...(await original<typeof import("./api")>()),
+  fetchMe: vi.fn(),
+  resetAssistant: vi.fn(),
+  attachAssistant: vi.fn(),
+  terminateAssistant: vi.fn(),
+  reattachAssistant: vi.fn(),
+  fetchBackendThreads: vi.fn(),
+}));
+
+const summary = (session_id: string, patch: Partial<AssistantSummary> = {}): AssistantSummary =>
+  ({ session_id, backend: "claude_code", transport: "claude_tty", status: "idle", supports_reattach: true, ...patch }) as AssistantSummary;
+const me = (assistant: AssistantSummary | null): MeResponse => ({ assistant, backends: [] }) as unknown as MeResponse;
+const row = (id: string, source: SessionRecord["source"] = "assistant") => ({ id, source });
+const authError = () => new AuthError("signed out");
+
+function store(onAuthFailure = vi.fn()) {
+  return { store: new AssistantStore("h", "t", onAuthFailure), onAuthFailure };
+}
+
+async function loaded(id = "a1") {
+  vi.mocked(fetchMe).mockResolvedValueOnce(me(summary(id)));
+  const made = store();
+  await made.store.load();
+  return made;
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+});
+
+describe("loading", () => {
+  it("is ready with the assistant and the backends", async () => {
+    const { store: assistant } = await loaded();
+    expect(assistant.getState()).toEqual({ load: "ready", assistant: summary("a1"), backends: [] });
+  });
+
+  it("is disabled where the server has none", async () => {
+    vi.mocked(fetchMe).mockResolvedValueOnce(me(null));
+    const { store: assistant } = store();
+    await assistant.load();
+    expect(assistant.getState().load).toBe("disabled");
+  });
+
+  it("fails, and a retry loads again", async () => {
+    vi.mocked(fetchMe).mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce(me(summary("a1")));
+    const { store: assistant, onAuthFailure } = store();
+    const seen: string[] = [];
+    assistant.subscribe(() => seen.push(assistant.getState().load));
+    await assistant.load();
+    expect(assistant.getState().load).toBe("error");
+    await assistant.load();
+    expect(seen).toEqual(["loading", "error", "loading", "ready"]);
+    expect(onAuthFailure).not.toHaveBeenCalled();
+  });
+
+  it("reports an auth failure and shows no error", async () => {
+    vi.mocked(fetchMe).mockRejectedValueOnce(authError());
+    const { store: assistant, onAuthFailure } = store();
+    await assistant.load();
+    expect(onAuthFailure).toHaveBeenCalledOnce();
+    expect(assistant.getState().load).toBe("loading");
+  });
+
+  it("keeps what it shows when a quiet read fails", async () => {
+    const { store: assistant } = await loaded();
+    vi.mocked(fetchMe).mockRejectedValueOnce(new Error("down"));
+    await assistant.refresh();
+    expect(assistant.getState()).toMatchObject({ load: "ready", assistant: { session_id: "a1" } });
+  });
+
+  it("takes the latest of two reads", async () => {
+    let first: (value: MeResponse) => void = () => undefined;
+    vi.mocked(fetchMe)
+      .mockReturnValueOnce(new Promise<MeResponse>((resolve) => (first = resolve)))
+      .mockResolvedValueOnce(me(summary("new")));
+    const { store: assistant } = store();
+    const slow = assistant.load();
+    await assistant.refresh();
+    first(me(summary("old")));
+    await slow;
+    expect(assistant.getState().assistant?.session_id).toBe("new");
+  });
+});
+
+describe("lifecycle calls", () => {
+  it.each([
+    ["reset", () => vi.mocked(resetAssistant), (assistant: AssistantStore) => assistant.reset({ backend: "codex" }), ["h", "t", { backend: "codex" }]],
+    ["attach", () => vi.mocked(attachAssistant), (assistant: AssistantStore) => assistant.attach({ backend: "codex", thread_id: "t1" }), ["h", "t", { backend: "codex", thread_id: "t1" }]],
+    ["terminate", () => vi.mocked(terminateAssistant), (assistant: AssistantStore) => assistant.terminate(), ["h", "t"]],
+    ["reattach", () => vi.mocked(reattachAssistant), (assistant: AssistantStore) => assistant.reattach(), ["h", "t"]],
+  ] as const)("%s adopts the summary it returns", async (_, mocked, call, args) => {
+    const { store: assistant } = await loaded();
+    mocked().mockResolvedValueOnce(summary("a2"));
+    await expect(call(assistant)).resolves.toMatchObject({ session_id: "a2" });
+    expect(mocked()).toHaveBeenCalledWith(...args);
+    expect(assistant.getState()).toMatchObject({ load: "ready", assistant: { session_id: "a2" } });
+  });
+
+  it("throws a failed call and keeps the assistant", async () => {
+    const { store: assistant } = await loaded();
+    vi.mocked(resetAssistant).mockRejectedValueOnce(new Error("launch failed"));
+    await expect(assistant.reset()).rejects.toThrow("launch failed");
+    expect(assistant.getState().assistant?.session_id).toBe("a1");
+  });
+
+  it("answers null on an auth failure", async () => {
+    const { store: assistant, onAuthFailure } = await loaded();
+    vi.mocked(terminateAssistant).mockRejectedValueOnce(authError());
+    await expect(assistant.terminate()).resolves.toBeNull();
+    expect(onAuthFailure).toHaveBeenCalledOnce();
+  });
+
+  it("is not undone by a read that began before it", async () => {
+    const { store: assistant } = await loaded();
+    let answer: (value: MeResponse) => void = () => undefined;
+    vi.mocked(fetchMe).mockReturnValueOnce(new Promise<MeResponse>((resolve) => (answer = resolve)));
+    vi.mocked(resetAssistant).mockResolvedValueOnce(summary("a2"));
+    const reading = assistant.refresh();
+    await assistant.reset();
+    answer(me(summary("a1")));
+    await reading;
+    expect(assistant.getState().assistant?.session_id).toBe("a2");
+  });
+});
+
+describe("the live session list", () => {
+  it("is ignored while the first read is out", () => {
+    const { store: assistant } = store();
+    assistant.noteLiveSessions([row("a1")]);
+    expect(fetchMe).not.toHaveBeenCalled();
+  });
+
+  it("leaves the assistant alone while the list agrees", async () => {
+    const { store: assistant } = await loaded();
+    assistant.noteLiveSessions([row("a1"), row("s1", "managed")]);
+    expect(fetchMe).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["names another one", [row("a2")]],
+    ["shows the old one beside the new", [row("a1"), row("a2")]],
+    ["no longer names it", [row("a1", "managed")]],
+  ])("is followed when it %s", async (_, rows) => {
+    const { store: assistant } = await loaded();
+    vi.mocked(fetchMe).mockResolvedValueOnce(me(summary("a2")));
+    assistant.noteLiveSessions(rows);
+    await vi.waitFor(() => expect(assistant.getState().assistant?.session_id).toBe("a2"));
+  });
+
+  it("reads once for one disagreement", async () => {
+    const { store: assistant } = await loaded();
+    vi.mocked(fetchMe).mockResolvedValue(me(summary("a1")));
+    assistant.noteLiveSessions([row("a1"), row("a2")]);
+    await vi.waitFor(() => expect(fetchMe).toHaveBeenCalledTimes(2));
+    assistant.noteLiveSessions([row("a1"), row("a2")]);
+    await Promise.resolve();
+    expect(fetchMe).toHaveBeenCalledTimes(2);
+  });
+
+  it("finds an assistant that appears where there was none", async () => {
+    vi.mocked(fetchMe).mockResolvedValueOnce(me(null));
+    const { store: assistant } = store();
+    await assistant.load();
+    vi.mocked(fetchMe).mockResolvedValueOnce(me(summary("a1")));
+    assistant.noteLiveSessions([row("a1")]);
+    await vi.waitFor(() => expect(assistant.getState().load).toBe("ready"));
+  });
+});
+
+describe("listThreads", () => {
+  it("normalises each thread and reports an auth failure", async () => {
+    const { store: assistant, onAuthFailure } = store();
+    vi.mocked(fetchBackendThreads).mockResolvedValueOnce([{ id: "t1", title: null, updated_at: 1_700_000_000, preview: "hi" }]);
+    await expect(assistant.listThreads("codex", "work")).resolves.toEqual([{ id: "t1", title: "t1", updatedAt: "2023-11-14T22:13:20.000Z", preview: "hi" }]);
+    expect(fetchBackendThreads).toHaveBeenCalledWith("h", "t", "codex", { accountProfileId: "work" });
+    vi.mocked(fetchBackendThreads).mockRejectedValueOnce(authError());
+    await expect(assistant.listThreads("codex", null)).rejects.toThrow("signed out");
+    expect(onAuthFailure).toHaveBeenCalledOnce();
+  });
+});

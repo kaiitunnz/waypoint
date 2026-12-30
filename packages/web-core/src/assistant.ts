@@ -1,0 +1,96 @@
+// The Personal Assistant's rules that both apps share: its threads, the session list's view of which
+// session it is, and what its settings can offer.
+import type { BackendCatalog } from "./backends";
+import type {
+  AssistantAttachRequest,
+  AssistantResetRequest,
+  AssistantSettingsSource,
+  AssistantSummary,
+  AssistantThreadOption,
+  Backend,
+  BackendDescriptor,
+  EventRecord,
+  SessionRecord,
+} from "./types";
+
+// The prompts an empty conversation offers; each is sent as it is.
+export const ASSISTANT_STARTER_PROMPTS: readonly string[] = [
+  "List my Waypoint sessions and their status",
+  "What's using CPU and memory on this host right now?",
+  "Summarize what my running agents are working on",
+  "Which sessions are idle or exited?",
+];
+
+// Thread summaries differ per backend: claude and codex send ISO datetimes, opencode epoch
+// milliseconds (or seconds). "" where there is no usable timestamp.
+export function threadTimestamp(value: string | number | null | undefined): string {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return new Date(value < 1e12 ? value * 1000 : value).toISOString();
+  }
+  return typeof value === "string" ? value : "";
+}
+
+export interface BackendThreadSummary {
+  id: string;
+  title?: string | null;
+  updated_at?: string | number | null;
+  preview?: string | null;
+}
+
+export function assistantThreadOption(thread: BackendThreadSummary): AssistantThreadOption {
+  return {
+    id: thread.id,
+    title: thread.title || thread.id,
+    updatedAt: threadTimestamp(thread.updated_at),
+    preview: thread.preview ?? null,
+  };
+}
+
+// The sessions a list marks as the assistant. A replacement can show the old and the new one for a
+// moment, or only the new one.
+export function assistantRowIds(sessions: readonly Pick<SessionRecord, "id" | "source">[]): string[] {
+  return sessions.filter((session) => session.source === "assistant").map((session) => session.id);
+}
+
+// Whether a list disagrees with the session known to be the assistant, so it is worth reading again.
+export function assistantMoved(current: string | null, rows: readonly string[]): boolean {
+  if (current === null) return rows.length > 0;
+  return !rows.includes(current) || rows.some((id) => id !== current);
+}
+
+// Nothing has been said yet. The agent's own launch notes are not conversation.
+export function assistantThreadIsEmpty(events: readonly EventRecord[], hasOlder: boolean): boolean {
+  if (hasOlder) return false;
+  return !events.some((event) => event.kind === "user_input" || event.kind === "agent_output" || event.kind === "tool_call");
+}
+
+// A thread can be resumed where the agent can list its threads and import one.
+export function canResumeAssistantThread(backends: readonly BackendDescriptor[], backend: Backend): boolean {
+  const capabilities = backends.find((descriptor) => descriptor.id === backend)?.capabilities;
+  return Boolean(capabilities?.supports_thread_discovery && capabilities.supports_thread_import);
+}
+
+export interface AssistantActions {
+  reset: (request?: AssistantResetRequest) => Promise<AssistantSummary | null>;
+  attach: (request: AssistantAttachRequest) => Promise<AssistantSummary | null>;
+  listThreads: (backend: Backend, accountProfileId: string | null) => Promise<AssistantThreadOption[]>;
+}
+
+// The assistant's side of the settings form.
+export function assistantSettingsSource(
+  actions: AssistantActions,
+  backends: BackendDescriptor[],
+  catalog: BackendCatalog,
+): AssistantSettingsSource {
+  return {
+    backends,
+    accountProfilesFor: (backend) => catalog.accountProfilesFor(backend),
+    onSwitchBackend: async (backend, transport, accountProfileId, usage) => {
+      await actions.reset({ backend, transport, account_profile_id: accountProfileId, ...usage });
+    },
+    onAttachThread: async (backend, threadId, accountProfileId, usage) => {
+      await actions.attach({ backend, thread_id: threadId, account_profile_id: accountProfileId, ...usage });
+    },
+    listThreads: actions.listThreads,
+  };
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inspectorActions, sessionEndAction, type InspectorActionOptions } from "./inspectorActions";
+import { inspectorActions, sessionEndAction, sessionMenuActions, type InspectorActionOptions } from "./inspectorActions";
 
 const options = (overrides: Partial<InspectorActionOptions> = {}): InspectorActionOptions => ({
   surface: "sheet",
@@ -82,5 +82,55 @@ describe("inspectorActions in the side pane", () => {
     expect(pane().foot).toEqual({ reconnect: null, end: { id: "terminate", label: "Terminate", tone: "danger" } });
     expect(pane({ dormant: true }).foot?.reconnect).toEqual({ id: "reconnect", label: "Reconnect" });
     expect(pane({ session: exited }).foot?.end).toEqual({ id: "delete", label: "Delete", tone: "danger" });
+  });
+});
+
+describe("the assistant's actions", () => {
+  const revivable = { supportsReattach: true };
+  const lost = { supportsReattach: false };
+  const running = { status: "running", pinned_at: "2026-12-01T00:00:00Z" } as const;
+  const errored = { status: "error", pinned_at: null } as const;
+  const names = (actions: { id: string }[]) => actions.map((action) => action.id);
+  const sheet = (session: InspectorActionOptions["session"], assistant = revivable) => ids({ session, assistant });
+  const foot = (session: InspectorActionOptions["session"], assistant = revivable) => {
+    const { reconnect, clear, end } = inspectorActions(options({ surface: "pane", session, assistant })).foot!;
+    return [reconnect?.id ?? null, clear?.id ?? null, end?.id ?? null];
+  };
+
+  it("while running: no rename, pin or delete, and Clear context before Terminate", () => {
+    expect(sheet(running)).toEqual(["switch", "new", "terminal", "files", "workspace", "settings", "refresh", "clear", "terminate"]);
+    expect(foot(running)).toEqual([null, "clear", "terminate"]);
+  });
+
+  it("stopped, with a thread the agent can revive: Reconnect, and neither Terminate nor Delete", () => {
+    expect(sheet(exited)).toEqual(["switch", "new", "terminal", "files", "workspace", "settings", "refresh", "reconnect", "clear"]);
+    expect(foot(exited)).toEqual(["reconnect", "clear", null]);
+  });
+
+  it("stopped, with a thread the agent cannot revive: only Clear context replaces it", () => {
+    expect(sheet(exited, lost)).not.toContain("reconnect");
+    expect(foot(exited, lost)).toEqual([null, "clear", null]);
+  });
+
+  it("in error: Reconnect where supported, and Terminate still", () => {
+    expect(foot(errored)).toEqual(["reconnect", "clear", "terminate"]);
+    expect(foot(errored, lost)).toEqual([null, "clear", "terminate"]);
+  });
+
+  it("orders its menu: Settings, then the screen's own, then Clear context and Terminate", () => {
+    const menu = sessionMenuActions(running, revivable);
+    expect(names(menu.lead)).toEqual(["settings"]);
+    expect(names(menu.tail)).toEqual(["clear", "terminate"]);
+    expect(names(sessionMenuActions(exited, revivable).tail)).toEqual(["clear"]);
+  });
+});
+
+describe("sessionMenuActions for a session", () => {
+  it("keeps pin, rename and settings, and ends in Terminate or Delete", () => {
+    const live = sessionMenuActions({ status: "idle", pinned_at: null });
+    expect(live.lead.map((action) => action.id)).toEqual(["pin", "rename", "settings"]);
+    expect(live.tail.map((action) => action.id)).toEqual(["terminate"]);
+    expect(sessionMenuActions({ status: "exited", pinned_at: "2026-12-01T00:00:00Z" }).lead[0].id).toBe("unpin");
+    expect(sessionMenuActions(exited).tail.map((action) => action.id)).toEqual(["delete"]);
   });
 });

@@ -1,0 +1,73 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { assistantMoved, assistantRowIds, assistantSettingsSource, assistantThreadIsEmpty, assistantThreadOption, canResumeAssistantThread, threadTimestamp } from "./assistant";
+import { claudeTtyCatalog, ev } from "./test-helpers";
+import type { BackendDescriptor } from "./types";
+
+describe("threadTimestamp", () => {
+  it("keeps an ISO string and reads epoch seconds or milliseconds", () => {
+    expect(threadTimestamp("2026-12-01T10:00:00Z")).toBe("2026-12-01T10:00:00Z");
+    expect(threadTimestamp(1_700_000_000)).toBe("2023-11-14T22:13:20.000Z");
+    expect(threadTimestamp(1_700_000_000_000)).toBe("2023-11-14T22:13:20.000Z");
+    expect(threadTimestamp(null)).toBe("");
+    expect(threadTimestamp(Number.NaN)).toBe("");
+  });
+
+  it("names a thread without a title by its id", () => {
+    expect(assistantThreadOption({ id: "t1" })).toEqual({ id: "t1", title: "t1", updatedAt: "", preview: null });
+  });
+});
+
+describe("the list's view of the assistant", () => {
+  it("is every row whose source is the assistant", () => {
+    expect(assistantRowIds([{ id: "a", source: "assistant" }, { id: "b", source: "managed" }])).toEqual(["a"]);
+  });
+
+  it("has moved when it names another, loses this one, or names one where none was known", () => {
+    expect(assistantMoved("a", ["a"])).toBe(false);
+    expect(assistantMoved("a", ["b"])).toBe(true);
+    expect(assistantMoved("a", ["a", "b"])).toBe(true);
+    expect(assistantMoved("a", [])).toBe(true);
+    expect(assistantMoved(null, ["b"])).toBe(true);
+    expect(assistantMoved(null, [])).toBe(false);
+  });
+});
+
+describe("assistantThreadIsEmpty", () => {
+  it("counts only conversation, not the agent's notes", () => {
+    expect(assistantThreadIsEmpty([], false)).toBe(true);
+    expect(assistantThreadIsEmpty([ev(1, "system_note", "Claude TUI session started")], false)).toBe(true);
+    for (const kind of ["user_input", "agent_output", "tool_call"] as const) expect(assistantThreadIsEmpty([ev(1, kind)], false)).toBe(false);
+  });
+
+  it("is not empty while an older page is unread", () => {
+    expect(assistantThreadIsEmpty([], true)).toBe(false);
+  });
+});
+
+describe("canResumeAssistantThread", () => {
+  const backends = [
+    { id: "both", capabilities: { supports_thread_discovery: true, supports_thread_import: true } },
+    { id: "list-only", capabilities: { supports_thread_discovery: true, supports_thread_import: false } },
+  ] as unknown as BackendDescriptor[];
+
+  it("needs discovery and import", () => {
+    expect(canResumeAssistantThread(backends, "both")).toBe(true);
+    expect(canResumeAssistantThread(backends, "list-only")).toBe(false);
+    expect(canResumeAssistantThread(backends, "unknown")).toBe(false);
+  });
+});
+
+describe("assistantSettingsSource", () => {
+  it("sends a switch and an attach with the account and usage source", async () => {
+    const reset = vi.fn().mockResolvedValue(null);
+    const attach = vi.fn().mockResolvedValue(null);
+    const listThreads = vi.fn().mockResolvedValue([]);
+    const source = assistantSettingsSource({ reset, attach, listThreads }, [], claudeTtyCatalog({}));
+    await source.onSwitchBackend("codex", "tmux", null, { usage_limit_source: "plugin" });
+    await source.onAttachThread("codex", "t1", "work");
+    expect(reset).toHaveBeenCalledWith({ backend: "codex", transport: "tmux", account_profile_id: null, usage_limit_source: "plugin" });
+    expect(attach).toHaveBeenCalledWith({ backend: "codex", thread_id: "t1", account_profile_id: "work" });
+    expect(source.listThreads).toBe(listThreads);
+  });
+});

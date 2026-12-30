@@ -13,6 +13,7 @@ export type InspectorActionId =
   | "unpin"
   | "refresh"
   | "reconnect"
+  | "clear"
   | "terminate"
   | "delete";
 
@@ -35,11 +36,21 @@ export interface InspectorActionOptions {
   view: "chat" | "terminal";
   dormant: boolean;
   hasFiles: boolean;
+  // Present on the assistant's screen, which cannot rename, pin or delete its session.
+  assistant?: AssistantRules;
+}
+
+export interface AssistantRules {
+  // A stopped thread can be revived.
+  supportsReattach: boolean;
 }
 
 export interface InspectorFoot {
   reconnect: InspectorAction | null;
-  end: InspectorAction;
+  // The assistant's Clear context.
+  clear?: InspectorAction;
+  // Terminate or Delete; the stopped assistant has neither.
+  end: InspectorAction | null;
 }
 
 export interface InspectorActions {
@@ -49,14 +60,31 @@ export interface InspectorActions {
   foot: InspectorFoot | null;
 }
 
+const CLEAR: InspectorAction = { id: "clear", label: "Clear context" };
+const RECONNECT: InspectorAction = { id: "reconnect", label: "Reconnect" };
+const TERMINATE: InspectorAction = { id: "terminate", label: "Terminate", tone: "danger" };
+const DELETE: InspectorAction = { id: "delete", label: "Delete", tone: "danger" };
+
+// Stopping, reviving and replacing the session. The assistant's thread is revived only where its
+// agent can, is never deleted, and can always be replaced.
+function lifecycle(session: Pick<SessionRecord, "status">, dormant: boolean, assistant: AssistantRules | undefined): InspectorFoot {
+  if (!assistant) {
+    return { reconnect: dormant ? RECONNECT : null, end: sessionEndAction(session) === "delete" ? DELETE : TERMINATE };
+  }
+  const stopped = session.status === "exited" || session.status === "error";
+  return {
+    reconnect: stopped && assistant.supportsReattach ? RECONNECT : null,
+    clear: CLEAR,
+    end: session.status === "exited" ? null : TERMINATE,
+  };
+}
+
+const present = (actions: (InspectorAction | null)[]): InspectorAction[] => actions.filter((action): action is InspectorAction => action !== null);
+
 export function inspectorActions(options: InspectorActionOptions): InspectorActions {
-  const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles } = options;
-  const reconnect: InspectorAction | null = dormant ? { id: "reconnect", label: "Reconnect" } : null;
-  const end: InspectorAction =
-    sessionEndAction(session) === "delete"
-      ? { id: "delete", label: "Delete", tone: "danger" }
-      : { id: "terminate", label: "Terminate", tone: "danger" };
-  if (surface === "pane") return { tiles: [], foot: { reconnect, end } };
+  const { surface, session, hasPane, terminalOnly, view, dormant, hasFiles, assistant } = options;
+  const foot = lifecycle(session, dormant, assistant);
+  if (surface === "pane") return { tiles: [], foot };
   const tiles: (InspectorAction | null)[] = [
     { id: "switch", label: "Switch" },
     { id: "new", label: "New session" },
@@ -64,11 +92,25 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
     hasFiles ? { id: "files", label: "Files" } : null,
     { id: "workspace", label: "Workspace" },
     { id: "settings", label: "Settings" },
-    { id: "rename", label: "Rename" },
-    session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" },
+    assistant ? null : { id: "rename", label: "Rename" },
+    assistant ? null : session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" },
     { id: "refresh", label: "Refresh" },
-    reconnect,
-    end,
+    foot.reconnect,
+    foot.clear ?? null,
+    foot.end,
   ];
-  return { tiles: tiles.filter((action): action is InspectorAction => action !== null), foot: null };
+  return { tiles: present(tiles), foot: null };
+}
+
+// The ⋯ menu around the screen's own actions (refresh, reconnect): what leads it and what ends it.
+export function sessionMenuActions(
+  session: Pick<SessionRecord, "status" | "pinned_at">,
+  assistant?: AssistantRules,
+): { lead: InspectorAction[]; tail: InspectorAction[] } {
+  const settings: InspectorAction = { id: "settings", label: "Settings…" };
+  const { clear, end } = lifecycle(session, false, assistant);
+  const lead = assistant
+    ? [settings]
+    : [session.pinned_at ? { id: "unpin" as const, label: "Unpin" } : { id: "pin" as const, label: "Pin" }, { id: "rename" as const, label: "Rename" }, settings];
+  return { lead, tail: present([clear ?? null, end]) };
 }

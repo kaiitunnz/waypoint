@@ -31,7 +31,7 @@ export function useAssistantConfirm(
   // The session can change under an open question, from another window or device.
   const offered = Boolean(asking && assistant && session && assistantOffers(asking, session, assistant));
   if (asking && !offered) setAsking(null);
-  const question = assistant && asking && offered ? lifecycleQuestion(asking, assistant.supportsReattach, assistant.composer.filesWaiting) : null;
+  const question = assistant && asking && offered ? lifecycleQuestion(asking, { supportsReattach: assistant.supportsReattach, filesWaiting: assistant.handoff.filesWaiting }) : null;
   return {
     ask: setAsking,
     dialog:

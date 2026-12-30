@@ -1,5 +1,5 @@
 // Clear, switch and attach change the assistant's session id, from this window or another.
-import { ASSISTANT_CALL_OUT, assistantMoved, assistantRowIds, assistantThreadOption, type AssistantThreadCalls, type BackendThreadSummary } from "./assistant";
+import { assistantMoved, assistantRowIds, assistantThreadOption, type AssistantThreadCalls, type BackendThreadSummary } from "./assistant";
 import { attachAssistant, fetchBackendThreads, fetchMe, isAuthError, reattachAssistant, resetAssistant, terminateAssistant } from "./api";
 import type { AssistantAttachRequest, AssistantResetRequest, AssistantSummary, AssistantThreadOption, Backend, BackendDescriptor, SessionRecord } from "./types";
 
@@ -13,6 +13,12 @@ export interface AssistantState {
 
 const INITIAL: AssistantState = { load: "loading", assistant: null, backends: [] };
 
+const ASSISTANT_BUSY = "The assistant is still working on your last change.";
+
+// The hosts with a lifecycle call out. It outlives a store, since a page left and opened again makes a new
+// one while the call is still out. The server does not order two, and a second reset leaves a second assistant.
+const busyHosts = new Set<string>();
+
 export class AssistantStore implements AssistantThreadCalls {
   private state: AssistantState = INITIAL;
   private listeners = new Set<() => void>();
@@ -22,8 +28,6 @@ export class AssistantStore implements AssistantThreadCalls {
   private adoptions = 0;
   // The last disagreement between the list and the summary that was followed up.
   private followed = "";
-  // A lifecycle call is out. The server does not order two, and a second reset leaves a second assistant.
-  private calling = false;
 
   constructor(
     private readonly host: string,
@@ -86,8 +90,8 @@ export class AssistantStore implements AssistantThreadCalls {
   // Adopts the summary a lifecycle call returns. An auth failure answers null; any other is thrown, as is a
   // call made while one is out.
   private async act(run: () => Promise<AssistantSummary>): Promise<AssistantSummary | null> {
-    if (this.calling) throw new Error(ASSISTANT_CALL_OUT);
-    this.calling = true;
+    if (busyHosts.has(this.host)) throw new Error(ASSISTANT_BUSY);
+    busyHosts.add(this.host);
     try {
       const assistant = await run();
       this.adoptions += 1;
@@ -102,7 +106,7 @@ export class AssistantStore implements AssistantThreadCalls {
       }
       throw error;
     } finally {
-      this.calling = false;
+      busyHosts.delete(this.host);
     }
   }
 

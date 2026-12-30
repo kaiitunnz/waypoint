@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { postAction } from "@waypoint/web-core/api";
-import { ASSISTANT_CALL_OUT, assistantStrip, isAssistantAction, offersStarterPrompts } from "@waypoint/web-core/assistant";
+import { assistantStrip, isAssistantAction, offersStarterPrompts } from "@waypoint/web-core/assistant";
 import { useTerminalPane } from "@waypoint/web-core/hooks/useTerminalPane";
 import {
   fidelityFor,
@@ -146,10 +146,14 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   );
 
   const [density, setDensity] = useLocalSetting<TranscriptDensity>("waypoint-session-density", TRANSCRIPT_DENSITIES, "summary");
-  const [view, setView] = useState<SessionView>(initialView);
-  useEffect(() => {
-    onViewChange?.(view);
-  }, [view, onViewChange]);
+  const [view, setViewState] = useState<SessionView>(initialView);
+  const setView = useCallback(
+    (next: SessionView) => {
+      setViewState(next);
+      onViewChange?.(next);
+    },
+    [onViewChange],
+  );
   // The side pane folds away while the Terminal view shows; its toggle opens it
   // for this visit only.
   const [paneBesideTerminal, setPaneBesideTerminal] = useState(false);
@@ -176,8 +180,8 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
   const assistantReattach = assistant?.reattach;
   const reconnect = useCallback(async () => {
     if (reconnectingRef.current) {
-      // The assistant says why a second try does nothing; a session's is dropped.
-      if (assistantReattach) throw new Error(ASSISTANT_CALL_OUT);
+      // The assistant's store refuses a second call and says why; a session's second reattach is dropped.
+      await assistantReattach?.();
       return;
     }
     reconnectingRef.current = true;
@@ -306,7 +310,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
     retry: true,
   });
 
-  const showChat = useCallback(() => setView("chat"), []);
+  const showChat = useCallback(() => setView("chat"), [setView]);
   const { reveal, onRevealed, revealQuestion } = useQuestionReveal({
     events,
     rendered,
@@ -662,7 +666,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                         session={session}
                         catalog={catalog}
                         chrome={chrome}
-                        handoff={assistant?.composer}
+                        handoff={assistant?.handoff}
                         connection={terminal.state}
                         submit={terminal.submit}
                         refocusPane={() => terminal.term.current?.focus()}
@@ -680,7 +684,7 @@ export function SessionScreen({ id, initialView, onViewChange, assistant }: Sess
                         catalog={catalog}
                         agentName={agentName}
                         chrome={chrome}
-                        handoff={assistant?.composer}
+                        handoff={assistant?.handoff}
                         events={events}
                         latestTodo={stream.latestTodo}
                         onSession={stream.setSession}

@@ -150,6 +150,30 @@ describe("one lifecycle call at a time", () => {
     await expect(first).resolves.toMatchObject({ session_id: "a2" });
   });
 
+  it("holds for a page opened again while the call is out", async () => {
+    const { store: first } = await loaded();
+    const { store: second } = await loaded();
+    let answer: (value: AssistantSummary) => void = () => undefined;
+    vi.mocked(resetAssistant)
+      .mockReturnValueOnce(new Promise<AssistantSummary>((resolve) => (answer = resolve)))
+      .mockResolvedValueOnce(summary("a3"));
+    const call = first.reset();
+    await expect(second.reset()).rejects.toThrow("still working on your last change");
+    expect(resetAssistant).toHaveBeenCalledTimes(1);
+    answer(summary("a2"));
+    await call;
+    await expect(second.reset()).resolves.toMatchObject({ session_id: "a3" });
+  });
+
+  it("lets the next call go after one that went", async () => {
+    const { store: assistant } = await loaded();
+    vi.mocked(resetAssistant).mockResolvedValueOnce(summary("a2"));
+    vi.mocked(terminateAssistant).mockResolvedValueOnce(summary("a2", { status: "exited" }));
+    await assistant.reset();
+    await expect(assistant.terminate()).resolves.toMatchObject({ status: "exited" });
+    expect(terminateAssistant).toHaveBeenCalledTimes(1);
+  });
+
   it("lets the next call go after a failed one", async () => {
     const { store: assistant } = await loaded();
     vi.mocked(resetAssistant).mockRejectedValueOnce(new Error("launch failed")).mockResolvedValueOnce(summary("a2"));

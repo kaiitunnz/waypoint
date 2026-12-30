@@ -46,8 +46,8 @@ export interface AssistantReplacement {
 
 // The calls that replace the assistant's conversation.
 export interface ReplacementCalls {
-  onSwitchBackend: (backend: Backend, transport: string, accountProfileId: string | null, usage: UsageSourceFields) => Promise<void> | void;
-  onAttachThread: (backend: Backend, threadId: string, accountProfileId: string | null, usage: UsageSourceFields) => Promise<void> | void;
+  onSwitchBackend: (backend: Backend, transport: string, accountProfileId: string | null, usage: UsageSourceFields) => Promise<void>;
+  onAttachThread: (backend: Backend, threadId: string, accountProfileId: string | null, usage: UsageSourceFields) => Promise<void>;
 }
 
 // Sends a staged replacement: an adopted thread is attached, anything else starts a new conversation.

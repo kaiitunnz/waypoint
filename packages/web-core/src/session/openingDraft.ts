@@ -1,7 +1,6 @@
 import { draftKey, type DraftStore } from "./draftStore";
 import { liveDraft } from "./liveDrafts";
 
-// The name a field's text is kept under: the one it was given, else its session's.
 export function draftNameFor(draftName: string | null, sessionId: string): string {
   return draftName ?? sessionId;
 }

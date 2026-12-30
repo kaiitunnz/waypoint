@@ -36,11 +36,11 @@ import type {
   SessionTransport,
   TransportSettingsOption,
   UsageProviderOption,
-  UsageSourceFields,
 } from "../types";
 import {
   assistantReplacement,
   sendReplacement,
+  type ReplacementCalls,
   replacementWarning,
   pickModel,
   settingsApplyDisabled,
@@ -94,20 +94,8 @@ export interface SettingsPlan {
 // Agent/interface change and native-thread adoption create a fresh assistant
 // (the reset/attach lifecycle); the modal stages the target and the controller
 // dispatches it here.
-export interface AssistantSettingsControls {
+export interface AssistantSettingsControls extends ReplacementCalls {
   accountProfilesFor: (backend: Backend) => AccountProfile[];
-  onSwitchBackend: (
-    backend: Backend,
-    transport: string,
-    accountProfileId: string | null,
-    usage: UsageSourceFields,
-  ) => Promise<void>;
-  onAttachThread: (
-    backend: Backend,
-    threadId: string,
-    accountProfileId: string | null,
-    usage: UsageSourceFields,
-  ) => Promise<void>;
 }
 
 export function assistantSettingsControls(

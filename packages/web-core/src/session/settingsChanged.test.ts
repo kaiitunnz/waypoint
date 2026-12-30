@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { ASSISTANT_KEPT } from "../assistant";
 import { buildCatalog } from "../backends";
 import { LUMID_SELECTION, OCGO_SELECTION, USAGE_PROFILES, usageProviders } from "../test-helpers";
 import type { BackendDescriptor, SessionLaunchSettings, SessionRecord } from "../types";
@@ -7,6 +8,7 @@ import { PLUGIN_SELECTION, type UsageLimitSourceValue } from "../usageLimitSourc
 import {
   assistantReplacement,
   sendReplacement,
+  replacementWarning,
   pickModel,
   replacementTransport,
   settingsApplyDisabled,
@@ -232,6 +234,13 @@ describe("usage limit source across a profile switch", () => {
   });
 });
 
+describe("replacementWarning", () => {
+  it("says stopped for v1 and uses v2's sentence for exited", () => {
+    expect(replacementWarning("stopped")).toContain("stopped session");
+    expect(replacementWarning("exited")).toBe(ASSISTANT_KEPT);
+  });
+});
+
 describe("replacementTransport", () => {
   const catalog = buildCatalog([{ id: "codex", default_transport: "codex_app_server", supported_transports: ["codex_app_server", "tmux"] } as unknown as BackendDescriptor]);
   const current = { backend: "claude_code", transport: "claude_tty" };
@@ -268,8 +277,9 @@ describe("assistantReplacement", () => {
 
   it("attaches a staged thread and does not switch", async () => {
     const controls = { onSwitchBackend: vi.fn(), onAttachThread: vi.fn() };
-    await sendReplacement(controls, assistantReplacement(current, { ...unpicked, threadId: "thread-1" }, catalog), {});
-    expect(controls.onAttachThread).toHaveBeenCalledWith("claude_code", "thread-1", "work", {});
+    const usage = { usage_limit_source: "plugin" as const };
+    await sendReplacement(controls, assistantReplacement(current, { ...unpicked, threadId: "thread-1" }, catalog), usage);
+    expect(controls.onAttachThread).toHaveBeenCalledWith("claude_code", "thread-1", "work", usage);
     expect(controls.onSwitchBackend).not.toHaveBeenCalled();
   });
 

@@ -8,7 +8,7 @@ export interface AssistantSide extends AssistantRules {
   threadId: string | null;
   settings: AssistantSettingsSource;
   // What the message box hands to the one that replaces it.
-  composer: ComposerHandoff;
+  handoff: ComposerHandoff;
   reset: () => Promise<unknown>;
   terminate: () => Promise<unknown>;
   reattach: () => Promise<unknown>;

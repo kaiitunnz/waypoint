@@ -41,7 +41,9 @@ export function useFieldHandoff(ref: RefObject<HTMLTextAreaElement | null>, hand
     const node = ref.current;
     if (!handoff || !node || disabled) return;
     const caret = handoff.take(sessionId, node.value.length);
-    if (!caret) return;
+    const active = document.activeElement;
+    // A switcher or another field opened while the conversation was being replaced keeps the focus.
+    if (!caret || (active && active !== document.body && active !== node)) return;
     node.focus({ preventScroll: true });
     node.setSelectionRange(caret.start, caret.end);
   }, [ref, handoff, sessionId, disabled]);

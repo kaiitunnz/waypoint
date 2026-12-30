@@ -35,15 +35,17 @@ export class ComposerHandoff {
     return this.held && this.now() - this.held.at <= HELD_MS ? this.held : null;
   }
 
-  // The person's own clear or switch of `sessionId`, after which the box takes the focus. Touch is left
-  // alone: a focus there raises the keyboard. Returns what takes the expectation back when the call fails,
-  // and does nothing for a second call that found it already held.
-  expect(sessionId: string, pointer: boolean): () => void {
-    if (!pointer || this.replacing === sessionId) return () => undefined;
-    this.replacing = sessionId;
-    return () => {
-      this.replacing = null;
-    };
+  // Runs the person's own clear or switch of `sessionId`, after which the box takes the focus. Touch is left
+  // alone: a focus there raises the keyboard. A failed call expects nothing, unless an earlier one still does.
+  async duringReplacement<Answer>(sessionId: string | undefined, pointer: boolean, call: () => Promise<Answer>): Promise<Answer> {
+    const mine = pointer && sessionId !== undefined && this.replacing !== sessionId;
+    if (mine) this.replacing = sessionId;
+    try {
+      return await call();
+    } catch (error) {
+      if (mine) this.replacing = null;
+      throw error;
+    }
   }
 
   // Whether the box of `sessionId` is about to take the focus, so a folded one opens for it.

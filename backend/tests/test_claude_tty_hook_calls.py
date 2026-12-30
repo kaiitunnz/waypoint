@@ -402,8 +402,9 @@ def test_two_looks_at_once_take_turns(
 
     monkeypatch.setattr(host.source, "read_whole", slow)
     monkeypatch.setattr(host.source, "list_folder", counted)
-    first = threading.Thread(target=host.hooks.pending, args=(None,))
-    second = threading.Thread(target=host.hooks.pending, args=(None,))
+    look = (None, host.source.list_subagents)
+    first = threading.Thread(target=host.hooks.pending, args=look)
+    second = threading.Thread(target=host.hooks.pending, args=look)
 
     first.start()
     assert inside.wait(10)

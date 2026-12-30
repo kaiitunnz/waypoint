@@ -1,0 +1,50 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/probe/waypoint-fixture/project/cwd
+
+
+[48;5;236m❯ [38;5;231mgo:u-lrm-many[39m                                                                                                         
+
+[38;5;248m[49m●[39m [1mWrite[0m(fresh.txt)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mCreate file
+[0m [38;5;248mfresh.txt
+
+Proposed content cannot be shown in full — cannot be reviewed, so approval is one-time only (deny unless expected).[39m   
+
+ Do you want to create [1mfresh.txt[0m?                                                                                     
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes[39m                                                                                                               
+   [38;5;248m2. [39mNo        
+
+ [38;5;248mtab to amend · esc to cancel[39m                       

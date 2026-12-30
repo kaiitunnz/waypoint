@@ -21,11 +21,13 @@ from waypoint.backends.claude_tty.pane_dialog import (
     composer_input,
     composer_is_empty,
     composer_ready,
+    measurable,
     parse_approval,
     parse_model_selector,
     parse_plan_dialog,
     shows_blocking_dialog,
     trust_option_offset,
+    wraps,
 )
 from waypoint.backends.pane_text import strip_ansi
 
@@ -2215,16 +2217,42 @@ def test_a_request_waiting_above_typed_text_is_no_dialog() -> None:
         ("e\u0301", 1),
         ("\u0e01\u0e34\u0e19", 2),
         ("a\u20dd", 1),
-        # A zero-width space, a skin tone and a joined family.
+        # A zero-width space and a skin tone.
         ("a\u200bb", 2),
         ("\U0001f44d\U0001f3fd", 2),
-        ("\U0001f468\u200d\U0001f469\u200d\U0001f467", 2),
     ],
 )
 def test_columns_counts_a_character_drawn_on_another_as_nothing(
     text: str, width: int
 ) -> None:
     assert columns(text) == width
+
+
+# A skin tone after no emoji, a joined family, a heart asked to be an emoji, a
+# keycap and a flag.
+CLUSTERS = [
+    "x\U0001f3fd",
+    "\U0001f468\u200d\U0001f469\u200d\U0001f467",
+    "\u2764\ufe0f",
+    "1\ufe0f\u20e3",
+    "\U0001f1f8\U0001f1ec",
+]
+
+
+@pytest.mark.parametrize("cluster", CLUSTERS)
+def test_a_row_holding_a_cluster_has_no_known_width(cluster: str) -> None:
+    full = f"echo {cluster} " + "." * 100
+
+    assert not measurable(full)
+    assert not wraps(full, "next", 40)
+    assert not wraps("." * 100, cluster, 40)
+
+
+@pytest.mark.parametrize(
+    "text", ["echo \U0001f44d\U0001f3fd done", "e\u0301 \u6f22\u5b57 \u0e01\u0e34"]
+)
+def test_a_row_of_single_characters_has_a_known_width(text: str) -> None:
+    assert measurable(text)
 
 
 @pytest.mark.parametrize(

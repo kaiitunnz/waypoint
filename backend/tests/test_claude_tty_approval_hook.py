@@ -274,7 +274,8 @@ async def test_claude_is_given_a_permission_hook_that_files_what_waypoint_reads(
     )
     assert _silent_success(done)
     reader = LocalTranscriptByteSource("/tmp", "thread", str(tmp_path / "config"))
-    (call,) = HookCalls(reader, lambda: state[HOOK_STATE_KEY]).pending(None) or []
+    hooks = HookCalls(reader, lambda: state[HOOK_STATE_KEY])
+    (call,) = hooks.pending(None, reader.list_subagents) or []
     assert (call.name, call.input) == ("Bash", {"command": "ls"})
 
 

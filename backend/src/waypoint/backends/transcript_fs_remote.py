@@ -67,7 +67,7 @@ class RemoteRead:
     size: int
     device: int
     inode: int
-    mtime_ns: int = 0
+    mtime_ns: int
 
     @property
     def identity(self) -> tuple[int, int]:

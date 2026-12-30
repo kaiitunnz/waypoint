@@ -223,12 +223,12 @@ class TranscriptCalls:
         return self._reader.list_subagents()
 
     def candidates(
-        self, agent: str | None, subagents: SubagentListing | None = None
+        self, agent: str | None, subagents: SubagentListing
     ) -> list[PendingCall] | None:
         """The transcripts' pending calls of ``agent``, oldest first; None when
-        they can't all be read. ``subagents`` lists them where the caller has."""
+        they can't all be read. ``subagents`` lists the subagent transcripts."""
         with self._lock:
-            calls = self._pending(agent, subagents or self.list_subagents)
+            calls = self._pending(agent, subagents)
         if not calls:
             return calls
         home = self._reader.home_dir()

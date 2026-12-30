@@ -165,7 +165,7 @@ def append(path: Path, *records: dict[str, Any]) -> None:
 
 def listed(calls: TranscriptCalls, agent: str | None = None) -> list[PendingCall]:
     """``calls``' pending calls of ``agent``, where they can all be read."""
-    found = calls.candidates(agent)
+    found = calls.candidates(agent, calls.list_subagents)
     assert found is not None
     return found
 

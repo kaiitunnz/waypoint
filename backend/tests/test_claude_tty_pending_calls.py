@@ -191,7 +191,8 @@ def test_an_unreadable_subagent_yields_no_candidates(tmp_path: Path) -> None:
     broken = write_subagent(main, "a2", "general-purpose", b"")
     broken.unlink()
     broken.mkdir()
-    assert TranscriptCalls(source).candidates("general-purpose") is None
+    calls = TranscriptCalls(source)
+    assert calls.candidates("general-purpose", source.list_subagents) is None
 
 
 def test_resolution_is_read_from_the_calls_own_transcript(tmp_path: Path) -> None:
@@ -270,7 +271,7 @@ def test_a_subagent_transcript_is_read_again_once_it_grows(tmp_path: Path) -> No
 def test_missing_transcript_cannot_be_read(tmp_path: Path) -> None:
     source = LocalTranscriptByteSource(CWD, THREAD, str(tmp_path / "config"))
     calls = TranscriptCalls(source)
-    assert calls.candidates(None) is None
+    assert calls.candidates(None, source.list_subagents) is None
     assert listed(calls, "general-purpose") == []
     assert source.read_whole(str(tmp_path / "plan.md"), 10) is Absent.ABSENT
     assert source.read_range(str(tmp_path / "plan.md"), 0, 10) is None

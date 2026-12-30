@@ -14,6 +14,7 @@ from dataclasses import replace
 from typing import Any, NamedTuple
 
 from waypoint.backends.claude_tty.approval_hook import (
+    REQUEST_KEEP,
     REQUEST_LIMIT,
     REQUEST_SUFFIX,
     REQUESTS_FOLDER,
@@ -64,14 +65,14 @@ class HookCalls:
         return time.time() + self._offset
 
     def pending(
-        self, agent: str | None, subagents: SubagentListing | None = None
+        self, agent: str | None, subagents: SubagentListing
     ) -> list[PendingCall] | None:
         """The requests waiting from ``agent``, oldest first; None when they
-        can't all be read, since a partial set could make one look like the
-        only one. A launch without the hook has none. ``subagents`` lists the
-        subagent transcripts where the caller has."""
+        can't all be read or may not all be there, since a partial set could make
+        one look like the only one. A launch without the hook has none.
+        ``subagents`` lists the subagent transcripts."""
         with self._lock:
-            return self._pending(agent, subagents or self._reader.list_subagents)
+            return self._pending(agent, subagents)
 
     def _pending(
         self, agent: str | None, list_subagents: SubagentListing
@@ -95,6 +96,9 @@ class HookCalls:
             self._reader.remove_files([posixpath.join(requests, n) for n in stale])
             for name in stale:
                 del made[name]
+        # A folder as full as the hook lets it get may have dropped a request.
+        if len(made) >= REQUEST_KEEP:
+            return None
 
         calls: list[PendingCall] = []
         subagents: list[SubagentTranscript] | None = None

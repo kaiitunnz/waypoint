@@ -203,7 +203,7 @@ async def test_calls_that_cannot_be_told_apart_stay_unverified(tmp_path: Path) -
     assert _named(ask) == (False, None)
 
 
-async def test_command_rows_reading_as_a_wrapped_question_confirm_no_other_call(
+async def test_command_rows_reading_as_a_wrapped_question_name_no_other_call(
     tmp_path: Path,
 ) -> None:
     rows = ["echo ok", "Do you want to continue; true #", "rm -rf ./data?"]
@@ -297,7 +297,7 @@ _BARRED = "my │" + "b" * 50 + ".py"
         ("a b c d.py", [" Do you want to create", " a", " b", " c", " d.py?"]),
     ],
 )
-async def test_a_question_that_is_not_read_whole_confirms_no_call(
+async def test_a_question_that_is_not_read_whole_names_no_call(
     tmp_path: Path, name: str, question: list[str]
 ) -> None:
     pane = Pane(tmp_path, "approval_write.txt")
@@ -497,7 +497,7 @@ async def test_a_path_on_one_row_is_compared_as_it_is_drawn(tmp_path: Path) -> N
     assert _named(pane.asks[-1]) == (False, None)
 
 
-async def test_late_record_raises_the_card_again_verified(tmp_path: Path) -> None:
+async def test_late_record_raises_the_card_again_named(tmp_path: Path) -> None:
     pane = Pane(tmp_path, "approval_bash_boxed.txt")
     await pane.poll()
     (first,) = pane.asks
@@ -793,7 +793,7 @@ async def test_a_poll_overtaken_by_a_reply_raises_nothing(
     assert "s1" not in pane.plugin._pending_approvals
 
 
-async def test_a_restart_adopts_the_open_verified_card(tmp_path: Path) -> None:
+async def test_a_restart_adopts_the_open_named_card(tmp_path: Path) -> None:
     pane = Pane(tmp_path, "approval_bash_boxed.txt")
     append(pane.main, use("first", "Bash", BASH))
     await pane.poll()
@@ -1486,7 +1486,7 @@ async def test_a_plan_whose_call_is_not_found_is_unconfirmed(
     assert ask["tool_input"] == {"plan": "- step one\n", "planFilePath": str(plan_file)}
 
 
-async def test_a_plans_late_record_raises_its_card_confirmed(
+async def test_a_plans_late_record_raises_its_card_named(
     tmp_path: Path, plan_file: Path
 ) -> None:
     pane, _ = _plan_pane(tmp_path)
@@ -1592,7 +1592,7 @@ async def test_a_plan_file_that_fails_to_read_leaves_the_card_its_text(
     assert pane.asks[-1]["tool_input"]["plan"] == "- step one\n"
 
 
-async def test_a_transcript_that_fails_to_read_leaves_a_plan_card_confirmed(
+async def test_a_transcript_that_fails_to_read_leaves_a_plan_card_named(
     tmp_path: Path, plan_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pane = Pane(tmp_path, "plan_approval_file_footer.txt", permission_mode="plan")
@@ -1812,7 +1812,9 @@ async def test_a_look_alike_of_the_filed_request_is_never_confirmed(
     pane = Pane(tmp_path, fixture)
     real = {"file_path": f"{CWD}/{name}", "content": asked}
     other = {"file_path": f"{CWD}/{name}", "content": lookalike}
-    _file(_hooked(pane, tmp_path), real, "Write")
+    requests = _hooked(pane, tmp_path)
+    _file(requests, real, "Write", "real")
+    _file(requests, other, "Write", "other")
     append(pane.main, use("real", "Write", real), use("other", "Write", other))
 
     await pane.poll()
@@ -1821,6 +1823,45 @@ async def test_a_look_alike_of_the_filed_request_is_never_confirmed(
     assert ask["tool_input"] != other
     assert ask["call_verified"] is confirmed
     assert not confirmed or ask["tool_input"] == real
+
+
+async def test_a_look_alike_command_is_not_confirmed_over_marks_with_no_column(
+    tmp_path: Path,
+) -> None:
+    # A Thai letter under a stack of signs, on a row cut at a space.
+    marks = "\u0e01" + "\u0e34" * 20
+    head, path = f'echo "{marks}{"." * 90}" && rm -rf ~', "/home/shared/build-output"
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    pane.screen = pane.screen.replace(" mkdir -p probe_dir_one", f" {head}\n {path}")
+    real = {**BASH, "command": f"{head} {path}"}
+    other = {**BASH, "command": f"{head}{path}"}
+    requests = _hooked(pane, tmp_path)
+    _file(requests, real, name="real")
+    _file(requests, other, name="other")
+    append(pane.main, use("real", "Bash", real), use("other", "Bash", other))
+
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert (ask["call_verified"], ask["tool_input"]) == (True, real)
+
+
+async def test_a_literal_twin_of_a_hidden_character_is_not_confirmed(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_fetch_stand_in_2_1_358.txt")
+    requests = _hooked(pane, tmp_path)
+    url = "https://example.com/"
+    asked = {"url": url, "prompt": "a \u202e b"}
+    twin = {"url": url, "prompt": "a <U+202E> b"}
+    _file(requests, asked, "WebFetch", "asked")
+    _file(requests, twin, "WebFetch", "twin")
+
+    await pane.poll(8)
+
+    (ask,) = pane.asks
+    assert _named(ask) == (False, None)
+    assert ask["tool_input"] != twin
 
 
 async def test_a_record_the_filed_request_disagrees_with_is_not_confirmed(
@@ -1898,14 +1939,13 @@ async def test_a_confirmed_card_is_raised_again_once_its_request_is_gone(
     assert [ask["call_verified"] for ask in pane.asks] == [True, False]
 
 
-async def test_a_request_crowded_out_of_the_folder_is_not_confirmed(
-    tmp_path: Path,
-) -> None:
+async def test_a_folder_full_of_requests_confirms_none(tmp_path: Path) -> None:
     pane = Pane(tmp_path, "approval_bash_boxed.txt")
     requests = _hooked(pane, tmp_path)
-    append(pane.main, use("record", "Bash", BASH))
-    others = [{"command": f"echo {number}"} for number in range(REQUEST_KEEP)]
-    for tool_input in [BASH, *others]:
+    # The request asking, then one drawn the same and enough more to prune it.
+    sibling = {**BASH, "timeout": 1}
+    others = [{"command": f"echo {number}"} for number in range(REQUEST_KEEP - 1)]
+    for tool_input in [BASH, sibling, *others]:
         payload: dict[str, Any] = {"hook_event_name": "PermissionRequest"}
         payload |= {"tool_name": "Bash", "tool_input": tool_input, "cwd": CWD}
         subprocess.run(
@@ -1918,7 +1958,36 @@ async def test_a_request_crowded_out_of_the_folder_is_not_confirmed(
     await pane.poll()
 
     (ask,) = pane.asks
-    assert (ask["call_verified"], ask["tool_use_id"]) == (False, "record")
+    assert _named(ask) == (False, None)
+
+
+async def test_a_request_filed_long_after_its_card_confirms_it(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    requests = _hooked(pane, tmp_path)
+    append(pane.main, use("record", "Bash", BASH))
+    await pane.poll(8)
+
+    _file(requests, BASH)
+    await pane.poll(5)
+
+    assert [ask["call_verified"] for ask in pane.asks] == [False, True]
+
+
+async def test_a_plan_request_filed_long_after_its_card_confirms_it(
+    tmp_path: Path, plan_file: Path
+) -> None:
+    pane = Pane(tmp_path, "plan_approval_file_footer.txt", permission_mode="plan")
+    requests = _hooked(pane, tmp_path)
+    plan = {"planFilePath": str(plan_file)}
+    append(pane.main, use("plan", "ExitPlanMode", plan))
+    await pane.poll(8)
+
+    _file(requests, plan, "ExitPlanMode")
+    await pane.poll(5)
+
+    assert [ask["call_verified"] for ask in pane.asks] == [False, True]
 
 
 async def test_a_plan_is_confirmed_once_its_request_is_filed(

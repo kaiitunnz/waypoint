@@ -26,8 +26,9 @@ _ANSWERED_LIMIT = 16
 class CallSource(Protocol):
     """The candidates of a session's dialogs. No method raises.
 
-    Three things are relied on of the calls a source returns. Their
-    ``transcript`` groups calls that prompt in submission order: of identical
+    Four things are relied on of the calls a source returns. Their
+    ``request_file`` is set for a request the agent itself filed, and only such a
+    call confirms an ask. Their ``transcript`` groups calls that prompt in submission order: of identical
     calls of one transcript the oldest is named. Their ``home`` is set wherever a
     dialog may print the call's path under ``~``. Their ``made_at`` says when
     Claude made them, by the session host's clock: after a request answered

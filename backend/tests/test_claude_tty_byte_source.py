@@ -320,7 +320,9 @@ class _FakeFs:
             window = data[offset : offset + limit]
             if self.max_read is not None and len(window) > self.max_read:
                 return None
-            return RemoteRead(data=window, size=len(data), device=1, inode=1)
+            return RemoteRead(
+                data=window, size=len(data), device=1, inode=1, mtime_ns=0
+            )
         if self.by_path is not None:
             return self.by_path.get(path, RemoteMissing())
         return self.read_result
@@ -356,7 +358,7 @@ def test_remote_resolves_then_reads(monkeypatch) -> None:
     monkeypatch.setattr(bs.time, "monotonic", lambda: 0.0)
     fs = _FakeFs()
     fs.glob_result = ["/home/u/.claude/projects/-repo-app/" + TID + ".jsonl"]
-    fs.read_result = RemoteRead(data=b"hello\n", size=6, device=1, inode=2)
+    fs.read_result = RemoteRead(data=b"hello\n", size=6, device=1, inode=2, mtime_ns=0)
     src = _remote_source(fs, _session())
     read = src.read_from(0)
     assert read.observed is True
@@ -425,7 +427,7 @@ def test_remote_cadence_throttles(monkeypatch) -> None:
     monkeypatch.setattr(bs.time, "monotonic", lambda: t["now"])
     fs = _FakeFs()
     fs.glob_result = ["/p/" + TID + ".jsonl"]
-    fs.read_result = RemoteRead(data=b"", size=0, device=1, inode=2)
+    fs.read_result = RemoteRead(data=b"", size=0, device=1, inode=2, mtime_ns=0)
     src = _remote_source(fs, _session())
     src.read_from(0)
     calls_after_first = len(fs.read_calls)
@@ -444,12 +446,24 @@ def test_remote_metadata_only_uses_zero_limit(monkeypatch) -> None:
     monkeypatch.setattr(bs.time, "monotonic", lambda: 0.0)
     fs = _FakeFs()
     fs.glob_result = ["/p/" + TID + ".jsonl"]
-    fs.read_result = RemoteRead(data=b"", size=42, device=1, inode=2)
+    fs.read_result = RemoteRead(data=b"", size=42, device=1, inode=2, mtime_ns=0)
     src = _remote_source(fs, _session())
     read = src.read_from(0, metadata_only=True)
     assert read.observed is True
     assert read.size == 42
     assert fs.read_calls[-1][2] == 0  # limit
+
+
+def test_a_remote_files_stamp_is_read_without_its_content() -> None:
+    fs = _FakeFs()
+    fs.by_path = {
+        "/p/notes.txt": RemoteRead(data=b"", size=42, device=1, inode=2, mtime_ns=7)
+    }
+    src = _remote_source(fs, _session())
+
+    assert src.file_stamp("/p/notes.txt") == bs.FileStamp(42, 7)
+    assert fs.read_calls[-1][2] == 0  # limit
+    assert src.file_stamp("/p/gone.txt") is None
 
 
 def test_remote_config_root_default(monkeypatch) -> None:
@@ -481,7 +495,7 @@ def test_remote_failed_read_does_not_search_again(monkeypatch) -> None:
     monkeypatch.setattr(bs.time, "monotonic", lambda: 0.0)
     fs = _FakeFs()
     fs.glob_result = [f"/p/{TID}.jsonl"]
-    fs.read_result = RemoteRead(data=b"one\n", size=4, device=1, inode=2)
+    fs.read_result = RemoteRead(data=b"one\n", size=4, device=1, inode=2, mtime_ns=0)
     src = _remote_source(fs, _session())
     src.read_from(0)
 
@@ -498,12 +512,12 @@ def test_remote_follows_a_moved_transcript(monkeypatch) -> None:
     old, new = f"/p/old/{TID}.jsonl", f"/p/new/{TID}.jsonl"
     fs = _FakeFs()
     fs.glob_result = [old]
-    fs.by_path = {old: RemoteRead(data=b"one\n", size=4, device=1, inode=2)}
+    fs.by_path = {old: RemoteRead(data=b"one\n", size=4, device=1, inode=2, mtime_ns=0)}
     src = _remote_source(fs, _session())
     src.read_from(0)
 
     fs.glob_result = [new]
-    fs.by_path = {new: RemoteRead(data=b"two\n", size=8, device=1, inode=2)}
+    fs.by_path = {new: RemoteRead(data=b"two\n", size=8, device=1, inode=2, mtime_ns=0)}
     src._next_read_at = 0.0
     read = src.read_from(4)
 
@@ -518,7 +532,7 @@ def test_remote_keeps_its_path_when_a_search_finds_nothing(monkeypatch) -> None:
     old = f"/p/old/{TID}.jsonl"
     fs = _FakeFs()
     fs.glob_result = [old]
-    fs.by_path = {old: RemoteRead(data=b"", size=4, device=1, inode=2)}
+    fs.by_path = {old: RemoteRead(data=b"", size=4, device=1, inode=2, mtime_ns=0)}
     src = _remote_source(fs, _session())
     src.read_from(0)
 
@@ -532,7 +546,7 @@ def test_remote_keeps_its_path_when_a_search_finds_nothing(monkeypatch) -> None:
 def test_remote_replaced_path_prefers_the_file_it_was_reading(monkeypatch) -> None:
     monkeypatch.setattr(bs.time, "monotonic", lambda: 0.0)
     old, new = f"/p/old/{TID}.jsonl", f"/p/new/{TID}.jsonl"
-    original = RemoteRead(data=b"one\n", size=4, device=1, inode=2)
+    original = RemoteRead(data=b"one\n", size=4, device=1, inode=2, mtime_ns=0)
     fs = _FakeFs()
     fs.glob_result = [old]
     fs.by_path = {old: original}
@@ -541,7 +555,7 @@ def test_remote_replaced_path_prefers_the_file_it_was_reading(monkeypatch) -> No
 
     fs.glob_result = [old, new]
     fs.by_path = {
-        old: RemoteRead(data=b"other", size=5, device=1, inode=9),
+        old: RemoteRead(data=b"other", size=5, device=1, inode=9, mtime_ns=0),
         new: original,
     }
     src._next_read_at = 0.0
@@ -647,7 +661,7 @@ def test_remote_reads_the_files_around_the_transcript() -> None:
     # One of the two listings fails: what the other found is not the whole set.
     fs.unreachable = {"workflows/*/agent-*"}
     assert source.list_subagents() is None
-    assert calls.candidates("general-purpose") is None
+    assert calls.candidates("general-purpose", source.list_subagents) is None
 
 
 def test_a_remote_look_reads_only_what_changed() -> None:

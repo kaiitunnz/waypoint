@@ -15,7 +15,8 @@ import json
 import posixpath
 import re
 from collections.abc import Container, Sequence
-from typing import Any
+from itertools import dropwhile, takewhile
+from typing import Any, NamedTuple
 from urllib.parse import quote, urlsplit
 
 from waypoint.backends.claude_tty.pane_dialog import (
@@ -25,6 +26,7 @@ from waypoint.backends.claude_tty.pane_dialog import (
     ApprovalDialog,
     columns,
     joined,
+    measurable,
     notebook_path_rows,
     unboxed,
     unwrapped,
@@ -47,6 +49,11 @@ NEW_FILE_HEADINGS = frozenset({"Create file", "Write file"})
 _DIFF_HEADINGS = frozenset({"Overwrite file", "Edit file", "Update file"})
 # The dialog's pointer to the command that changes a permission rule.
 _RULES_HINT = "/permissions to update rules"
+# What opens the row over an MCP tool's own description.
+_DESCRIPTION_OPENER = "About the "
+# What Claude draws in place of a character it does not print, or of a break
+# inside a line.
+_STAND_IN_RE = re.compile(r"<U\+[0-9A-Fa-f]{4,6}>|\[line break\]")
 # How a notebook dialog words each ``edit_mode``.
 _NOTEBOOK_CHANGES = {
     "replace": "Replace cell contents",
@@ -112,8 +119,17 @@ def calls_shown(
     return [
         call
         for call in calls
-        if not call.known_as(excluded) and _consistent(dialog, call)
+        if not call.known_as(excluded)
+        and not _holds_stand_in(call)
+        and _consistent(dialog, call)
     ]
+
+
+def _holds_stand_in(call: PendingCall) -> bool:
+    """Whether ``call`` holds as text what Claude draws in place of a character or
+    a break it does not print. A dialog drawing that can be another call's, one
+    holding the character itself, so no dialog is taken to show ``call``."""
+    return bool(_STAND_IN_RE.search(json.dumps(call.input, ensure_ascii=False)))
 
 
 def match_plan_call(
@@ -198,6 +214,7 @@ def dialog_notes(dialog: ApprovalDialog, call: PendingCall | None) -> list[str]:
     header = dialog.described_header
     above: list[str] = []
     below: list[str] = []
+    extra = dialog.extra
     if heading == "Read file":
         above = header
     elif heading == "Edit notebook":
@@ -206,18 +223,40 @@ def dialog_notes(dialog: ApprovalDialog, call: PendingCall | None) -> list[str]:
         above = header
     elif heading == TOOL_USE_HEADING and not joined(header).endswith("(MCP)"):
         above = header
-    elif heading in _DIFF_HEADINGS:
-        below = _outside_diff(dialog.body or [])
+    elif heading == TOOL_USE_HEADING and call is not None:
+        extra = _without_description(extra, call)
+    elif heading in _FILE_HEADINGS:
+        # A file dialog's path has no blank row: what follows one says more.
+        above = list(dropwhile(str.strip, dialog.header))
+        if heading in _DIFF_HEADINGS:
+            below = _diff_entries(dialog.body or []).others
     stock = None if call is None else _stock_sentence(call)
     return [
         note
         for note in (
             *unwrapped(above, dialog.width),
             *unwrapped(below, dialog.width),
-            *unwrapped(dialog.extra, dialog.width),
+            *unwrapped(extra, dialog.width),
         )
         if note != _RULES_HINT and _words(note) != stock
     ]
+
+
+def _without_description(extra: list[str], call: PendingCall) -> list[str]:
+    """``extra`` without the rows in which an MCP dialog repeats what the server
+    says of ``call``'s tool, the same for every call of it: from
+    "About the <server> — <tool>:" to the next blank row."""
+    for start, line in enumerate(extra):
+        if not line.strip().startswith(_DESCRIPTION_OPENER):
+            continue
+        block = list(takewhile(str.strip, extra[start:]))
+        # The description under the title is barred.
+        title = joined(list(takewhile(lambda row: unboxed(row) == row, block)))
+        if title.endswith(":") and _titles_tool(
+            title.removeprefix(_DESCRIPTION_OPENER).removesuffix(":"), call.name
+        ):
+            return extra[:start] + extra[start + len(block) :]
+    return extra
 
 
 def _stock_sentence(call: PendingCall) -> str | None:
@@ -273,14 +312,17 @@ def _as_drawn(text: str) -> str:
     return "\n".join([*(_collapse(line).rstrip() for line in lines), _collapse(last)])
 
 
-def _unwrap(rows: list[tuple[str, str]], width: int, margin: int) -> str:
-    """The file line drawn over ``rows``, each ``(row, its part of the line)``.
+def _unwrap(rows: list[tuple[str, str]], width: int, margin: int) -> str | None:
+    """The file line drawn over ``rows``, each ``(row, its part of the line)``;
+    None where how full a row is can't be told.
 
     A row filled to ``margin`` columns short of ``width`` goes straight on into
     the next, as does one a column shorter when a double-width character, which
     did not fit, comes next. A shorter row was cut at a space, which the capture
     trims.
     """
+    if len(rows) > 1 and not all(measurable(row) for row, _ in rows):
+        return None
     drawn, above = "", None
     for row, part in rows:
         if above is not None:
@@ -427,7 +469,7 @@ def _notebook_matches(dialog: ApprovalDialog, call: PendingCall) -> bool:
         return _new_file_matches(body, source, dialog.width, _INSERTED_CELL_MARGIN)
     # A replacement is drawn as a diff of the cell. Without an added line it may
     # be plain numbered code, whose lines can start with "-" themselves.
-    added = any(marker == "+" for _, marker, _ in _diff_entries(body))
+    added = any(marker == "+" for _, marker, _ in _diff_entries(body).entries)
     return added and _overwrite_matches(body, source, dialog.width)
 
 
@@ -497,23 +539,31 @@ def _new_file_matches(body: list[str], content: str, width: int, margin: int) ->
 type _DiffEntry = tuple[int, str, list[tuple[str, str]]]
 
 
-def _diff_entries(body: list[str], others: list[str] | None = None) -> list[_DiffEntry]:
-    """``(line number, marker, rows)`` for each line of a diff, as ``_unwrap``
-    takes its rows.
+class _Diff(NamedTuple):
+    # ``(line number, marker, rows)`` for each line, as ``_unwrap`` takes rows.
+    entries: list[_DiffEntry]
+    # The lines that are the dialog's own, such as a note that the diff is partial.
+    others: list[str]
 
-    A long line goes on below with its marker repeated in the same column. Any
-    other line is the dialog's own, such as a note that the diff is partial, and
-    is added to ``others``.
+
+def _diff_entries(body: list[str]) -> _Diff:
+    """The lines of a diff dialog's ``body``.
+
+    A long line goes on below with its marker repeated in the same column.
     """
     entries: list[_DiffEntry] = []
+    others: list[str] = []
     # Where the markers stand, the same on every line of one hunk.
     column = 0
     for line in body:
-        if line.strip() in _HUNK_BREAKS:
+        # A hunk's break and its no-newline note start no further right than its
+        # markers; a file line's wrapped row starts past them, whatever it reads.
+        outdented = not column or len(line) - len(line.lstrip(" ")) <= column
+        if outdented and line.strip() in _HUNK_BREAKS:
             # Each hunk pads its line numbers to its own width.
             column = 0
             continue
-        if line.strip().startswith(_NO_NEWLINE):
+        if outdented and line.strip().startswith(_NO_NEWLINE):
             continue
         text = line.rstrip()
         match = _DIFF_LINE_RE.match(text)
@@ -534,33 +584,32 @@ def _diff_entries(body: list[str], others: list[str] | None = None) -> list[_Dif
             and line[column : column + 1] == entries[-1][1]
         ):
             entries[-1][2].append((line, line[column + 1 :]))
-        elif others is not None:
+        else:
             others.append(line)
-    return entries
+    return _Diff(entries, others)
 
 
-def _outside_diff(body: list[str]) -> list[str]:
-    """The lines of a diff dialog's body that are no part of the diff."""
-    others: list[str] = []
-    _diff_entries(body, others)
-    return others
-
-
-def _redraws_a_line(entries: list[_DiffEntry]) -> bool:
-    """Whether a diff draws two rows under one line number of one side, as Claude
-    does for a line holding a break of its own."""
-    new = [number for number, marker, _ in entries if marker != "-"]
-    old = [number for number, marker, _ in entries if marker == "-"]
-    return len(set(new)) < len(new) or len(set(old)) < len(old)
+def _misread(diff: _Diff) -> bool:
+    """Whether a diff can't be compared line by line: it draws two rows under one
+    line number of one side, as Claude does for a line holding a break of its
+    own, or a numbered row was not read as one of its lines."""
+    new = [number for number, marker, _ in diff.entries if marker != "-"]
+    old = [number for number, marker, _ in diff.entries if marker == "-"]
+    return (
+        len(set(new)) < len(new)
+        or len(set(old)) < len(old)
+        or any(_NUMBERED_RE.match(line.rstrip()) for line in diff.others)
+    )
 
 
 def _overwrite_matches(body: list[str], content: str, width: int) -> bool:
     """Whether the diff's new side is ``content``: its lines under their numbers,
     and nothing left out where a diff would have shown it."""
     lines = content.splitlines()
-    entries = _diff_entries(body)
-    if _redraws_a_line(entries):
+    diff = _diff_entries(body)
+    if _misread(diff):
         return False
+    entries = diff.entries
     new = [entry for entry in entries if entry[1] != "-"]
     if not new:
         return not content.strip()
@@ -577,23 +626,28 @@ def _overwrite_matches(body: list[str], content: str, width: int) -> bool:
     )
 
 
-def _side(entries: list[_DiffEntry], without: str, width: int) -> str:
+def _side(entries: list[_DiffEntry], without: str, width: int) -> str | None:
     """One side of a diff: all its lines but those marked ``without``, each ended
-    by a newline."""
-    return "".join(
-        _unwrap(rows, width, _EDIT_MARGIN) + "\n"
+    by a newline; None where a line can't be read."""
+    drawn = [
+        _unwrap(rows, width, _EDIT_MARGIN)
         for _, marker, rows in entries
         if marker != without
-    )
+    ]
+    lines = [line for line in drawn if line is not None]
+    return "".join(f"{line}\n" for line in lines) if len(lines) == len(drawn) else None
 
 
 def _edits_match(body: list[str], edits: list[Any], width: int) -> bool:
     """Whether making ``edits`` to what the diff removes from gives what it adds,
     line for line, so the diff shows these edits and no other change."""
-    entries = _diff_entries(body)
-    if all(marker == " " for _, marker, _ in entries) or _redraws_a_line(entries):
+    diff = _diff_entries(body)
+    if all(marker == " " for _, marker, _ in diff.entries) or _misread(diff):
         return False
-    text = _side(entries, "+", width)
+    text = _side(diff.entries, "+", width)
+    after = _side(diff.entries, "-", width)
+    if text is None or after is None:
+        return False
     for edit in edits:
         if not isinstance(edit, dict):
             return False
@@ -609,7 +663,7 @@ def _edits_match(body: list[str], edits: list[Any], width: int) -> bool:
             return False
         text = text.replace(target, _as_drawn(new))
     # What a replacement leaves can hold a run of two spaces, or one at an end.
-    return _as_drawn(text) == _side(entries, "-", width)
+    return _as_drawn(text) == after
 
 
 # ── other tools ──
@@ -687,19 +741,24 @@ def _alphanumeric(text: str) -> str:
     return "".join(char for char in text.lower() if char.isalnum())
 
 
-def _mcp_matches(dialog: ApprovalDialog, call: PendingCall) -> bool:
-    _, _, qualified = call.name.partition("mcp__")
-    server, separator, tool = qualified.partition("__")
-    if not separator or not dialog.header:
-        return False
-    title = "".join(dialog.header)
+def _titles_tool(title: str, name: str) -> bool:
+    """Whether ``title``, as ``<server> — <tool>``, names the MCP tool ``name``."""
+    server, separator, tool = name.removeprefix("mcp__").partition("__")
     shown_server, dash, shown_tool = title.partition("—")
-    named = _alphanumeric(shown_tool.removesuffix("(MCP)"))
     return (
-        bool(dash)
-        and title.endswith("(MCP)")
+        name.startswith("mcp__")
+        and bool(separator and dash)
         and _alphanumeric(shown_server) == _alphanumeric(server)
-        and named in (_alphanumeric(tool), _alphanumeric(tool) + "tool")
+        and _alphanumeric(shown_tool)
+        in (_alphanumeric(tool), _alphanumeric(tool) + "tool")
+    )
+
+
+def _mcp_matches(dialog: ApprovalDialog, call: PendingCall) -> bool:
+    title = "".join(dialog.header)
+    return (
+        title.endswith("(MCP)")
+        and _titles_tool(title.removesuffix("(MCP)"), call.name)
         and _arguments_match(dialog, call.input)
     )
 

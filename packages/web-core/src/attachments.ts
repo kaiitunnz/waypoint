@@ -1,3 +1,5 @@
+import type { AttachmentPreview } from "./api";
+import { languageForPath } from "./highlight";
 import type { AttachmentSpec, EventRecord } from "./types";
 import { isImagePath } from "./workspace/preview";
 
@@ -29,6 +31,35 @@ export function toolPictureName(spec: AttachmentSpec, openedFile: string): strin
   if (isImagePath(openedFile)) return openedFile;
   const dot = spec.filename.lastIndexOf(".");
   return dot < 0 ? openedFile : `${openedFile}${spec.filename.slice(dot)}`;
+}
+
+// Extensions of plain text that name no language.
+const PLAIN_TEXT_EXTENSIONS = new Set(["txt", "log", "csv", "tsv", "jsonl", "ndjson", "env", "cfg", "conf", "out", "output", "err", "lock", "rst", "tex", "proto"]);
+// Text files known by their whole name, as the server stores it: without a leading dot.
+const TEXT_FILE_NAMES = new Set(["dockerfile", "makefile", "readme", "license", "gitignore", "env"]);
+
+// Whether a file opens as text in place, by its name alone. An SVG is a picture, and an unknown name
+// keeps its browser tab.
+export function opensAsText(name: string): boolean {
+  if (isImagePath(name)) return false;
+  const lower = name.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  // The server numbers a name it already holds, as in "Dockerfile (1)".
+  return TEXT_FILE_NAMES.has(lower.replace(/ \(\d+\)$/, "")) || languageForPath(lower) !== null || (dot >= 0 && PLAIN_TEXT_EXTENSIONS.has(lower.slice(dot + 1)));
+}
+
+// The longest file Copy reads whole.
+export const TEXT_COPY_MAX_BYTES = 5 * 1024 * 1024;
+
+// Where Copy takes a shown file's text from: what is shown, which may be only its start, or the whole
+// file, still to be read.
+export type TextCopy = { from: "shown"; text: string; partial: boolean } | { from: "file" };
+
+// Null where there is no text to copy.
+export function textCopy(preview: AttachmentPreview): TextCopy | null {
+  if (preview.binary || !preview.content) return null;
+  if (preview.truncated && preview.size <= TEXT_COPY_MAX_BYTES) return { from: "file" };
+  return { from: "shown", text: preview.content, partial: preview.truncated };
 }
 
 // Human-readable byte size, e.g. "812 B", "2.4 MB".

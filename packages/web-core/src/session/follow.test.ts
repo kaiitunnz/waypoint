@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { arrivedUnder, FOLLOW_PX, FOLLOWING, moved, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "./follow";
+import { arrivedUnder, FOLLOW_PX, FOLLOWING, moved, outgrown, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "./follow";
 
 const away: Follow = { following: false, hold: null };
 // Toggled by a person who was at the end, or who was not.
@@ -51,6 +51,28 @@ describe("scrolled", () => {
   it("follows near the end", () => {
     expect(scrolled(away, 900, FOLLOW_PX - 1).following).toBe(true);
     expect(scrolled(FOLLOWING, 600, FOLLOW_PX).following).toBe(false);
+  });
+});
+
+describe("outgrown", () => {
+  const placed = { top: 271, height: 1029 };
+
+  it("sees content that grew under a followed view", () => {
+    expect(outgrown(FOLLOWING, { top: 271, height: 1359 }, placed)).toBe(true);
+    expect(outgrown(FOLLOWING, { top: 300, height: 1359 }, placed)).toBe(true);
+  });
+
+  it("leaves a move back up to the person, however the content grew", () => {
+    expect(outgrown(FOLLOWING, { top: 270, height: 1359 }, placed)).toBe(false);
+  });
+
+  it("says nothing where the content did not grow", () => {
+    expect(outgrown(FOLLOWING, { top: 271, height: 1029 }, placed)).toBe(false);
+    expect(outgrown(FOLLOWING, { top: 271, height: 900 }, placed)).toBe(false);
+  });
+
+  it("leaves a view that does not follow to the scroll rule", () => {
+    expect(outgrown(away, { top: 271, height: 1359 }, placed)).toBe(false);
   });
 });
 

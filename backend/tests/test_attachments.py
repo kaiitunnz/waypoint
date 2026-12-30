@@ -49,6 +49,16 @@ def test_mime_inferred_from_extension_when_missing(tmp_path: Path) -> None:
     assert spec.kind == AttachmentKind.FILE
 
 
+def test_save_names_dotfiles_without_their_leading_dot(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    names = [
+        store.save("s1", data=b"x", filename=name, content_type=None).filename
+        for name in (".gitignore", ".env", ".env", "Dockerfile", "Dockerfile")
+    ]
+    # web-core's `opensAsText` matches files by these stored names.
+    assert names == ["gitignore", "env", "env (1)", "Dockerfile", "Dockerfile (1)"]
+
+
 def test_save_dedupes_colliding_filenames(tmp_path: Path) -> None:
     store = _store(tmp_path)
     first = store.save(

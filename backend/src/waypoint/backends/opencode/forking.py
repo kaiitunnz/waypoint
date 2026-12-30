@@ -29,6 +29,8 @@ class OpenCodeCompaction:
     # The ids of the events it kept word for word, and the prompts among them.
     kept: frozenset[str]
     kept_prompts: tuple[str, ...]
+    # The ids of what its turn holds after it.
+    after: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -79,12 +81,15 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
         AgentTurn(frozenset(found), tuple(said), is_compaction, at)
         for found, said, (is_compaction, at) in zip(keys, prompts, marks, strict=True)
     )
-    return OpenCodeTurns(turns, tuple(openers), _compaction(compaction, turns, seen))
+    return OpenCodeTurns(
+        turns, tuple(openers), _compaction(compaction, turns, openers, seen)
+    )
 
 
 def _compaction(
     found: tuple[int, dict[str, Any]] | None,
     turns: Sequence[AgentTurn],
+    openers: Sequence[str],
     seen: Sequence[tuple[str, set[str], str | None]],
 ) -> OpenCodeCompaction | None:
     if found is None:
@@ -102,6 +107,11 @@ def _compaction(
             kept.update(found_ids)
             if prompt is not None:
                 kept_prompts.append(prompt)
+    after: set[str] = set()
+    for later_id, later_ids, _ in seen[ids.index(message["id"]) + 1 :]:
+        if later_id in openers:
+            break
+        after.update(later_ids)
     summary = message.get("summary")
     return OpenCodeCompaction(
         turn,
@@ -109,6 +119,7 @@ def _compaction(
         summary if isinstance(summary, str) and summary else None,
         frozenset(kept),
         tuple(kept_prompts),
+        frozenset(after),
     )
 
 

@@ -132,10 +132,9 @@ from waypoint.schemas import (
     CommandCompletion,
     CompletionDispatch,
     EventRecord,
-    ForkBefore,
-    ForkCompaction,
+    ForkEnd,
+    ForkFromCompaction,
     ForkOptions,
-    ForkThrough,
     SessionContextUsage,
     SessionCreateRequest,
     SessionRateLimitUsage,
@@ -1532,10 +1531,11 @@ class ClaudeTtyPlugin:
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        keep: ForkThrough | ForkBefore | ForkCompaction,
+        start: ForkFromCompaction | None,
+        end: ForkEnd | None,
     ) -> ForkPlan:
         return await forking.plan_fork(
-            runtime, session, keep, self, self._config_dir(session)
+            runtime, session, start, end, self, self._config_dir(session)
         )
 
     async def compaction_summary(

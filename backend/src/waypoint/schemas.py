@@ -1603,53 +1603,69 @@ class SessionDeriveRequest(BaseModel):
     tags: dict[str, str] = Field(default_factory=dict)
 
 
-class ForkThrough(BaseModel):
-    """Keep the conversation through the turn that holds one of its events."""
-
-    kind: Literal["through"]
-    sequence: int
-
-
-class ForkCompaction(BaseModel):
-    """Keep what the last compaction left: its summary and what it kept."""
+class ForkFromCompaction(BaseModel):
+    """Start at the last compaction: its summary, what it kept word for word, and
+    what followed."""
 
     kind: Literal["compaction"]
 
 
-class ForkSummary(BaseModel):
-    """Keep a summary made for the fork, of the whole conversation."""
+class ForkFromSummary(BaseModel):
+    """Start from a new summary of everything up to the end."""
 
     kind: Literal["summary"]
     focus: str = ""
 
 
+ForkStart = Annotated[ForkFromCompaction | ForkFromSummary, Field(discriminator="kind")]
+
+
+class ForkThrough(BaseModel):
+    """End with the turn that holds one of the session's events."""
+
+    kind: Literal["through"]
+    sequence: int
+
+
 class ForkBefore(BaseModel):
-    """Keep the conversation up to the turn that holds one of its events, leaving
-    that turn out. Before the first turn nothing is left, and the fork is a
-    clone."""
+    """End just before the turn that holds one of the session's events. Before
+    the first turn nothing is left, and the fork is a clone."""
 
     kind: Literal["before"]
     sequence: int
 
 
-ForkKeep = Annotated[
-    ForkThrough | ForkBefore | ForkCompaction | ForkSummary,
-    Field(discriminator="kind"),
+class ForkAtCompaction(BaseModel):
+    """End with the last compaction, leaving out what followed it."""
+
+    kind: Literal["compaction"]
+
+
+ForkEnd = Annotated[
+    ForkThrough | ForkBefore | ForkAtCompaction, Field(discriminator="kind")
 ]
 
 
 class SessionForkRequest(SessionDeriveRequest):
-    # What the fork keeps of the conversation; ``None`` keeps all of it.
-    keep: ForkKeep | None = None
+    # Where the fork's conversation starts and ends; ``None`` is the beginning
+    # and now.
+    start: ForkStart | None = None
+    end: ForkEnd | None = None
 
 
-class ForkThroughOption(BaseModel):
+class ForkMessagesOption(BaseModel):
+    """Messages can end the fork."""
+
     # No event before this one is in the agent's conversation.
     from_sequence: int
 
 
 class ForkCompactionOption(BaseModel):
+    """The last compaction, which can start the fork."""
+
     at: datetime | None = None
+    # Whether it can end one too.
+    ends: bool = True
 
 
 class ForkSummaryOption(BaseModel):
@@ -1658,10 +1674,10 @@ class ForkSummaryOption(BaseModel):
 
 
 class ForkOptions(BaseModel):
-    """What a fork of the session can keep besides everything and nothing. A
-    choice the session cannot offer is ``None``."""
+    """Where a fork of the session can start and end, besides the beginning and
+    now. A choice the session cannot offer is ``None``."""
 
-    through: ForkThroughOption | None = None
+    messages: ForkMessagesOption | None = None
     compaction: ForkCompactionOption | None = None
     summary: ForkSummaryOption | None = None
 

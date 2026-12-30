@@ -95,12 +95,14 @@ from waypoint.schemas import (
     CompletionDispatch,
     EventKind,
     EventRecord,
+    ForkAtCompaction,
     ForkBefore,
-    ForkCompaction,
     ForkCompactionOption,
+    ForkEnd,
+    ForkFromCompaction,
+    ForkMessagesOption,
     ForkOptions,
     ForkThrough,
-    ForkThroughOption,
     LaunchMode,
     SessionCreateRequest,
     SessionInputRequest,
@@ -1187,44 +1189,38 @@ class CodexPlugin(DefaultLaunchContract):
     async def fork_options(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> ForkOptions:
-        if not await self._takes_a_cut(runtime, session):
-            return ForkOptions()
-        options = ForkOptions(through=ForkThroughOption(from_sequence=1))
+        takes_a_cut = await self._takes_a_cut(runtime, session)
+        options = ForkOptions()
+        if takes_a_cut:
+            options.messages = ForkMessagesOption(from_sequence=1)
         compacted = await asyncio.to_thread(
-            self._compaction_ending_a_turn, runtime, session.id
+            self._last_compaction_note, runtime, session.id
         )
         if compacted is not None:
-            options.compaction = ForkCompactionOption(at=compacted)
+            at, ended_its_turn = compacted
+            options.compaction = ForkCompactionOption(
+                at=at, ends=takes_a_cut and ended_its_turn
+            )
         return options
 
     async def plan_fork(
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        keep: ForkThrough | ForkBefore | ForkCompaction,
+        start: ForkFromCompaction | None,
+        end: ForkEnd | None,
     ) -> ForkPlan:
-        if not await self._takes_a_cut(runtime, session):
+        # Without an end the whole thread is forked, which every Codex does.
+        if end is not None and not await self._takes_a_cut(runtime, session):
             raise refused(
-                "this Codex forks only the whole thread; forking part of it needs "
-                "0.143.0 or newer"
+                "this Codex forks only the whole thread; ending a fork before now "
+                "needs 0.143.0 or newer"
             )
         thread = await self._read_session_thread(runtime, session, include_turns=True)
         turns = thread.turns
-        if isinstance(keep, ForkCompaction):
-            index = forking.compaction_ending_a_turn(turns)
-            if index is None:
-                raise refused("no compaction ends a turn to fork from")
-            launch_target = runtime._find_launch_target(session.launch_target_id)
-            summary = await asyncio.to_thread(
-                forking.read_summary, str(thread.path), launch_target
-            )
-            started = turns[index].started_at
-            return ForkPlan(
-                kind="compaction",
-                cut=CodexCut(turns[index].id),
-                summary=summary,
-                compacted_at=datetime.fromtimestamp(started, UTC) if started else None,
-            )
+        point = forking.last_compaction(turns)
+        if point is None and (start is not None or isinstance(end, ForkAtCompaction)):
+            raise refused("the conversation has no compaction")
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
         turn_map = await asyncio.to_thread(
             map_events,
@@ -1233,14 +1229,54 @@ class CodexPlugin(DefaultLaunchContract):
             compaction=CompactionCommand(self.compact_command, self.compaction_note),
             keys_of=forking.codex_keys,
         )
-        positions, turn = turn_map.keep_of(keep, running=forking.is_running(turns))
-        if turn < 0:
-            return ForkPlan(kind="nothing")
+        cut: CodexCut | None = None
+        end_turn: int | None = None
+        message: str | None = None
+        positions: list[int] = []
+        if isinstance(end, ForkThrough | ForkBefore):
+            end_turn = turn_map.turns_through(end, running=forking.is_running(turns))
+            if end_turn < 0 and start is None:
+                return ForkPlan(kind="nothing")
+            positions = turn_map.through(end_turn)
+            message = turn_map.opening_message(end_turn, positions)
+            if end_turn >= 0:
+                cut = CodexCut(turns[end_turn].id)
+        elif isinstance(end, ForkAtCompaction):
+            assert point is not None
+            if point.after:
+                raise refused(
+                    "the last compaction did not end its turn, so a fork cannot "
+                    "end with it"
+                )
+            cut = CodexCut(turns[point.turn].id)
+            positions = turn_map.until_compaction(point, forking.codex_keys)
+        if start is None:
+            return ForkPlan(
+                kind="through",
+                sequences=turn_map.sequences(positions),
+                cut=cut,
+                through_message=message,
+                to_compaction=isinstance(end, ForkAtCompaction),
+            )
+        assert point is not None
+        kept = (
+            []
+            if isinstance(end, ForkAtCompaction)
+            else turn_map.from_compaction(point, forking.codex_keys, end_turn=end_turn)
+        )
+        launch_target = runtime._find_launch_target(session.launch_target_id)
+        summary = await asyncio.to_thread(
+            forking.read_summary, str(thread.path), launch_target
+        )
+        started = turns[point.turn].started_at
         return ForkPlan(
-            kind="through",
-            sequences=turn_map.sequences(positions),
-            cut=CodexCut(turns[turn].id),
-            through_message=turn_map.opening_message(turn, positions),
+            kind="compaction",
+            sequences=turn_map.sequences(kept),
+            cut=cut,
+            through_message=message,
+            to_compaction=isinstance(end, ForkAtCompaction),
+            summary=summary,
+            compacted_at=datetime.fromtimestamp(started, UTC) if started else None,
         )
 
     async def compaction_summary(
@@ -1292,10 +1328,11 @@ class CodexPlugin(DefaultLaunchContract):
             return False
         return await self._versions.takes_a_cut(local_bin, None, None)
 
-    def _compaction_ending_a_turn(
+    def _last_compaction_note(
         self, runtime: "SessionRuntime", session_id: str
-    ) -> datetime | None:
-        """When the last compaction ran, if it ended its turn, from the events."""
+    ) -> tuple[datetime, bool] | None:
+        """When the last compaction ran and whether it ended its turn, from the
+        events."""
         events = runtime.storage.list_events(session_id)
         for position in range(len(events) - 1, -1, -1):
             event = events[position]
@@ -1309,7 +1346,7 @@ class CodexPlugin(DefaultLaunchContract):
                 and turn_ids.intersection(forking.codex_keys(later))
                 for later in events[position + 1 :]
             )
-            return None if went_on else event.ts
+            return event.ts, not went_on
         return None
 
     async def restore_session(

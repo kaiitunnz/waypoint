@@ -11,7 +11,9 @@ from waypoint.fork_points import (
     BEFORE,
     AgentTurn,
     CompactionCommand,
+    CompactionPoint,
     TurnMap,
+    event_keys,
     map_events,
 )
 from waypoint.schemas import EventKind, EventRecord, ForkBefore, ForkThrough
@@ -78,8 +80,8 @@ def before(sequence: int) -> ForkBefore:
 
 
 def kept(turn_map: TurnMap, sequence: int, *, running: bool = False) -> list[int]:
-    positions, _ = turn_map.keep_of(through(sequence), running=running)
-    return sorted(turn_map.sequences(positions))
+    turn = turn_map.turns_through(through(sequence), running=running)
+    return sorted(turn_map.sequences(turn_map.through(turn)))
 
 
 def _two_turns() -> list[EventRecord]:
@@ -166,7 +168,7 @@ def test_a_message_the_agent_never_took_is_left_out_and_refused() -> None:
     assert kept(turn_map, 7) == [7, 8, 9]
     for sequence in (1, 3, 5):
         with pytest.raises(HTTPException) as refusal:
-            turn_map.keep_of(through(sequence), running=False)
+            turn_map.turns_through(through(sequence), running=False)
         assert refusal.value.status_code == 409
         assert "never took" in refusal.value.detail
 
@@ -207,7 +209,7 @@ def test_the_running_turn_is_refused_and_earlier_ones_are_not() -> None:
 
     assert kept(turn_map, 2, running=True) == [1, 2, 3, 4, 5, 6]
     with pytest.raises(HTTPException) as refusal:
-        turn_map.keep_of(through(7), running=True)
+        turn_map.turns_through(through(7), running=True)
     assert "still running" in refusal.value.detail
     assert "second" in refusal.value.detail
 
@@ -224,10 +226,10 @@ def test_events_the_agents_conversation_lacks_are_refused() -> None:
 
     assert placed(turn_map) == [BEFORE, BEFORE, 0, 0]
     with pytest.raises(HTTPException) as refusal:
-        turn_map.keep_of(through(1), running=False)
+        turn_map.turns_through(through(1), running=False)
     assert "does not hold" in refusal.value.detail
     with pytest.raises(HTTPException) as refusal:
-        turn_map.keep_of(through(99), running=False)
+        turn_map.turns_through(through(99), running=False)
     assert "no event 99" in refusal.value.detail
     # What preceded the conversation stays on the page.
     assert kept(turn_map, 3) == [1, 2, 3, 4]
@@ -323,14 +325,15 @@ def test_the_message_that_opened_a_turn_names_a_cut() -> None:
         _two_turns(), [turn("first", "t1", "m1"), turn("second", "m2")]
     )
 
-    positions, cut_turn = turn_map.keep_of(through(5), running=False)
+    cut_turn = turn_map.turns_through(through(5), running=False)
+    positions = turn_map.through(cut_turn)
 
     assert turn_map.opening_message(cut_turn, positions) == "first"
 
 
 def cut_before(turn_map: TurnMap, sequence: int, *, running: bool = False) -> list[int]:
-    positions, _ = turn_map.keep_of(before(sequence), running=running)
-    return sorted(turn_map.sequences(positions))
+    turn = turn_map.turns_through(before(sequence), running=running)
+    return sorted(turn_map.sequences(turn_map.through(turn)))
 
 
 def test_a_cut_before_a_message_leaves_its_turn_out() -> None:
@@ -342,7 +345,8 @@ def test_a_cut_before_a_message_leaves_its_turn_out() -> None:
     # A running turn is no bar: the cut leaves it out.
     assert cut_before(turn_map, 7, running=True) == kept(turn_map, 2)
     # Nothing comes before the first turn.
-    assert turn_map.keep_of(before(2), running=False) == ([], -1)
+    assert turn_map.turns_through(before(2), running=False) == -1
+    assert turn_map.through(-1) == []
 
 
 def test_a_cut_before_a_message_sent_mid_turn_keeps_the_turn_it_was_sent_in() -> None:
@@ -360,3 +364,87 @@ def test_a_cut_before_a_message_sent_mid_turn_keeps_the_turn_it_was_sent_in() ->
     turn_map = map_events(events, [turn("first", "t1", "m1"), turn("second", "m2")])
 
     assert cut_before(turn_map, 3) == [1, 2, 4, 5, 6]
+
+
+def _compacted_events() -> list[EventRecord]:
+    """A turn, a manual compaction, then two more turns."""
+    return [
+        said(1, "first"),
+        reply(2, "m1"),
+        said(3, "/compact"),
+        _event(4, EventKind.SYSTEM_NOTE, "Context compacted", seconds=30),
+        said(5, "second"),
+        reply(6, "m2"),
+        said(7, "third"),
+        reply(8, "m3"),
+    ]
+
+
+_COMPACTED_TURNS = [
+    turn("first", "m1"),
+    AgentTurn(
+        prompts=("/compact",), compaction=True, at=_START + timedelta(seconds=29)
+    ),
+    turn("second", "m2"),
+    turn("third", "m3"),
+]
+
+
+def _sequences(turn_map: TurnMap, positions: list[int]) -> list[int]:
+    return sorted(turn_map.sequences(positions))
+
+
+def test_a_fork_from_a_compaction_takes_what_it_kept_and_what_followed() -> None:
+    turn_map = map_events(_compacted_events(), _COMPACTED_TURNS, compaction=_COMPACTION)
+    point = CompactionPoint(1, frozenset({"m1"}), ("first",))
+
+    assert _sequences(turn_map, turn_map.from_compaction(point, event_keys)) == [
+        1,
+        2,
+        5,
+        6,
+        7,
+        8,
+    ]
+    ended = turn_map.from_compaction(point, event_keys, end_turn=2)
+    assert _sequences(turn_map, ended) == [1, 2, 5, 6]
+    with pytest.raises(HTTPException) as excinfo:
+        turn_map.from_compaction(point, event_keys, end_turn=0)
+    assert "came after" in excinfo.value.detail
+
+
+def test_a_fork_ending_at_a_compaction_takes_what_came_before() -> None:
+    turn_map = map_events(_compacted_events(), _COMPACTED_TURNS, compaction=_COMPACTION)
+
+    before_it = turn_map.until_compaction(CompactionPoint(1), event_keys)
+
+    assert _sequences(turn_map, before_it) == [1, 2, 3, 4]
+
+
+def test_a_compaction_inside_a_turn_splits_it() -> None:
+    events = [
+        said(1, "long job"),
+        call(2, "t1"),
+        result(3, "t1"),
+        note(4, "Context compacted"),
+        reply(5, "m1"),
+        done(6),
+        said(7, "second"),
+        reply(8, "m2"),
+    ]
+    turns = [turn("long job", "t1", "m1"), turn("second", "m2")]
+    turn_map = map_events(events, turns, compaction=_COMPACTION)
+    point = CompactionPoint(0, after=frozenset({"m1"}))
+
+    assert _sequences(turn_map, turn_map.from_compaction(point, event_keys)) == [
+        5,
+        6,
+        7,
+        8,
+    ]
+    assert _sequences(turn_map, turn_map.until_compaction(point, event_keys)) == [
+        1,
+        2,
+        3,
+        4,
+    ]

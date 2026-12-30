@@ -22,7 +22,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
@@ -71,6 +71,7 @@ from waypoint.backends.events import (
     USER_SHELL_SENDER_TITLE_KEY,
     USER_SHELL_SENT_KEY,
     USER_SHELL_UNSEEN_KEY,
+    mark_important,
     posted_files_event,
 )
 from waypoint.backends.plugin_config import AccountProfileConfig
@@ -139,11 +140,15 @@ from waypoint.schemas import (
     EventKind,
     EventRecord,
     EventsPageResponse,
+    ForkAtCompaction,
     ForkBefore,
-    ForkKeep,
+    ForkEnd,
+    ForkFromCompaction,
+    ForkFromSummary,
     ForkOptions,
-    ForkSummary,
+    ForkStart,
     ForkSummaryOption,
+    ForkThrough,
     HeldMessageOrigin,
     InboxAttachmentBlockInput,
     InboxAttachmentRef,
@@ -343,6 +348,15 @@ def _attachment_ids(events: list[EventRecord]) -> set[str]:
         for entry in listed
         if isinstance(entry, dict) and isinstance(entry.get("id"), str)
     }
+
+
+def _fork_end_words(plan: ForkPlan) -> str:
+    """Where a fork of part of a conversation ends, for its origin note."""
+    if plan.to_compaction:
+        return "up to its last compaction"
+    if plan.through_message:
+        return f"up to “{plan.through_message}”"
+    return "up to an earlier turn"
 
 
 def _assemble_agent_reply(events: list[EventRecord]) -> str:
@@ -2928,12 +2942,14 @@ class SessionRuntime:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Backend {session.backend} does not support forking",
             )
-        keep = overrides.keep if isinstance(overrides, SessionForkRequest) else None
+        start, end = None, None
+        if isinstance(overrides, SessionForkRequest):
+            start, end = overrides.start, overrides.end
         overrides = overrides or SessionDeriveRequest()
         self._require_spawner(overrides.spawner_session_id)
         usage_selection = self._validate_inherited_usage_selection(session, "fork")
         # Before anything is made, so a point that cannot be honoured leaves nothing.
-        plan, summary_command = await self._plan_fork(session, plugin, keep)
+        plan, summary_command = await self._plan_fork(session, plugin, start, end)
         if plan is not None and plan.kind == "nothing":
             return await self.clone_session_launch(session_id, overrides)
         # On its own task, so that a cancelled request cannot stop a fork, or the
@@ -3009,23 +3025,42 @@ class SessionRuntime:
         self,
         session: SessionRecord,
         plugin: BackendPlugin,
-        keep: ForkKeep | None,
+        start: ForkStart | None,
+        end: ForkEnd | None,
     ) -> tuple[ForkPlan | None, str | None]:
         """What the fork keeps, and the compaction command that makes its summary."""
-        if keep is None:
-            return None, None
-        if isinstance(keep, ForkSummary):
-            compaction = resolve_compaction(self, session)
-            if compaction is None:
-                raise refused("this session cannot summarize itself")
-            focus = keep.focus.strip() if compaction.takes_focus else ""
-            command = f"{compaction.command} {focus}".strip()
+        if not isinstance(start, ForkFromSummary):
+            if start is None and end is None:
+                return None, None
+            return await self._plan_points(session, plugin, start, end), None
+        compaction = resolve_compaction(self, session)
+        if compaction is None:
+            raise refused("this session cannot summarize itself")
+        focus = start.focus.strip() if compaction.takes_focus else ""
+        command = f"{compaction.command} {focus}".strip()
+        if end is None:
             return ForkPlan(kind="summary"), command
-        capabilities = self.registry.capabilities_for(session)
-        needed = "through" if isinstance(keep, ForkBefore) else keep.kind
-        if not isinstance(plugin, ForkPoints) or needed not in capabilities.fork_keeps:
-            raise refused(f"this session cannot fork from a {keep.kind} point")
-        return await plugin.plan_fork(self, session, keep), None
+        plan = await self._plan_points(session, plugin, None, end)
+        if plan.kind == "nothing":
+            raise refused("there is nothing before that point to summarize")
+        return replace(plan, kind="summary", sequences=frozenset()), command
+
+    async def _plan_points(
+        self,
+        session: SessionRecord,
+        plugin: BackendPlugin,
+        start: ForkFromCompaction | None,
+        end: ForkEnd | None,
+    ) -> ForkPlan:
+        needed = set()
+        if isinstance(start, ForkFromCompaction) or isinstance(end, ForkAtCompaction):
+            needed.add("compaction")
+        if isinstance(end, ForkThrough | ForkBefore):
+            needed.add("through")
+        keeps = self.registry.capabilities_for(session).fork_keeps
+        if not isinstance(plugin, ForkPoints) or not needed.issubset(keeps):
+            raise refused("this session cannot fork part of its conversation that way")
+        return await plugin.plan_fork(self, session, start, end)
 
     async def record_fork_note(
         self,
@@ -3042,16 +3077,11 @@ class SessionRuntime:
                 session_id, default, status=SessionStatus.IDLE
             )
         elif plan.kind == "through":
-            upto = (
-                f"up to “{plan.through_message}”"
-                if plan.through_message
-                else "up to an earlier turn"
-            )
             await self._record_system_event(
                 session_id,
-                f"Forked from “{source.title or source.id}” · {upto}",
+                f"Forked from “{source.title or source.id}” · {_fork_end_words(plan)}",
                 status=SessionStatus.IDLE,
-                metadata={"method": FORK_ORIGIN_METHOD},
+                metadata=mark_important({"method": FORK_ORIGIN_METHOD}),
             )
         else:
             self.storage.update_session(session_id, status=SessionStatus.IDLE)
@@ -3063,16 +3093,28 @@ class SessionRuntime:
         """The notes above what a fork that keeps a summary takes."""
         name = f"Forked from “{source.title or source.id}”"
         notes: list[tuple[str, dict[str, Any]]] = []
-        metadata: dict[str, Any] = {"method": FORK_ORIGIN_METHOD}
+        metadata: dict[str, Any] = mark_important({"method": FORK_ORIGIN_METHOD})
+        cut_at_message = plan.through_message is not None
         if plan.kind == "summary":
             metadata[FORK_SUMMARY_COMING_KEY] = True
-            notes.append((name, metadata))
+            ended = cut_at_message or plan.to_compaction
+            notes.append(
+                (f"{name} · {_fork_end_words(plan)}" if ended else name, metadata)
+            )
         elif plan.kind == "compaction":
             if plan.compacted_at is not None:
                 metadata["compacted_at"] = plan.compacted_at.isoformat()
-            notes.append((f"{name} · at its last compaction", metadata))
+            if plan.to_compaction:
+                where = "at its last compaction"
+            elif cut_at_message:
+                where = f"from its last compaction · {_fork_end_words(plan)}"
+            else:
+                where = "from its last compaction"
+            notes.append((f"{name} · {where}", metadata))
             if plan.summary:
-                notes.append((plan.summary, {"method": FORK_SUMMARY_METHOD}))
+                notes.append(
+                    (plan.summary, mark_important({"method": FORK_SUMMARY_METHOD}))
+                )
         now = datetime.now(UTC)
         return [
             EventRecord(

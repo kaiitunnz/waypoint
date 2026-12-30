@@ -380,7 +380,7 @@ def test_attach_tmux_rejects_unknown_backend_hint(
 _OPTIONS = ("GET", "/api/sessions/src/fork-options")
 _FORK = ("POST", "/api/sessions/src/fork")
 _OFFERS = {
-    "through": {"from_sequence": 1},
+    "messages": {"from_sequence": 1},
     "compaction": None,
     "summary": {"focus": True},
 }
@@ -395,56 +395,55 @@ def _fork_routes() -> dict[Route, tuple[int, Any]]:
 
 
 @pytest.mark.parametrize(
-    ("flags", "keep"),
+    ("flags", "points"),
     [
-        (["--through", "5"], {"kind": "through", "sequence": 5}),
-        (["--keep", "summary"], {"kind": "summary", "focus": ""}),
+        (["--through", "5"], {"end": {"kind": "through", "sequence": 5}}),
+        (["--before", "5"], {"end": {"kind": "before", "sequence": 5}}),
+        (["--through", "compaction"], {"end": {"kind": "compaction"}}),
+        (["--from", "compaction"], {"start": {"kind": "compaction"}}),
+        (["--from", "summary"], {"start": {"kind": "summary", "focus": ""}}),
         (
-            ["--keep", "summary", "--focus", "the tests"],
-            {"kind": "summary", "focus": "the tests"},
+            ["--from", "summary", "--focus", "the tests", "--through", "5"],
+            {
+                "start": {"kind": "summary", "focus": "the tests"},
+                "end": {"kind": "through", "sequence": 5},
+            },
         ),
     ],
 )
-def test_fork_sends_what_the_server_offers_to_keep(
+def test_fork_sends_the_points_the_server_offers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     flags: list[str],
-    keep: dict[str, Any],
+    points: dict[str, Any],
 ) -> None:
-    prefix, calls = _server(tmp_path, monkeypatch, _fork_routes())
+    offers = {**_OFFERS, "compaction": {"at": None, "ends": True}}
+    prefix, calls = _server(
+        tmp_path, monkeypatch, {**_fork_routes(), _OPTIONS: (200, offers)}
+    )
     result = runner.invoke(app, [*prefix, "sessions", "fork", "src", *flags])
     assert result.exit_code == 0, result.output
     assert _routes(calls) == [_OPTIONS, _FORK]
-    assert calls[1]["body"] == {"keep": keep}
-
-
-def test_fork_keeping_nothing_is_a_clone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    prefix, calls = _server(
-        tmp_path,
-        monkeypatch,
-        {("POST", "/api/sessions/src/clone"): (200, {"session": {"id": "new"}})},
-    )
-    result = runner.invoke(
-        app, [*prefix, "sessions", "fork", "src", "--keep", "nothing"]
-    )
-    assert result.exit_code == 0, result.output
-    assert _routes(calls) == [("POST", "/api/sessions/src/clone")]
+    assert calls[1]["body"] == points
 
 
 @pytest.mark.parametrize(
     ("answer", "flags", "error"),
     [
-        ((200, _OFFERS), ["--keep", "compaction"], "no compaction to fork from"),
+        ((200, _OFFERS), ["--from", "compaction"], "no compaction to fork from"),
         (
-            (200, {**_OFFERS, "through": None}),
-            ["--through", "5"],
-            "cannot be forked up to a message",
+            (200, {**_OFFERS, "compaction": {"at": None, "ends": False}}),
+            ["--through", "compaction"],
+            "cannot end a fork at its last compaction",
+        ),
+        (
+            (200, {**_OFFERS, "messages": None}),
+            ["--before", "5"],
+            "cannot end a fork at a message",
         ),
         (
             (200, {**_OFFERS, "summary": {"focus": False}}),
-            ["--keep", "summary", "--focus", "x"],
+            ["--from", "summary", "--focus", "x"],
             "takes no focus",
         ),
         # A server without the choices would fork everything.
@@ -468,9 +467,10 @@ def test_fork_makes_nothing_it_was_not_offered(
 @pytest.mark.parametrize(
     "flags",
     [
-        ["--through", "5", "--keep", "compaction"],
+        ["--through", "5", "--before", "5"],
+        ["--through", "latest"],
         ["--focus", "x"],
-        ["--keep", "everything", "--focus", "x"],
+        ["--from", "compaction", "--focus", "x"],
     ],
 )
 def test_fork_rejects_flags_that_cannot_be_combined(
@@ -514,7 +514,7 @@ def test_fork_message_follows_the_new_summary(
         tmp_path, monkeypatch, [_note(FORK_SUMMARY_METHOD, "The summary.")]
     )
     result = runner.invoke(
-        app, [*prefix, "sessions", "fork", "src", "go on", "--keep", "summary"]
+        app, [*prefix, "sessions", "fork", "src", "go on", "--from", "summary"]
     )
     assert result.exit_code == 0, result.output
     assert _routes(calls)[-1] == ("POST", "/api/sessions/new/input")
@@ -538,7 +538,7 @@ def test_fork_keeps_the_message_when_there_is_no_summary(
     monkeypatch.setattr("waypoint.cli._SUMMARY_NOTE_WAIT_SECONDS", 0)
     prefix, calls = _summary_server(tmp_path, monkeypatch, notes)
     result = runner.invoke(
-        app, [*prefix, "sessions", "fork", "src", "go on", "--keep", "summary"]
+        app, [*prefix, "sessions", "fork", "src", "go on", "--from", "summary"]
     )
     assert result.exit_code == 1
     payload = json.loads(result.output)

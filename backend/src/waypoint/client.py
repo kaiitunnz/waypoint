@@ -701,7 +701,7 @@ class WaypointClient:
         return data
 
     def get_fork_options(self, session_id: str) -> dict[str, Any]:
-        """What a fork of the session can keep besides everything and nothing."""
+        """Where a fork of the session can start and end."""
         data: dict[str, Any] = self._request(
             "GET", f"/api/sessions/{session_id}/fork-options"
         ).json()
@@ -714,10 +714,18 @@ class WaypointClient:
         spawner_session_id: str | None = None,
         title: str | None = None,
         tags: dict[str, str] | None = None,
-        keep: dict[str, Any] | None = None,
+        start: dict[str, Any] | None = None,
+        end: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """``start`` and ``end`` say which part of the conversation the fork
+        keeps; without them it keeps all of it."""
+        points = {
+            name: point
+            for name, point in (("start", start), ("end", end))
+            if point is not None
+        }
         return self._derive_session(
-            session_id, "fork", spawner_session_id, title, tags, keep
+            session_id, "fork", spawner_session_id, title, tags, points
         )
 
     def clone_session(
@@ -739,11 +747,9 @@ class WaypointClient:
         spawner_session_id: str | None,
         title: str | None,
         tags: dict[str, str] | None,
-        keep: dict[str, Any] | None = None,
+        points: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        body: dict[str, Any] = {}
-        if keep is not None:
-            body["keep"] = keep
+        body: dict[str, Any] = dict(points or {})
         if spawner_session_id:
             body["spawner_session_id"] = spawner_session_id
         if title is not None:
@@ -754,8 +760,8 @@ class WaypointClient:
             "POST",
             f"/api/sessions/{session_id}/{action}",
             json=body,
-            # A fork that keeps part of a conversation reads it first, and one
-            # that keeps a new summary sends the agent a message.
+            # A fork of part of a conversation reads it first, and one from a
+            # new summary sends the agent a message.
             timeout=_SEND_TIMEOUT_SECONDS,
         ).json()["session"]
         return data

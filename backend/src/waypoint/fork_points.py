@@ -71,6 +71,19 @@ class CompactionCommand:
 
 
 @dataclass(frozen=True)
+class CompactionPoint:
+    """An agent's compaction, among its turns."""
+
+    # The turn it ran in.
+    turn: int
+    # The ids of the events it kept word for word, and the prompts among them.
+    kept: frozenset[str] = frozenset()
+    kept_prompts: tuple[str, ...] = ()
+    # The ids of what its turn holds after it.
+    after: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
 class TurnMap:
     """A session's events placed among its agent's turns, by position."""
 
@@ -88,21 +101,72 @@ class TurnMap:
                 return index
         return None
 
-    def keep_of(
-        self, keep: ForkThrough | ForkBefore, *, running: bool
-    ) -> tuple[list[int], int]:
-        """The positions a fork at ``keep`` takes, and the last turn it keeps,
-        ``-1`` when it keeps none. Raises a 409 naming the event when it cannot
-        be forked there."""
-        turn = self._taken_turn(keep.sequence)
-        if isinstance(keep, ForkBefore):
-            return (self._up_to(turn - 1), turn - 1) if turn else ([], -1)
+    def turns_through(self, end: ForkThrough | ForkBefore, *, running: bool) -> int:
+        """The last turn a fork ending at ``end`` keeps, ``-1`` when it keeps
+        none. Raises a 409 naming the event when it cannot end there."""
+        turn = self._taken_turn(end.sequence)
+        if isinstance(end, ForkBefore):
+            return turn - 1
         if running and turn == self.last_turn:
             raise refused(
-                f"the turn holding {self._named(keep.sequence)} is still running; "
+                f"the turn holding {self._named(end.sequence)} is still running; "
                 "fork through an earlier one, or once it ends"
             )
-        return self._up_to(turn), turn
+        return turn
+
+    def through(self, turn: int) -> list[int]:
+        """The positions of the events up to and including ``turn``."""
+        return [] if turn < 0 else self._up_to(turn)
+
+    def until_compaction(
+        self, compaction: CompactionPoint, keys_of: EventKeys
+    ) -> list[int]:
+        """The positions of the events before ``compaction``."""
+        later = self._after(compaction, keys_of)
+        return [
+            position
+            for position in self._up_to(compaction.turn)
+            if position not in later
+        ]
+
+    def from_compaction(
+        self,
+        compaction: CompactionPoint,
+        keys_of: EventKeys,
+        *,
+        end_turn: int | None = None,
+        matches: PromptMatcher = same_prompt,
+    ) -> list[int]:
+        """The positions of what ``compaction`` kept word for word and of what
+        followed it, up to and including ``end_turn``. Raises a 409 when the
+        fork ends before the compaction."""
+        if end_turn is not None and end_turn < compaction.turn:
+            raise refused("the last compaction came after the point the fork ends at")
+        later = self._after(compaction, keys_of)
+        if end_turn is not None:
+            later &= set(self._up_to(end_turn))
+        kept = self.kept_tail(compaction.kept, compaction.kept_prompts, matches)
+        return sorted(later.union(kept))
+
+    def _after(self, compaction: CompactionPoint, keys_of: EventKeys) -> set[int]:
+        first = next(
+            (
+                position
+                for position, turn in enumerate(self.turns)
+                if turn == compaction.turn
+                and compaction.after.intersection(keys_of(self.events[position]))
+            ),
+            None,
+        )
+        return {
+            position
+            for position, turn in enumerate(self.turns)
+            if position not in self.never_taken
+            and (
+                turn > compaction.turn
+                or (turn == compaction.turn and first is not None and position >= first)
+            )
+        }
 
     def _named(self, sequence: int) -> str:
         index = self.index_of(sequence)

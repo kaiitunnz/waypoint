@@ -1,18 +1,32 @@
 """Reading a Claude transcript's turns, and cutting one for a fork."""
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 
+from waypoint.backends.base import ForkPlan
+from waypoint.backends.claude_code import forking
 from waypoint.backends.claude_code.transcript_turns import (
     ClaudeTranscript,
     prompt_matches,
     scan_transcript,
 )
 from waypoint.backends.transcript_fs_remote_script import copy_prefix, last_compaction
+from waypoint.schemas import (
+    EventKind,
+    EventRecord,
+    ForkAtCompaction,
+    ForkBefore,
+    ForkFromCompaction,
+    ForkThrough,
+    SessionStatus,
+)
 
 _STAMP = "2026-01-01T00:00:{:02d}.000Z"
 
@@ -231,6 +245,8 @@ def test_an_automatic_compaction_stays_in_its_turn_and_keeps_its_calls() -> None
     (compaction,) = scanned.compactions
     assert compaction.turn == 0
     assert compaction.kept >= {"m1", "t1"}
+    assert "m2" in compaction.after
+    assert not compaction.after & {"m1", "t1"}
     assert transcript.through(compaction.end)[-1]["isCompactSummary"] is True
     assert scanned.ends[0] == len(b"".join(transcript.lines()))
 
@@ -302,3 +318,129 @@ def test_a_copy_is_the_files_first_bytes(tmp_path: Path) -> None:
 )
 def test_a_message_matches_its_prompt(message: str, prompt: str, matches: bool) -> None:
     assert prompt_matches(message, prompt) is matches
+
+
+def _events(*specs: tuple[EventKind, str, dict[str, Any]]) -> list[EventRecord]:
+    return [
+        EventRecord(
+            session_id="s",
+            ts=datetime(2026, 1, 1, tzinfo=UTC),
+            kind=kind,
+            text=text,
+            metadata=metadata,
+            sequence=sequence,
+        )
+        for sequence, (kind, text, metadata) in enumerate(specs, start=1)
+    ]
+
+
+def _planner(
+    monkeypatch: pytest.MonkeyPatch,
+    transcript: Transcript,
+    events: list[EventRecord],
+) -> Callable[..., ForkPlan]:
+    scanned = transcript.scan()
+    monkeypatch.setattr(forking, "_scan", lambda *args: scanned)
+    runtime: Any = SimpleNamespace(
+        storage=SimpleNamespace(list_events=lambda session_id: events)
+    )
+    session: Any = SimpleNamespace(
+        id="s", status=SessionStatus.IDLE, awaiting_answer=False
+    )
+    plugin: Any = None
+    return lambda start, end: forking._plan(runtime, session, start, end, plugin, None)
+
+
+def _compacted() -> tuple[Transcript, list[EventRecord]]:
+    transcript = _basic()
+    transcript.compact("First summary")
+    transcript.prompt("three")
+    transcript.say("m4", "ok")
+    said = EventKind.USER_INPUT
+    reply = EventKind.AGENT_OUTPUT
+    events = _events(
+        (said, "one", {}),
+        (reply, "done", {"item_id": "m2"}),
+        (said, "two", {}),
+        (reply, "ok", {"item_id": "m3"}),
+        (said, "/compact keep it", {}),
+        (EventKind.SYSTEM_NOTE, "Context compacted", {}),
+        (said, "three", {}),
+        (reply, "ok", {"item_id": "m4"}),
+    )
+    return transcript, events
+
+
+_FROM = ForkFromCompaction(kind="compaction")
+_AT = ForkAtCompaction(kind="compaction")
+
+
+def test_a_fork_from_the_compaction_to_now_copies_the_whole_transcript(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = _planner(monkeypatch, *_compacted())(_FROM, None)
+
+    assert (plan.kind, plan.cut, plan.summary) == ("compaction", None, "First summary")
+    assert sorted(plan.sequences) == [7, 8]
+
+
+def test_a_fork_from_or_to_the_compaction_cuts_where_it_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transcript, events = _compacted()
+    plan = _planner(monkeypatch, transcript, events)
+    (compaction,) = transcript.scan().compactions
+
+    summary_only = plan(_FROM, _AT)
+    assert (summary_only.kind, summary_only.to_compaction) == ("compaction", True)
+    assert summary_only.cut == forking.ClaudeCut(compaction.end)
+    assert not summary_only.sequences
+
+    all_before = plan(None, _AT)
+    assert (all_before.kind, all_before.to_compaction) == ("through", True)
+    assert all_before.cut == forking.ClaudeCut(compaction.end)
+    assert sorted(all_before.sequences) == [1, 2, 3, 4, 5, 6]
+
+
+def test_an_end_at_a_message_cuts_after_its_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transcript, events = _compacted()
+    plan = _planner(monkeypatch, transcript, events)
+    scanned = transcript.scan()
+
+    early = plan(None, ForkThrough(kind="through", sequence=1))
+    assert early.cut == forking.ClaudeCut(scanned.ends[0])
+    assert early.through_message == "one"
+    assert sorted(early.sequences) == [1, 2]
+
+    since = plan(_FROM, ForkThrough(kind="through", sequence=7))
+    assert (since.kind, since.cut) == ("compaction", forking.ClaudeCut(scanned.ends[3]))
+    assert sorted(since.sequences) == [7, 8]
+
+    assert plan(None, ForkBefore(kind="before", sequence=1)).kind == "nothing"
+
+
+def test_a_fork_from_the_compaction_cannot_end_before_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = _planner(monkeypatch, *_compacted())
+
+    with pytest.raises(HTTPException) as excinfo:
+        plan(_FROM, ForkThrough(kind="through", sequence=1))
+
+    assert "came after" in excinfo.value.detail
+
+
+@pytest.mark.parametrize("start, end", [(_FROM, None), (None, _AT)])
+def test_without_a_compaction_neither_point_is_there(
+    monkeypatch: pytest.MonkeyPatch,
+    start: ForkFromCompaction | None,
+    end: ForkAtCompaction | None,
+) -> None:
+    events = _events((EventKind.USER_INPUT, "one", {}))
+
+    with pytest.raises(HTTPException) as excinfo:
+        _planner(monkeypatch, _basic(), events)(start, end)
+
+    assert "no compaction" in excinfo.value.detail

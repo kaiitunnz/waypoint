@@ -55,6 +55,8 @@ class ClaudeCompaction:
     # The ids of the events it kept word for word, and the prompts among them.
     kept: frozenset[str]
     kept_prompts: tuple[str, ...]
+    # The ids of what its turn holds after it.
+    after: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,7 @@ class _Compaction:
     preserved: list[str]
     summary: str | None = None
     open: bool = True
+    after: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -161,6 +164,12 @@ def scan_transcript(lines: Iterable[bytes]) -> ClaudeTranscript:
         turn.keys.update(ids)
         if prompt is not None:
             turn.prompts.append(prompt)
+        if (
+            compaction is not None
+            and not compaction.open
+            and compaction.turn == len(turns) - 1
+        ):
+            compaction.after.update(ids)
     return ClaudeTranscript(
         tuple(
             AgentTurn(
@@ -197,6 +206,7 @@ def _finished(compaction: _Compaction, records: dict[str, _Record]) -> ClaudeCom
         compaction.summary,
         frozenset(kept),
         tuple(prompts),
+        frozenset(compaction.after),
     )
 
 

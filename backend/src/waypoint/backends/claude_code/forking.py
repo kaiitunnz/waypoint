@@ -29,16 +29,24 @@ from waypoint.backends.transcript_fs_remote import (
 )
 from waypoint.backends.transcript_fs_remote_script import copy_prefix, last_compaction
 from waypoint.backends.transcripts import TranscriptUnavailableError
-from waypoint.fork_points import CompactionCommand, event_keys, map_events, refused
+from waypoint.fork_points import (
+    CompactionCommand,
+    CompactionPoint,
+    event_keys,
+    map_events,
+    refused,
+)
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
     EventRecord,
+    ForkAtCompaction,
     ForkBefore,
-    ForkCompaction,
     ForkCompactionOption,
+    ForkEnd,
+    ForkFromCompaction,
+    ForkMessagesOption,
     ForkOptions,
     ForkThrough,
-    ForkThroughOption,
     SessionRecord,
     SessionStatus,
 )
@@ -148,7 +156,7 @@ async def fork_options(
 ) -> ForkOptions:
     from_sequence = session.transport_state.get(CONVERSATION_FROM_KEY)
     options = ForkOptions(
-        through=ForkThroughOption(
+        messages=ForkMessagesOption(
             from_sequence=from_sequence if isinstance(from_sequence, int) else 1
         )
     )
@@ -185,17 +193,21 @@ def _claude_keys(event: EventRecord) -> Iterable[str]:
 async def plan_fork(
     runtime: "SessionRuntime",
     session: SessionRecord,
-    keep: ForkThrough | ForkBefore | ForkCompaction,
+    start: ForkFromCompaction | None,
+    end: ForkEnd | None,
     plugin: BackendPlugin,
     config_dir: str | None,
 ) -> ForkPlan:
-    return await asyncio.to_thread(_plan, runtime, session, keep, plugin, config_dir)
+    return await asyncio.to_thread(
+        _plan, runtime, session, start, end, plugin, config_dir
+    )
 
 
 def _plan(
     runtime: "SessionRuntime",
     session: SessionRecord,
-    keep: ForkThrough | ForkBefore | ForkCompaction,
+    start: ForkFromCompaction | None,
+    end: ForkEnd | None,
     plugin: BackendPlugin,
     config_dir: str | None,
 ) -> ForkPlan:
@@ -209,27 +221,60 @@ def _plan(
         matches=prompt_matches,
         keys_of=_claude_keys,
     )
-    if isinstance(keep, ForkThrough | ForkBefore):
+    compaction = scanned.compactions[-1] if scanned.compactions else None
+    if compaction is None and (start is not None or isinstance(end, ForkAtCompaction)):
+        raise refused("the conversation has no compaction")
+    point = (
+        None
+        if compaction is None
+        else CompactionPoint(
+            compaction.turn,
+            compaction.kept,
+            compaction.kept_prompts,
+            compaction.after,
+        )
+    )
+    cut: ClaudeCut | None = None
+    end_turn: int | None = None
+    message: str | None = None
+    positions: list[int] = []
+    if isinstance(end, ForkThrough | ForkBefore):
         running = session.status in _RUNNING and not session.awaiting_answer
-        positions, turn = turn_map.keep_of(keep, running=running)
-        if turn < 0:
+        end_turn = turn_map.turns_through(end, running=running)
+        if end_turn < 0 and start is None:
             return ForkPlan(kind="nothing")
+        positions = turn_map.through(end_turn)
+        message = turn_map.opening_message(end_turn, positions)
+        if end_turn >= 0:
+            cut = ClaudeCut(scanned.ends[end_turn])
+    if start is None:
+        if isinstance(end, ForkAtCompaction):
+            assert compaction is not None and point is not None
+            positions = turn_map.until_compaction(point, _claude_keys)
+            cut = ClaudeCut(compaction.end)
         return ForkPlan(
             kind="through",
             sequences=turn_map.sequences(positions),
-            cut=ClaudeCut(scanned.ends[turn]),
-            through_message=turn_map.opening_message(turn, positions),
+            cut=cut,
+            through_message=message,
+            to_compaction=isinstance(end, ForkAtCompaction),
         )
-    if not scanned.compactions:
-        raise refused("the conversation has no compaction to fork from")
-    compaction = scanned.compactions[-1]
-    positions = turn_map.kept_tail(
-        compaction.kept, compaction.kept_prompts, prompt_matches
-    )
+    assert compaction is not None and point is not None
+    if isinstance(end, ForkAtCompaction):
+        positions = turn_map.kept_tail(
+            compaction.kept, compaction.kept_prompts, prompt_matches
+        )
+        cut = ClaudeCut(compaction.end)
+    else:
+        positions = turn_map.from_compaction(
+            point, _claude_keys, end_turn=end_turn, matches=prompt_matches
+        )
     return ForkPlan(
         kind="compaction",
         sequences=turn_map.sequences(positions),
-        cut=ClaudeCut(compaction.end),
+        cut=cut,
+        through_message=message,
+        to_compaction=isinstance(end, ForkAtCompaction),
         summary=compaction.summary,
         compacted_at=compaction.at,
     )

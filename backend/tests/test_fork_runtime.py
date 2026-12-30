@@ -148,7 +148,7 @@ async def test_a_cut_fork_holds_only_what_it_keeps(
     )
 
     forked = await runtime.fork_session(
-        source, SessionForkRequest(keep={"kind": "through", "sequence": first})
+        source, SessionForkRequest(end={"kind": "through", "sequence": first})
     )
 
     events = _events(runtime, forked.id)
@@ -198,7 +198,7 @@ async def test_a_compaction_fork_shows_its_summary_above_what_was_kept(
     )
 
     forked = await runtime.fork_session(
-        source, SessionForkRequest(keep={"kind": "compaction"})
+        source, SessionForkRequest(start={"kind": "compaction"})
     )
 
     events = _events(runtime, forked.id)
@@ -233,7 +233,7 @@ async def test_a_failed_fork_leaves_nothing(
 
     with pytest.raises(RuntimeError):
         await runtime.fork_session(
-            source, SessionForkRequest(keep={"kind": "through", "sequence": first})
+            source, SessionForkRequest(end={"kind": "through", "sequence": first})
         )
 
     assert [s.id for s in storage.list_sessions()] == [source]
@@ -256,7 +256,7 @@ async def test_a_point_that_cannot_be_honoured_makes_nothing(
 
     with pytest.raises(HTTPException) as excinfo:
         await runtime.fork_session(
-            source, SessionForkRequest(keep={"kind": "through", "sequence": 1})
+            source, SessionForkRequest(end={"kind": "through", "sequence": 1})
         )
 
     assert excinfo.value.detail == "no such point"
@@ -269,7 +269,7 @@ async def _summarizing_fork(
 ) -> str:
     await _say(runtime, "first")
     forked = await runtime.fork_session(
-        "sess", SessionForkRequest(keep={"kind": "summary", "focus": focus})
+        "sess", SessionForkRequest(start={"kind": "summary", "focus": focus})
     )
     await _until(lambda: adapter.compactions == [forked.id])
     return forked.id
@@ -403,7 +403,7 @@ async def test_a_command_the_agent_refuses_leaves_the_fork_and_says_why(
     await _say(runtime, "first")
 
     forked = await runtime.fork_session(
-        "sess", SessionForkRequest(keep={"kind": "summary"})
+        "sess", SessionForkRequest(start={"kind": "summary"})
     )
 
     assert _noted(runtime, forked.id, FORK_FAILED_METHOD) == [
@@ -487,7 +487,7 @@ async def test_a_cut_before_the_first_turn_is_a_clone(
     monkeypatch.setattr(runtime, "clone_session_launch", clone)
 
     await runtime.fork_session(
-        source, SessionForkRequest(keep={"kind": "before", "sequence": 1})
+        source, SessionForkRequest(end={"kind": "before", "sequence": 1})
     )
 
     assert cloned == [source]

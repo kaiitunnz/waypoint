@@ -23,7 +23,7 @@ from waypoint.backends.codex.history import user_message_text
 from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
 from waypoint.backends.transcript_fs_remote_script import compacted_message
 from waypoint.backends.transcripts import TranscriptUnavailableError
-from waypoint.fork_points import AgentTurn, event_keys
+from waypoint.fork_points import AgentTurn, CompactionPoint, event_keys
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import EventRecord
 
@@ -148,12 +148,23 @@ def is_running(turns: Sequence[Turn]) -> bool:
     return bool(turns) and turns[-1].status == TurnStatus.in_progress
 
 
-def compaction_ending_a_turn(turns: Sequence[Turn]) -> int | None:
-    """The turn of the last compaction, when nothing followed it in the turn."""
+def last_compaction(turns: Sequence[Turn]) -> CompactionPoint | None:
+    """The last compaction, and what its turn holds after it."""
     for index in range(len(turns) - 1, -1, -1):
-        kinds = [getattr(item.root, "type", "") for item in turns[index].items]
-        if _COMPACTION_ITEM in kinds:
-            return index if kinds[-1] == _COMPACTION_ITEM else None
+        items = [item.root for item in turns[index].items]
+        marks = [
+            position
+            for position, root in enumerate(items)
+            if getattr(root, "type", "") == _COMPACTION_ITEM
+        ]
+        if not marks:
+            continue
+        after = frozenset(
+            item_id
+            for root in items[marks[-1] + 1 :]
+            if isinstance(item_id := getattr(root, "id", None), str)
+        )
+        return CompactionPoint(index, after=after)
     return None
 
 

@@ -15,10 +15,9 @@ from waypoint.schemas import (
     AccountProbeResult,
     CommandCompletion,
     EventRecord,
-    ForkBefore,
-    ForkCompaction,
+    ForkEnd,
+    ForkFromCompaction,
     ForkOptions,
-    ForkThrough,
     PendingAskAvailability,
     SessionContextUsage,
     SessionRecord,
@@ -243,15 +242,19 @@ class ContextUsageRebasing(Protocol):
 class ForkPlan:
     """What a fork takes from its source when it does not take everything."""
 
-    # ``nothing`` is a cut before the first turn, which is a clone.
+    # ``through`` keeps the conversation from its beginning, ``compaction`` from
+    # its last compaction, ``summary`` a new summary; ``nothing`` ends before the
+    # first turn, which is a clone.
     kind: Literal["through", "compaction", "summary", "nothing"]
     # The source events the fork's transcript copies, by sequence.
     sequences: frozenset[int] = frozenset()
     # The agent's own cut point, in the form its ``fork_session`` reads;
     # ``None`` forks the whole conversation.
     cut: Any = None
-    # For a cut through a turn, the message that opened it.
+    # For an end at a message, the message that opened its turn.
     through_message: str | None = None
+    # Whether it ends with the last compaction.
+    to_compaction: bool = False
     # For a cut at a compaction, its summary and when it ran.
     summary: str | None = None
     compacted_at: datetime | None = None
@@ -274,11 +277,12 @@ class ForkPoints(Protocol):
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        keep: ForkThrough | ForkBefore | ForkCompaction,
+        start: ForkFromCompaction | None,
+        end: ForkEnd | None,
     ) -> ForkPlan:
-        """Map ``keep`` to the agent's conversation, reading only. Raises an
-        ``HTTPException`` naming the point when it cannot be honoured, before
-        the fork creates anything."""
+        """Map a start and an end to the agent's conversation, reading only; at
+        least one is set. Raises an ``HTTPException`` naming the point when it
+        cannot be honoured, before the fork creates anything."""
         ...
 
     async def compaction_summary(

@@ -36,7 +36,12 @@ from waypoint.backends.opencode.normalize import (
 from waypoint.backends.opencode.pane import composer_ready, composer_submitted
 from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
-from waypoint.fork_points import CompactionCommand, map_events, refused
+from waypoint.fork_points import (
+    CompactionCommand,
+    CompactionPoint,
+    map_events,
+    refused,
+)
 from waypoint.git_meta import GitMeta
 from waypoint.launch_env import LaunchEnv
 from waypoint.launch_targets import SshLaunchTargetConfig
@@ -51,12 +56,14 @@ from waypoint.schemas import (
     CompletionDispatch,
     EventKind,
     EventRecord,
+    ForkAtCompaction,
     ForkBefore,
-    ForkCompaction,
     ForkCompactionOption,
+    ForkEnd,
+    ForkFromCompaction,
+    ForkMessagesOption,
     ForkOptions,
     ForkThrough,
-    ForkThroughOption,
     SessionCreateRequest,
     SessionInputRequest,
     SessionRecord,
@@ -1498,7 +1505,7 @@ class OpenCodePlugin(DefaultLaunchContract):
     async def fork_options(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> ForkOptions:
-        options = ForkOptions(through=ForkThroughOption(from_sequence=1))
+        options = ForkOptions(messages=ForkMessagesOption(from_sequence=1))
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
         compacted = next(
             (
@@ -1517,9 +1524,15 @@ class OpenCodePlugin(DefaultLaunchContract):
         self,
         runtime: "SessionRuntime",
         session: SessionRecord,
-        keep: ForkThrough | ForkBefore | ForkCompaction,
+        start: ForkFromCompaction | None,
+        end: ForkEnd | None,
     ) -> ForkPlan:
         read = await self._read_turns(runtime, session)
+        compaction = read.compaction
+        if compaction is None and (
+            start is not None or isinstance(end, ForkAtCompaction)
+        ):
+            raise refused("the conversation has no compaction")
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
         turn_map = await asyncio.to_thread(
             map_events,
@@ -1528,25 +1541,56 @@ class OpenCodePlugin(DefaultLaunchContract):
             compaction=CompactionCommand(self.compact_command, self.compaction_note),
             keys_of=forking.opencode_keys,
         )
-        if isinstance(keep, ForkThrough | ForkBefore):
-            positions, turn = turn_map.keep_of(
-                keep, running=session.status == SessionStatus.RUNNING
+        point = (
+            None
+            if compaction is None
+            else CompactionPoint(
+                compaction.turn,
+                compaction.kept,
+                compaction.kept_prompts,
+                compaction.after,
             )
-            if turn < 0:
+        )
+        cut: forking.OpenCodeCut | None = None
+        end_turn: int | None = None
+        message: str | None = None
+        positions: list[int] = []
+        if isinstance(end, ForkThrough | ForkBefore):
+            end_turn = turn_map.turns_through(
+                end, running=session.status == SessionStatus.RUNNING
+            )
+            if end_turn < 0 and start is None:
                 return ForkPlan(kind="nothing")
+            positions = turn_map.through(end_turn)
+            message = turn_map.opening_message(end_turn, positions)
+            if end_turn >= 0:
+                cut = read.cut_after(end_turn)
+        elif isinstance(end, ForkAtCompaction):
+            assert point is not None
+            cut = read.cut_after(point.turn)
+            positions = turn_map.until_compaction(point, forking.opencode_keys)
+        if start is None:
             return ForkPlan(
                 kind="through",
                 sequences=turn_map.sequences(positions),
-                cut=read.cut_after(turn),
-                through_message=turn_map.opening_message(turn, positions),
+                cut=cut,
+                through_message=message,
+                to_compaction=isinstance(end, ForkAtCompaction),
             )
-        if (compaction := read.compaction) is None:
-            raise refused("the conversation has no compaction to fork from")
-        positions = turn_map.kept_tail(compaction.kept, compaction.kept_prompts)
+        assert compaction is not None and point is not None
+        kept = (
+            turn_map.kept_tail(compaction.kept, compaction.kept_prompts)
+            if isinstance(end, ForkAtCompaction)
+            else turn_map.from_compaction(
+                point, forking.opencode_keys, end_turn=end_turn
+            )
+        )
         return ForkPlan(
             kind="compaction",
-            sequences=turn_map.sequences(positions),
-            cut=read.cut_after(compaction.turn),
+            sequences=turn_map.sequences(kept),
+            cut=cut,
+            through_message=message,
+            to_compaction=isinstance(end, ForkAtCompaction),
             summary=compaction.summary,
             compacted_at=compaction.at,
         )

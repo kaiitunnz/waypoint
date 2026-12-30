@@ -229,9 +229,9 @@ The daemon is handed none of a session's variables (`WAYPOINT_SESSION_ID`,
 `CLAUDECODE`, `TMUX`, `VIRTUAL_ENV` and the like). `daemon restart` run inside a
 session asks the running daemon to re-execute itself: it starts again from the
 environment it was first started with, reads `.env` afresh and loads the
-installed code. The services keep running, as with any daemon restart. A
-variable exported in a session has no effect on the stack: set it in `.env`, or
-restart from a shell outside a session.
+installed code. The services keep running, as with any daemon restart. A daemon
+restarted this way takes no variable exported in the session: set it in `.env`,
+or restart from a shell outside a session.
 
 `daemon start` inside a session, and `daemon restart` there with no daemon that
 can re-execute itself, start the daemon from the session's environment without

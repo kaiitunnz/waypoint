@@ -608,8 +608,12 @@ def _exit_with_result(result: DaemonResult) -> None:
 def _run_in_process(home: Path, command: str, args: list[str]) -> None:
     stack = WaypointStack(_load_config(home))
     spawns = stack.select(args[0] if args else "all") or ()
+    begins_backend = stack.backend in spawns and (
+        command == "restart"
+        or (command == "start" and running_pid(stack.backend.pid_path) is None)
+    )
     # Checked before a restart stops anything.
-    if command in ("start", "restart") and stack.backend in spawns:
+    if begins_backend:
         if inside_session(os.environ):
             try:
                 require_password_for_session_start(home, os.environ)

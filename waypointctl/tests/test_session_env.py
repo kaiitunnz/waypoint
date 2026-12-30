@@ -23,7 +23,7 @@ from typer.testing import CliRunner
 from waypointctl.cli import app
 from waypointctl.client import daemon_available, daemon_instance
 from waypointctl.daemon import _is_unreaped_child
-from waypointctl.paths import waypoint_pid_path
+from waypointctl.paths import pid_file_for, waypoint_pid_path
 from waypointctl.process import is_pid_running, is_service_running, read_pid_file
 from waypointctl.session_env import SESSION_VARIABLES, password_configured
 
@@ -150,6 +150,32 @@ def test_a_backend_is_not_begun_from_a_session_without_a_password(
 
     assert result.exit_code == 1, result.output
     assert f"not running {command}: no password is configured" in result.output
+
+
+def test_a_start_from_a_session_that_begins_no_backend_is_not_refused(
+    state_dir: Path,
+) -> None:
+    home = _make_home(state_dir)
+    pid_file_for("backend").parent.mkdir(parents=True, exist_ok=True)
+    pid_file_for("backend").write_text(f"{os.getpid()}\n")
+
+    result = CliRunner().invoke(
+        app, ["--home", str(home), "start", "backend"], env=_SESSION
+    )
+
+    assert "no password is configured" not in result.output
+
+
+@_reads_environ
+def test_the_daemon_reaps_an_exited_child_without_proc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("waypointctl.process._PROC", Path("/nowhere"))
+    child = subprocess.Popen(["sh", "-c", "exit 0"], start_new_session=True)
+    # Waits for the exit and leaves the child to be reaped.
+    os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+
+    assert not _is_unreaped_child(child.pid)
 
 
 @_reads_environ

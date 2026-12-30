@@ -14,8 +14,8 @@ Common environment variables:
 
 `waypointd` reads its configuration once at startup; run
 `waypointctl daemon restart` after changing any of these. From inside an agent
-session the daemon keeps the environment it was started with, so set the variable
-in `.env`; one exported in the session has no effect.
+session a running daemon restarts in the environment it was started with, so set
+the variable in `.env`; one exported in the session does not reach it.
 
 State and logs normally live under the waypointctl state dir. Use
 `waypointctl doctor` to print resolved paths and daemon socket information.

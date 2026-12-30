@@ -25,7 +25,8 @@ from waypointctl.paths import (
     waypoint_socket_path,
 )
 from waypointctl.process import (
-    is_service_running,
+    group_has_running_member,
+    is_pid_running,
     remove_pid_file,
     running_pid,
     write_pid_file,
@@ -286,8 +287,9 @@ def _is_unreaped_child(pid: int) -> bool:
     """Reap ``pid`` if it is a child whose service has stopped. False once there
     is nothing left to wait for."""
     # A group's leader reaped while a member runs makes the service read as
-    # stopped, though it may still hold its port.
-    if is_service_running(pid):
+    # stopped, though it may still hold its port. Without /proc an exited child
+    # reads as running, and is reaped here.
+    if not is_pid_running(pid) and group_has_running_member(pid):
         return True
     try:
         reaped, _ = os.waitpid(pid, os.WNOHANG)

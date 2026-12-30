@@ -13,7 +13,6 @@ import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from enum import StrEnum
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import Annotated, Any, NamedTuple, Protocol, cast, runtime_checkable
@@ -3912,19 +3911,15 @@ _SUMMARY_NOTE_WAIT_SECONDS = 15.0
 _SUMMARY_POLL_SECONDS = 1.0
 
 
-class ForkFromChoice(StrEnum):
-    COMPACTION = "compaction"
-    SUMMARY = "summary"
-
-
-# The ``--through`` value that ends a fork with the last compaction.
-_THROUGH_COMPACTION = "compaction"
+# The values of ``--from`` and ``--through`` that are not an event sequence.
+_AT_COMPACTION = "compaction"
+_FROM_SUMMARY = "summary"
 
 
 def _fork_points(
     client: WaypointClient,
     session_id: str,
-    start: ForkFromChoice | None,
+    start: str | None,
     through: str | None,
     before: int | None,
     focus: str | None,
@@ -3943,17 +3938,21 @@ def _fork_points(
             ) from exc
         raise
     points: dict[str, dict[str, Any]] = {}
-    if start == ForkFromChoice.COMPACTION:
+    if start == _AT_COMPACTION:
         if options.get("compaction") is None:
             raise WaypointError("this session has no compaction to fork from")
         points["start"] = {"kind": "compaction"}
-    elif start == ForkFromChoice.SUMMARY:
+    elif start == _FROM_SUMMARY:
         if (summary := options.get("summary")) is None:
             raise WaypointError("this session cannot summarize itself")
         if focus and not summary.get("focus"):
             raise WaypointError("this agent's summary takes no focus")
         points["start"] = {"kind": "summary", "focus": focus or ""}
-    if through == _THROUGH_COMPACTION:
+    elif start is not None:
+        if not (options.get("messages") or {}).get("start"):
+            raise WaypointError("this session cannot start a fork at a message")
+        points["start"] = {"kind": "message", "sequence": int(start)}
+    if through == _AT_COMPACTION:
         if not (options.get("compaction") or {}).get("ends"):
             raise WaypointError("this session cannot end a fork at its last compaction")
         points["end"] = {"kind": "compaction"}
@@ -4042,11 +4041,13 @@ def sessions_fork(
     tag: _DeriveTagOption = None,
     spawner_session_id: _DeriveSpawnerOption = None,
     start: Annotated[
-        ForkFromChoice | None,
+        str | None,
         typer.Option(
             "--from",
-            help="Where the fork's conversation starts: the last compaction, or a "
-            "new summary. The default is the beginning.",
+            help="Where the fork's conversation starts: the last `compaction`, a "
+            "new `summary`, or the turn holding this event sequence. The default "
+            "is the beginning.",
+            metavar="SEQUENCE|compaction|summary",
         ),
     ] = None,
     through: Annotated[
@@ -4079,9 +4080,13 @@ def sessions_fork(
     """
     if through is not None and before is not None:
         raise typer.BadParameter("--through and --before cannot be combined")
-    if through not in (None, _THROUGH_COMPACTION) and not str(through).isdigit():
+    if through not in (None, _AT_COMPACTION) and not str(through).isdigit():
         raise typer.BadParameter("--through takes an event sequence or `compaction`")
-    if focus is not None and start != ForkFromChoice.SUMMARY:
+    if start not in (None, _AT_COMPACTION, _FROM_SUMMARY) and not str(start).isdigit():
+        raise typer.BadParameter(
+            "--from takes an event sequence, `compaction` or `summary`"
+        )
+    if focus is not None and start != _FROM_SUMMARY:
         raise typer.BadParameter("--focus needs --from summary")
     _derive_session(
         ctx,

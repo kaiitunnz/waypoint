@@ -401,6 +401,14 @@ def _fork_routes() -> dict[Route, tuple[int, Any]]:
         (["--before", "5"], {"end": {"kind": "before", "sequence": 5}}),
         (["--through", "compaction"], {"end": {"kind": "compaction"}}),
         (["--from", "compaction"], {"start": {"kind": "compaction"}}),
+        (["--from", "3"], {"start": {"kind": "message", "sequence": 3}}),
+        (
+            ["--from", "3", "--before", "9"],
+            {
+                "start": {"kind": "message", "sequence": 3},
+                "end": {"kind": "before", "sequence": 9},
+            },
+        ),
         (["--from", "summary"], {"start": {"kind": "summary", "focus": ""}}),
         (
             ["--from", "summary", "--focus", "the tests", "--through", "5"],
@@ -417,7 +425,11 @@ def test_fork_sends_the_points_the_server_offers(
     flags: list[str],
     points: dict[str, Any],
 ) -> None:
-    offers = {**_OFFERS, "compaction": {"at": None, "ends": True}}
+    offers = {
+        **_OFFERS,
+        "messages": {"from_sequence": 1, "start": True},
+        "compaction": {"at": None, "ends": True},
+    }
     prefix, calls = _server(
         tmp_path, monkeypatch, {**_fork_routes(), _OPTIONS: (200, offers)}
     )
@@ -431,6 +443,7 @@ def test_fork_sends_the_points_the_server_offers(
     ("answer", "flags", "error"),
     [
         ((200, _OFFERS), ["--from", "compaction"], "no compaction to fork from"),
+        ((200, _OFFERS), ["--from", "3"], "cannot start a fork at a message"),
         (
             (200, {**_OFFERS, "compaction": {"at": None, "ends": False}}),
             ["--through", "compaction"],
@@ -471,6 +484,7 @@ def test_fork_makes_nothing_it_was_not_offered(
         ["--through", "latest"],
         ["--focus", "x"],
         ["--from", "compaction", "--focus", "x"],
+        ["--from", "latest"],
     ],
 )
 def test_fork_rejects_flags_that_cannot_be_combined(

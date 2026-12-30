@@ -12,8 +12,9 @@ Thin subclass of ``TmuxTransport`` that overrides:
 - ``send_input`` raises ``InputNotSubmittedError`` when it cannot confirm the
   submit, or while an earlier send's text is still in the composer.
 - ``has_pending_approval`` / ``respond_to_approval`` — drive tool-permission
-  dialogs by pressing the option's digit in the TUI pane, after checking the
-  pane still shows what the ask was raised for. Pending state is owned by the
+  dialogs in the TUI pane, approving with the option's digit and declining with
+  Esc, after checking the pane still shows what the ask was raised for. Pending
+  state is owned by the
   plugin singleton (``ClaudeTtyPlugin``).
 - ``answer_model_dialog`` does the same for a safeguard dialog's card, and
   ``send_input`` first removes the text a stopped turn left in the composer.

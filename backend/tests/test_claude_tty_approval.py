@@ -4,7 +4,7 @@ Uses captured pane fixtures and a fake runtime/tmux so no live TUI is needed.
 Verifies:
   - stable dialog (>=2 ticks) emits exactly ONE APPROVAL_REQUEST
   - single-tick dialog emits nothing (debounce)
-  - respond_to_approval('decline') sends only the No-option digit
+  - respond_to_approval('decline') sends only Esc
   - respond_to_approval('approve') sends only '1'
   - respond_to_approval with no pending returns False
   - wrong approval_id returns False without clearing pending

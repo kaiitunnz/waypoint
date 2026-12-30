@@ -298,16 +298,15 @@ def _file_matches(dialog: ApprovalDialog, heading: str, call: PendingCall) -> bo
     path = call.input.get(key)
     if not isinstance(path, str) or not path:
         return False
+    rows = dialog.path_rows
     if call.name == "Read":
-        shown, _, drawn_range = (dialog.target or "").partition(" ·")
+        _, _, drawn_range = (dialog.target or "").partition(" ·")
+        asked_range = _read_range(call.input)
         # A wrapped path can lose the spaces of the range after it.
-        if "".join(drawn_range.split()) != "".join(_read_range(call.input).split()):
+        if "".join(drawn_range.split()) != "".join(asked_range.split()):
             return False
-        rows = [shown]
-    elif call.name == "NotebookEdit":
-        rows = [dialog.target or ""]
-    else:
-        rows = [unboxed(line) for line in dialog.header]
+        if asked_range:
+            rows = _before_range(rows)
     if not _path_matches(rows, path, call):
         return False
     body = dialog.body or []
@@ -328,6 +327,14 @@ def _file_matches(dialog: ApprovalDialog, heading: str, call: PendingCall) -> bo
             return _notebook_matches(dialog, call)
         case _:
             return True
+
+
+def _before_range(rows: list[str]) -> list[str]:
+    """A Read's rows up to the range, which follows the last "·"."""
+    for index in range(len(rows) - 1, -1, -1):
+        if "·" in rows[index]:
+            return [*rows[:index], rows[index].rpartition("·")[0]]
+    return rows
 
 
 def _read_range(tool_input: dict[str, Any]) -> str:
@@ -365,7 +372,7 @@ def _notebook_matches(dialog: ApprovalDialog, call: PendingCall) -> bool:
 
 def _path_matches(rows: Sequence[str], path: str, call: PendingCall) -> bool:
     """Whether a dialog's ``rows`` draw ``path``: whole or relative, under ``~``,
-    cut short with "…", or wrapped, where a row break may stand for a space."""
+    cut short with "…", or wrapped over several."""
     if not (rows := [row.strip() for row in rows if row.strip()]):
         return False
     forms = [path]
@@ -377,13 +384,27 @@ def _path_matches(rows: Sequence[str], path: str, call: PendingCall) -> bool:
             return False
         home = call.home.rstrip("/")
         shown, rows = home + shown[1:], [home + rows[0][1:], *rows[1:]]
-    if "…" in shown:
-        # A path that does not fit is cut short at its start or in its middle.
+    if "…" in shown and len(rows) == 1:
+        # A path that does not fit is cut short at its start or in its middle, to
+        # one row: over several, the "…" is the path's own.
         head, _, tail = shown.rpartition("…")
         return bool(tail) and any(
             form.startswith(head) and form.endswith(tail) for form in forms
         )
-    return any(_spells(form, rows) for form in forms)
+    return any(_wraps_to(form, rows) for form in forms)
+
+
+def _wraps_to(path: str, rows: Sequence[str]) -> bool:
+    """Whether ``rows`` are ``path`` broken over rows, at a space or inside a word.
+    Unlike ``_spells``, every other space has to be drawn as it is."""
+    position = 0
+    for index, row in enumerate(rows):
+        if index and path.startswith(" ", position):
+            position += 1
+        if not path.startswith(row, position):
+            return False
+        position += len(row)
+    return position == len(path)
 
 
 def _new_file_matches(body: list[str], content: str, width: int, margin: int) -> bool:

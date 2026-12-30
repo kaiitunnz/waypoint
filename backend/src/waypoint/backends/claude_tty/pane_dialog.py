@@ -301,6 +301,24 @@ class ApprovalDialog:
     width: int
 
     @property
+    def path_rows(self) -> list[str]:
+        """The rows a dialog about a file draws its path on, without their bars.
+        A Read's also hold the range asked for, after the path."""
+        match _HEADING_TOOLS.get(self.heading or ""):
+            case "Read":
+                rows = [
+                    row for line in self.body or [] if (row := unboxed(line).strip())
+                ]
+                if rows:
+                    rows[0] = rows[0].removeprefix("Read(")
+                    rows[-1] = rows[-1].removesuffix(")")
+                return rows
+            case "NotebookEdit":
+                return [unboxed(line) for line in _notebook_path_rows(self.header)]
+            case _:
+                return [unboxed(line) for line in self.header]
+
+    @property
     def described_header(self) -> list[str]:
         """The header without blank lines and the auto-mode tip."""
         lines = [line for line in self.header if line.strip()]
@@ -1233,6 +1251,12 @@ def _header_path(header: list[str]) -> str | None:
     return joined([unboxed(r) for r in takewhile(lambda r: unboxed(r) != r, rows)])
 
 
+def _notebook_path_rows(header: list[str]) -> list[str]:
+    """The header rows above the last that reads as the change made: a folder's
+    name can read as one too."""
+    return header[: _last_index(header, _NOTEBOOK_CHANGE_RE.match)]
+
+
 def _read_tool_target(
     heading: str | None, header: list[str], body: list[str] | None, question: str
 ) -> tuple[str | None, str | None]:
@@ -1249,15 +1273,7 @@ def _read_tool_target(
             case "Write" | "Edit" as tool:
                 return tool, _header_path(header)
             case "NotebookEdit":
-                path = next(
-                    (
-                        i
-                        for i, line in enumerate(header)
-                        if _NOTEBOOK_CHANGE_RE.match(line)
-                    ),
-                    len(header),
-                )
-                return "NotebookEdit", joined(header[:path])
+                return "NotebookEdit", joined(_notebook_path_rows(header))
             case "Read":
                 call = joined(body or [])
                 return "Read", call.removeprefix("Read(").removesuffix(")")

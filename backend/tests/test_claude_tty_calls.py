@@ -376,6 +376,111 @@ async def test_no_text_in_a_dialog_chooses_the_key_a_reply_presses(
     pane.runtime.tmux.send_bytes.assert_called_once_with("%0", b"\x1b")
 
 
+def _read_dialog(rows: list[str]) -> str:
+    rule, frame = "╌" * 60, "─" * 60
+    return "\n".join(
+        [
+            frame,
+            " Read file",
+            rule,
+            *(f" {row}" for row in rows),
+            rule,
+            " Do you want to proceed?",
+            " ❯ 1. Yes",
+            "   2. No",
+            " Esc to cancel · Tab to amend",
+        ]
+    )
+
+
+def _notebook_dialog(rows: list[str]) -> str:
+    rule, frame = "╌" * 60, "─" * 60
+    return "\n".join(
+        [
+            frame,
+            " Edit notebook",
+            *(f" {row}" for row in rows),
+            " Insert new cell for cell c1",
+            rule,
+            " 1 print(1)",
+            rule,
+            " Do you want to make this edit to b.ipynb?",
+            " ❯ 1. Yes",
+            "   2. No",
+            " Esc to cancel · Tab to amend",
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("screen", "tool", "key", "name", "extra"),
+    [
+        (
+            _read_dialog(["Read(/srv/notes/my", "keys.txt)"]),
+            "Read",
+            "file_path",
+            "my keys.txt",
+            {},
+        ),
+        (
+            _read_dialog(["Read(/srv/notes/my", "keys.txt · lines 1-3)"]),
+            "Read",
+            "file_path",
+            "my keys.txt",
+            {"limit": 3},
+        ),
+        (
+            _notebook_dialog(["/srv/notes/a", "b.ipynb"]),
+            "NotebookEdit",
+            "notebook_path",
+            "a b.ipynb",
+            {"cell_id": "c1", "edit_mode": "insert", "new_source": "print(1)"},
+        ),
+        # A literal "…" in a wrapped path is the path's own.
+        (
+            _read_dialog(["Read(/srv/notes/a", "b…c.py)"]),
+            "Read",
+            "file_path",
+            "a b…c.py",
+            {},
+        ),
+    ],
+)
+async def test_a_wrapped_path_names_neither_of_two_it_could_be(
+    tmp_path: Path,
+    screen: str,
+    tool: str,
+    key: str,
+    name: str,
+    extra: dict[str, Any],
+) -> None:
+    pane = Pane(tmp_path, "approval_write.txt")
+    pane.screen = screen
+    drawn = {key: f"/srv/notes/{name}", **extra}
+    append(pane.main, use("drawn", tool, drawn))
+    await pane.poll()
+    assert _named(pane.asks[-1]) == (True, "drawn")
+
+    # The same rows, broken inside a word, draw a path without the space.
+    path = f"/srv/notes/{name.replace(' ', '', 1)}"
+    append(pane.main, use("other", tool, {key: path, **extra}))
+    await pane.poll(6)
+    assert await pane.reply() is False
+
+
+async def test_a_path_on_one_row_is_compared_as_it_is_drawn(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_write.txt")
+    pane.screen, content, _ = _write_dialog(
+        [" a b.py"], [" Do you want to create", " a b.py?"]
+    )
+    spaced = {"file_path": f"{CWD}/a  b.py", "content": content}
+    append(pane.main, use("spaced", "Write", spaced))
+
+    await pane.poll()
+
+    assert _named(pane.asks[-1]) == (False, None)
+
+
 async def test_late_record_raises_the_card_again_verified(tmp_path: Path) -> None:
     pane = Pane(tmp_path, "approval_bash_boxed.txt")
     await pane.poll()

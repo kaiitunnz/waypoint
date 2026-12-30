@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { attachmentUrl, type AttachmentPreview } from "@waypoint/web-core/api";
 import { formatFileSize, textCopy, typeTag } from "@waypoint/web-core/attachments";
@@ -35,12 +35,7 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
   const { host, token, sessionId, attachmentId, name } = file;
   const pointer = usePointerUI();
   const { toast } = useToast();
-  // The sign-in screen takes the page, so the window goes first.
-  const signOut = useCallback(() => {
-    onClose();
-    handleAuthFailure();
-  }, [onClose]);
-  const { state, retry } = useAttachmentText({ host, token, sessionId, attachmentId, onAuthFailure: signOut });
+  const { state, retry } = useAttachmentText({ host, token, sessionId, attachmentId, onAuthFailure: handleAuthFailure });
   const preview = state.status === "ready" ? state.preview : null;
   const rawUrl = attachmentUrl(host, token, sessionId, attachmentId);
   // With no session named, its Markdown paths stay text.
@@ -48,7 +43,6 @@ export function TextFileWindow({ file, onClose }: TextFileWindowProps) {
 
   const source = preview ? textCopy(preview) : null;
   const copied = useCopied();
-  // A read of the whole file is under way.
   const [reading, setReading] = useState(false);
   const copier = useRef<(() => Promise<CopyOutcome>) | null>(null);
   // Closing the window drops the read, so nothing lands on the clipboard afterwards.

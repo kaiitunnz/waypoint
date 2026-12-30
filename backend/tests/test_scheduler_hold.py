@@ -328,6 +328,7 @@ async def test_a_requested_start_delivers_nothing_until_resumed(
         for schedule in (launch, recurring_launch):
             assert stored_launch(runtime, schedule.id) == schedule
 
+        before_resume = datetime.now(UTC)
         runtime.scheduler.resume()
         await until(lambda: len(sent) == 3 and launched == ["one-time"])
         await asyncio.sleep(RELEASE_SETTLE_SECONDS)
@@ -340,7 +341,7 @@ async def test_a_requested_start_delivers_nothing_until_resumed(
             stored_message(runtime, recurring.id),
             stored_launch(runtime, recurring_launch.id),
         ):
-            assert record.scheduled_at > datetime.now(UTC)
+            assert record.scheduled_at > before_resume
             assert record.last_run_at is None
 
 
@@ -497,12 +498,13 @@ async def test_send_now_delivers_while_held(
     recurring = overdue_message(runtime, "tick", cron="* * * * *")
     runtime.scheduler.hold()
 
+    before = datetime.now(UTC)
     await runtime.scheduler.send_message_now(once.id)
     await runtime.scheduler.send_message_now(recurring.id)
 
     assert sent == ["once", "tick"]
     # An explicit send of a due occurrence consumes it.
-    assert stored_message(runtime, recurring.id).scheduled_at > datetime.now(UTC)
+    assert stored_message(runtime, recurring.id).scheduled_at > before
     assert runtime.scheduler.is_held()
 
 

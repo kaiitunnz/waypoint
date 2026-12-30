@@ -17,8 +17,10 @@ from waypoint.schemas import (
     EventRecord,
     ForkAtCompaction,
     ForkBefore,
+    ForkCompactionOption,
     ForkFromCompaction,
     ForkFromMessage,
+    ForkMessagesOption,
     ForkThrough,
     SessionStatus,
 )
@@ -214,6 +216,48 @@ async def test_a_compaction_its_turn_went_on_from_ends_no_fork() -> None:
         await _plan(went_on, None, ForkAtCompaction(kind="compaction"))
 
     assert "did not end its turn" in excinfo.value.detail
+
+
+@pytest.mark.asyncio
+async def test_a_switch_after_a_compaction_does_not_carry_its_turn_on() -> None:
+    switched = [
+        _user("m1", "first"),
+        _reply("m2", "p1"),
+        _compaction("m6", "m2"),
+        {"type": "agent-switched", "id": "m6a", "agent": "plan"},
+        {"type": "model-switched", "id": "m6b"},
+        {"type": "synthetic", "id": "m6c", "text": "<background-result/>"},
+        _user("m7", "after"),
+        _reply("m8", "p9"),
+    ]
+
+    plan = await _plan(switched, None, ForkAtCompaction(kind="compaction"))
+
+    assert (plan.to_compaction, plan.cut) == (True, forking.OpenCodeCut("m7"))
+
+
+@pytest.mark.asyncio
+async def test_opencode_offers_every_message_and_the_compaction_its_events_show() -> (
+    None
+):
+    events = _events(
+        (EventKind.USER_INPUT, "first", {}),
+        (EventKind.SYSTEM_NOTE, "Session compacted", {}),
+    )
+    runtime: Any = SimpleNamespace(
+        storage=SimpleNamespace(list_events=lambda session_id: events)
+    )
+    session: Any = SimpleNamespace(id="s")
+    plugin = OpenCodePlugin()
+
+    options = await plugin.fork_options(runtime, session)
+
+    assert options.messages == ForkMessagesOption(from_sequence=1, start=True)
+    assert options.compaction == ForkCompactionOption(at=events[1].ts, ends=True)
+
+    events += _events((EventKind.AGENT_OUTPUT, "went on", {}))
+    options = await plugin.fork_options(runtime, session)
+    assert options.compaction == ForkCompactionOption(at=events[1].ts, ends=False)
 
 
 @pytest.mark.asyncio

@@ -81,6 +81,7 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
     openers: list[str] = []
     marks: list[tuple[bool, datetime | None]] = []
     seen: list[tuple[str, set[str], str | None]] = []
+    replies: set[str] = set()
     compaction: tuple[int, dict[str, Any]] | None = None
     for message in messages:
         if not isinstance(message, dict) or not isinstance(
@@ -106,12 +107,14 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
         if kind == "compaction":
             compaction = (len(openers) - 1, message)
         seen.append((message_id, ids, prompt))
+        if kind == "assistant":
+            replies.add(message_id)
     turns = tuple(
         AgentTurn(frozenset(found), tuple(said), is_compaction, at)
         for found, said, (is_compaction, at) in zip(keys, prompts, marks, strict=True)
     )
     return OpenCodeTurns(
-        turns, tuple(openers), _compaction(compaction, turns, openers, seen)
+        turns, tuple(openers), _compaction(compaction, turns, openers, seen, replies)
     )
 
 
@@ -120,6 +123,7 @@ def _compaction(
     turns: Sequence[AgentTurn],
     openers: Sequence[str],
     seen: Sequence[tuple[str, set[str], str | None]],
+    replies: set[str],
 ) -> OpenCodeCompaction | None:
     if found is None:
         return None
@@ -140,7 +144,9 @@ def _compaction(
     for later_id, later_ids, _ in seen[ids.index(message["id"]) + 1 :]:
         if later_id in openers:
             break
-        after.update(later_ids)
+        # A switch or a system message there is no sign that the turn went on.
+        if later_id in replies:
+            after.update(later_ids)
     summary = message.get("summary")
     return OpenCodeCompaction(
         turn,

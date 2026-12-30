@@ -3,7 +3,7 @@
 import asyncio
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -11,11 +11,15 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from restore_harness import add_session, make_runtime, set_column, started, until
+from waypoint.api import create_app
 from waypoint.schemas import EventKind, EventRecord, SessionSource, SessionStatus
+from waypoint.settings import Settings
 from waypoint.storage import Storage
+from waypoint.telemetry import aggregate as telemetry_aggregate
 from waypoint.telemetry.facts import FactDimensions, ToolCallFact, TurnFact, TurnKind
 
 _DAY_ONE = datetime(2026, 3, 1, 12, tzinfo=UTC)
@@ -219,6 +223,40 @@ def test_a_purge_stopped_among_the_telemetry_stays_listed(tmp_path: Path) -> Non
     assert runtime.storage.sessions_to_purge() == ["gone"]
 
 
+def _lock_is_free(storage: Storage) -> bool:
+    """Whether another thread can take the storage lock, which is reentrant."""
+
+    def take() -> bool:
+        if not storage._lock.acquire(blocking=False):
+            return False
+        storage._lock.release()
+        return True
+
+    with ThreadPoolExecutor(max_workers=1) as other:
+        return other.submit(take).result()
+
+
+def test_events_are_purged_a_batch_at_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("waypoint.storage._PURGE_EVENT_BATCH", 2)
+    storage = Storage(tmp_path / "waypoint.db")
+    _fill(storage, "gone", count=5)
+    storage.delete_session_record("gone")
+    free_between: list[bool] = []
+
+    class StopAfterTwoBatches(threading.Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            free_between.append(_lock_is_free(storage))
+            return len(free_between) == 2
+
+    storage.purge_session_data("gone", StopAfterTwoBatches())
+
+    assert free_between == [True, True]
+    assert _count(storage, "events", "gone") == 1
+    assert storage.sessions_to_purge() == ["gone"]
+
+
 def test_a_purge_frees_the_storage_lock_between_days(tmp_path: Path) -> None:
     runtime = make_runtime(tmp_path, telemetry_enabled=True)
     storage = runtime.storage
@@ -226,16 +264,8 @@ def test_a_purge_frees_the_storage_lock_between_days(tmp_path: Path) -> None:
     _fill(storage, "gone")
     free_after_day: list[bool] = []
 
-    def lock_is_free() -> bool:
-        if not storage._lock.acquire(blocking=False):
-            return False
-        storage._lock.release()
-        return True
-
     def go_on() -> bool:
-        # Asked from another thread, as the lock is reentrant.
-        with ThreadPoolExecutor(max_workers=1) as other:
-            free_after_day.append(other.submit(lock_is_free).result())
+        free_after_day.append(_lock_is_free(storage))
         return True
 
     assert storage.telemetry.delete_session("gone", go_on)
@@ -262,6 +292,70 @@ async def test_a_transcript_loads_while_every_default_thread_is_held(
     finally:
         release.set()
         await held
+
+
+async def _answered_with_the_loop_free(
+    monkeypatch: pytest.MonkeyPatch,
+    target: object,
+    name: str,
+    request: Callable[[], Awaitable[Any]],
+) -> Any:
+    """What ``request`` answers, its call of ``target.name`` held until the loop
+    releases it."""
+    entered, release = threading.Event(), threading.Event()
+    released: list[bool] = []
+    call = getattr(target, name)
+
+    def held(*args: Any, **kwargs: Any) -> Any:
+        entered.set()
+        # A read made on the loop keeps the test from releasing it in time.
+        released.append(release.wait(5))
+        return call(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, held)
+    answer = asyncio.ensure_future(request())
+    await until(entered.is_set)
+    release.set()
+    result = await asyncio.wait_for(answer, 5)
+    assert released == [True]
+    return result
+
+
+@pytest.mark.parametrize("read", ["list_events", "list_events_by_message_count"])
+async def test_a_stored_conversation_is_read_with_the_loop_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    runtime = make_runtime(tmp_path)
+    add_session(runtime, "s1")
+    requests: dict[str, Callable[[], Awaitable[Any]]] = {
+        "list_events": lambda: runtime.session_events("s1"),
+        "list_events_by_message_count": lambda: runtime.session_events_page(
+            "s1", message_limit=10
+        ),
+    }
+
+    await _answered_with_the_loop_free(monkeypatch, Storage, read, requests[read])
+
+
+async def test_the_telemetry_overview_is_built_with_the_loop_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = create_app(Settings(data_dir=tmp_path / "data", telemetry_enabled=True))
+    token = app.state.context.tokens.issue().token
+    transport = httpx.ASGITransport(app=app)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await _answered_with_the_loop_free(
+            monkeypatch,
+            telemetry_aggregate,
+            "build_overview",
+            lambda: client.get(
+                "/api/telemetry/overview",
+                headers={"Authorization": f"Bearer {token}"},
+            ),
+        )
+
+    assert response.status_code == 200
 
 
 async def test_deleting_a_session_leaves_the_loop_free(

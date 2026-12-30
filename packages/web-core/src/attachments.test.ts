@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { attachmentSpecsFor, filesSummary, formatFileSize, splitToolPictures, typeTag } from "./attachments";
+import { attachmentSpecsFor, filesSummary, formatFileSize, splitImages, splitToolPictures, toolPictureName, typeTag } from "./attachments";
 import { ev } from "./test-helpers";
 
 describe("attachmentSpecsFor", () => {
@@ -26,6 +26,33 @@ describe("splitToolPictures", () => {
     const { files, pictures } = splitToolPictures(specs);
     expect(files.map((file) => file.id)).toEqual(["b", "c"]);
     expect(pictures.map((picture) => picture.id)).toEqual(["a", "d"]);
+  });
+});
+
+describe("splitImages", () => {
+  it("parts the images from the other files, keeping their order", () => {
+    const spec = (id: string, kind: "image" | "file") => ({ id, filename: id, mime: "", size: 1, kind });
+    const { images, others } = splitImages([spec("a", "image"), spec("b", "file"), spec("c", "image")]);
+    expect(images.map((s) => s.id)).toEqual(["a", "c"]);
+    expect(others.map((s) => s.id)).toEqual(["b"]);
+  });
+});
+
+describe("toolPictureName", () => {
+  const picture = { id: "p", filename: "image.jpeg", mime: "image/jpeg", size: 1, kind: "image" as const, origin: "tool_result" as const };
+
+  it("is the opened picture's name", () => {
+    expect(toolPictureName(picture, "restart-phone.PNG")).toBe("restart-phone.PNG");
+  });
+
+  it("adds the picture's extension to a file that is not a picture", () => {
+    expect(toolPictureName(picture, "report.ipynb")).toBe("report.ipynb.jpeg");
+    expect(toolPictureName({ ...picture, filename: "image" }, "report.pdf")).toBe("report.pdf");
+  });
+
+  it("is its own name for a file the event names, and for a returned file that is no picture", () => {
+    expect(toolPictureName({ ...picture, origin: undefined, filename: "chart.png" }, "a.png")).toBe("chart.png");
+    expect(toolPictureName({ ...picture, kind: "file" as const, filename: "out.log" }, "a.png")).toBe("out.log");
   });
 });
 

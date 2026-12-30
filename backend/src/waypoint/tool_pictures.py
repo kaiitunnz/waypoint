@@ -20,7 +20,6 @@ from waypoint.schemas import (
     AttachmentSpec,
     EventKind,
     EventRecord,
-    EventsPageResponse,
 )
 from waypoint.settings import Settings
 from waypoint.storage import Storage
@@ -75,8 +74,9 @@ class ToolPictures:
     async def serve(
         self, session_id: str, events: list[EventRecord]
     ) -> list[EventRecord]:
-        """Stored ``events`` as a client gets them. Pictures a stored row still
-        holds are saved as its attachments; the row stays as it is."""
+        """Stored ``events`` without the pictures their tool results hold. Pictures
+        a stored row still holds are saved as its attachments; the row stays as it
+        is."""
         splits = {
             index: split
             for index, event in enumerate(events)
@@ -93,9 +93,6 @@ class ToolPictures:
             }
 
         specs = await asyncio.to_thread(save_all)
-        # A delete that ran meanwhile must not leave what was just written.
-        if self._storage.get_session(session_id) is None:
-            self._attachments.discard(session_id)
         served = list(events)
         for index, split in splits.items():
             append_attachments(split.metadata, specs.get(index, []))
@@ -103,15 +100,6 @@ class ToolPictures:
                 update={"text": split.text, "metadata": split.metadata}
             )
         return served
-
-    async def serve_page(
-        self, session_id: str, page: EventsPageResponse
-    ) -> EventsPageResponse:
-        """A page of stored events as a client gets it."""
-        update: dict[str, Any] = {"events": await self.serve(session_id, page.events)}
-        if page.latest_todo is not None:
-            (update["latest_todo"],) = await self.serve(session_id, [page.latest_todo])
-        return page.model_copy(update=update)
 
     def save(
         self, session_id: str, pictures: list[InlinePicture]

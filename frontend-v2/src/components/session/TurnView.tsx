@@ -23,6 +23,7 @@ export function TurnView({ turn, working }: TurnViewProps) {
     <div
       role="group"
       aria-label={turn.kind === "user" ? "You" : agentName}
+      data-side={turn.kind}
       className={cx(styles.group, turn.kind === "user" && styles.user, turn.kind === "agent" && turn.routed && styles.routed)}
     >
       {turn.items.map((item, index) => (

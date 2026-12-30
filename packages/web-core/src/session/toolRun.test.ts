@@ -575,6 +575,11 @@ describe("describeCall output of other tools", () => {
       only(codexItem("tool_call", "app:find", "dynamicToolCall", {}, "app:find"), codexItem("tool_result", "app:find", "dynamicToolCall", items, "app:find"))
         ?.reply,
     ).toEqual(output("one\n[inputImage]"));
+    const sound = { contentItems: [{ type: "inputAudio", audioUrl: "data:audio/wav;base64,UklGR" }] };
+    expect(
+      only(codexItem("tool_call", "app:say", "dynamicToolCall", {}, "app:say"), codexItem("tool_result", "app:say", "dynamicToolCall", sound, "app:say"))
+        ?.reply,
+    ).toEqual(output("[inputAudio]"));
   });
 
   it("names the media of a failed result too", () => {
@@ -747,5 +752,78 @@ describe("a run's glyph families", () => {
     ]);
     const [web] = run([call(1, "a", "WebSearch", { query: "x" })]);
     expect(describeCall(web)?.family).toBe("read");
+  });
+});
+
+describe("describeCall pictures", () => {
+  const stand = { type: "text", text: "[image]", waypoint_picture: true };
+  const said = { type: "text", text: "Took the screenshot" };
+  const claudeResult = (content: unknown[], text: string) =>
+    ev(3, "tool_result", text, { item_id: "a", tool_name: "mcp__shot__take", payload: { type: "tool_result", content } });
+
+  it("has no output where a result held only pictures, and keeps the text it returned", () => {
+    const call = claudeCall("mcp__shot__take", {});
+    expect(only(call, claudeResult([stand, stand], "[image]\n[image]"))?.reply).toBeNull();
+    expect(only(call, claudeResult([said, stand], "Took the screenshot\n[image]"))?.reply).toEqual(output("Took the screenshot"));
+  });
+
+  it("finds the placeholders wherever Codex keeps a result's blocks", () => {
+    const call = codexItem("tool_call", "docs:shot", "mcpToolCall", { arguments: {} }, "MCP docs:shot");
+    const mcp = codexItem("tool_result", "docs:shot", "mcpToolCall", { result: { content: [said, stand] } }, "Took the screenshot\n[image]");
+    expect(only(call, mcp)?.reply).toEqual(output("Took the screenshot"));
+    const inputText = { type: "inputText", text: "[inputImage]", waypoint_picture: true };
+    const dynamic = codexItem("tool_result", "docs:shot", "dynamicToolCall", { contentItems: [inputText] }, "docs:shot");
+    expect(only(call, dynamic)?.reply).toBeNull();
+    const inputImage = { type: "input_text", text: "[input_image]", waypoint_picture: true };
+    const functionCall = codexItem("tool_result", "docs:shot", "functionCallOutput", { output: [inputImage] }, "[input_image]");
+    expect(only(call, functionCall)?.reply).toBeNull();
+  });
+
+  it("reads a Codex block without text as its kind, keeping a file's bytes out of the output", () => {
+    const call = codexItem("tool_call", "docs:shot", "mcpToolCall", { arguments: {} }, "MCP docs:shot");
+    const resource = { type: "resource", resource: { uri: "file:///a.pdf", mimeType: "application/pdf", blob: "JVBERi0x" } };
+    const mcp = codexItem("tool_result", "docs:shot", "mcpToolCall", { result: { content: [stand, resource] } }, "[image]\n[resource]");
+    expect(only(call, mcp)?.reply).toEqual(output("[resource]"));
+    const inputImage = { type: "input_text", text: "[input_image]", waypoint_picture: true };
+    const inputFile = { type: "input_file", filename: "a.pdf", file_data: "data:application/pdf;base64,JVBERi0x" };
+    const functionCall = codexItem("tool_result", "docs:shot", "functionCallOutput", { output: [inputImage, inputFile] }, "[input_image]\n[input_file]");
+    expect(only(call, functionCall)?.reply).toEqual(output("[input_file]"));
+    const inputText = { type: "inputText", text: "[inputImage]", waypoint_picture: true };
+    const audio = { type: "inputAudio", audioUrl: "data:audio/wav;base64,UklGR" };
+    const dynamic = codexItem("tool_result", "docs:shot", "dynamicToolCall", { contentItems: [inputText, audio] }, "docs:shot");
+    expect(only(call, dynamic)?.reply).toEqual(output("[inputAudio]"));
+  });
+
+  it("keeps the text of a Claude block without text, as the backend does", () => {
+    const reference = { type: "tool_reference", tool_name: "mcp__shot__take" };
+    expect(only(claudeCall("mcp__shot__take", {}), claudeResult([stand, reference], "[image]"))?.reply).toEqual(output(JSON.stringify(reference)));
+  });
+
+  it("labels a result alone by the text around its pictures", () => {
+    const read = ev(3, "tool_result", "Took the screenshot\n[image]", { item_id: "a", tool_name: "Read", payload: { content: [said, stand] } });
+    expect(only(read)?.label).toBe("Took the screenshot");
+  });
+
+  it("keeps the arguments of a result alone that held only pictures", () => {
+    const lone = codexItem("tool_result", "docs:shot", "mcpToolCall", { arguments: { url: "/home" }, result: { content: [stand] } }, "[image]");
+    expect(only(lone)?.label).toBe("url: /home");
+  });
+
+  it("does not label or title a result alone by its placeholders", () => {
+    expect(only(claudeResult([stand], "[image]"))?.label).toBe("");
+    const read = ev(3, "tool_result", "[image]", { item_id: "a", tool_name: "Read", payload: { content: [stand] } });
+    expect(only(read)?.label).toBe("");
+    expect(only(read)?.title).toBe("Read");
+  });
+
+  it("names a picture after the file a read or image view opened", () => {
+    const picture = { id: "p", filename: "image.png", mime: "image/png", size: 1, kind: "image", origin: "tool_result" };
+    const returned = (tool: string) => ev(3, "tool_result", "", { item_id: "a", tool_name: tool, attachments: [picture] });
+    const names = (call: ReturnType<typeof ev>, tool: string) => only(call, returned(tool))?.attachments.map((spec) => spec.filename);
+    expect(names(claudeCall("Read", { file_path: "/work/shots/a.png" }), "Read")).toEqual(["a.png"]);
+    expect(names(codexItem("tool_call", "ViewImage", "imageView", { path: "/a/shot.png" }, "/a/shot.png"), "ViewImage")).toEqual(["shot.png"]);
+    expect(names(openCode("tool_call", "Read", { file_path: "/a/open.png" }, "Read({})"), "Read")).toEqual(["open.png"]);
+    // A path that is only an argument of another tool names no picture.
+    expect(names(claudeCall("mcp__shot__take", { path: "/tmp" }), "mcp__shot__take")).toEqual(["image.png"]);
   });
 });

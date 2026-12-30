@@ -16,6 +16,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import HTTPException
 
 import waypoint.backends.claude_code.side_question as sq_module
 from restore_harness import until
@@ -402,8 +403,6 @@ async def test_fork_aside_raises_404_for_unknown_question(
     runtime: Any,
     tmp_path: Path,
 ) -> None:
-    from fastapi import HTTPException
-
     session = _make_session(runtime.storage, thread_id="thread-abc")
     session_dir = tmp_path / "new-sess"
     session_dir.mkdir()
@@ -427,8 +426,6 @@ async def test_fork_aside_raises_400_when_no_fork_thread(
     runtime: Any,
     tmp_path: Path,
 ) -> None:
-    from fastapi import HTTPException
-
     session = _make_session(runtime.storage, thread_id="thread-abc")
     sq = SideQuestion(
         id="sq-pending",
@@ -536,8 +533,6 @@ async def test_fork_aside_rolls_back_when_bring_up_fails(
     runtime: Any,
     tmp_path: Path,
 ) -> None:
-    from fastapi import HTTPException
-
     session = _make_session(runtime.storage, thread_id="thread-abc")
     sq = SideQuestion(
         id="sq-ready",
@@ -591,12 +586,8 @@ async def test_fork_aside_rolls_back_when_bring_up_fails(
 
 
 async def test_a_failed_promotion_purges_the_copy_with_the_loop_free(
-    runtime: Any,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    runtime: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from fastapi import HTTPException
-
     session = _make_session(runtime.storage, thread_id="thread-abc")
     sq = SideQuestion(
         id="sq-ready",
@@ -651,8 +642,6 @@ async def test_fork_aside_deletes_orphan_fork_when_source_gone_on_rollback(
 ) -> None:
     """If the source session is deleted mid-promotion and the launch then fails,
     the fork thread has no owner to return to, so rollback must delete it."""
-    from fastapi import HTTPException
-
     session = _make_session(runtime.storage, thread_id="thread-abc")
     sq = SideQuestion(
         id="sq-ready",
@@ -705,8 +694,6 @@ async def test_fork_aside_rolls_back_on_pre_launch_failure(
 ) -> None:
     """A failure in post-claim setup (before bring_up) rolls back too: the target
     is deleted and the source aside restored, and bring_up never runs."""
-    from fastapi import HTTPException
-
     session = _make_session(runtime.storage, thread_id="thread-abc")
     sq = SideQuestion(
         id="sq-ready",

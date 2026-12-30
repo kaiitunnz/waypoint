@@ -21,11 +21,7 @@ TOKEN_ENV = "WAYPOINT_TOKEN"
 # Documented names for Waypoint's own use of ``.env``, taken even where nothing
 # is configured to read them. ``OPENCODE_API_KEY`` is not one, as OpenCode signs
 # in with it.
-DOCUMENTED_SECRET_ENVS = (
-    "WAYPOINT_TELEGRAM_BOT_TOKEN",
-    "LUMID_TOKENS",
-    "TS_AUTHKEY",
-)
+DOCUMENTED_SECRET_ENVS = ("WAYPOINT_TELEGRAM_BOT_TOKEN", "LUMID_TOKENS", "TS_AUTHKEY")
 
 
 class Credentials:

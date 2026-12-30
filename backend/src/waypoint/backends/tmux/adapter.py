@@ -75,14 +75,12 @@ class TmuxTarget:
 
 class TmuxAdapter:
     def __init__(
-        self,
-        unset_env: Sequence[str] = (),
-        set_env: Mapping[str, str] | None = None,
+        self, unset_env: Sequence[str] = (), set_env: Mapping[str, str] | None = None
     ) -> None:
-        # Names a managed session's panes must not be handed, and variables they
-        # must get.
+        # Names a managed session's panes must not be handed.
         self._unset_env = tuple(unset_env)
-        self._set_env = dict(set_env or {})
+        # Variables they must get.
+        self._set_env = set_env or {}
 
     async def start_managed_session(
         self,

@@ -344,11 +344,15 @@ async def test_deleted_sessions_hooks_are_removed_a_few_at_a_time(
 
     def unanswered(host: LocalHookHost, path: str) -> None:
         begun.append(path)
-        release.wait(5)
+        release.wait(30)
 
     monkeypatch.setattr(LocalHookHost, "remove_tree", unanswered)
     for _ in range(5):
         plugin.on_session_deleted(runtime, session)
+    async with asyncio.timeout(20):
+        while len(begun) < 2:
+            await asyncio.sleep(0.01)
+    # Time for a third to begin, were the slots not held.
     await asyncio.sleep(0.2)
     running = len(begun)
     release.set()

@@ -83,6 +83,17 @@ def offline_account_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("waypoint.backends.codex.plugin.probe_codex_status", unverified)
 
 
+@pytest.fixture(autouse=True)
+def offline_cli_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Every claude_tty launch asks the CLI its version; None is what a host
+    # without one answers. Tests that cover the version patch this seam
+    # themselves.
+    monkeypatch.setattr(
+        "waypoint.backends.claude_tty.plugin.detect_claude_cli_version",
+        lambda *_: None,
+    )
+
+
 @pytest.fixture
 def quiet_warming(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(

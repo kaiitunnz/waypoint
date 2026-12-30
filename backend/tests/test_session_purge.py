@@ -3,17 +3,18 @@
 import asyncio
 import sqlite3
 import threading
-import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from restore_harness import add_session, make_runtime, set_column, started, until
+from waypoint.offload import run_cleanup
 from waypoint.schemas import EventKind, EventRecord, SessionSource, SessionStatus
 from waypoint.storage import Storage
 from waypoint.telemetry.facts import FactDimensions, ToolCallFact, TurnFact, TurnKind
@@ -182,34 +183,26 @@ async def test_deleting_a_session_leaves_the_loop_free(
     runtime = make_runtime(tmp_path)
     add_session(runtime, "s1", status=SessionStatus.EXITED)
     set_column(runtime, "s1", "worktree_path", str(tmp_path / "tree"))
-    removed: list[str] = []
+    entered: list[str] = []
+    released: list[bool] = []
+    gates = {name: threading.Event() for name in ("worktree", "uploads", "purge")}
 
-    def slow_remove(path: str, **_: object) -> None:
-        time.sleep(0.5)
-        removed.append(path)
+    def held(name: str) -> None:
+        entered.append(name)
+        # A call made on the loop keeps the test from releasing it in time.
+        released.append(gates[name].wait(5))
 
-    monkeypatch.setattr(runtime, "_remove_worktree", slow_remove)
-    monkeypatch.setattr(runtime.attachments, "discard", lambda _: time.sleep(0.5))
-    monkeypatch.setattr(
-        runtime.storage, "purge_session_data", lambda *_: time.sleep(0.5)
-    )
-    gaps = [0.0]
+    monkeypatch.setattr(runtime, "_remove_worktree", lambda *_, **__: held("worktree"))
+    monkeypatch.setattr(runtime.attachments, "discard", lambda _: held("uploads"))
+    monkeypatch.setattr(runtime.storage, "purge_session_data", lambda *_: held("purge"))
 
-    async def tick() -> None:
-        while True:
-            before = time.monotonic()
-            await asyncio.sleep(0.01)
-            gaps.append(time.monotonic() - before)
+    delete = asyncio.create_task(runtime.delete("s1"))
+    for name, gate in gates.items():
+        await until(partial(entered.__contains__, name))
+        gate.set()
+    await asyncio.wait_for(delete, 5)
 
-    ticking = asyncio.create_task(tick())
-    await asyncio.sleep(0.02)
-    await runtime.delete("s1")
-    # The tick that was waiting records its gap before it is cancelled.
-    await asyncio.sleep(0.02)
-    ticking.cancel()
-
-    assert removed == [str(tmp_path / "tree")]
-    assert max(gaps) < 0.3
+    assert released == [True, True, True]
 
 
 @contextmanager
@@ -269,3 +262,18 @@ def test_a_read_beside_writes_cannot_write(tmp_path: Path) -> None:
         )
 
     assert runtime.storage.get_session("s1") is not None
+
+
+async def test_cleanup_still_runs_after_its_request_is_cancelled() -> None:
+    release, ran = threading.Event(), threading.Event()
+    # Both cleanup threads are taken, so the next piece of work waits.
+    busy = [asyncio.create_task(run_cleanup(release.wait, 5)) for _ in range(2)]
+    queued = asyncio.create_task(run_cleanup(ran.set))
+    await asyncio.sleep(0)
+    queued.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await queued
+    release.set()
+    await asyncio.gather(*busy)
+
+    assert await asyncio.to_thread(ran.wait, 5)

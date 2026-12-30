@@ -9,7 +9,7 @@
 
 Everything you send the human goes through the channel the setup picked: questions, review requests, FYIs and device test rounds. Use the inbox only when the human picked it; otherwise everything stays in this conversation.
 
-- **Conversation:** ask with the ask-question tool. Share a file as its path relative to your working directory, prefixed with `./` and unquoted, which the Waypoint UI opens; a file outside it goes up with `waypoint sessions upload` (`waypoint` skill, `references/artifacts.md`).
+- **Conversation:** ask with the ask-question tool. Share a file as its path relative to your working directory, prefixed with `./` and unquoted, which the Waypoint UI opens; a file outside it goes into the chat with `waypoint sessions post-files` (`waypoint` skill, `references/artifacts.md`).
 - **Inbox** (`waypoint` skill, `references/inbox.md`): `required: true` on every question and approval, `--attach` for files.
   - At once, run `waypoint inbox wait <id> --until resolved` as a background job (without such jobs: `environment.md`, "Waking"), and record the item and the job in the runbook.
   - Read the item only once the wait returns `resolved`, then act on all its answers and reply notes together. Answers in one item can qualify each other, so a partly answered item is neither read nor acted on.

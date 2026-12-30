@@ -42,44 +42,35 @@ def _build_config(tmp_path: Path, state_dir: Path, **overrides: object) -> Stack
 
 
 class _StubService:
+    log_path = Path(os.devnull)
+
     def __init__(
         self,
         name: str,
         *,
-        optional: bool = False,
         configured: bool = True,
         running: bool = False,
     ) -> None:
         self.name = name
-        self.optional = optional
         self.configured = configured
         self.running = running
         self.conflict_message: str | None = None
         self.calls: list[str] = []
-        self.started_marker_value = False
+        self.launch_result = ServiceResult(ok=True)
 
     def conflict(self) -> str | None:
         return self.conflict_message
 
-    @property
-    def started_marker(self):  # type: ignore[no-untyped-def]
-        class _Marker:
-            def __init__(self, parent: _StubService) -> None:
-                self.parent = parent
+    def port_taken(self) -> str | None:
+        return None
 
-            def exists(self) -> bool:
-                return self.parent.started_marker_value
-
-            def unlink(self, missing_ok: bool = False) -> None:
-                self.parent.started_marker_value = False
-
-        return _Marker(self)
-
-    def start(self, log):  # type: ignore[no-untyped-def]
+    def launch(self, log, *, keep_log_from=None):  # type: ignore[no-untyped-def]
         log("stdout", f"start {self.name}")
         self.calls.append("start")
-        self.started_marker_value = True
-        return ServiceResult(ok=True)
+        return self.launch_result
+
+    def start(self, log):  # type: ignore[no-untyped-def]
+        return self.launch(log)
 
     def stop(self, log):  # type: ignore[no-untyped-def]
         log("stdout", f"stop {self.name}")
@@ -117,25 +108,23 @@ def test_start_runs_services_in_parallel_and_caffeinate_after(
     assert caffeinate.calls == ["start"]
 
 
-def test_start_partial_failure_stops_started_services(
-    state_dir: Path, tmp_path: Path
+@pytest.mark.parametrize("failing", ["backend", "frontend"])
+def test_a_failing_service_leaves_the_others_running(
+    state_dir: Path, tmp_path: Path, failing: str
 ) -> None:
     stack = WaypointStack(_build_config(tmp_path, state_dir))
     backend, frontend, caffeinate = _install_stubs(stack)
+    broken, healthy = (
+        (backend, frontend) if failing == "backend" else (frontend, backend)
+    )
+    broken.launch_result = ServiceResult(ok=False, message=f"{failing} failed")
 
-    def failing_start(log):  # type: ignore[no-untyped-def]
-        log("stderr", "frontend failed")
-        return ServiceResult(ok=False, message="frontend failed")
-
-    frontend.start = failing_start  # type: ignore[method-assign]
-
-    logs: list[tuple[str, str]] = []
-    result = stack.start(lambda s, line: logs.append((s, line)))
+    result = stack.start(lambda *_: None)
 
     assert result.ok is False
-    assert "frontend failed" in result.message
-    assert backend.calls == ["start", "stop"]
-    assert caffeinate.calls == []
+    assert f"{failing} failed" in result.message
+    assert healthy.calls == ["start"] and broken.calls == ["start"]
+    assert caffeinate.calls == ["start"]
 
 
 def test_stop_runs_all_services(state_dir: Path, tmp_path: Path) -> None:
@@ -210,25 +199,6 @@ def test_stop_unknown_target(state_dir: Path, tmp_path: Path) -> None:
     assert caffeinate.calls == []
 
 
-def test_start_partial_failure_only_stops_started_in_target(
-    state_dir: Path, tmp_path: Path
-) -> None:
-    """A failed `start backend` must not stop an already-running frontend."""
-    stack = WaypointStack(_build_config(tmp_path, state_dir))
-    backend, frontend, caffeinate = _install_stubs(stack)
-    frontend.started_marker_value = True  # pretend frontend was already running
-
-    def failing_start(log):  # type: ignore[no-untyped-def]
-        return ServiceResult(ok=False, message="backend failed")
-
-    backend.start = failing_start  # type: ignore[method-assign]
-
-    result = stack.start(lambda *_: None, "backend")
-
-    assert result.ok is False
-    assert frontend.calls == []  # cleanup did not touch frontend
-
-
 def test_restart_target_backend(state_dir: Path, tmp_path: Path) -> None:
     stack = WaypointStack(_build_config(tmp_path, state_dir))
     backend, frontend, caffeinate = _install_stubs(stack)
@@ -280,9 +250,7 @@ def test_format_status_variants() -> None:
 def _install_preview_stub(
     stack: WaypointStack, *, configured: bool = True, running: bool = False
 ) -> _StubService:
-    preview = _StubService(
-        "frontend-preview", optional=True, configured=configured, running=running
-    )
+    preview = _StubService("frontend-preview", configured=configured, running=running)
     stack.frontend_preview = preview  # type: ignore[assignment]
     return preview
 
@@ -316,7 +284,6 @@ def test_stack_wires_the_preview_to_the_other_variant(
         "v1",
         3011,
     )
-    assert preview.optional is True and stack.frontend.optional is False
 
 
 def test_select_without_a_preview_matches_the_two_service_stack(
@@ -405,45 +372,19 @@ def test_a_failing_preview_leaves_the_rest_of_the_stack_up(
     )
     backend, frontend, caffeinate = _install_stubs(stack)
     preview = _install_preview_stub(stack)
-
-    def failing_start(log):  # type: ignore[no-untyped-def]
-        preview.calls.append("start")
-        preview.started_marker_value = True
-        return ServiceResult(ok=False, message="frontend-preview build failed")
-
-    preview.start = failing_start  # type: ignore[method-assign]
+    preview.launch_result = ServiceResult(
+        ok=False, message="frontend-preview exited while starting"
+    )
     logs: list[tuple[str, str]] = []
 
     result = stack.start(lambda s, line: logs.append((s, line)))
 
     assert result.ok is False
-    assert "frontend-preview build failed" in result.message
-    assert preview.calls == ["start", "stop"]
+    assert "frontend-preview exited while starting" in result.message
+    assert preview.calls == ["start"]
     assert backend.calls == ["start"] and frontend.calls == ["start"]
     assert caffeinate.calls == ["start"]
     assert any("backend: stopped" in line for _, line in logs)  # status still emitted
-
-
-def test_a_failing_primary_still_stops_everything_started(
-    state_dir: Path, tmp_path: Path
-) -> None:
-    stack = WaypointStack(
-        _build_config(tmp_path, state_dir, frontend_preview_port=3011)
-    )
-    backend, frontend, caffeinate = _install_stubs(stack)
-    preview = _install_preview_stub(stack)
-
-    def failing_start(log):  # type: ignore[no-untyped-def]
-        return ServiceResult(ok=False, message="frontend failed")
-
-    frontend.start = failing_start  # type: ignore[method-assign]
-
-    result = stack.start(lambda *_: None)
-
-    assert result.ok is False
-    assert backend.calls == ["start", "stop"]
-    assert preview.calls == ["start", "stop"]
-    assert caffeinate.calls == []
 
 
 def test_preview_target_requires_a_configured_preview(

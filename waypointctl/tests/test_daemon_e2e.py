@@ -1,9 +1,11 @@
+import contextlib
 import os
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -11,12 +13,19 @@ from pathlib import Path
 import pytest
 from process_helpers import identity_file, wait_until
 from service_guard import ServiceGuard
+from test_staging import _NPM, Checkout
 from typer.testing import CliRunner
 
+from waypointctl import operation
 from waypointctl.cli import app
-from waypointctl.client import DaemonClient, daemon_available, live_daemon_pid
+from waypointctl.client import (
+    DaemonClient,
+    DaemonUnavailableError,
+    daemon_available,
+    live_daemon_pid,
+)
 from waypointctl.paths import pid_file_for, waypoint_pid_path, waypoint_socket_path
-from waypointctl.process import read_pid_file, running_pid
+from waypointctl.process import is_pid_running, read_pid_file, running_pid
 
 
 @pytest.fixture
@@ -136,16 +145,56 @@ def test_daemon_stop_waits_when_wait_flag_set(state_dir: Path) -> None:
         _terminate(proc)
 
 
+def test_daemon_stop_waits_for_a_start_on_its_connections_thread(
+    state_dir: Path, tmp_path: Path, service_guard: ServiceGuard
+) -> None:
+    checkout = Checkout(tmp_path, service_guard)
+    # An install that takes a moment to end once it is told to.
+    checkout.stand_in("npm", _NPM, first="trap 'sleep 1; exit 1' TERM\n")
+    hold = checkout.flag("hold-npm-ci")
+    proc = _spawn_daemon(checkout.home)
+    client = DaemonClient(checkout.home)
+
+    def start() -> None:
+        # The daemon may exit before the result reaches this caller.
+        with contextlib.suppress(DaemonUnavailableError):
+            client.request("start", ["all"], log=lambda *_: None)
+
+    try:
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        threading.Thread(target=start, daemon=True).start()
+        assert wait_until(
+            lambda: any(c.startswith("npm ci") for c in service_guard.calls()),
+            timeout=30,
+        ), service_guard.calls()
+
+        os.kill(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=30)
+        record = operation.current_record()
+    finally:
+        hold.unlink(missing_ok=True)
+        _terminate(proc)
+        # A daemon that carried on would leave the services running.
+        checkout.stack.stop(lambda *_: None)
+
+    assert record is not None and record.ended
+    assert record.error == "cancelled by waypointd shutting down"
+    service_guard.take()
+
+
 def test_daemon_restart_returns_result_before_doing_work(
     state_dir: Path, service_guard: ServiceGuard, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = _make_home(state_dir)
-    # The backend's `uv` is held until released, so its start cannot end before the
-    # checks below short of timing out. It also ends with the state folder, so a
+    (home / "backend" / ".venv").mkdir()
+    (home / "backend" / ".venv" / "pyvenv.cfg").write_text("")
+    # The backend's `uv run` is held until released, so its start cannot end before
+    # the checks below short of timing out. It also ends with the state folder, so a
     # failed test leaves nothing behind.
     release = state_dir / "release"
     service_guard.stand_in(
         "uv",
+        '[ "$1" = run ] || exit 0\n'
         f'while [ -d "{state_dir}" ] && [ ! -e "{release}" ]; do sleep 0.05; done',
     )
     # Longer than a loaded runner takes to get through the checks below.
@@ -162,10 +211,58 @@ def test_daemon_restart_returns_result_before_doing_work(
         # A daemon that restarted before replying has by now given up on the
         # backend and stopped it.
         assert wait_until(lambda: running_pid(pid_file_for("backend")))
+
+        # The second is refused while it can still be told so.
+        second = client.request("restart", ["backend"], log=lambda *_: None)
+        assert second.ok is False
+        assert "restart backend is already running" in (second.error or "")
     finally:
         release.touch()
         _terminate(proc)
-    assert service_guard.take() == ["uv run waypoint serve"]
+    assert service_guard.take() == [
+        "uv sync --check --inexact",
+        "uv run waypoint serve",
+    ]
+
+
+def test_daemon_stop_cancels_a_preparation(
+    state_dir: Path, service_guard: ServiceGuard
+) -> None:
+    home = _make_home(state_dir)
+    (home / "backend" / ".venv").mkdir()
+    (home / "backend" / ".venv" / "pyvenv.cfg").write_text("")
+    holding = state_dir / "holding"
+    # The install is held until something ends it, or the state folder goes.
+    service_guard.stand_in(
+        "uv",
+        'case "$1 $2" in\n'
+        '"sync --check") exit 1 ;;\n'
+        '"venv --relocatable") mkdir -p "$3" && : > "$3/pyvenv.cfg" ;;\n'
+        f'"sync --compile-bytecode") echo $$ > "{holding}"\n'
+        f'  while [ -d "{state_dir}" ]; do sleep 0.05; done ;;\n'
+        "esac",
+    )
+    proc = _spawn_daemon(home)
+    try:
+        assert wait_until(daemon_available, timeout=_DAEMON_START_TIMEOUT)
+        client = DaemonClient(home)
+        assert client.request("restart", ["backend"], log=lambda *_: None).ok
+        assert wait_until(
+            lambda: holding.exists() and holding.read_text(),
+            timeout=_DAEMON_START_TIMEOUT,
+        )
+        install = int(holding.read_text())
+
+        result = CliRunner().invoke(app, ["--home", str(home), "daemon", "stop"])
+
+        assert result.exit_code == 0, result.output
+        assert wait_until(lambda: not is_pid_running(install))
+        record = operation.current_record()
+        assert record is not None
+        assert record.error == "cancelled by waypointd shutting down"
+    finally:
+        _terminate(proc)
+    service_guard.take()
 
 
 def test_daemon_rejects_request_for_different_home(state_dir: Path) -> None:

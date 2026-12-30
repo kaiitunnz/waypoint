@@ -143,6 +143,8 @@ class TranscriptTailer:
         self._last_observed_base: str | None = None
         self._model_seen_ids: set[str] = set()
         self._stop_requested = False
+        # Handed out by ``next_read``, resolved by the loop.
+        self._settling: list[asyncio.Future[None]] = []
         self._copy_boundary = copy_boundary
         # The file size when the copy's boundary was last looked for and not found.
         self._boundary_missing_at: int | None = None
@@ -165,6 +167,14 @@ class TranscriptTailer:
         """Finish after reading what the transcript holds, leaving dialog state for
         the next tailer to adopt."""
         self._stop_requested = True
+
+    def next_read(self) -> asyncio.Future[None]:
+        """Resolves once the loop has read what the transcript holds now. The
+        loop does the reading, so the transcript keeps one reader. Never
+        resolves once the loop has ended."""
+        read = asyncio.get_running_loop().create_future()
+        self._settling.append(read)
+        return read
 
     @property
     def catching_up(self) -> bool:
@@ -610,11 +620,18 @@ class TranscriptTailer:
             if session is None:
                 return
 
-            if await self._drain():
+            # Those who ask during this read wait for the next one.
+            settling = len(self._settling)
+            if await self._drain(force=settling > 0):
                 # A full read: the rest is waiting. The loop is not held between
                 # reads, so a large backlog does not starve it.
                 await asyncio.sleep(0)
                 continue
+            for read in self._settling[:settling]:
+                # A caller may have cancelled it.
+                if not read.done():
+                    read.set_result(None)
+            del self._settling[:settling]
 
             if session.status not in (SessionStatus.EXITED, SessionStatus.ERROR):
                 self._dialog_check_elapsed += _POLL_INTERVAL

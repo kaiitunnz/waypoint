@@ -680,7 +680,7 @@ async def fork_aside(
         )
         runtime.storage.create_session(new_session)
         created = True
-        runtime.storage.clone_events(session.id, new_session_id)
+        await runtime.clone_transcript(session.id, new_session_id)
         await _ingest_aside_qa(runtime, new_session_id, sq)
         await bring_up(new_session, fork_thread_id)
     except Exception as exc:  # noqa: BLE001
@@ -690,6 +690,7 @@ async def fork_aside(
         # again, so delete it to keep the record-and-fork-file invariant.
         if created:
             runtime.storage.delete_session(new_session_id)
+            runtime.attachments.discard(new_session_id)
         restored = await _restore_claimed_aside(runtime, session.id, sq)
         if not restored and fork_thread_id:
             await _delete_fork_file(

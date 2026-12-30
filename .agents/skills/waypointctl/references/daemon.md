@@ -16,7 +16,7 @@ returning, so `daemon stop && daemon start` reliably replaces it. To roll the
 daemon onto new code, use `waypointctl daemon restart`.
 
 In daemon mode, service `stop`/`restart` may return before the work finishes;
-check `waypointctl status` and the logs afterward.
+`waypointctl status` shows a running or failed restart on its `operation:` line.
 
 ## Out-of-band remote control
 

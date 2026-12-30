@@ -157,6 +157,7 @@ Properties of the CLI/protocol itself, the same whichever transport drives it.
 | `supports_terminal_launch_model`, `supports_terminal_launch_effort` | `bool` | Whether `launch_flags` carry the model / the effort, so a terminal (tmux) launch honours the choice; the launch form hides the field when `False`. Default `True`. |
 | `cli_binary` | `str \| None` | Default CLI for local launches and tmux fallback; `None` opts out. Override via `plugin_configs.<id>.local_bin` (local) or `ssh_targets[*].plugin_configs.<id>.remote_bin` (per SSH target). |
 | `config_dir_env_var` | `str \| None` | The env var that scopes the agent's config/account state (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). Non-`None` lets the agent host named account profiles and support restart-and-resume account switching — see [`account_profiles.md`](account_profiles.md). |
+| `shell_session_env_var` | `str \| None` | For an agent whose sessions share one process: the env var its shell tool sets to the agent's own session id (`OPENCODE_SESSION_ID`). `post-files` reads it and asks `GET /api/backends/{id}/shell-sessions/{native_id}` for the Waypoint session, which the plugin answers through `ShellSessionLookup`. |
 | `target_aliases` | `tuple[str, ...]` | Substrings used to infer this agent from a tmux pane name. |
 | `badges` | `dict[str, str]` | UI palette: `{"glyph": "X", "color": "#34d399"}`. |
 
@@ -261,9 +262,10 @@ def transport_view(self, runtime: SessionRuntime) -> TransportAdapter:
 
 Returns the `TransportAdapter` (from `waypoint.transports.base`) that handles
 `send_input`, `interrupt`, `terminate`, `respond_to_approval`, and
-`terminal_snapshot`. Import the transport class lazily inside the method body
-— the obvious top-level import path triggers a circular import via the
-package's `__init__`.
+`terminal_snapshot`. A transport that tails a transcript also overrides
+`settle_transcript` (see [Sent files](#sent-files)). Import the transport class
+lazily inside the method body — the obvious top-level import path triggers a
+circular import via the package's `__init__`.
 
 `send_input(session, text, attachments=None)` takes an optional
 `list[ResolvedAttachment]` (a `waypoint.attachments.AttachmentSpec` paired
@@ -1040,6 +1042,9 @@ password Waypoint generates. A 1.x server is refused with an upgrade message.
   with a note when a session is launched with it.
 - The tmux transport passes `--standalone`, so the TUI's tools see the session's
   environment. A custom `--server` argument conflicts with it.
+- Sessions share a server, so its shells have no `WAYPOINT_SESSION_ID`.
+  `post-files` finds the Waypoint session from `OPENCODE_SESSION_ID`, in a
+  subagent's shell too.
 - A local server stops with the backend, including when the backend is killed
   without a clean shutdown (Linux). A server spawn gets the same by passing
   `die_with_parent()` from `waypoint.process_lifetime` as its `preexec_fn`.
@@ -1339,17 +1344,19 @@ request can ask for more anywhere but the `tool_input` keys
 
 ### Capture seams
 
-A normalizer can hand the runtime a file or a blob of text by tagging an
-adapter event with one of three transient metadata keys. `_emit_adapter_event`
-pops each one, runs its sink, and never persists the key itself.
+A normalizer can hand the runtime a file, a blob of text or a picture by tagging
+an adapter event with a transient metadata key. `_emit_adapter_event` pops each
+one, runs its sink, and never persists the key itself.
 
 | key | value | result |
 | --- | --- | --- |
 | `capture_host_files` | host paths | pinned attachments on `metadata.attachments` |
 | `capture_host_text` | host paths | content within `inline_capture_max_bytes` on `metadata.captured_text`; anything larger, binary, or unreadable becomes an attachment |
 | `capture_inline_blobs` | `{filename, text, mime}` or `{filename, base64, mime}` entries | pinned attachments, with their ids listed on `metadata.inline_attachment_ids` so a consumer can tell them from a separately captured report |
+| `capture_pictures` | [`InlinePicture`](../backend/src/waypoint/backends/pictures.py) entries a tool result held | [tool pictures](#tool-result-pictures-optional) on `metadata.attachments` |
+| `capture_host_pictures` | paths of pictures a tool opened | tool pictures, for files that read as a picture; a session on an SSH target is skipped |
 
-A fourth transient key, `capture_origin`, tags every attachment the sinks
+Another transient key, `capture_origin`, tags every file attachment the sinks
 create on that event with an `AttachmentOrigin` (`task_output` for
 task-notification reports); the session Files panel shows it as a label.
 
@@ -1359,6 +1366,27 @@ they read no plugin id and no per-agent schema.
 
 The sinks also run on events an agent's history converter returns to
 `seed_thread_history`, so an imported event can carry the same keys.
+
+### Sent files
+
+The apps draw a `tool_call` event as sent files when its `tool_name` is
+`SendUserFile`: `metadata.payload.input` holds `files` and an optional
+`caption`, and `metadata.attachments` holds the files, pinned so the orphan
+sweep keeps them.
+
+Claude Code's `SendUserFile` call makes one through `capture_host_files`. Any
+agent makes one with `waypoint sessions post-files FILE... [--caption TEXT]`,
+run in its session's shell. `POST /api/sessions/{id}/posted-files` stores one
+event per post: at most 20 files, each within `max_upload_bytes`, and a caption
+of at most 2000 characters. A refused post stores nothing. The event's
+`metadata.method` is `waypoint.posted_files`: it carries no status and is not
+counted as a tool call. A terminal-only session has no chat, so its posted
+files show in the Files panel.
+
+Before storing the event, the runtime waits up to 2 s for the transport's
+`settle_transcript(session)`, in which a transport that tails a transcript
+(`claude_tty`) stores what the agent has recorded, so the shell call precedes
+the files. The event is stored either way.
 
 ### Visibility
 
@@ -1409,6 +1437,55 @@ and resume. The server merges an item it saw begin, and leaves one whose events
 were stored just before its first observed event as pieces.
 `waypoint maintenance merge-streamed-events` merges those, and every item the
 server never saw finish, such as one cut off by a crash.
+
+### Tool result pictures (optional)
+
+The pictures a tool result holds reach a client as attachments of its event,
+never as bytes inside it. An agent whose results hold them in `metadata`
+implements `ResultPictures` from
+[`base.py`](../backend/src/waypoint/backends/base.py) on its agent plugin:
+
+```python
+def split_result_pictures(
+    self, text: str, metadata: Mapping[str, Any]
+) -> PictureSplit | None: ...
+```
+
+It returns the event without its pictures, and the pictures in order. One that
+stood among content blocks leaves a text block there naming its kind (marked
+`waypoint_picture`). It decodes nothing and leaves its input as it is. The
+runtime applies it to events whose metadata has a `payload`: new ones, imported
+history, and stored ones as `GET /events` serves them, so it must read every
+shape the agent has stored. A `tool_call` event that repeats its result's
+pictures loses them and gains no attachments. Call arguments are not split.
+
+A normalizer that has a picture in hand and keeps none of it in `metadata` tags
+the event with `capture_pictures` instead. Claude Code (also for sessions on the
+`claude_tty` agent id) and Codex implement the protocol. OpenCode tags its
+events, and implements the protocol for the tool parts OpenCode 1 stored. A file
+the agent only opens, such as Codex's viewed image, is read while the event is
+live, with `capture_host_pictures`.
+
+A tool picture is an attachment of its event with origin `tool_result`. It lives
+apart from the session's files: the Files panel and "delete all attachments"
+leave it alone, the orphan sweep never takes it, a fork copies it, and deleting
+the session removes it. Its id is a digest of its content. One over
+`max_upload_bytes`, one that is not valid base64, or one that cannot be written
+is taken out of the event and not stored.
+
+`AttachmentSpec` carries `width` and `height`, as displayed, for a PNG, JPEG,
+GIF, WebP or BMP picture. Both come from the file's header, so a picture cut
+short after its header still has them (a truncated WebP does not). A picture of
+more than 50 million pixels is never opened. A PNG, such as a long screenshot,
+has the size its header claims; another format has none, and a file of one that
+an agent only opens is not attached. Width and height are also null for any
+other file, an unreadable one, and an attachment stored without them.
+`GET /api/sessions/{id}/attachments/{aid}/thumbnail?size=256|640|1280&token=…`
+serves a WebP of the picture's first frame: the part whose width over height
+lies within 0.42 and 5, cut from the top left, its longest side at most `size`
+and never enlarged. It is written on first use and cached. A 404 means there is
+none to give (another format such as SVG, an unreadable file, 16-bit greyscale,
+or over 50 million pixels), and the original then stands in.
 
 ## Frontend catalog
 

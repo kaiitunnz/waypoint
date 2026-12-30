@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -28,8 +29,10 @@ from waypoint.backends.opencode.normalize import (
     APPROVAL_DECISIONS,
     STATUS_NOTES,
     historical_events_from_messages,
+    split_result_pictures,
 )
 from waypoint.backends.opencode.pane import composer_ready, composer_submitted
+from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
 from waypoint.git_meta import GitMeta
 from waypoint.launch_env import LaunchEnv
@@ -230,6 +233,7 @@ class OpenCodePlugin(DefaultLaunchContract):
         slash_commands=OPENCODE_SLASH_COMMANDS,
         badges={"glyph": "O", "color": "#cbd5e1"},
         cli_binary="opencode",
+        shell_session_env_var="OPENCODE_SESSION_ID",
         target_aliases=("opencode",),
     )
 
@@ -717,6 +721,12 @@ class OpenCodePlugin(DefaultLaunchContract):
         if existing is not None and not existing.done():
             existing.cancel()
 
+    def session_for_shell(self, native_id: str) -> str | None:
+        for adapter in self._adapters.values():
+            if (session_id := adapter.waypoint_session_id(native_id)) is not None:
+                return session_id
+        return None
+
     def native_thread_id(self, session: SessionRecord) -> str | None:
         # OpenCode keys its native conversation id as ``opencode_session_id``.
         session_id = session.transport_state.get("opencode_session_id")
@@ -754,6 +764,11 @@ class OpenCodePlugin(DefaultLaunchContract):
 
     def register_routes(self, app: FastAPI, context: Any) -> None:
         pass
+
+    def split_result_pictures(
+        self, text: str, metadata: Mapping[str, Any]
+    ) -> PictureSplit | None:
+        return split_result_pictures(text, metadata)
 
     def validate_permission_mode(self, mode: str | None) -> str | None:
         if mode is None or mode == "":
@@ -1423,7 +1438,7 @@ class OpenCodePlugin(DefaultLaunchContract):
             account_profile_label=session.account_profile_label,
         )
         runtime.storage.create_session(new_session)
-        runtime.storage.clone_events(session.id, new_session_id)
+        await runtime.clone_transcript(session.id, new_session_id)
         await runtime._record_system_event(
             new_session_id,
             f"OpenCode session forked from {session.title or session.id}",

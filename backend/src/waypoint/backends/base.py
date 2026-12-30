@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from pydantic import BaseModel
 
 from waypoint.backends.capabilities import BackendCapabilities
+from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
 from waypoint.questions import QuestionDecline, QuestionLiveness
 from waypoint.schemas import (
@@ -324,6 +325,35 @@ class StreamedItems(Protocol):
     def stream_mark(self, metadata: Mapping[str, Any]) -> StreamMark:
         """What an event with this metadata says about streaming. Pure; it reads
         stored events as well as live ones."""
+        ...
+
+
+@runtime_checkable
+class ResultPictures(Protocol):
+    """An agent whose tool results can hold pictures in their events (see
+    ``waypoint.backends.pictures``).
+
+    The runtime asks about each event whose metadata has a ``payload``, live,
+    imported or stored. The split's metadata replaces the event's, and its
+    pictures become the event's attachments unless it is a ``tool_call``, which
+    only loses them."""
+
+    def split_result_pictures(
+        self, text: str, metadata: Mapping[str, Any]
+    ) -> PictureSplit | None:
+        """Take the pictures out of an event; ``None`` when it holds none. It
+        decodes nothing and leaves its input as it is."""
+        ...
+
+
+@runtime_checkable
+class ShellSessionLookup(Protocol):
+    """An agent whose sessions share one process, so their shells name the
+    agent's own session id (``shell_session_env_var``) and not Waypoint's."""
+
+    def session_for_shell(self, native_id: str) -> str | None:
+        """The session of a shell that names ``native_id``, a subagent's shell
+        counting as its session's, or ``None``."""
         ...
 
 
@@ -694,7 +724,8 @@ class BackendPlugin(Protocol):
         raw_log: Path,
         structured_log: Path,
     ) -> SessionRecord:
-        """Fork an existing session into a new branch."""
+        """Fork an existing session into a new branch. Copy its transcript with
+        ``runtime.clone_transcript``, which also copies its attachments."""
         ...
 
     async def maybe_handle_input(

@@ -257,3 +257,27 @@ async def test_a_failed_migration_fails_the_start(tmp_path: Path) -> None:
         with pytest.raises(OpenCodeError, match="migration failed: locked"):
             await asyncio.wait_for(adapter.start(), timeout=10)
         assert adapter._server_process is None
+
+
+async def test_the_shared_local_server_has_no_session_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    environments: list[dict[str, str]] = []
+
+    async def spawn(*args: Any, env: dict[str, str], **kwargs: Any) -> Any:
+        environments.append(env)
+        raise OpenCodeError("not started")
+
+    monkeypatch.setenv("WAYPOINT_SESSION_ID", "inherited")
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    adapter = _adapter(
+        binary="/nonexistent/opencode",
+        launch_env={"WAYPOINT_SESSION_ID": "from-launch-env", "KEPT": "1"},
+    )
+
+    with pytest.raises(OpenCodeError):
+        await adapter._start_local()
+
+    (env,) = environments
+    assert "WAYPOINT_SESSION_ID" not in env
+    assert env["KEPT"] == "1"

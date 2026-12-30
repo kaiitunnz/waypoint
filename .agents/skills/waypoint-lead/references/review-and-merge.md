@@ -63,7 +63,7 @@ Where the deploy is the human's, send them these commands and checks instead.
 
 - Fast-forward the deploy checkout to the merged main branch first: a restart deploys whatever is checked out there. If it is on another branch or the update touches uncommitted files, ask the human.
 - Tell workers that use the services, then run the runbook's command.
-- Poll until the services are healthy (a restart may return before they are up), then try the change.
+- Poll until the restart has finished and the services are healthy (a restart may return while the old ones still serve), then try the change.
 
 ## Reap, in this order
 

@@ -16,6 +16,7 @@ import os
 import re
 import textwrap
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -26,6 +27,7 @@ from waypoint.backends.events import (
     user_shell_call,
     user_shell_result,
 )
+from waypoint.backends.pictures import InlinePicture, PictureSplit, split_blocks
 from waypoint.backends.task_notifications import (
     CAPTURE_DISABLED,
     NOT_CAPTURED_ON_IMPORT,
@@ -548,6 +550,33 @@ def stringify_tool_result(content: Any) -> str:
     return json.dumps(content)
 
 
+def split_result_pictures(metadata: Mapping[str, Any]) -> PictureSplit | None:
+    """Take the base64 images out of the ``tool_result`` block kept in
+    ``metadata["payload"]``, and render the result's text without them."""
+    if not isinstance(payload := metadata.get("payload"), dict):
+        return None
+    if not isinstance(blocks := payload.get("content"), list):
+        return None
+    content, pictures = split_blocks(blocks, _image_picture, "text")
+    if not pictures:
+        return None
+    return PictureSplit(
+        stringify_tool_result(content),
+        {**metadata, "payload": {**payload, "content": content}},
+        pictures,
+    )
+
+
+def _image_picture(block: dict[str, Any]) -> InlinePicture | None:
+    source = block.get("source")
+    if block.get("type") != "image" or not isinstance(source, dict):
+        return None
+    data = source.get("data")
+    if source.get("type") != "base64" or not isinstance(data, str) or not data:
+        return None
+    return InlinePicture(data, str(source.get("media_type") or ""))
+
+
 def task_result_metadata(tool_use_result: Any) -> dict[str, Any]:
     """Background-task metadata of a ``tool_result``, from the agent's structured
     ``toolUseResult`` and never its text.
@@ -590,9 +619,6 @@ def task_result_metadata(tool_use_result: Any) -> dict[str, Any]:
 # and https://code.claude.com/docs/en/agent-sdk/todo-tracking.
 
 TASK_TOOL_NAMES = frozenset({"TaskCreate", "TaskUpdate", "TaskGet", "TaskList"})
-
-# Claude Code's tool for sending local files to the human.
-SEND_USER_FILE_TOOL = "SendUserFile"
 
 _VALID_TASK_STATUSES = frozenset({"pending", "in_progress", "completed"})
 

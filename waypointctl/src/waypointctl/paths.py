@@ -62,9 +62,5 @@ def variant_file_for(service: str) -> Path:
     return state_run_dir() / f"{service}.variant"
 
 
-def started_marker_for(service: str) -> Path:
-    return state_run_dir() / f"{service}.started-this-run"
-
-
 def _looks_like_waypoint_repo(path: Path) -> bool:
     return all((path / name).exists() for name in ("backend", "frontend", "scripts"))

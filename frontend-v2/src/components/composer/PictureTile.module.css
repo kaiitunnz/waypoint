@@ -1,0 +1,130 @@
+.tile {
+  position: relative;
+  flex: none;
+  width: 72px;
+  height: 72px;
+  border-radius: var(--r);
+  background: var(--fill-quiet);
+}
+
+/* One cell of the tile's size: a tall picture must not stretch it. */
+.open {
+  position: relative;
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  color: var(--muted);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* The tile's edge is drawn over the picture: a dimmed one has a layer of its own, which would paint over
+   an outline. */
+.open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.failed .open::after {
+  border: 2px solid var(--error);
+}
+
+.image {
+  grid-area: 1 / 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.dim .image {
+  opacity: 0.5;
+}
+
+/* Positioned to paint over the dimmed picture. */
+.ring,
+.retry {
+  position: relative;
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--viewer-bg) 82%, transparent);
+}
+
+.ring::after {
+  content: "";
+  width: 20px;
+  height: 20px;
+  border: 2.5px solid var(--viewer-line);
+  border-top-color: var(--viewer-text);
+  border-radius: var(--r-pill);
+  animation: turn 0.8s linear infinite;
+}
+
+.retry {
+  color: var(--viewer-error);
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The target stays clear of the tile's centre, which views the picture. */
+.remove {
+  position: absolute;
+  top: -9px;
+  right: -10px;
+  width: 44px;
+  height: 44px;
+}
+
+.remove:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cross {
+  position: absolute;
+  top: 13px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--viewer-bg) 78%, transparent);
+  color: var(--viewer-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring::after {
+    animation: none;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .remove {
+    top: 0;
+    right: 0;
+    width: 30px;
+    height: 30px;
+  }
+
+  .cross {
+    top: 4px;
+    left: 4px;
+  }
+}

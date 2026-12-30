@@ -716,6 +716,9 @@ async def test_subagents_share_asks_and_status_but_not_the_transcript(
             ),
             event("session.execution.started", "ses_child"),
         )
+        # A subagent's shell is its session's shell.
+        assert adapter.waypoint_session_id("ses_child") == "local"
+        assert adapter.waypoint_session_id("ses_other") is None
         before = len(emitted.events)
         await _deliver(
             adapter,

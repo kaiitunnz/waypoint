@@ -1,6 +1,6 @@
 ---
 name: waypoint
-description: Use when managing Waypoint coding sessions through the `waypoint` CLI, including listing sessions, reading transcripts, launching agents, discovering available models, sending messages, scheduling session launches or messages, approvals, answering questions, interrupts, termination, doctor output, auth, or runtime reset decisions.
+description: Use when managing Waypoint coding sessions through the `waypoint` CLI, including listing sessions, reading transcripts, launching agents, discovering available models, sending messages, showing the human files or pictures in the chat, scheduling session launches or messages, approvals, answering questions, interrupts, termination, doctor output, auth, or runtime reset decisions.
 argument-hint: "[request]"
 ---
 
@@ -47,8 +47,9 @@ trusting any flag list reproduced in this skill.
 - Handle destructive operations such as reset or termination: see
   `references/destructive-ops.md`.
 - Diagnose CLI auth/config issues: see `references/auth-config.md`.
-- Surface a file to the user — make an artifact outside a session's working
-  directory visible in the UI: see `references/artifacts.md`.
+- Show the human a file or picture — `sessions post-files` puts it in your own
+  chat; `sessions upload` only stores it in a Files panel: see
+  `references/artifacts.md`.
 - Drive the per-project ticket state machine (`waypoint manager ...`) — config,
   re-anchor, ticket transitions, and prompt-template rendering: see
   `references/manager.md`.
@@ -63,8 +64,3 @@ trusting any flag list reproduced in this skill.
 - Never try to delete or terminate the personal assistant through generic
   session endpoints; it is a protected singleton.
 - When reporting status, include concrete session ids and current statuses.
-- A file outside a session's working directory is invisible in that session's
-  file explorer. If the user needs to see it, either keep it in a session cwd (they
-  can open that session) or `sessions upload` it — with `--pin` for anything
-  durable, since an unpinned upload is swept after the orphan TTL
-  (`references/artifacts.md`).

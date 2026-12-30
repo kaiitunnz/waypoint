@@ -30,7 +30,7 @@ export function SentFiles({ event }: { event: EventRecord }) {
       </div>
       {caption ? <p className={styles.caption}>{caption}</p> : null}
       {specs.length > 0 ? (
-        <Attachments specs={specs} />
+        <Attachments specs={specs} caption={caption || undefined} />
       ) : (
         <ul className={styles.names}>
           {files.map((path, index) => (

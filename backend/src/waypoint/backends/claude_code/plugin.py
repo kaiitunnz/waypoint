@@ -65,6 +65,7 @@ from waypoint.backends.claude_code.models import (
     overridden_builtin_ids,
     resolve_import_model_id,
 )
+from waypoint.backends.claude_code.normalize import split_result_pictures
 from waypoint.backends.claude_code.pane_input import CLAUDE_PANE_TYPING
 from waypoint.backends.claude_code.permission_modes import (
     CLAUDE_PERMISSION_MODE_SPECS,
@@ -110,6 +111,7 @@ from waypoint.backends.claude_tty.pane_dialog import (
     shows_blocking_dialog,
 )
 from waypoint.backends.completions import static_slash_completions
+from waypoint.backends.pictures import PictureSplit
 from waypoint.backends.plugin_config import (
     AccountProfileConfig,
     PluginConfig,
@@ -715,6 +717,11 @@ class ClaudeCodePlugin(DefaultLaunchContract):
         # no longer mounts a PreToolUse approval webhook.
         return
 
+    def split_result_pictures(
+        self, text: str, metadata: Mapping[str, Any]
+    ) -> PictureSplit | None:
+        return split_result_pictures(metadata)
+
     def validate_permission_mode(self, mode: str | None) -> str | None:
         if mode is None or mode == "":
             return None
@@ -1297,7 +1304,7 @@ class ClaudeCodePlugin(DefaultLaunchContract):
             account_profile_label=session.account_profile_label,
         )
         runtime.storage.create_session(new_session)
-        runtime.storage.clone_events(session.id, new_session_id)
+        await runtime.clone_transcript(session.id, new_session_id)
         await self._register_rate_limit_probe(runtime, new_session_id, launch_target)
         await runtime._record_system_event(
             new_session_id,

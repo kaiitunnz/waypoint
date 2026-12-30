@@ -1,6 +1,11 @@
 import base64
 import os
+import threading
+import time
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from waypoint.attachments import (
     AttachmentStore,
@@ -83,6 +88,8 @@ def test_entries_orders_newest_first_and_skips_non_sidecars(tmp_path: Path) -> N
     os.utime(session_dir / f"{new.id}.json", (2000, 2000))
     # A stray user-uploaded JSON blob must not be mistaken for a sidecar.
     (session_dir / "notes.json").write_text('{"hello": 1}', encoding="utf-8")
+    (session_dir / f"{'0' * 32}.json").write_text("[1]", encoding="utf-8")
+    (session_dir / f"{'1' * 32}.json").write_bytes(b"\xff\xfe")
 
     listed = store.entries("s")
     assert [spec.id for spec, _ in listed] == [new.id, old.id]
@@ -150,6 +157,36 @@ def test_pinned_ids_reports_current_pins(tmp_path: Path) -> None:
     store.unmark_pinned("s", [a.id])
     store.mark_pinned("s", [b.id])
     assert store.pinned_ids("s") == {b.id}
+
+
+def test_pins_made_at_once_are_all_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    ids = [
+        store.save("sess-1", data=b"x", filename=f"{n}.txt", content_type=None).id
+        for n in range(8)
+    ]
+    read = AttachmentStore._read_id_index
+
+    def slow(self: AttachmentStore, *args: Any) -> set[str]:
+        # A slow read before the write, so the writers overlap.
+        found = read(self, *args)
+        time.sleep(0.01)
+        return found
+
+    monkeypatch.setattr(AttachmentStore, "_read_id_index", slow)
+
+    threads = [
+        threading.Thread(target=store.mark_pinned, args=("sess-1", [aid]))
+        for aid in ids
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert store.pinned_ids("sess-1") == set(ids)
 
 
 def test_unpin_re_exposes_to_sweep(tmp_path: Path) -> None:

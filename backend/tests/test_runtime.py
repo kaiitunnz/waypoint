@@ -3763,9 +3763,13 @@ async def test_runtime_fork_codex_session_uses_codex_plugin(tmp_path) -> None:
         settings, launch_env={"SECRET_TOKEN": "sk-fork", "CODEX_HOME": "/c"}
     )
     storage.create_session(session)
+    attached = runtime.attachments.save(
+        "sess", data=b"x", filename="a.txt", content_type=None
+    )
 
     forked = await runtime.fork_session("sess")
 
+    assert runtime.attachments.resolve(forked.id, attached.id) is not None
     assert forked.backend == "codex"
     assert forked.title == "Session (fork #1)"
     assert forked.transport_state == {"thread_id": "thread-forked"}
@@ -3859,9 +3863,13 @@ async def test_runtime_fork_claude_session_propagates_launch_env(
         launch_env={"SECRET_TOKEN": "sk-claude", "CLAUDE_CONFIG_DIR": "/cfg"},
     )
     storage.create_session(session)
+    attached = runtime.attachments.save(
+        "sess", data=b"x", filename="a.txt", content_type=None
+    )
 
     forked = await runtime.fork_session("sess")
 
+    assert runtime.attachments.resolve(forked.id, attached.id) is not None
     assert forked.backend == "claude_code"
     # Child persists the source's private env; the fork resumes the source
     # thread; and the process env carries the secret with the child's own id.

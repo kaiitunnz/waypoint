@@ -2175,6 +2175,20 @@ export function attachmentUrl(
   return `${host}/api/sessions/${sessionId}/attachments/${attachmentId}?token=${encodeURIComponent(token)}`;
 }
 
+export type ThumbnailSize = 256 | 640 | 1280;
+
+// A picture's thumbnail: cut from its top left to a ratio within 0.42 and 5, its longest side at most
+// `size`. A 404 means there is none, and the original stands in.
+export function attachmentThumbnailUrl(
+  host: string,
+  token: string,
+  sessionId: string,
+  attachmentId: string,
+  size: ThumbnailSize,
+): string {
+  return `${host}/api/sessions/${sessionId}/attachments/${attachmentId}/thumbnail?size=${size}&token=${encodeURIComponent(token)}`;
+}
+
 export interface AttachmentPreview {
   filename: string;
   mime: string;

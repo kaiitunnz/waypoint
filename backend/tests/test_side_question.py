@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 import waypoint.backends.claude_code.side_question as sq_module
+from waypoint.attachments import AttachmentStore
 from waypoint.backends.claude_code.plugin import ClaudeCodePlugin
 from waypoint.backends.claude_code.side_question import (
     MAX_ATTEMPTS,
@@ -58,8 +59,11 @@ class _FakeBroadcast:
 class _FakeRuntime:
     """Minimal SessionRuntime stub: real Storage, fake broadcast."""
 
+    clone_transcript = SessionRuntime.clone_transcript
+
     def __init__(self, storage: Storage) -> None:
         self.storage = storage
+        self.attachments = AttachmentStore(storage.database_path.parent / "blobs")
         self.broadcast = _FakeBroadcast()
         self._launch_targets: dict[str, Any] = {}
         # (session_id, kind, text) for events emitted via the runtime hooks.
@@ -464,6 +468,9 @@ async def test_fork_aside_drops_record_and_brings_up_new_session(
         created_at=datetime.now(UTC),
     )
     _write_side_questions(runtime, session.id, [sq])
+    attached = runtime.attachments.save(
+        session.id, data=b"x", filename="a.txt", content_type=None
+    )
 
     session_dir = tmp_path / "new-sess"
     session_dir.mkdir()
@@ -496,6 +503,8 @@ async def test_fork_aside_drops_record_and_brings_up_new_session(
 
     # bring_up received the new record and the fork thread id.
     assert bring_up_calls == [("new-sess", "fork-uuid-xyz")]
+
+    assert runtime.attachments.resolve("new-sess", attached.id) is not None
 
     # The promoted session inherits the source's private launch env.
     assert new_sess.launch_env == {
@@ -532,6 +541,9 @@ async def test_fork_aside_rolls_back_when_bring_up_fails(
         created_at=datetime.now(UTC),
     )
     _write_side_questions(runtime, session.id, [sq])
+    attached = runtime.attachments.save(
+        session.id, data=b"x", filename="a.txt", content_type=None
+    )
     session_dir = tmp_path / "new"
     session_dir.mkdir()
 
@@ -554,6 +566,8 @@ async def test_fork_aside_rolls_back_when_bring_up_fails(
 
     # The half-created target is deleted, not left behind as an ERROR row.
     assert runtime.storage.get_session("new-sess") is None
+    assert runtime.attachments.resolve("new-sess", attached.id) is None
+    assert runtime.attachments.resolve(session.id, attached.id) is not None
 
     # The source aside is restored so the card returns and can be retried.
     fresh = runtime.storage.get_session(session.id)

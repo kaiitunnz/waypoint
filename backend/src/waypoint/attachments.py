@@ -1,16 +1,29 @@
 import base64
+import hashlib
 import json
+import logging
 import mimetypes
+import os
 import re
 import shutil
+import threading
 import time
 import uuid
+from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from pydantic import ValidationError
-
+from waypoint.pictures import (
+    THUMBNAIL_SIZES,
+    read_picture_info,
+    replacing,
+    write_thumbnail,
+)
 from waypoint.schemas import AttachmentKind, AttachmentOrigin, AttachmentSpec
+
+log = logging.getLogger(__name__)
 
 _UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 _ATTACHMENT_ID = re.compile(r"[0-9a-f]{32}")
@@ -32,6 +45,26 @@ _INBOX_REFS_INDEX = "_inbox_refs.json"
 _SCHEDULE_REFS_INDEX = "_schedule_refs.json"
 # Held-message pins: attachments of a message a focused session is holding.
 _HELD_REFS_INDEX = "_held_refs.json"
+# The pictures tool results held. No uploaded name starts with ``_``, and the
+# listing and the sweep read the session folder alone, so neither sees them.
+_PICTURES_DIR = "_pictures"
+# Thumbnails, written on first use.
+_THUMBNAILS_DIR = "_thumbs"
+# Image types a tool may declare for bytes Waypoint cannot read, with their
+# extensions; anything else is stored as bytes of no type.
+_DECLARED_IMAGE_TYPES = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/webp": "webp",
+    "image/bmp": "bmp",
+    "image/svg+xml": "svg",
+    "image/avif": "avif",
+    "image/heic": "heic",
+    "image/heif": "heif",
+    "image/tiff": "tiff",
+    "image/x-icon": "ico",
+}
 
 
 def _sanitize_component(value: str, *, fallback: str) -> str:
@@ -109,18 +142,82 @@ def _write_unique(session_dir: Path, name: str, data: bytes) -> str:
     """Write ``data`` under ``name`` in ``session_dir``, suffixing `` (1)``,
     `` (2)`` … on collision, and return the stored filename. Uses exclusive
     create so two concurrent uploads of the same name never clobber each other.
+    A write that fails leaves no file.
     """
     stem, suffix = Path(name).stem, Path(name).suffix
     candidate = name
     counter = 1
     while True:
+        path = session_dir / candidate
         try:
-            with (session_dir / candidate).open("xb") as handle:
-                handle.write(data)
-            return candidate
+            handle = path.open("xb")
         except FileExistsError:
             candidate = f"{stem} ({counter}){suffix}"
             counter += 1
+            continue
+        try:
+            with handle:
+                handle.write(data)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return candidate
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    with replacing(path) as partial:
+        partial.write_bytes(data)
+
+
+def _stored_name(sidecar: Any) -> str | None:
+    """The file a parsed sidecar names, if it stays inside the session folder. An
+    upload named like a sidecar can claim anything."""
+    if not isinstance(sidecar, dict):
+        return None
+    if not isinstance(name := sidecar.get("stored_name"), str):
+        return None
+    path = Path(name)
+    return None if path.is_absolute() or ".." in path.parts else name
+
+
+def _find_sidecar(session_dir: Path, attachment_id: str) -> Path | None:
+    name = f"{attachment_id}.json"
+    for folder in (session_dir, session_dir / _PICTURES_DIR):
+        if (sidecar := folder / name).is_file():
+            return sidecar
+    return None
+
+
+def append_attachments(
+    metadata: dict[str, Any], specs: Sequence[AttachmentSpec]
+) -> None:
+    """Add ``specs`` to ``metadata["attachments"]``, each id once, leaving the
+    list it held unchanged."""
+    if not specs:
+        return
+    # What an event already stores need not be a list of specs.
+    attachments = (
+        list(stored) if isinstance(stored := metadata.get("attachments"), list) else []
+    )
+    held = [entry.get("id") for entry in attachments if isinstance(entry, dict)]
+    for spec in specs:
+        if spec.id not in held:
+            held.append(spec.id)
+            attachments.append(spec.model_dump(mode="json"))
+    metadata["attachments"] = attachments
+
+
+def _thumbnail_path(session_dir: Path, attachment_id: str, size: int) -> Path:
+    return session_dir / _THUMBNAILS_DIR / f"{attachment_id}-{size}.webp"
+
+
+def _link_or_copy(source: Path, destination: Path) -> None:
+    try:
+        os.link(source, destination)
+    except FileExistsError:
+        return
+    except OSError:
+        shutil.copy2(source, destination)
 
 
 class AttachmentStore:
@@ -130,13 +227,18 @@ class AttachmentStore:
     Layout: ``<root>/<session_id>/<name>`` for the blob — the sanitized
     original filename, de-duplicated with `` (1)``, `` (2)`` … so the path
     handed to path-based agents stays legible — plus a ``<id>.json`` sidecar
-    holding the :class:`AttachmentSpec` and that stored name. The id is a
-    server-generated uuid and the only key the client ever sends back, so a
-    hostile client cannot point resolution at an arbitrary path.
+    holding the :class:`AttachmentSpec` and that stored name. The id is
+    server-generated and the only key the client ever sends back, so a hostile
+    client cannot point resolution at an arbitrary path.
+
+    A picture a tool result held lives under ``_pictures/`` in the same way, with
+    a digest of its content as its id. Thumbnails are cached under ``_thumbs/``.
     """
 
     def __init__(self, root: Path) -> None:
         self._root = root
+        # Serialises each id index's read and rewrite across threads.
+        self._index_lock = threading.Lock()
 
     def _session_dir(self, session_id: str) -> Path:
         return self._root / _sanitize_component(session_id, fallback="session")
@@ -156,19 +258,80 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         session_dir.mkdir(parents=True, exist_ok=True)
         stored_name = _write_unique(session_dir, clean_name, data)
+        try:
+            kind = _kind_for(mime)
+            info = read_picture_info(data) if kind == AttachmentKind.IMAGE else None
+            spec = AttachmentSpec(
+                id=attachment_id,
+                # The de-duplicated on-disk name, so the filename shown/downloaded
+                # matches the stored blob and colliding uploads never share a name.
+                filename=stored_name,
+                mime=mime,
+                size=len(data),
+                kind=kind,
+                origin=origin,
+                width=info.width if info else None,
+                height=info.height if info else None,
+            )
+            sidecar = {**spec.model_dump(mode="json"), "stored_name": stored_name}
+            _write_atomic(
+                session_dir / f"{attachment_id}.json",
+                json.dumps(sidecar).encode("utf-8"),
+            )
+        except BaseException:
+            # Without its sidecar the blob is not listed and no sweep takes it.
+            (session_dir / stored_name).unlink(missing_ok=True)
+            raise
+        return spec
+
+    def save_picture(
+        self,
+        session_id: str,
+        *,
+        encoded: str,
+        mime: str,
+        filename: str | None = None,
+    ) -> AttachmentSpec:
+        """Store a picture a tool returned or opened, given as base64. The id is a
+        digest of ``encoded``, so it never names other bytes, and a picture stored
+        already is neither decoded nor written again.
+
+        Raises ``ValueError`` for text that is not base64.
+        """
+        digest = hashlib.sha256(encoded.encode("utf-8", "surrogatepass"))
+        attachment_id = digest.hexdigest()[:32]
+        if resolved := self.resolve(session_id, attachment_id):
+            spec, _ = resolved
+            return spec
+        data = base64.b64decode("".join(encoded.split()), validate=True)
+        if (info := read_picture_info(data)) is not None:
+            mime, extension = info.mime, info.extension
+        else:
+            mime = mime.partition(";")[0].strip().lower()
+            if mime not in _DECLARED_IMAGE_TYPES:
+                mime = _DEFAULT_MIME
+            extension = _DECLARED_IMAGE_TYPES.get(mime, "bin")
+        pictures_dir = self._session_dir(session_id) / _PICTURES_DIR
+        pictures_dir.mkdir(parents=True, exist_ok=True)
+        stored_name = f"{attachment_id}.{extension}"
+        _write_atomic(pictures_dir / stored_name, data)
         spec = AttachmentSpec(
             id=attachment_id,
-            # The de-duplicated on-disk name, so the filename shown/downloaded
-            # matches the stored blob and colliding uploads never share a name.
-            filename=stored_name,
+            filename=_sanitize_component(filename or "", fallback=f"image.{extension}"),
             mime=mime,
             size=len(data),
             kind=_kind_for(mime),
-            origin=origin,
+            origin=AttachmentOrigin.TOOL_RESULT,
+            width=info.width if info else None,
+            height=info.height if info else None,
         )
-        sidecar = {**spec.model_dump(mode="json"), "stored_name": stored_name}
-        (session_dir / f"{attachment_id}.json").write_text(
-            json.dumps(sidecar), encoding="utf-8"
+        sidecar = {
+            **spec.model_dump(mode="json"),
+            "stored_name": f"{_PICTURES_DIR}/{stored_name}",
+        }
+        _write_atomic(
+            pictures_dir / f"{attachment_id}.json",
+            json.dumps(sidecar).encode("utf-8"),
         )
         return spec
 
@@ -177,22 +340,76 @@ class AttachmentStore:
     ) -> tuple[AttachmentSpec, Path] | None:
         if not _ATTACHMENT_ID.fullmatch(attachment_id):
             return None
-        sidecar = self._session_dir(session_id) / f"{attachment_id}.json"
-        if not sidecar.is_file():
+        session_dir = self._session_dir(session_id)
+        if (sidecar := _find_sidecar(session_dir, attachment_id)) is None:
             return None
         raw = json.loads(sidecar.read_text(encoding="utf-8"))
-        stored_name = raw.pop("stored_name", None)
-        if not isinstance(stored_name, str):
+        if (stored_name := _stored_name(raw)) is None:
             return None
-        blob = sidecar.parent / stored_name
-        if not blob.is_file():
+        if not (blob := session_dir / stored_name).is_file():
             return None
         return AttachmentSpec.model_validate(raw), blob
 
+    def cached_thumbnail(
+        self, session_id: str, attachment_id: str, size: int
+    ) -> Path | None:
+        if not _ATTACHMENT_ID.fullmatch(attachment_id):
+            return None
+        path = _thumbnail_path(self._session_dir(session_id), attachment_id, size)
+        return path if path.is_file() else None
+
+    def thumbnail(self, session_id: str, attachment_id: str, size: int) -> Path | None:
+        """An image attachment's thumbnail, written on first use. ``None`` when
+        there is none to give. Blocking, and decodes the picture."""
+        if cached := self.cached_thumbnail(session_id, attachment_id, size):
+            return cached
+        if (resolved := self.resolve(session_id, attachment_id)) is None:
+            return None
+        spec, source = resolved
+        if spec.kind != AttachmentKind.IMAGE:
+            return None
+        target = _thumbnail_path(self._session_dir(session_id), attachment_id, size)
+        try:
+            target.parent.mkdir(exist_ok=True)
+        except OSError:
+            log.warning("no thumbnail folder for %s", session_id, exc_info=True)
+            return None
+        return target if write_thumbnail(source, target, size) else None
+
+    def copy_session(self, source_session_id: str, target_session_id: str) -> None:
+        """Copy every attachment of one session into another under the same ids, so
+        that events cloned between them keep their files. One that cannot be copied
+        is left out. Blocking."""
+        source = self._session_dir(source_session_id)
+        target = self._session_dir(target_session_id)
+        for sidecar in [
+            *source.glob("*.json"),
+            *source.glob(f"{_PICTURES_DIR}/*.json"),
+        ]:
+            if not _ATTACHMENT_ID.fullmatch(sidecar.stem):
+                continue
+            try:
+                raw = json.loads(sidecar.read_text(encoding="utf-8"))
+                if (stored_name := _stored_name(raw)) is None:
+                    continue
+                copy = target / stored_name
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                _link_or_copy(source / stored_name, copy)
+                shutil.copy2(sidecar, target / sidecar.relative_to(source))
+            except (OSError, ValueError):
+                log.warning("cannot copy attachment %s", sidecar, exc_info=True)
+        for index_name in (_SENT_INDEX, _PINNED_INDEX):
+            self._add_to_index(
+                target_session_id,
+                index_name,
+                sorted(self._read_id_index(source, index_name)),
+            )
+
     def entries(self, session_id: str) -> list[tuple[AttachmentSpec, float]]:
-        """Every attachment in the session, each paired with its upload time
-        (sidecar mtime), newest first. Skips anything that isn't a valid
-        sidecar so a user-uploaded ``*.json`` blob is never mistaken for one."""
+        """Every file in the session, each paired with its upload time (sidecar
+        mtime), newest first. The pictures of tool results are not files of the
+        session and are left out. Skips anything that isn't a valid sidecar so a
+        user-uploaded ``*.json`` blob is never mistaken for one."""
         session_dir = self._session_dir(session_id)
         if not session_dir.is_dir():
             return []
@@ -202,10 +419,9 @@ class AttachmentStore:
                 continue
             try:
                 raw = json.loads(sidecar.read_text(encoding="utf-8"))
-                raw.pop("stored_name", None)
                 spec = AttachmentSpec.model_validate(raw)
                 mtime = sidecar.stat().st_mtime
-            except (OSError, json.JSONDecodeError, ValidationError):
+            except (OSError, ValueError):
                 continue
             out.append((spec, mtime))
         out.sort(key=lambda item: item[1], reverse=True)
@@ -217,18 +433,17 @@ class AttachmentStore:
         if not _ATTACHMENT_ID.fullmatch(attachment_id):
             return False
         session_dir = self._session_dir(session_id)
-        sidecar = session_dir / f"{attachment_id}.json"
-        if not sidecar.is_file():
+        if (sidecar := _find_sidecar(session_dir, attachment_id)) is None:
             return False
         try:
-            stored_name = json.loads(sidecar.read_text(encoding="utf-8")).get(
-                "stored_name"
-            )
-        except (OSError, json.JSONDecodeError):
-            stored_name = None
-        if isinstance(stored_name, str):
+            raw = json.loads(sidecar.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = None
+        if stored_name := _stored_name(raw):
             (session_dir / stored_name).unlink(missing_ok=True)
         sidecar.unlink(missing_ok=True)
+        for size in THUMBNAIL_SIZES:
+            _thumbnail_path(session_dir, attachment_id, size).unlink(missing_ok=True)
         return True
 
     def mark_sent(self, session_id: str, attachment_ids: list[str]) -> None:
@@ -253,10 +468,9 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         if not session_dir.is_dir():
             return
-        remaining = self._read_id_index(session_dir, _PINNED_INDEX) - ids
-        (session_dir / _PINNED_INDEX).write_text(
-            json.dumps(sorted(remaining)), encoding="utf-8"
-        )
+        with self._index_lock:
+            remaining = self._read_id_index(session_dir, _PINNED_INDEX) - ids
+            self._write_id_index(session_dir, _PINNED_INDEX, remaining)
 
     def mark_inbox_references(
         self, session_id: str, item_id: str, attachment_ids: list[str]
@@ -437,8 +651,9 @@ class AttachmentStore:
     def _write_owner_refs(
         self, session_dir: Path, index_name: str, index: dict[str, list[str]]
     ) -> None:
-        (session_dir / index_name).write_text(
-            json.dumps(index, sort_keys=True), encoding="utf-8"
+        _write_atomic(
+            session_dir / index_name,
+            json.dumps(index, sort_keys=True).encode("utf-8"),
         )
 
     def sweep(self, session_id: str, ttl_seconds: float) -> int:
@@ -479,11 +694,15 @@ class AttachmentStore:
         session_dir = self._session_dir(session_id)
         if not session_dir.is_dir():
             return
-        current = self._read_id_index(session_dir, index_name)
-        current.update(ids)
-        (session_dir / index_name).write_text(
-            json.dumps(sorted(current)), encoding="utf-8"
-        )
+        with self._index_lock:
+            current = self._read_id_index(session_dir, index_name)
+            current.update(ids)
+            self._write_id_index(session_dir, index_name, current)
+
+    def _write_id_index(
+        self, session_dir: Path, index_name: str, ids: set[str]
+    ) -> None:
+        _write_atomic(session_dir / index_name, json.dumps(sorted(ids)).encode("utf-8"))
 
     def _read_id_index(self, session_dir: Path, index_name: str) -> set[str]:
         try:
@@ -491,6 +710,19 @@ class AttachmentStore:
         except (OSError, json.JSONDecodeError):
             return set()
         return set(data) if isinstance(data, list) else set()
+
+    def discard_files(self, session_id: str) -> None:
+        """Remove every file of the session, keeping the pictures its transcript
+        shows. Best-effort; never raises."""
+        with suppress(OSError):
+            for child in self._session_dir(session_id).iterdir():
+                if child.name == _PICTURES_DIR:
+                    continue
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    with suppress(OSError):
+                        child.unlink()
 
     def discard(self, session_id: str) -> None:
         """Remove a session's attachment dir. Best-effort; never raises."""

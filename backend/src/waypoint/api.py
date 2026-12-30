@@ -38,6 +38,7 @@ from waypoint.backends.account_profiles import (
 )
 from waypoint.backends.base import (
     PaneTypedInput,
+    ShellSessionLookup,
     TerminalAppearance,
     TerminalAppearanceResolving,
 )
@@ -62,6 +63,7 @@ from waypoint.context_watch.api_models import (
 from waypoint.item_streams import MERGES_ITEMS_HEALTH_KEY
 from waypoint.launch_env_inheritance import inherited_launch_env
 from waypoint.notifications.contracts import NotificationStatus
+from waypoint.pictures import THUMBNAIL_SIZES
 from waypoint.presets import (
     redact_preset,
     resolve_schedule_create_request,
@@ -72,13 +74,15 @@ from waypoint.recurrence import (
     next_occurrences,
     resolve_recurrence_base,
 )
-from waypoint.runtime import SessionRuntime
+from waypoint.runtime import PostedFile, SessionRuntime
 from waypoint.schemas import (
     AccountProbeResult,
     AssistantAttachRequest,
     AssistantResetRequest,
     AssistantSummary,
+    AttachmentKind,
     AttachmentPreviewResponse,
+    AttachmentSpec,
     BoardEntryUpdateRequest,
     BoardPostRequest,
     DirectorySuggestionsResponse,
@@ -105,6 +109,7 @@ from waypoint.schemas import (
     ManagerTicketSortDirection,
     ManagerTicketState,
     MeResponse,
+    PostedFilesResponse,
     ProfileDoctorReport,
     ScheduledMessageCreateRequest,
     ScheduleLaunchRequest,
@@ -134,6 +139,7 @@ from waypoint.schemas import (
     SessionTagsUpdateRequest,
     SessionTitleRequest,
     ShellInputRequest,
+    ShellSessionResponse,
     TaskDockDismissRequest,
     TicketCreateRequest,
     TicketTransitionRequest,
@@ -182,6 +188,23 @@ from waypoint.workspace_preview import (
 )
 
 log = logging.getLogger("waypoint.api")
+
+# A picture at an attachment URL never changes: its id is new, or a digest of it.
+_IMMUTABLE = "private, max-age=31536000, immutable"
+# The most files one ``post-files`` command takes.
+MAX_POSTED_FILES = 20
+# The longest caption, in characters, one ``post-files`` command takes.
+MAX_CAPTION_CHARS = 2000
+
+
+def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if spec.kind == AttachmentKind.IMAGE:
+        headers["Cache-Control"] = _IMMUTABLE
+    if spec.mime.partition(";")[0].strip().lower() == "image/svg+xml":
+        # An SVG opened as a page can run scripts, and its URL carries the token.
+        headers["Content-Security-Policy"] = "sandbox"
+    return headers
 
 
 def _file_matches(paths: list[str]) -> list[dict[str, str]]:
@@ -467,6 +490,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "backends": _backend_descriptors(context.runtime.registry, context.settings)
         }
+
+    @app.get("/api/backends/{backend}/shell-sessions/{native_id}")
+    async def shell_session(
+        backend: str,
+        native_id: str,
+        _: Annotated[str, Depends(token_dependency())],
+    ) -> ShellSessionResponse:
+        registry = context.runtime.registry
+        plugin = registry.get(backend) if registry.has_backend(backend) else None
+        session_id = (
+            plugin.session_for_shell(native_id)
+            if isinstance(plugin, ShellSessionLookup)
+            else None
+        )
+        if session_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="no session runs that shell",
+            )
+        return ShellSessionResponse(session_id=session_id)
 
     @app.get("/api/notifications/status", response_model=NotificationStatus)
     async def notifications_status(
@@ -837,7 +880,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 detail=f"attachment exceeds {max_bytes} byte limit",
             )
-        spec = context.runtime.attachments.save(
+        spec = await asyncio.to_thread(
+            context.runtime.attachments.save,
             session_id,
             data=data,
             filename=file.filename or "file",
@@ -846,6 +890,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if pin:
             context.runtime.attachments.mark_pinned(session_id, [spec.id])
         return spec.model_dump(mode="json")
+
+    @app.post("/api/sessions/{session_id}/posted-files")
+    async def post_files(
+        session_id: str,
+        _: Annotated[str, Depends(token_dependency())],
+        files: Annotated[list[UploadFile], File()],
+        caption: Annotated[str, Form()] = "",
+    ) -> PostedFilesResponse:
+        # Every check comes before anything is stored.
+        session = context.runtime.get_session(session_id)
+        if len(files) > MAX_POSTED_FILES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"at most {MAX_POSTED_FILES} files in one post",
+            )
+        caption = caption.strip()
+        if len(caption) > MAX_CAPTION_CHARS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"the caption is over {MAX_CAPTION_CHARS} characters",
+            )
+        max_bytes = context.settings.max_upload_bytes
+        for file in files:
+            if (file.size or 0) > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail=f"{file.filename} exceeds {max_bytes} byte limit",
+                )
+        specs = await context.runtime.post_files(
+            session_id,
+            [
+                PostedFile(file.filename or "file", file.content_type, file.file)
+                for file in files
+            ],
+            caption or None,
+        )
+        capabilities = context.runtime.registry.capabilities_for(session)
+        return PostedFilesResponse(
+            attachments=specs, shown_in_chat=not capabilities.live_terminal
+        )
 
     @app.get("/api/sessions/{session_id}/attachments")
     async def list_attachments(
@@ -872,7 +956,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _: Annotated[str, Depends(token_dependency())],
     ) -> Response:
         context.runtime.get_session(session_id)
-        context.runtime.attachments.discard(session_id)
+        await asyncio.to_thread(context.runtime.attachments.discard_files, session_id)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.get("/api/sessions/{session_id}/attachments/{attachment_id}")
@@ -898,6 +982,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             media_type=spec.mime,
             filename=spec.filename,
             content_disposition_type="inline",
+            headers=_attachment_headers(spec),
+        )
+
+    @app.get("/api/sessions/{session_id}/attachments/{attachment_id}/thumbnail")
+    async def attachment_thumbnail(
+        session_id: str,
+        attachment_id: str,
+        size: Annotated[int, Query()],
+        token: Annotated[str, Query()] = "",
+    ) -> FileResponse:
+        if not context.tokens.validate(token):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token"
+            )
+        if size not in THUMBNAIL_SIZES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"size must be one of {', '.join(map(str, THUMBNAIL_SIZES))}",
+            )
+        path = await context.runtime.attachment_thumbnail(
+            session_id, attachment_id, size
+        )
+        if path is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="no thumbnail"
+            )
+        return FileResponse(
+            path,
+            media_type="image/webp",
+            headers={"Cache-Control": _IMMUTABLE, "X-Content-Type-Options": "nosniff"},
         )
 
     @app.get("/api/sessions/{session_id}/attachments/{attachment_id}/preview")
@@ -2601,7 +2715,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if cursor is not None:
             events = [
                 event.model_dump(mode="json")
-                for event in context.runtime.session_events(session_id, cursor)
+                for event in await context.runtime.tool_pictures.serve(
+                    session_id, context.runtime.session_events(session_id, cursor)
+                )
             ]
             return {"events": events, "has_more": False}
         # Tail / before_sequence path: serve a single bounded window of
@@ -2615,6 +2731,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             message_limit=effective_limit,
             before_sequence=before_sequence,
         )
+        page = await context.runtime.tool_pictures.serve_page(session_id, page)
         return page.model_dump(mode="json")
 
     @app.get("/api/pending-asks")

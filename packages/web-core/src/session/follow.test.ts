@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FOLLOW_PX, FOLLOWING, moved, scrolled, sent, settled, toggled, type Follow } from "./follow";
+import { arrivedUnder, FOLLOW_PX, FOLLOWING, moved, regained, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "./follow";
 
 const away: Follow = { following: false, hold: null };
 // Toggled by a person who was at the end, or who was not.
@@ -51,5 +51,31 @@ describe("scrolled", () => {
   it("follows near the end", () => {
     expect(scrolled(away, 900, FOLLOW_PX - 1).following).toBe(true);
     expect(scrolled(FOLLOWING, 600, FOLLOW_PX).following).toBe(false);
+  });
+});
+
+describe("a covered view", () => {
+  // 140px above the end of 2000px of messages, 600px tall with the keyboard up.
+  const followed: CoveredView = { follow: FOLLOWING, gap: 140, height: 600, messages: 2000 };
+  const held: CoveredView = { ...followed, follow: away };
+
+  it("goes to the end when messages arrived and it follows them", () => {
+    expect(uncovered(followed, 600, 2100)).toBe("end");
+    expect(uncovered(followed, 900, 2100)).toBe("end");
+    expect(arrivedUnder(followed, 2100)).toBe(true);
+    expect(arrivedUnder(held, 2100)).toBe(false);
+  });
+
+  it("is put back when nothing arrived, and held there until it has its height again", () => {
+    expect(uncovered(followed, 600, 2000)).toBe("back");
+    expect(uncovered(followed, 400, 2000)).toBe("back");
+    expect(uncovered(followed, 900, 2000)).toBe("hold");
+    expect(uncovered(held, 900, 2100)).toBe("hold");
+    expect(regained(followed, 601)).toBe(true);
+    expect(regained(followed, 602)).toBe(false);
+  });
+
+  it("is left where its turns keep it when held and messages changed", () => {
+    expect(uncovered(held, 600, 2100)).toBe("leave");
   });
 });

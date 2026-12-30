@@ -84,10 +84,6 @@ class RestoreCoordinator:
     def is_restoring(self, session_id: str) -> bool:
         return session_id in self._restoring
 
-    def is_tearing_down(self, session_id: str) -> bool:
-        """Whether a process of the session is still being stopped."""
-        return session_id in self._teardowns
-
     def holds_sends(self, session_id: str) -> bool:
         """Whether sends queue for the session: it is restoring or about to."""
         return self.is_restoring(session_id) or session_id in self._restarting
@@ -160,10 +156,30 @@ class RestoreCoordinator:
     ) -> None:
         """Await ``teardown`` without cancelling it: one cut short leaves its
         process running and untracked."""
+        await asyncio.shield(self._track_teardown(session_id, teardown))
+
+    async def tear_down_within_timeout(
+        self, session_id: str, teardown: Callable[[], Coroutine[Any, Any, None]]
+    ) -> bool:
+        """Run ``teardown`` unless one is running, and wait for it as long as a
+        restore may take. ``False`` while the process is still being stopped."""
+        if session_id in self._teardowns:
+            return False
+        task = self._track_teardown(session_id, teardown())
+        done, _ = await asyncio.wait({task}, timeout=self._timeout)
+        if done:
+            task.result()
+        return bool(done)
+
+    def _track_teardown(
+        self, session_id: str, teardown: Coroutine[Any, Any, None]
+    ) -> asyncio.Task[None]:
         task = asyncio.create_task(teardown)
         self._teardowns[session_id] = task
         task.add_done_callback(lambda _: self._teardowns.pop(session_id, None))
-        await asyncio.shield(task)
+        # A teardown nobody waits for any more may still fail.
+        task.add_done_callback(_consume_result)
+        return task
 
     async def _await_earlier_teardown(self, session_id: str) -> None:
         """Wait for a teardown an earlier request stopped waiting for, so no

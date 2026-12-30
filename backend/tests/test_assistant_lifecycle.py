@@ -235,18 +235,22 @@ async def test_a_terminate_stops_a_reattach_that_hangs(
 
 def hang_stopping(
     runtime: SessionRuntime, monkeypatch: pytest.MonkeyPatch, session_id: str
-) -> asyncio.Event:
-    """Make the stop of ``session_id``'s agent wait for the returned event."""
+) -> tuple[asyncio.Event, list[str]]:
+    """Make the first stop of ``session_id``'s agent wait for the returned event,
+    and list every stop of it. A later one finds the adapter without the session."""
     release = asyncio.Event()
+    stops: list[str] = []
     stop = runtime._terminate_agent
 
     async def terminate_agent(session: SessionRecord) -> None:
         if session.id == session_id:
-            await release.wait()
+            stops.append(session.id)
+            if len(stops) == 1:
+                await release.wait()
         await stop(session)
 
     monkeypatch.setattr(runtime, "_terminate_agent", terminate_agent)
-    return release
+    return release, stops
 
 
 async def test_a_reset_whose_old_thread_never_stops_holds_up_no_later_call(
@@ -270,6 +274,27 @@ async def test_a_reset_whose_old_thread_never_stops_holds_up_no_later_call(
     await cancel_and_wait(first)
 
 
+async def test_an_attach_whose_old_thread_never_stops_holds_up_no_later_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    imported = asyncio.Event()
+    imported.set()
+    stub_import(runtime, monkeypatch, imported)
+    hang_stopping(runtime, monkeypatch, "assistant")
+
+    attach = asyncio.create_task(
+        runtime.attach_assistant(backend="codex", thread_id="t")
+    )
+    await settle()
+    async with asyncio.timeout(5):
+        summary = await runtime.terminate_assistant()
+
+    assert (summary.session_id, summary.status) == ("adopted", SessionStatus.EXITED)
+    assert not attach.done()
+    await cancel_and_wait(attach)
+
+
 async def test_a_terminate_that_hangs_gives_the_lock_back(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -277,20 +302,24 @@ async def test_a_terminate_that_hangs_gives_the_lock_back(
         tmp_path, monkeypatch, session_restore_timeout_seconds=0.2
     )
     launches = Launches(runtime, monkeypatch)
-    release = hang_stopping(runtime, monkeypatch, "assistant")
+    release, stops = hang_stopping(runtime, monkeypatch, "assistant")
 
     async with asyncio.timeout(5):
         for _ in range(2):
             await assert_refused(runtime.terminate_assistant(), 504, "still stopping")
+        # The stop is tracked: no second one starts, and no process beside it.
+        assert len(stops) == 1
+        await assert_refused(runtime.reattach_assistant(), 409, "still shutting down")
         reset = asyncio.create_task(runtime.reset_assistant())
         await launches.finish(1)
-        await until(lambda: runtime.assistant_session_id == "fresh-1")
+        await reset
 
-    # The stop went on, and is recorded once it ends.
+    # The stop the terminate began ends after the reset recorded the thread's.
     release.set()
-    await reset
-    await until(lambda: stored(runtime, "assistant").status == SessionStatus.EXITED)
+    await settle()
     assert_one_assistant(runtime, "fresh-1", stopped={"assistant"})
+    events = runtime.storage.list_events("assistant")
+    assert [event.text for event in events] == ["Session terminated"]
 
 
 def restoring_pane_assistant(

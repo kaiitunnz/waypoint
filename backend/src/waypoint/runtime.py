@@ -30,6 +30,7 @@ from contextlib import (
 )
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from time import monotonic
 from typing import IO, Any, TextIO, cast
@@ -2870,25 +2871,15 @@ class SessionRuntime:
             return self._require_assistant_summary()
 
     async def _stop_assistant_thread(self, session: SessionRecord) -> None:
-        """Stop the assistant's thread within the restore timeout. A stop that
-        takes longer goes on while the caller, which holds the assistant's lock,
-        gets a 504."""
-        still_stopping = HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="the assistant is still stopping",
-        )
-        if self.restores.is_tearing_down(session.id):
-            raise still_stopping
-        deadline = asyncio.timeout(self.settings.session_restore_timeout_seconds)
-        try:
-            async with deadline:
-                await self.restores.tear_down(
-                    session.id, self._finish_assistant_stop(session)
-                )
-        except TimeoutError:
-            if not deadline.expired():
-                raise
-            raise still_stopping from None
+        """Stop the assistant's thread. A stop that outlasts the restore timeout
+        goes on, and this raises 504."""
+        if not await self.restores.tear_down_within_timeout(
+            session.id, partial(self._finish_assistant_stop, session)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="the assistant is still stopping",
+            )
 
     async def _finish_assistant_stop(self, session: SessionRecord) -> None:
         await self._terminate_agent(session)

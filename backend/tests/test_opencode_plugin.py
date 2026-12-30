@@ -9,9 +9,10 @@ import pytest
 from fastapi import HTTPException
 
 from waypoint.attachments import ResolvedAttachment
-from waypoint.backends.base import ShellOutputUnavailable
+from waypoint.backends.base import ForkPlan, ShellOutputUnavailable
 from waypoint.backends.opencode.adapter import OpenCodeError
 from waypoint.backends.opencode.catalog import Model
+from waypoint.backends.opencode.forking import OpenCodeStart
 from waypoint.backends.opencode.plugin import (
     OPENCODE_SLASH_COMMANDS,
     OpenCodePlugin,
@@ -1036,6 +1037,43 @@ async def test_fork_writes_the_modes_rules_and_keeps_plan_state(
     assert forked.launch_env == {"SECRET_TOKEN": "sk-oc"}
     assert build.await_args is not None
     assert build.await_args.kwargs["launch_env"] == {"SECRET_TOKEN": "sk-oc"}
+
+
+@pytest.mark.asyncio
+async def test_a_fork_from_a_later_message_imports_it_under_its_new_ids(
+    tmp_path: Path,
+) -> None:
+    plugin = OpenCodePlugin()
+    session = _session(
+        transport_state={"opencode_session_id": "ses_parent"},
+        permission_mode="ask",
+    )
+    adapter = MagicMock(
+        import_session=AsyncMock(return_value="ses_imported"),
+        agent_rules=AsyncMock(return_value=PLAN),
+    )
+    cast(Any, plugin)._get_or_create_adapter = AsyncMock(return_value=adapter)
+    runtime = _runtime(session)
+    runtime.storage.rename_item_ids = MagicMock()
+    start = OpenCodeStart({"messages": []}, {"msg_old": "msg_new"})
+    plan = ForkPlan(kind="message", cut=start)
+
+    forked = await plugin.fork_session(
+        runtime,
+        session,
+        new_session_id="forked",
+        title="Forked",
+        raw_log=tmp_path / "raw.log",
+        structured_log=tmp_path / "events.jsonl",
+        plan=plan,
+    )
+
+    adapter.import_session.assert_awaited_once_with("forked", start.payload, ASK)
+    adapter.fork_session.assert_not_called()
+    runtime.storage.rename_item_ids.assert_called_once_with(
+        "forked", {"msg_old": "msg_new"}
+    )
+    assert forked.transport_state == {"opencode_session_id": "ses_imported"}
 
 
 @pytest.mark.parametrize("live", [False, True])

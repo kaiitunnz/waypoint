@@ -1,9 +1,11 @@
 """Forking part of an OpenCode session.
 
 A fork takes the message it stops before, and the server gives the copied
-messages new ids, which the events copied to the fork take.
+messages new ids, which the events copied to the fork take. A fork that starts
+at a later turn is imported from the source's export, under ids chosen here.
 """
 
+import secrets
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,6 +21,23 @@ class OpenCodeCut:
     """The first message the fork leaves out; ``None`` keeps them all."""
 
     before: str | None
+
+
+# How much of an id a copy keeps: its prefix and time, which its order follows.
+_ID_STEM = 16
+
+
+class ExportFormatError(ValueError):
+    """An export is not in the form a copy of some of its turns reads."""
+
+
+@dataclass(frozen=True)
+class OpenCodeStart:
+    """A session to import: the source's export from a later turn."""
+
+    payload: dict[str, Any]
+    # The new id of each message it holds, by its id in the source.
+    renamed: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -41,8 +60,18 @@ class OpenCodeTurns:
     compaction: OpenCodeCompaction | None
 
     def cut_after(self, turn: int) -> OpenCodeCut:
+        return OpenCodeCut(self.opener_after(turn))
+
+    def opener_after(self, turn: int) -> str | None:
         later = turn + 1
-        return OpenCodeCut(self.openers[later] if later < len(self.openers) else None)
+        return self.openers[later] if later < len(self.openers) else None
+
+    def compacted(self) -> list[int]:
+        return [index for index, turn in enumerate(self.turns) if turn.compaction]
+
+    def begins_at(self, turn: int) -> bool:
+        """Whether nothing was said before ``turn``."""
+        return all(not t.prompts and not t.compaction for t in self.turns[:turn])
 
 
 def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
@@ -151,3 +180,79 @@ def renamed_messages(source: Sequence[Any], fork: Sequence[Any]) -> dict[str, st
         and isinstance(new.get("id"), str)
         and old.get("type") == new.get("type")
     }
+
+
+def started_export(
+    export: Any, first_opener: str, end_opener: str | None
+) -> OpenCodeStart:
+    """The session ``export`` describes, holding what runs from the message
+    ``first_opener`` up to ``end_opener``, without the model's reasoning, as a
+    new session: its own id, new message ids, no usage yet."""
+    info, messages = _exported(export)
+    ids = [message["id"] for message in messages]
+    if first_opener not in ids or (end_opener is not None and end_opener not in ids):
+        raise ExportFormatError("a turn of the conversation is not in it")
+    first = ids.index(first_opener)
+    end = len(ids) if end_opener is None else ids.index(end_opener)
+    # What OpenCode told the model just before the message goes with it.
+    while first and messages[first - 1]["type"] == "synthetic":
+        first -= 1
+    token = secrets.token_hex(4)
+    renamed: dict[str, str] = {}
+    copied: list[dict[str, Any]] = []
+    for index, message in enumerate(messages[first:end]):
+        if (kept := _without_reasoning(message)) is None:
+            continue
+        renamed[message["id"]] = f"{message['id'][:_ID_STEM]}{token}{index:06d}"
+        copied.append({**kept, "id": renamed[message["id"]]})
+    if not any(message["type"] in {"user", "shell"} for message in copied):
+        raise ExportFormatError("its turns hold no message")
+    new = {k: v for k, v in info.items() if k not in ("parentID", "outcome")}
+    new["id"] = f"{info['id'][:_ID_STEM]}{secrets.token_hex(7)}"
+    new["cost"] = 0
+    new["tokens"] = {
+        "input": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cache": {"read": 0, "write": 0},
+    }
+    return OpenCodeStart(
+        {"info": new, "messages": copied, "location": info["location"]}, renamed
+    )
+
+
+def _exported(export: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    info = export.get("info") if isinstance(export, dict) else None
+    messages = export.get("messages") if isinstance(export, dict) else None
+    if not (
+        isinstance(info, dict)
+        and isinstance(info.get("id"), str)
+        and isinstance(info.get("location"), dict)
+    ):
+        raise ExportFormatError("it does not describe a session")
+    if not isinstance(messages, list) or not all(
+        isinstance(message, dict)
+        and isinstance(message.get("id"), str)
+        and isinstance(message.get("type"), str)
+        for message in messages
+    ):
+        raise ExportFormatError("it does not list the session's messages")
+    return info, messages
+
+
+def _without_reasoning(message: dict[str, Any]) -> dict[str, Any] | None:
+    """``message`` without the model's reasoning, ``None`` when that leaves a
+    reply empty."""
+    content = message.get("content")
+    if message["type"] != "assistant":
+        return message
+    if not isinstance(content, list):
+        raise ExportFormatError("a reply is not a list of parts")
+    said = [
+        part
+        for part in content
+        if not (isinstance(part, dict) and part.get("type") == "reasoning")
+    ]
+    if content and not said:
+        return None
+    return {**message, "content": said}

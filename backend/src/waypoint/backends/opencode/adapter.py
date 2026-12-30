@@ -121,6 +121,10 @@ class OpenCodeError(RuntimeError):
     pass
 
 
+class OpenCodeImportError(OpenCodeError):
+    """The server did not take, or did not keep whole, an imported session."""
+
+
 class MigrationGate:
     """Lets one server at a time start until one has seen its history migrated:
     servers migrating one database at once fail."""
@@ -1573,6 +1577,45 @@ class OpenCodeAdapter:
                 ),
             )
 
+    async def import_session(
+        self,
+        session_id: str,
+        payload: dict[str, Any],
+        permissions: list[dict[str, str]],
+    ) -> str:
+        """Create the session ``payload`` describes and drive it. Nothing is left
+        of one the server does not hold whole."""
+        await self.start()
+        info = payload["info"]
+        expected = [message["id"] for message in payload["messages"]]
+        # The request may succeed although its answer is lost.
+        imported = str(info["id"])
+        try:
+            data = await self._require_client().post(
+                "/api/experimental/session/import", json_data=payload
+            )
+            imported = str(data["data"]["id"])
+            held = await self.get_session_messages(imported)
+            if [message.get("id") for message in held] != expected:
+                raise OpenCodeError(
+                    f"it holds {len(held)} of {len(expected)} messages, or others"
+                )
+            async with self._ruleset_lock:
+                await self._write_ruleset(imported, permissions)
+        except BaseException as exc:
+            await self.delete_session(imported)
+            if isinstance(exc, Exception):
+                log.error("failed to import session: %s", exc)
+                raise OpenCodeImportError(str(exc)) from exc
+            raise
+
+        state = SessionState(
+            session_id=session_id, root_id=imported, agent=info.get("agent")
+        )
+        self._adopt_model(state, info.get("model"))
+        self._register_session(state)
+        return imported
+
     async def terminate_session(self, session_id: str) -> bool:
         state = self._sessions.get(session_id)
         if state is None:
@@ -2029,6 +2072,15 @@ class OpenCodeAdapter:
             )
         except Exception as exc:
             raise OpenCodeError(f"failed to fetch session messages: {exc}") from exc
+
+    async def export_session(self, opencode_session_id: str) -> Any:
+        """The session's description and messages, as ``import_session`` takes
+        them."""
+        await self.start()
+        data = await self._require_client().get(
+            f"/api/experimental/session/{_path_id(opencode_session_id)}/export"
+        )
+        return data.get("data") if isinstance(data, dict) else None
 
     async def delete_session(self, opencode_session_id: str) -> bool:
         await self.start()

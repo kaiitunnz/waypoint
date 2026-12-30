@@ -1,8 +1,10 @@
 """An OpenCode conversation's turns, and the cut a fork names."""
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi import HTTPException
@@ -16,6 +18,7 @@ from waypoint.schemas import (
     ForkAtCompaction,
     ForkBefore,
     ForkFromCompaction,
+    ForkFromMessage,
     ForkThrough,
     SessionStatus,
 )
@@ -109,6 +112,9 @@ def _events(*specs: tuple[EventKind, str, dict[str, Any]]) -> list[EventRecord]:
     ]
 
 
+_COPY = forking.OpenCodeStart({"messages": []}, {})
+
+
 async def _plan(messages: list[dict[str, Any]], start: Any, end: Any) -> ForkPlan:
     said, reply = EventKind.USER_INPUT, EventKind.AGENT_OUTPUT
     events = _events(
@@ -122,8 +128,12 @@ async def _plan(messages: list[dict[str, Any]], start: Any, end: Any) -> ForkPla
     async def read_turns(*args: Any) -> forking.OpenCodeTurns:
         return forking.read_turns(messages)
 
+    async def copy_turns(*args: Any) -> forking.OpenCodeStart:
+        return _COPY
+
     plugin: Any = SimpleNamespace(
         _read_turns=read_turns,
+        _copy_turns=copy_turns,
         compact_command="/compact",
         compaction_note="Context compacted",
     )
@@ -184,3 +194,150 @@ async def test_an_end_at_a_message_and_what_cannot_be_honoured() -> None:
     with pytest.raises(HTTPException) as excinfo:
         await _plan(_CONVERSATION, None, ForkAtCompaction(kind="compaction"))
     assert "no compaction" in excinfo.value.detail
+
+
+_PLAIN = [
+    _user("m1", "first"),
+    _reply("m2", "p1"),
+    _user("m7", "after"),
+    _reply("m8", "p9"),
+]
+
+
+def _starting_at(sequence: int) -> ForkFromMessage:
+    return ForkFromMessage(kind="message", sequence=sequence)
+
+
+@pytest.mark.asyncio
+async def test_a_start_at_a_later_message_is_imported() -> None:
+    plan = await _plan(_PLAIN, _starting_at(4), None)
+
+    assert (plan.kind, plan.from_message, plan.cut) == ("message", "after", _COPY)
+    assert sorted(plan.sequences) == [4, 5]
+
+    # From the first message, the server's own fork takes it.
+    first = await _plan(
+        _PLAIN, _starting_at(1), ForkThrough(kind="through", sequence=1)
+    )
+    assert (first.cut, first.through_message) == (forking.OpenCodeCut("m7"), "first")
+
+    with pytest.raises(HTTPException) as excinfo:
+        await _plan(_COMPACTED, _starting_at(1), None)
+    assert "already summarizes" in excinfo.value.detail
+
+
+_EXPORT = json.loads(
+    (Path(__file__).parent / "fixtures" / "opencode_fork_export.json").read_text()
+)
+_OPENERS = [m["id"] for m in _EXPORT["messages"] if m["type"] == "user"]
+
+
+def test_an_import_holds_the_chosen_turns_under_new_ids() -> None:
+    start = forking.started_export(_EXPORT, _OPENERS[1], _OPENERS[3])
+
+    messages = start.payload["messages"]
+    assert [m["type"] for m in messages] == [
+        "user",
+        "assistant",
+        "assistant",
+        "idle",
+        "user",
+        "assistant",
+        "idle",
+    ]
+    assert [m.get("text") for m in messages if m["type"] == "user"] == [
+        "code word TWO-22 RUNTOOL",
+        "code word THREE-33 THINKHARD",
+    ]
+    assert not any(
+        part["type"] == "reasoning" for m in messages for part in m.get("content", ())
+    )
+    ids = [message["id"] for message in messages]
+    assert list(start.renamed.values()) == ids
+    # They keep their order and share no id with the source.
+    assert ids == sorted(ids)
+    assert not set(ids) & {message["id"] for message in _EXPORT["messages"]}
+    info = start.payload["info"]
+    assert info["id"] != _EXPORT["info"]["id"]
+    assert (info["cost"], info["tokens"]["input"]) == (0, 0)
+    assert (info["agent"], info["model"]) == (
+        _EXPORT["info"]["agent"],
+        _EXPORT["info"]["model"],
+    )
+    assert start.payload["location"] == _EXPORT["info"]["location"]
+
+
+def test_what_opencode_said_before_a_message_goes_with_it() -> None:
+    start = forking.started_export(_EXPORT, _OPENERS[0], _OPENERS[1])
+
+    assert [m["type"] for m in start.payload["messages"]][:2] == ["synthetic", "user"]
+
+
+def test_a_reply_that_was_only_reasoning_is_left_out() -> None:
+    export = {
+        "info": _EXPORT["info"],
+        "messages": [
+            {"id": "msg_1", "type": "user"},
+            {"id": "msg_2", "type": "assistant", "content": [{"type": "reasoning"}]},
+        ],
+    }
+
+    start = forking.started_export(export, "msg_1", None)
+
+    assert [m["type"] for m in start.payload["messages"]] == ["user"]
+
+
+@pytest.mark.parametrize(
+    ("export", "why"),
+    [
+        (None, "not describe a session"),
+        ({"info": {"id": "s"}, "messages": []}, "not describe a session"),
+        ({"info": _EXPORT["info"], "messages": [{"id": 1}]}, "not list"),
+        ({"info": _EXPORT["info"], "messages": []}, "turn of the conversation"),
+        (
+            {
+                "info": _EXPORT["info"],
+                "messages": [
+                    {"id": "msg_1", "type": "user"},
+                    {"id": "msg_2", "type": "assistant", "content": "text"},
+                ],
+            },
+            "not a list of parts",
+        ),
+        (
+            {"info": _EXPORT["info"], "messages": [{"id": "msg_1", "type": "idle"}]},
+            "no message",
+        ),
+    ],
+)
+def test_an_export_not_as_expected_is_refused(export: Any, why: str) -> None:
+    with pytest.raises(forking.ExportFormatError, match=why):
+        forking.started_export(export, "msg_1", None)
+
+
+@pytest.mark.asyncio
+async def test_an_export_that_cannot_be_copied_from_is_named() -> None:
+    read = forking.read_turns(_PLAIN)
+    session: Any = SimpleNamespace(transport_state={"opencode_session_id": "ses_1"})
+
+    async def copy(export: Any) -> Any:
+        async def export_session(session_id: str) -> Any:
+            if isinstance(export, Exception):
+                raise export
+            return export
+
+        async def session_adapter(*args: Any) -> Any:
+            return SimpleNamespace(export_session=export_session)
+
+        plugin: Any = SimpleNamespace(session_adapter=session_adapter)
+        return await OpenCodePlugin._copy_turns(
+            plugin, cast(Any, None), session, read, 1, 1
+        )
+
+    with pytest.raises(HTTPException) as excinfo:
+        await copy(RuntimeError("404 not found"))
+    assert "did not export" in excinfo.value.detail
+
+    with pytest.raises(HTTPException) as excinfo:
+        await copy({"info": {}})
+    assert "newer OpenCode" in excinfo.value.detail

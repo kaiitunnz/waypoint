@@ -42,7 +42,7 @@ export function searchSyntax(agents: readonly Backend[]): SearchSyntaxGroup[] {
         { syntax: "repo:flowmesh", description: "Repository" },
         { syntax: "branch:main", description: "Branch" },
         { syntax: "dir:waypoint", description: "Folder" },
-        { syntax: "status:active", description: "running, idle, waiting or exited; active is all but exited" },
+        { syntax: "status:active", description: "Status: running, idle, waiting or exited; active is any but exited" },
         { syntax: "title:overhaul", description: "Title only" },
       ],
     },

@@ -13,25 +13,54 @@ const fromEnd = (el: Element) => el.scrollHeight - el.clientHeight - el.scrollTo
 // How long after a cover lifts the saved place is reapplied while the view regains its height.
 const RESTORE_MS = 1500;
 
-// A turn in view and how far below the top edge it sat.
+// An element in view, a turn or a part of one, and how far below the top edge it sat.
 interface Anchor {
-  turn: Element;
+  element: Element;
   offset: number;
 }
 
+// The first part of `turn` that starts in view, else the turn. A turn may be many screens tall, too
+// coarse to keep a place by while it reflows. Marks and icons come and go, so none is taken.
+function partIn(turn: Element, edge: number): Anchor {
+  const parts = document.createTreeWalker(turn, NodeFilter.SHOW_ELEMENT, (node) => {
+    if ((node as Element).ariaHidden === "true") return NodeFilter.FILTER_REJECT;
+    const box = (node as Element).getBoundingClientRect();
+    // What has no box of its own, and what the top edge cuts, may hold a part that starts in view.
+    if (box.height === 0) return NodeFilter.FILTER_SKIP;
+    if (box.bottom <= edge) return NodeFilter.FILTER_REJECT;
+    return box.top < edge ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT;
+  });
+  const element = (parts.nextNode() as Element | null) ?? turn;
+  return { element, offset: element.getBoundingClientRect().top - edge };
+}
+
+interface ViewSize {
+  width: number;
+  height: number;
+}
+
+const sizeOf = (el: Element): ViewSize => ({ width: el.clientWidth, height: el.clientHeight });
+
+const resizedFrom = (el: Element, size: ViewSize) => el.clientWidth !== size.width || el.clientHeight !== size.height;
+
+const offsetIn = (element: Element, edge: number) => element.getBoundingClientRect().top - edge;
+
+// Still where it was taken, so it stays the one to hold by: a view turned and turned back returns to it.
+const stayed = (anchor: Anchor, edge: number) => anchor.element.isConnected && Math.abs(offsetIn(anchor.element, edge) - anchor.offset) < 1;
+
 // Moves the view so the first anchor still there sits where it was. False where none is.
 function holdBy(el: Element, anchors: Anchor[]): boolean {
-  const anchor = anchors.find((candidate) => candidate.turn.isConnected);
+  const anchor = anchors.find((candidate) => candidate.element.isConnected && candidate.element.getClientRects().length > 0);
   if (!anchor) return false;
-  const shift = anchor.turn.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.offset;
+  const shift = anchor.element.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.offset;
   if (shift !== 0) el.scrollTop += shift;
   return true;
 }
 
-type SavedView = CoveredView & { anchors: Anchor[] };
+type SavedView = CoveredView & { anchors: Anchor[]; width: number };
 
-// A held view goes back by its turns, as older ones may have landed above them. One that follows, or
-// whose turns were all replaced, keeps its distance from the end, which a page above leaves alone.
+// A held view goes back by what was in it, as older turns may have landed above. One that follows, or
+// whose anchors were all replaced, keeps its distance from the end, which a page above leaves alone.
 const putBack = (el: Element, view: SavedView) => {
   if (view.follow.following || !holdBy(el, view.anchors)) el.scrollTop = el.scrollHeight - el.clientHeight - view.gap;
 };
@@ -56,9 +85,11 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(FOLLOWING);
   const sends = useRef(pendingCount);
-  // The turns in view, as last laid out. The scroller's height and offset back them up for when
-  // none survives, as a merged first turn does not.
+  // What was in view, as last laid out: the first part that starts there, then the turns. The scroller's
+  // height and offset back them up for when none survives, as a merged first turn does not.
   const placed = useRef<{ anchors: Anchor[]; height: number; top: number } | null>(null);
+  // The view's size as last observed.
+  const size = useRef<ViewSize | null>(null);
   const firstKey = useRef<string | null>(null);
   const jumped = useRef(jumps);
   const [away, setAway] = useState(false);
@@ -90,18 +121,22 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       if (rows[mid].getBoundingClientRect().bottom > edge) high = mid;
       else low = mid + 1;
     }
-    const anchors: Anchor[] = [];
-    for (let index = low; rows && index < rows.length && anchors.length < ANCHORS; index += 1) {
+    const shown: Anchor[] = [];
+    for (let index = low; rows && index < rows.length && shown.length < ANCHORS; index += 1) {
       const offset = rows[index].getBoundingClientRect().top - edge;
       if (offset > view.clientHeight) break;
-      anchors.push({ turn: rows[index], offset });
+      shown.push({ element: rows[index], offset });
     }
-    placed.current = { anchors, height: view.scrollHeight, top: view.scrollTop };
+    const last = placed.current?.anchors[0];
+    if (shown.length > 0) shown.unshift(last && stayed(last, edge) ? last : partIn(shown[0].element, edge));
+    placed.current = { anchors: shown, height: view.scrollHeight, top: view.scrollTop };
   }, []);
 
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el || under.current || restore.current) return;
+    // A scroll that comes with a resize is the browser's own, and the observer puts the view back.
+    if (size.current && resizedFrom(el, size.current)) return;
     const next = scrolled(follow.current, el.scrollTop, fromEnd(el));
     if (next !== follow.current) {
       setFollow(next);
@@ -145,7 +180,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       restore.current = null;
       remember();
       const anchors = placed.current?.anchors ?? [];
-      under.current = { follow: follow.current, gap: fromEnd(el), height: el.clientHeight, messages: messagesHeight, anchors };
+      under.current = { follow: follow.current, gap: fromEnd(el), height: el.clientHeight, width: el.clientWidth, messages: messagesHeight, anchors };
       return;
     }
     const before = under.current;
@@ -155,6 +190,8 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
     const move = uncovered(before, el.clientHeight, messagesHeight);
     // Nothing else reports what changed under the cover.
     if (move === "leave") {
+      // A screen turned under the cover has reflowed around what the view held.
+      if (el.clientWidth !== before.width) holdBy(el, before.anchors);
       setFollow(moved(follow.current, el.scrollTop));
       endRestore(el);
       remember();
@@ -219,12 +256,16 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   }, [pendingCount, setFollow]);
 
   // Content that grows after layout (markdown, math, images), or a view that shrinks as
-  // the composer grows, keeps the end in view while following.
+  // the composer grows, keeps the end in view while following. A view that changes size, as a turned
+  // phone does, otherwise keeps what was at its top there.
   useEffect(() => {
     const el = scroller.current;
     const node = content.current;
     if (!el || !node || typeof ResizeObserver === "undefined") return;
+    size.current = sizeOf(el);
     const observer = new ResizeObserver(() => {
+      const resized = size.current !== null && resizedFrom(el, size.current);
+      size.current = sizeOf(el);
       if (under.current) return;
       const back = restore.current;
       if (back && !arrivedUnder(back, messages.current?.offsetHeight ?? 0)) {
@@ -238,9 +279,13 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
         return;
       }
       restore.current = null;
-      if (follow.current.following) el.scrollTop = el.scrollHeight;
-      // Held short of the end, content arriving below raises "Jump to latest".
-      else if (follow.current.hold) setAway(fromEnd(el) > 1);
+      if (follow.current.following) {
+        el.scrollTop = el.scrollHeight;
+      } else {
+        if (resized && placed.current && holdBy(el, placed.current.anchors)) setFollow(moved(follow.current, el.scrollTop));
+        // Held short of the end, content arriving below raises "Jump to latest".
+        if (follow.current.hold) setAway(fromEnd(el) > 1);
+      }
       remember();
     });
     observer.observe(node);

@@ -18,11 +18,11 @@ interface LazyOverlayOptions {
 // One overlay over the page whose code is fetched on first use: ×, Back, a route change or signing out
 // takes it down, and a second opening while one is under way or showing does nothing.
 export function useLazyOverlay<T>({ onError, onClosed }: LazyOverlayOptions) {
-  const [shown, setShown] = useState<{ value: T; route: string } | null>(null);
+  const [shown, setShown] = useState<{ value: T; route: string | null } | null>(null);
   const layer = useRef<HistoryLayer | null>(null);
   const busy = useRef(false);
   const pathname = usePathname();
-  const route = useRef(pathname);
+  const route = useRef<string | null>(pathname);
   const signedIn = Boolean(useAuth().token);
   const failed = useRef(onError);
   const closed = useRef(onClosed);
@@ -44,7 +44,8 @@ export function useLazyOverlay<T>({ onError, onClosed }: LazyOverlayOptions) {
 
   if (shown && (shown.route !== pathname || !signedIn)) setShown(null);
   useEffect(() => {
-    route.current = pathname;
+    // Null once signed out, so a load in flight opens nothing.
+    route.current = signedIn ? pathname : null;
     busy.current = false;
     closed.current?.();
     // After a route change the current entry is the new route's, and this leaves history alone.

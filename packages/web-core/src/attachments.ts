@@ -1,3 +1,4 @@
+import { hasLanguage } from "./highlight";
 import type { AttachmentSpec, EventRecord } from "./types";
 import { isImagePath } from "./workspace/preview";
 
@@ -29,6 +30,19 @@ export function toolPictureName(spec: AttachmentSpec, openedFile: string): strin
   if (isImagePath(openedFile)) return openedFile;
   const dot = spec.filename.lastIndexOf(".");
   return dot < 0 ? openedFile : `${openedFile}${spec.filename.slice(dot)}`;
+}
+
+// Text whose extension says so without naming a language, and text files known by their whole name.
+const PLAIN_TEXT_EXTENSIONS = new Set(["txt", "log", "csv", "tsv", "jsonl", "ndjson", "env", "cfg", "conf", "out", "output", "err", "lock", "rst", "tex", "proto"]);
+const TEXT_FILE_NAMES = new Set(["dockerfile", "makefile", "readme", "license", ".gitignore"]);
+
+// Whether a file that is not a picture opens as text in place, by its name alone. An SVG is a picture,
+// and a name that is not known here keeps its browser tab.
+export function opensAsText(name: string): boolean {
+  if (isImagePath(name)) return false;
+  const lower = name.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  return TEXT_FILE_NAMES.has(lower) || hasLanguage(lower) || (dot >= 0 && PLAIN_TEXT_EXTENSIONS.has(lower.slice(dot + 1)));
 }
 
 // Human-readable byte size, e.g. "812 B", "2.4 MB".

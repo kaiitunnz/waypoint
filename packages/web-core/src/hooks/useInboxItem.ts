@@ -21,6 +21,8 @@ export interface InboxItemState {
   item: InboxItem | null;
   gone: boolean;
   error: string | null;
+  // How many times the item's socket has opened: what failed to load is tried again after a new one.
+  socketOpens: number;
   // Resolves true once deleted; a failure goes to `onRemoveError`, else `error`.
   remove: () => Promise<boolean>;
 }
@@ -36,6 +38,7 @@ export function useInboxItem({
   const [item, setItem] = useState<InboxItem | null>(null);
   const [gone, setGone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [socketOpens, setSocketOpens] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -87,6 +90,7 @@ export function useInboxItem({
         {
           onOpen: () => {
             attempt = 0;
+            if (active) setSocketOpens((opens) => opens + 1);
           },
           onClose: () => {
             if (!active) return;
@@ -119,5 +123,5 @@ export function useInboxItem({
     [host, token, itemId, onAuthFailure, onRemoveError],
   );
 
-  return { item, gone, error, remove };
+  return { item, gone, error, socketOpens, remove };
 }

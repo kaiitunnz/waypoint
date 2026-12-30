@@ -2200,15 +2200,17 @@ export interface AttachmentPreview {
 }
 
 // A bounded text prefix of a stored attachment, read with the bearer header.
+// `maxBytes` asks for more than the server gives a report card, up to 200,000.
 export async function fetchAttachmentPreview(
   host: string,
   token: string,
   sessionId: string,
   attachmentId: string,
-  opts: { signal?: AbortSignal } = {},
+  opts: { signal?: AbortSignal; maxBytes?: number } = {},
 ): Promise<AttachmentPreview> {
+  const query = opts.maxBytes === undefined ? "" : `?max_bytes=${opts.maxBytes}`;
   const response = await fetch(
-    `${host}/api/sessions/${sessionId}/attachments/${attachmentId}/preview`,
+    `${host}/api/sessions/${sessionId}/attachments/${attachmentId}/preview${query}`,
     {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",

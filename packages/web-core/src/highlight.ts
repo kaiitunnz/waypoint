@@ -74,6 +74,11 @@ function languageForPath(path: string): string | null {
   return EXTENSION_LANGUAGE[name.slice(dot + 1).toLowerCase()] ?? null;
 }
 
+// Whether a file's name says what language it is in.
+export function hasLanguage(path: string): boolean {
+  return languageForPath(path) !== null;
+}
+
 // Resolve a markdown fence info string (the token after the opening ```) to an
 // hljs language name. Many fence tokens are already hljs names (python, go,
 // rust); the rest are the same aliases we map for file extensions (ts, py,

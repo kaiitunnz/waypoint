@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { attachmentSpecsFor, filesSummary, formatFileSize, splitImages, splitToolPictures, toolPictureName, typeTag } from "./attachments";
+import { attachmentSpecsFor, filesSummary, formatFileSize, opensAsText, splitImages, splitToolPictures, toolPictureName, typeTag } from "./attachments";
 import { ev } from "./test-helpers";
 
 describe("attachmentSpecsFor", () => {
@@ -81,5 +81,19 @@ describe("filesSummary", () => {
     expect(filesSummary([{ size: 1024 }])).toBe("1 file · 1.0 KB");
     expect(filesSummary([{ size: 100 }, { size: 100 }])).toBe("2 files · 200 B");
     expect(filesSummary([])).toBe("0 files · 0 B");
+  });
+});
+
+describe("opensAsText", () => {
+  it("knows text by its extension or its whole name", () => {
+    for (const name of ["a.txt", "A.JSON", "run.jsonl", "x.log", "notes.md", "page.html", "m.py", "b.output", "Dockerfile", "README", ".env", ".gitignore"]) {
+      expect(opensAsText(name), name).toBe(true);
+    }
+  });
+
+  it("leaves pictures, PDFs and unknown names as they are", () => {
+    for (const name of ["a.png", "a.svg", "doc.pdf", "w.bin", "a.parquet", "archive.tar.gz", "noext", "a.docx"]) {
+      expect(opensAsText(name), name).toBe(false);
+    }
   });
 });

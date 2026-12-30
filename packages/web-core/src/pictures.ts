@@ -2,7 +2,7 @@
 
 import { attachmentThumbnailUrl, attachmentUrl, type ThumbnailSize } from "./api";
 import type { PendingAttachment } from "./hooks/useAttachments";
-import type { AttachmentSpec } from "./types";
+import type { AttachmentSpec, InboxAttachmentRef } from "./types";
 
 export interface Picture {
   // Stable while the list is shown.
@@ -23,12 +23,15 @@ export interface Picture {
   file?: File;
 }
 
+// What of an attachment's spec it takes to draw it as a picture.
+export type PictureSpec = Pick<AttachmentSpec, "id" | "filename" | "kind" | "width" | "height">;
+
 // The strip cuts a square out of the thumbnail's short side. At 256 that is too small for a wide
 // picture, which one of unknown size may be.
-const stripSize = ({ width, height }: AttachmentSpec): ThumbnailSize => (width && height && width <= 2 * height ? 256 : 640);
+const stripSize = ({ width, height }: PictureSpec): ThumbnailSize => (width && height && width <= 2 * height ? 256 : 640);
 
 export function attachmentPictures(
-  specs: readonly AttachmentSpec[],
+  specs: readonly PictureSpec[],
   host: string,
   token: string,
   sessionId: string,
@@ -43,6 +46,25 @@ export function attachmentPictures(
       width: spec.width,
       height: spec.height,
     }));
+}
+
+// An inbox ref as a picture's spec.
+export function refSpec(ref: InboxAttachmentRef): PictureSpec {
+  return {
+    id: ref.attachment_id,
+    filename: ref.filename ?? ref.attachment_id,
+    kind: ref.kind ?? "file",
+    width: ref.width,
+    height: ref.height,
+  };
+}
+
+// The pictures among inbox refs, each from its own session, in order. `key` tells apart two places
+// that hold one attachment, as two blocks of an item can.
+export function inboxPictures(entries: readonly { key: string; ref: InboxAttachmentRef }[], host: string, token: string): Picture[] {
+  return entries.flatMap(({ key, ref }) =>
+    attachmentPictures([refSpec(ref)], host, token, ref.session_id).map((picture) => ({ ...picture, key })),
+  );
 }
 
 // The message box's pictures, uploaded or not.

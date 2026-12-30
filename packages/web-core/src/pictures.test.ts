@@ -6,6 +6,7 @@ import {
   clampZoom,
   dismisses,
   fitPicture,
+  inboxPictures,
   isDismissDrag,
   isDoubleTap,
   loadedIndexes,
@@ -249,5 +250,45 @@ describe("gestures", () => {
     expect(dismisses(50, 1)).toBe(true);
     expect(dismisses(50, 0.1)).toBe(false);
     expect(dismisses(10, 2)).toBe(false);
+  });
+});
+
+describe("inboxPictures", () => {
+  const ref = (session_id: string, attachment_id: string, kind: "image" | "file" | null = "image") => ({
+    session_id,
+    attachment_id,
+    filename: `${attachment_id}.png`,
+    kind,
+    width: 20,
+    height: 10,
+  });
+
+  it("draws the pictures of several sessions, in order, each from its own", () => {
+    const entries = [
+      { key: "b1", ref: ref("s1", "a") },
+      { key: "b2", ref: ref("s2", "f", "file") },
+      { key: "b3", ref: ref("s2", "c") },
+      { key: "b4", ref: ref("s2", "d", null) },
+    ];
+    const pictures = inboxPictures(entries, "http://h", "t");
+    expect(pictures.map((picture) => picture.key)).toEqual(["b1", "b3"]);
+    expect(pictures.map((picture) => picture.url)).toEqual([
+      "http://h/api/sessions/s1/attachments/a?token=t",
+      "http://h/api/sessions/s2/attachments/c?token=t",
+    ]);
+    expect(pictures[0]).toMatchObject({ name: "a.png", width: 20, height: 10 });
+  });
+
+  it("tells two places that hold one attachment apart", () => {
+    const entries = [
+      { key: "b1", ref: ref("s1", "a") },
+      { key: "b2", ref: ref("s1", "a") },
+    ];
+    expect(inboxPictures(entries, "h", "t").map((picture) => picture.key)).toEqual(["b1", "b2"]);
+  });
+
+  it("names a ref without a filename by its id", () => {
+    const entries = [{ key: "b1", ref: { session_id: "s", attachment_id: "a", kind: "image" as const } }];
+    expect(inboxPictures(entries, "h", "t")[0].name).toBe("a");
   });
 });

@@ -1,0 +1,49 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+
+import { ApiError, fetchAttachmentPreview, isAuthError, type AttachmentPreview } from "../api";
+
+// The most of a text file that shows in place; the server gives no more.
+export const TEXT_VIEW_MAX_BYTES = 200_000;
+
+export type AttachmentText =
+  | { status: "loading" }
+  | { status: "ready"; preview: AttachmentPreview }
+  // The file is no longer there.
+  | { status: "gone" }
+  | { status: "error"; message: string };
+
+interface AttachmentTextOptions {
+  host: string;
+  token: string;
+  sessionId: string;
+  attachmentId: string;
+  // Must be stable.
+  onAuthFailure: () => void;
+}
+
+// The head of a stored text file, read once per mount; `retry` reads it again after an error.
+export function useAttachmentText({ host, token, sessionId, attachmentId, onAuthFailure }: AttachmentTextOptions) {
+  const [state, setState] = useState<AttachmentText>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((count) => count + 1), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setState({ status: "loading" });
+    fetchAttachmentPreview(host, token, sessionId, attachmentId, { maxBytes: TEXT_VIEW_MAX_BYTES, signal: controller.signal })
+      .then((preview) => {
+        if (!controller.signal.aborted) setState({ status: "ready", preview });
+      })
+      .catch((reason) => {
+        if (controller.signal.aborted) return;
+        if (isAuthError(reason)) onAuthFailure();
+        else if (reason instanceof ApiError && reason.status === 404) setState({ status: "gone" });
+        else setState({ status: "error", message: reason instanceof Error ? reason.message : "failed to read the file" });
+      });
+    return () => controller.abort();
+  }, [host, token, sessionId, attachmentId, attempt, onAuthFailure]);
+
+  return { state, retry };
+}

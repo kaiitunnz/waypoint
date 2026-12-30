@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-import type { AssistantAction } from "@waypoint/web-core/assistant";
+import { isAssistantAction, type AssistantAction } from "@waypoint/web-core/assistant";
 import { sessionMenuActions, type AssistantRules, type MenuAction } from "@waypoint/web-core/session/inspectorActions";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
@@ -60,8 +60,9 @@ export function SessionMenu({ session, subtitle, onAction, header, extra = [], a
     label,
     tone,
     run: () => {
-      if (id === "clear" || (assistant && id === "terminate")) assistant?.ask(id);
-      else onAction(id, session);
+      if (assistant && isAssistantAction(id)) assistant.ask(id);
+      // Only the assistant has Clear context.
+      else if (id !== "clear") onAction(id, session);
     },
   });
   const { lead, tail } = sessionMenuActions(session, assistant);

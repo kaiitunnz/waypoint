@@ -10,7 +10,7 @@ import { useToast } from "@/components/ui/Toast";
 import type { AssistantSide } from "./assistantSide";
 
 // Clear context, Terminate and Reconnect, each asked first. Render `dialog` once.
-export function useAssistantActions(assistant: AssistantSide | undefined): { ask: (action: AssistantAction) => void; dialog: ReactNode } {
+export function useAssistantConfirm(assistant: AssistantSide | undefined): { ask: (action: AssistantAction) => void; dialog: ReactNode } {
   const { toast } = useToast();
   const [asking, setAsking] = useState<AssistantAction | null>(null);
   const run = async (action: AssistantAction) => {

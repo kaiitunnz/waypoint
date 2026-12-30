@@ -1,4 +1,5 @@
 import type { SessionRecord } from "../types";
+import { isExitedSession } from "./send";
 
 export type InspectorActionId =
   | "switch"
@@ -55,7 +56,7 @@ export interface AssistantRules {
 export interface InspectorFoot {
   reconnect: InspectorAction | null;
   // The assistant's Clear context.
-  clear?: MenuAction;
+  clear: MenuAction | null;
   // Terminate or Delete; the stopped assistant has neither.
   end: MenuAction | null;
 }
@@ -67,23 +68,23 @@ export interface InspectorActions {
   foot: InspectorFoot | null;
 }
 
-const CLEAR: MenuAction = { id: "clear", label: "Clear context" };
-const RECONNECT: InspectorAction = { id: "reconnect", label: "Reconnect" };
+export const CLEAR_ACTION = { id: "clear", label: "Clear context" } as const satisfies MenuAction;
+export const RECONNECT_ACTION = { id: "reconnect", label: "Reconnect" } as const satisfies InspectorAction;
 const TERMINATE: MenuAction = { id: "terminate", label: "Terminate", tone: "danger" };
 const DELETE: MenuAction = { id: "delete", label: "Delete", tone: "danger" };
+
+// Whether a stopped conversation can be brought back by hand. A session that restarts on the next
+// send (`dormant`) can; the assistant's thread can wherever its agent revives one.
+export function canReconnect(session: Pick<SessionRecord, "status">, dormant: boolean, assistant?: AssistantRules): boolean {
+  return assistant ? isExitedSession(session) && assistant.supportsReattach : dormant;
+}
 
 // Stopping, reviving and replacing the session. The assistant's thread is revived only where its
 // agent can, is never deleted, and can always be replaced.
 function lifecycle(session: Pick<SessionRecord, "status">, dormant: boolean, assistant: AssistantRules | undefined): InspectorFoot {
-  if (!assistant) {
-    return { reconnect: dormant ? RECONNECT : null, end: sessionEndAction(session) === "delete" ? DELETE : TERMINATE };
-  }
-  const stopped = session.status === "exited" || session.status === "error";
-  return {
-    reconnect: stopped && assistant.supportsReattach ? RECONNECT : null,
-    clear: CLEAR,
-    end: session.status === "exited" ? null : TERMINATE,
-  };
+  const reconnect = canReconnect(session, dormant, assistant) ? RECONNECT_ACTION : null;
+  if (!assistant) return { reconnect, clear: null, end: sessionEndAction(session) === "delete" ? DELETE : TERMINATE };
+  return { reconnect, clear: CLEAR_ACTION, end: session.status === "exited" ? null : TERMINATE };
 }
 
 const present = <Action extends InspectorAction>(actions: (Action | null)[]): Action[] => actions.filter((action): action is Action => action !== null);
@@ -103,7 +104,7 @@ export function inspectorActions(options: InspectorActionOptions): InspectorActi
     assistant ? null : session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" },
     { id: "refresh", label: "Refresh" },
     foot.reconnect,
-    foot.clear ?? null,
+    foot.clear,
     foot.end,
   ];
   return { tiles: present(tiles), foot: null };
@@ -117,5 +118,5 @@ export function sessionMenuActions(
   const settings: MenuAction = { id: "settings", label: "Settings…" };
   const pin: MenuAction = session.pinned_at ? { id: "unpin", label: "Unpin" } : { id: "pin", label: "Pin" };
   const { clear, end } = lifecycle(session, false, assistant);
-  return { lead: assistant ? [settings] : [pin, { id: "rename", label: "Rename" }, settings], tail: present([clear ?? null, end]) };
+  return { lead: assistant ? [settings] : [pin, { id: "rename", label: "Rename" }, settings], tail: present([clear, end]) };
 }

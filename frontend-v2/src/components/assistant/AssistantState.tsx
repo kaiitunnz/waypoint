@@ -1,5 +1,6 @@
 "use client";
 
+import { ASSISTANT_MARK } from "@waypoint/web-core/assistant";
 import type { AssistantLoad } from "@waypoint/web-core/assistantStore";
 
 import { ActionChip } from "@/components/ui/ActionChip";
@@ -15,7 +16,7 @@ const EXAMPLE = `assistant:
 function Mark() {
   return (
     <span className={styles.mark} aria-hidden="true">
-      ⁂
+      {ASSISTANT_MARK}
     </span>
   );
 }

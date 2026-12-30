@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inspectorActions, sessionEndAction, sessionMenuActions, type InspectorActionOptions } from "./inspectorActions";
+import { canReconnect, inspectorActions, sessionEndAction, sessionMenuActions, type InspectorActionOptions } from "./inspectorActions";
 
 const options = (overrides: Partial<InspectorActionOptions> = {}): InspectorActionOptions => ({
   surface: "sheet",
@@ -79,7 +79,7 @@ describe("inspectorActions in the side pane", () => {
   });
 
   it("keeps Reconnect and the end action at the foot", () => {
-    expect(pane().foot).toEqual({ reconnect: null, end: { id: "terminate", label: "Terminate", tone: "danger" } });
+    expect(pane().foot).toEqual({ reconnect: null, clear: null, end: { id: "terminate", label: "Terminate", tone: "danger" } });
     expect(pane({ dormant: true }).foot?.reconnect).toEqual({ id: "reconnect", label: "Reconnect" });
     expect(pane({ session: exited }).foot?.end).toEqual({ id: "delete", label: "Delete", tone: "danger" });
   });
@@ -132,5 +132,15 @@ describe("sessionMenuActions for a session", () => {
     expect(live.tail.map((action) => action.id)).toEqual(["terminate"]);
     expect(sessionMenuActions({ status: "exited", pinned_at: "2026-12-01T00:00:00Z" }).lead[0].id).toBe("unpin");
     expect(sessionMenuActions(exited).tail.map((action) => action.id)).toEqual(["delete"]);
+  });
+});
+
+describe("canReconnect", () => {
+  it("follows the send that would restart a session, and the thread the assistant's agent revives", () => {
+    expect(canReconnect({ status: "exited" }, true)).toBe(true);
+    expect(canReconnect({ status: "exited" }, false)).toBe(false);
+    expect(canReconnect({ status: "error" }, false, { supportsReattach: true })).toBe(true);
+    expect(canReconnect({ status: "exited" }, true, { supportsReattach: false })).toBe(false);
+    expect(canReconnect({ status: "idle" }, false, { supportsReattach: true })).toBe(false);
   });
 });

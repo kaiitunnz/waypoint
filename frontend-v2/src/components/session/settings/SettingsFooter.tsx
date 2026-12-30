@@ -1,14 +1,12 @@
 import type { Ref } from "react";
 
+import { ASSISTANT_KEPT } from "@waypoint/web-core/assistant";
 import type { SessionSettingsController } from "@waypoint/web-core/hooks/useSessionSettings";
 
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 
 import styles from "./SettingsFooter.module.css";
-
-// What a replacement leaves behind, in this app's word for a stopped session.
-const REPLACED = "The current conversation is kept as an exited session.";
 
 interface SettingsFooterProps {
   controller: SessionSettingsController;
@@ -20,7 +18,8 @@ interface SettingsFooterProps {
 
 export function SettingsFooter({ controller, onDone, onApply, applyRef }: SettingsFooterProps) {
   const { loading, applying, applyFailure, plan, applyDisabled } = controller;
-  const warnings = plan.kind === "assistant-replace" ? [REPLACED] : plan.warnings;
+  // A replacement's warning is in this app's word for a stopped session.
+  const warnings = plan.kind === "assistant-replace" ? [ASSISTANT_KEPT] : plan.warnings;
   return (
     <div className={styles.footer}>
       {warnings.length > 0 && !loading ? (

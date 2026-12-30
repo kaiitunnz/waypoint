@@ -1,3 +1,5 @@
+import { ASSISTANT_MARK } from "../assistant";
+
 export interface ScreenHeading {
   mark: string;
   title: string;
@@ -17,13 +19,13 @@ export interface ScreenChrome {
   // The New session form starts from this session; without it, from the home's target.
   newSessionFromHere: boolean;
   // The name the unsent text is kept under, or null for the session's own.
-  draftKey: string | null;
+  draftName: string | null;
 }
 
 export function screenChrome(assistant: boolean): ScreenChrome {
   return assistant
-    ? { heading: { mark: "⁂", title: "Assistant" }, rail: false, controlCommands: false, placeholder: "Ask your assistant", newSessionFromHere: false, draftKey: "assistant" }
-    : { heading: null, rail: true, controlCommands: true, placeholder: null, newSessionFromHere: true, draftKey: null };
+    ? { heading: { mark: ASSISTANT_MARK, title: "Assistant" }, rail: false, controlCommands: false, placeholder: "Ask your assistant", newSessionFromHere: false, draftName: "assistant" }
+    : { heading: null, rail: true, controlCommands: true, placeholder: null, newSessionFromHere: true, draftName: null };
 }
 
 // The page a session's own route gives way to: the current assistant has one of its own.

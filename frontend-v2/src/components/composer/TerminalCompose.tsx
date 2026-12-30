@@ -78,7 +78,7 @@ export function TerminalCompose({
     // No transport with a terminal pane to type into runs shell commands.
     shells: false,
     controlCommands: chrome.controlCommands,
-    draftKey: chrome.draftKey,
+    draftName: chrome.draftName,
   });
   const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError } = composerField;
   useComposerSizing(root, field, composerField.text, pointer);

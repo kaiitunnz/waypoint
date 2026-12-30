@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { postAction } from "@waypoint/web-core/api";
-import { assistantThreadIsEmpty, isAssistantAction } from "@waypoint/web-core/assistant";
+import { isAssistantAction, offersStarterPrompts } from "@waypoint/web-core/assistant";
 import { useTerminalPane } from "@waypoint/web-core/hooks/useTerminalPane";
 import {
   fidelityFor,
@@ -25,7 +25,7 @@ import { renderedPaneWidth } from "@waypoint/web-core/paneResize";
 import { pendingPlanApproval, pendingSessionApprovals } from "@waypoint/web-core/session/approvals";
 import { isAgentBusy } from "@waypoint/web-core/session/connection";
 import { draftStore } from "@waypoint/web-core/session/draftStore";
-import { inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
+import { canReconnect, inspectorActions, type InspectorActionId } from "@waypoint/web-core/session/inspectorActions";
 import { assistantRedirect, screenChrome } from "@waypoint/web-core/session/screenChrome";
 import { composerAvailability, isExitedSession } from "@waypoint/web-core/session/send";
 import { deriveTranscript, TRANSCRIPT_DENSITIES, type TranscriptDensity } from "@waypoint/web-core/session/transcriptView";
@@ -79,7 +79,7 @@ import { isWidePaneTab, SidePane, type PaneTab } from "./SidePane";
 import { TerminalKeys } from "./terminal/TerminalKeys";
 import { TerminalView } from "./terminal/TerminalView";
 import { Transcript } from "./Transcript";
-import { useAssistantActions } from "./useAssistantActions";
+import { useAssistantConfirm } from "./useAssistantConfirm";
 import { useQuestionReveal } from "./useQuestionReveal";
 import { useSessionPanels } from "./useSessionPanels";
 import { useStarterSend } from "./useStarterSend";
@@ -112,7 +112,6 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
   const router = useRouter();
   const { host, token } = useShellData();
   const feed = useSessionsData();
-  const assistantActions = useAssistantActions(assistant);
   const switcher = useSwitcher();
   const { toast, dismiss } = useToast();
   const catalog = useBackendCatalog(host, token, null);
@@ -174,17 +173,25 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
   // first one restored; the ref stops a second tap before the next render.
   const [reconnecting, setReconnecting] = useState(false);
   const reconnectingRef = useRef(false);
+  const assistantReattach = assistant?.reattach;
   const reconnect = useCallback(async () => {
     if (reconnectingRef.current) return;
     reconnectingRef.current = true;
     setReconnecting(true);
     try {
-      await reattach(id);
+      await (assistantReattach ? assistantReattach() : reattach(id));
     } finally {
       reconnectingRef.current = false;
       setReconnecting(false);
     }
-  }, [reattach, id]);
+  }, [assistantReattach, reattach, id]);
+  // The assistant's screen asks before it clears, stops or reconnects.
+  const { ask, dialog: assistantDialog } = useAssistantConfirm(assistant && { ...assistant, reattach: reconnect });
+  // Reconnect by hand. A send or an answer revives the assistant without asking, as any session.
+  const reconnectByHand = useCallback(() => {
+    if (assistant) ask("reconnect");
+    else void reconnect();
+  }, [assistant, ask, reconnect]);
 
   // A failed first load fills the page; any later failure is a toast.
   const { error, errorCount } = stream;
@@ -284,14 +291,15 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
   );
 
   const dormant = composerAvailability(session, catalog).dormant;
+  const reconnectable = session !== null && canReconnect(session, dormant, assistant);
   const askController = useAskQuestionState({
     host,
     token,
     sessionId: id,
     snapshot: pendingQuestions,
     events,
-    canReattach: dormant,
-    reattach: reconnect,
+    canReattach: reconnectable,
+    reattach: reconnectByHand,
     onRequestError: reportFailure,
     retry: true,
   });
@@ -317,15 +325,12 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
   const inlineDensity = fullHeader && activeView === "chat" ? <DensityToggle variant="inline" value={density} onChange={setDensity} /> : null;
   const menuDensity = pointer && narrowHeader && activeView === "chat" ? <DensityToggle variant="menu" value={density} onChange={setDensity} /> : null;
   const focus = useSessionFocus({ host, token, sessionId: id, session, onSession: stream.setSession });
-  // The assistant's Reconnect asks first. A send or an answer revives it as it does any session.
-  const canReconnect = assistant ? exited && assistant.supportsReattach : dormant;
-  const reconnectAction = canReconnect
-    ? { busy: reconnecting, run: () => (assistant ? assistantActions.ask("reconnect") : void reconnect()) }
-    : null;
+  const reconnectAction = reconnectable ? { busy: reconnecting, run: reconnectByHand } : null;
   const sendStarter = useStarterSend({ host, token, sessionId: id, session, catalog, onPending: optimistic.add });
-  // With nothing said yet, the assistant offers its starter prompts in place of its launch notes.
+  // The assistant's starter prompts take the place of its launch notes.
   const offerStarters =
-    assistant !== undefined && stream.loaded && !exited && optimistic.pending.length === 0 && assistantThreadIsEmpty(rendered, shown.hasOlder);
+    assistant !== undefined &&
+    offersStarterPrompts(session, { loaded: stream.loaded, events: rendered, hasOlder: shown.hasOlder, pending: optimistic.pending.length });
   const resumeTerminal = async () => {
     try {
       await postAction(host, token, id, "resume");
@@ -432,7 +437,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
     if (surface === "sheet") setSheetOpen(false);
     // The assistant's screen stops, revives and replaces its session by its own calls, asking first.
     if (assistant && isAssistantAction(action)) {
-      assistantActions.ask(action);
+      ask(action);
       return;
     }
     switch (action) {
@@ -525,7 +530,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
         header={menuDensity}
         onAction={(action, target) => (action === "settings" ? openPaneSettings() : onAction(action, target))}
         extra={menus.session}
-        assistant={assistant && { supportsReattach: assistant.supportsReattach, ask: assistantActions.ask }}
+        assistant={assistant && { supportsReattach: assistant.supportsReattach, ask: ask }}
         title={chrome.heading?.title}
       />
     ) : (
@@ -648,7 +653,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
                           />
                         ) : null}
                         {assistant ? (
-                          <AssistantStrip status={session.status} supportsReattach={assistant.supportsReattach} onAction={assistantActions.ask} />
+                          <AssistantStrip status={session.status} supportsReattach={assistant.supportsReattach} onAction={ask} />
                         ) : null}
                       </>
                     ) : null
@@ -735,7 +740,7 @@ export function SessionScreen({ id, initialView, assistant }: SessionScreenProps
             ) : null}
             {panels.mode === "none" ? <WorkspaceSheet open={workspaceSheetOpen} onClose={() => setWorkspaceSheetOpen(false)} /> : null}
             {dialogs}
-            {assistantActions.dialog}
+            {assistantDialog}
             {newSession.launcher}
           </PaneWidthProvider>
         </WorkspaceProvider>

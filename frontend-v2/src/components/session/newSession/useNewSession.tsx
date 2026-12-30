@@ -38,7 +38,7 @@ export function useNewSession(
   session: SessionRecord | null,
   failure: SessionReadFailure,
   fallbackFocus: () => HTMLElement | null,
-  fromSession = true,
+  fromSession: boolean,
 ): { open: () => void; launcher: ReactNode } {
   const { host } = useShellData();
   const { sessions, schedules } = useSessionsData();

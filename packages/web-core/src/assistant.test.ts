@@ -5,11 +5,11 @@ import {
   assistantRowIds,
   assistantSettingsSource,
   assistantStrip,
-  assistantThreadIsEmpty,
   assistantThreadOption,
   canResumeAssistantThread,
   isAssistantAction,
   lifecycleQuestion,
+  offersStarterPrompts,
   replacementQuestion,
   threadTimestamp,
 } from "./assistant";
@@ -45,15 +45,25 @@ describe("the list's view of the assistant", () => {
   });
 });
 
-describe("assistantThreadIsEmpty", () => {
-  it("counts only conversation, not the agent's notes", () => {
-    expect(assistantThreadIsEmpty([], false)).toBe(true);
-    expect(assistantThreadIsEmpty([ev(1, "system_note", "Claude TUI session started")], false)).toBe(true);
-    for (const kind of ["user_input", "agent_output", "tool_call"] as const) expect(assistantThreadIsEmpty([ev(1, kind)], false)).toBe(false);
+describe("offersStarterPrompts", () => {
+  const idle = { status: "idle" } as const;
+  const fresh = { loaded: true, events: [], hasOlder: false, pending: 0 };
+
+  it("offers them over the agent's launch notes, until something is said", () => {
+    expect(offersStarterPrompts(idle, fresh)).toBe(true);
+    expect(offersStarterPrompts(idle, { ...fresh, events: [ev(1, "system_note", "Claude TUI session started")] })).toBe(true);
+    for (const kind of ["user_input", "agent_output", "tool_call"] as const) expect(offersStarterPrompts(idle, { ...fresh, events: [ev(1, kind)] })).toBe(false);
   });
 
-  it("is not empty while an older page is unread", () => {
-    expect(assistantThreadIsEmpty([], true)).toBe(false);
+  it("waits for the transcript, and counts an older page and a message on its way", () => {
+    expect(offersStarterPrompts(idle, { ...fresh, loaded: false })).toBe(false);
+    expect(offersStarterPrompts(idle, { ...fresh, hasOlder: true })).toBe(false);
+    expect(offersStarterPrompts(idle, { ...fresh, pending: 1 })).toBe(false);
+  });
+
+  it("offers none to a stopped assistant", () => {
+    expect(offersStarterPrompts({ status: "exited" }, fresh)).toBe(false);
+    expect(offersStarterPrompts({ status: "error" }, fresh)).toBe(false);
   });
 });
 
@@ -107,9 +117,9 @@ describe("assistantStrip", () => {
   it("shows while the assistant is not running, with Reconnect only where it can revive", () => {
     expect(assistantStrip("idle", true)).toBeNull();
     expect(assistantStrip("running", true)).toBeNull();
-    expect(assistantStrip("exited", true)).toEqual({ label: "Assistant exited", action: "reconnect" });
-    expect(assistantStrip("error", true)).toEqual({ label: "Assistant in error", action: "reconnect" });
-    expect(assistantStrip("exited", false)).toEqual({ label: "Assistant exited", action: "clear" });
+    expect(assistantStrip("exited", true)).toEqual({ label: "Assistant exited", action: { id: "reconnect", label: "Reconnect" } });
+    expect(assistantStrip("error", true)).toEqual({ label: "Assistant in error", action: { id: "reconnect", label: "Reconnect" } });
+    expect(assistantStrip("exited", false)).toEqual({ label: "Assistant exited", action: { id: "clear", label: "Clear context" } });
   });
 });
 

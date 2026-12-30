@@ -27,7 +27,7 @@ interface SessionHeaderProps extends SessionTitleSource {
   density: ReactNode;
   overflow: ReactNode;
   // Takes the title's place.
-  heading?: Heading | null;
+  heading: Heading | null;
 }
 
 interface EditableTitleProps {

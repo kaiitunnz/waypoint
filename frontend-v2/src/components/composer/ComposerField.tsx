@@ -43,7 +43,7 @@ interface FieldOptions {
   // False where `/new` and `/fork` go to the agent as text.
   controlCommands: boolean;
   // The name the unsent text is kept under, or null for the session's own.
-  draftKey: string | null;
+  draftName: string | null;
 }
 
 // A composer's text field with its attachments, completions and mentions. It opens with the
@@ -56,11 +56,11 @@ export function useComposerField({
   mentions: mentionsEnabled,
   shells,
   controlCommands,
-  draftKey,
+  draftName,
 }: FieldOptions) {
   const { host, token } = useShellData();
   const { toast } = useToast();
-  const stored = useSessionDraft(host, sessionId, draftKey ?? sessionId);
+  const stored = useSessionDraft(host, sessionId, draftName ?? sessionId);
   const { draft, setDraft } = stored;
   // Shell mode is the `!` the field starts with, so the unsent draft keeps it. The field shows the
   // command without it.

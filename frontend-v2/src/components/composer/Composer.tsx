@@ -85,7 +85,7 @@ export function Composer({
     mentions: attachmentsEnabled,
     shells,
     controlCommands: chrome.controlCommands,
-    draftKey: chrome.draftKey,
+    draftName: chrome.draftName,
   });
   const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError, shell, shellCommand } = composerField;
 

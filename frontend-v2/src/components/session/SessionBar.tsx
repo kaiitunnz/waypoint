@@ -32,7 +32,7 @@ interface SessionBarProps extends SessionTitleSource {
   view: ReactNode;
   overflow: ReactNode;
   // Takes the title's place.
-  heading?: Heading | null;
+  heading: Heading | null;
 }
 
 interface TitleProps {

@@ -20,6 +20,8 @@ const me = (assistant: AssistantSummary | null): MeResponse => ({ assistant, bac
 const row = (id: string, source: SessionRecord["source"] = "assistant") => ({ id, source });
 const authError = () => new AuthError("signed out");
 
+const settled = () => new Promise((done) => setTimeout(done, 0));
+
 function store(onAuthFailure = vi.fn()) {
   return { store: new AssistantStore("h", "t", onAuthFailure), onAuthFailure };
 }
@@ -183,5 +185,19 @@ describe("listThreads", () => {
     vi.mocked(fetchBackendThreads).mockRejectedValueOnce(authError());
     await expect(assistant.listThreads("codex", null)).rejects.toThrow("signed out");
     expect(onAuthFailure).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a follow-up read that fails", () => {
+  it("is tried again by the next list that says the same", async () => {
+    const { store: assistant } = await loaded("a1");
+    vi.mocked(fetchMe).mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce(me(summary("a2")));
+    assistant.noteLiveSessions([row("a2")]);
+    await settled();
+    expect(assistant.getState()).toMatchObject({ load: "ready", assistant: summary("a1") });
+    assistant.noteLiveSessions([row("a2")]);
+    await settled();
+    expect(assistant.getState().assistant).toEqual(summary("a2"));
+    expect(fetchMe).toHaveBeenCalledTimes(3);
   });
 });

@@ -1,6 +1,6 @@
 // The assistant as one page knows it: what `/api/me` says, the lifecycle calls, and when to read it
 // again. Its session changes under a page on clear, switch and attach, from this window or another.
-import { assistantMoved, assistantRowIds, assistantThreadOption, type AssistantActions, type BackendThreadSummary } from "./assistant";
+import { assistantMoved, assistantRowIds, assistantThreadOption, type AssistantThreadCalls, type BackendThreadSummary } from "./assistant";
 import { attachAssistant, fetchBackendThreads, fetchMe, isAuthError, reattachAssistant, resetAssistant, terminateAssistant } from "./api";
 import type { AssistantAttachRequest, AssistantResetRequest, AssistantSummary, AssistantThreadOption, Backend, BackendDescriptor, SessionRecord } from "./types";
 
@@ -14,7 +14,7 @@ export interface AssistantState {
 
 const INITIAL: AssistantState = { load: "loading", assistant: null, backends: [] };
 
-export class AssistantStore implements AssistantActions {
+export class AssistantStore implements AssistantThreadCalls {
   private state: AssistantState = INITIAL;
   private listeners = new Set<() => void>();
   // The latest read wins.
@@ -67,6 +67,8 @@ export class AssistantStore implements AssistantActions {
         return;
       }
       if (!quiet) this.set({ ...this.state, load: "error" });
+      // What the list disagreed with is still unread, so the next list asks again.
+      else this.followed = "";
     }
   }
 

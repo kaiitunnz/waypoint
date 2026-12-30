@@ -436,6 +436,14 @@ def _notebook_dialog(rows: list[str]) -> str:
             "a b.ipynb",
             {"cell_id": "c1", "edit_mode": "insert", "new_source": "print(1)"},
         ),
+        # A folder name that reads as the change made.
+        (
+            _notebook_dialog(["/srv/notes/old", "Delete me/a.ipynb"]),
+            "NotebookEdit",
+            "notebook_path",
+            "old Delete me/a.ipynb",
+            {"cell_id": "c1", "edit_mode": "insert", "new_source": "print(1)"},
+        ),
         # A literal "…" in a wrapped path is the path's own.
         (
             _read_dialog(["Read(/srv/notes/a", "b…c.py)"]),

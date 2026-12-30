@@ -399,7 +399,7 @@ def _wraps_to(path: str, rows: Sequence[str]) -> bool:
     Unlike ``_spells``, every other space has to be drawn as it is."""
     position = 0
     for index, row in enumerate(rows):
-        if index and path.startswith(" ", position):
+        while index and path.startswith(" ", position):
             position += 1
         if not path.startswith(row, position):
             return False

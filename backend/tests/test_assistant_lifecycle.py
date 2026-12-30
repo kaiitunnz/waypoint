@@ -405,6 +405,30 @@ async def test_a_terminate_sees_a_reconnect_s_hung_stop_through(
     await until(lambda: stored(runtime, "assistant").status == SessionStatus.EXITED)
 
 
+async def test_an_attach_of_a_thread_deleted_meanwhile_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = assistant_runtime(tmp_path, monkeypatch)
+    launches = Launches(runtime, monkeypatch)
+    imported = asyncio.Event()
+    imported.set()
+    stub_import(runtime, monkeypatch, imported)
+
+    reset = asyncio.create_task(runtime.reset_assistant())
+    await settle()
+    attach = asyncio.create_task(
+        runtime.attach_assistant(backend="codex", thread_id="t")
+    )
+    await settle()
+    await runtime.delete("adopted")
+    await launches.finish(1)
+    async with asyncio.timeout(5):
+        await reset
+        await assert_refused(attach, 409, "deleted while it was being attached")
+
+    assert_one_assistant(runtime, "fresh-1", stopped={"assistant"})
+
+
 def restoring_pane_assistant(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[SessionRuntime, asyncio.Event]:

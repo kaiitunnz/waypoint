@@ -2802,9 +2802,13 @@ class SessionRuntime:
             },
             usage=usage,
         )
-        async with self._assistant_lock:
-            # A reset that failed during the import has restarted the setup.
-            await self.assistant_boot.cancel_waiting()
+        # A reset that failed during the import has restarted the setup.
+        async with self._assistant_lock, self.assistant_boot.replacing():
+            if self.storage.get_session(imported.id) is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="the thread was deleted while it was being attached",
+                )
             old_id = self.assistant_session_id
             old = self.storage.get_session(old_id) if old_id is not None else None
             adopted = self.storage.update_session(

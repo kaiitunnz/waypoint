@@ -1299,28 +1299,29 @@ readable by the user alone. A request can hold a command or a file's content.
 The workspace explorer never serves `.waypoint-private`. A launch keeps at most
 16 requests of 2 MiB each. Waypoint removes a request once it replies to it,
 once the input box has stayed empty for about 5 seconds after it, or when the
-pane stops. The box counts only while it is the session's own and nothing over it
-is a request, drawn there or still on its way: a message being typed or just
+pane stops. The box counts only while it is the session's own and nothing over
+it is a request, drawn there or still on its way: a message being typed or just
 cleared, and the agents view (`←`), prove nothing. Nor does the box answer a
 request while the transcript of the thread that asked shows a call of its tool,
-made by then, without a result, or cannot be read; a subagent's, which can record
-a call late, also has to show another message or an interrupt since. A
+made by then, without a result, or cannot be read; a subagent's, which can
+record a call late, also has to show another message or an interrupt since. A
 background subagent's dialog is drawn only once every permission hook has
-finished, so its request can wait with nothing on screen, and it lives on through
-`/clear`, so its request is checked against the conversation it names. Another
-dialog following a request removes nothing. One answered at the terminal, by a
-person's own hook or while no call was named can so stay until the box has next
-been empty for those seconds, longer while its call runs, and until the launch
-ends where its subagent was stopped, and while it stays no other request of its
-tool is confirmed. A main-thread request whose call is not recorded yet can be
-taken as answered by another conversation's input box, and stays unverified.
-While a subagent's request from before a `/clear` waits, no subagent's request is
-verified. The folder is removed when the session is terminated or deleted. A
-request that cannot be read whole is left out together with the rest, until the
-launch ends, and the transcript stands alone, as it does while the folder holds
-16, since an older one may be gone. A `PreToolUse` hook that rewrites a call
-leaves the transcript and the request disagreeing, so a dialog that both fit
-stays unverified.
+finished, so its request can wait with nothing on screen, and it lives on
+through `/clear`, so its request is checked against the conversation it names.
+Another dialog following a request removes nothing. One answered at the
+terminal, by a person's own hook or while no call was named can so stay until
+the box has next been empty for those seconds, longer while its call runs, and
+until the launch ends where its subagent was stopped, and while it stays no
+other request of its tool is confirmed. A main-thread request whose call is not
+recorded yet can be taken as answered by another conversation's input box, and
+stays unverified. While a subagent's request from before a `/clear` waits and
+that subagent has written nothing since, no subagent's request is verified. The
+folder is removed when the session is terminated or deleted. A request that
+cannot be read whole is left out together with the rest, until the launch ends,
+and the transcript stands alone, as it does while the folder holds 16, since an
+older one may be gone. A `PreToolUse` hook that rewrites a call leaves the
+transcript and the request disagreeing, so a dialog that both fit stays
+unverified.
 
 ## The event envelope
 

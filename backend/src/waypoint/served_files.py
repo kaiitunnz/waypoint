@@ -15,7 +15,9 @@ import mimetypes
 import os
 import re
 import secrets
+import tempfile
 import time
+from contextlib import suppress
 from enum import Enum
 from pathlib import Path
 from typing import Self
@@ -153,15 +155,26 @@ class FileKeys:
 
 
 def _load_secret(path: Path) -> bytes:
-    try:
-        secret = path.read_bytes()
-    except FileNotFoundError:
-        secret = b""
-    if len(secret) == _SECRET_BYTES:
-        return secret
-    secret = secrets.token_bytes(_SECRET_BYTES)
+    """The secret ``path`` holds, made there first where it holds none.
+
+    Another process may be making one too, so the one returned is read back.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(secret)
-    return secret
+    while True:
+        try:
+            secret = path.read_bytes()
+        except FileNotFoundError:
+            pass
+        else:
+            if len(secret) == _SECRET_BYTES:
+                return secret
+            path.unlink(missing_ok=True)
+        # ``mkstemp`` makes the file 0600, and a link never replaces one.
+        descriptor, draft = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-")
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(secrets.token_bytes(_SECRET_BYTES))
+            with suppress(FileExistsError):
+                os.link(draft, path)
+        finally:
+            os.unlink(draft)

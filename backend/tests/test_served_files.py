@@ -1,6 +1,7 @@
 """The files the API serves from its own origin, and the keys that open a page."""
 
 import logging
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -174,6 +175,38 @@ def test_keys_outlive_a_restart_and_depend_on_the_secret(tmp_path: Path) -> None
     )
     assert FileKeys(b"x" * 32).check(key, "attachment", "s1", "a") is KeyCheck.INVALID
     assert (tmp_path / "file-key").stat().st_mode & 0o077 == 0
+
+
+def test_a_secret_made_by_another_process_first_is_the_one_signed_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "file-key"
+    link = os.link
+
+    def other_process_first(source: str, target: Path) -> None:
+        path.write_bytes(b"o" * 32)
+        link(source, target)
+
+    monkeypatch.setattr("waypoint.served_files.os.link", other_process_first)
+
+    key = FileKeys.load(path).issue("a")
+
+    assert FileKeys(b"o" * 32).check(key, "a") is KeyCheck.VALID
+    assert os.listdir(tmp_path) == ["file-key"]
+
+
+@pytest.mark.parametrize("held", [b"", b"short"])
+def test_a_secret_cut_short_is_replaced_by_a_private_one(
+    tmp_path: Path, held: bytes
+) -> None:
+    path = tmp_path / "file-key"
+    path.write_bytes(held)
+    path.chmod(0o644)
+
+    keys = FileKeys.load(path)
+
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert FileKeys(path.read_bytes()).check(keys.issue("a"), "a") is KeyCheck.VALID
 
 
 @pytest.mark.parametrize(

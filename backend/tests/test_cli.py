@@ -562,7 +562,7 @@ def test_sessions_list_mine_errors_when_env_unset(
         ["--config", str(_config(tmp_path)), "sessions", "list", "--mine"],
     )
     assert result.exit_code != 0
-    assert "--spawned-by" in result.output
+    assert "--spawned-by" in error_text(result.output)
 
 
 def test_sessions_list_recursive_passes_param(

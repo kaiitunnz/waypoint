@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   SLASH_NEW_FALLBACK,
   commandLabel,
+  commandPool,
   insertTrigger,
   matchControlCommand,
   parseWorkspacePathToken,
@@ -195,5 +196,18 @@ describe("insertTrigger", () => {
     expect(insertTrigger("see ", 4, "/")).toEqual({ draft: "see /", caret: 5 });
     expect(insertTrigger("ab", 1, "@")).toEqual({ draft: "a @ b", caret: 3 });
     expect(insertTrigger("ab", 99, "@")).toEqual({ draft: "ab @", caret: 4 });
+  });
+});
+
+describe("commandPool", () => {
+  const agent = command({ id: "a", dispatch: "backend_command" });
+  const fork = command({ id: "f", name: "fork", dispatch: "frontend_control" });
+
+  it("adds the local /new where control commands act", () => {
+    expect(commandPool([agent], [SLASH_NEW_FALLBACK], true).map((entry) => entry.name)).toEqual(["compact", "new"]);
+  });
+
+  it("offers none of Waypoint's where they go to the agent as text", () => {
+    expect(commandPool([agent, fork, SLASH_NEW_FALLBACK], [SLASH_NEW_FALLBACK], false).map((entry) => entry.name)).toEqual(["compact"]);
   });
 });

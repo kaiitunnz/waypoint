@@ -230,6 +230,8 @@ interface UseCommandCompletionsOptions {
   // Override the local fallback list. Defaults to ``[SLASH_NEW_FALLBACK]``;
   // pass ``[]`` to disable.
   localFallback?: ReadonlyArray<CommandCompletion>;
+  // False where `/new` and `/fork` go to the agent as text, so they are not offered as Waypoint's.
+  controlCommands?: boolean;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -256,6 +258,7 @@ export function useCommandCompletions({
   enabled,
   pathEnabled,
   localFallback = [SLASH_NEW_FALLBACK],
+  controlCommands = true,
   textareaRef,
 }: UseCommandCompletionsOptions): CommandCompletionsState {
   const pathCompletionEnabled = pathEnabled ?? enabled;
@@ -373,10 +376,7 @@ export function useCommandCompletions({
       backendCompletions?.trigger === completionTrigger
         ? backendCompletions.entries
         : [];
-    const pool =
-      completionTrigger === "/"
-        ? mergeLocalFallback(loaded, localFallback)
-        : loaded;
+    const pool = completionTrigger === "/" ? commandPool(loaded, localFallback, controlCommands) : loaded;
     const query = completionHead.slice(completionTrigger.length);
     return rankItems(
       pool,
@@ -394,6 +394,7 @@ export function useCommandCompletions({
     backendCompletions,
     completionHead,
     completionTrigger,
+    controlCommands,
     enabled,
     filteredPage,
     findPage,
@@ -724,6 +725,17 @@ export function wordRangeAt(text: string, pos: number): [number, number] {
   let end = pos;
   while (end < text.length && !/\s/.test(text[end])) end++;
   return [start, end];
+}
+
+// The `/` menu's commands. Without control commands, Waypoint's own are left out, the local
+// fallback among them.
+export function commandPool(
+  backend: ReadonlyArray<CommandCompletion>,
+  fallback: ReadonlyArray<CommandCompletion>,
+  controlCommands: boolean,
+): CommandCompletion[] {
+  if (controlCommands) return mergeLocalFallback(backend, fallback);
+  return backend.filter((entry) => entry.dispatch !== "frontend_control");
 }
 
 function mergeLocalFallback(

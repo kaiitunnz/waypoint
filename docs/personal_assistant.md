@@ -116,6 +116,9 @@ Terminal view, which the server refuses for the assistant.
 
 In **v2**:
 
+- Settings is the side pane's Settings tab. Clear context, Terminate and
+  Reconnect are at the foot of the pane, in the header's ⋯ menu and in the
+  phone's session sheet.
 - Reconnect, and an Apply that replaces the conversation, ask first.
 - While a switch is staged, Account lists the replacement's profiles.
 - While the assistant is stopped, a strip above the composer offers Reconnect,
@@ -123,7 +126,8 @@ In **v2**:
 - For a new conversation on another account of the same agent, change the
   Account and then clear the context.
 - The unsent message stays in the box when the conversation is replaced, and the
-  page follows a replacement made from another window or device.
+  page follows a replacement made from another window or device. Files waiting in
+  the box belong to the old conversation and are not carried over.
 
 In **v1**:
 

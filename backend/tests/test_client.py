@@ -709,6 +709,39 @@ def test_a_name_that_is_not_utf8_is_sent_with_replacement_characters(
     assert 'filename="report\ufffd.txt"'.encode() in bodies[0]
 
 
+def test_a_token_refused_is_replaced_by_the_one_in_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a password, as inside a session, the file the server keeps valid
+    is what signs the CLI in again."""
+    monkeypatch.delenv("WAYPOINT_PASSWORD", raising=False)
+    settings = Settings(data_dir=tmp_path / "data")
+    settings.ensure_dirs()
+    cli_token_path(settings).write_text(VALID_TOKEN, encoding="utf-8")
+    state: dict = {}
+    with _client(settings, state, token="expired") as client:
+        assert client.list_sessions() == [{"id": "s1"}]
+    assert state["logins"] == 0
+
+
+def test_a_download_retries_with_the_fresh_token_in_its_address(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("WAYPOINT_TOKEN", raising=False)
+    settings = _settings(tmp_path)
+    cli_token_path(settings).write_text(VALID_TOKEN, encoding="utf-8")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("token") != VALID_TOKEN:
+            return httpx.Response(401, json={"detail": "invalid token"})
+        return httpx.Response(200, content=b"raw")
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
+    with WaypointClient(settings, token="expired", client=http) as client:
+        content, _ = client.download_attachment("s1", "d" * 32)
+    assert content == b"raw"
+
+
 def test_delete_attachment_and_all(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

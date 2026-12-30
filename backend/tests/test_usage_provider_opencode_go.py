@@ -20,6 +20,7 @@ from test_usage_provider_lumid import (
     _user_ok,
 )
 from waypoint.api import create_app
+from waypoint.credentials import Credentials
 from waypoint.runtime import SessionRuntime
 from waypoint.schemas import (
     SessionRateLimitUsage,
@@ -34,7 +35,6 @@ from waypoint.telemetry.facts import TelemetryFactKind, TelemetryFilter
 from waypoint.telemetry.ingest import TelemetryIngester
 from waypoint.usage_providers.opencode_go import OpenCodeGoUsageProvider
 from waypoint.usage_providers.registry import build_providers
-from waypoint.usage_providers.secrets import UsageProviderSecrets
 from waypoint.usage_providers.service import UsageProviderService
 
 pytestmark = pytest.mark.asyncio
@@ -1138,7 +1138,7 @@ async def test_two_entries_side_by_side(
     )
     monkeypatch.setenv("OCGO_TEST_KEY", "personal_key")
     monkeypatch.setenv("OCGO_TEST_KEY_2", "work_key")
-    secrets = UsageProviderSecrets.capture(settings)
+    secrets = Credentials.capture(settings)
     assert secrets.get("OCGO_TEST_KEY") == "personal_key"
     assert secrets.get("OCGO_TEST_KEY_2") == "work_key"
     built = build_providers(settings, _storage(tmp_path).usage_providers, 5.0, secrets)

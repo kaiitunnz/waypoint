@@ -1,4 +1,6 @@
 import asyncio
+import shutil
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -924,3 +926,42 @@ def test_claude_agents_type_pane_input_and_others_paste() -> None:
     assert ClaudeTtyPlugin().pane_typing_spec() == ClaudeCodePlugin().pane_typing_spec()
     assert not isinstance(CodexPlugin(), PaneTypedInput)
     assert not isinstance(OpenCodePlugin(), PaneTypedInput)
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
+async def test_later_windows_of_a_managed_session_get_no_unset_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def tmux(*args: str) -> None:
+        process = await asyncio.create_subprocess_exec("tmux", *args)
+        assert await process.wait() == 0
+
+    async def environment_of(session: str, folder: Path) -> str:
+        seen = folder / f"{session}.env"
+        await tmux(
+            "new-window", "-t", session, f"env > {seen}.part; mv {seen}.part {seen}"
+        )
+        async with asyncio.timeout(10):
+            while not seen.exists():
+                await asyncio.sleep(0.02)
+        return seen.read_text()
+
+    # A socket path is short, and this server is not the developer's.
+    with tempfile.TemporaryDirectory(prefix="wp-", dir="/tmp") as folder:
+        monkeypatch.setenv("TMUX_TMPDIR", folder)
+        monkeypatch.delenv("TMUX", raising=False)
+        monkeypatch.setenv("WAYPOINT_PASSWORD", "made-up")
+        # A server of the person's own, started while the variable was exported.
+        await tmux("-f", "/dev/null", "new-session", "-d", "-s", "mine", "sleep 60")
+        try:
+            monkeypatch.delenv("WAYPOINT_PASSWORD")
+            adapter = TmuxAdapter(unset_env=("WAYPOINT_PASSWORD", "WAYPOINT_TOKEN"))
+            await adapter.start_managed_session("ours", folder, ["sleep", "60"])
+
+            ours = await environment_of("ours", Path(folder))
+            mine = await environment_of("mine", Path(folder))
+        finally:
+            await tmux("kill-server")
+
+    assert "WAYPOINT_PASSWORD=" not in ours
+    assert "WAYPOINT_PASSWORD=" in mine

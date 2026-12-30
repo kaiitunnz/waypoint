@@ -549,6 +549,10 @@ class Settings(BaseModel):
     def enabled_usage_providers(self) -> list[UsageProviderConfig]:
         return [p for p in self.usage_providers if p.enabled]
 
+    def notification_token_envs(self) -> list[str]:
+        """Every configured channel's ``bot_token_env``, disabled ones included."""
+        return list(dict.fromkeys(c.bot_token_env for c in self.notifications.channels))
+
     def usage_provider_token_envs(self) -> list[str]:
         """Every configured entry's ``token_env`` name, disabled entries included."""
         return list(dict.fromkeys(entry.token_env for entry in self.usage_providers))

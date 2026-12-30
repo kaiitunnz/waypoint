@@ -160,8 +160,16 @@ first, then re-run with `--restart`. See the `waypoint` skill's
 `waypoint serve` writes a token to `<data_dir>/cli-token` (mode `0600`) on
 startup. The CLI resolves auth in order: the `WAYPOINT_TOKEN` env var, that
 token file, then a password login (`WAYPOINT_PASSWORD` or the configured
-password), caching the result back to the file. On the same host the assistant
-needs no secret — it reads the token file.
+password), caching the result back to the file. A running backend keeps the
+file valid, and a token it refuses gives way to the one in the file. On the same
+host the assistant needs no secret — it reads the token file.
+
+Sessions do not inherit `WAYPOINT_PASSWORD`, `WAYPOINT_TOKEN`,
+`WAYPOINT_TELEGRAM_BOT_TOKEN` or a configured `bot_token_env` or `token_env`:
+the backend takes them out of its environment at startup, and a session's CLI
+signs in with the token file. A session's own launch environment can still set
+one. This stops inheritance only: an agent runs as the same user, so it can
+still read `.env`, `waypoint.yaml` and the token file.
 
 ## Security
 

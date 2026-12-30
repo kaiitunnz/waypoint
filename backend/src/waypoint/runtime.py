@@ -93,6 +93,7 @@ from waypoint.backends.transcripts import (
 )
 from waypoint.builtin_completions import waypoint_builtin_completions
 from waypoint.context_watch.service import ContextWatchService
+from waypoint.credentials import Credentials
 from waypoint.git_meta import resolve_git_meta
 from waypoint.held import HeldQueue, UnsentMessageKeptError
 from waypoint.item_streams import ItemStreams
@@ -201,7 +202,6 @@ from waypoint.transports import (
 )
 from waypoint.usage_providers import UsageProviderService, profile_default
 from waypoint.usage_providers.registry import build_providers
-from waypoint.usage_providers.secrets import UsageProviderSecrets
 from waypoint.workspace_preview import read_text_prefix
 
 TMUX_TRANSPORT_ID = "tmux"
@@ -523,11 +523,10 @@ class SessionRuntime:
     ) -> None:
         self.settings = settings
         self.storage = storage
-        # Remove configured usage-provider credentials from the environment
-        # before any agent or probe can inherit it.
-        self._usage_provider_secrets = UsageProviderSecrets.capture(settings)
+        # Before anything is started, so nothing inherits them.
+        self._credentials = Credentials.capture(settings)
         self.attachments = AttachmentStore(settings.attachments_dir)
-        self.tmux = TmuxAdapter()
+        self.tmux = TmuxAdapter(unset_env=self._credentials.names)
         self.normalizer = TerminalNormalizer()
         self.broadcast = BroadcastHub()
         self.ssh_targets = {
@@ -664,6 +663,7 @@ class SessionRuntime:
             NotificationService(
                 settings.notifications,
                 storage,
+                token_source=self._credentials.get,
                 suppression_reason=self._notification_suppression_reason,
             )
             if settings.notifications.enabled
@@ -691,7 +691,7 @@ class SessionRuntime:
                     settings,
                     storage.usage_providers,
                     _USAGE_PROVIDER_HTTP_TIMEOUT,
-                    self._usage_provider_secrets,
+                    self._credentials,
                 ),
                 telemetry_hook=hook,
                 observer=self._project_provider_sessions,
@@ -6463,24 +6463,21 @@ class SessionRuntime:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"backend {backend} has no CLI binary configured",
                 )
-            # A tmux server started before capture keeps its own environment
-            # for new panes; unset provider token names unless the session sets
-            # one explicitly.
-            unset_names = [
-                name
-                for name in self._usage_provider_secrets.names
-                if name not in extra_env
+            # A tmux server started before the credentials were taken keeps its
+            # own environment for new panes: unset their names, unless the
+            # session sets one explicitly. ``env -u NAME KEY=VAL ... cmd`` is
+            # portable across macOS/Linux.
+            env_prefix = [
+                "env",
+                *(
+                    flag
+                    for name in self._credentials.names
+                    if name not in extra_env
+                    for flag in ("-u", name)
+                ),
+                *(f"{k}={v}" for k, v in sorted(extra_env.items())),
             ]
-            if unset_names or extra_env:
-                # ``env -u NAME KEY=VAL ... cmd`` is portable across macOS/Linux
-                # and lets tmux's pane shell exec the CLI with the env vars set.
-                env_prefix = [
-                    "env",
-                    *(flag for name in unset_names for flag in ("-u", name)),
-                    *(f"{k}={v}" for k, v in sorted(extra_env.items())),
-                ]
-                return [*env_prefix, executable, *args]
-            return [executable, *args]
+            return [*env_prefix, executable, *args]
         executable = plugin.remote_executable(launch_target)
         if not executable:
             raise HTTPException(

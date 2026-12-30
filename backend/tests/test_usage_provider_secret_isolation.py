@@ -19,6 +19,9 @@ _LUMID = "CANARY_LUMID"
 _OCGO = "OPENCODE_API_KEY"
 _DISABLED = "CANARY_DISABLED"
 _UNRELATED = "CANARY_UNRELATED"
+# Waypoint's own names, taken whatever is configured.
+_OWN = ("WAYPOINT_PASSWORD", "WAYPOINT_TOKEN", "WAYPOINT_TELEGRAM_BOT_TOKEN")
+_OWN_UNSET = [flag for name in _OWN for flag in ("-u", name)]
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -70,8 +73,8 @@ async def test_startup_takes_every_configured_key_out_of_the_environment(
     # A variable no entry names is left alone.
     assert os.environ[_UNRELATED] == "kept"
 
-    secrets = runtime._usage_provider_secrets
-    assert secrets.names == (_LUMID, _OCGO, _DISABLED)
+    secrets = runtime._credentials
+    assert secrets.names == (*_OWN, _LUMID, _OCGO, _DISABLED)
     assert secrets.get(_LUMID) == "canary-lumid"
     assert secrets.get(_OCGO) == "canary-ocgo"
     assert secrets.get(_DISABLED) == "canary-disabled"
@@ -95,8 +98,9 @@ def test_local_terminal_launch_unsets_keys_even_without_extra_env(
 ) -> None:
     runtime = _configured_runtime(tmp_path, monkeypatch)
     command = runtime._command_for_backend("opencode", ["serve"], launch_env={})
-    assert command[:7] == [
+    assert command[:13] == [
         "env",
+        *_OWN_UNSET,
         "-u",
         _LUMID,
         "-u",
@@ -117,8 +121,7 @@ def test_an_explicit_launch_env_value_still_reaches_the_session(
         launch_env={_OCGO: "human-set"},
     )
     assert command[0] == "env"
-    assert command[1:3] == ["-u", _LUMID]
-    assert command[3:5] == ["-u", _DISABLED]
+    assert command[1:11] == [*_OWN_UNSET, "-u", _LUMID, "-u", _DISABLED]
     assert _OCGO not in command
     assert f"{_OCGO}=human-set" in command
     # The explicit assignment comes after the -u flags and wins.
@@ -142,7 +145,7 @@ def test_local_terminal_launch_unsets_a_configured_key_the_backend_lacks(
     settings.ensure_dirs()
     runtime = SessionRuntime(settings, Storage(settings.database_path))
     command = runtime._command_for_backend("opencode", ["serve"], launch_env={})
-    assert command[:3] == ["env", "-u", "CANARY_ABSENT"]
+    assert command[:9] == ["env", *_OWN_UNSET, "-u", "CANARY_ABSENT"]
     assert command[-1] == "serve"
 
 

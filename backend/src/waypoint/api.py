@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from pydantic import TypeAdapter
 
 from waypoint.asyncio_tasks import cancel_and_wait
-from waypoint.auth import TokenStore, require_token
+from waypoint.auth import TokenStore, ensure_cli_token, require_token
 from waypoint.backends import BackendRegistry
 from waypoint.backends.account_profiles import (
     backend_hosts_account_profiles,
@@ -195,6 +195,9 @@ from waypoint.workspace_preview import (
 )
 
 log = logging.getLogger("waypoint.api")
+
+# How often the server checks the token file the CLI signs in with.
+CLI_TOKEN_CHECK_SECONDS = 30.0
 
 # A picture at an attachment URL never changes: its id is new, or a digest of it.
 _IMMUTABLE = "private, max-age=31536000, immutable"
@@ -364,12 +367,22 @@ class AppContext:
 def create_app(settings: Settings | None = None) -> FastAPI:
     context = AppContext(settings)
 
+    async def keep_cli_token() -> None:
+        while True:
+            try:
+                ensure_cli_token(context.settings, context.tokens)
+            except Exception:
+                log.exception("could not keep the CLI token file")
+            await asyncio.sleep(CLI_TOKEN_CHECK_SECONDS)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await context.runtime.start()
+        token_keeper = asyncio.create_task(keep_cli_token(), name="cli-token")
         try:
             yield
         finally:
+            await cancel_and_wait(token_keeper)
             await context.runtime.stop()
 
     app = FastAPI(title="Waypoint API", lifespan=lifespan)

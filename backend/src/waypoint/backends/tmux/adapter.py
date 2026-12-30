@@ -74,6 +74,10 @@ class TmuxTarget:
 
 
 class TmuxAdapter:
+    def __init__(self, unset_env: Sequence[str] = ()) -> None:
+        # Names a new window of a managed session must not be handed.
+        self._unset_env = tuple(unset_env)
+
     async def start_managed_session(
         self,
         session_name: str,
@@ -90,6 +94,14 @@ class TmuxAdapter:
             cwd,
             command_string,
         )
+        # A server that was already running has its own environment, which a
+        # later window of this session would inherit. ``-r`` leaves the names
+        # out of this session's windows only; the person's own keep them.
+        if self._unset_env:
+            removals: list[str] = []
+            for name in self._unset_env:
+                removals += [";", "set-environment", "-t", session_name, "-r", name]
+            await self._run(*removals[1:])
         # Pin window-size to whatever we explicitly resize to. Default
         # ("latest") tracks the most-recently-attached client's size —
         # we never have a client attached, so tmux can revert the pane

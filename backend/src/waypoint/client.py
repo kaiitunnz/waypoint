@@ -180,12 +180,14 @@ class WaypointClient:
         env_token = os.environ.get("WAYPOINT_TOKEN")
         if env_token:
             return env_token
-        path = cli_token_path(self.settings)
-        if path.exists():
-            cached = path.read_text(encoding="utf-8").strip()
-            if cached:
-                return cached
-        return self._login()
+        return self._cached_token() or self._login()
+
+    def _cached_token(self) -> str | None:
+        try:
+            cached = cli_token_path(self.settings).read_text(encoding="utf-8")
+        except OSError:
+            return None
+        return cached.strip() or None
 
     def _login(self) -> str:
         password = os.environ.get("WAYPOINT_PASSWORD") or self.settings.password
@@ -206,15 +208,36 @@ class WaypointClient:
             pass
         return token
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
-        headers = {"Authorization": f"Bearer {self.token()}"}
+    def _request(
+        self, method: str, path: str, *, query_token: bool = False, **kwargs: Any
+    ) -> httpx.Response:
+        """Call the API signed in. ``query_token`` also puts the token in the
+        address, for a route that reads it there."""
+        params: dict[str, Any] | None = kwargs.pop("params", None)
+
+        def send() -> httpx.Response:
+            token = self.token()
+            return self._client.request(
+                method,
+                path,
+                headers={"Authorization": f"Bearer {token}"},
+                params={**(params or {}), "token": token} if query_token else params,
+                **kwargs,
+            )
+
         try:
-            response = self._client.request(method, path, headers=headers, **kwargs)
-            # A stale cached/env token gets one transparent re-login + retry.
+            response = send()
+            # A token that no longer works gives way to the one in the file,
+            # which the server keeps valid, and then to a login.
+            if response.status_code == httpx.codes.UNAUTHORIZED:
+                cached = self._cached_token()
+                if cached and cached != self._token:
+                    self._token = cached
+                    response = send()
             if response.status_code == httpx.codes.UNAUTHORIZED:
                 self._token = None
-                headers = {"Authorization": f"Bearer {self._login()}"}
-                response = self._client.request(method, path, headers=headers, **kwargs)
+                self._login()
+                response = send()
         except httpx.HTTPError as exc:
             raise WaypointError(f"{method} {path} failed: {exc}") from exc
         if response.status_code >= httpx.codes.BAD_REQUEST:
@@ -584,7 +607,7 @@ class WaypointClient:
         response = self._request(
             "GET",
             f"/api/sessions/{session_id}/attachments/{attachment_id}",
-            params={"token": self.token()},
+            query_token=True,
             # An HTML file answers with its address that holds no token.
             follow_redirects=True,
         )

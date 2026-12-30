@@ -44,6 +44,8 @@ class NotificationService:
         self,
         settings: NotificationSettings,
         storage: Storage,
+        *,
+        token_source: Callable[[str], str],
         suppression_reason: (
             Callable[[NotificationIntent], SuppressionReason | None] | None
         ) = None,
@@ -55,7 +57,7 @@ class NotificationService:
         # a policy change) is retired as ``suppressed`` instead of delivered.
         self._suppression_reason = suppression_reason
         self._channels: dict[str, NotificationChannel] = {
-            channel.id: channel for channel in build_channels(settings)
+            channel.id: channel for channel in build_channels(settings, token_source)
         }
         self._health: dict[str, ChannelHealth] = {}
         self._available: list[str] = []

@@ -1,3 +1,4 @@
+import { defaultTransportFor, type BackendCatalog } from "../backends";
 import type {
   AccountProfile,
   Backend,
@@ -15,6 +16,18 @@ import {
   usageSourceFields,
   type UsageLimitSourceValue,
 } from "../usageLimitSource";
+
+// The interface an assistant replacement starts on: the one staged, else the session's own, else, for
+// another agent, that agent's default.
+export function replacementTransport(
+  session: Pick<SessionRecord, "backend" | "transport">,
+  backend: Backend,
+  staged: string | null,
+  catalog: BackendCatalog | undefined,
+): string {
+  if (staged) return staged;
+  return backend === session.backend ? session.transport : (defaultTransportFor(backend, catalog) ?? session.transport);
+}
 
 // Fields whose draft differs from the session's own.
 export interface SettingsChanged {

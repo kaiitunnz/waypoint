@@ -40,6 +40,7 @@ import type {
 } from "../types";
 import {
   pickModel,
+  replacementTransport,
   settingsApplyDisabled,
   settingsChanged,
   stagedUsageSelection,
@@ -438,12 +439,16 @@ export function useSessionSettings(
     setTransportState(value);
   }, []);
 
-  const setAssistantBackend = useCallback((value: Backend) => {
-    setAssistantBackendState(value);
-    // Switching agent invalidates a staged interface/thread from the old agent.
-    setAssistantTransportState(null);
-    setAssistantThreadIdState(null);
-  }, []);
+  const setAssistantBackend = useCallback(
+    (value: Backend) => {
+      setAssistantBackendState(value);
+      // Switching agent invalidates a staged interface, thread and account from the old agent.
+      setAssistantTransportState(null);
+      setAssistantThreadIdState(null);
+      setAccountProfileId(value === session?.backend ? (session.account_profile_id ?? null) : null);
+    },
+    [session],
+  );
   const setAssistantTransport = useCallback((value: string) => {
     setAssistantTransportState(value);
   }, []);
@@ -748,7 +753,7 @@ export function useSessionSettings(
             usage.carried,
           );
         } else {
-          const targetTransport = assistantTransport ?? session.transport;
+          const targetTransport = replacementTransport(session, targetBackend, assistantTransport, catalog);
           await assistantControls.onSwitchBackend(
             targetBackend,
             targetTransport,

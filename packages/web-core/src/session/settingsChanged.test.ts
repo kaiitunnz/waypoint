@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { buildCatalog } from "../backends";
 import { LUMID_SELECTION, OCGO_SELECTION, USAGE_PROFILES, usageProviders } from "../test-helpers";
-import type { SessionLaunchSettings, SessionRecord } from "../types";
+import type { BackendDescriptor, SessionLaunchSettings, SessionRecord } from "../types";
 import { PLUGIN_SELECTION, type UsageLimitSourceValue } from "../usageLimitSource";
 import {
   pickModel,
+  replacementTransport,
   settingsApplyDisabled,
   settingsChanged,
   stagedUsageSelection,
@@ -225,5 +227,22 @@ describe("usage limit source across a profile switch", () => {
     expect(replaced(on("work", LUMID_SELECTION), "home")).toEqual(PLUGIN_SELECTION);
     expect(replaced(on("work"), "work", "codex")).toEqual(LUMID_SELECTION);
     expect(replaced(on("work"), "work", "claude_code", "thread-1")).toEqual(LUMID_SELECTION);
+  });
+});
+
+describe("replacementTransport", () => {
+  const catalog = buildCatalog([{ id: "codex", default_transport: "codex_app_server", supported_transports: ["codex_app_server", "tmux"] } as unknown as BackendDescriptor]);
+  const current = { backend: "claude_code", transport: "claude_tty" };
+
+  it("takes the staged interface", () => {
+    expect(replacementTransport(current, "codex", "tmux", catalog)).toBe("tmux");
+  });
+
+  it("keeps the session's own for the same agent", () => {
+    expect(replacementTransport(current, "claude_code", null, catalog)).toBe("claude_tty");
+  });
+
+  it("takes another agent's default, not the current interface", () => {
+    expect(replacementTransport(current, "codex", null, catalog)).toBe("codex_app_server");
   });
 });

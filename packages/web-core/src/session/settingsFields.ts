@@ -29,6 +29,10 @@ export interface SettingsFieldGateOptions {
   openedTransport: string;
   permissionModes: readonly BackendPermissionMode[];
   isAssistant: boolean;
+  // Set while an assistant replacement is staged, for a form that shows what the new thread takes:
+  // a profile of its own agent, and no tuning, which the request does not carry. A new agent starts
+  // on its defaults and the same one keeps the thread's.
+  replacement?: { profiles: AccountProfile[] } | null;
 }
 
 export interface SettingsFieldGates {
@@ -46,7 +50,7 @@ export interface SettingsFieldGates {
 }
 
 // Tuning is hidden, not disabled, where its transport cannot apply it, and while an
-// interface switch is staged, which cannot ride the same restart.
+// interface switch is staged, which cannot ride the same restart, or a replacement.
 export function settingsFieldGates(state: SettingsFieldGateState, options: SettingsFieldGateOptions): SettingsFieldGates {
   const {
     caps,
@@ -64,7 +68,7 @@ export function settingsFieldGates(state: SettingsFieldGateState, options: Setti
     launchFieldsDisabledReason,
     session,
   } = state;
-  const { openedTransport, permissionModes, isAssistant } = options;
+  const { openedTransport, permissionModes, isAssistant, replacement } = options;
 
   const selectedModel = findModelOption(models, model);
   const effortOptions = selectedModel
@@ -73,25 +77,28 @@ export function settingsFieldGates(state: SettingsFieldGateState, options: Setti
       ? effortLevels
       : selectedModel.supported_efforts
     : Array.from(new Set(models.flatMap((option) => option.supported_efforts ?? [])));
-  const accountProfiles = launchSettings?.account_profiles ?? [];
+  const accountProfiles = replacement?.profiles ?? launchSettings?.account_profiles ?? [];
+  const tunable = !transportChanged && !replacement;
   // The option for the interface the session has or will have; it drives the restart-scoped gates.
   const activeTransportOption = transportOptions.find((option) => option.id === (transport ?? session?.transport ?? openedTransport));
 
   const showPermission =
-    !transportChanged &&
+    tunable &&
     Boolean(caps?.supports_set_permission_mode_inline || caps?.supports_set_permission_mode_with_restart) &&
     permissionModes.length > 0;
   const showModel =
-    !transportChanged &&
+    tunable &&
     Boolean(caps?.supports_set_model_inline || caps?.supports_set_model_with_restart) &&
     (models.length > 0 || model !== null);
   const showEffort =
-    !transportChanged &&
+    tunable &&
     Boolean(caps?.supports_set_effort_inline || caps?.supports_set_effort_with_restart) &&
     (effortOptions.length > 0 || effort !== null);
   const showAccountProfile =
     accountProfiles.length > 0 &&
-    Boolean(transportChanged ? activeTransportOption?.supports_account_profile_with_restart : launchSettings?.supports_account_profile_with_restart);
+    // A new thread takes its profile at launch, so no restart support is needed.
+    (Boolean(replacement) ||
+      Boolean(transportChanged ? activeTransportOption?.supports_account_profile_with_restart : launchSettings?.supports_account_profile_with_restart));
   const usageSourceVisible = usageProviderOptions.length > 0 || usageSelection.source === "usage_provider";
   const launchFieldsShown = !isAssistant;
   const advancedVisible =

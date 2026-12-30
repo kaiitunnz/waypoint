@@ -5682,6 +5682,9 @@ class SessionRuntime:
         status: SessionStatus | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
+        # Work a session started, such as an import, can end after its delete.
+        if self.storage.get_session(session_id) is None:
+            return
         event_metadata = dict(metadata or {})
         status, awaiting = self.questions.settle_idle(
             session_id, status, event_metadata.get("tool_use_id")

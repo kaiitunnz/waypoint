@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Self
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 from websockets.asyncio.client import connect as ws_connect
@@ -88,14 +88,28 @@ def is_event_envelope(envelope: Mapping[str, Any]) -> bool:
 
 
 def _content_disposition_filename(response: httpx.Response, fallback: str) -> str:
-    """Extract the ``filename`` from a response's Content-Disposition header,
-    falling back to ``fallback`` when it is absent or unparsable."""
+    """The file name a response's Content-Disposition header gives, or
+    ``fallback``. Only a bare name is returned, never a path."""
     header = response.headers.get("content-disposition", "")
     for part in header.split(";"):
-        key, sep, value = part.strip().partition("=")
-        if sep and key.lower() == "filename":
-            return value.strip().strip('"') or fallback
+        key, _, value = part.strip().partition("=")
+        match key.lower():
+            case "filename":
+                name = value.strip().strip('"')
+            # The form a name outside ASCII, or with a space, arrives in.
+            case "filename*" if value.lower().startswith("utf-8''"):
+                name = unquote(value[len("utf-8''") :])
+            case _:
+                continue
+        name = Path(name).name
+        return fallback if name in ("", "..") else name
     return fallback
+
+
+def _upload_name(path: Path) -> str:
+    """The name ``path`` is uploaded under. One that is not UTF-8 gets
+    replacement characters, as a multipart header cannot carry its bytes."""
+    return os.fsencode(path.name).decode("utf-8", "replace")
 
 
 def cli_token_path(settings: Settings) -> Path:
@@ -516,7 +530,10 @@ class WaypointClient:
                 "POST",
                 f"/api/sessions/{session_id}/posted-files",
                 files=[
-                    ("files", (path.name, opened.enter_context(path.open("rb"))))
+                    (
+                        "files",
+                        (_upload_name(path), opened.enter_context(path.open("rb"))),
+                    )
                     for path in paths
                 ],
                 data={"caption": caption} if caption else None,
@@ -544,7 +561,7 @@ class WaypointClient:
             spec: dict[str, Any] = self._request(
                 "POST",
                 f"/api/sessions/{session_id}/attachments",
-                files={"file": (path.name, handle)},
+                files={"file": (_upload_name(path), handle)},
                 data={"pin": "true"} if pin else None,
             ).json()
         return spec

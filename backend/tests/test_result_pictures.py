@@ -688,6 +688,8 @@ async def test_a_history_whose_session_is_deleted_as_it_imports_leaves_nothing(
     monkeypatch.setattr(runtime.tool_pictures, "save", deleting)
 
     assert await runtime.seed_thread_history("s1", read, enabled=True) == 0
+    # The importing plugin ends with its note.
+    await runtime._record_system_event("s1", "Imported stored Claude thread")
     assert _stored(runtime) == []
     assert not (runtime.settings.attachments_dir / "s1").exists()
 

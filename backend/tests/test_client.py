@@ -1,4 +1,5 @@
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -665,6 +666,47 @@ def test_download_attachment_falls_back_to_id_without_header(
         content, filename = client.download_attachment("s1", "d" * 32)
     assert content == b"raw"
     assert filename == "d" * 32
+
+
+def test_download_attachment_reads_a_non_latin_name(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=b"raw",
+            headers={
+                "content-disposition": "inline; filename*=utf-8''..%2F%E0%B8%81%20a.txt"
+            },
+        )
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
+    with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as client:
+        _, filename = client.download_attachment("s1", "d" * 32)
+    assert filename == "\u0e01 a.txt"
+
+
+@pytest.mark.parametrize(
+    "send",
+    [
+        lambda client, path: client.upload_attachment("s1", path),
+        lambda client, path: client.post_files("s1", [path], None),
+    ],
+    ids=["upload", "post-files"],
+)
+def test_a_name_that_is_not_utf8_is_sent_with_replacement_characters(
+    tmp_path: Path, send: Callable[[WaypointClient, Path], object]
+) -> None:
+    path = tmp_path / os.fsdecode(b"report\xe9.txt")
+    path.write_text("x")
+    bodies: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.read())
+        return httpx.Response(200, json={})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test")
+    with WaypointClient(_settings(tmp_path), token=VALID_TOKEN, client=http) as client:
+        send(client, path)
+    assert 'filename="report\ufffd.txt"'.encode() in bodies[0]
 
 
 def test_delete_attachment_and_all(

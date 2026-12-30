@@ -63,9 +63,8 @@ class ServedInbox:
         return page.model_copy(update={"items": items})
 
     async def _read_sizes(self, items: list[InboxItem]) -> _Sizes | None:
-        """The sizes the files give for the picture refs of ``items`` that have
-        none. ``None`` where no ref is without one: only then has nothing been
-        awaited."""
+        """The sizes of the unsized picture refs of ``items``; ``None``, with
+        nothing awaited, where there are none."""
         unsized = [
             (ref.session_id, ref.attachment_id)
             for item in items
@@ -80,7 +79,7 @@ class ServedInbox:
 
 
 def _refs(item: InboxItem) -> Iterator[InboxAttachmentRef]:
-    """The item's refs, the ones it shows before the ones replied with."""
+    """The item's refs, shown ones first, as header reads are bounded."""
     for block in item.blocks:
         if isinstance(block, InboxAttachmentBlock):
             yield block.ref
@@ -98,25 +97,16 @@ def _is_unsized_picture(ref: InboxAttachmentRef) -> bool:
 def _with_sizes(item: InboxItem, sizes: _Sizes) -> InboxItem:
     def sized(ref: InboxAttachmentRef) -> InboxAttachmentRef:
         size = sizes.get((ref.session_id, ref.attachment_id))
-        if size is None or not _is_unsized_picture(ref):
-            return ref
-        return ref.model_copy(update=size._asdict())
+        return ref if size is None else ref.model_copy(update=size._asdict())
 
     def sized_block(block: InboxBlock) -> InboxBlock:
         update: dict[str, Any] = {}
         if isinstance(block, InboxAttachmentBlock):
-            if (ref := sized(block.ref)) is not block.ref:
-                update["ref"] = ref
-        if block.reply is not None:
-            refs = [sized(ref) for ref in block.reply.attachments]
-            if any(
-                new is not old
-                for new, old in zip(refs, block.reply.attachments, strict=True)
-            ):
-                update["reply"] = block.reply.model_copy(update={"attachments": refs})
-        return block.model_copy(update=update) if update else block
+            update["ref"] = sized(block.ref)
+        if (reply := block.reply) is not None:
+            refs = [sized(ref) for ref in reply.attachments]
+            update["reply"] = reply.model_copy(update={"attachments": refs})
+        return block.model_copy(update=update)
 
     blocks = [sized_block(block) for block in item.blocks]
-    if all(new is old for new, old in zip(blocks, item.blocks, strict=True)):
-        return item
     return item.model_copy(update={"blocks": blocks})

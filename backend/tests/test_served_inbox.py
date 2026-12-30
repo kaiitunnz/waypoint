@@ -11,7 +11,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from picture_files import picture
+from picture_files import drop_size, picture
 from waypoint.api import create_app
 from waypoint.attachments import AttachmentStore, PictureSize
 from waypoint.schemas import (
@@ -45,14 +45,6 @@ def _sidecar(app: Any, session_id: str, attachment_id: str) -> Path:
     return root / session_id / f"{attachment_id}.json"
 
 
-def _unsize(app: Any, session_id: str, attachment_id: str) -> None:
-    """Leave the upload as it was stored before pictures were sized."""
-    path = _sidecar(app, session_id, attachment_id)
-    recorded = json.loads(path.read_text())
-    del recorded["width"], recorded["height"]
-    path.write_text(json.dumps(recorded))
-
-
 def _rows(app: Any) -> list[str]:
     storage = app.state.context.runtime.storage
     cursor = storage.connection.execute("SELECT blocks FROM inbox_items ORDER BY id")
@@ -74,6 +66,15 @@ def _size(ref: dict[str, Any]) -> tuple[int | None, int | None]:
     return ref["width"], ref["height"]
 
 
+def _write_blocks(app: Any, item_id: str, blocks: list[dict[str, Any]]) -> None:
+    storage = app.state.context.runtime.storage
+    storage.connection.execute(
+        "UPDATE inbox_items SET blocks = ? WHERE id = ?",
+        (json.dumps(blocks), item_id),
+    )
+    storage.connection.commit()
+
+
 async def _post(client: httpx.AsyncClient, *blocks: dict[str, Any]) -> Any:
     response = await client.post(
         "/api/inbox",
@@ -84,19 +85,14 @@ async def _post(client: httpx.AsyncClient, *blocks: dict[str, Any]) -> Any:
 
 
 async def _old_item(app: Any, client: httpx.AsyncClient, *refs: tuple[str, str]) -> Any:
-    """An item posted before refs carried sizes: its rows and uploads hold none."""
+    """An item whose rows and uploads hold no sizes."""
     item = await _post(client, *(_block(*ref) for ref in refs))
-    storage = app.state.context.runtime.storage
     blocks = item["blocks"]
     for block in blocks:
         del block["ref"]["width"], block["ref"]["height"]
-    storage.connection.execute(
-        "UPDATE inbox_items SET blocks = ? WHERE id = ?",
-        (json.dumps(blocks), item["id"]),
-    )
-    storage.connection.commit()
+    _write_blocks(app, item["id"], blocks)
     for ref in refs:
-        _unsize(app, *ref)
+        drop_size(_sidecar(app, *ref))
     return item
 
 
@@ -134,7 +130,6 @@ async def test_reply_records_sizes(tmp_path: Path) -> None:
 async def test_old_reply_is_served_sized_and_left_as_stored(tmp_path: Path) -> None:
     app, token = _app(tmp_path)
     shot = _save(app, "s1", picture(30, 60))
-    storage = app.state.context.runtime.storage
     async with _client(app, token) as client:
         item = await _post(client, {"type": "markdown", "text": "t"})
         url = f"/api/inbox/{item['id']}"
@@ -147,12 +142,8 @@ async def test_old_reply_is_served_sized_and_left_as_stored(tmp_path: Path) -> N
         blocks = replied.json()["item"]["blocks"]
         (ref,) = blocks[0]["reply"]["attachments"]
         del ref["width"], ref["height"]
-        storage.connection.execute(
-            "UPDATE inbox_items SET blocks = ? WHERE id = ?",
-            (json.dumps(blocks), item["id"]),
-        )
-        storage.connection.commit()
-        _unsize(app, "s1", shot)
+        _write_blocks(app, item["id"], blocks)
+        drop_size(_sidecar(app, "s1", shot))
         before = _rows(app)
         served = (await client.get(url)).json()["item"]
     (ref,) = served["blocks"][0]["reply"]["attachments"]
@@ -205,7 +196,7 @@ def test_socket_frames_are_served_sized(tmp_path: Path) -> None:
             )
         ],
     )
-    _unsize(app, "s1", shot)
+    drop_size(_sidecar(app, "s1", shot))
     with TestClient(app) as client:
         with client.websocket_connect(f"/ws/inbox/{item.id}?token={token}") as ws:
             hydrated = ws.receive_json()
@@ -242,7 +233,7 @@ async def test_reads_are_bounded_across_sessions(
         second = (await client.get(f"/api/inbox/{item['id']}")).json()["item"]
     sizes = [_size(block["ref"]) for block in first["blocks"]]
     assert sizes == [(40, 20), (40, 20), (None, None)]
-    # What the first response read is known, so the next reaches the rest.
+    # The first response recorded what it read, so the second reads the rest.
     assert [_size(block["ref"]) for block in second["blocks"]] == [(40, 20)] * 3
 
 

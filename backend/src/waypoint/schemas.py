@@ -2201,8 +2201,8 @@ class InboxAttachmentRef(BaseModel):
     # in the requester session (pinned) and are stored the same way. The
     # runtime denormalizes ``filename``/``kind``/``width``/``height`` from the
     # resolved spec at write time (post/submit) so the UI renders the ref
-    # without a per-session lookup; all are None for an unresolvable ref. A
-    # stored picture ref without its size is served with it (``served_inbox``).
+    # without a per-session lookup; all are None for an unresolvable ref.
+    # ``served_inbox`` fills in the size of a picture ref stored without one.
     session_id: str
     attachment_id: str
     filename: str | None = None
@@ -2211,8 +2211,8 @@ class InboxAttachmentRef(BaseModel):
     height: int | None = None
 
     def described_by(self, spec: AttachmentSpec | None) -> Self:
-        """The ref as ``spec`` describes it, over whatever the client sent. An
-        attachment that is gone leaves those fields empty."""
+        """The ref with ``spec``'s name, kind and size over whatever the client
+        sent; all None without a spec."""
         return self.model_copy(
             update={
                 "filename": spec.filename if spec else None,

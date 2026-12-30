@@ -4907,9 +4907,9 @@ class SessionRuntime:
         # count (drives the cross-session badge) plus the full item on the
         # per-item stream so a connected ``inbox wait`` resumes. ``wake=False``
         # publishes the refresh without waking the owner (a plain read).
-        # Returns the item as published.
+        # Returns the item as published, or as given where it was deleted meanwhile.
         # Clients apply frames as they come, so nothing may wait between this read
-        # and the frame. An item deleted meanwhile gets none.
+        # and the frame.
         if (current := await self.served_inbox.get(item.id)) is not None:
             item = current
             await self.broadcast.publish(

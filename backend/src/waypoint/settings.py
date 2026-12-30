@@ -327,11 +327,10 @@ class Settings(BaseModel):
     # Hard ceiling on a single uploaded attachment. Defaults to 25 MiB;
     # override with ``WAYPOINT_MAX_UPLOAD_BYTES``.
     max_upload_bytes: int = 25 * 1024 * 1024
-    # Ceiling on the text an attachment-preview response carries where the request
-    # names no ``max_bytes``, as a transcript card's does; a request may name up to
-    # 200 KB. Bounded absolutely (not just by ``max_upload_bytes``) so an operator
-    # cannot turn a transcript card into a multi-megabyte JSON transfer. Override
-    # with ``WAYPOINT_ATTACHMENT_PREVIEW_MAX_BYTES``.
+    # Text an attachment-preview response carries when the request names no
+    # ``max_bytes`` (a request may name up to 200 KB). Bounded absolutely, not only
+    # by ``max_upload_bytes``, so a transcript card cannot become a multi-megabyte
+    # JSON transfer. Override with ``WAYPOINT_ATTACHMENT_PREVIEW_MAX_BYTES``.
     attachment_preview_max_bytes: int = Field(default=64 * 1024, ge=1, le=1024 * 1024)
     # Largest captured text kept in the event itself, which every client
     # receives whether or not the card is expanded. Larger output becomes an

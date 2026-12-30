@@ -1,10 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { ASSISTANT_KEPT } from "../assistant";
+import { buildCatalog } from "../backends";
 import { LUMID_SELECTION, OCGO_SELECTION, USAGE_PROFILES, usageProviders } from "../test-helpers";
-import type { SessionLaunchSettings, SessionRecord } from "../types";
+import type { BackendDescriptor, SessionLaunchSettings, SessionRecord } from "../types";
 import { PLUGIN_SELECTION, type UsageLimitSourceValue } from "../usageLimitSource";
 import {
+  assistantReplacement,
+  sendReplacement,
+  replacementWarning,
   pickModel,
+  replacementTransport,
   settingsApplyDisabled,
   settingsChanged,
   stagedUsageSelection,
@@ -225,5 +231,59 @@ describe("usage limit source across a profile switch", () => {
     expect(replaced(on("work", LUMID_SELECTION), "home")).toEqual(PLUGIN_SELECTION);
     expect(replaced(on("work"), "work", "codex")).toEqual(LUMID_SELECTION);
     expect(replaced(on("work"), "work", "claude_code", "thread-1")).toEqual(LUMID_SELECTION);
+  });
+});
+
+describe("replacementWarning", () => {
+  it("says stopped for v1 and uses v2's sentence for exited", () => {
+    expect(replacementWarning("stopped")).toContain("stopped session");
+    expect(replacementWarning("exited")).toBe(ASSISTANT_KEPT);
+  });
+});
+
+describe("replacementTransport", () => {
+  const catalog = buildCatalog([{ id: "codex", default_transport: "codex_app_server", supported_transports: ["codex_app_server", "tmux"] } as unknown as BackendDescriptor]);
+  const current = { backend: "claude_code", transport: "claude_tty" };
+
+  it("takes the staged interface", () => {
+    expect(replacementTransport(current, "codex", "tmux", catalog)).toBe("tmux");
+  });
+
+  it("keeps the session's own for the same agent", () => {
+    expect(replacementTransport(current, "claude_code", null, catalog)).toBe("claude_tty");
+  });
+
+  it("takes another agent's default, not the current interface", () => {
+    expect(replacementTransport(current, "codex", null, catalog)).toBe("codex_app_server");
+  });
+});
+
+describe("assistantReplacement", () => {
+  const catalog = buildCatalog([{ id: "codex", default_transport: "codex_app_server", supported_transports: ["codex_app_server", "tmux"] } as unknown as BackendDescriptor]);
+  const current = { backend: "claude_code", transport: "claude_tty" };
+  const unpicked = { backend: null, transport: null, threadId: null, accountProfileId: "work" };
+
+  it("starts another agent on that agent's default interface", () => {
+    expect(assistantReplacement(current, { ...unpicked, backend: "codex", accountProfileId: null }, catalog)).toEqual({ backend: "codex", transport: "codex_app_server", threadId: null, accountProfileId: null });
+  });
+
+  it("sends a switch with the new agent, its interface, its account and the usage source", async () => {
+    const controls = { onSwitchBackend: vi.fn(), onAttachThread: vi.fn() };
+    const usage = { usage_limit_source: "plugin" as const };
+    await sendReplacement(controls, assistantReplacement(current, { ...unpicked, backend: "codex", accountProfileId: "cx" }, catalog), usage);
+    expect(controls.onSwitchBackend).toHaveBeenCalledWith("codex", "codex_app_server", "cx", usage);
+    expect(controls.onAttachThread).not.toHaveBeenCalled();
+  });
+
+  it("attaches a staged thread and does not switch", async () => {
+    const controls = { onSwitchBackend: vi.fn(), onAttachThread: vi.fn() };
+    const usage = { usage_limit_source: "plugin" as const };
+    await sendReplacement(controls, assistantReplacement(current, { ...unpicked, threadId: "thread-1" }, catalog), usage);
+    expect(controls.onAttachThread).toHaveBeenCalledWith("claude_code", "thread-1", "work", usage);
+    expect(controls.onSwitchBackend).not.toHaveBeenCalled();
+  });
+
+  it("keeps the agent and interface where only a thread is staged, on the staged account", () => {
+    expect(assistantReplacement(current, { ...unpicked, threadId: "thread-1" }, catalog)).toEqual({ backend: "claude_code", transport: "claude_tty", threadId: "thread-1", accountProfileId: "work" });
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   approvalDecisionsFor,
@@ -36,6 +36,8 @@ interface AttentionStackProps {
   sideQuestionArrivals: number;
   onSession: (session: SessionRecord) => void;
   onRevealQuestion: (toolUseId: string) => void;
+  // The screen's own strip, after the others.
+  strip?: ReactNode;
 }
 
 // What waits on the human, above the composer: an approval, else the plan,
@@ -53,6 +55,7 @@ export function AttentionStack({
   sideQuestionArrivals,
   onSession,
   onRevealQuestion,
+  strip,
 }: AttentionStackProps) {
   const queueHandlers = useQueueHandlers(scheduled);
   const root = useRef<HTMLDivElement>(null);
@@ -95,7 +98,7 @@ export function AttentionStack({
       <QuestionDock questions={questions} onReveal={onRevealQuestion} />
     ) : null;
   const switched = offersSwitchBack(session, catalog);
-  const strips = switched || queue.length > 0 || sideQuestions.items.size > 0;
+  const strips = switched || queue.length > 0 || sideQuestions.items.size > 0 || Boolean(strip);
 
   return (
     <div ref={root} className={styles.stack}>
@@ -110,6 +113,7 @@ export function AttentionStack({
             autoFocus={asides === "opened"}
             onOpenChange={(open) => setAsides(open ? "opened" : "closed")}
           />
+          {strip}
         </div>
       ) : null}
     </div>

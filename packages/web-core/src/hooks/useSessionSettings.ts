@@ -36,9 +36,12 @@ import type {
   SessionTransport,
   TransportSettingsOption,
   UsageProviderOption,
-  UsageSourceFields,
 } from "../types";
 import {
+  assistantReplacement,
+  sendReplacement,
+  type ReplacementCalls,
+  replacementWarning,
   pickModel,
   settingsApplyDisabled,
   settingsChanged,
@@ -48,6 +51,7 @@ import {
   transportStaged,
   type ModelPick,
   type SettingsChanged,
+  type AssistantReplacement,
 } from "../session/settingsChanged";
 import { settingsErrorMessage, shownApplyError } from "../session/settingsFields";
 import { isTurnInFlight } from "../session/tuning";
@@ -90,20 +94,8 @@ export interface SettingsPlan {
 // Agent/interface change and native-thread adoption create a fresh assistant
 // (the reset/attach lifecycle); the modal stages the target and the controller
 // dispatches it here.
-export interface AssistantSettingsControls {
+export interface AssistantSettingsControls extends ReplacementCalls {
   accountProfilesFor: (backend: Backend) => AccountProfile[];
-  onSwitchBackend: (
-    backend: Backend,
-    transport: string,
-    accountProfileId: string | null,
-    usage: UsageSourceFields,
-  ) => Promise<void>;
-  onAttachThread: (
-    backend: Backend,
-    threadId: string,
-    accountProfileId: string | null,
-    usage: UsageSourceFields,
-  ) => Promise<void>;
 }
 
 export function assistantSettingsControls(
@@ -131,6 +123,8 @@ export interface UseSessionSettingsParams {
   // Present only for the Personal Assistant; enables the replacement path.
   isAssistant?: boolean;
   assistantControls?: AssistantSettingsControls;
+  // The app's word for a session that has ended, in the replacement's warning.
+  endedWord?: "stopped" | "exited";
   // Asks the person the restart question when a switch back turns out to need a restart. Without
   // one, it is not restarted. Must be stable.
   confirmRestart?: (question: SwitchBackQuestion) => boolean | Promise<boolean>;
@@ -170,6 +164,8 @@ export interface SessionSettingsController {
   assistantTransport: string | null;
   assistantThreadId: string | null;
   assistantReplacementStaged: boolean;
+  // What Apply starts while a replacement is staged.
+  replacement: AssistantReplacement | null;
 
   // Derived gates.
   dirty: boolean;
@@ -240,6 +236,7 @@ export function useSessionSettings(
     isAssistant,
     assistantControls,
     confirmRestart,
+    endedWord = "stopped",
   } = params;
 
   const [loading, setLoading] = useState(false);
@@ -438,12 +435,26 @@ export function useSessionSettings(
     setTransportState(value);
   }, []);
 
-  const setAssistantBackend = useCallback((value: Backend) => {
-    setAssistantBackendState(value);
-    // Switching agent invalidates a staged interface/thread from the old agent.
-    setAssistantTransportState(null);
-    setAssistantThreadIdState(null);
-  }, []);
+  const setAssistantBackend = useCallback(
+    (value: Backend) => {
+      if (value === (assistantBackend ?? session?.backend)) return;
+      setAssistantBackendState(value);
+      // Switching agent invalidates a staged interface, thread and account from the old agent.
+      setAssistantTransportState(null);
+      setAssistantThreadIdState(null);
+      setAccountProfileId(value === session?.backend ? (session.account_profile_id ?? null) : null);
+    },
+    [session, assistantBackend],
+  );
+  const pickAccountProfile = useCallback(
+    (value: string | null) => {
+      if (value === accountProfileId) return;
+      setAccountProfileId(value);
+      // A thread is listed for one account.
+      setAssistantThreadIdState(null);
+    },
+    [accountProfileId],
+  );
   const setAssistantTransport = useCallback((value: string) => {
     setAssistantTransportState(value);
   }, []);
@@ -483,20 +494,13 @@ export function useSessionSettings(
         (assistantThreadId !== null && assistantThreadId.length > 0)),
   );
   const launchFieldsDisabledReason = useMemo(() => {
-    if (launchFieldsAvailable) {
-      if (assistantReplacementStaged) {
-        return "Advanced launch settings can't be changed while switching the assistant's agent or interface.";
-      }
-      return null;
-    }
-    if (!launchSettings) return null;
+    if (launchFieldsAvailable || !launchSettings) return null;
     if (session?.source === "attached_tmux") {
       return "Waypoint doesn't own this attached tmux process, so its launch settings can't be edited.";
     }
     return `${backend ?? "This backend"} doesn't support restart-applied launch settings.`;
   }, [
     launchFieldsAvailable,
-    assistantReplacementStaged,
     launchSettings,
     session,
     backend,
@@ -533,11 +537,14 @@ export function useSessionSettings(
     return { envSet, envUnset };
   }, [existingEnv, newEnv, hiddenEnvKeys]);
 
-  // The new thread's agent, which may not be the one whose launch settings are loaded.
-  const replacement =
-    assistantReplacementStaged && session
-      ? { backend: assistantBackend ?? session.backend, threadId: assistantThreadId || null }
-      : null;
+  const replacement = useMemo(
+    () =>
+      assistantReplacementStaged && session
+        ? assistantReplacement(session, { backend: assistantBackend, transport: assistantTransport, threadId: assistantThreadId, accountProfileId }, catalog)
+        : null,
+    [assistantReplacementStaged, session, assistantBackend, assistantTransport, assistantThreadId, accountProfileId, catalog],
+  );
+  // The replacement's agent may not be the one whose launch settings are loaded.
   const usageSelection = stagedUsageSelection(
     session,
     usagePick,
@@ -621,9 +628,7 @@ export function useSessionSettings(
   const plan = useMemo<SettingsPlan>(() => {
     const warnings: string[] = [];
     if (assistantReplacementStaged) {
-      warnings.push(
-        "The assistant conversation will be replaced and preserved as a stopped session.",
-      );
+      warnings.push(replacementWarning(endedWord));
       return {
         kind: "assistant-replace",
         restartCount: 0,
@@ -699,6 +704,7 @@ export function useSessionSettings(
     dirty,
     usageLimitSourceChanged,
     usagePick,
+    endedWord,
   ]);
 
   const applyDisabled = settingsApplyDisabled({ loaded, loading, applying, dirty });
@@ -735,27 +741,11 @@ export function useSessionSettings(
       // 2. Assistant replacement takes the place of the launch/tune steps: a
       //    native-thread adoption when a thread is staged, otherwise an
       //    agent/interface switch. Both create a fresh assistant and remount.
-      if (assistantReplacementStaged) {
+      if (replacement) {
         if (!assistantControls) {
           throw new Error("assistant controls unavailable");
         }
-        const targetBackend = assistantBackend ?? session.backend;
-        if (assistantThreadId) {
-          await assistantControls.onAttachThread(
-            targetBackend,
-            assistantThreadId,
-            accountProfileId,
-            usage.carried,
-          );
-        } else {
-          const targetTransport = assistantTransport ?? session.transport;
-          await assistantControls.onSwitchBackend(
-            targetBackend,
-            targetTransport,
-            accountProfileId,
-            usage.carried,
-          );
-        }
+        await sendReplacement(assistantControls, replacement, usage.carried);
         return true;
       }
 
@@ -858,10 +848,8 @@ export function useSessionSettings(
     titleChanged,
     title,
     assistantReplacementStaged,
+    replacement,
     assistantControls,
-    assistantBackend,
-    assistantTransport,
-    assistantThreadId,
     accountProfileId,
     restartLaunchChanged,
     transportChanged,
@@ -918,6 +906,7 @@ export function useSessionSettings(
     assistantTransport,
     assistantThreadId,
     assistantReplacementStaged,
+    replacement,
     dirty,
     changed,
     plan,
@@ -932,7 +921,7 @@ export function useSessionSettings(
     setPermissionMode,
     setModel,
     setEffort,
-    setAccountProfileId,
+    setAccountProfileId: pickAccountProfile,
     setUsageSelection: setUsagePick,
     setArgsText,
     setConfigOverridesText,

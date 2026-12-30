@@ -233,6 +233,8 @@ export interface AssistantSettingsSource {
     accountProfileId: string | null,
     usage?: UsageSourceFields,
   ) => Promise<void> | void;
+  // Whether files wait in the message box, which a replacement leaves behind.
+  filesWaiting?: () => boolean;
   // Lists importable threads for a backend; the caller surfaces discovery failures.
   listThreads: (backend: Backend, accountProfileId: string | null) => Promise<AssistantThreadOption[]>;
 }

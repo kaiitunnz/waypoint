@@ -1,0 +1,16 @@
+.heading {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+}
+
+.mark {
+  flex: none;
+  font-size: var(--f-title);
+  line-height: 1;
+  color: var(--text-strong);
+}

@@ -15,14 +15,16 @@ interface SessionSheetProps extends Omit<InspectorProps, "surface"> {
   standing: SessionStanding;
   // "Claude Code, Opus 5.5".
   agent: string;
+  // Shown in place of the session's title.
+  title?: string;
 }
 
 // The session menu on touch.
-export function SessionSheet({ open, onClose, standing, agent, ...inspector }: SessionSheetProps) {
+export function SessionSheet({ open, onClose, standing, agent, title, ...inspector }: SessionSheetProps) {
   const { session } = inspector;
   const identity = (
     <div className={styles.identity}>
-      <h2 className={styles.title}>{session.title || "Session"}</h2>
+      <h2 className={styles.title}>{title ?? (session.title || "Session")}</h2>
       <SessionStatusLine standing={standing} agent={session.effort ? `${agent}, ${effortLabel(session.effort)}` : agent} className={styles.status} />
     </div>
   );

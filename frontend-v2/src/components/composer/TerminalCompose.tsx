@@ -6,6 +6,8 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { isAuthError } from "@waypoint/web-core/api";
 import { supportsAttachments, type BackendCatalog } from "@waypoint/web-core/backends";
 import { isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
+import type { ComposerHandoff } from "@waypoint/web-core/session/composerHandoff";
+import type { ScreenChrome } from "@waypoint/web-core/session/screenChrome";
 import { isExitedSession } from "@waypoint/web-core/session/send";
 import type { TerminalConnectionState } from "@waypoint/web-core/session/terminalConnection";
 import { submitTerminalMessage } from "@waypoint/web-core/sessionDelivery";
@@ -27,6 +29,8 @@ interface TerminalComposeProps {
   sessionId: string;
   session: SessionRecord | null;
   catalog: BackendCatalog;
+  chrome: ScreenChrome;
+  handoff?: ComposerHandoff;
   connection: TerminalConnectionState | null;
   // Types one whole message into the pane; false when the socket is closed.
   submit: (text: string) => boolean;
@@ -46,6 +50,8 @@ export function TerminalCompose({
   sessionId,
   session,
   catalog,
+  chrome,
+  handoff,
   connection,
   submit,
   refocusPane,
@@ -59,7 +65,8 @@ export function TerminalCompose({
   const { host, token } = useShellData();
   const router = useRouter();
   const pointer = usePointerUI();
-  const [open, setOpen] = useState(false);
+  // Folded, unless the box it replaces had the focus or the person's own clear or switch asks for it.
+  const [open, setOpen] = useState(() => handoff?.wants(sessionId) ?? false);
   const [sending, setSending] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const regionId = useId();
@@ -74,6 +81,9 @@ export function TerminalCompose({
     mentions: open && attachmentsEnabled,
     // No transport with a terminal pane to type into runs shell commands.
     shells: false,
+    controlCommands: chrome.controlCommands,
+    draftName: chrome.draftName,
+    handoff,
   });
   const { draft, setDraft, holdDraft, releaseDraft, field, attachments, completions, reportError } = composerField;
   useComposerSizing(root, field, composerField.text, pointer);
@@ -107,6 +117,7 @@ export function TerminalCompose({
         text: draft,
         attachmentIds,
         sendOverSocket: submit,
+        controlCommands: chrome.controlCommands,
       });
       if (result === "socket-closed") {
         reportError(

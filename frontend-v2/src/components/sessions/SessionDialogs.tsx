@@ -1,7 +1,7 @@
 "use client";
 
 import type { SessionActions } from "@waypoint/web-core/hooks/useSessionActions";
-import type { SessionRecord } from "@waypoint/web-core/types";
+import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { SessionSettingsDialog } from "@/components/session/settings/SessionSettingsDialog";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -45,9 +45,11 @@ interface SessionDialogsProps {
   dialog: HomeDialog | null;
   actions: SessionActions;
   onClose: () => void;
+  // The assistant's side of the settings form, on its screen.
+  assistant?: AssistantSettingsSource;
 }
 
-export function SessionDialogs({ dialog, actions, onClose }: SessionDialogsProps) {
+export function SessionDialogs({ dialog, actions, onClose, assistant }: SessionDialogsProps) {
   if (!dialog) return null;
   if (dialog.kind === "rename") {
     return (
@@ -59,7 +61,7 @@ export function SessionDialogs({ dialog, actions, onClose }: SessionDialogsProps
     );
   }
   if (dialog.kind === "settings") {
-    return <SessionSettingsDialog session={dialog.session} onApplied={actions.recordUpdate} onClose={onClose} />;
+    return <SessionSettingsDialog session={dialog.session} assistant={assistant} onApplied={actions.recordUpdate} onClose={onClose} />;
   }
   const { run, ...text } = confirmation(dialog, actions);
   return <ConfirmDialog open {...text} onConfirm={run} onClose={onClose} />;

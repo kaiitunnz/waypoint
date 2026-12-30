@@ -8,41 +8,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AssistantMark } from "@/components/AssistantMark";
 import { AssistantControls, SessionDetail } from "@/components/SessionDetail";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import {
-  attachAssistant,
-  fetchBackendThreads,
-  fetchMe,
-  isAuthError,
-  reattachAssistant,
-  resetAssistant,
-  terminateAssistant,
-} from "@waypoint/web-core/api";
+import { ASSISTANT_CONFIG_EXAMPLE, assistantSettingsSource } from "@waypoint/web-core/assistant";
 import { buildCatalog, humaniseBackend, transportPresentation } from "@waypoint/web-core/backends";
 import { copyText } from "@waypoint/web-core/clipboard";
 import { useCopied } from "@waypoint/web-core/hooks/use-copied";
+import { useAssistant } from "@waypoint/web-core/hooks/useAssistant";
 import { clearToken, readHost, readToken } from "@waypoint/web-core/store";
 import { useTheme } from "@/lib/theme";
-import {
-  AssistantSummary,
-  Backend,
-  BackendDescriptor,
-  SessionStatus,
-  SessionTransport,
-  UsageSourceFields,
-} from "@waypoint/web-core/types";
-
-type LoadState = "loading" | "ready" | "disabled" | "error";
-
-// Thread summaries differ per backend: claude/codex send ISO datetimes, while
-// opencode sends epoch milliseconds. Normalise to an ISO string the relative-
-// time formatter can parse; return "" when there's no usable timestamp.
-function toIsoTimestamp(value: string | number | null | undefined): string {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    const ms = value < 1e12 ? value * 1000 : value;
-    return new Date(ms).toISOString();
-  }
-  return typeof value === "string" ? value : "";
-}
+import { SessionStatus } from "@waypoint/web-core/types";
 
 const STATUS_LABELS: Record<SessionStatus, string> = {
   starting: "Starting…",
@@ -88,10 +61,6 @@ export default function AssistantPage() {
   const { theme } = useTheme();
   const [host, setHost] = useState("");
   const [token, setToken] = useState("");
-  const [assistant, setAssistant] = useState<AssistantSummary | null>(null);
-  const [backends, setBackends] = useState<BackendDescriptor[]>([]);
-  const [state, setState] = useState<LoadState>("loading");
-  const catalog = useMemo(() => buildCatalog(backends), [backends]);
 
   const handleAuthFailure = useCallback(() => {
     clearToken();
@@ -99,130 +68,40 @@ export default function AssistantPage() {
     router.replace("/");
   }, [router]);
 
-  const load = useCallback(() => {
+  useEffect(() => {
     const currentHost = readHost();
     const currentToken = readToken();
     setHost(currentHost);
     setToken(currentToken);
-    if (!currentHost || !currentToken) {
-      router.replace("/");
-      return () => {};
-    }
-    let active = true;
-    setState("loading");
-    fetchMe(currentHost, currentToken)
-      .then((me) => {
-        if (!active) return;
-        setBackends(me.backends ?? []);
-        if (me.assistant) {
-          setAssistant(me.assistant);
-          setState("ready");
-        } else {
-          setState("disabled");
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        if (isAuthError(err)) {
-          handleAuthFailure();
-          return;
-        }
-        setState("error");
-      });
-    return () => {
-      active = false;
-    };
-  }, [router, handleAuthFailure]);
+    if (!currentHost || !currentToken) router.replace("/");
+  }, [router]);
 
-  useEffect(() => load(), [load]);
-
-  // Run a lifecycle action and adopt the returned summary. Switching backend /
-  // clearing context changes the session id, which remounts SessionDetail via
-  // its key; terminate / reattach keep the id and just refresh the banner.
-  const applyControl = useCallback(
-    async (run: () => Promise<AssistantSummary>) => {
-      try {
-        setAssistant(await run());
-      } catch (err) {
-        if (isAuthError(err)) {
-          handleAuthFailure();
-          return;
-        }
-        // Surface to the composer's lifecycle footer so a failed switch /
-        // terminate / reattach isn't silently dropped.
-        throw err;
-      }
-    },
-    [handleAuthFailure],
-  );
+  // A failed switch, terminate or reattach surfaces in the composer's lifecycle
+  // footer.
+  const {
+    status: state,
+    assistant,
+    backends,
+    reload,
+    reset,
+    attach,
+    terminate,
+    reattach,
+    listThreads,
+  } = useAssistant({ host, token, onAuthFailure: handleAuthFailure });
+  const catalog = useMemo(() => buildCatalog(backends), [backends]);
 
   // Memoised so its identity is stable across renders — the composer keys a
   // thread-fetch effect on it.
   const controls = useMemo<AssistantControls>(
     () => ({
-      backends,
+      ...assistantSettingsSource({ reset, attach, listThreads }, backends, catalog),
       supportsReattach: assistant?.supports_reattach ?? false,
-      accountProfilesFor: (backend: Backend) => catalog.accountProfilesFor(backend),
-      onSwitchBackend: (
-        backend: Backend,
-        transport: SessionTransport,
-        accountProfileId: string | null,
-        usage?: UsageSourceFields,
-      ) =>
-        applyControl(() =>
-          resetAssistant(host, token, {
-            backend,
-            transport,
-            account_profile_id: accountProfileId,
-            ...usage,
-          }),
-        ),
-      onAttachThread: (
-        backend: Backend,
-        threadId: string,
-        accountProfileId: string | null,
-        usage?: UsageSourceFields,
-      ) =>
-        applyControl(() =>
-          attachAssistant(host, token, {
-            backend,
-            thread_id: threadId,
-            account_profile_id: accountProfileId,
-            ...usage,
-          }),
-        ),
-      onClearContext: () => applyControl(() => resetAssistant(host, token, {})),
-      onTerminate: () => applyControl(() => terminateAssistant(host, token)),
-      onReattach: () => applyControl(() => reattachAssistant(host, token)),
-      listThreads: async (backend: Backend, accountProfileId: string | null) => {
-        try {
-          const threads = await fetchBackendThreads<{
-            id: string;
-            title?: string | null;
-            updated_at?: string | number | null;
-            preview?: string | null;
-          }>(host, token, backend, { accountProfileId });
-          return threads.map((thread) => ({
-            id: thread.id,
-            title: thread.title || thread.id,
-            updatedAt: toIsoTimestamp(thread.updated_at),
-            preview: thread.preview ?? null,
-          }));
-        } catch (err) {
-          if (isAuthError(err)) handleAuthFailure();
-          throw err;
-        }
-      },
+      onClearContext: async () => void (await reset({})),
+      onTerminate: async () => void (await terminate()),
+      onReattach: async () => void (await reattach()),
     }),
-    [
-      backends,
-      assistant?.supports_reattach,
-      catalog,
-      host,
-      token,
-      applyControl,
-      handleAuthFailure,
-    ],
+    [assistant?.supports_reattach, backends, catalog, reset, attach, terminate, reattach, listThreads],
   );
 
   return (
@@ -312,10 +191,7 @@ export default function AssistantPage() {
           <details className="assistant-snippet-details">
             <summary>Show config example</summary>
             <pre className="assistant-snippet">
-              <code>{`assistant:
-  backend: claude_code
-  model: opus
-  permission_mode: bypassPermissions`}</code>
+              <code>{ASSISTANT_CONFIG_EXAMPLE}</code>
             </pre>
           </details>
         </section>
@@ -338,7 +214,7 @@ export default function AssistantPage() {
             The backend didn’t respond. Check that Waypoint is running, then
             retry.
           </p>
-          <button type="button" className="primary" onClick={() => load()}>
+          <button type="button" className="primary" onClick={() => void reload()}>
             Retry
           </button>
         </section>

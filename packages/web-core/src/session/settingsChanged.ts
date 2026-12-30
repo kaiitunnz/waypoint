@@ -1,3 +1,5 @@
+import { ASSISTANT_KEPT } from "../assistant";
+import { defaultTransportFor, type BackendCatalog } from "../backends";
 import type {
   AccountProfile,
   Backend,
@@ -15,6 +17,62 @@ import {
   usageSourceFields,
   type UsageLimitSourceValue,
 } from "../usageLimitSource";
+
+export function replacementWarning(endedWord: "stopped" | "exited"): string {
+  return endedWord === "exited"
+    ? ASSISTANT_KEPT
+    : "The assistant conversation will be replaced and preserved as a stopped session.";
+}
+
+// The staged interface, else the session's own for the same agent, else the new agent's default.
+export function replacementTransport(
+  session: Pick<SessionRecord, "backend" | "transport">,
+  backend: Backend,
+  staged: string | null,
+  catalog: BackendCatalog | undefined,
+): string {
+  if (staged) return staged;
+  return backend === session.backend ? session.transport : (defaultTransportFor(backend, catalog) ?? session.transport);
+}
+
+// A staged replacement of the assistant. An adopted thread runs on its own interface, so `transport`
+// applies only without `threadId`.
+export interface AssistantReplacement {
+  backend: Backend;
+  transport: string;
+  threadId: string | null;
+  accountProfileId: string | null;
+}
+
+// The calls that replace the assistant's conversation.
+export interface ReplacementCalls {
+  onSwitchBackend: (backend: Backend, transport: string, accountProfileId: string | null, usage: UsageSourceFields) => Promise<void>;
+  onAttachThread: (backend: Backend, threadId: string, accountProfileId: string | null, usage: UsageSourceFields) => Promise<void>;
+}
+
+// Sends a staged replacement: an adopted thread is attached, anything else starts a new conversation.
+export async function sendReplacement(
+  controls: ReplacementCalls,
+  { backend, transport, threadId, accountProfileId }: AssistantReplacement,
+  usage: UsageSourceFields,
+): Promise<void> {
+  if (threadId) await controls.onAttachThread(backend, threadId, accountProfileId, usage);
+  else await controls.onSwitchBackend(backend, transport, accountProfileId, usage);
+}
+
+export function assistantReplacement(
+  session: Pick<SessionRecord, "backend" | "transport">,
+  picks: { backend: Backend | null; transport: string | null; threadId: string | null; accountProfileId: string | null },
+  catalog: BackendCatalog | undefined,
+): AssistantReplacement {
+  const backend = picks.backend ?? session.backend;
+  return {
+    backend,
+    transport: replacementTransport(session, backend, picks.transport, catalog),
+    threadId: picks.threadId || null,
+    accountProfileId: picks.accountProfileId,
+  };
+}
 
 // Fields whose draft differs from the session's own.
 export interface SettingsChanged {

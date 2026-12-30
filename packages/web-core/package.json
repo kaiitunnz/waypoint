@@ -7,6 +7,8 @@
   "exports": {
     "./activity": "./src/activity.ts",
     "./api": "./src/api.ts",
+    "./assistant": "./src/assistant.ts",
+    "./assistantStore": "./src/assistantStore.ts",
     "./attachments": "./src/attachments.ts",
     "./backendAddress": "./src/backendAddress.ts",
     "./backends": "./src/backends.ts",

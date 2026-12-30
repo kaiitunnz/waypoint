@@ -75,51 +75,73 @@ inspection is unaffected.
 
 ### Controls (assistant page)
 
-The **Session settings** editor (opened from the composer overflow `+` menu)
-is the full editor for the assistant. It stages every safe change and applies
-them in one operation: title, tuning (model / effort / permission mode), account
-profile, and usage limit source. Changes that need a restart resume the same
-singleton; changing the agent, interface, or resuming a thread stages a
-replacement (the reset/attach lifecycle), which carries a chosen usage limit
-source. A single warning states the real restart / interrupt outcome before
-Apply.
+Both apps serve the assistant at `/assistant`, as the session screen of the
+current thread, so the transcript, composer, terminal view, attachments,
+workspace, usage and approvals work as they do for any session.
 
-The **settings popover** (⚙, next to the composer) remains as a quick-tuning
-shortcut. Changing
-the agent, the interface, or picking a thread there stages an inline confirm,
-since each replaces the conversation:
+**Session settings** is the full editor for the assistant. It applies the staged
+changes in one operation: title, tuning (model / effort / permission mode),
+account profile, and usage limit source. A change that needs a restart resumes
+the same singleton. Changing the agent or interface, or resuming a thread,
+replaces it (the reset/attach lifecycle) and carries a chosen usage limit source.
+A warning states any restart or interrupt before Apply.
 
-- **Agent / Interface** — rebuild the assistant on a different coding agent or
-  interface. When the target agent hosts profiles, choose its **New conversation
-  account** for the replacement. The
-  conversation cannot migrate between agents, so this starts a fresh thread at
-  the new agent's default interface, model, effort, and permission mode.
+- **Agent / Interface** — start a fresh thread on a different coding agent or
+  interface. Another agent starts on its default model, effort, and permission
+  mode, and on its default interface unless you pick one. Another interface of
+  the same agent keeps the current model, effort, and permission mode.
 - **Resume thread** — attach the assistant to an existing backend-native thread
-  (one discovered by the chosen agent and New conversation account). The thread
-  is imported as-is over the agent's native interface: it resumes its own
-  conversation and working directory, so the assistant charter — which lives in
-  the managed workspace — does **not** apply, and the **Interface** picker does
-  not. Offered only for agents that support thread discovery and import.
-- **Account** — restart and resume the current assistant conversation under a
-  different named profile. This is the normal running-session account switch;
-  it keeps the same conversation rather than creating a replacement.
+  (one discovered by the chosen agent and account, for an agent that supports
+  thread discovery and import). The thread is imported as-is over the agent's
+  native interface: it resumes its own conversation and working directory, so the
+  assistant charter — which lives in the managed workspace — does **not** apply,
+  and the **Interface** picker does not.
+- **Account** — on its own, restart and resume the current assistant
+  conversation under a different named profile, as for any running session.
 - **Model / effort / permission mode** — applied live to the running thread; no
   context is lost.
 
-The **overflow menu** (⋯) holds the standalone lifecycle actions, mirroring
-where ordinary sessions keep terminate/delete:
+Lifecycle actions (Clear context and Terminate ask first):
 
 - **Clear context** — start a fresh thread on the same agent and interface,
   keeping the live model/effort/permission mode, account profile, and usage
   limit source.
-- **Terminate / Reattach** — stop the thread (keeping it the pinned singleton)
-  and later revive the same conversation. Reattach is offered only when the
-  backend can resume after exit.
+- **Terminate / Reconnect** (**Reattach** in v1) — stop the thread (keeping it
+  the pinned singleton) and later revive the same conversation. Reconnect is
+  offered only when the backend can resume after exit; sending a message also
+  revives such a thread.
 
 Switching agent or interface, attaching a thread, and clearing context all
 replace the current conversation: the previous thread is **demoted to an
 ordinary stopped session** (its transcript is preserved and it becomes
 deletable), never destroyed.
+
+An empty conversation offers starter prompts that send on a tap. `/new` and
+`/fork` typed to the assistant go to the agent as text, except `/new` in v1's
+Terminal view, which the server refuses for the assistant.
+
+In **v2**:
+
+- Settings is the side pane's Settings tab, or Settings in the phone's session
+  sheet. Clear context, Terminate and Reconnect are at the foot of the pane, in
+  the header's ⋯ menu and in the phone's session sheet.
+- Reconnect, and an Apply that replaces the conversation, ask first.
+- While a switch is staged, Account lists the replacement's profiles.
+- While the assistant is stopped, a strip above the composer offers Reconnect,
+  or Clear context where the thread cannot be revived.
+- For a new conversation on another account of the same agent, change the
+  Account and then clear the context.
+- The unsent message stays in the box when the conversation is replaced, and the
+  page follows a replacement made from another window or device. Files waiting in
+  the box belong to the old conversation and are not carried over.
+
+In **v1**:
+
+- Session settings, Clear context and Terminate / Reattach are in the composer's
+  `+` menu.
+- The **settings popover** (⚙, next to the composer) is a quick-tuning shortcut.
+  Changing the agent, the interface or the **New conversation account**, or
+  picking a thread there, asks for an inline confirm.
 
 A terminated assistant survives reattach only within the running deployment; a
 redeploy cannot reattach an exited thread, so it demotes that thread to a normal

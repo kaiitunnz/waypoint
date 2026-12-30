@@ -157,8 +157,10 @@ export function subagentRequestForEvent(event: EventRecord): { prompt: string | 
 
 const carriesBytes = (block: Record<string, unknown>) => "source" in block || "data" in block || "imageUrl" in block;
 
+const blockKind = (block: Record<string, unknown>): string => `[${block.type}]`;
+
 const blockText = (block: Record<string, unknown>): string =>
-  carriesBytes(block) ? `[${block.type}]` : (filledText(block.text) ?? JSON.stringify(block));
+  carriesBytes(block) ? blockKind(block) : (filledText(block.text) ?? JSON.stringify(block));
 
 const blocksOf = (content: unknown[]) =>
   content.flatMap((value) => {
@@ -173,14 +175,16 @@ const standsForPicture = (block: Record<string, unknown>) => block.waypoint_pict
 // none was taken. Each agent keeps a result's blocks in its own place.
 export function textAroundPictures(event: EventRecord): string | null {
   const item = startedItem(event);
-  const lists = [asRecord(event.metadata?.payload)?.content, asRecord(item?.result)?.content, item?.output, item?.contentItems];
-  for (const list of lists) {
+  const claude = asRecord(event.metadata?.payload)?.content;
+  for (const list of [claude, asRecord(item?.result)?.content, item?.output, item?.contentItems]) {
     if (!Array.isArray(list)) continue;
     const blocks = blocksOf(list);
     if (!blocks.some(standsForPicture)) continue;
+    // A Codex block without text may hold a file's bytes at any depth, so only its kind is read.
+    const textless = list === claude ? blockText : blockKind;
     return blocks
       .filter((block) => !standsForPicture(block))
-      .map((block) => (typeof block.text === "string" ? block.text : blockText(block)))
+      .map((block) => (typeof block.text === "string" ? block.text : textless(block)))
       .join("\n");
   }
   return null;

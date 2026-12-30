@@ -774,6 +774,26 @@ describe("describeCall pictures", () => {
     expect(only(call, functionCall)?.reply).toBeNull();
   });
 
+  it("reads a Codex block without text as its kind, keeping a file's bytes out of the output", () => {
+    const call = codexItem("tool_call", "docs:shot", "mcpToolCall", { arguments: {} }, "MCP docs:shot");
+    const resource = { type: "resource", resource: { uri: "file:///a.pdf", mimeType: "application/pdf", blob: "JVBERi0x" } };
+    const mcp = codexItem("tool_result", "docs:shot", "mcpToolCall", { result: { content: [stand, resource] } }, "[image]\n[resource]");
+    expect(only(call, mcp)?.reply).toEqual(output("[resource]"));
+    const inputImage = { type: "input_text", text: "[input_image]", waypoint_picture: true };
+    const inputFile = { type: "input_file", filename: "a.pdf", file_data: "data:application/pdf;base64,JVBERi0x" };
+    const functionCall = codexItem("tool_result", "docs:shot", "functionCallOutput", { output: [inputImage, inputFile] }, "[input_image]\n[input_file]");
+    expect(only(call, functionCall)?.reply).toEqual(output("[input_file]"));
+    const inputText = { type: "inputText", text: "[inputImage]", waypoint_picture: true };
+    const nested = { type: "inputAudio", audio: { data: "UklGR" } };
+    const dynamic = codexItem("tool_result", "docs:shot", "dynamicToolCall", { contentItems: [inputText, nested] }, "docs:shot");
+    expect(only(call, dynamic)?.reply).toEqual(output("[inputAudio]"));
+  });
+
+  it("keeps the text of a Claude block without text, as the backend does", () => {
+    const reference = { type: "tool_reference", tool_name: "mcp__shot__take" };
+    expect(only(claudeCall("mcp__shot__take", {}), claudeResult([stand, reference], "[image]"))?.reply).toEqual(output(JSON.stringify(reference)));
+  });
+
   it("labels a result alone by the text around its pictures", () => {
     const read = ev(3, "tool_result", "Took the screenshot\n[image]", { item_id: "a", tool_name: "Read", payload: { content: [said, stand] } });
     expect(only(read)?.label).toBe("Took the screenshot");

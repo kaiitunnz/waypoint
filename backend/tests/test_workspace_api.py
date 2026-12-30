@@ -227,6 +227,7 @@ async def test_raw_validates_query_token(
         good = await client.get(
             "/api/sessions/s1/workspace/file",
             params={"path": "notes.md", "raw": "1", "token": token},
+            follow_redirects=True,
         )
     assert bad.status_code == 401
     assert good.status_code == 200
@@ -716,7 +717,9 @@ async def test_raw_files_cannot_act_as_pages(
         resp = await client.get(
             "/api/sessions/s1/workspace/file",
             params={"path": name, "raw": "1", "token": token},
+            follow_redirects=True,
         )
+    assert resp.status_code == 200
     assert resp.headers["content-security-policy"] == "sandbox"
     assert resp.headers["x-content-type-options"] == "nosniff"
 

@@ -156,10 +156,10 @@ from waypoint.schemas import (
 )
 from waypoint.served_files import (
     FileKeys,
-    is_page,
-    page_headers,
+    keyed_file_headers,
     redirect_to_key,
     served_file_headers,
+    stays_at_token_address,
 )
 from waypoint.session_search import SearchBudgetExceeded
 from waypoint.settings import Settings, load_settings
@@ -1005,10 +1005,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         spec, path = resolved
         headers = _attachment_headers(spec)
-        if is_page(spec.mime):
+        if not stays_at_token_address(spec.mime):
             if not key:
                 return redirect_to_key({"key": context.file_keys.issue(*file)})
-            headers |= page_headers()
+            headers |= keyed_file_headers(spec.mime)
         return FileResponse(
             path,
             media_type=spec.mime,
@@ -1247,11 +1247,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 mimetypes.guess_type(raw_file.name)[0] or "application/octet-stream"
             )
             headers = served_file_headers(media_type)
-            if is_page(media_type):
+            if not stays_at_token_address(media_type):
                 if not key:
                     file_key = context.file_keys.issue(*file)
                     return redirect_to_key({"path": path, "raw": "1", "key": file_key})
-                headers = page_headers()
+                headers = keyed_file_headers(media_type)
             if isinstance(raw_file.content, Path):
                 return FileResponse(
                     raw_file.content,

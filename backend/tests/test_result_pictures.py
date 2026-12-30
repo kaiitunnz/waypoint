@@ -1094,10 +1094,12 @@ async def test_originals_are_served_with_the_right_headers(tmp_path: Path) -> No
 
     png, vector, html = headers
     assert "immutable" in png["cache-control"]
-    assert {h["content-security-policy"] for h in (png, vector)} == {"sandbox"}
-    # A page is sent on to an address that holds no token.
-    assert html["location"].startswith("?key=") and html["cache-control"] == "no-store"
-    assert {h["x-content-type-options"] for h in (png, vector)} == {"nosniff"}
+    assert png["content-security-policy"] == "sandbox"
+    assert png["x-content-type-options"] == "nosniff"
+    # An SVG and a page are sent on to addresses that hold no token.
+    for sent_on in (vector, html):
+        assert sent_on["location"].startswith("?key=")
+        assert sent_on["cache-control"] == "no-store"
 
 
 @pytest.mark.asyncio

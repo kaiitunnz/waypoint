@@ -1,14 +1,17 @@
 """The files the API serves from its own origin: what keeps each one from
 reaching into Waypoint.
 
-A file's address can carry the token, so nothing in a served file may run or
-read that address. An HTML or XHTML file is the exception: its scripts run, at an
-address that holds a key for that one file in place of the token.
+A file's address can carry the token, and a browser can send the address on from
+anything it renders as markup, script or none. So only a raster image, audio,
+video or a PDF is served at that address. Any other file is sent on to an address
+that holds a key for that one file, where an HTML or XHTML file may run its
+scripts.
 """
 
 import hashlib
 import hmac
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -23,6 +26,9 @@ from fastapi.responses import PlainTextResponse, RedirectResponse
 
 PAGE_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 
+# Python 3.12 knows this type only where the system's table lists it.
+mimetypes.add_type("image/webp", ".webp")
+
 # No ``allow-same-origin``: a page runs in an origin of its own.
 _PAGE_SANDBOX = (
     "sandbox allow-scripts allow-forms allow-modals allow-popups "
@@ -31,17 +37,25 @@ _PAGE_SANDBOX = (
 
 # One audio or video type, whole: a list or a ``+xml`` suffix does not match.
 _PLAYABLE = re.compile(r"(?:audio|video)/[a-z0-9._-]+(?:;[^,]*)?")
+# One raster image type or PDF, whole.
+_PICTURE_OR_PDF = re.compile(
+    r"(?:image/(?:png|apng|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)"
+    r"|application/pdf)(?:;[^,]*)?"
+)
 
 KEY_LIFETIME_SECONDS = 24 * 60 * 60
 _SECRET_BYTES = 32
 
 
-def is_page(media_type: str) -> bool:
-    return media_type.partition(";")[0].strip().lower() in PAGE_TYPES
+def stays_at_token_address(media_type: str) -> bool:
+    """Whether a file of this type is served at an address that holds the token:
+    no browser renders it as markup."""
+    value = media_type.strip().lower()
+    return bool(_PICTURE_OR_PDF.fullmatch(value) or _PLAYABLE.fullmatch(value))
 
 
 def served_file_headers(media_type: str) -> dict[str, str]:
-    """Headers for a file at an address that can hold the token.
+    """Headers for a served file that runs nothing.
 
     Every type but PDF is sandboxed, as a list of script-capable types cannot be
     complete. A PDF viewer does not load in a sandbox.
@@ -59,13 +73,13 @@ def served_file_headers(media_type: str) -> dict[str, str]:
     return headers
 
 
-def page_headers() -> dict[str, str]:
-    """Headers for a page at an address that holds only its file's key."""
-    return {
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": _PAGE_SANDBOX,
-        "Referrer-Policy": "no-referrer",
-    }
+def keyed_file_headers(media_type: str) -> dict[str, str]:
+    """Headers for a file at an address that holds only its key."""
+    headers = served_file_headers(media_type)
+    if media_type.partition(";")[0].strip().lower() in PAGE_TYPES:
+        headers["Content-Security-Policy"] = _PAGE_SANDBOX
+    headers["Referrer-Policy"] = "no-referrer"
+    return headers
 
 
 class KeyCheck(Enum):
@@ -87,7 +101,7 @@ _KEY_REFUSALS = {
 
 
 def redirect_to_key(params: dict[str, str]) -> RedirectResponse:
-    """Send a page's reader on to its address that holds no token."""
+    """Send a file's reader on to its address that holds no token."""
     return RedirectResponse(
         f"?{urlencode(params)}",
         status_code=status.HTTP_303_SEE_OTHER,

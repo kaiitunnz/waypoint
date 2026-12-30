@@ -18,6 +18,7 @@ from waypoint.served_files import (
     FileKeys,
     KeyCheck,
     served_file_headers,
+    stays_at_token_address,
 )
 from waypoint.settings import Settings
 
@@ -182,17 +183,91 @@ def test_a_malformed_key_is_refused(key: str) -> None:
     assert FileKeys(b"x" * 32).check(key, "a") is KeyCheck.INVALID
 
 
-async def test_an_uploaded_file_cannot_act_as_a_page(tmp_path: Path) -> None:
-    app, token = _app(tmp_path)
-    attachment_id = _save(app, "feed", "application/rss+xml")
-
+async def _follow(app: Any, address: str) -> tuple[httpx.Response, httpx.Response]:
+    """The answers at ``address`` and at the address it sends its reader on to."""
     async with _client(app) as client:
-        response = await client.get(
-            f"/api/sessions/s1/attachments/{attachment_id}?token={token}"
-        )
+        first = await client.get(address)
+        if first.status_code != 303:
+            return first, first
+        return first, await client.get(str(first.url.join(first.headers["location"])))
 
-    assert response.headers["content-security-policy"] == "sandbox"
-    assert response.headers["x-content-type-options"] == "nosniff"
+
+def _assert_left_the_token_address(
+    token: str, sent_on: httpx.Response, served: httpx.Response
+) -> None:
+    assert sent_on.status_code == 303
+    assert token not in sent_on.headers["location"]
+    assert sent_on.headers["referrer-policy"] == "no-referrer"
+    assert served.status_code == 200 and served.content == PAGE
+    assert served.headers["content-security-policy"] == "sandbox"
+    assert served.headers["referrer-policy"] == "no-referrer"
+    assert served.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize(
+    "mime",
+    [
+        "image/svg+xml",
+        "text/xml",
+        "application/xml",
+        "application/rss+xml",
+        "text/plain",
+        "text/plain,text/html",
+        "image/png, text/html",
+        "application/x-unknown",
+    ],
+)
+async def test_an_attachment_a_browser_could_render_leaves_the_token_address(
+    tmp_path: Path, mime: str
+) -> None:
+    app, token = _app(tmp_path)
+    address = f"/api/sessions/s1/attachments/{_save(app, 'f', mime)}?token={token}"
+
+    _assert_left_the_token_address(token, *await _follow(app, address))
+
+
+@pytest.mark.parametrize(
+    "name", ["a.svg", "a.xml", "a.xsl", "a.txt", "a.md", "a.unknown-kind"]
+)
+async def test_a_workspace_file_a_browser_could_render_leaves_the_token_address(
+    tmp_path: Path, name: str
+) -> None:
+    app, token = _app(tmp_path)
+    (tmp_path / "ws" / name).write_bytes(PAGE)
+    address = f"/api/sessions/s1/workspace/file?path={name}&raw=1&token={token}"
+
+    _assert_left_the_token_address(token, *await _follow(app, address))
+
+
+@pytest.mark.parametrize(
+    ("name", "mime"),
+    [
+        ("a.png", "image/png"),
+        ("a.jpg", "image/jpeg"),
+        ("a.webp", "image/webp"),
+        ("a.gif", "image/gif"),
+        ("a.pdf", "application/pdf"),
+        ("a.mp4", "video/mp4"),
+    ],
+)
+async def test_a_picture_pdf_or_video_is_served_at_the_token_address(
+    tmp_path: Path, name: str, mime: str
+) -> None:
+    app, token = _app(tmp_path)
+    (tmp_path / "ws" / name).write_bytes(PAGE)
+    attachment = f"/api/sessions/s1/attachments/{_save(app, name, mime)}?"
+    workspace = f"/api/sessions/s1/workspace/file?path={name}&raw=1&"
+
+    for address in (attachment, workspace):
+        first, served = await _follow(app, f"{address}token={token}")
+        assert first is served and served.status_code == 200, address
+
+
+def test_the_token_address_takes_a_type_only_whole() -> None:
+    for mime in ("Image/PNG", "image/png; x=y", "audio/webm;codecs=opus"):
+        assert stays_at_token_address(mime), mime
+    for mime in ("image/svg+xml", "video/x+xml", "image/png, text/html", "png", ""):
+        assert not stays_at_token_address(mime), mime
 
 
 def test_only_an_exact_pdf_type_is_left_unsandboxed() -> None:
@@ -235,9 +310,15 @@ def test_logged_addresses_carry_no_credential() -> None:
     )
 
 
-def test_the_cli_downloads_a_page(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("name", "mime"),
+    [("p.html", "text/html"), ("p.svg", "image/svg+xml"), ("p.txt", "text/plain")],
+)
+def test_the_cli_downloads_a_file_that_leaves_the_token_address(
+    tmp_path: Path, name: str, mime: str
+) -> None:
     app, token = _app(tmp_path)
-    attachment_id = _save(app, "p.html", "text/html")
+    attachment_id = _save(app, name, mime)
     client = WaypointClient(
         app.state.context.settings,
         token=token,
@@ -247,4 +328,4 @@ def test_the_cli_downloads_a_page(tmp_path: Path) -> None:
 
     content, filename = client.download_attachment("s1", attachment_id)
 
-    assert content == PAGE and filename == "p.html"
+    assert content == PAGE and filename == name

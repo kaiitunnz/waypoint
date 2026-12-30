@@ -21,22 +21,24 @@ interface Anchor {
 
 const offsetIn = (element: Element, edge: number) => element.getBoundingClientRect().top - edge;
 
-// The first part of a turn in view that starts in view, or null. A turn may be many screens tall, too
-// coarse to keep a place by while it reflows. Marks and icons come and go, and an empty spacer moves as a
-// reply streams in before it, so none is taken.
-function partIn(turns: Anchor[], view: DOMRect): Anchor | null {
+// The first part of a turn in view that starts where it shows, or null. A turn may be many screens tall,
+// too coarse to keep a place by while it reflows. Marks and icons come and go, and an empty spacer moves as a
+// reply streams in before it, so none is taken. The session bar floats over the view's top padding.
+function partIn(turns: Anchor[], view: Element): Anchor | null {
+  const box = view.getBoundingClientRect();
+  const edge = box.top + (parseFloat(getComputedStyle(view).paddingTop) || 0);
   for (const turn of turns) {
     const parts = document.createTreeWalker(turn.element, NodeFilter.SHOW_ELEMENT, (node) => {
       const part = node as Element;
       if (part.ariaHidden === "true" || (part.childElementCount === 0 && !part.textContent)) return NodeFilter.FILTER_REJECT;
-      const box = part.getBoundingClientRect();
+      const shape = part.getBoundingClientRect();
       // What has no box of its own, and what the top edge cuts, may hold a part that starts in view.
-      if (box.height === 0) return NodeFilter.FILTER_SKIP;
-      if (box.bottom <= view.top || box.top >= view.bottom) return NodeFilter.FILTER_REJECT;
-      return box.top < view.top ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT;
+      if (shape.height === 0) return NodeFilter.FILTER_SKIP;
+      if (shape.bottom <= edge || shape.top >= box.bottom) return NodeFilter.FILTER_REJECT;
+      return shape.top < edge ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT;
     });
     const element = parts.nextNode() as Element | null;
-    if (element) return { element, offset: offsetIn(element, view.top) };
+    if (element) return { element, offset: offsetIn(element, box.top) };
   }
   return null;
 }
@@ -145,7 +147,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
       anchors.push({ element: rows[index], offset });
     }
     const last = placed.current?.part;
-    const part = last && stayed(last, box) ? last : partIn(anchors, box);
+    const part = last && stayed(last, box) ? last : partIn(anchors, view);
     placed.current = { anchors, part, height: view.scrollHeight, top: view.scrollTop };
   }, []);
 

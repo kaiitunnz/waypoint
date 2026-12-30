@@ -157,7 +157,7 @@ Properties of the CLI/protocol itself, the same whichever transport drives it.
 | `supports_terminal_launch_model`, `supports_terminal_launch_effort` | `bool` | Whether `launch_flags` carry the model / the effort, so a terminal (tmux) launch honours the choice; the launch form hides the field when `False`. Default `True`. |
 | `cli_binary` | `str \| None` | Default CLI for local launches and tmux fallback; `None` opts out. Override via `plugin_configs.<id>.local_bin` (local) or `ssh_targets[*].plugin_configs.<id>.remote_bin` (per SSH target). |
 | `config_dir_env_var` | `str \| None` | The env var that scopes the agent's config/account state (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). Non-`None` lets the agent host named account profiles and support restart-and-resume account switching — see [`account_profiles.md`](account_profiles.md). |
-| `shell_session_env_var` | `str \| None` | For an agent whose sessions share one process: the env var its shell tool sets to the agent's own session id (`OPENCODE_SESSION_ID`). `post-files` reads it and asks `GET /api/backends/{id}/shell-sessions/{native_id}` for the Waypoint session, which the plugin answers through `ShellSessionLookup`. |
+| `shell_session_env_var` | `str \| None` | For an agent whose sessions share one process: the env var its shell tool sets to the agent's own session id (`OPENCODE_SESSION_ID`). The CLI reads it and asks `GET /api/backends/{id}/shell-sessions/{native_id}` for the Waypoint session, for every command that defaults to the caller's own session, which the plugin answers through `ShellSessionLookup`. |
 | `target_aliases` | `tuple[str, ...]` | Substrings used to infer this agent from a tmux pane name. |
 | `badges` | `dict[str, str]` | UI palette: `{"glyph": "X", "color": "#34d399"}`. |
 
@@ -1042,9 +1042,10 @@ password Waypoint generates. A 1.x server is refused with an upgrade message.
   with a note when a session is launched with it.
 - The tmux transport passes `--standalone`, so the TUI's tools see the session's
   environment. A custom `--server` argument conflicts with it.
-- Sessions share a server, so its shells have no `WAYPOINT_SESSION_ID`.
-  `post-files` finds the Waypoint session from `OPENCODE_SESSION_ID`, in a
-  subagent's shell too.
+- Sessions share a server, so its shells have no `WAYPOINT_SESSION_ID`. The
+  CLI finds the Waypoint session from `OPENCODE_SESSION_ID`, in a subagent's
+  shell too, for `post-files`, `--mine` and every option that defaults to the
+  caller's session.
 - A local server stops with the backend, including when the backend is killed
   without a clean shutdown (Linux). A server spawn gets the same by passing
   `die_with_parent()` from `waypoint.process_lifetime` as its `preexec_fn`.

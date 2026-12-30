@@ -525,6 +525,45 @@ def _emit(settings: Settings, run: Callable[[WaypointClient], Any]) -> None:
     typer.echo(json.dumps(_run_client(settings, run), indent=2))
 
 
+def _own_session_id() -> str | None:
+    return os.environ.get("WAYPOINT_SESSION_ID") or None
+
+
+def _calling_session(client: WaypointClient) -> str | None:
+    """The session whose shell this command runs in, or ``None`` outside one:
+    ``$WAYPOINT_SESSION_ID``, else the one the agent's own shell variable names,
+    for an agent whose sessions share one process."""
+    if own := _own_session_id():
+        return own
+    for plugin in get_registry().all():
+        name = plugin.capabilities.shell_session_env_var
+        if name and (native_id := os.environ.get(name)):
+            if session_id := client.shell_session(plugin.id, native_id):
+                return session_id
+    return None
+
+
+def _resolve_caller(ctx: typer.Context) -> str | None:
+    return _run_client(_settings_from_ctx(ctx), _calling_session)
+
+
+def _or_calling_session(ctx: typer.Context, value: str | None) -> str | None:
+    """A session option left unset takes the caller's own session."""
+    if value is not None or ctx.resilient_parsing:
+        return value
+    return _resolve_caller(ctx)
+
+
+def _caller_option(*flags: str, help: str | None = None) -> Any:
+    """An option that defaults to the session whose shell runs the command."""
+    return typer.Option(
+        *flags,
+        envvar="WAYPOINT_SESSION_ID",
+        callback=_or_calling_session,
+        help=help,
+    )
+
+
 def _parse_answers(raw: str | None) -> list[dict[str, Any]] | None:
     if raw is None:
         return None
@@ -1201,7 +1240,7 @@ async def _follow_events_fleet(
     try:
         with WaypointClient(settings) as client:
             extra_ids: list[str] = []
-            my_id = os.environ.get("WAYPOINT_SESSION_ID") if mine else None
+            my_id = await asyncio.to_thread(_calling_session, client) if mine else None
             for parent in filter(None, (spawned_by, my_id)):
                 children = await asyncio.to_thread(
                     client.list_sessions, spawned_by=parent
@@ -1377,7 +1416,7 @@ def sessions_list(
 ) -> None:
     """List all sessions."""
     if mine:
-        spawned_by = os.environ.get("WAYPOINT_SESSION_ID")
+        spawned_by = _resolve_caller(ctx)
         if not spawned_by:
             raise typer.BadParameter(
                 "$WAYPOINT_SESSION_ID is not set; cannot use --mine",
@@ -1883,11 +1922,10 @@ def sessions_start(
     permission_mode: Annotated[str | None, typer.Option()] = None,
     spawner_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Spawner session; the child inherits its permission mode and "
             "usage limit source. Defaults to this session's id when run inside "
-            "one.",
+            "one."
         ),
     ] = None,
     worktree: Annotated[
@@ -2102,10 +2140,8 @@ def sessions_attach_tmux(
     title: Annotated[str | None, typer.Option()] = None,
     spawner_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
-            help="Owning session; defaults to this session's id when run inside "
-            "one.",
+        _caller_option(
+            help="Owning session; defaults to this session's id when run inside " "one."
         ),
     ] = None,
 ) -> None:
@@ -2155,10 +2191,9 @@ def sessions_send(
     ] = None,
     sender_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Sending session id; defaults to $WAYPOINT_SESSION_ID. A target "
-            "in Focus holds messages that carry one.",
+            "in Focus holds messages that carry one."
         ),
     ] = None,
 ) -> None:
@@ -2201,10 +2236,9 @@ def sessions_shell(
     command: Annotated[str, typer.Argument()],
     sender_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Sending session id; defaults to $WAYPOINT_SESSION_ID. A target "
-            "in Focus holds a command that carries one, as it holds a message.",
+            "in Focus holds a command that carries one, as it holds a message."
         ),
     ] = None,
 ) -> None:
@@ -3314,10 +3348,9 @@ def sessions_delete(
     ] = False,
     actor_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Deleting session; defaults to this session's id. A wake "
-            "subscriber is not woken by its own board-prune on delete.",
+            "subscriber is not woken by its own board-prune on delete."
         ),
     ] = None,
 ) -> None:
@@ -3441,30 +3474,12 @@ def _parse_watch_prompts(raw: list[str] | None) -> dict[str, str]:
     return prompts
 
 
-def _own_session_id() -> str | None:
-    return os.environ.get("WAYPOINT_SESSION_ID") or None
-
-
-def _calling_session(client: WaypointClient) -> str | None:
-    """The session whose shell this command runs in, or ``None`` outside one:
-    ``$WAYPOINT_SESSION_ID``, else the one the agent's own shell variable names,
-    for an agent whose sessions share one process."""
-    if own := _own_session_id():
-        return own
-    for backend in client.list_backends():
-        name = backend["capabilities"].get("shell_session_env_var")
-        if name and (native_id := os.environ.get(name)):
-            if session_id := client.shell_session(backend["id"], native_id):
-                return session_id
-    return None
-
-
-def _lead_scope(all_leads: bool) -> str | None:
+def _lead_scope(ctx: typer.Context, all_leads: bool) -> str | None:
     """The lead whose watches a command covers: the caller, or every lead with
     ``--all-leads``."""
     if all_leads:
         return None
-    if (own := _own_session_id()) is None:
+    if (own := _resolve_caller(ctx)) is None:
         raise typer.BadParameter(
             "no $WAYPOINT_SESSION_ID; pass --all-leads to cover every watch",
             param_hint="--all-leads",
@@ -3472,11 +3487,11 @@ def _lead_scope(all_leads: bool) -> str | None:
     return own
 
 
-def _watch_with_hints(watch: dict[str, Any]) -> dict[str, Any]:
+def _watch_with_hints(watch: dict[str, Any], own: str | None) -> dict[str, Any]:
     """A watch's status; the watch on the caller's own session also carries the
     exact command it compacts itself with, and the rule that allows it when the
     agent has permission rules."""
-    if watch.get("target_id") != _own_session_id():
+    if watch.get("target_id") != own:
         return watch
     hints = {"self_compact_command": f"{_SELF_COMPACT} --grounding proceed"}
     if rule := (watch.get("compaction") or {}).get("self_compact_allow_rule"):
@@ -3520,9 +3535,8 @@ def watch_start(
     session_id: Annotated[str, typer.Argument(help="The session to watch.")],
     lead: Annotated[
         str | None,
-        typer.Option(
+        _caller_option(
             "--lead",
-            envvar="WAYPOINT_SESSION_ID",
             help="The session alerted at each threshold; defaults to $WAYPOINT_SESSION_ID.",
         ),
     ] = None,
@@ -3562,7 +3576,7 @@ def watch_start(
         watch = c.start_context_watch(session_id, body)
         if watch.get("usage") is None:
             watch["warning"] = _NO_USAGE
-        return _watch_with_hints(watch)
+        return _watch_with_hints(watch, _calling_session(c))
 
     _emit(_settings_from_ctx(ctx), _run)
 
@@ -3579,12 +3593,13 @@ def watch_status(
     ] = False,
 ) -> None:
     """Print a watch (one JSON object) or the watches you lead (an array)."""
-    lead = _lead_scope(all_leads) if session_id is None else None
+    lead = _lead_scope(ctx, all_leads) if session_id is None else None
 
     def _run(c: WaypointClient) -> Any:
+        own = _calling_session(c)
         if session_id is not None:
-            return _watch_with_hints(c.get_context_watch(session_id))
-        return [_watch_with_hints(w) for w in c.list_context_watches(lead)]
+            return _watch_with_hints(c.get_context_watch(session_id), own)
+        return [_watch_with_hints(w, own) for w in c.list_context_watches(lead)]
 
     _emit(_settings_from_ctx(ctx), _run)
 
@@ -3631,7 +3646,9 @@ def watch_set(
         raise typer.BadParameter("nothing to change")
     _emit(
         _settings_from_ctx(ctx),
-        lambda c: _watch_with_hints(c.update_context_watch(session_id, body)),
+        lambda c: _watch_with_hints(
+            c.update_context_watch(session_id, body), _calling_session(c)
+        ),
     )
 
 
@@ -3650,7 +3667,8 @@ def watch_phase(
         lambda c: _watch_with_hints(
             c.set_context_watch_phase(
                 session_id, phase.value, grounding.value if grounding else None
-            )
+            ),
+            _calling_session(c),
         ),
     )
 
@@ -3670,7 +3688,7 @@ def watch_compact(
     force: CompactForceOption = False,
 ) -> None:
     """Compact a session: send its compact command, then the grounding message."""
-    if session_id == _own_session_id():
+    if session_id == _resolve_caller(ctx):
         raise typer.BadParameter("that is this session; use self-compact")
     _emit(
         _settings_from_ctx(ctx),
@@ -3688,7 +3706,7 @@ def watch_self_compact(
 ) -> None:
     """Compact this session once its turn ends. Run it as the last tool call of
     the turn."""
-    own = _own_session_id()
+    own = _resolve_caller(ctx)
     if own is None:
         raise typer.BadParameter("no $WAYPOINT_SESSION_ID")
     _emit(
@@ -3734,7 +3752,7 @@ def watch_stop(
     """Stop a watch."""
     if (session_id is None) == (not all_watches):
         raise typer.BadParameter("give a session id or --all, not both")
-    lead = _lead_scope(all_leads) if all_watches else None
+    lead = _lead_scope(ctx, all_leads) if all_watches else None
 
     def _run(c: WaypointClient) -> dict[str, Any]:
         if session_id is not None:
@@ -3799,7 +3817,7 @@ def sessions_reap(
 ) -> None:
     """Terminate and delete sessions in bulk."""
     if mine:
-        spawned_by = os.environ.get("WAYPOINT_SESSION_ID")
+        spawned_by = _resolve_caller(ctx)
         if not spawned_by:
             raise typer.BadParameter(
                 "$WAYPOINT_SESSION_ID is not set; cannot use --mine",
@@ -3905,11 +3923,10 @@ _DeriveTagOption = Annotated[
 ]
 _DeriveSpawnerOption = Annotated[
     str | None,
-    typer.Option(
-        envvar="WAYPOINT_SESSION_ID",
+    _caller_option(
         help="Owning session; defaults to this session's id when run inside one. "
         "Sets ownership only (the new session keeps the source's permission "
-        "mode) and sends MESSAGE as this session.",
+        "mode) and sends MESSAGE as this session."
     ),
 ]
 _DeriveMessageArgument = Annotated[
@@ -4340,11 +4357,10 @@ def board_post(
     ] = None,
     author_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Authoring session; defaults to this session's id. "
             "Keyed cells are pruned when that session is deleted; "
-            "keyless log posts survive as durable history.",
+            "keyless log posts survive as durable history."
         ),
     ] = None,
 ) -> None:
@@ -4524,10 +4540,9 @@ def board_clear(
     ] = None,
     actor_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Clearing session; defaults to this session's id. A wake "
-            "subscriber is not woken by its own board clear.",
+            "subscriber is not woken by its own board clear."
         ),
     ] = None,
 ) -> None:
@@ -4550,10 +4565,9 @@ def board_delete(
     channel: Annotated[str, typer.Argument()],
     actor_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Deleting session; defaults to this session's id. A wake "
-            "subscriber is not woken by its own board delete.",
+            "subscriber is not woken by its own board delete."
         ),
     ] = None,
 ) -> None:
@@ -4571,10 +4585,9 @@ def board_delete_entry(
     entry_id: Annotated[int, typer.Argument()],
     actor_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Deleting session; defaults to this session's id. A wake "
-            "subscriber is not woken by its own board-entry delete.",
+            "subscriber is not woken by its own board-entry delete."
         ),
     ] = None,
 ) -> None:
@@ -4599,10 +4612,9 @@ def board_edit_entry(
     ] = None,
     author_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Editing session; defaults to this session's id so its own "
-            "board-update wake self-excludes.",
+            "board-update wake self-excludes."
         ),
     ] = None,
 ) -> None:
@@ -4646,10 +4658,9 @@ def board_set_meta(
     ] = None,
     author_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Editing session; defaults to this session's id so its own "
-            "board-update wake self-excludes.",
+            "board-update wake self-excludes."
         ),
     ] = None,
 ) -> None:
@@ -4750,10 +4761,9 @@ def inbox_post(
     ],
     from_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Requesting session; defaults to this session's id. Reply "
-            "attachments are pinned into this session's store.",
+            "attachments are pinned into this session's store."
         ),
     ] = None,
     attach: Annotated[
@@ -4872,11 +4882,10 @@ def inbox_answer(
     ] = None,
     actor_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Answering session; defaults to this session's id. A wake "
             "subscriber is not woken by its own answer (a human answer, with no "
-            "session, does wake it).",
+            "session, does wake it)."
         ),
     ] = None,
 ) -> None:
@@ -4925,10 +4934,9 @@ def inbox_read(
     item_id: Annotated[str, typer.Argument()],
     actor_session_id: Annotated[
         str | None,
-        typer.Option(
-            envvar="WAYPOINT_SESSION_ID",
+        _caller_option(
             help="Reading session; defaults to this session's id. A wake "
-            "subscriber is not woken by its own mark-read.",
+            "subscriber is not woken by its own mark-read."
         ),
     ] = None,
 ) -> None:
@@ -5731,9 +5739,8 @@ def manager_init(
     ],
     owner: Annotated[
         str | None,
-        typer.Option(
+        _caller_option(
             "--owner",
-            envvar="WAYPOINT_SESSION_ID",
             help="The manager's own session id (defaults to $WAYPOINT_SESSION_ID). "
             "Deleting this session cascades a manager deinit.",
         ),

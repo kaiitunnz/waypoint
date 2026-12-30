@@ -41,7 +41,7 @@ Your own session id is in the environment as `WAYPOINT_SESSION_ID`:
 echo "$WAYPOINT_SESSION_ID"
 ```
 
-Use it as `from` / `reply-to` when you send (see `send-and-reply.md`). It is set
-for claude_code and tmux sessions; if it is empty (e.g. a codex/opencode session,
-where it is not yet injected), fall back to the id the user or spawning parent
-gave you and carry it in your working state.
+Use it as `from` / `reply-to` when you send (see `send-and-reply.md`). An
+OpenCode chat session's shells have none, though the CLI still fills in its own
+defaults, such as `--sender-session-id`, there. Where it is empty, fall back to
+the id the user or spawning parent gave you and carry it in your working state.

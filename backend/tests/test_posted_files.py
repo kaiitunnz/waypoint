@@ -742,21 +742,6 @@ class _Server:
         body = request.read()
         self.requests.append((request.method, request.url.path, body))
         match request.url.path:
-            case "/api/backends":
-                return httpx.Response(
-                    200,
-                    json={
-                        "backends": [
-                            {"id": "codex", "capabilities": {}},
-                            {
-                                "id": "opencode",
-                                "capabilities": {
-                                    "shell_session_env_var": "OPENCODE_SESSION_ID"
-                                },
-                            },
-                        ]
-                    },
-                )
             case "/api/backends/opencode/shell-sessions/ses_root":
                 return httpx.Response(200, json={"session_id": "from-opencode"})
             case path if path.endswith("/posted-files"):

@@ -747,10 +747,14 @@ async def test_a_claude_fork_over_ssh_copies_beside_the_source_on_the_host(
     ranged = await copy("range", forking.ClaudeCut(None, ends))
     assert json.loads(ranged) == {"type": "user", "uuid": "c", "parentUuid": None}
     assert [op for op, _ in fake_remote.calls if op.startswith("copy")] == [
-        "copy_file",
+        "copy_prefix",
         "copy_prefix",
         "copy_range",
     ]
+    # A record the running source is still writing is left out of a whole copy.
+    with source.open("ab") as handle:
+        handle.write(b'{"type":"assistant","uu')
+    assert await copy("whole", forking.ClaudeCut(None)) == b"".join(records)
 
 
 def _hook_root(tmp_path: Path) -> Path:

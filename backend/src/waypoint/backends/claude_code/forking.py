@@ -6,7 +6,6 @@ which either interface then resumes.
 
 import asyncio
 import posixpath
-import shutil
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -89,22 +88,17 @@ class TranscriptFile:
 
     def copy_as(self, thread_id: str, cut: ClaudeCut) -> "TranscriptFile":
         """Write what ``cut`` takes as ``thread_id``'s transcript."""
-        whole = cut.end is None and not cut.start
         end = -1 if cut.end is None else cut.end
         if self.launch_target is None:
             path = str(Path(self.path).parent / f"{thread_id}.jsonl")
-            if whole:
-                shutil.copy2(self.path, path)
-            elif cut.start:
+            if cut.start:
                 copy_range(self.path, path, cut.start, end)
             else:
                 copy_prefix(self.path, path, end)
         else:
             path = posixpath.join(posixpath.dirname(self.path), f"{thread_id}.jsonl")
             fs = RemoteTranscriptFilesystem(self.launch_target)
-            if whole:
-                fs.copy_file(self.path, path, 0o600)
-            elif cut.start:
+            if cut.start:
                 fs.copy_range(self.path, path, cut.start, end)
             else:
                 fs.copy_prefix(self.path, path, end)

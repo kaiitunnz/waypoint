@@ -631,9 +631,25 @@ def op_read_range(path, offset, limit):
     )
 
 
+def _whole_lines(path):
+    """The length of ``path`` up to and including its last newline."""
+    with open(path, "rb") as handle:
+        end = handle.seek(0, os.SEEK_END)
+        while end:
+            start = max(0, end - 64 * 1024)
+            handle.seek(start)
+            newline = handle.read(end - start).rfind(b"\n")
+            if newline >= 0:
+                return start + newline + 1
+            end = start
+    return 0
+
+
 def copy_prefix(src, dst, length):
-    """Write the first ``length`` bytes of ``src`` to ``dst``, readable by its
-    owner only, whole or not at all."""
+    """Write the first ``length`` bytes of ``src`` (-1: all its whole lines) to
+    ``dst``, readable by its owner only, whole or not at all."""
+    if length < 0:
+        length = _whole_lines(src)
     partial = dst + ".partial"
     fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:

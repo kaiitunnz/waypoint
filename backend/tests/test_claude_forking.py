@@ -311,6 +311,13 @@ def test_a_copy_is_the_files_first_bytes(tmp_path: Path) -> None:
         copy_prefix(str(source), str(tmp_path / "long.jsonl"), 100)
     assert not (tmp_path / "long.jsonl").exists()
     assert list(tmp_path.glob("*.partial")) == []
+    # A whole copy ends at the last line the source has finished.
+    source.write_bytes(b"one\ntwo\nthr")
+    copy_prefix(str(source), str(tmp_path / "lines.jsonl"), -1)
+    assert (tmp_path / "lines.jsonl").read_bytes() == b"one\ntwo\n"
+    source.write_bytes(b"x" * 200_000)
+    copy_prefix(str(source), str(tmp_path / "none.jsonl"), -1)
+    assert (tmp_path / "none.jsonl").read_bytes() == b""
 
 
 @pytest.mark.parametrize(

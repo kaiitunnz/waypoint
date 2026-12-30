@@ -1,4 +1,5 @@
-.tile {
+.tile,
+.main {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -7,12 +8,7 @@
 }
 
 .main {
-  display: flex;
   flex: 1 1 auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 56px;
-  min-width: 0;
 }
 
 .thumb {
@@ -59,6 +55,7 @@
   display: block;
   flex: none;
   border-radius: var(--r);
+  -webkit-touch-callout: none;
 }
 
 .chips .reply {

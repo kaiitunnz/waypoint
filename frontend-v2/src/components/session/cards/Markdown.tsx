@@ -73,18 +73,7 @@ function MarkdownImage({ src, alt, title, width, height }: ComponentPropsWithout
   const written = typeof src === "string" ? src : undefined;
   const url = (written && resolve?.(written)) || written;
   const opens = !inLink && Boolean(url);
-  const trigger = useImageTrigger(
-    opens && url
-      ? (image) => ({
-          key: url,
-          name: markdownPictureName(written ?? url, alt),
-          url,
-          previewUrl: url,
-          width: image.naturalWidth || null,
-          height: image.naturalHeight || null,
-        })
-      : null,
-  );
+  const trigger = useImageTrigger(opens && url ? { url, name: markdownPictureName(written ?? url, alt) } : null);
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={url ?? src} alt={alt} title={title} width={width} height={height} aria-label={opens && !alt ? "Picture" : undefined} {...trigger} />;
 }

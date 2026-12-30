@@ -59,7 +59,6 @@
   line-height: inherit;
 }
 
-/* A picture is never wider than its column, keeps its ratio and is never enlarged. */
 .md img {
   max-width: 100%;
   height: auto;

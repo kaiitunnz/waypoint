@@ -132,7 +132,6 @@ export function ReplyEditor({ block, controller }: { block: InboxBlock; controll
   );
 }
 
-// A saved reply: its notes and files.
 export function ReplyEcho({ reply, className }: { reply: InboxReply; className?: string }) {
   return (
     <div className={cx(styles.echo, className)}>
@@ -145,7 +144,6 @@ export function ReplyEcho({ reply, className }: { reply: InboxReply; className?:
   );
 }
 
-// The keys of an open editor: Escape cancels it, and Cmd or Ctrl and Enter saves.
 export function replyKeyDown(controller: InboxBlockController) {
   return (event: KeyboardEvent<HTMLElement>) => {
     if (!controller.editing || isComposingKeyEvent(event)) return;

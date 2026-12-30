@@ -3,13 +3,13 @@
 import { useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { attachmentThumbnailUrl, attachmentUrl } from "@waypoint/web-core/api";
-import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 import { attachmentPictures, pictureSize, type Picture, type PictureSpec, type Size } from "@waypoint/web-core/pictures";
 import { boxLimit, gridLimit, PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PictureBox, type PictureGrid, type PicturePlace, type WidthLimit } from "@waypoint/web-core/session/pictureLayout";
 import { previewRound, type PreviewRound } from "@waypoint/web-core/session/picturePreview";
 import type { AttachmentSpec } from "@waypoint/web-core/types";
 
 import { Icon } from "@/components/ui/Icon";
+import { inPlaceLinkProps } from "@/components/ui/overlayTrigger";
 import { pictureTriggerProps, useOpenPictures } from "@/components/viewer/PictureViewerProvider";
 import { cx } from "@/lib/cx";
 import { usePhoneLayout } from "@/lib/layout";
@@ -25,6 +25,9 @@ type Frame = { box: PictureBox } | { side: number; more: number };
 export function limitedWidth({ px, windows, plus }: WidthLimit): string {
   return `min(${px}px, calc(var(--window-height) * ${windows} + ${plus}px))`;
 }
+
+// A width limit as a CSS length no more than `share` of the column.
+const widest = (limit: WidthLimit, share: number) => `min(${limitedWidth(limit)}, ${share * 100}%)`;
 
 // The mark of a picture still loading, or one that will not.
 function Mark({ name }: { name: "image" | "image-off" }) {
@@ -96,13 +99,7 @@ export function PictureLink({ spec, sessionId, frame, className, style, onView, 
       style={style}
       title={spec.filename}
       aria-label={more > 0 ? `${spec.filename}, and ${more} more` : spec.filename}
-      aria-haspopup="dialog"
-      {...pictureTriggerProps}
-      onClick={(event) => {
-        if (!isPlainPrimaryClick(event)) return;
-        event.preventDefault();
-        onView();
-      }}
+      {...inPlaceLinkProps(pictureTriggerProps, onView)}
     >
       {src === undefined ? (
         <Mark name="image-off" />
@@ -151,7 +148,7 @@ export function loneFrame(spec: PictureSpec, place: PicturePlace, phone: boolean
   return {
     frame: { box },
     className: cx(styles.box, place === "tool" && styles.tool),
-    style: { width: `min(${limitedWidth(boxLimit(box))}, ${share * 100}%)`, aspectRatio: `${box.width} / ${box.height}` },
+    style: { width: widest(boxLimit(box), share), aspectRatio: `${box.width} / ${box.height}` },
   };
 }
 
@@ -175,11 +172,6 @@ export function useShownPictures() {
   );
 }
 
-// The largest side of one square of a grid, as a CSS length.
-export function squareSide(grid: PictureGrid): string {
-  return limitedWidth({ px: grid.side, windows: gridLimit(grid).windows / grid.columns, plus: 0 });
-}
-
 interface PicturesProps {
   // The images of one message or call.
   specs: AttachmentSpec[];
@@ -196,7 +188,6 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
   const { show, withPreviews } = useShownPictures();
   if (specs.length === 0) return null;
   const { share } = pictureRoom(place, phone);
-  const widest = (limit: WidthLimit) => `min(${limitedWidth(limit)}, ${share * 100}%)`;
 
   const view = (index: number) => {
     const pictures = withPreviews(attachmentPictures(specs, host, token, sessionId)).map((picture) => ({ ...picture, caption }));
@@ -221,7 +212,7 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
   return (
     <div
       className={styles.grid}
-      style={{ width: widest(gridLimit(grid)), gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gap: PICTURE_GAP }}
+      style={{ width: widest(gridLimit(grid), share), gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gap: PICTURE_GAP }}
     >
       {specs.slice(0, grid.shown).map((spec, index) => (
         <PictureLink

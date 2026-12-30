@@ -60,7 +60,6 @@ function Blocks({ item }: { item: InboxItem }) {
   const { host, token } = useShellData();
   const open = useOpenPictures();
   const { show, withPreviews } = useShownPictures();
-  // All the item's pictures, in order, each known by its block.
   const view = (blockId: string) => {
     const entries = item.blocks.filter(isPicture).map((block) => ({ key: block.id, ref: block.ref }));
     const pictures = withPreviews(inboxPictures(entries, host, token));

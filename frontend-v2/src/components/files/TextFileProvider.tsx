@@ -1,16 +1,15 @@
 "use client";
 
-import { createContext, useCallback, useContext, type AnchorHTMLAttributes, type ComponentType, type MouseEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, type AnchorHTMLAttributes, type ComponentType, type ReactNode } from "react";
 
 import { opensAsText } from "@waypoint/web-core/attachments";
-import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 
+import { inPlaceLinkProps, overlayTriggerProps } from "@/components/ui/overlayTrigger";
 import { useToast } from "@/components/ui/Toast";
 import { useLazyOverlay } from "@/components/ui/useLazyOverlay";
 
 import type { TextFileWindowProps } from "./TextFileWindow";
 
-// A file stored with a session.
 export interface TextFile {
   host: string;
   token: string;
@@ -24,8 +23,8 @@ const IsOpenContext = createContext(false);
 
 export const useTextFileOpen = () => useContext(IsOpenContext);
 
-// The window's code is fetched on first use.
 const loadWindow = () => import("./TextFileWindow");
+const windowTriggerProps = overlayTriggerProps(loadWindow);
 
 interface Shown {
   Window: ComponentType<TextFileWindowProps>;
@@ -48,24 +47,8 @@ export function TextFileProvider({ children }: { children: ReactNode }) {
   );
 }
 
-// Props for a link to a stored file that reads as text: a plain click opens it in place, and any other click
-// keeps the link. Null for any other file.
+// Link props for a stored file that reads as text; null for any other.
 export function useTextFileLink(): (file: TextFile) => AnchorHTMLAttributes<HTMLAnchorElement> | null {
   const open = useContext(OpenContext);
-  return (file) =>
-    opensAsText(file.name)
-      ? {
-          "aria-haspopup": "dialog",
-          // A press leaves the focus, and so the on-screen keyboard, where it is.
-          onMouseDown: (event: MouseEvent) => {
-            if (event.button === 0) event.preventDefault();
-          },
-          onPointerDown: () => void loadWindow().catch(() => {}),
-          onClick: (event: MouseEvent) => {
-            if (!isPlainPrimaryClick(event)) return;
-            event.preventDefault();
-            open(file);
-          },
-        }
-      : null;
+  return (file) => (opensAsText(file.name) ? inPlaceLinkProps(windowTriggerProps, () => open(file)) : null);
 }

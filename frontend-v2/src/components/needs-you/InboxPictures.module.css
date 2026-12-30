@@ -1,4 +1,4 @@
-/* The pictures in their squares, then below them a row for each one with a reply. */
+/* The pictures, then below them a row for each one with a reply. */
 .pictures {
   display: grid;
   row-gap: 6px;
@@ -60,6 +60,5 @@ p + .pictures {
 }
 
 .drop {
-  outline: 2px dashed var(--field-line);
-  outline-offset: 2px;
+  composes: drop from "./InboxBlock.module.css";
 }

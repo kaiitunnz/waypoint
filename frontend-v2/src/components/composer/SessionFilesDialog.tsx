@@ -1,11 +1,10 @@
 "use client";
 
-import { useRef, type AnchorHTMLAttributes, type MouseEvent } from "react";
+import { useRef, type AnchorHTMLAttributes } from "react";
 
 import { attachmentUrl } from "@waypoint/web-core/api";
 import { filesSummary, formatFileSize, typeTag } from "@waypoint/web-core/attachments";
 import { useSessionFiles } from "@waypoint/web-core/hooks/useSessionFiles";
-import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 import { attachmentPictures } from "@waypoint/web-core/pictures";
 import type { SessionAttachment } from "@waypoint/web-core/types";
 import { formatRelativeTime } from "@waypoint/web-core/usage";
@@ -18,6 +17,7 @@ import { FileName } from "@/components/ui/FileName";
 import { FileThumb } from "@/components/ui/FileThumb";
 import { Icon } from "@/components/ui/Icon";
 import { IconButton } from "@/components/ui/IconButton";
+import { inPlaceLinkProps } from "@/components/ui/overlayTrigger";
 import { useToast } from "@/components/ui/Toast";
 import { pictureTriggerProps, useOpenPictures } from "@/components/viewer/PictureViewerProvider";
 
@@ -80,20 +80,9 @@ export function SessionFilesDialog({
     }
   }
 
-  // What a plain click on a file's thumbnail and name does; null where the row offers nothing of its own.
-  function viewLink(file: SessionAttachment): AnchorHTMLAttributes<HTMLAnchorElement> | null {
-    const at = pictures.findIndex((picture) => picture.key === file.id);
-    if (at >= 0) {
-      return {
-        "aria-haspopup": "dialog",
-        ...pictureTriggerProps,
-        onClick: (event: MouseEvent) => {
-          if (!isPlainPrimaryClick(event)) return;
-          event.preventDefault();
-          openPictures(pictures, at);
-        },
-      };
-    }
+  // Link props for a file that opens in place; null for any other. `at` is its place among the pictures.
+  function viewLink(file: SessionAttachment, at: number): AnchorHTMLAttributes<HTMLAnchorElement> | null {
+    if (at >= 0) return inPlaceLinkProps(pictureTriggerProps, () => openPictures(pictures, at));
     return textLink({ host, token, sessionId, attachmentId: file.id, name: file.filename });
   }
 
@@ -125,11 +114,11 @@ export function SessionFilesDialog({
             {(items ?? []).map((file) => {
               const url = attachmentUrl(host, token, sessionId, file.id);
               const added = referencedIds.has(file.id);
-              const view = viewLink(file);
-              const thumbnail = pictures.find((picture) => picture.key === file.id)?.thumbnailUrl;
+              const at = pictures.findIndex((picture) => picture.key === file.id);
+              const view = viewLink(file, at);
               const face = (
                 <>
-                  <FileThumb className={styles.thumb} src={thumbnail ?? null} fallback={thumbnail ? url : undefined} />
+                  <FileThumb className={styles.thumb} src={pictures[at]?.thumbnailUrl ?? null} fallback={url} />
                   <span className={styles.text}>
                     <FileName name={file.filename} title={file.filename} className={styles.name} />
                     <span className={styles.meta}>

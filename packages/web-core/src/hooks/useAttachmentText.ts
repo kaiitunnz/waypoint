@@ -5,12 +5,11 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, fetchAttachmentPreview, isAuthError, type AttachmentPreview } from "../api";
 
 // The most of a text file that shows in place; the server gives no more.
-export const TEXT_VIEW_MAX_BYTES = 200 * 1024;
+const TEXT_VIEW_MAX_BYTES = 200 * 1024;
 
 export type AttachmentText =
   | { status: "loading" }
   | { status: "ready"; preview: AttachmentPreview }
-  // The file is no longer there.
   | { status: "gone" }
   | { status: "error"; message: string };
 

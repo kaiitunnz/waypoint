@@ -8,10 +8,10 @@ import { useInboxBlock, type InboxBlockController } from "@waypoint/web-core/hoo
 import { blockEditLabel } from "@waypoint/web-core/inbox";
 import { attachmentPictures, refSpec } from "@waypoint/web-core/pictures";
 import { revealRegionProps } from "@waypoint/web-core/revealField";
-import { PICTURE_GAP, pictureGrid, type PictureGrid } from "@waypoint/web-core/session/pictureLayout";
+import { PICTURE_GAP, pictureGrid, squareLimit, type PictureGrid } from "@waypoint/web-core/session/pictureLayout";
 import type { InboxAttachmentBlock, InboxItem } from "@waypoint/web-core/types";
 
-import { loneFrame, PictureLink, squareFrame, squareSide } from "@/components/session/cards/Pictures";
+import { limitedWidth, loneFrame, PictureLink, squareFrame } from "@/components/session/cards/Pictures";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/lib/cx";
 import { usePhoneLayout } from "@/lib/layout";
@@ -126,7 +126,6 @@ function PictureBlock({ item, block, grid, column, phone, onView, onShown }: Pic
 
 interface InboxPicturesProps {
   item: InboxItem;
-  // The group's picture blocks, in order.
   blocks: InboxAttachmentBlock[];
   onView: (blockId: string) => void;
   onShown: (blockId: string, url: string | null) => void;
@@ -137,7 +136,7 @@ export function InboxPictures({ item, blocks, onView, onShown }: InboxPicturesPr
   const phone = usePhoneLayout();
   const grid = blocks.length > 1 ? pictureGrid(blocks.length, "agent", phone) : null;
   // The last track takes what the squares leave, so a reply below them has the column's width.
-  const columns = grid ? `repeat(${grid.columns}, minmax(0, ${squareSide(grid)})) minmax(0, 1fr)` : "minmax(0, 1fr)";
+  const columns = grid ? `repeat(${grid.columns}, minmax(0, ${limitedWidth(squareLimit(grid))})) minmax(0, 1fr)` : "minmax(0, 1fr)";
   return (
     <div className={styles.pictures} style={{ gridTemplateColumns: columns, columnGap: PICTURE_GAP }}>
       {blocks.map((block, index) => (

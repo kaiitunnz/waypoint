@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { arrivedUnder, FOLLOWING, moved, outgrown, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Follow } from "@waypoint/web-core/session/follow";
+import { arrivedUnder, FOLLOWING, moved, outgrown, regained, resized, scrolled, sent, settled, toggled, uncovered, type CoveredView, type Extent, type Follow } from "@waypoint/web-core/session/follow";
 import type { TranscriptTurn } from "@waypoint/web-core/session/turns";
 
 // How many turns in view are remembered, so one that is replaced or hidden leaves another to hold by.
@@ -157,7 +157,7 @@ export function useTranscriptScroll(turns: TranscriptTurn[], pendingCount: numbe
   const sends = useRef(pendingCount);
   // What was in view, as last laid out. The scroller's height and offset back it up for when none of it
   // survives, as a merged first turn does not.
-  const placed = useRef<(Placed & { height: number; top: number }) | null>(null);
+  const placed = useRef<(Placed & Extent) | null>(null);
   // The view's width as last observed.
   const width = useRef<number | null>(null);
   // When a jump on its way to the end was last aimed. A reflow would stop it short.

@@ -29,9 +29,8 @@ export interface Extent {
   height: number;
 }
 
-// Whether a scroll of a view that follows its end only reports its content's growth: the content is taller than
-// when the view was last placed, and the view has not moved back. A picture can lay out between a move to the end
-// and the scroll event for it, which then finds the view far short of the end, though no person left it.
+// Whether a followed view's scroll event only reports that its content grew: a picture can lay out between a
+// move to the end and the event for it, which then finds the view far short of the end though no person left it.
 export function outgrown(state: Follow, now: Extent, placed: Extent): boolean {
   return state.following && now.height > placed.height && now.top >= placed.top;
 }

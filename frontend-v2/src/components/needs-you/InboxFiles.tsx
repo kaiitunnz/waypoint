@@ -4,7 +4,6 @@ import { useRef, type PointerEvent } from "react";
 
 import { attachmentUrl } from "@waypoint/web-core/api";
 import { typeTag } from "@waypoint/web-core/attachments";
-import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
 import { inboxPictures, type Picture } from "@waypoint/web-core/pictures";
 import type { InboxAttachmentRef } from "@waypoint/web-core/types";
 
@@ -13,6 +12,7 @@ import { useSessionContext } from "@/components/session/SessionContext";
 import { FileName } from "@/components/ui/FileName";
 import { FileThumb } from "@/components/ui/FileThumb";
 import { Icon } from "@/components/ui/Icon";
+import { inPlaceLinkProps } from "@/components/ui/overlayTrigger";
 import { useReveal } from "@/components/ui/Reveal";
 import { pictureTriggerProps, useOpenPictures } from "@/components/viewer/PictureViewerProvider";
 import face from "@/components/viewer/tile.module.css";
@@ -26,7 +26,7 @@ const REPLY_SIDE = 72;
 
 const refKey = (ref: InboxAttachmentRef) => `${ref.session_id}:${ref.attachment_id}`;
 
-// A file that is not a picture. One of no known kind is tried as an image; a failed one shows the file mark.
+// A ref that is not a picture. One of no known kind is tried as an image.
 function useFile(ref: InboxAttachmentRef) {
   const { host, token } = useShellData();
   const textLink = useTextFileLink();
@@ -107,17 +107,11 @@ export function PictureTileLink({ picture, side, className, onView }: PictureTil
         rel="noreferrer"
         className={cx(styles.target, className)}
         aria-label={`View ${picture.name}`}
-        aria-haspopup="dialog"
         {...reveal.props}
-        onMouseDown={pictureTriggerProps.onMouseDown}
+        {...inPlaceLinkProps(pictureTriggerProps, onView)}
         onPointerDown={(event: PointerEvent) => {
           reveal.props.onPointerDown(event);
           pictureTriggerProps.onPointerDown();
-        }}
-        onClick={(event) => {
-          if (!isPlainPrimaryClick(event)) return;
-          event.preventDefault();
-          onView();
         }}
       >
         <span className={face.face}>
@@ -143,7 +137,7 @@ export function ReplyFiles({ refs }: { refs: InboxAttachmentRef[] }) {
   const open = useOpenPictures();
   if (refs.length === 0) return null;
   const pictures = inboxPictures(
-    refs.filter((ref) => ref.kind === "image").map((ref) => ({ key: refKey(ref), ref })),
+    refs.map((ref) => ({ key: refKey(ref), ref })),
     host,
     token,
   );

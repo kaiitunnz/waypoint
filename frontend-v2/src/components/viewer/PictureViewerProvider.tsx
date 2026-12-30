@@ -1,9 +1,10 @@
 "use client";
 
-import { createContext, useCallback, useContext, useRef, type ComponentType, type MouseEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useRef, type ComponentType, type ReactNode } from "react";
 
 import type { Picture } from "@waypoint/web-core/pictures";
 
+import { overlayTriggerProps } from "@/components/ui/overlayTrigger";
 import { useToast } from "@/components/ui/Toast";
 import { useLazyOverlay } from "@/components/ui/useLazyOverlay";
 
@@ -26,14 +27,8 @@ export const useViewerOpen = () => useContext(IsOpenContext);
 // The viewer's code is fetched on first use.
 const loadViewer = () => import("./PictureViewer");
 
-// For an element that opens the viewer: a press leaves the focus, and so the on-screen keyboard, where
-// it is, and starts fetching the viewer.
-export const pictureTriggerProps = {
-  onMouseDown: (event: MouseEvent) => {
-    if (event.button === 0) event.preventDefault();
-  },
-  onPointerDown: () => void loadViewer().catch(() => {}),
-};
+// For an element that opens the viewer.
+export const pictureTriggerProps = overlayTriggerProps(loadViewer);
 
 export function PictureViewerProvider({ children }: { children: ReactNode }) {
   // URLs made for the viewer from the files it was given: a send can revoke the tray's under it.

@@ -134,6 +134,10 @@ export function gridLimit({ columns, side, width }: PictureGrid): WidthLimit {
   return { px: width, windows: SQUARE_OF_WINDOW * columns, plus: width - columns * side };
 }
 
+export function squareLimit({ side }: PictureGrid): WidthLimit {
+  return { px: side, windows: SQUARE_OF_WINDOW, plus: 0 };
+}
+
 // The most a picture takes of a grid square, in CSS px: the part of it that shows, at its own size. A
 // picture that fits stands whole in the middle, and a larger one is cut past its start, whatever side the
 // square has in its column. Null where the size is unknown.

@@ -48,7 +48,6 @@ export function attachmentPictures(
     }));
 }
 
-// An inbox ref as a picture's spec.
 export function refSpec(ref: InboxAttachmentRef): PictureSpec {
   return {
     id: ref.attachment_id,

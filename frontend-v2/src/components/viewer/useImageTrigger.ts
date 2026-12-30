@@ -1,15 +1,14 @@
 import type { KeyboardEvent, MouseEvent } from "react";
 
-import type { Picture } from "@waypoint/web-core/pictures";
-
 import { pictureTriggerProps, useOpenPictures } from "./PictureViewerProvider";
 
-// Makes an <img> itself open the viewer on its one picture, so nothing around it changes. `describe`
-// is null where the image opens nothing.
-export function useImageTrigger(describe: ((image: HTMLImageElement) => Picture) | null) {
+// Makes an <img> itself open the viewer on its one picture, so nothing around it changes. `source` is
+// null where the image opens nothing.
+export function useImageTrigger(source: { url: string; name: string } | null) {
   const open = useOpenPictures();
-  if (!describe) return {};
-  const view = (image: HTMLImageElement) => open([describe(image)], 0);
+  if (!source) return {};
+  const view = (image: HTMLImageElement) =>
+    open([{ ...source, key: source.url, previewUrl: source.url, width: image.naturalWidth || null, height: image.naturalHeight || null }], 0);
   return {
     ...pictureTriggerProps,
     role: "button",

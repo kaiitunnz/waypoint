@@ -39,18 +39,7 @@ export function FileContent({ file, rawUrl, facts, lead, assetSrc, notice, focus
   const [markdown, setMarkdown] = useState<"rendered" | "source">("rendered");
   const [imageFailed, setImageFailed] = useState(false);
   const kind = previewKind(file, imageFailed);
-  const picture = useImageTrigger(
-    kind === "image"
-      ? (image) => ({
-          key: file.path,
-          name: file.path.slice(file.path.lastIndexOf("/") + 1),
-          url: rawUrl,
-          previewUrl: rawUrl,
-          width: image.naturalWidth || null,
-          height: image.naturalHeight || null,
-        })
-      : null,
-  );
+  const picture = useImageTrigger(kind === "image" ? { url: rawUrl, name: file.path.slice(file.path.lastIndexOf("/") + 1) } : null);
 
   if (kind === "binary" || kind === "too-large" || kind === "image-error") {
     const label = kind === "binary" ? "Binary file" : kind === "too-large" ? "File too large to preview" : "Could not load image";

@@ -10,14 +10,14 @@ import { Icon } from "./Icon";
 interface FileThumbProps {
   // The image to show, or null for a file without one.
   src: string | null;
-  // Shown where `src` fails, as a thumbnail that does not exist.
+  // Tried where `src` fails to load, as where there is no thumbnail.
   fallback?: string;
   // Stands for a file without an image.
   mark?: ReactNode;
   className?: string;
 }
 
-// An image that fails to load, such as a deleted upload's, shows the mark.
+// Where neither `src` nor `fallback` loads, as for a deleted upload, the mark shows.
 export function FileThumb({ src, fallback, mark = <Icon name="file" size={16} />, className }: FileThumbProps) {
   // Kept by URL, so a new `src` starts again.
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());

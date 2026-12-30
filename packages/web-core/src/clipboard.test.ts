@@ -69,12 +69,13 @@ describe("lateCopier", () => {
     // Copied before anything was awaited, so still inside the tap.
     expect(copied).toEqual(["text"]);
     expect(await second).toBe("copied");
+    inTap = false;
+    expect(await copy()).toBe("failed");
     expect(read).toHaveBeenCalledTimes(1);
   });
 
   it("copies after the read where the clipboard refuses", async () => {
     stubClipboard(true);
-    vi.stubGlobal("navigator", { clipboard: { write: vi.fn().mockRejectedValue(new Error("refused")) } });
     const copied = stubPage(() => true);
     expect(await lateCopier(async () => "text")()).toBe("copied");
     expect(copied).toEqual(["text"]);

@@ -67,16 +67,11 @@ const EXTENSION_LANGUAGE: Record<string, string> = {
   pl: "perl",
 };
 
-function languageForPath(path: string): string | null {
+export function languageForPath(path: string): string | null {
   const name = path.split("/").pop() ?? path;
   const dot = name.lastIndexOf(".");
   if (dot < 0) return null;
   return EXTENSION_LANGUAGE[name.slice(dot + 1).toLowerCase()] ?? null;
-}
-
-// Whether a file's name says what language it is in.
-export function hasLanguage(path: string): boolean {
-  return languageForPath(path) !== null;
 }
 
 // Resolve a markdown fence info string (the token after the opening ```) to an

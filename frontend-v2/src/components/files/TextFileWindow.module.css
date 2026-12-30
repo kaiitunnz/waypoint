@@ -1,4 +1,3 @@
-/* The dialog's heading: the name takes what the actions leave. */
 .header {
   container-type: inline-size;
   display: flex;

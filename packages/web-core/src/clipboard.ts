@@ -67,12 +67,10 @@ export function copyTextSync(text: string): boolean {
 
 export type CopyOutcome = "copied" | "tap-again" | "failed";
 
-// Copies text that has to be read first, at a tap. Call the returned function from the tap itself.
-//
-// Where the browser has the clipboard API, the clipboard takes the read's promise inside the tap and
-// waits for it. A page served over plain HTTP has none, and iOS refuses a copy made after the read:
-// the text is then kept and `tap-again` asks for another tap, which copies it at once. `failed` is a
-// read that gave no text.
+// Copies text that must be read first. Call the returned function from the tap itself: where the browser
+// has the clipboard API, the clipboard takes the read's promise inside the tap. Over plain HTTP iOS
+// refuses a copy made after the read, so the text is kept and `tap-again` asks for a tap that copies it.
+// `failed` is a read that gave no text, or a refused copy of kept text.
 export function lateCopier(read: () => Promise<string>): () => Promise<CopyOutcome> {
   let kept: string | null = null;
   return async () => {

@@ -279,7 +279,7 @@ async function settle(
 
 // Refetch from the top, as many rows as are loaded, and swap atomically so a
 // row deleted, revived, or pinned elsewhere never lingers in a later page.
-export function revalidate(
+export function revalidateHistoryEntry(
   key: string,
   token: string,
   revision: string,
@@ -437,7 +437,7 @@ export function useSessionHistory({
     if (!fresh && previous.revision === revision && !stale) return;
     if (!fresh && entries.get(key)?.revision === revision && !stale) return;
     const timer = setTimeout(
-      () => void revalidate(key, token, revision, pageSize, () => authRef.current?.()),
+      () => void revalidateHistoryEntry(key, token, revision, pageSize, () => authRef.current?.()),
       fresh ? 0 : REVISION_DEBOUNCE_MS,
     );
     return () => clearTimeout(timer);
@@ -448,7 +448,7 @@ export function useSessionHistory({
   }, [key, token, pageSize]);
 
   const retry = useCallback(() => {
-    if (key) void revalidate(key, token, revision, pageSize, () => authRef.current?.());
+    if (key) void revalidateHistoryEntry(key, token, revision, pageSize, () => authRef.current?.());
   }, [key, token, revision, pageSize]);
 
   // Until the typed query settles, the cached rows belong to the previous

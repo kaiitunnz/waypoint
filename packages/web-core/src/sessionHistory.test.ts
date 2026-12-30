@@ -7,7 +7,7 @@ import {
   forgetHistorySession,
   openHistoryEntry,
   readHistoryEntry,
-  revalidate,
+  revalidateHistoryEntry,
 } from "./sessionHistory";
 import type { SessionRecord } from "./types";
 
@@ -44,7 +44,7 @@ beforeEach(() => {
 
 const open = async (withItems: boolean, pageSize = 20) => {
   const key = openHistoryEntry(HOST, "", [], withItems);
-  await revalidate(key, "token", "r1", pageSize);
+  await revalidateHistoryEntry(key, "token", "r1", pageSize);
   const total = () => readHistoryEntry(key)?.total;
   const ids = () => readHistoryEntry(key)?.items?.map((s) => s.id);
   return { key, total, ids };
@@ -60,12 +60,12 @@ describe("a count-only view", () => {
     expect(view.total()).toBe(6);
   });
 
-  it("counts a session that exits once, when the new revision rereads it", async () => {
+  it("counts a session that exited once after a reread", async () => {
     const view = await open(false);
     const exited = session("new", 9);
     server = [exited, ...server];
     applySessionState(HOST, exited);
-    await revalidate(view.key, "token", "r2", 20);
+    await revalidateHistoryEntry(view.key, "token", "r2", 20);
     expect(view.total()).toBe(7);
     applySessionState(HOST, exited);
     expect(view.total()).toBe(7);
@@ -75,7 +75,7 @@ describe("a count-only view", () => {
     const view = await open(false);
     server = server.slice(1);
     forgetHistorySession(HOST, "old-6");
-    await revalidate(view.key, "token", "r2", 20);
+    await revalidateHistoryEntry(view.key, "token", "r2", 20);
     expect(view.total()).toBe(5);
   });
 });

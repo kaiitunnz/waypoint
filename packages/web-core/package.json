@@ -34,7 +34,6 @@
     "./pictures": "./src/pictures.ts",
     "./pendingAskActions": "./src/pendingAskActions.ts",
     "./pendingAsks": "./src/pendingAsks.ts",
-    "./popoverSide": "./src/popoverSide.ts",
     "./popoverSize": "./src/popoverSize.ts",
     "./recentHosts": "./src/recentHosts.ts",
     "./recurrence": "./src/recurrence.ts",

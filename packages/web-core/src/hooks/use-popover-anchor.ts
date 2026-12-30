@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 
-import { popoverSide, type PopoverSide } from "../popoverSide";
+import { popoverAlign, type PopoverAlign } from "../popoverAlign";
 
 // Where the popover is pinned relative to its anchor, usually its trigger. ``dropdown``
 // drops the panel just below the anchor and is portaled to ``document.body`` with
@@ -50,10 +50,10 @@ export interface PopoverAnchor {
   // Placement-aware growth bounds; null when closed or deferred.
   bounds: PopoverBounds | null;
   // The anchor edge the panel is pinned to.
-  side: PopoverSide;
+  align: PopoverAlign;
 }
 
-const CLOSED: PopoverAnchor = { style: null, bounds: null, side: "left" };
+const CLOSED: PopoverAnchor = { style: null, bounds: null, align: "left" };
 
 // Usable minimums the panel may shrink to before the available viewport is the
 // tighter constraint; kept in sync with the RFC's proposed initial bounds.
@@ -70,7 +70,7 @@ const MIN_HEIGHT = 240;
 export function usePopoverAnchor(
   anchorRef: RefObject<HTMLElement | null>,
   open: boolean,
-  align: PopoverSide | "auto",
+  align: PopoverAlign | "auto",
   { gap = 10, deferBelow, margin = 8, panelWidth = 0 }: PopoverAnchorOptions = {},
   placement: PopoverPlacement = "dropdown",
 ): PopoverAnchor {
@@ -98,9 +98,9 @@ export function usePopoverAnchor(
     const anchorRight = visualLeft + rect.right;
     const anchorBottom = visualTop + rect.bottom;
 
-    const side =
+    const pinned =
       align === "auto"
-        ? popoverSide({ left: anchorLeft, width: rect.width }, panelWidth, visualRight - margin)
+        ? popoverAlign({ left: anchorLeft, width: rect.width }, panelWidth, visualRight - margin)
         : align;
 
     let availableWidth: number;
@@ -121,7 +121,7 @@ export function usePopoverAnchor(
           ? { position: "fixed", bottom: window.innerHeight - rect.top + gap, top: "auto" }
           : { position: "fixed", top: rect.bottom + gap, bottom: "auto" };
       style =
-        side === "right"
+        pinned === "right"
           ? {
               ...common,
               right: Math.max(margin, window.innerWidth - rect.right),
@@ -129,7 +129,7 @@ export function usePopoverAnchor(
             }
           : { ...common, left: Math.max(margin, rect.left), right: "auto" };
       availableWidth =
-        side === "right"
+        pinned === "right"
           ? anchorRight - visualLeft - margin
           : visualRight - anchorLeft - margin;
       availableHeight =
@@ -142,7 +142,7 @@ export function usePopoverAnchor(
     const maxHeight = Math.max(0, Math.round(availableHeight));
     setAnchor({
       style,
-      side,
+      align: pinned,
       bounds: {
         maxWidth,
         maxHeight,

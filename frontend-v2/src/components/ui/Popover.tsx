@@ -16,13 +16,11 @@ interface PopoverProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   triggerRef: RefObject<HTMLElement | null>;
-  // What the panel is placed against, when that is not the trigger: a button inside a
-  // field opens a panel on the whole field.
+  // What the panel is placed against, when that is not the trigger.
   anchorRef?: RefObject<HTMLElement | null>;
   label: string;
   width?: number;
-  // `auto` takes the left edge for a panel wider than what it is placed against, where
-  // there is room to its right, and the right edge otherwise.
+  // `auto` is web-core's `popoverAlign`.
   align?: "left" | "right" | "auto";
   // `top` for a trigger near the bottom edge.
   side?: "bottom" | "top";
@@ -53,8 +51,8 @@ export function Popover({
   const body = useRef<HTMLDivElement>(null);
   const anchor = usePopoverAnchor(anchorRef ?? triggerRef, open, align, { gap: 8, panelWidth: width }, side === "top" ? "rise" : "dropdown");
   usePopoverDismiss(open, onOpenChange, triggerRef, panel, triggerRef, { keepOutsideFocus: !autoFocus, claimEscape });
-  // The free edges are the ones away from the trigger.
-  const direction = { width: anchor.side === "right" ? -1 : 1, height: side === "top" ? -1 : 1 } as const;
+  // The free edges are the ones away from the anchor.
+  const direction = { width: anchor.align === "right" ? -1 : 1, height: side === "top" ? -1 : 1 } as const;
   const placed = open && anchor.style !== null;
   const { style: sized, resizable, custom, rendered, startResize, onResizeKey, reset } = useResizablePopover({
     storageKey: resizeKey ?? "",

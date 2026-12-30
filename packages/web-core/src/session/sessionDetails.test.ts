@@ -127,10 +127,9 @@ describe("sessionDetails", () => {
     expect(row(rows, "source")?.value).toBe("Assistant");
   });
 
-  it("takes the thread id the agent resumes by over the record's", () => {
+  it("takes the given thread id only where the record carries none", () => {
     const record = session({ source: "assistant", transport_state: { thread_id: "recorded" } });
-    expect(row(sessionDetails(record, { threadId: "native" }), "thread")?.value).toBe("native");
-    expect(row(sessionDetails(record, { threadId: null }), "thread")?.value).toBe("recorded");
+    expect(row(sessionDetails(record, { threadId: "native" }), "thread")?.value).toBe("recorded");
     expect(row(sessionDetails(session({ source: "assistant" }), { threadId: "native" }), "thread")?.value).toBe("native");
   });
 

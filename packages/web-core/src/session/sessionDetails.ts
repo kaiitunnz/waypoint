@@ -78,7 +78,7 @@ function modelRow(session: SessionRecord, modelOptions: BackendModelOption[]): D
 export function sessionDetails(session: SessionRecord, options: SessionDetailsOptions = {}): DetailRow[] {
   const { catalog, launchTargetName, liveBranch, modelOptions = [], threadId } = options;
   const assistant = session.source === "assistant";
-  const thread = threadId || threadIdOf(session);
+  const thread = threadIdOf(session) || threadId;
   const profile = session.account_profile_label;
   const branch = liveBranch || session.branch;
   const created = formatCreated(session.created_at);

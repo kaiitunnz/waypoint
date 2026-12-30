@@ -1388,6 +1388,21 @@ Before storing the event, the runtime waits up to 2 s for the transport's
 (`claude_tty`) stores what the agent has recorded, so the shell call precedes
 the files. The event is stored either way.
 
+### Opening a served file
+
+The attachment and workspace raw routes take the token in the address, so
+nothing they serve there can run: every type but `application/pdf` carries
+`Content-Security-Policy: sandbox`.
+
+An HTML or XHTML file keeps its scripts. A request for one with the token is
+redirected to an address that holds a key for that one file instead, and is
+served `sandbox allow-scripts` (with forms, dialogs, new tabs and downloads) in
+an origin of its own. The page cannot call the API, and `localStorage` and
+cookies are not available to it. A key opens its own file for 24 hours and
+grants nothing else; reopen the file from Waypoint for a new one. A client that
+fetches a file follows the redirect. The server's log shows neither the token
+nor a key.
+
 ### Visibility
 
 The transcript's Important view keeps every user, agent, tool, and approval

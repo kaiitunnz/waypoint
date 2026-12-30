@@ -1071,6 +1071,48 @@ async def test_no_thumbnail_is_a_404(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mime",
+    [
+        "text/xml",
+        "application/rss+xml",
+        "multipart/x-mixed-replace; boundary=x",
+        "application/pdf, text/html",
+        "video/mp4",
+        "application/octet-stream",
+    ],
+)
+async def test_an_uploaded_file_cannot_act_as_a_page(tmp_path: Path, mime: str) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path)
+    spec = runtime.attachments.save("s1", data=b"x", filename="f", content_type=mime)
+
+    async with _client(app) as client:
+        response = await client.get(
+            f"/api/sessions/s1/attachments/{spec.id}?token={token}"
+        )
+
+    assert response.headers["content-security-policy"] == "sandbox"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.asyncio
+async def test_an_uploaded_pdf_is_left_to_the_viewer(tmp_path: Path) -> None:
+    app, runtime, token = _app(tmp_path)
+    _session(runtime, tmp_path)
+    spec = runtime.attachments.save(
+        "s1", data=b"%PDF-1.4", filename="doc.pdf", content_type="application/pdf"
+    )
+
+    async with _client(app) as client:
+        response = await client.get(
+            f"/api/sessions/s1/attachments/{spec.id}?token={token}"
+        )
+
+    assert "content-security-policy" not in response.headers
+
+
+@pytest.mark.asyncio
 async def test_originals_are_served_with_the_right_headers(tmp_path: Path) -> None:
     app, runtime, token = _app(tmp_path)
     _session(runtime, tmp_path)
@@ -1090,11 +1132,11 @@ async def test_originals_are_served_with_the_right_headers(tmp_path: Path) -> No
         ]
 
     png, vector, html = headers
-    assert "immutable" in png["cache-control"] and "content-security-policy" not in png
-    assert vector["content-security-policy"] == "sandbox"
-    # A page an agent sends runs its scripts.
-    assert "content-security-policy" not in html and "cache-control" not in html
-    assert {h["x-content-type-options"] for h in headers} == {"nosniff"}
+    assert "immutable" in png["cache-control"]
+    assert {h["content-security-policy"] for h in (png, vector)} == {"sandbox"}
+    # A page is sent on to an address that holds no token.
+    assert html["location"].startswith("?key=") and html["cache-control"] == "no-store"
+    assert {h["x-content-type-options"] for h in (png, vector)} == {"nosniff"}
 
 
 @pytest.mark.asyncio

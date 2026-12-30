@@ -704,3 +704,32 @@ async def test_directories_disabled_is_404(tmp_path: Path) -> None:
             headers={"Authorization": f"Bearer {token}"},
         )
     assert resp.status_code == 404
+
+
+@pytest.mark.parametrize("name", ["feed.xml", "drawing.svg", "pic.png", "a.bin"])
+async def test_raw_files_cannot_act_as_pages(
+    tmp_path: Path, target: SshLaunchTargetConfig | None, name: str
+) -> None:
+    app, token = _build(tmp_path, target)
+    (tmp_path / "ws" / name).write_bytes(b"<script>fetch(location)</script>")
+    async with _client(app) as client:
+        resp = await client.get(
+            "/api/sessions/s1/workspace/file",
+            params={"path": name, "raw": "1", "token": token},
+        )
+    assert resp.headers["content-security-policy"] == "sandbox"
+    assert resp.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_raw_pdf_is_left_to_the_viewer(
+    tmp_path: Path, target: SshLaunchTargetConfig | None
+) -> None:
+    app, token = _build(tmp_path, target)
+    (tmp_path / "ws" / "doc.pdf").write_bytes(b"%PDF-1.4")
+    async with _client(app) as client:
+        resp = await client.get(
+            "/api/sessions/s1/workspace/file",
+            params={"path": "doc.pdf", "raw": "1", "token": token},
+        )
+    assert "content-security-policy" not in resp.headers
+    assert resp.headers["x-content-type-options"] == "nosniff"

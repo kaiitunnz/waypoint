@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import fnmatch
 import importlib.metadata
 import json
@@ -57,6 +58,7 @@ from waypoint.schemas import (
     SessionSource,
     SessionStatus,
 )
+from waypoint.served_files import RedactCredentials
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import MergeStats, Storage
 from waypoint.telemetry.ingest import TelemetryIngester
@@ -297,8 +299,22 @@ def serve(
     # Ctrl+C. The first SIGINT triggers shutdown; any in-flight ws connection
     # that doesn't close on cancel within this window gets force-closed.
     uvicorn.run(
-        fastapi_app, host=bind_host, port=bind_port, timeout_graceful_shutdown=5
+        fastapi_app,
+        host=bind_host,
+        port=bind_port,
+        timeout_graceful_shutdown=5,
+        log_config=_log_config(),
     )
+
+
+def _log_config() -> dict[str, Any]:
+    """Uvicorn's logging, with the credentials taken out of the addresses it
+    logs."""
+    config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
+    config["filters"] = {"credentials": {"()": RedactCredentials}}
+    for handler in config["handlers"].values():
+        handler["filters"] = ["credentials"]
+    return config
 
 
 @app.command()

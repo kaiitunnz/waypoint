@@ -568,6 +568,8 @@ class WaypointClient:
             "GET",
             f"/api/sessions/{session_id}/attachments/{attachment_id}",
             params={"token": self.token()},
+            # An HTML file answers with its address that holds no token.
+            follow_redirects=True,
         )
         return response.content, _content_disposition_filename(response, attachment_id)
 

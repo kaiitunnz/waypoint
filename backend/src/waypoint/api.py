@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import fastapi
 from fastapi import (
@@ -26,7 +26,7 @@ from fastapi import (
     status,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from pydantic import TypeAdapter
 
 from waypoint.asyncio_tasks import cancel_and_wait
@@ -150,6 +150,13 @@ from waypoint.schemas import (
     WakeRegisterRequest,
     WakeSubscriptionListResponse,
 )
+from waypoint.served_files import (
+    FileKeys,
+    KeyCheck,
+    is_page,
+    page_headers,
+    served_file_headers,
+)
 from waypoint.session_search import SearchBudgetExceeded
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import (
@@ -198,13 +205,31 @@ MAX_CAPTION_CHARS = 2000
 
 
 def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
-    headers = {"X-Content-Type-Options": "nosniff"}
+    headers = served_file_headers(spec.mime)
     if spec.kind == AttachmentKind.IMAGE:
         headers["Cache-Control"] = _IMMUTABLE
-    if spec.mime.partition(";")[0].strip().lower() == "image/svg+xml":
-        # An SVG opened as a page can run scripts, and its URL carries the token.
-        headers["Content-Security-Policy"] = "sandbox"
     return headers
+
+
+_KEY_REFUSALS = {
+    KeyCheck.EXPIRED: (
+        status.HTTP_410_GONE,
+        "This link to the file has expired. Open the file again from Waypoint.",
+    ),
+    KeyCheck.INVALID: (
+        status.HTTP_403_FORBIDDEN,
+        "This link to the file is not valid. Open the file again from Waypoint.",
+    ),
+}
+
+
+def _redirect_to_key(params: dict[str, str]) -> RedirectResponse:
+    """Send a page's reader on to its address that holds no token."""
+    return RedirectResponse(
+        f"?{urlencode(params)}",
+        status_code=status.HTTP_303_SEE_OTHER,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
 
 
 def _file_matches(paths: list[str]) -> list[dict[str, str]]:
@@ -333,6 +358,7 @@ class AppContext:
         self.storage = Storage(self.settings.database_path)
         self.runtime = SessionRuntime(self.settings, self.storage)
         self.tokens = TokenStore(self.settings, self.storage)
+        self.file_keys = FileKeys.load(self.settings.data_dir / "file-key")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -959,30 +985,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await asyncio.to_thread(context.runtime.attachments.discard_files, session_id)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    def _admit_file(token: str, key: str, *file: str) -> Response | None:
+        """Admit a request for ``file`` by the token or the file's own key,
+        answering a refused key with why."""
+        if not key:
+            if not context.tokens.validate(token):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token"
+                )
+            return None
+        if (check := context.file_keys.check(key, *file)) is KeyCheck.VALID:
+            return None
+        code, reason = _KEY_REFUSALS[check]
+        return PlainTextResponse(reason, status_code=code)
+
     @app.get("/api/sessions/{session_id}/attachments/{attachment_id}")
     async def serve_attachment(
         session_id: str,
         attachment_id: str,
         token: Annotated[str, Query()] = "",
-    ) -> FileResponse:
+        key: Annotated[str, Query()] = "",
+    ) -> Response:
         # ``<img>`` tags can't send an Authorization header, so this mirrors
         # the WebSocket endpoints and takes the token as a query parameter.
-        if not context.tokens.validate(token):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token"
-            )
+        file = ("attachment", session_id, attachment_id)
+        if refusal := _admit_file(token, key, *file):
+            return refusal
         resolved = context.runtime.attachments.resolve(session_id, attachment_id)
         if resolved is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="attachment not found"
             )
         spec, path = resolved
+        headers = _attachment_headers(spec)
+        if is_page(spec.mime):
+            if not key:
+                return _redirect_to_key({"key": context.file_keys.issue(*file)})
+            headers |= page_headers()
         return FileResponse(
             path,
             media_type=spec.mime,
             filename=spec.filename,
             content_disposition_type="inline",
-            headers=_attachment_headers(spec),
+            headers=headers,
         )
 
     @app.get("/api/sessions/{session_id}/attachments/{attachment_id}/thumbnail")
@@ -1011,7 +1056,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return FileResponse(
             path,
             media_type="image/webp",
-            headers={"Cache-Control": _IMMUTABLE, "X-Content-Type-Options": "nosniff"},
+            headers={
+                "Cache-Control": _IMMUTABLE,
+                **served_file_headers("image/webp"),
+            },
         )
 
     @app.get("/api/sessions/{session_id}/attachments/{attachment_id}/preview")
@@ -1194,13 +1242,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         path: Annotated[str, Query()] = "",
         raw: Annotated[bool, Query()] = False,
         token: Annotated[str, Query()] = "",
+        key: Annotated[str, Query()] = "",
     ) -> Any:
         if raw:
             # ``<img>`` tags cannot send an Authorization header.
-            if not context.tokens.validate(token):
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token"
-                )
+            if refusal := _admit_file(token, key, "workspace", session_id, path):
+                return refusal
         else:
             require_token(authorization, context.tokens)
         session, fs, base = _workspace(session_id)
@@ -1210,21 +1257,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             media_type = (
                 mimetypes.guess_type(raw_file.name)[0] or "application/octet-stream"
             )
+            headers = served_file_headers(media_type)
+            if is_page(media_type):
+                if not key:
+                    file_key = context.file_keys.issue("workspace", session_id, path)
+                    return _redirect_to_key({"path": path, "raw": "1", "key": file_key})
+                headers = page_headers()
             if isinstance(raw_file.content, Path):
                 return FileResponse(
                     raw_file.content,
                     media_type=media_type,
                     filename=raw_file.name,
                     content_disposition_type="inline",
+                    headers=headers,
                 )
+            headers["Content-Disposition"] = (
+                f"inline; filename*=utf-8''{quote(raw_file.name)}"
+            )
             return Response(
-                content=raw_file.content,
-                media_type=media_type,
-                headers={
-                    "Content-Disposition": (
-                        f"inline; filename*=utf-8''{quote(raw_file.name)}"
-                    )
-                },
+                content=raw_file.content, media_type=media_type, headers=headers
             )
         async with _workspace_errors():
             return await fs.read_file(

@@ -3932,6 +3932,7 @@ _SUMMARY_POLL_SECONDS = 1.0
 # The values of ``--from`` and ``--through`` that are not an event sequence.
 _AT_COMPACTION = "compaction"
 _FROM_SUMMARY = "summary"
+_FROM_NOTHING = "nothing"
 
 
 def _fork_points(
@@ -3956,7 +3957,9 @@ def _fork_points(
             ) from exc
         raise
     points: dict[str, dict[str, Any]] = {}
-    if start == _AT_COMPACTION:
+    if start == _FROM_NOTHING:
+        points["start"] = {"kind": "nothing"}
+    elif start == _AT_COMPACTION:
         if options.get("compaction") is None:
             raise WaypointError("this session has no compaction to fork from")
         points["start"] = {"kind": "compaction"}
@@ -4063,9 +4066,9 @@ def sessions_fork(
         typer.Option(
             "--from",
             help="Where the fork's conversation starts: the last `compaction`, a "
-            "new `summary`, or the turn holding this event sequence. The default "
-            "is the beginning.",
-            metavar="SEQUENCE|compaction|summary",
+            "new `summary`, `nothing`, or the turn holding this event sequence. "
+            "The default is the beginning.",
+            metavar="SEQUENCE|compaction|summary|nothing",
         ),
     ] = None,
     through: Annotated[
@@ -4100,10 +4103,21 @@ def sessions_fork(
         raise typer.BadParameter("--through and --before cannot be combined")
     if through not in (None, _AT_COMPACTION) and not str(through).isdigit():
         raise typer.BadParameter("--through takes an event sequence or `compaction`")
-    if start not in (None, _AT_COMPACTION, _FROM_SUMMARY) and not str(start).isdigit():
+    named = (None, _AT_COMPACTION, _FROM_SUMMARY, _FROM_NOTHING)
+    if start not in named and not str(start).isdigit():
         raise typer.BadParameter(
-            "--from takes an event sequence, `compaction` or `summary`"
+            "--from takes an event sequence, `compaction`, `summary` or `nothing`"
         )
+    if start == _FROM_NOTHING:
+        for option, value in (
+            ("--through", through),
+            ("--before", before),
+            ("--focus", focus),
+        ):
+            if value is not None:
+                raise typer.BadParameter(
+                    f"--from nothing and {option} cannot be combined"
+                )
     if focus is not None and start != _FROM_SUMMARY:
         raise typer.BadParameter("--focus needs --from summary")
     _derive_session(

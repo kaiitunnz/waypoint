@@ -401,6 +401,7 @@ def _fork_routes() -> dict[Route, tuple[int, Any]]:
         (["--before", "5"], {"end": {"kind": "before", "sequence": 5}}),
         (["--through", "compaction"], {"end": {"kind": "compaction"}}),
         (["--from", "compaction"], {"start": {"kind": "compaction"}}),
+        (["--from", "nothing"], {"start": {"kind": "nothing"}}),
         (["--from", "3"], {"start": {"kind": "message", "sequence": 3}}),
         (
             ["--from", "3", "--before", "9"],
@@ -485,6 +486,9 @@ def test_fork_makes_nothing_it_was_not_offered(
         ["--focus", "x"],
         ["--from", "compaction", "--focus", "x"],
         ["--from", "latest"],
+        ["--from", "nothing", "--through", "5"],
+        ["--from", "nothing", "--before", "5"],
+        ["--from", "nothing", "--focus", "x"],
     ],
 )
 def test_fork_rejects_flags_that_cannot_be_combined(

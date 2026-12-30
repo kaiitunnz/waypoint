@@ -224,11 +224,12 @@ class RemoteTranscriptFilesystem:
         stamp = result.get("compaction")
         return stamp if isinstance(stamp, str) else None
 
-    def compacted_message(self, path: str) -> str | None:
-        """What a Codex rollout's last ``compacted`` record says, or ``None``
-        without one. Raises ``TranscriptUnavailableError`` when the host could
-        not be asked."""
-        result = self._run("compacted_message", path)
+    def compacted_message(self, path: str, limit: int | None = None) -> str | None:
+        """What the last ``compacted`` record says of a Codex rollout, or of its
+        first ``limit`` bytes, or ``None`` without one. Raises
+        ``TranscriptUnavailableError`` when the host could not be asked."""
+        bound = [] if limit is None else [str(limit)]
+        result = self._run("compacted_message", path, *bound)
         if "error" in result:
             raise TranscriptUnavailableError(
                 f"remote compaction lookup failed: {result['error']}"

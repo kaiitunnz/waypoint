@@ -875,7 +875,10 @@ changed it.
   its turn. A start at a later turn makes a new thread and gives it the rollout's
   items with `thread/inject_items`, without reasoning and Codex's own context.
   What was copied in belongs to no turn, so a fork of that fork cannot start or
-  end at one of those messages.
+  end at one of those messages. It keeps them unless it starts at a later
+  message, and an end before its first turn keeps them alone. From 0.177, the
+  rollout of a thread's own fork holds only what follows and names the thread it
+  continues, so a copy follows that chain.
 - OpenCode forks before the message that follows the end. A start at a later
   turn imports the session's export (`/api/experimental/session`) from there,
   under new ids and without reasoning parts, and reads it back before it is

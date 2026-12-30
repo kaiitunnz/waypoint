@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from fastapi import HTTPException
@@ -14,6 +14,7 @@ from waypoint.backends.base import ForkPlan
 from waypoint.backends.codex import forking
 from waypoint.backends.codex.forking import CodexCut, CodexStart
 from waypoint.backends.codex.plugin import CodexPlugin
+from waypoint.fork_points import CONVERSATION_FROM_KEY
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
     EventKind,
@@ -75,12 +76,15 @@ def test_the_summary_is_the_last_compactions_without_its_handoff(
     handoff = "You can use this to assist with your own analysis:"
     rollout = _rollout(tmp_path, f"{handoff}\nfirst", f"{handoff}\nsecond")
 
-    assert forking.read_summary(rollout, None) == "second"
+    assert forking.read_summary([forking.RolloutPart(rollout)], None) == "second"
 
 
 def test_a_rollout_that_cannot_be_read_has_no_summary(tmp_path: Path) -> None:
-    assert forking.read_summary(str(tmp_path / "gone.jsonl"), None) is None
-    assert forking.read_summary(_rollout(tmp_path), None) is None
+    assert (
+        forking.read_summary([forking.RolloutPart(str(tmp_path / "gone.jsonl"))], None)
+        is None
+    )
+    assert forking.read_summary([forking.RolloutPart(_rollout(tmp_path))], None) is None
 
 
 @pytest.mark.parametrize("remote", [False, True])
@@ -137,11 +141,11 @@ async def _copied(
     runtime: Any,
     session: Any,
     thread: Any,
-    turns: list[Turn],
-    first: int,
-    last: int,
+    turn_ids: list[str] | None,
 ) -> tuple[dict[str, Any], ...]:
-    return tuple({"turn": turn.id} for turn in turns[first : last + 1])
+    if turn_ids is None:
+        return ({"given": True},)
+    return tuple({"turn": turn_id} for turn_id in turn_ids)
 
 
 async def _plan(
@@ -151,7 +155,10 @@ async def _plan(
     end: Any,
     *,
     takes_a_cut: bool = True,
+    given: int = 0,
 ) -> ForkPlan:
+    """The plan over ``turns`` and their events. ``given`` events of the conversation
+    the thread was given come before the first turn."""
     events = [
         EventRecord(
             session_id="s",
@@ -172,7 +179,20 @@ async def _plan(
             start=1,
         )
     ]
-    monkeypatch.setattr(forking, "read_summary", lambda *args: "The summary.")
+    events[:0] = [
+        EventRecord(
+            session_id="s",
+            ts=datetime(2025, 12, 31, tzinfo=UTC),
+            kind=EventKind.USER_INPUT,
+            text=f"given {number}",
+            metadata={"item_id": f"g{number}"},
+            sequence=number - given,
+        )
+        for number in range(1, given + 1)
+    ]
+
+    async def summary(*args: Any) -> str:
+        return "The summary."
 
     async def takes(*args: Any) -> bool:
         return takes_a_cut
@@ -184,6 +204,7 @@ async def _plan(
         _takes_a_cut=takes,
         _read_session_thread=read_thread,
         _read_items=_copied,
+        _read_summary=summary,
         compact_command="/compact",
         compaction_note="Context compacted",
     )
@@ -191,7 +212,11 @@ async def _plan(
         storage=SimpleNamespace(list_events=lambda session_id: events),
         _find_launch_target=lambda target_id: None,
     )
-    session: Any = SimpleNamespace(id="s", launch_target_id=None)
+    session: Any = SimpleNamespace(
+        id="s",
+        launch_target_id=None,
+        transport_state={CONVERSATION_FROM_KEY: 1} if given else {},
+    )
     return await CodexPlugin.plan_fork(plugin, runtime, session, start, end)
 
 
@@ -301,6 +326,47 @@ async def test_a_start_behind_a_compaction_or_on_an_older_codex_is_refused(
     assert "0.143.0" in excinfo.value.detail
 
 
+@pytest.mark.asyncio
+async def test_a_thread_that_was_given_items_forks_without_losing_or_leaking_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The events -1 and 0 are of the conversation the thread was given."""
+    # The thread's own fork would take what it was given, which the page leaves out.
+    own = await _plan(monkeypatch, _PLAIN_TURNS, _starting_at(1), None, given=2)
+    assert own.cut == CodexStart(({"turn": "t1"}, {"turn": "t2"}, {"turn": "t3"}))
+    assert sorted(own.sequences) == [1, 2, 3, 4, 5]
+
+    # Editing its first message keeps what stands before it.
+    edit = await _plan(
+        monkeypatch,
+        _PLAIN_TURNS,
+        None,
+        ForkBefore(kind="before", sequence=1),
+        given=2,
+    )
+    assert (edit.kind, edit.cut) == ("through", CodexStart(({"given": True},)))
+    assert edit.through_message is None
+    assert sorted(edit.sequences) == [-1, 0]
+    # A thread that was given nothing is left with nothing: a clone.
+    bare = await _plan(
+        monkeypatch, _PLAIN_TURNS, None, ForkBefore(kind="before", sequence=1)
+    )
+    assert bare.kind == "nothing"
+
+    # An end at one of its own turns is the thread's own fork, which keeps both.
+    through = await _plan(
+        monkeypatch,
+        _PLAIN_TURNS,
+        None,
+        ForkThrough(kind="through", sequence=1),
+        given=2,
+    )
+    assert (through.cut, sorted(through.sequences)) == (
+        CodexCut("t1"),
+        [-1, 0, 1, 2],
+    )
+
+
 _FIXTURES = Path(__file__).parent / "fixtures"
 
 
@@ -356,6 +422,28 @@ def _record(kind: str, payload: dict[str, Any]) -> bytes:
     return json.dumps({"type": kind, "payload": payload}).encode() + b"\n"
 
 
+def test_what_a_thread_was_given_is_what_stands_before_its_first_turn() -> None:
+    # A real rollout of a thread made by ``thread/inject_items``, after one turn.
+    lines = _records("carried_0180")
+
+    given = forking.carried_items(lines, None)
+
+    assert _said(given) == [
+        "user: Remember BRAVO-44. RUNTOOL",
+        "function_call",
+        "function_call_output",
+        "assistant: SEEN ALPHA-73, BRAVO-44, TOOLOUT-70",
+        "user: Remember this codeword: DELTA-22. Reply with just OK. THINKHARD",
+        "assistant: SEEN ALPHA-73, BRAVO-44, TOOLOUT-70, DELTA-22",
+    ]
+    # Its own turn holds only what was said in it.
+    own = forking.carried_items(lines, _turn_ids(lines))
+    assert _said(own) == [
+        "user: What do you remember?",
+        "assistant: SEEN BRAVO-44, TOOLOUT-70, ALPHA-73, DELTA-22",
+    ]
+
+
 @pytest.mark.parametrize(
     ("extra", "turns", "why"),
     [
@@ -396,12 +484,12 @@ async def test_a_rollout_that_cannot_be_copied_from_is_named(tmp_path: Path) -> 
     session: Any = SimpleNamespace(launch_target_id=None)
     odd = tmp_path / "rollout.jsonl"
     odd.write_bytes(b"not json\n")
+    plugin: Any = SimpleNamespace()
+    plugin._history_parts = CodexPlugin._history_parts.__get__(plugin)
 
     async def read(path: str) -> Any:
         thread: Any = SimpleNamespace(path=path)
-        return await CodexPlugin._read_items(
-            cast(Any, None), runtime, session, thread, _TURNS, 2, 2
-        )
+        return await CodexPlugin._read_items(plugin, runtime, session, thread, ["t3"])
 
     with pytest.raises(HTTPException) as excinfo:
         await read(str(odd))
@@ -411,3 +499,92 @@ async def test_a_rollout_that_cannot_be_copied_from_is_named(tmp_path: Path) -> 
         with pytest.raises(HTTPException) as excinfo:
             await read(path)
         assert excinfo.value.status_code == 409
+
+
+def _native_fork() -> list[forking.RolloutPart]:
+    """A real native fork of a thread that was given items, and that thread: the
+    fork's file writes only what follows, and names the rest."""
+    fork = _FIXTURES / "codex_fork_rollout_native_0177.jsonl"
+    base = forking.history_base(str(fork), None)
+    assert base is not None
+    given = _FIXTURES / "codex_fork_rollout_base_0177.jsonl"
+    return [
+        forking.RolloutPart(str(given), base[1]),
+        forking.RolloutPart(str(fork)),
+    ]
+
+
+def _asked_of(items: tuple[dict[str, Any], ...]) -> list[str]:
+    return [line for line in _said(items) if line.startswith("user")]
+
+
+def test_a_native_fork_is_copied_from_with_the_history_it_continues() -> None:
+    parts = _native_fork()
+    ids = _turn_ids(list(forking.history_lines(parts, None)))
+
+    # The thread it continues went on after the fork, which the fork does not hold.
+    assert _asked_of(forking.read_items(parts, None, ids)) == [
+        "user: What do you remember?",
+        "user: Remember ECHO-40.",
+        "user: What do you remember?",
+        "user: Remember JULIET-80.",
+    ]
+    assert _asked_of(forking.read_items(parts, None, None)) == [
+        "user: Remember BRAVO-20.",
+        "user: Remember DELTA-30.",
+    ]
+    # Its own file alone does not hold the turns it continues.
+    with pytest.raises(forking.RolloutFormatError, match="not in it"):
+        forking.read_items(parts[1:], None, ids)
+    short = forking.RolloutPart(parts[0].path, 10**9)
+    with pytest.raises(forking.RolloutFormatError, match="does not reach"):
+        forking.read_items([short, parts[1]], None, ids)
+
+
+def test_a_summary_is_looked_for_only_in_the_history_that_is_the_threads(
+    tmp_path: Path,
+) -> None:
+    before = _rollout(tmp_path, "before the fork")
+    end = Path(before).stat().st_size
+    with Path(before).open("a") as handle:
+        handle.write('{"type":"compacted","payload":{"message":"after it"}}\n')
+    own = tmp_path / "own.jsonl"
+    own.write_text('{"type":"session_meta","payload":{}}\n')
+
+    parts = [forking.RolloutPart(before, end), forking.RolloutPart(str(own))]
+
+    assert forking.read_summary(parts, None) == "before the fork"
+
+
+@pytest.mark.asyncio
+async def test_the_history_of_a_fork_of_a_fork_is_followed_to_its_start(
+    tmp_path: Path,
+) -> None:
+    def thread(name: str, base: tuple[str, int] | None) -> Any:
+        pointer = (
+            {}
+            if base is None
+            else {"history_base": {"thread_id": base[0], "end_byte_offset": base[1]}}
+        )
+        path = tmp_path / f"{name}.jsonl"
+        path.write_text(json.dumps({"type": "session_meta", "payload": pointer}) + "\n")
+        return SimpleNamespace(path=str(path))
+
+    threads = {"first": thread("first", None), "second": thread("second", ("first", 7))}
+
+    async def read_thread(*args: Any, **kwargs: Any) -> Any:
+        return threads[args[1]]
+
+    plugin: Any = SimpleNamespace(_read_thread=read_thread)
+    runtime: Any = SimpleNamespace(_find_launch_target=lambda target_id: None)
+    session: Any = SimpleNamespace(launch_target_id=None, launch_env=None)
+
+    parts = await CodexPlugin._history_parts(
+        plugin, runtime, session, thread("third", ("second", 9))
+    )
+
+    assert [(Path(part.path).stem, part.end) for part in parts] == [
+        ("first", 7),
+        ("second", 9),
+        ("third", None),
+    ]

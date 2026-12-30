@@ -12,11 +12,11 @@ import logging
 import re
 import subprocess
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from openai_codex.client import CodexConfig, _resolve_codex_bin
 from openai_codex.generated.v2_all import Turn, TurnStatus
@@ -84,6 +84,14 @@ class CodexStart:
 
 class RolloutFormatError(ValueError):
     """A rollout is not in the form a copy of some of its turns reads."""
+
+
+class RolloutPart(NamedTuple):
+    """A file that holds some of a thread's history."""
+
+    path: str
+    # How many of its bytes are the thread's, ``None`` for all of them.
+    end: int | None = None
 
 
 class CodexVersions:
@@ -218,29 +226,66 @@ def last_compaction(turns: Sequence[Turn]) -> CompactionPoint | None:
     return None
 
 
-def read_items(
-    rollout: str,
-    launch_target: SshLaunchTargetConfig | None,
-    turn_ids: Sequence[str],
-) -> tuple[dict[str, Any], ...]:
-    """``carried_items`` of the rollout file, on its host. Blocking."""
+def _lines(path: str, launch_target: SshLaunchTargetConfig | None) -> Iterator[bytes]:
     if launch_target is None:
-        with Path(rollout).open("rb") as handle:
-            return carried_items(handle, turn_ids)
-    return carried_items(
-        RemoteTranscriptFilesystem(launch_target).lines(rollout), turn_ids
-    )
+        with Path(path).open("rb") as handle:
+            yield from handle
+    else:
+        yield from RemoteTranscriptFilesystem(launch_target).lines(path)
+
+
+def history_base(
+    rollout: str, launch_target: SshLaunchTargetConfig | None
+) -> tuple[str, int] | None:
+    """The thread a rollout continues, and how many bytes of that thread's file it
+    continues from. From 0.177 a thread's own fork writes only what follows, and
+    names the rest in its first record. Blocking."""
+    first = next(_lines(rollout, launch_target), b"")
+    try:
+        base = json.loads(first)["payload"].get("history_base")
+        if base is None:
+            return None
+        return str(base["thread_id"]), int(base["end_byte_offset"])
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise RolloutFormatError("its first record is not as expected") from exc
+
+
+def history_lines(
+    parts: Sequence[RolloutPart], launch_target: SshLaunchTargetConfig | None
+) -> Iterator[bytes]:
+    """The lines of a thread's history, from the files that hold it, the oldest
+    first. Blocking."""
+    for part in parts:
+        read = 0
+        for line in _lines(part.path, launch_target):
+            if part.end is not None and read >= part.end:
+                break
+            read += len(line)
+            yield line
+        if part.end is not None and read != part.end:
+            raise RolloutFormatError("the thread it continues does not reach there")
+
+
+def read_items(
+    parts: Sequence[RolloutPart],
+    launch_target: SshLaunchTargetConfig | None,
+    turn_ids: Sequence[str] | None,
+) -> tuple[dict[str, Any], ...]:
+    """``carried_items`` of the thread's history, on its host. Blocking."""
+    return carried_items(history_lines(parts, launch_target), turn_ids)
 
 
 def carried_items(
-    lines: Iterable[bytes], turn_ids: Sequence[str]
+    lines: Iterable[bytes], turn_ids: Sequence[str] | None
 ) -> tuple[dict[str, Any], ...]:
     """What the model was told and answered in the turns ``turn_ids``, as
-    ``thread/inject_items`` takes it: without the ids their thread gave them."""
-    wanted = frozenset(turn_ids)
+    ``thread/inject_items`` takes it: without the ids their thread gave them.
+    ``None`` asks for what stands before the first turn, the items a thread was
+    given."""
+    wanted = frozenset(turn_ids or ())
     found: set[str] = set()
     items: list[dict[str, Any]] = []
-    taking = False
+    taking = turn_ids is None
     for line in lines:
         try:
             record = json.loads(line)
@@ -253,6 +298,8 @@ def carried_items(
                 break
             raise RolloutFormatError("a record is not as expected") from None
         if kind == "event_msg" and payload.get("type") == "task_started":
+            if turn_ids is None:
+                break
             turn_id = payload.get("turn_id")
             taking = turn_id in wanted
             if taking:
@@ -265,7 +312,7 @@ def carried_items(
     if found != wanted:
         raise RolloutFormatError("a turn of the conversation is not in it")
     if not items:
-        raise RolloutFormatError("its turns hold no message")
+        raise RolloutFormatError("it holds no message to copy")
     return tuple(items)
 
 
@@ -300,15 +347,22 @@ def _is_codex_context(message: dict[str, Any]) -> bool:
 
 
 def read_summary(
-    rollout: str, launch_target: SshLaunchTargetConfig | None
+    parts: Sequence[RolloutPart], launch_target: SshLaunchTargetConfig | None
 ) -> str | None:
-    """The summary of the thread's last compaction, from its rollout. Blocking."""
+    """The summary of the thread's last compaction, from the files that hold its
+    history. Blocking."""
+    message = None
     try:
-        message = (
-            compacted_message(rollout)
-            if launch_target is None
-            else RemoteTranscriptFilesystem(launch_target).compacted_message(rollout)
-        )
+        for part in reversed(parts):
+            message = (
+                compacted_message(part.path, limit=part.end)
+                if launch_target is None
+                else RemoteTranscriptFilesystem(launch_target).compacted_message(
+                    part.path, part.end
+                )
+            )
+            if message is not None:
+                break
     except (OSError, TranscriptUnavailableError):
         return None
     if message is None:

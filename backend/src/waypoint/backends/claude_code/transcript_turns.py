@@ -21,7 +21,9 @@ from waypoint.backends.claude_code.normalize import (
 )
 from waypoint.backends.claude_code.threads import parse_iso_timestamp
 from waypoint.backends.claude_code.turn_boundaries import is_interrupt_marker
-from waypoint.backends.claude_tty.normalize import TypedPrompt, typed_prompt
+
+# The module, not its names: it imports this package, so either can be imported first.
+from waypoint.backends.claude_tty import normalize as tty_normalize
 from waypoint.fork_points import AgentTurn
 
 _CHAIN_TYPES = frozenset({"user", "assistant", "system", "attachment"})
@@ -96,7 +98,9 @@ class _Record:
 def prompt_matches(message: str, prompt: str) -> bool:
     """Whether the human's ``message`` is what Claude recorded as ``prompt``: one
     typed into a pane loses whitespace, and attachments add a listing."""
-    typed = TypedPrompt(without_listing(prompt), datetime.min, False, False)
+    typed = tty_normalize.TypedPrompt(
+        without_listing(prompt), datetime.min, False, False
+    )
     return typed.matches(message)
 
 
@@ -235,7 +239,7 @@ def _read(
     for block in _content_blocks(record, "tool_result"):
         if isinstance(block_id := block.get("tool_use_id"), str):
             ids.append(block_id)
-    typed = typed_prompt(record)
+    typed = tty_normalize.typed_prompt(record)
     prompt = typed.text if typed is not None else None
     if record.get("type") != "user":
         return tuple(ids), prompt, False

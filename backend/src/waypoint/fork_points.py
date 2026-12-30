@@ -13,11 +13,16 @@ from typing import Any
 from fastapi import HTTPException, status
 
 from waypoint.attachments import without_listing
+from waypoint.backends.base import ForkPlan
 from waypoint.events import NOT_DELIVERED_KEY, USER_SHELL_REFUSED_KEY
 from waypoint.schemas import (
     EventKind,
     EventRecord,
+    ForkAtCompaction,
     ForkBefore,
+    ForkEnd,
+    ForkFromCompaction,
+    ForkFromMessage,
     ForkThrough,
     SessionStatus,
 )
@@ -151,6 +156,10 @@ class TurnMap:
     def through(self, turn: int) -> list[int]:
         """The positions of the events up to and including ``turn``."""
         return [] if turn < 0 else self._without_exit(self._up_to(turn))
+
+    def before_first_turn(self) -> list[int]:
+        """The positions of the events that came before the first turn."""
+        return self._without_exit(self._up_to(BEFORE))
 
     def until_compaction(
         self, compaction: CompactionPoint, keys_of: EventKeys
@@ -301,6 +310,91 @@ class TurnMap:
             for position in range(first, last + 1)
             if position not in self.never_taken
         ]
+
+
+@dataclass(frozen=True)
+class TurnPlan:
+    """What a fork keeps, in its source's turns, for the agent to make its cut of."""
+
+    # Without its cut, and without the summary of the compaction it may start at.
+    plan: ForkPlan
+    # The turn it starts with.
+    first: int = 0
+    # The last turn it keeps: ``None`` for all there are, ``BEFORE`` for none.
+    last: int | None = None
+
+
+def plan_turns(
+    turn_map: TurnMap,
+    start: ForkFromCompaction | ForkFromMessage | None,
+    end: ForkEnd | None,
+    *,
+    compaction: CompactionPoint | None,
+    compacted: Iterable[int],
+    running: bool,
+    keys_of: EventKeys = event_keys,
+    matches: PromptMatcher = same_prompt,
+    carries_over: bool = False,
+) -> TurnPlan:
+    """The turns and events a fork from ``start`` to ``end`` keeps.
+
+    ``compaction`` is the conversation's last one, ``compacted`` the turns any ran
+    in, and ``running`` whether its latest turn still runs. ``carries_over`` says
+    the conversation holds something before its first turn, which the session's
+    page shows. Raises a 409 naming the point that cannot be honoured.
+    """
+    if compaction is None and (
+        isinstance(start, ForkFromCompaction) or isinstance(end, ForkAtCompaction)
+    ):
+        raise refused("the conversation has no compaction")
+    if isinstance(start, ForkFromMessage) and isinstance(end, ForkAtCompaction):
+        raise refused("a fork that starts at a message cannot end at the compaction")
+    last: int | None = None
+    positions: list[int] = []
+    through_message: str | None = None
+    if isinstance(end, ForkThrough | ForkBefore):
+        last = turn_map.turns_through(end, running=running)
+        if last >= 0:
+            positions = turn_map.through(last)
+            through_message = turn_map.opening_message(last, positions)
+        elif start is None:
+            if not carries_over:
+                return TurnPlan(ForkPlan(kind="nothing"), last=BEFORE)
+            positions = turn_map.before_first_turn()
+    elif isinstance(end, ForkAtCompaction):
+        assert compaction is not None
+        last = compaction.turn
+        positions = turn_map.until_compaction(compaction, keys_of)
+    if isinstance(start, ForkFromMessage):
+        until = turn_map.last_turn if last is None else last
+        first = turn_map.turn_from(start.sequence, end_turn=until, compacted=compacted)
+        positions = turn_map.between(first, until)
+        message_plan = ForkPlan(
+            kind="message",
+            sequences=turn_map.sequences(positions),
+            from_message=turn_map.opening_message(first, positions),
+            through_message=through_message,
+        )
+        return TurnPlan(message_plan, first=first, last=last)
+    at_compaction = isinstance(end, ForkAtCompaction) or turn_map.ends_at(
+        last, compaction
+    )
+    if start is not None:
+        assert compaction is not None
+        positions = (
+            turn_map.kept_tail(compaction.kept, compaction.kept_prompts, matches)
+            if isinstance(end, ForkAtCompaction)
+            else turn_map.from_compaction(
+                compaction, keys_of, end_turn=last, matches=matches
+            )
+        )
+    kept_plan = ForkPlan(
+        kind="through" if start is None else "compaction",
+        sequences=turn_map.sequences(positions),
+        through_message=None if at_compaction else through_message,
+        to_compaction=at_compaction,
+    )
+    return TurnPlan(kept_plan, last=last)
 
 
 def carried_state(transport_state: Mapping[str, Any]) -> dict[str, int]:

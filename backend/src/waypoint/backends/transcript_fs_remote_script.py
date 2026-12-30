@@ -765,11 +765,13 @@ def _compaction_in(line):
     return str(record.get("timestamp") or "")
 
 
-def _lines_from_end(path, chunk_bytes):
+def _lines_from_end(path, chunk_bytes, limit=None):
     """The lines of the file at ``path``, the last first, reading back from its
-    end a chunk at a time."""
+    end, or from ``limit`` bytes into it, a chunk at a time."""
     with open(path, "rb") as fh:
         end = fh.seek(0, os.SEEK_END)
+        if limit is not None:
+            end = min(end, limit)
         # The start of the line the chunk after this one began in the middle of.
         rest = b""
         while end > 0:
@@ -791,10 +793,11 @@ def last_compaction(path, chunk_bytes=4 * 1024 * 1024):
     return None
 
 
-def compacted_message(path, chunk_bytes=4 * 1024 * 1024):
+def compacted_message(path, chunk_bytes=4 * 1024 * 1024, limit=None):
     """What the last ``compacted`` record of the Codex rollout at ``path`` says,
-    else None, reading back from its end only as far as that record."""
-    for line in _lines_from_end(path, chunk_bytes):
+    else None, reading back from its end, or from ``limit`` bytes into it, only as
+    far as that record."""
+    for line in _lines_from_end(path, chunk_bytes, limit):
         if b'"compacted"' not in line:
             continue
         try:
@@ -844,9 +847,10 @@ def op_last_compaction(path):
         emit({"error": str(exc)})
 
 
-def op_compacted_message(path):
+def op_compacted_message(path, limit=None):
     try:
-        emit({"message": compacted_message(_u(path))})
+        end = None if limit is None else int(limit)
+        emit({"message": compacted_message(_u(path), limit=end)})
     except OSError as exc:
         emit({"error": str(exc)})
 

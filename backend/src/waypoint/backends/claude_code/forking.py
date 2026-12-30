@@ -7,7 +7,7 @@ which either interface then resumes.
 import asyncio
 import posixpath
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,10 +18,9 @@ from waypoint.backends.claude_code.transcript_turns import (
     prompt_matches,
     scan_transcript,
 )
-from waypoint.backends.claude_tty.byte_source import (
-    find_local_transcript,
-    resolve_remote_config_root,
-)
+
+# The module, not its names: it imports this package, so either can be imported first.
+from waypoint.backends.claude_tty import byte_source
 from waypoint.backends.transcript_fs_remote import RemoteTranscriptFilesystem
 from waypoint.backends.transcript_fs_remote_script import (
     TranscriptFormatError,
@@ -36,6 +35,7 @@ from waypoint.fork_points import (
     CompactionPoint,
     event_keys,
     map_events,
+    plan_turns,
     refused,
     unknown_format,
 )
@@ -43,14 +43,12 @@ from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
     EventRecord,
     ForkAtCompaction,
-    ForkBefore,
     ForkCompactionOption,
     ForkEnd,
     ForkFromCompaction,
     ForkFromMessage,
     ForkMessagesOption,
     ForkOptions,
-    ForkThrough,
     SessionRecord,
     SessionStatus,
 )
@@ -135,10 +133,12 @@ def locate_transcript(
     if launch_target is None:
         if session.launch_target_id:
             return None
-        found = find_local_transcript(session.cwd, thread_id, config_dir)
+        found = byte_source.find_local_transcript(session.cwd, thread_id, config_dir)
         return None if found is None else TranscriptFile(str(found), None)
     fs = RemoteTranscriptFilesystem(launch_target)
-    root = resolve_remote_config_root(config_dir, launch_folder(session), fs)
+    root = byte_source.resolve_remote_config_root(
+        config_dir, launch_folder(session), fs
+    )
     matches = fs.glob_artifacts(session, plugin, root)
     return TranscriptFile(matches[0], launch_target) if len(matches) == 1 else None
 
@@ -218,10 +218,6 @@ def _plan(
         keys_of=_claude_keys,
     )
     compaction = scanned.compactions[-1] if scanned.compactions else None
-    if compaction is None and (
-        isinstance(start, ForkFromCompaction) or isinstance(end, ForkAtCompaction)
-    ):
-        raise refused("the conversation has no compaction")
     point = (
         None
         if compaction is None
@@ -232,76 +228,33 @@ def _plan(
             compaction.after,
         )
     )
-    cut: ClaudeCut | None = None
-    end_turn: int | None = None
-    message: str | None = None
-    positions: list[int] = []
-    if isinstance(end, ForkThrough | ForkBefore):
-        running = session.status in _RUNNING and not session.awaiting_answer
-        end_turn = turn_map.turns_through(end, running=running)
-        if end_turn < 0 and start is None:
-            return ForkPlan(kind="nothing")
-        positions = turn_map.through(end_turn)
-        message = turn_map.opening_message(end_turn, positions)
-        if end_turn >= 0:
-            cut = ClaudeCut(scanned.ends[end_turn])
-    if isinstance(start, ForkFromMessage):
-        if isinstance(end, ForkAtCompaction):
-            assert compaction is not None
-            end_turn = compaction.turn
-            cut = ClaudeCut(compaction.end)
-        last = len(scanned.turns) - 1 if end_turn is None else end_turn
-        first = turn_map.turn_from(
-            start.sequence,
-            end_turn=last,
-            compacted=[made.turn for made in scanned.compactions],
-        )
-        positions = turn_map.between(first, last)
-        if first:
-            # From the byte after the turn before, to the end the fork has.
-            cut = ClaudeCut(cut.end if cut else None, scanned.ends[first - 1])
-        return ForkPlan(
-            kind="message",
-            sequences=turn_map.sequences(positions),
-            cut=cut,
-            from_message=turn_map.opening_message(first, positions),
-            through_message=message,
-        )
-    at_compaction = isinstance(end, ForkAtCompaction) or turn_map.ends_at(
-        end_turn, point
+    turns = plan_turns(
+        turn_map,
+        start,
+        end,
+        compaction=point,
+        compacted=[made.turn for made in scanned.compactions],
+        running=session.status in _RUNNING and not session.awaiting_answer,
+        keys_of=_claude_keys,
+        matches=prompt_matches,
     )
-    if at_compaction:
-        message = None
-    if start is None:
-        if isinstance(end, ForkAtCompaction):
-            assert compaction is not None and point is not None
-            positions = turn_map.until_compaction(point, _claude_keys)
-            cut = ClaudeCut(compaction.end)
-        return ForkPlan(
-            kind="through",
-            sequences=turn_map.sequences(positions),
-            cut=cut,
-            through_message=message,
-            to_compaction=at_compaction,
-        )
-    assert compaction is not None and point is not None
+    plan = turns.plan
+    if plan.kind == "nothing":
+        return plan
+    cut: ClaudeCut | None = None
     if isinstance(end, ForkAtCompaction):
-        positions = turn_map.kept_tail(
-            compaction.kept, compaction.kept_prompts, prompt_matches
-        )
+        assert compaction is not None
         cut = ClaudeCut(compaction.end)
-    else:
-        positions = turn_map.from_compaction(
-            point, _claude_keys, end_turn=end_turn, matches=prompt_matches
-        )
-    return ForkPlan(
-        kind="compaction",
-        sequences=turn_map.sequences(positions),
-        cut=cut,
-        through_message=message,
-        to_compaction=at_compaction,
-        summary=compaction.summary,
-        compacted_at=compaction.at,
+    elif turns.last is not None and turns.last >= 0:
+        cut = ClaudeCut(scanned.ends[turns.last])
+    if turns.first:
+        # From the byte after the turn before, to the end the fork has.
+        cut = ClaudeCut(cut.end if cut else None, scanned.ends[turns.first - 1])
+    if plan.kind != "compaction":
+        return replace(plan, cut=cut)
+    assert compaction is not None
+    return replace(
+        plan, cut=cut, summary=compaction.summary, compacted_at=compaction.at
     )
 
 

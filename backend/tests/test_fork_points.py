@@ -15,8 +15,16 @@ from waypoint.fork_points import (
     TurnMap,
     event_keys,
     map_events,
+    plan_turns,
 )
-from waypoint.schemas import EventKind, EventRecord, ForkBefore, ForkThrough
+from waypoint.schemas import (
+    EventKind,
+    EventRecord,
+    ForkAtCompaction,
+    ForkBefore,
+    ForkFromMessage,
+    ForkThrough,
+)
 
 _START = datetime(2026, 1, 1, tzinfo=UTC)
 _COMPACTION = CompactionCommand("/compact", "Context compacted")
@@ -347,6 +355,26 @@ def test_a_cut_before_a_message_leaves_its_turn_out() -> None:
     # Nothing comes before the first turn.
     assert turn_map.turns_through(before(2), running=False) == -1
     assert turn_map.through(-1) == []
+    # What the session's page shows from before the conversation is apart from it.
+    assert sorted(turn_map.sequences(turn_map.before_first_turn())) == [1]
+
+
+def test_a_fork_that_starts_at_a_message_cannot_end_at_the_compaction() -> None:
+    turn_map = map_events(
+        _two_turns(), [turn("first", "t1", "m1"), turn("second", "m2")]
+    )
+
+    with pytest.raises(HTTPException) as excinfo:
+        plan_turns(
+            turn_map,
+            ForkFromMessage(kind="message", sequence=2),
+            ForkAtCompaction(kind="compaction"),
+            compaction=CompactionPoint(1),
+            compacted=[1],
+            running=False,
+        )
+
+    assert "cannot end at the compaction" in excinfo.value.detail
 
 
 def test_a_cut_before_a_message_sent_mid_turn_keeps_the_turn_it_was_sent_in() -> None:

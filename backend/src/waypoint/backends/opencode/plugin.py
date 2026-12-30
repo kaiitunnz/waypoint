@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -41,6 +42,7 @@ from waypoint.fork_points import (
     CompactionCommand,
     CompactionPoint,
     map_events,
+    plan_turns,
     refused,
     unknown_format,
 )
@@ -58,15 +60,12 @@ from waypoint.schemas import (
     CompletionDispatch,
     EventKind,
     EventRecord,
-    ForkAtCompaction,
-    ForkBefore,
     ForkCompactionOption,
     ForkEnd,
     ForkFromCompaction,
     ForkFromMessage,
     ForkMessagesOption,
     ForkOptions,
-    ForkThrough,
     SessionCreateRequest,
     SessionInputRequest,
     SessionRecord,
@@ -1548,10 +1547,6 @@ class OpenCodePlugin(DefaultLaunchContract):
     ) -> ForkPlan:
         read = await self._read_turns(runtime, session)
         compaction = read.compaction
-        if compaction is None and (
-            isinstance(start, ForkFromCompaction) or isinstance(end, ForkAtCompaction)
-        ):
-            raise refused("the conversation has no compaction")
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
         turn_map = await asyncio.to_thread(
             map_events,
@@ -1570,70 +1565,29 @@ class OpenCodePlugin(DefaultLaunchContract):
                 compaction.after,
             )
         )
-        cut: forking.OpenCodeCut | None = None
-        end_turn: int | None = None
-        message: str | None = None
-        positions: list[int] = []
-        if isinstance(end, ForkThrough | ForkBefore):
-            end_turn = turn_map.turns_through(
-                end, running=session.status == SessionStatus.RUNNING
-            )
-            if end_turn < 0 and start is None:
-                return ForkPlan(kind="nothing")
-            positions = turn_map.through(end_turn)
-            message = turn_map.opening_message(end_turn, positions)
-            if end_turn >= 0:
-                cut = read.cut_after(end_turn)
-        elif isinstance(end, ForkAtCompaction):
-            assert point is not None
-            end_turn = point.turn
-            cut = read.cut_after(point.turn)
-            positions = turn_map.until_compaction(point, forking.opencode_keys)
-        if isinstance(start, ForkFromMessage):
-            last = len(read.turns) - 1 if end_turn is None else end_turn
-            first = turn_map.turn_from(
-                start.sequence, end_turn=last, compacted=read.compacted()
-            )
-            positions = turn_map.between(first, last)
-            start_cut: forking.OpenCodeCut | forking.OpenCodeStart | None = cut
-            if not read.begins_at(first):
-                start_cut = await self._copy_turns(runtime, session, read, first, last)
-            return ForkPlan(
-                kind="message",
-                sequences=turn_map.sequences(positions),
-                cut=start_cut,
-                from_message=turn_map.opening_message(first, positions),
-                through_message=message,
-            )
-        at_compaction = isinstance(end, ForkAtCompaction) or turn_map.ends_at(
-            end_turn, point
+        turns = plan_turns(
+            turn_map,
+            start,
+            end,
+            compaction=point,
+            compacted=read.compacted(),
+            running=session.status == SessionStatus.RUNNING,
+            keys_of=forking.opencode_keys,
         )
-        if at_compaction:
-            message = None
-        if start is None:
-            return ForkPlan(
-                kind="through",
-                sequences=turn_map.sequences(positions),
-                cut=cut,
-                through_message=message,
-                to_compaction=at_compaction,
-            )
-        assert compaction is not None and point is not None
-        kept = (
-            turn_map.kept_tail(compaction.kept, compaction.kept_prompts)
-            if isinstance(end, ForkAtCompaction)
-            else turn_map.from_compaction(
-                point, forking.opencode_keys, end_turn=end_turn
-            )
-        )
-        return ForkPlan(
-            kind="compaction",
-            sequences=turn_map.sequences(kept),
-            cut=cut,
-            through_message=message,
-            to_compaction=at_compaction,
-            summary=compaction.summary,
-            compacted_at=compaction.at,
+        plan = turns.plan
+        if plan.kind == "nothing":
+            return plan
+        cut: forking.OpenCodeCut | forking.OpenCodeStart | None = None
+        if turns.last is not None and turns.last >= 0:
+            cut = read.cut_after(turns.last)
+        if plan.kind == "message" and not read.begins_at(turns.first):
+            until = len(read.turns) - 1 if turns.last is None else turns.last
+            cut = await self._copy_turns(runtime, session, read, turns.first, until)
+        if plan.kind != "compaction":
+            return replace(plan, cut=cut)
+        assert compaction is not None
+        return replace(
+            plan, cut=cut, summary=compaction.summary, compacted_at=compaction.at
         )
 
     async def _copy_turns(

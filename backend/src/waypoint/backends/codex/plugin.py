@@ -17,13 +17,13 @@ import re
 import shlex
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from fastapi import HTTPException, status
 from openai_codex.client import CodexClient
-from openai_codex.generated.v2_all import Turn
 from pydantic import BaseModel, Field
 
 from waypoint.backends.base import (
@@ -95,10 +95,12 @@ from waypoint.backends.plugin_config import (
 from waypoint.backends.tmux.plugin import TmuxPlugin
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.fork_points import (
+    BEFORE,
     CONVERSATION_FROM_KEY,
     CompactionCommand,
     carried_state,
     map_events,
+    plan_turns,
     refused,
     unknown_format,
 )
@@ -111,14 +113,12 @@ from waypoint.schemas import (
     EventKind,
     EventRecord,
     ForkAtCompaction,
-    ForkBefore,
     ForkCompactionOption,
     ForkEnd,
     ForkFromCompaction,
     ForkFromMessage,
     ForkMessagesOption,
     ForkOptions,
-    ForkThrough,
     LaunchMode,
     SessionCreateRequest,
     SessionInputRequest,
@@ -1260,10 +1260,6 @@ class CodexPlugin(DefaultLaunchContract):
         thread = await self._read_session_thread(runtime, session, include_turns=True)
         turns = thread.turns
         point = forking.last_compaction(turns)
-        if point is None and (
-            isinstance(start, ForkFromCompaction) or isinstance(end, ForkAtCompaction)
-        ):
-            raise refused("the conversation has no compaction")
         events = await asyncio.to_thread(runtime.storage.list_events, session.id)
         turn_map = await asyncio.to_thread(
             map_events,
@@ -1272,79 +1268,45 @@ class CodexPlugin(DefaultLaunchContract):
             compaction=CompactionCommand(self.compact_command, self.compaction_note),
             keys_of=forking.codex_keys,
         )
-        cut: CodexCut | None = None
-        end_turn: int | None = None
-        message: str | None = None
-        positions: list[int] = []
-        if isinstance(end, ForkThrough | ForkBefore):
-            end_turn = turn_map.turns_through(end, running=forking.is_running(turns))
-            if end_turn < 0 and start is None:
-                return ForkPlan(kind="nothing")
-            positions = turn_map.through(end_turn)
-            message = turn_map.opening_message(end_turn, positions)
-            if end_turn >= 0:
-                cut = CodexCut(turns[end_turn].id)
-        elif isinstance(end, ForkAtCompaction):
-            assert point is not None
-            if point.after:
-                raise refused(
-                    "the last compaction did not end its turn, so a fork cannot "
-                    "end with it"
-                )
-            end_turn = point.turn
-            cut = CodexCut(turns[point.turn].id)
-            positions = turn_map.until_compaction(point, forking.codex_keys)
-        if isinstance(start, ForkFromMessage):
-            last = len(turns) - 1 if end_turn is None else end_turn
-            first = turn_map.turn_from(
-                start.sequence,
-                end_turn=last,
-                compacted=forking.compacted_turns(turns),
-            )
-            positions = turn_map.between(first, last)
-            # From the first turn, the thread's own fork takes it all.
-            start_cut: CodexCut | CodexStart | None = cut
-            if first:
-                start_cut = CodexStart(
-                    await self._read_items(runtime, session, thread, turns, first, last)
-                )
-            return ForkPlan(
-                kind="message",
-                sequences=turn_map.sequences(positions),
-                cut=start_cut,
-                from_message=turn_map.opening_message(first, positions),
-                through_message=message,
-            )
-        at_compaction = isinstance(end, ForkAtCompaction) or turn_map.ends_at(
-            end_turn, point
+        # What a thread was given stands before its first turn (see ``fork_session``).
+        carries_over = CONVERSATION_FROM_KEY in session.transport_state
+        planned = plan_turns(
+            turn_map,
+            start,
+            end,
+            compaction=point,
+            compacted=forking.compacted_turns(turns),
+            running=forking.is_running(turns),
+            keys_of=forking.codex_keys,
+            carries_over=carries_over,
         )
-        if at_compaction:
-            message = None
-        if start is None:
-            return ForkPlan(
-                kind="through",
-                sequences=turn_map.sequences(positions),
-                cut=cut,
-                through_message=message,
-                to_compaction=at_compaction,
+        plan = planned.plan
+        if plan.kind == "nothing":
+            return plan
+        if isinstance(end, ForkAtCompaction) and point is not None and point.after:
+            raise refused(
+                "the last compaction did not end its turn, so a fork cannot end with it"
             )
+        cut: CodexCut | CodexStart | None = None
+        # The thread's own fork also takes what stands before its first turn.
+        if plan.kind == "message" and (planned.first or carries_over):
+            until = len(turns) - 1 if planned.last is None else planned.last
+            kept = turns[planned.first : until + 1]
+            cut = CodexStart(
+                await self._read_items(runtime, session, thread, [t.id for t in kept])
+            )
+        elif planned.last == BEFORE:
+            cut = CodexStart(await self._read_items(runtime, session, thread, None))
+        elif planned.last is not None:
+            cut = CodexCut(turns[planned.last].id)
+        if plan.kind != "compaction":
+            return replace(plan, cut=cut)
         assert point is not None
-        kept = (
-            []
-            if isinstance(end, ForkAtCompaction)
-            else turn_map.from_compaction(point, forking.codex_keys, end_turn=end_turn)
-        )
-        launch_target = runtime._find_launch_target(session.launch_target_id)
-        summary = await asyncio.to_thread(
-            forking.read_summary, str(thread.path), launch_target
-        )
+        summary = await self._read_summary(runtime, session, thread)
         started = turns[point.turn].started_at
-        return ForkPlan(
-            kind="compaction",
-            sequences=turn_map.sequences(kept),
+        return replace(
+            plan,
             cut=cut,
-            through_message=message,
-            to_compaction=at_compaction,
             summary=summary,
             compacted_at=datetime.fromtimestamp(started, UTC) if started else None,
         )
@@ -1354,35 +1316,68 @@ class CodexPlugin(DefaultLaunchContract):
         runtime: "SessionRuntime",
         session: SessionRecord,
         thread: Any,
-        turns: Sequence[Turn],
-        first: int,
-        last: int,
+        turn_ids: Sequence[str] | None,
     ) -> tuple[dict[str, Any], ...]:
-        """What the turns ``first`` to ``last`` hold in the thread's rollout."""
+        """``forking.carried_items`` of the thread's history."""
         if not thread.path:
             raise refused("the thread has no rollout to copy from")
         try:
             return await asyncio.to_thread(
                 forking.read_items,
-                str(thread.path),
+                await self._history_parts(runtime, session, thread),
                 runtime._find_launch_target(session.launch_target_id),
-                [turn.id for turn in turns[first : last + 1]],
+                turn_ids,
             )
         except RolloutFormatError as exc:
             raise unknown_format("rollout", str(exc), "Codex") from exc
         except (OSError, TranscriptUnavailableError) as exc:
             raise refused(f"cannot read the thread's rollout: {exc}") from exc
 
+    async def _history_parts(
+        self, runtime: "SessionRuntime", session: SessionRecord, thread: Any
+    ) -> list[forking.RolloutPart]:
+        """The rollout files that hold ``thread``'s history, the oldest first."""
+        launch_target = runtime._find_launch_target(session.launch_target_id)
+        parts = [forking.RolloutPart(str(thread.path))]
+        seen: set[str] = set()
+        while base := await asyncio.to_thread(
+            forking.history_base, parts[0].path, launch_target
+        ):
+            thread_id, end = base
+            if thread_id in seen:
+                raise RolloutFormatError("its history goes round in a circle")
+            seen.add(thread_id)
+            earlier = await self._read_thread(
+                runtime,
+                thread_id,
+                session.launch_target_id,
+                launch_env=session.launch_env,
+            )
+            if not earlier.path:
+                raise RolloutFormatError("a thread it continues has no rollout")
+            parts.insert(0, forking.RolloutPart(str(earlier.path), end))
+        return parts
+
+    async def _read_summary(
+        self, runtime: "SessionRuntime", session: SessionRecord, thread: Any
+    ) -> str | None:
+        if not thread.path:
+            return None
+        try:
+            parts = await self._history_parts(runtime, session, thread)
+        except (OSError, TranscriptUnavailableError, RolloutFormatError, HTTPException):
+            return None
+        return await asyncio.to_thread(
+            forking.read_summary,
+            parts,
+            runtime._find_launch_target(session.launch_target_id),
+        )
+
     async def compaction_summary(
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> str | None:
         thread = await self._read_session_thread(runtime, session, include_turns=False)
-        if not thread.path:
-            return None
-        launch_target = runtime._find_launch_target(session.launch_target_id)
-        return await asyncio.to_thread(
-            forking.read_summary, str(thread.path), launch_target
-        )
+        return await self._read_summary(runtime, session, thread)
 
     async def _read_session_thread(
         self,

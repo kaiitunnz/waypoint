@@ -578,7 +578,7 @@ def test_a_start_at_a_message_copies_from_its_turn(
     for sequence, end, why in (
         (1, None, "already summarizes"),
         (7, ForkThrough(kind="through", sequence=1), "would end before"),
-        (3, _AT, "already summarizes"),
+        (3, _AT, "cannot end at the compaction"),
     ):
         with pytest.raises(HTTPException) as excinfo:
             plan(at(sequence), end)

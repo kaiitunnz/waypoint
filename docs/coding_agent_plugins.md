@@ -637,6 +637,8 @@ reads only the backend-neutral parts:
   `body`; one with an empty body is listed as a plain approval.
 - `metadata["tool_name"]` / `metadata["tool_input"]`, both optional.
 - `metadata["summary"]`, optional: the call's [summary](#call-summaries).
+- `metadata["dialog_notes"]`, optional, on a tool approval: a list of strings the
+  agent's prompt says besides the call.
 - `metadata["call_verified"]`, `metadata["tool_use_id"]` and
   `metadata["subagent"]`, set by a transport that reads dialogs off a screen
   ([call verification](pending_asks.md#call-verification)). Its replies must
@@ -1094,17 +1096,21 @@ verification](pending_asks.md#call-verification)):
   named. The ask then has that call's whole input.
 - A tool approval is verified only when the hook filed the call it names. A
   transcript record alone names a call without verifying it.
-- An ask also carries, as `dialog_notes`, what the dialog says besides the call:
-  the lines the call is not compared with, such as why Claude asks or that a
-  path resolves through a symlink.
+- A tool approval also carries, as `dialog_notes`, what the dialog says besides
+  the call: the lines the call is not compared with, such as why Claude asks or
+  that a path resolves through a symlink. An MCP server's description of the
+  tool called is not one.
 - Commands, diffs and new files are compared line by line. A line number drawn
-  twice, as Claude draws a line holding a break of its own such as a carriage
-  return, matches nothing. A run of whitespace
-  within a line reads as one space, so its length is not compared, nor is a run
-  at a line's end or a command line's indentation. Words are joined across
-  wrapped rows without a space only where the upper row is filled to the
-  dialog's edge. Other tools' arguments are compared more loosely: a line break
-  reads as a space, and a wrap may or may not stand for one.
+  twice on one side, as Claude draws a line holding a break of its own such as a
+  carriage return, matches nothing, as does a diff with a numbered row outside
+  it. A run of whitespace within a line reads as one space, so its length is not
+  compared, nor is a run at a line's end or a command line's indentation. Words
+  are joined across wrapped rows without a space only where the upper row is
+  filled to the dialog's edge. Other tools' arguments are compared more loosely:
+  a line break reads as a space, and a wrap may or may not stand for one.
+- A call whose own text reads like what Claude draws for a character or a break
+  it does not print, such as `<U+202E>` or `[line break]`, is never named: a
+  dialog drawing that can be another call's.
 - Claude draws the `Bash command (unsandboxed)` heading only while sandboxing is
   on. It matches a call with `dangerouslyDisableSandbox`, and the plain heading
   one without.
@@ -1118,18 +1124,20 @@ verification](pending_asks.md#call-verification)):
   dialog, raised when plan mode is left without a plan file, is a plan approval
   without text, verified by its filed ExitPlanMode call; approving it returns to
   `default`.
-- A verified `Edit`, `MultiEdit` or `Write` carries the diff of the change to
+- A named `Edit`, `MultiEdit` or `Write` carries the diff of the change to
   the file as it is on the session's host, and none when the file cannot be read
   whole as text. When the file changes while the card is open, the card is
   raised again, and a reply to the old one is refused.
 - Some dialogs cannot be compared whole and stay unverified: on a pane too
   narrow for the heading; a request taller than the pane, whose heading scrolls
   away (on the 120x50 pane of a session, a new file of more than 37 lines, or an
-  edit replacing one line with more than 34); and a `Write` of text with CRLF
-  line endings.
+  edit replacing one line with more than 34); a `Write` of text with CRLF line
+  endings; and a wrapped line holding an emoji cluster (a joined emoji, a
+  variation selector, a keycap, a flag or a lone skin tone), whose width is not
+  known.
 - A call Waypoint saw answered, by a reply, by its dialog giving way to another,
-  or by an empty composer, is not named again. After a request answered while
-  unverified, the first look that finds pending calls reading like it and made
+  or by an empty composer, is not named again. After a request answered while no
+  call was named, the first look that finds pending calls reading like it and made
   before the answer, by their timestamps, excludes those calls, and the request
   is then forgotten.
 
@@ -1289,10 +1297,12 @@ readable by the user alone. A request can hold a command or a file's content.
 The workspace explorer never serves `.waypoint-private`. A launch keeps at most
 16 requests of 2 MiB each. A request is removed once Waypoint sees it answered,
 once a later dialog finds it stale, or when the pane stops, so one a person's
-own hook answers, or one answered while unverified, can stay until then. The
+own hook answers, or one answered while no call was named, can stay until then.
+The
 folder is removed when the session is terminated or deleted. A request that
 cannot be read whole is left out together with the rest, and the transcript
-stands alone. A `PreToolUse` hook that rewrites a call leaves the transcript and
+stands alone, as it does while the folder holds 16, since an older one may be
+gone. A `PreToolUse` hook that rewrites a call leaves the transcript and
 the request disagreeing, so a dialog that both fit stays unverified.
 
 ## The event envelope
@@ -1382,8 +1392,8 @@ can run other programs (`awk`, `rg --pre`).
 A transport that reads dialogs off a screen sets it only for a call it matched.
 Clients treat it as untrusted agent text: it titles an approval only where
 [`session/wholeRequest`](../packages/web-core/src/session/wholeRequest.ts) finds
-the call verified, no hidden or direction-changing characters in the request, and
-nothing asked beyond the call. A list or card judges only what the
+no hidden or direction-changing characters in the request, nothing asked beyond
+the call and no `dialog_notes`, and, away from its session, the call verified. A list or card judges only what the
 [pending ask](pending_asks.md#bounded-payloads) carries: `summary` and
 `tool_input` with their long strings cut, and no `request`. A backend whose
 request can ask for more anywhere but the `tool_input` keys

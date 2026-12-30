@@ -72,7 +72,7 @@ listed as a plain `approval`.
 ## Call verification
 
 Approval and plan items from a transport that reads dialogs off a screen say
-whether they name the call a reply answers:
+whether the call they show is confirmed as the one a reply answers:
 
 | Field | Meaning |
 | --- | --- |
@@ -81,9 +81,10 @@ whether they name the call a reply answers:
 | `subagent` | The type or name of the Claude subagent asking, when the request is one's |
 
 These fields are `null` on items from a transport that names its calls natively,
-so a client gates only screen-read transports on `call_verified`. The v2 app
-decides a verified item like any other agent's, and sends an unverified one to
-the session's Terminal view.
+so a client gates only screen-read transports on `call_verified`. The v2 app's
+home and Needs you decide a verified item like any other agent's, and send an
+unverified one to the session's Terminal view. The session's page answers either,
+and says which cannot be verified.
 
 For `claude_tty`
 ([matching rules](coding_agent_plugins.md#the-claude_tty-composition)):
@@ -103,8 +104,8 @@ For `claude_tty`
 
 Each string in an `approval`'s `tool_input` longer than 2,000 characters is cut
 to 2,000 characters plus `…`, and `tool_input_truncated` is true. An approval's
-`summary`, and an item's `title` and `body`, are cut the same way, without
-setting that flag. The full input stays in the session transcript. Plan text and
+`summary`, each of its `dialog_notes`, and an item's `title` and `body`, are cut
+the same way, without setting that flag. The full input stays in the session transcript. Plan text and
 question prompts are never cut.
 
 ## What stays listed

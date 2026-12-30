@@ -26,6 +26,7 @@ import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import pairwise
 from textwrap import dedent
 from typing import Any, NamedTuple, Self
 
@@ -71,6 +72,9 @@ _QUESTION_TOGGLE_MARKERS = (_HINT_TOGGLE, _HINT_CANCEL)
 _CHECKBOX_OPTION_RE = re.compile(r"^\s*(?:❯\s*)?\d+\.\s+\[.\]")
 # The hint under the plan dialog's options, where they end.
 _PLAN_FOOTER = "to approve with this feedback"
+# The dialog of a plan mode left without a plan file.
+_EXIT_PLAN_RE = re.compile(r"^\s*Exit plan mode\?\s*$")
+_EXIT_PLAN_BODY = "Claude wants to exit plan mode"
 _MODEL_TITLE = "Select model"
 # The selector's hint for a pick that writes no setting.
 _HINT_SESSION_ONLY = "s to use this session only"
@@ -103,6 +107,10 @@ _TRUST_OPTION = "Yes, I trust this folder"
 _OPTION_RE = re.compile(r"^\s*(❯)?\s*(\d+)\.\s+(.*\S)\s*$")
 _QUESTION_RE = re.compile(r"^\s*(Do you want to .*\?)\s*$", re.MULTILINE)
 _QUESTION_START_RE = re.compile(r"^\s*Do you want to ")
+# How a dialog's question starts, on the first row where a narrow pane wraps it.
+_ASK_OPENER_RE = re.compile(r"^\s*(?:Do you want to|Would you like to)\b")
+# The most rows a wrapped question takes.
+_ASK_ROWS = 4
 _PLAN_QUESTION_RE = re.compile(r"Would you like to proceed\?")
 # The plan file the dialog footer names ("… · ~/.claude/plans/<slug>.md"), in
 # whichever config dir the session runs with. A footer too long for the pane cuts
@@ -342,7 +350,8 @@ class ApprovalDialog:
 
 @dataclass
 class PlanDialog:
-    """The ExitPlanMode "ready to proceed" dialog raised in plan mode.
+    """The ExitPlanMode "ready to proceed" dialog raised in plan mode, or the
+    "Exit plan mode?" one (``exit_only``) of a plan mode left without a plan.
 
     The accept options vary by Claude subscription plan, so they are selected by
     label, never by position: ``manual_option`` exits to ``default`` (edits still
@@ -354,6 +363,7 @@ class PlanDialog:
     # The plan file as the footer shows it: whole, or cut short with "…" where the
     # footer is too long for the pane.
     plan_path: str | None
+    exit_only: bool = False
 
     @property
     def path_elided(self) -> bool:
@@ -685,12 +695,44 @@ def composer_is_empty(screen: str) -> bool:
     return after_prompt == "" or _is_placeholder(after_prompt, idle_hint=True)
 
 
+def _unwrap_asks(lines: list[str]) -> list[str]:
+    """``lines`` with a question a narrow pane wrapped over several rows on one."""
+    width = max(
+        (len(line.rstrip()) for line in lines if _is_column0_rule(line)), default=0
+    )
+    result: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        end = index
+        if _ASK_OPENER_RE.match(line) and not line.rstrip().endswith("?"):
+            while (
+                end + 1 < len(lines)
+                and end + 1 < index + _ASK_ROWS
+                and lines[end + 1].strip()
+                and not _OPTION_RE.match(lines[end + 1])
+                and not lines[end].rstrip().endswith("?")
+            ):
+                end += 1
+        if end > index and lines[end].rstrip().endswith("?"):
+            joined_ask = line.rstrip()
+            for above, row in pairwise(lines[index : end + 1]):
+                # A row filled to the pane's edge cut its word in two.
+                cut = width and len(above.rstrip()) >= width - 1
+                joined_ask += ("" if cut else " ") + row.strip()
+            result.append(joined_ask)
+        else:
+            result.extend(lines[index : end + 1])
+        index = end + 1
+    return result
+
+
 def classify(screen: str) -> PaneScreen:
     # Match only within the active region (the bottom-most dialog/composer block),
     # not the whole pane: substring/compact matching against scrollback would let
     # a marker quoted in transcript content read as a live dialog.
     screen_lines = _strip_ansi(screen).splitlines()
-    lines = _active_region(screen_lines)
+    lines = _unwrap_asks(_active_region(screen_lines))
     region = _Folded.of(lines)
     # Read by structure before any marker: these quote no other dialog.
     if _read_model_dialog(lines) is not None:
@@ -702,6 +744,9 @@ def classify(screen: str) -> PaneScreen:
     if _is_ruled_approval(lines):
         return PaneScreen.APPROVAL
     if _asks_plan(lines):
+        return PaneScreen.PLAN
+    # A dialog takes the composer's place; an agent may quote this one above it.
+    if _asks_exit_plan(lines) and not composer_drawn(screen):
         return PaneScreen.PLAN
     # Below the approval and plan checks, whose text may quote the popup's choices,
     # and above the question one, which this popup otherwise reads as.
@@ -753,6 +798,17 @@ def _asks_plan(lines: list[str]) -> bool:
     return footer is not None and _Folded.of(footer).has_all(_PLAN_FOOTER)
 
 
+def _asks_exit_plan(lines: list[str]) -> bool:
+    """Whether the last "Exit plan mode?" title has the dialog's text, options and
+    footer under it."""
+    footer = _footer_below_options(lines, _EXIT_PLAN_RE.match)
+    if footer is None or not _Folded.of(footer).has_all(_HINT_CONFIRM, _HINT_CANCEL):
+        return False
+    title = _last_index(lines, _EXIT_PLAN_RE.match)
+    assert title is not None
+    return _Folded.of(lines[title + 1 :]).has_all(_EXIT_PLAN_BODY)
+
+
 def _is_auto_mode_teaching(screen_lines: list[str], active: list[str]) -> bool:
     """Whether the popup below the last border is the auto-mode consent modal.
 
@@ -800,17 +856,24 @@ def _is_ruled_approval(lines: list[str]) -> bool:
     below = [line for line in lines[question + 1 :] if line.strip()]
     options = _numbered_run(_parse_options(below))
     labels = [option.label.lower() for option in options]
-    return (
-        any(option.selected for option in options)
-        and any(label.startswith("yes") for label in labels)
-        and labels[-1].startswith("no")
-        and all(
+    footer = [
+        line
+        for line in below
+        if not (
             _OPTION_RE.match(line)
             or _is_composer_line(line)
             or line.startswith(_OPTION_DETAIL_INDENT)
             or _is_scroll_hint(line)
-            or _is_approval_footer(line)
-            for line in below
+        )
+    ]
+    return (
+        any(option.selected for option in options)
+        and any(label.startswith("yes") for label in labels)
+        and labels[-1].startswith("no")
+        and (
+            all(map(_is_approval_footer, footer))
+            # A narrow pane breaks the footer between rows.
+            or _is_approval_footer(" ".join(line.strip() for line in footer))
         )
     )
 
@@ -957,7 +1020,7 @@ def parse_approval(screen: str) -> ApprovalDialog | None:
     screen = _strip_ansi(screen)
     if classify(screen) is not PaneScreen.APPROVAL:
         return None
-    lines = _active_region(screen.splitlines())
+    lines = _unwrap_asks(_active_region(screen.splitlines()))
     if (question_idx := _question_index(lines)) is None:
         return None
     match = _QUESTION_RE.match(lines[question_idx])
@@ -1071,7 +1134,12 @@ def parse_plan_dialog(screen: str) -> PlanDialog | None:
     screen = _strip_ansi(screen)
     if classify(screen) is not PaneScreen.PLAN:
         return None
-    lines = _active_region(screen.splitlines())
+    lines = _unwrap_asks(_active_region(screen.splitlines()))
+    if not _asks_plan(lines) and _asks_exit_plan(lines):
+        title = _last_index(lines, _EXIT_PLAN_RE.match)
+        assert title is not None
+        options = _numbered_run(_parse_options(lines[title + 1 :]))
+        return PlanDialog(options=options, plan_path=None, exit_only=True)
     if (question_idx := _last_index(lines, _PLAN_QUESTION_RE.search)) is None:
         return None
 

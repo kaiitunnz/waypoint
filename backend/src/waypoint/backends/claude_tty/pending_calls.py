@@ -3,11 +3,13 @@
 The TUI has no structured approval channel, so a dialog read off the pane is
 matched against calls recorded elsewhere. A :class:`CallSource` supplies those
 candidates; :class:`TranscriptCalls` reads them from the session's main and
-subagent transcripts.
+subagent transcripts, and ``hook_calls`` adds the requests Claude's own
+permission hook filed.
 """
 
 import json
 import threading
+from collections.abc import Container
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Protocol
@@ -26,7 +28,8 @@ _GAP_LIMIT = 16 * 1024 * 1024
 class PendingCall:
     """A tool call with no result yet."""
 
-    tool_use_id: str
+    # Claude's id for the call; None for one only the hook has reported.
+    tool_use_id: str | None
     name: str
     input: dict[str, Any]
     cwd: str | None = None
@@ -37,10 +40,23 @@ class PendingCall:
     # When Claude made the call, by the session host's clock. A record written
     # late keeps this time.
     made_at: float | None = None
+    # The hook's file for the request, where it filed one.
+    request_file: str | None = None
+
+    @property
+    def key(self) -> str:
+        """What the call is known by from the first time it is seen."""
+        return self.request_file or self.tool_use_id or ""
+
+    def known_as(self, ids: Container[str]) -> bool:
+        """Whether either of the call's names is in ``ids``."""
+        return self.key in ids or (
+            self.tool_use_id is not None and self.tool_use_id in ids
+        )
 
 
 class CallSource(Protocol):
-    """Where a dialog's call is looked up. Neither method raises.
+    """Where a dialog's call is looked up. No method raises.
 
     Three things are relied on of the calls a source returns. Their
     ``transcript`` groups calls that prompt in submission order: of identical
@@ -51,17 +67,41 @@ class CallSource(Protocol):
     it, so a source that leaves it unset has every similar call excluded.
     """
 
-    def candidates(self, agent: str | None) -> list[PendingCall]:
+    def candidates(
+        self, agent: str | None, excluded: Container[str] = ()
+    ) -> list[PendingCall]:
         """Pending calls a dialog may be asking about, oldest first.
 
         ``agent`` is the subagent a dialog names, None for the main thread.
         Empty when they can't all be read, since a partial set could make one
-        call look like the only one.
+        call look like the only one. ``excluded`` are names of calls that
+        cannot be asking, which a source may use to tell two records apart.
         """
         ...
 
     def is_resolved(self, call: PendingCall) -> bool:
         """Whether ``call`` has a result by now."""
+        ...
+
+    def readable(self) -> bool:
+        """Whether the last ``candidates`` look read everything the source has."""
+        ...
+
+    def consume(self, call: PendingCall) -> None:
+        """Note that ``call``'s request was answered."""
+        ...
+
+    def note_clear(self, at: float) -> None:
+        """Note that the pane showed an empty composer, so no request waiting on
+        it was made before ``at`` (this host's clock)."""
+        ...
+
+    def flush(self) -> None:
+        """Remove what answered requests left behind. Blocking."""
+        ...
+
+    def discard_requests(self) -> None:
+        """Remove what every request left behind: the pane is gone. Blocking."""
         ...
 
 
@@ -205,13 +245,30 @@ class TranscriptCalls:
         # A poll and a reply's check can look at once, each from its own thread.
         self._lock = threading.Lock()
 
-    def candidates(self, agent: str | None) -> list[PendingCall]:
+    def candidates(
+        self, agent: str | None, excluded: Container[str] = ()
+    ) -> list[PendingCall]:
         with self._lock:
             calls = self._pending(agent)
         if not calls:
             return []
         home = self._reader.home_dir()
         return [replace(call, home=home) for call in calls]
+
+    def readable(self) -> bool:
+        return True
+
+    def consume(self, call: PendingCall) -> None:
+        return None
+
+    def note_clear(self, at: float) -> None:
+        return None
+
+    def flush(self) -> None:
+        return None
+
+    def discard_requests(self) -> None:
+        return None
 
     def _pending(self, agent: str | None) -> list[PendingCall]:
         if agent is None:
@@ -253,4 +310,6 @@ class TranscriptCalls:
                 followed, path = self._follow(call.transcript), call.transcript
             if path is None or not followed.read(self._reader, path):
                 return False
-            return call.tool_use_id not in {c.tool_use_id for c in followed.calls}
+            return call.tool_use_id is not None and call.tool_use_id not in {
+                c.tool_use_id for c in followed.calls
+            }

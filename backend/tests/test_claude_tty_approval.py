@@ -13,6 +13,7 @@ Verifies:
 """
 
 import json
+from collections.abc import Container
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -111,11 +112,28 @@ class _Calls:
         self.calls = list(calls)
         self.agent = agent
 
-    def candidates(self, agent: str | None) -> list[PendingCall]:
+    def candidates(
+        self, agent: str | None, excluded: Container[str] = ()
+    ) -> list[PendingCall]:
         return list(self.calls) if agent == self.agent else []
 
     def is_resolved(self, call: PendingCall) -> bool:
         return call not in self.calls
+
+    def readable(self) -> bool:
+        return True
+
+    def consume(self, call: PendingCall) -> None:
+        return None
+
+    def note_clear(self, at: float) -> None:
+        return None
+
+    def flush(self) -> None:
+        return None
+
+    def discard_requests(self) -> None:
+        return None
 
 
 def _make_tailer(

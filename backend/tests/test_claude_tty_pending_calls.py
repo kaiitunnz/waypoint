@@ -31,7 +31,7 @@ def pending(tmp_path: Path, data: bytes) -> list[PendingCall]:
 
 
 def ids(calls: list[PendingCall]) -> list[str]:
-    return [c.tool_use_id for c in calls]
+    return [c.key for c in calls]
 
 
 def test_calls_without_a_result_are_pending(tmp_path: Path) -> None:
@@ -172,7 +172,7 @@ def test_candidates_come_from_the_transcript_the_dialog_names(tmp_path: Path) ->
     calls = TranscriptCalls(source)
 
     def found(agent: str | None) -> list[str]:
-        return [c.tool_use_id for c in calls.candidates(agent)]
+        return [c.key for c in calls.candidates(agent)]
 
     assert found(None) == ["main-1"]
     assert found("general-purpose") == ["sub-1", "flow-1"]

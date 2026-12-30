@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from waypoint.backends.claude_tty.byte_source import (
+    Absent,
     FileChunk,
+    FolderListing,
     LocalTranscriptByteSource,
     SubagentTranscript,
     Tail,
@@ -194,6 +196,15 @@ class NoTranscriptTree:
         return None
 
     def home_dir(self) -> str | None:
+        return None
+
+    def list_folder(self, path: str) -> FolderListing | None:
+        return None
+
+    def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
+        return None
+
+    def remove_files(self, paths: Sequence[str]) -> None:
         return None
 
 

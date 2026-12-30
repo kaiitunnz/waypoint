@@ -85,6 +85,15 @@ class RemoteStat:
     mtime_ns: int
 
 
+@dataclass(frozen=True)
+class RemoteFolder:
+    """A folder's files, their ``path`` being their name, and the host's clock
+    when it was listed."""
+
+    files: list[RemoteStat]
+    now: float
+
+
 _SCRIPT_BYTES: bytes | None = None
 
 
@@ -251,6 +260,33 @@ class RemoteTranscriptFilesystem:
 
     def copy_file(self, src: str, dst: str, mode: int) -> None:
         self._mutate("copy_file", src, dst, str(mode))
+
+    def list_folder(self, path: str) -> RemoteFolder | RemoteMissing | None:
+        """A folder's regular files and the host's time. Never raises."""
+        result = self._run("list_folder", path)
+        if result.get("missing"):
+            return RemoteMissing()
+        files, now = result.get("files"), result.get("now")
+        if not isinstance(files, list) or not isinstance(now, int | float):
+            return None
+        found = []
+        for entry in files:
+            match entry:
+                case [str(name), int(size), int(mtime_ns)]:
+                    found.append(RemoteStat(name, size, mtime_ns))
+                case _:
+                    return None
+        return RemoteFolder(found, float(now))
+
+    def remove_files(self, paths: list[str]) -> None:
+        self._mutate("remove_files", *paths)
+
+    def replace_tree(self, root: str, name: str, files: dict[str, str]) -> None:
+        payload = base64.b64encode(json.dumps(files).encode()).decode("ascii")
+        self._mutate("replace_tree", root, name, payload)
+
+    def remove_tree(self, path: str) -> None:
+        self._mutate("remove_tree", path)
 
     def expanduser(self, path: str) -> str:
         # Resolve ``~`` against the *remote* home (never the backend host's).

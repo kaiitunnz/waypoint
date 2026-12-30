@@ -668,7 +668,7 @@ def test_a_remote_look_reads_only_what_changed() -> None:
     calls = TranscriptCalls(_remote_source(fs, _session()))
 
     def found(agent: str | None) -> list[str]:
-        return [c.tool_use_id for c in calls.candidates(agent)]
+        return [c.key for c in calls.candidates(agent)]
 
     assert found(None) == ["main-1"]
     assert found("general-purpose") == ["sub-1"]

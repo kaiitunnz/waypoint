@@ -4,6 +4,7 @@ Captured panes against fake transcripts on disk, through the tailer that raises
 the ask and the transport that replies to it.
 """
 
+from collections.abc import Container
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -414,9 +415,11 @@ async def test_a_plan_poll_overtaken_by_a_reply_raises_nothing(
     reads = pane.tailer.dialogs._calls
     candidates = reads.candidates
 
-    def reply_meanwhile(agent: str | None) -> list[PendingCall]:
+    def reply_meanwhile(
+        agent: str | None, excluded: Container[str] = ()
+    ) -> list[PendingCall]:
         pane.plugin._pending_approvals.pop("s1", None)
-        return candidates(agent)
+        return candidates(agent, excluded)
 
     monkeypatch.setattr(reads, "candidates", reply_meanwhile)
     await pane.poll(1)
@@ -590,8 +593,8 @@ async def test_reply_is_refused_when_the_pane_moves_during_its_reads(
     reads = pane.tailer.dialogs._calls
     candidates = reads.candidates
 
-    def move_on(agent: str | None) -> list[PendingCall]:
-        found = candidates(agent)
+    def move_on(agent: str | None, excluded: Container[str] = ()) -> list[PendingCall]:
+        found = candidates(agent, excluded)
         pane.screen = _screen("approval_subagent_bash_decoy.txt")
         return found
 
@@ -611,10 +614,10 @@ async def test_refusal_leaves_a_card_raised_during_the_reply_alone(
     candidates = reads.candidates
     newer = replace(pane.plugin._pending_approvals["s1"], approval_id="newer")
 
-    def replaced(agent: str | None) -> list[PendingCall]:
+    def replaced(agent: str | None, excluded: Container[str] = ()) -> list[PendingCall]:
         pane.plugin._pending_approvals["s1"] = newer
         pane.screen = _screen("ready.txt")
-        return candidates(agent)
+        return candidates(agent, excluded)
 
     monkeypatch.setattr(reads, "candidates", replaced)
 

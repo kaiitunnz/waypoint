@@ -39,7 +39,8 @@ _FILE_HEADINGS: dict[str, frozenset[str]] = {
     "Edit notebook": frozenset({"NotebookEdit"}),
     "Read file": frozenset({"Read"}),
 }
-_NEW_FILE_HEADINGS = frozenset({"Create file", "Write file"})
+# A dialog's headings for a file that is not there yet.
+NEW_FILE_HEADINGS = frozenset({"Create file", "Write file"})
 # How a notebook dialog words each ``edit_mode``.
 _NOTEBOOK_CHANGES = {
     "replace": "Replace cell contents",
@@ -109,22 +110,52 @@ def calls_shown(
     return [
         call
         for call in calls
-        if call.tool_use_id not in excluded and _consistent(dialog, call)
+        if not call.known_as(excluded) and _consistent(dialog, call)
     ]
 
 
 def match_plan_call(
     calls: Sequence[PendingCall], shown_path: str, excluded: Container[str] = ()
 ) -> PendingCall | None:
-    """The one pending ExitPlanMode call for the plan file the dialog names."""
+    """The pending ExitPlanMode call for the plan file the dialog names, the
+    newest where several name that file: plan dialogs come one at a time. None
+    when the path could name different files."""
     hits = [
         call
-        for call in calls
-        if call.name == "ExitPlanMode"
-        and call.tool_use_id not in excluded
-        and _path_matches(shown_path, str(call.input.get("planFilePath")), call)
+        for call in _plan_calls(calls, excluded)
+        if _path_matches(shown_path, str(call.input.get("planFilePath")), call)
     ]
-    return hits[0] if len(hits) == 1 else None
+    if len({call.input.get("planFilePath") for call in hits}) != 1:
+        return None
+    return _newest(hits)
+
+
+def match_exit_plan_call(
+    calls: Sequence[PendingCall], excluded: Container[str] = ()
+) -> PendingCall | None:
+    """The newest pending ExitPlanMode call that names no plan file, which is
+    what the "Exit plan mode?" dialog asks about."""
+    return _newest(
+        [
+            call
+            for call in _plan_calls(calls, excluded)
+            if not call.input.get("planFilePath")
+        ]
+    )
+
+
+def _plan_calls(
+    calls: Sequence[PendingCall], excluded: Container[str]
+) -> list[PendingCall]:
+    return [
+        call
+        for call in calls
+        if call.name == "ExitPlanMode" and not call.known_as(excluded)
+    ]
+
+
+def _newest(calls: Sequence[PendingCall]) -> PendingCall | None:
+    return max(calls, key=lambda call: call.made_at or 0.0, default=None)
 
 
 def _consistent(dialog: ApprovalDialog, call: PendingCall) -> bool:
@@ -271,7 +302,7 @@ def _file_matches(dialog: ApprovalDialog, heading: str, call: PendingCall) -> bo
     elif call.name == "NotebookEdit":
         shown = dialog.target or ""
     else:
-        shown = joined(dialog.header)
+        shown = joined([unboxed(line) for line in dialog.header])
     if not _path_matches(shown, path, call):
         return False
     body = dialog.body or []
@@ -280,7 +311,7 @@ def _file_matches(dialog: ApprovalDialog, heading: str, call: PendingCall) -> bo
             content = call.input.get("content")
             if not isinstance(content, str):
                 return False
-            if heading in _NEW_FILE_HEADINGS:
+            if heading in NEW_FILE_HEADINGS:
                 return _new_file_matches(body, content, dialog.width, _WRITE_MARGIN)
             return _overwrite_matches(body, content, dialog.width)
         case "Edit":

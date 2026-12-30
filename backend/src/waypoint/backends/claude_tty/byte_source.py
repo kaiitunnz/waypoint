@@ -32,12 +32,15 @@ import json
 import logging
 import os
 import posixpath
+import stat
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from waypoint.backends import transcript_fs_remote_script as host_fs
 from waypoint.backends.claude_code.session_folder import launch_folder
 from waypoint.backends.claude_code.thread_copies import (
     CopyCandidate,
@@ -54,6 +57,7 @@ from waypoint.backends.claude_code.threads import (
     local_claude_thread_artifacts,
 )
 from waypoint.backends.transcript_fs_remote import (
+    RemoteFolder,
     RemoteMissing,
     RemoteRead,
     RemoteStat,
@@ -242,6 +246,24 @@ def _subagent(path: str, meta: bytes, version: tuple[int, int]) -> SubagentTrans
     )
 
 
+class Absent(Enum):
+    """The host answered, and there is no file."""
+
+    ABSENT = "absent"
+
+
+ABSENT = Absent.ABSENT
+
+
+@dataclass(frozen=True)
+class FolderListing:
+    """A folder's regular files as ``(name, size, mtime_ns)``, and the host's
+    clock when it was listed."""
+
+    files: list[tuple[str, int, int]]
+    now: float
+
+
 def _meta_path(transcript: str) -> str:
     return transcript.removesuffix(".jsonl") + ".meta.json"
 
@@ -291,6 +313,20 @@ class TranscriptTreeReader(Protocol):
     def home_dir(self) -> str | None:
         """The home directory on the session's host, or None when it can't be
         asked."""
+        ...
+
+    def list_folder(self, path: str) -> FolderListing | None:
+        """A folder's files, empty when there is no folder, or None when it
+        can't be asked."""
+        ...
+
+    def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
+        """A whole file's bytes; ``ABSENT`` when there is none; None when it
+        can't be read, is not a regular file or is longer than ``limit``."""
+        ...
+
+    def remove_files(self, paths: Sequence[str]) -> None:
+        """Remove the files that are there. Blocking."""
         ...
 
 
@@ -415,6 +451,34 @@ class LocalTranscriptByteSource:
                 return FileChunk(fh.read(limit), st.st_size, _stat_identity(st))
         except (OSError, RuntimeError):
             return None
+
+    def list_folder(self, path: str) -> FolderListing | None:
+        try:
+            files = host_fs.list_folder(os.path.expanduser(path))
+        except OSError:
+            return None
+        return FolderListing(files or [], time.time())
+
+    def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
+        target = os.path.expanduser(path)
+        try:
+            # Looked at first: opening a pipe or a device can block for good.
+            st = os.stat(target)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+                return None
+            with open(target, "rb") as fh:
+                data = fh.read(limit + 1)
+        except FileNotFoundError:
+            return ABSENT
+        except OSError:
+            return None
+        return data if len(data) <= limit else None
+
+    def remove_files(self, paths: Sequence[str]) -> None:
+        try:
+            host_fs.remove_files([os.path.expanduser(path) for path in paths])
+        except OSError:
+            log.warning("could not remove files", exc_info=True)
 
     def _locate(self, force: bool) -> os.stat_result | None:
         """Stat the transcript, searching for it when the known path lost it.
@@ -677,6 +741,41 @@ class RemoteClaudeTranscriptByteSource:
         if not isinstance(read, RemoteRead):
             return None
         return FileChunk(read.data, read.size, read.identity)
+
+    def list_folder(self, path: str) -> FolderListing | None:
+        try:
+            folder = self._fs.list_folder(path)
+        except Exception:
+            self._warn_once("folder", "remote folder listing failed")
+            return None
+        if isinstance(folder, RemoteMissing):
+            return FolderListing([], time.time())
+        if not isinstance(folder, RemoteFolder):
+            return None
+        return FolderListing(
+            [(file.path, file.size, file.mtime_ns) for file in folder.files],
+            folder.now,
+        )
+
+    def read_whole(self, path: str, limit: int) -> bytes | Absent | None:
+        try:
+            read = self._fs.read_range(path, 0, limit + 1)
+        except Exception:
+            self._warn_once("tail", "remote file read failed")
+            return None
+        if isinstance(read, RemoteMissing):
+            return ABSENT
+        if not isinstance(read, RemoteRead) or read.size > limit:
+            return None
+        return read.data if len(read.data) <= limit else None
+
+    def remove_files(self, paths: Sequence[str]) -> None:
+        if not paths:
+            return
+        try:
+            self._fs.remove_files(list(paths))
+        except Exception:
+            self._warn_once("remove", "remote file removal failed")
 
     def _read(self, offset: int, metadata_only: bool) -> TranscriptRead:
         if self._path is None:

@@ -26,8 +26,11 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
     {"offset": int | null}                      # copy_boundary
     {"size": int, "device": int, "inode": int,  # read_range
      "data_b64": str} | {"missing": true} | {"error": str}
+    {"files": [[str, int, int], ...], "now": float}  # list_folder: name, size,
+      | {"missing": true} | {"error": str}           # mtime_ns
 
-and mutating ops (mkdir, chmod, rmdir, symlink, copy_file):
+and mutating ops (mkdir, chmod, rmdir, symlink, copy_file, remove_files,
+replace_tree, remove_tree):
 
     {"ok": true} | {"error": str}
 """
@@ -189,6 +192,116 @@ def op_glob_stat(root, pattern):
             return
         files.append([match, st.st_size, st.st_mtime_ns])
     emit({"files": files})
+
+
+# Only Waypoint's own folder is ever removed as a tree.
+_PRIVATE_FOLDER = ".waypoint-private"
+
+
+def list_folder(path):
+    """The regular files in ``path`` as ``(name, size, mtime_ns)``, or None when
+    there is no such folder. Raises ``OSError`` when it can't be read."""
+    try:
+        names = os.listdir(path)
+    except FileNotFoundError:
+        return None
+    files = []
+    for name in names:
+        try:
+            st = os.lstat(os.path.join(path, name))
+        except FileNotFoundError:
+            continue
+        if _stat.S_ISREG(st.st_mode):
+            files.append((name, st.st_size, st.st_mtime_ns))
+    return files
+
+
+def remove_files(paths):
+    """Remove each file that is there."""
+    for path in paths:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+
+
+def _private(path):
+    if _PRIVATE_FOLDER not in os.path.normpath(path).split(os.sep):
+        raise OSError("not Waypoint's own folder: " + path)
+
+
+def remove_tree(path):
+    """Remove ``path`` and everything in it, read-only folders included. A folder
+    that is not there is left so."""
+    _private(path)
+    if not os.path.isdir(path) or os.path.islink(path):
+        return
+    for folder, _, _ in os.walk(path):
+        os.chmod(folder, 0o700)
+    shutil.rmtree(path)
+
+
+def replace_tree(root, name, files):
+    """Make ``root`` hold the folder ``name`` alone, with ``files`` (relative
+    path to text, ``/`` separated) read-only in it. A file ending in ``/`` is an
+    empty folder the owner may write to."""
+    _private(root)
+    remove_tree(root)
+    base = os.path.join(root, name)
+    os.makedirs(base, mode=0o700)
+    folders = []
+    for relative, text in files.items():
+        target = os.path.join(base, *relative.strip("/").split("/"))
+        if relative.endswith("/"):
+            os.makedirs(target, mode=0o700, exist_ok=True)
+            continue
+        os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+        folders.append(os.path.dirname(target))
+        handle = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(text)
+    for folder in sorted(folders, key=len, reverse=True):
+        os.chmod(folder, 0o500)
+
+
+def op_list_folder(path):
+    try:
+        files = list_folder(_u(path))
+    except OSError as exc:
+        emit({"error": str(exc)})
+        return
+    if files is None:
+        emit({"missing": True})
+        return
+    emit({"files": files, "now": time.time()})
+
+
+def op_remove_files(*paths):
+    try:
+        remove_files([_u(path) for path in paths])
+    except OSError as exc:
+        emit({"error": str(exc)})
+        return
+    emit({"ok": True})
+
+
+def op_replace_tree(root, name, files_b64):
+    try:
+        files = json.loads(base64.b64decode(files_b64))
+        replace_tree(_u(root), name, files)
+    except (OSError, ValueError) as exc:
+        emit({"error": str(exc)})
+        return
+    emit({"ok": True})
+
+
+def op_remove_tree(path):
+    try:
+        remove_tree(_u(path))
+    except OSError as exc:
+        emit({"error": str(exc)})
+        return
+    emit({"ok": True})
 
 
 def _cleared_from(head, parent_id):
@@ -542,6 +655,10 @@ OPS: dict[str, Callable[..., None]] = {
     "glob": op_glob,
     "glob_stat": op_glob_stat,
     "read_range": op_read_range,
+    "list_folder": op_list_folder,
+    "remove_files": op_remove_files,
+    "replace_tree": op_replace_tree,
+    "remove_tree": op_remove_tree,
     "find_clear_successors": op_find_clear_successors,
     "find_copy_successors": op_find_copy_successors,
     "copy_boundary": op_copy_boundary,

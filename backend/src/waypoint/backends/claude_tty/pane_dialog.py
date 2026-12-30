@@ -472,6 +472,14 @@ def _is_placeholder(text: str, *, idle_hint: bool) -> bool:
 _HIDDEN_ABOVE_RE = re.compile(r"^─{1,4} [^─]*(↑ \d+ more) ")
 # The bottom border's count of rows hidden below.
 _HIDDEN_BELOW_RE = re.compile(r"^─{1,4} [^─]*(↓ \d+ more) ")
+# How the placeholder of the agents view's box starts. That box is not the
+# session's own, and no request is drawn over it.
+_AGENTS_VIEW_PLACEHOLDER = "describe a task"
+# What stands over the box while a request is on its way to being drawn, as for
+# a plan's after a half-typed message is cleared, and how many rows over the box
+# can hold it: a hint may stand under it.
+_PERMISSION_WAIT = "Waiting for permission"
+_BOX_STATUS_ROWS = 3
 # What the composer draws in place of an image path or a long paste.
 _CHIP_RE = re.compile(r"\[(?:Image #\d+|Pasted text #\d+[^\]]*)\]")
 # The shortest piece showing that a message left in the composer is still there.
@@ -738,6 +746,36 @@ def composer_is_empty(screen: str) -> bool:
     # Only the words tell a placeholder here: with no frame this line may echo a
     # sent message, which most themes draw grey.
     return after_prompt == "" or _is_placeholder(after_prompt, idle_hint=True)
+
+
+def shows_no_request(screen: str) -> bool:
+    """Whether the pane shows that no request waits on it: the session's own
+    input box, empty, with no request over it, drawn or said to be coming.
+
+    Claude keeps a request above a message being typed, and for a moment after
+    the box is emptied.
+    """
+    lines = _plain_lines(screen)
+    if (frame := _drawn_frame(lines)) is None or not composer_is_empty(screen):
+        return False
+    top = frame[0]
+    above = lines[:top]
+    status = [line for line in above if line.strip()][-_BOX_STATUS_ROWS:]
+    return (
+        _AGENTS_VIEW_PLACEHOLDER not in lines[top + 1]
+        and not any(_PERMISSION_WAIT in line for line in status)
+        and not _asks_above(above)
+    )
+
+
+def _asks_above(lines: list[str]) -> bool:
+    """Whether a question with numbered options stands under the last rule, as
+    in a request drawn above the input box. A tall request's top rule scrolls
+    away, leaving the dashed one over its question."""
+    if (ruled := _last_index(lines, _is_dashed_rule)) is None:
+        return False
+    asked = _first_index(lines, lambda line: line.rstrip().endswith("?"), ruled + 1)
+    return _first_index(lines, _is_first_option, asked + 1) < len(lines)
 
 
 def _bounds_question(line: str) -> bool:

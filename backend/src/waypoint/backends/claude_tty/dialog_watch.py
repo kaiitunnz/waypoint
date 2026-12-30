@@ -9,11 +9,12 @@ names a call has its full input; ``call_verified`` is true only where
 ``call_match`` confirms it. Any other ask carries the pane's reading.
 
 A request is taken as answered, so that its call is not named again, only on
-evidence that it was: a reply's key, another dialog, or an empty composer. A
-request can wait above a composer that holds typed text, and a screen that
-can't be read may be a dialog too narrow to read. A filed request counts toward
-what may be confirmed until it is removed, which only a reply's key, an empty
-composer and the end of the launch do: another dialog proves too little.
+evidence that it was: a reply's key, another dialog, or an input box that stays
+empty with no request over it. A request can wait above a composer that holds
+typed text, or not be drawn yet once that is cleared, and a screen that can't be
+read may be a dialog too narrow to read. A filed request counts toward what may
+be confirmed until it is removed, which only a reply's key, such an empty box and
+the end of the launch do: another dialog proves too little.
 """
 
 import asyncio
@@ -47,8 +48,8 @@ from waypoint.backends.claude_tty.card_files import (
 from waypoint.backends.claude_tty.hook_calls import HookCalls
 from waypoint.backends.claude_tty.model_dialog import ModelDialogWatcher
 from waypoint.backends.claude_tty.pane_polls import (
-    CLEARED_POLLS,
     DEEP_CAPTURE_LINE,
+    EMPTY_BOX_POLLS,
     LOST_REPLY_POLLS,
     STABLE_TICKS,
     Debounce,
@@ -298,8 +299,9 @@ class DialogWatcher:
         self._unnamed: dict[str, tuple[pane_dialog.ApprovalDialog, float]] = {}
         # Requests raised whose dialogs are not yet known to be answered.
         self._asking: list[PendingTtyApproval] = []
-        # Polls showing an empty composer since a dialog was last read.
-        self._empty_polls = 0
+        # When the polls in a row up to the last one showed no request waiting,
+        # for at most the last EMPTY_BOX_POLLS of them.
+        self._clear_polls: tuple[float, ...] = ()
         # The popup kind already sent Esc this appearance, so one popup replacing
         # another still gets its own.
         self._dismissed_screen: pane_dialog.PaneScreen | None = None
@@ -340,6 +342,8 @@ class DialogWatcher:
         the last launch passed: the TUI can drift from it (shift+tab, "allow all
         this session"), and a prompt missed that way hangs the session.
         """
+        # Any poll that does not show it again starts the count over.
+        clear_polls, self._clear_polls = self._clear_polls, ()
         session = self._runtime.storage.get_session(self._session_id)
         if session is None:
             return
@@ -366,16 +370,14 @@ class DialogWatcher:
             case _ if screen in _ESC_DISMISS_LOG:
                 await self._dismiss(pane, screen)
             case pane_dialog.PaneScreen.PLAN:
-                self._empty_polls = 0
                 # The plan dialog comes up only once other requests are answered.
                 for request in [r for r in self._asking if not r.is_plan]:
                     self._mark_passed(request)
                 await self._poll_plan(session, snapshot, entry)
             case pane_dialog.PaneScreen.APPROVAL:
-                self._empty_polls = 0
                 await self._poll_approval(pane, snapshot, entry)
             case _:
-                await self._on_no_dialog(snapshot)
+                await self._on_no_dialog(snapshot, clear_polls)
         await asyncio.to_thread(self._calls.flush)
 
     async def _read_screen(
@@ -415,8 +417,8 @@ class DialogWatcher:
 
     def mark_answered(self, pending: PendingTtyApproval) -> None:
         """Note that ``pending``'s request was answered, as a reply's key or an
-        empty composer shows: its call is not named again, even for a dialog that
-        reads the same, and its filed request is removed."""
+        input box that stays empty shows: its call is not named again, even for a
+        dialog that reads the same, and its filed request is removed."""
         self._drop_request(pending)
         if (call := pending.call) is None:
             self._note_unnamed(pending)
@@ -538,13 +540,13 @@ class DialogWatcher:
             await self._runtime.tmux.send_bytes(pane, b"\x1b")
             self._dismissed_screen = screen
 
-    async def _on_no_dialog(self, snapshot: str) -> None:
-        if pane_dialog.composer_drawn(snapshot) and pane_dialog.composer_is_empty(
-            snapshot
-        ):
-            self._calls.note_clear(time.time())
-            self._empty_polls += 1
-            if self._empty_polls == CLEARED_POLLS:
+    async def _on_no_dialog(
+        self, snapshot: str, clear_polls: tuple[float, ...]
+    ) -> None:
+        if pane_dialog.shows_no_request(snapshot):
+            self._clear_polls = (*clear_polls, time.time())[-EMPTY_BOX_POLLS:]
+            if len(self._clear_polls) == EMPTY_BOX_POLLS:
+                self._calls.note_clear(self._clear_polls[0])
                 for request in list(self._asking):
                     self.mark_answered(request)
         await self._expire_adoptable()

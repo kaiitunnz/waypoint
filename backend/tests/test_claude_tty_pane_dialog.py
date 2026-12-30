@@ -25,6 +25,7 @@ from waypoint.backends.claude_tty.pane_dialog import (
     parse_model_selector,
     parse_plan_dialog,
     shows_blocking_dialog,
+    shows_no_request,
     trust_option_offset,
 )
 from waypoint.backends.pane_text import strip_ansi
@@ -2204,6 +2205,40 @@ def test_a_request_waiting_above_typed_text_is_no_dialog() -> None:
 
     assert classify(screen) is PaneScreen.OTHER
     assert composer_drawn(screen) and not composer_is_empty(screen)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "nothing_waits"),
+    [
+        ("ready.txt", True),
+        ("composer_light_ansi_idle.txt", True),
+        # A message being typed, with a request drawn above it.
+        ("approval_waiting_over_composer_2_1_358.txt", False),
+        # The same request, for the moment after the message is cleared.
+        ("box_emptied_under_request_2_1_358.txt", False),
+        # A request taller than the pane, whose top rule has scrolled away.
+        ("box_emptied_under_tall_request_2_1_358.txt", False),
+        # A plan's request, not drawn yet.
+        ("box_emptied_plan_on_its_way_2_1_358.txt", False),
+        # The agents view, whose box takes a task for a new session.
+        ("agents_view_2_1_358.txt", False),
+        ("agents_view_heading_row_2_1_358.txt", False),
+    ],
+)
+def test_an_empty_box_shows_no_request_only_where_none_can_be_waiting(
+    fixture: str, nothing_waits: bool
+) -> None:
+    assert shows_no_request(_load(fixture)) is nothing_waits
+
+
+def test_a_hint_under_the_waiting_line_does_not_hide_it() -> None:
+    screen = _load("box_emptied_plan_on_its_way_2_1_358.txt")
+    assert screen.count("Waiting for permission…") == 1
+    hinted = screen.replace(
+        "Waiting for permission…", "Waiting for permission…\n      ◐ medium · /effort"
+    )
+
+    assert not shows_no_request(hinted)
 
 
 @pytest.mark.parametrize(

@@ -13,6 +13,7 @@ from collections.abc import Container
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -38,10 +39,12 @@ from waypoint.backends.claude_tty.approval_hook import (
     hook_command,
 )
 from waypoint.backends.claude_tty.byte_source import FolderListing
+from waypoint.backends.claude_tty.pane_polls import EMPTY_BOX_POLLS
 from waypoint.backends.claude_tty.pending_calls import PendingCall
 from waypoint.backends.claude_tty.plugin import ClaudeTtyPlugin, _TailerRun
 from waypoint.backends.claude_tty.tailer import TranscriptTailer
 from waypoint.backends.claude_tty.transport import ClaudeTtyTransport
+from waypoint.backends.tmux.adapter import TmuxError
 from waypoint.schemas import (
     EventKind,
     SessionRecord,
@@ -574,7 +577,7 @@ async def test_an_unnamed_requests_late_record_names_no_later_dialog(
         assert await pane.reply() is True
     else:
         pane.screen = _screen("ready.txt")
-        await pane.poll(2)
+        await pane.poll(EMPTY_BOX_POLLS)
         pane.screen = dialog
 
     # The answered call's record appears, with a dialog up that reads the same.
@@ -659,7 +662,7 @@ async def test_a_call_is_not_kept_past_a_request_that_cannot_be_read(
     )
     await pane.poll()
     pane.screen = _screen("ready.txt")
-    await pane.poll(2)
+    await pane.poll(EMPTY_BOX_POLLS)
     pane.screen = first
     await pane.poll()
 
@@ -1218,7 +1221,7 @@ async def test_an_empty_composer_answers_the_filed_request(tmp_path: Path) -> No
     await pane.poll()
 
     pane.screen = _screen("ready.txt")
-    await pane.poll()
+    await pane.poll(EMPTY_BOX_POLLS)
 
     assert not filed.exists()
     assert pane.notes == ["Approval dialog closed in the terminal"]
@@ -1788,7 +1791,7 @@ async def test_an_empty_composer_ages_the_requests_filed_before_it(
     filed = _file(_hooked(pane, tmp_path), BASH)
     before = time.time() - 30
     os.utime(filed, (before, before))
-    await pane.poll(1)
+    await pane.poll(EMPTY_BOX_POLLS)
 
     pane.screen = _screen("approval_bash_boxed.txt")
     await pane.poll()
@@ -1796,6 +1799,183 @@ async def test_an_empty_composer_ages_the_requests_filed_before_it(
     (ask,) = pane.asks
     assert _named(ask) == (False, None)
     assert not filed.exists()
+
+
+# Screens that show an empty input box, or none, while a request still waits.
+_BOX_HIDING_A_REQUEST = [
+    # The moment after a half-typed message is cleared or sent: a request drawn
+    # over the box, and a plan's still on its way.
+    "box_emptied_under_request_2_1_358.txt",
+    "box_emptied_plan_on_its_way_2_1_358.txt",
+    # The agents view, on the session's own row and on a heading.
+    "agents_view_2_1_358.txt",
+    "agents_view_heading_row_2_1_358.txt",
+]
+
+
+@pytest.mark.parametrize("fixture", _BOX_HIDING_A_REQUEST)
+async def test_a_box_that_can_hide_a_waiting_request_removes_nothing(
+    tmp_path: Path, fixture: str
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    filed = _file(_hooked(pane, tmp_path), BASH)
+    before = time.time() - 30
+    os.utime(filed, (before, before))
+    await pane.poll()
+    dialog = pane.screen
+
+    pane.screen = _screen(fixture)
+    await pane.poll(EMPTY_BOX_POLLS * 2)
+    pane.screen = dialog
+    await pane.poll()
+
+    assert filed.exists()
+    assert [ask["call_verified"] for ask in pane.asks] == [True, True]
+
+
+async def test_a_box_empty_one_poll_short_of_the_count_answers_nothing(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    filed = _file(_hooked(pane, tmp_path), BASH)
+    before = time.time() - 30
+    os.utime(filed, (before, before))
+    await pane.poll()
+    dialog = pane.screen
+
+    pane.screen = _screen("ready.txt")
+    await pane.poll(1)
+    # The card goes with its dialog, at once.
+    assert pane.notes == ["Approval dialog closed in the terminal"]
+    await pane.poll(EMPTY_BOX_POLLS - 2)
+    pane.screen = dialog
+    await pane.poll()
+
+    assert filed.exists()
+    assert [ask["call_verified"] for ask in pane.asks] == [True, True]
+
+
+async def test_a_gap_no_rule_names_is_outlasted(tmp_path: Path) -> None:
+    pane = Pane(tmp_path, "approval_bash_boxed.txt")
+    filed = _file(_hooked(pane, tmp_path), BASH)
+    before = time.time() - 30
+    os.utime(filed, (before, before))
+    await pane.poll()
+    dialog = pane.screen
+
+    # A second and a half is the longest the box was seen empty under a request;
+    # three polls span two seconds, whatever the screen says.
+    pane.screen = _screen("box_emptied_plan_on_its_way_2_1_358.txt").replace(
+        "Waiting for permission…", ""
+    )
+    await pane.poll(3)
+    pane.screen = dialog
+    await pane.poll()
+
+    assert filed.exists()
+
+
+@pytest.mark.parametrize(
+    "between", ["typed text", "a dialog", "a failed capture", *_BOX_HIDING_A_REQUEST]
+)
+async def test_only_empty_boxes_in_a_row_answer_a_request(
+    tmp_path: Path, between: str
+) -> None:
+    pane = Pane(tmp_path, "ready.txt")
+    filed = _file(_hooked(pane, tmp_path), BASH)
+    before = time.time() - 30
+    os.utime(filed, (before, before))
+    await pane.poll(EMPTY_BOX_POLLS - 1)
+
+    match between:
+        case "typed text":
+            pane.screen = _screen("approval_waiting_over_composer_2_1_358.txt")
+            await pane.poll(1)
+        case "a dialog":
+            pane.screen = _screen("approval_bash_boxed.txt")
+            await pane.poll(1)
+        case "a failed capture":
+            capture = pane.runtime.tmux.capture_snapshot
+            shown, capture.side_effect = capture.side_effect, TmuxError("busy")
+            await pane.poll(1)
+            capture.side_effect = shown
+        case fixture:
+            pane.screen = _screen(fixture)
+            await pane.poll(1)
+    pane.screen = _screen("ready.txt")
+    await pane.poll(EMPTY_BOX_POLLS - 1)
+    pane.screen = _screen("approval_bash_boxed.txt")
+    await pane.poll()
+
+    assert filed.exists()
+
+
+@pytest.fixture
+def watch_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The time the dialog watcher reads, set by the test."""
+    now = [time.time() - 60]
+    monkeypatch.setattr(dialog_watch, "time", SimpleNamespace(time=lambda: now[0]))
+    return now
+
+
+async def test_a_request_filed_between_two_empty_polls_keeps_its_file(
+    tmp_path: Path, watch_clock: list[float]
+) -> None:
+    pane = Pane(tmp_path, "ready.txt")
+    requests = _hooked(pane, tmp_path)
+    await pane.poll(1)
+    filed = _file(requests, BASH)
+    os.utime(filed, (watch_clock[0] + 1, watch_clock[0] + 1))
+    for _ in range(EMPTY_BOX_POLLS - 1):
+        watch_clock[0] += 30
+        await pane.poll(1)
+
+    pane.screen = _screen("approval_bash_boxed.txt")
+    await pane.poll()
+
+    assert filed.exists()
+    assert pane.asks[-1]["call_verified"] is True
+
+
+async def test_a_box_that_stays_empty_keeps_answering(
+    tmp_path: Path, watch_clock: list[float]
+) -> None:
+    pane = Pane(tmp_path, "ready.txt")
+    requests = _hooked(pane, tmp_path)
+    await pane.poll(EMPTY_BOX_POLLS)
+    # Asked and answered between two looks, as the person's own hook does.
+    filed = _file(requests, BASH)
+    os.utime(filed, (watch_clock[0] + 1, watch_clock[0] + 1))
+    for _ in range(EMPTY_BOX_POLLS):
+        watch_clock[0] += 30
+        await pane.poll(1)
+
+    pane.screen = _screen("approval_bash_boxed.txt")
+    await pane.poll()
+
+    assert not filed.exists()
+
+
+async def test_emptying_the_box_over_one_of_two_requests_keeps_both_counted(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "approval_waiting_over_composer_2_1_358.txt")
+    requests = _hooked(pane, tmp_path)
+    first = _file(requests, {**BASH, "timeout": 1000}, name="first")
+    before = time.time() - 30
+    os.utime(first, (before, before))
+    # Filed within the age margin, so it would outlast the first.
+    second = _file(requests, {**BASH, "timeout": 2000}, name="second")
+
+    pane.screen = _screen("box_emptied_under_request_2_1_358.txt")
+    await pane.poll(EMPTY_BOX_POLLS + 1)
+    pane.screen = _screen("approval_bash_boxed.txt")
+    await pane.poll()
+
+    (ask,) = pane.asks
+    assert ask["call_verified"] is False
+    pane.assert_no_keys()
+    assert first.exists() and second.exists()
 
 
 async def test_an_overwrite_of_a_file_that_reads_as_absent_carries_no_change(

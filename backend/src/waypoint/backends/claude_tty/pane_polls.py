@@ -5,6 +5,9 @@ STABLE_TICKS = 2
 # Polls without a dialog before it counts as gone: one can catch the TUI
 # mid-redraw.
 CLEARED_POLLS = 2
+# Polls showing no request before those that waited count as answered: about 5 s,
+# as Claude can leave the box empty for a moment before it draws one.
+EMPTY_BOX_POLLS = 6
 # Polls after which a replied-to dialog still drawn is raised again regardless.
 LOST_REPLY_POLLS = 5
 # Scrollback captured when a tall dialog's heading is above the screen.

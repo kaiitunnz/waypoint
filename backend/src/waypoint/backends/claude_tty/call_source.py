@@ -70,8 +70,8 @@ class CallSource(Protocol):
         ...
 
     def note_clear(self, at: float) -> None:
-        """Note that the pane showed an empty composer, so no request waiting on
-        it was made before ``at`` (this host's clock)."""
+        """Note that no request still waiting on the pane was made before ``at``
+        (this host's clock)."""
         ...
 
     def flush(self) -> None:

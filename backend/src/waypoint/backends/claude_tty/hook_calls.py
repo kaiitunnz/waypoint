@@ -28,7 +28,7 @@ from waypoint.backends.claude_tty.byte_source import (
 from waypoint.backends.claude_tty.pending_calls import PendingCall
 from waypoint.questions import ASK_USER_QUESTION_TOOL
 
-# How long before an empty composer was last seen a request has to be filed to be
+# How long before the pane was seen to show no request one has to be filed to be
 # taken as answered. The hook files a request just before its dialog is drawn.
 _AGE_MARGIN = 2.0
 
@@ -52,7 +52,8 @@ class HookCalls:
         self._folder = folder
         # By file name.
         self._filed: dict[str, _Filed] = {}
-        # When the pane last showed an empty composer, by this host's clock.
+        # Since when the pane has shown no request, as last noted, by this host's
+        # clock.
         self.clear_at: float | None = None
         # The session host's clock less this one's, as of the last listing.
         self._offset = 0.0

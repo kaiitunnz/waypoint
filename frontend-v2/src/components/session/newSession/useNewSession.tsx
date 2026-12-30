@@ -31,12 +31,14 @@ const SessionLauncher = dynamic(
 
 // The launch form over the session screen. Its state lives with the screen, so the form outlives the rail's
 // drawer and the touch sheet that opened it; render `launcher` once. `fallbackFocus` finds where the focus goes
-// when the form closes and the button that opened it has gone with its drawer or sheet.
+// when the form closes and the button that opened it has gone with its drawer or sheet. Without
+// `fromSession`, the form opens as it does from the home.
 export function useNewSession(
   sessionId: string,
   session: SessionRecord | null,
   failure: SessionReadFailure,
   fallbackFocus: () => HTMLElement | null,
+  fromSession: boolean,
 ): { open: () => void; launcher: ReactNode } {
   const { host } = useShellData();
   const { sessions, schedules } = useSessionsData();
@@ -56,8 +58,8 @@ export function useNewSession(
     // Folders the server knows join the recent folders, as on the home.
     if (now.sessions) seedRecentCwdsFromHistory(host, now.sessions, now.schedules);
     returnFocus.current = fallbackFocus();
-    setOpened({ session: now.known, waiting: !now.known && !now.unreadable });
-  }, [host, fallbackFocus]);
+    setOpened(fromSession ? { session: now.known, waiting: !now.known && !now.unreadable } : { session: null, waiting: false });
+  }, [host, fallbackFocus, fromSession]);
   const close = useCallback(() => setOpened(null), []);
   // The same element between renders, so the screen's stream does not render the form.
   const launcher = useMemo(

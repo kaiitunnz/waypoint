@@ -54,6 +54,8 @@ interface Options {
   releaseDraft: (sent: boolean, kept: string) => void;
   attachments: ReturnType<typeof useAttachments>;
   commandInvocation: (text: string) => SessionCommandInvocation | undefined;
+  // False sends `/new` and `/fork` to the agent as text.
+  controlCommands: boolean;
   resetCompletions: () => void;
   onPending: OptimisticSends["add"];
   onOpenSession: (sessionId: string) => void;
@@ -79,6 +81,7 @@ export function useComposerSend({
   releaseDraft,
   attachments,
   commandInvocation,
+  controlCommands,
   resetCompletions,
   onPending,
   onOpenSession,
@@ -140,6 +143,7 @@ export function useComposerSend({
           text: payload.text,
           command: payload.command,
           attachments: payload.attachmentIds.length ? payload.attachmentIds : undefined,
+          controlCommands,
         });
         delivered = true;
         attachments.release(payload.attachmentIds);

@@ -29,6 +29,10 @@ export interface SettingsFieldGateOptions {
   openedTransport: string;
   permissionModes: readonly BackendPermissionMode[];
   isAssistant: boolean;
+  // Set while an assistant replacement is staged: the form lists the new agent's profiles and hides
+  // tuning. The request carries none, so a new agent starts on its defaults and the same one keeps the
+  // thread's.
+  replacementProfiles?: AccountProfile[] | null;
 }
 
 export interface SettingsFieldGates {
@@ -45,8 +49,8 @@ export interface SettingsFieldGates {
   accountProfiles: AccountProfile[];
 }
 
-// Tuning is hidden, not disabled, where its transport cannot apply it, and while an
-// interface switch is staged, which cannot ride the same restart.
+// Tuning is hidden, not disabled, where its transport cannot apply it, and while a replacement or an
+// interface switch, which cannot ride the same restart, is staged.
 export function settingsFieldGates(state: SettingsFieldGateState, options: SettingsFieldGateOptions): SettingsFieldGates {
   const {
     caps,
@@ -64,7 +68,7 @@ export function settingsFieldGates(state: SettingsFieldGateState, options: Setti
     launchFieldsDisabledReason,
     session,
   } = state;
-  const { openedTransport, permissionModes, isAssistant } = options;
+  const { openedTransport, permissionModes, isAssistant, replacementProfiles } = options;
 
   const selectedModel = findModelOption(models, model);
   const effortOptions = selectedModel
@@ -73,25 +77,28 @@ export function settingsFieldGates(state: SettingsFieldGateState, options: Setti
       ? effortLevels
       : selectedModel.supported_efforts
     : Array.from(new Set(models.flatMap((option) => option.supported_efforts ?? [])));
-  const accountProfiles = launchSettings?.account_profiles ?? [];
+  const accountProfiles = replacementProfiles ?? launchSettings?.account_profiles ?? [];
+  const tunable = !transportChanged && !replacementProfiles;
   // The option for the interface the session has or will have; it drives the restart-scoped gates.
   const activeTransportOption = transportOptions.find((option) => option.id === (transport ?? session?.transport ?? openedTransport));
 
   const showPermission =
-    !transportChanged &&
+    tunable &&
     Boolean(caps?.supports_set_permission_mode_inline || caps?.supports_set_permission_mode_with_restart) &&
     permissionModes.length > 0;
   const showModel =
-    !transportChanged &&
+    tunable &&
     Boolean(caps?.supports_set_model_inline || caps?.supports_set_model_with_restart) &&
     (models.length > 0 || model !== null);
   const showEffort =
-    !transportChanged &&
+    tunable &&
     Boolean(caps?.supports_set_effort_inline || caps?.supports_set_effort_with_restart) &&
     (effortOptions.length > 0 || effort !== null);
   const showAccountProfile =
     accountProfiles.length > 0 &&
-    Boolean(transportChanged ? activeTransportOption?.supports_account_profile_with_restart : launchSettings?.supports_account_profile_with_restart);
+    // A new thread takes its profile at launch, so no restart support is needed.
+    (Boolean(replacementProfiles) ||
+      Boolean(transportChanged ? activeTransportOption?.supports_account_profile_with_restart : launchSettings?.supports_account_profile_with_restart));
   const usageSourceVisible = usageProviderOptions.length > 0 || usageSelection.source === "usage_provider";
   const launchFieldsShown = !isAssistant;
   const advancedVisible =

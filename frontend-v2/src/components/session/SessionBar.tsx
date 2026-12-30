@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 
 import { useLongPress } from "@waypoint/web-core/hooks/useLongPress";
 import type { TitleEditControls } from "@waypoint/web-core/hooks/useTitleEdit";
+import type { FixedHeading } from "@waypoint/web-core/session/screenChrome";
 import type { SessionStanding } from "@waypoint/web-core/sessionPresentation";
 
 import { Badge } from "@/components/ui/Badge";
@@ -14,6 +15,7 @@ import { Icon } from "@/components/ui/Icon";
 import { cx } from "@/lib/cx";
 
 import { PanelButton, type PanelControl } from "./PanelButton";
+import { ScreenHeading } from "./ScreenHeading";
 import { SessionStatusLine } from "./SessionStatusLine";
 import { TitleInput } from "./TitleInput";
 import { useSessionTitle, type SessionTitleSource } from "./useSessionTitle";
@@ -29,6 +31,8 @@ interface SessionBarProps extends SessionTitleSource {
   pane?: PanelControl;
   view: ReactNode;
   overflow: ReactNode;
+  // Takes the title's place.
+  heading: FixedHeading | null;
 }
 
 interface TitleProps {
@@ -77,8 +81,8 @@ function Title({ title, standing, agent, edit, onSwitch }: TitleProps) {
 }
 
 // Touch has no nav rail, so this header holds the way back.
-export function SessionBar({ session, agentName, rename, standing, agent, othersNeedYou, onSwitch, rail, pane, view, overflow }: SessionBarProps) {
-  const { title, edit } = useSessionTitle({ session, agentName, rename });
+export function SessionBar({ session, agentName, rename, standing, agent, othersNeedYou, onSwitch, rail, pane, view, overflow, heading }: SessionBarProps) {
+  const { title, edit } = useSessionTitle({ session: heading ? null : session, agentName, rename });
   return (
     <GlassBar>
       {rail ? <PanelButton panel="rail" control={rail} inHeader /> : null}
@@ -90,7 +94,14 @@ export function SessionBar({ session, agentName, rename, standing, agent, others
         <Icon name="chevron-left" size={22} />
         <Badge count={othersNeedYou} className={styles.badge} />
       </Link>
-      <Title title={title} standing={standing} agent={agent} edit={edit} onSwitch={onSwitch} />
+      {heading ? (
+        <div className={styles.title}>
+          <ScreenHeading {...heading} nameClass={styles.name} />
+          {standing ? <SessionStatusLine standing={standing} agent={agent} className={styles.sub} /> : null}
+        </div>
+      ) : (
+        <Title title={title} standing={standing} agent={agent} edit={edit} onSwitch={onSwitch} />
+      )}
       {view}
       {overflow}
       {pane ? <PanelButton panel="pane" control={pane} inHeader /> : null}

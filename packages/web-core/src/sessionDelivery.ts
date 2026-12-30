@@ -138,6 +138,8 @@ export interface TerminalSubmitOptions {
   attachmentIds: string[];
   // Sends one whole message over the terminal socket; false when it is closed.
   sendOverSocket: (text: string) => boolean;
+  // False sends ``/new`` and ``/fork`` to the pane as text.
+  controlCommands?: boolean;
 }
 
 export interface TerminalSubmission {
@@ -159,12 +161,13 @@ export async function submitTerminalMessage({
   text,
   attachmentIds,
   sendOverSocket,
+  controlCommands = true,
 }: TerminalSubmitOptions): Promise<TerminalSubmission> {
   if (attachmentIds.length) {
     await withFallback("failed to send input", () => sendInput(host, token, sessionId, text, undefined, attachmentIds));
     return { result: "ok", openSessionId: null };
   }
-  if (session) {
+  if (controlCommands && session) {
     const allowFork = canFork(session, catalog);
     const openSessionId = await runControlCommand({ host, token, sessionId, text, allowFork });
     if (openSessionId !== null) return { result: "ok", openSessionId };

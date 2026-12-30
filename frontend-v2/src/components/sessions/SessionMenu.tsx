@@ -2,12 +2,13 @@
 
 import type { ReactNode } from "react";
 
-import { sessionEndAction } from "@waypoint/web-core/session/inspectorActions";
+import { isAssistantAction, type AssistantAction } from "@waypoint/web-core/assistant";
+import { sessionMenuActions, type AssistantRules, type MenuAction, type MenuActionId } from "@waypoint/web-core/session/inspectorActions";
 import type { SessionRecord } from "@waypoint/web-core/types";
 
 import { MenuButton, type MenuButtonItem, type MenuButtonProps } from "@/components/ui/MenuButton";
 
-export type SessionAction = "pin" | "unpin" | "rename" | "settings" | "terminate" | "delete";
+export type SessionAction = Exclude<MenuActionId, "clear">;
 
 export interface ScreenAction extends MenuButtonItem {
   run: () => void;
@@ -47,30 +48,33 @@ interface SessionMenuProps extends HeldOpen {
   header?: ReactNode;
   // The screen's own actions, listed before the destructive one.
   extra?: ScreenAction[];
+  // The assistant's screen, which clears and stops its session itself, asking first.
+  assistant?: AssistantRules & { ask: (action: AssistantAction) => void };
+  // Shown in place of the session's title.
+  title?: string;
 }
 
-export function SessionMenu({ session, subtitle, onAction, header, extra = [], open, onOpenChange }: SessionMenuProps) {
-  const act = (action: SessionAction): ScreenAction["run"] => () => onAction(action, session);
-  const pin: SessionAction = session.pinned_at ? "unpin" : "pin";
-  const end: ScreenAction =
-    sessionEndAction(session) === "delete"
-      ? { id: "delete", label: "Delete", tone: "danger", run: act("delete") }
-      : { id: "terminate", label: "Terminate", tone: "danger", run: act("terminate") };
+export function SessionMenu({ session, subtitle, onAction, header, extra = [], assistant, title = session.title, open, onOpenChange }: SessionMenuProps) {
+  const item = ({ id, label, tone }: MenuAction): ScreenAction => ({
+    id,
+    label,
+    tone,
+    run: () => {
+      if (assistant && isAssistantAction(id)) assistant.ask(id);
+      // Only the assistant has Clear context.
+      else if (id !== "clear") onAction(id, session);
+    },
+  });
+  const { lead, tail } = sessionMenuActions(session, assistant);
   return (
     <ActionMenu
-      label={`Actions for ${session.title}`}
-      title={session.title}
+      label={`Actions for ${title}`}
+      title={title}
       subtitle={subtitle}
       header={header}
       open={open}
       onOpenChange={onOpenChange}
-      items={[
-        { id: pin, label: session.pinned_at ? "Unpin" : "Pin", run: act(pin) },
-        { id: "rename", label: "Rename", run: act("rename") },
-        { id: "settings", label: "Settings…", run: act("settings") },
-        ...extra,
-        end,
-      ]}
+      items={[...lead.map(item), ...extra, ...tail.map(item)]}
     />
   );
 }

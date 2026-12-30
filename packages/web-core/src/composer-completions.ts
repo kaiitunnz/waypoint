@@ -29,8 +29,7 @@ const COMMAND_QUERY = /^[A-Za-z0-9_.:-]*$/;
 const PATH_TRIGGER = "./";
 
 // `/new` works on every structured backend so we surface it locally
-// while the debounced fetch is in flight or if the request fails. A caller
-// whose backend rejects `/new` (tmux) passes `localFallback: []`.
+// while the debounced fetch is in flight or if the request fails.
 export const SLASH_NEW_FALLBACK: CommandCompletion = {
   id: "waypoint:builtin:new",
   trigger: "/",
@@ -227,9 +226,8 @@ interface UseCommandCompletionsOptions {
   enabled: boolean;
   // Gates `./` path completion. Defaults to ``enabled``.
   pathEnabled?: boolean;
-  // Override the local fallback list. Defaults to ``[SLASH_NEW_FALLBACK]``;
-  // pass ``[]`` to disable.
-  localFallback?: ReadonlyArray<CommandCompletion>;
+  // False where `/new` and `/fork` go to the agent as text, so they are not offered as Waypoint's.
+  controlCommands?: boolean;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -255,7 +253,7 @@ export function useCommandCompletions({
   setDraft,
   enabled,
   pathEnabled,
-  localFallback = [SLASH_NEW_FALLBACK],
+  controlCommands = true,
   textareaRef,
 }: UseCommandCompletionsOptions): CommandCompletionsState {
   const pathCompletionEnabled = pathEnabled ?? enabled;
@@ -373,10 +371,7 @@ export function useCommandCompletions({
       backendCompletions?.trigger === completionTrigger
         ? backendCompletions.entries
         : [];
-    const pool =
-      completionTrigger === "/"
-        ? mergeLocalFallback(loaded, localFallback)
-        : loaded;
+    const pool = completionTrigger === "/" ? commandPool(loaded, controlCommands) : loaded;
     const query = completionHead.slice(completionTrigger.length);
     return rankItems(
       pool,
@@ -394,12 +389,12 @@ export function useCommandCompletions({
     backendCompletions,
     completionHead,
     completionTrigger,
+    controlCommands,
     enabled,
     filteredPage,
     findPage,
     findQuery,
     isPathHead,
-    localFallback,
     pathPage,
     pathToken,
     suggestionsDismissed,
@@ -726,19 +721,12 @@ export function wordRangeAt(text: string, pos: number): [number, number] {
   return [start, end];
 }
 
-function mergeLocalFallback(
-  backend: ReadonlyArray<CommandCompletion>,
-  fallback: ReadonlyArray<CommandCompletion>,
-): CommandCompletion[] {
-  if (fallback.length === 0) return [...backend];
-  const seen = new Set(backend.map(commandLabel));
-  const merged = [...backend];
-  for (const entry of fallback) {
-    if (!seen.has(commandLabel(entry))) {
-      merged.push(entry);
-    }
-  }
-  return merged;
+// The `/` menu's commands: the backend's and the local `/new`. Without control commands, Waypoint's
+// own are left out.
+export function commandPool(backend: ReadonlyArray<CommandCompletion>, controlCommands: boolean): CommandCompletion[] {
+  if (!controlCommands) return backend.filter((entry) => entry.dispatch !== "frontend_control");
+  const listed = backend.some((entry) => commandLabel(entry) === commandLabel(SLASH_NEW_FALLBACK));
+  return listed ? [...backend] : [...backend, SLASH_NEW_FALLBACK];
 }
 
 // The draft with a `/` or `@` completion trigger typed at `caret`, as a word of

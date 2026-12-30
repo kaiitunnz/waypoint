@@ -1,0 +1,40 @@
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 428px;
+  margin: 0 auto;
+  padding: 18vh 24px 24px;
+  text-align: center;
+}
+
+.mark {
+  font-size: var(--f-page);
+  color: var(--muted);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: var(--f-title);
+  color: var(--text-strong);
+}
+
+.detail {
+  margin: 0;
+  color: var(--muted);
+}
+
+.example {
+  width: 100%;
+  margin: 0;
+  padding: 14px;
+  overflow-x: auto;
+  border-radius: var(--r-card);
+  background: var(--sunken);
+  font-family: var(--mono);
+  font-size: var(--f-code);
+  color: var(--text);
+  text-align: left;
+}

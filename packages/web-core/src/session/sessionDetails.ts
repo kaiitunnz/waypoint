@@ -38,6 +38,8 @@ export interface SessionDetailsOptions {
   // The branch the workspace is on now. `session.branch` is only the one it launched on.
   liveBranch?: string | null;
   modelOptions?: BackendModelOption[];
+  // The id the agent's own CLI resumes the thread by, where the record does not carry it.
+  threadId?: string | null;
 }
 
 function threadIdOf(session: SessionRecord): string | null {
@@ -74,9 +76,9 @@ function modelRow(session: SessionRecord, modelOptions: BackendModelOption[]): D
 
 // A fact the session lacks has no row.
 export function sessionDetails(session: SessionRecord, options: SessionDetailsOptions = {}): DetailRow[] {
-  const { catalog, launchTargetName, liveBranch, modelOptions = [] } = options;
+  const { catalog, launchTargetName, liveBranch, modelOptions = [], threadId } = options;
   const assistant = session.source === "assistant";
-  const thread = threadIdOf(session);
+  const thread = threadIdOf(session) || threadId;
   const profile = session.account_profile_label;
   const branch = liveBranch || session.branch;
   const created = formatCreated(session.created_at);
@@ -87,7 +89,7 @@ export function sessionDetails(session: SessionRecord, options: SessionDetailsOp
     thread ? { id: "thread", label: "Thread", value: thread, kind: "machine" } : null,
     !assistant && session.cwd ? { id: "folder", label: inWorktree ? "Worktree" : "Folder", value: session.cwd, kind: "machine" } : null,
     { id: "agent", label: "Agent", value: humaniseBackend(displayAgentFor(session.backend, session.transport, catalog), catalog), kind: "text" },
-    assistant ? null : { id: "interface", label: "Interface", value: transportLabel(session.transport, catalog), kind: "text" },
+    { id: "interface", label: "Interface", value: transportLabel(session.transport, catalog), kind: "text" },
     modelRow(session, modelOptions),
     session.effort ? { id: "effort", label: "Effort", value: effortLabel(session.effort), kind: "text" } : null,
     profile ? { id: "profile", label: "Profile", value: profile, kind: "text" } : null,

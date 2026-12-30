@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 
 import { useSessionActions } from "@waypoint/web-core/hooks/useSessionActions";
-import type { SessionRecord } from "@waypoint/web-core/types";
+import type { AssistantSettingsSource, SessionRecord } from "@waypoint/web-core/types";
 
 import { useToast } from "@/components/ui/Toast";
 import { handleAuthFailure } from "@/lib/auth";
@@ -28,9 +28,11 @@ interface SessionMenuOptions {
   onRemoved?: (sessionId: string) => void;
   // Receives the session record after a rename or a pin change.
   onUpdated?: (session: SessionRecord) => void;
+  // The assistant's side of the settings form, on its screen.
+  assistant?: AssistantSettingsSource;
 }
 
-export function useSessionMenuActions({ onRemoved, onUpdated }: SessionMenuOptions = {}): SessionMenuActions {
+export function useSessionMenuActions({ onRemoved, onUpdated, assistant }: SessionMenuOptions = {}): SessionMenuActions {
   const { host, token } = useShellData();
   const feed = useSessionsData();
   const { toast } = useToast();
@@ -62,6 +64,6 @@ export function useSessionMenuActions({ onRemoved, onUpdated }: SessionMenuOptio
     rename: confirmed.rename,
     reattach: actions.reattach,
     recordUpdate: confirmed.recordUpdate,
-    dialogs: <SessionDialogs dialog={dialog} actions={confirmed} onClose={() => setDialog(null)} />,
+    dialogs: <SessionDialogs dialog={dialog} actions={confirmed} assistant={assistant} onClose={() => setDialog(null)} />,
   };
 }

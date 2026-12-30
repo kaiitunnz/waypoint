@@ -103,12 +103,18 @@ def test_a_session_of_a_server_given_its_own_config_can_sign_in(
         inherited.update(os.environ)
 
     monkeypatch.setattr("waypoint.cli.uvicorn.run", serve)
+    # ``serve`` writes to the environment it runs in.
+    monkeypatch.setattr(os, "environ", dict(os.environ))
 
     result = CliRunner().invoke(cli, ["--config", "own.yaml", "serve"])
 
     assert result.exit_code == 0, result.output
     assert "WAYPOINT_PASSWORD" not in inherited
     pane = served[0].state.context.runtime.tmux._set_env
+    assert pane == {
+        "WAYPOINT_DATA_DIR": str(tmp_path / "data"),
+        "WAYPOINT_CONFIG_PATH": str(tmp_path / "own.yaml"),
+    }
     assert pane.items() <= inherited.items()
 
     # A session runs in its own directory, with what the server hands on.

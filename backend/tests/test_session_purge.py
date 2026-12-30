@@ -15,6 +15,7 @@ import httpx
 import pytest
 
 from restore_harness import add_session, make_runtime, set_column, started, until
+from waypoint import api
 from waypoint.api import create_app
 from waypoint.schemas import EventKind, EventRecord, SessionSource, SessionStatus
 from waypoint.settings import Settings
@@ -337,6 +338,30 @@ async def test_a_stored_conversation_is_read_with_the_loop_free(
     await _answered_with_the_loop_free(monkeypatch, Storage, read, requests[read])
 
 
+@pytest.mark.parametrize("query", [{"messages": 10}, {"cursor": 0}])
+async def test_a_stored_conversation_is_encoded_with_the_loop_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, query: dict[str, int]
+) -> None:
+    app = create_app(Settings(data_dir=tmp_path / "data"))
+    add_session(app.state.context.runtime, "s1")
+    token = app.state.context.tokens.issue().token
+    transport = httpx.ASGITransport(app=app)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await _answered_with_the_loop_free(
+            monkeypatch,
+            api,
+            "JSONResponse",
+            lambda: client.get(
+                "/api/sessions/s1/events",
+                params=query,
+                headers={"Authorization": f"Bearer {token}"},
+            ),
+        )
+
+    assert response.status_code == 200
+
+
 async def test_the_telemetry_overview_is_built_with_the_loop_free(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -350,8 +375,7 @@ async def test_the_telemetry_overview_is_built_with_the_loop_free(
             telemetry_aggregate,
             "build_overview",
             lambda: client.get(
-                "/api/telemetry/overview",
-                headers={"Authorization": f"Bearer {token}"},
+                "/api/telemetry/overview", headers={"Authorization": f"Bearer {token}"}
             ),
         )
 

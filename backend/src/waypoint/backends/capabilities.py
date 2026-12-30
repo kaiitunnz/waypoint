@@ -143,8 +143,8 @@ class TransportCapabilities(_FrozenModel):
     # The transport implements ``InPlaceSwitchBack`` (``backends/base.py``).
     supports_switch_back_in_place: bool = False
     # What of a conversation a fork can keep besides all of it: ``through`` a
-    # turn, and what its last ``compaction`` left. A transport naming any
-    # implements ``ForkPoints`` (``backends/base.py``).
+    # turn, ``from`` one, and what its last ``compaction`` left. A transport
+    # naming any implements ``ForkPoints`` (``backends/base.py``).
     fork_keeps: tuple[str, ...] = ()
     is_fallback_for_managed_launch: bool = False
 

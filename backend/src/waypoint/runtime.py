@@ -2937,7 +2937,7 @@ class SessionRuntime:
         if isinstance(plugin, ForkPoints):
             options = await plugin.fork_options(self, session)
         compaction = resolve_compaction(self, session)
-        if compaction is not None:
+        if compaction is not None and isinstance(plugin, ForkPoints):
             options.summary = ForkSummaryOption(focus=compaction.takes_focus)
         return options
 
@@ -3051,7 +3051,7 @@ class SessionRuntime:
                 return None, None
             return await self._plan_points(session, plugin, start, end), None
         compaction = resolve_compaction(self, session)
-        if compaction is None:
+        if compaction is None or not isinstance(plugin, ForkPoints):
             raise refused("this session cannot summarize itself")
         focus = start.focus.strip() if compaction.takes_focus else ""
         command = f"{compaction.command} {focus}".strip()
@@ -3089,8 +3089,8 @@ class SessionRuntime:
         plan: ForkPlan | None,
     ) -> None:
         """Note where a new fork came from, and settle it idle. A fork of part of
-        a conversation says which part; one that keeps a summary says it above
-        what it kept (``clone_transcript``)."""
+        a conversation says which part; one that does not keep its beginning says
+        so above what it kept (``clone_transcript``)."""
         if plan is None:
             await self._record_system_event(
                 session_id, default, status=SessionStatus.IDLE
@@ -3109,7 +3109,7 @@ class SessionRuntime:
     def _fork_preamble(
         self, source: SessionRecord, plan: ForkPlan
     ) -> list[EventRecord]:
-        """The notes above what a fork that keeps a summary takes."""
+        """The notes above what a fork that does not keep the beginning takes."""
         name = f"Forked from “{source.title or source.id}”"
         notes: list[tuple[str, dict[str, Any]]] = []
         metadata: dict[str, Any] = mark_important({"method": FORK_ORIGIN_METHOD})

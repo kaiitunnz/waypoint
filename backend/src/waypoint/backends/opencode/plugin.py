@@ -1602,7 +1602,7 @@ class OpenCodePlugin(DefaultLaunchContract):
         except Exception as exc:  # noqa: BLE001
             raise refused(
                 "cannot start a fork at that message: OpenCode did not export the "
-                f"session ({exc}), which a newer Waypoint or OpenCode may need"
+                f"session ({exc}); its version may not be one Waypoint knows"
             ) from exc
         try:
             return forking.started_export(

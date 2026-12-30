@@ -185,7 +185,7 @@ Properties of the channel — how the agent is driven.
 | `is_fallback_for_managed_launch` | `bool` | Marks the transport the runtime falls back to when a structured agent's adapter isn't ready (or it isn't structured). Exactly one registered plugin sets this — today only `tmux`. |
 | `supports_shell_commands` | `bool` | The transport implements `ShellCommands`, so the composer offers shell mode and `POST /api/sessions/{id}/shell` runs a command. |
 | `supports_switch_back_in_place` | `bool` | The transport implements `InPlaceSwitchBack`, so it [switches back to the chosen model](#in-place-switch-back-optional) without restarting the agent. |
-| `fork_keeps` | `tuple[str, ...]` | The points a fork of part of a conversation can take: `through` (an end at a message) and `compaction`. A transport that names any implements [`ForkPoints`](#forking-part-of-a-conversation-optional). |
+| `fork_keeps` | `tuple[str, ...]` | The points a fork of part of a conversation can take: `through` (an end at a message), `from` (a start at one) and `compaction`. A transport that names any implements [`ForkPoints`](#forking-part-of-a-conversation-optional). |
 
 > Migrating plugins to declare the two halves directly (and a per-axis
 > registry) is a later phase. Today plugins declare one flat
@@ -869,28 +869,29 @@ changed it.
   thinking blocks, which the model ties to what came before them. A fork that
   ends now and starts at the beginning resumes the whole transcript. Messages
   from before a `/clear` are not in the conversation.
-- Codex ends a fork at a turn with `thread/fork` `lastTurnId`, from Codex
-  0.143.0. An older one, such as the bundled one, forks only the whole thread, so
-  it offers no start or end at a message. It can end at a compaction that ended
-  its turn. A start at a later turn makes a new thread and gives it the rollout's
-  items with `thread/inject_items`, without reasoning and Codex's own context.
-  What was copied in belongs to no turn, so a fork of that fork cannot start or
-  end at one of those messages. It keeps them unless it starts at a later
-  message, and an end before its first turn keeps them alone. From 0.177, the
-  rollout of a thread's own fork holds only what follows and names the thread it
-  continues, so a copy follows that chain.
-- OpenCode forks before the message that follows the end. A start at a later
-  turn imports the session's export (`/api/experimental/session`) from there,
-  under new ids and without reasoning parts, and reads it back before it is
-  kept. Its copies have new message ids, which the copied events take.
+- Codex ends a fork at a turn with `thread/fork` `lastTurnId`, or at a
+  compaction that ended its turn, from Codex 0.143.0. An older one, such as the
+  bundled one, forks only the whole thread, so it offers no end, and no start at
+  a message. A start at a later turn makes a new thread and gives it the
+  rollout's items with `thread/inject_items`, without reasoning and Codex's own
+  context. What was copied in belongs to no turn, so a fork of that fork cannot
+  start or end at one of those messages. It keeps them unless it starts at a
+  later message, and an end before its first turn keeps them alone. From 0.177,
+  the rollout of a thread's own fork holds only what follows and names the thread
+  it continues, so a copy follows that chain.
+- OpenCode forks before the message that follows the end, and ends a fork at a
+  compaction that ended its turn. A start at a later turn imports the session's
+  export (`/api/experimental/session`) from there, under new ids and without
+  reasoning parts, and reads it back before it is kept. Its copies have new
+  message ids, which the copied events take.
 
-A new summary needs no `ForkPoints` unless the fork has an end. It is offered
-where the agent implements `ContextCompaction` and the transport's `compaction`
-is set, with a focus where `compact_takes_focus`. The fork holds the source's
-conversation up to the end and none of its events, is sent the compaction
-command, and notes the summary once it has compacted, or why there is none. A
-backend restart in between leaves that note out. The origin note carries
-`summary_coming` in its metadata.
+A new summary is offered where the transport implements `ForkPoints`, the agent
+implements `ContextCompaction` and the transport's `compaction` is set, with a
+focus where `compact_takes_focus`. It is read back with `compaction_summary`.
+The fork holds the source's conversation up to the end and none of its events,
+is sent the compaction command, and notes the summary once it has compacted, or
+why there is none. A backend restart in between leaves that note out. The origin
+note carries `summary_coming` in its metadata.
 
 ### Shell commands (optional)
 

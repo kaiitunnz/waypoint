@@ -1,5 +1,4 @@
 import asyncio
-import copy
 import fnmatch
 import importlib.metadata
 import json
@@ -31,6 +30,7 @@ from waypoint.backends.account_profiles import (
     resolve_account_profiles,
 )
 from waypoint.backends.registry import get_registry
+from waypoint.cli_token import write_cli_token
 from waypoint.client import (
     _UNSET,
     WaypointClient,
@@ -38,7 +38,6 @@ from waypoint.client import (
     base_url,
     is_event_envelope,
     session_status_from_envelope,
-    write_cli_token,
 )
 from waypoint.context_watch.contracts import DEFAULT_FIRST, DEFAULT_SECOND, WatchConfig
 from waypoint.context_watch.texts import PROMPTS
@@ -48,6 +47,7 @@ from waypoint.item_streams import (
     merge_stored_items,
 )
 from waypoint.launch_env import validate_launch_env
+from waypoint.log_redaction import redacted_log_config
 from waypoint.schemas import (
     BETWEEN_TURNS,
     ContextWatchGrounding,
@@ -58,7 +58,6 @@ from waypoint.schemas import (
     SessionSource,
     SessionStatus,
 )
-from waypoint.served_files import RedactCredentials
 from waypoint.settings import Settings, load_settings
 from waypoint.storage import MergeStats, Storage
 from waypoint.telemetry.ingest import TelemetryIngester
@@ -303,18 +302,8 @@ def serve(
         host=bind_host,
         port=bind_port,
         timeout_graceful_shutdown=5,
-        log_config=_log_config(),
+        log_config=redacted_log_config(),
     )
-
-
-def _log_config() -> dict[str, Any]:
-    """Uvicorn's logging, with the credentials taken out of the addresses it
-    logs."""
-    config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
-    config["filters"] = {"credentials": {"()": RedactCredentials}}
-    for handler in config["handlers"].values():
-        handler["filters"] = ["credentials"]
-    return config
 
 
 @app.command()
@@ -525,15 +514,11 @@ def _emit(settings: Settings, run: Callable[[WaypointClient], Any]) -> None:
     typer.echo(json.dumps(_run_client(settings, run), indent=2))
 
 
-def _own_session_id() -> str | None:
-    return os.environ.get("WAYPOINT_SESSION_ID") or None
-
-
 def _calling_session(client: WaypointClient) -> str | None:
     """The session whose shell this command runs in, or ``None`` outside one:
     ``$WAYPOINT_SESSION_ID``, else the one the agent's own shell variable names,
     for an agent whose sessions share one process."""
-    if own := _own_session_id():
+    if own := os.environ.get("WAYPOINT_SESSION_ID"):
         return own
     for plugin in get_registry().all():
         name = plugin.capabilities.shell_session_env_var
@@ -545,6 +530,16 @@ def _calling_session(client: WaypointClient) -> str | None:
 
 def _resolve_caller(ctx: typer.Context) -> str | None:
     return _run_client(_settings_from_ctx(ctx), _calling_session)
+
+
+def _mine_session(ctx: typer.Context) -> str:
+    """The session ``--mine`` stands for."""
+    if session_id := _resolve_caller(ctx):
+        return session_id
+    raise typer.BadParameter(
+        "--mine needs a Waypoint session; pass --spawned-by instead",
+        param_hint="--mine",
+    )
 
 
 def _or_calling_session(ctx: typer.Context, value: str | None) -> str | None:
@@ -1416,13 +1411,7 @@ def sessions_list(
 ) -> None:
     """List all sessions."""
     if mine:
-        spawned_by = _resolve_caller(ctx)
-        if not spawned_by:
-            raise typer.BadParameter(
-                "cannot tell which session this is ($WAYPOINT_SESSION_ID is "
-                "unset); cannot use --mine",
-                param_hint="--mine",
-            )
+        spawned_by = _mine_session(ctx)
     if recursive and spawned_by is None:
         raise typer.BadParameter(
             "--recursive requires --spawned-by or --mine",
@@ -3817,13 +3806,7 @@ def sessions_reap(
 ) -> None:
     """Terminate and delete sessions in bulk."""
     if mine:
-        spawned_by = _resolve_caller(ctx)
-        if not spawned_by:
-            raise typer.BadParameter(
-                "cannot tell which session this is ($WAYPOINT_SESSION_ID is "
-                "unset); cannot use --mine",
-                param_hint="--mine",
-            )
+        spawned_by = _mine_session(ctx)
 
     if spawned_by is None and not all_sessions and not tag:
         raise typer.BadParameter(
@@ -5743,7 +5726,7 @@ def manager_init(
         _caller_option(
             "--owner",
             help="The manager's own session id (defaults to this session). "
-            "Deleting this session cascades a manager deinit.",
+            "Deleting the owner cascades a manager deinit.",
         ),
     ] = None,
 ) -> None:

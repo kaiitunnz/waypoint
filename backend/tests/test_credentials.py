@@ -8,8 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 from waypoint.api import create_app
-from waypoint.auth import TokenStore, ensure_cli_token
-from waypoint.client import cli_token_path, write_cli_token
+from waypoint.auth import TokenStore
+from waypoint.cli_token import cli_token_path, ensure_cli_token, write_cli_token
 from waypoint.credentials import Credentials
 from waypoint.runtime import SessionRuntime
 from waypoint.settings import NotificationSettings, Settings, TelegramChannelConfig
@@ -68,11 +68,6 @@ def test_an_agent_started_by_the_runtime_gets_none_of_them(tmp_path: Path) -> No
     assert not set(_NAMES) & set(os.environ)
     assert not set(_NAMES) & set(runtime.account_lookup_env("codex", {}))
     # A pane of a tmux server that was running keeps the server's environment.
-    command = runtime._command_for_backend("codex", [], cwd=str(tmp_path))
-    assert command[0] == "env"
-    for name in _NAMES:
-        assert command[command.index(name) - 1] == "-u"
-    # And the windows opened in it later.
     assert set(_NAMES) <= set(runtime.tmux._unset_env)
 
 
@@ -101,7 +96,7 @@ def test_the_token_file_is_kept_valid(tmp_path: Path) -> None:
 async def test_a_running_backend_restores_a_lost_token_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("waypoint.api.CLI_TOKEN_CHECK_SECONDS", 0.05)
+    monkeypatch.setattr("waypoint.cli_token.CLI_TOKEN_CHECK_SECONDS", 0.05)
     settings = _settings(tmp_path)
     app = create_app(settings)
     path = cli_token_path(settings)

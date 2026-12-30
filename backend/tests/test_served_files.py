@@ -12,11 +12,11 @@ from starlette.testclient import TestClient
 
 from waypoint.api import create_app
 from waypoint.client import WaypointClient
+from waypoint.log_redaction import RedactCredentials
 from waypoint.schemas import SessionRecord, SessionSource, SessionStatus
 from waypoint.served_files import (
     FileKeys,
     KeyCheck,
-    RedactCredentials,
     served_file_headers,
 )
 from waypoint.settings import Settings
@@ -141,13 +141,18 @@ async def test_a_workspace_page_s_key_opens_no_other_page(tmp_path: Path) -> Non
     assert refused.status_code == 403
 
 
-async def test_an_expired_or_altered_key_says_so(tmp_path: Path) -> None:
+async def test_an_expired_or_altered_key_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app, _ = _app(tmp_path)
     address = _addresses(app)["attachment"]
     attachment_id = address.split("/")[-1].rstrip("?")
     secret_path = tmp_path / "data" / "file-key"
-    past = FileKeys(secret_path.read_bytes(), lifetime_seconds=-1)
-    expired = past.issue("attachment", "s1", attachment_id)
+    with monkeypatch.context() as past:
+        past.setattr("waypoint.served_files.KEY_LIFETIME_SECONDS", -1)
+        expired = FileKeys(secret_path.read_bytes()).issue(
+            "attachment", "s1", attachment_id
+        )
     stamp, _, signature = expired.partition(".")
     altered = f"{int(stamp) + 3600}.{signature}"
 
@@ -177,10 +182,31 @@ def test_a_malformed_key_is_refused(key: str) -> None:
     assert FileKeys(b"x" * 32).check(key, "a") is KeyCheck.INVALID
 
 
+async def test_an_uploaded_file_cannot_act_as_a_page(tmp_path: Path) -> None:
+    app, token = _app(tmp_path)
+    attachment_id = _save(app, "feed", "application/rss+xml")
+
+    async with _client(app) as client:
+        response = await client.get(
+            f"/api/sessions/s1/attachments/{attachment_id}?token={token}"
+        )
+
+    assert response.headers["content-security-policy"] == "sandbox"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
 def test_only_an_exact_pdf_type_is_left_unsandboxed() -> None:
     assert "Content-Security-Policy" not in served_file_headers("application/pdf")
-    for mime in ("application/pdf, text/html", "application/pdf; a=b", "text/html"):
-        assert served_file_headers(mime)["Content-Security-Policy"] == "sandbox"
+    for mime in (
+        "application/pdf, text/html",
+        "application/pdf; a=b",
+        "text/html",
+        "text/xml",
+        "application/rss+xml",
+        "multipart/x-mixed-replace; boundary=x",
+        "application/octet-stream",
+    ):
+        assert served_file_headers(mime)["Content-Security-Policy"] == "sandbox", mime
 
 
 def test_audio_and_video_keep_their_origin_so_a_browser_can_play_them() -> None:

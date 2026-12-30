@@ -4,7 +4,6 @@ from typing import Annotated
 
 from fastapi import Header, HTTPException, status
 
-from waypoint.client import cli_token_path, write_cli_token
 from waypoint.schemas import LoginResponse
 from waypoint.settings import Settings
 from waypoint.storage import Storage
@@ -39,18 +38,6 @@ class TokenStore:
         if expires_at - now < ttl / 2:
             self.storage.refresh_token_expiry(token, now + ttl)
         return True
-
-
-def ensure_cli_token(settings: Settings, tokens: TokenStore) -> None:
-    """Write a new token file where the one there is missing or no longer valid.
-    The ``waypoint`` CLI inside a session signs in with it, as a session does
-    not inherit the password."""
-    try:
-        current = cli_token_path(settings).read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        current = ""
-    if not current or not tokens.validate(current):
-        write_cli_token(settings, tokens.issue().token)
 
 
 def parse_bearer_token(value: str | None) -> str | None:

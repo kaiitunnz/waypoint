@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
 import fastapi
 from fastapi import (
@@ -29,13 +29,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse,
     JSONResponse,
-    PlainTextResponse,
-    RedirectResponse,
 )
 from pydantic import TypeAdapter
 
 from waypoint.asyncio_tasks import cancel_and_wait
-from waypoint.auth import TokenStore, ensure_cli_token, require_token
+from waypoint.auth import TokenStore, require_token
 from waypoint.backends import BackendRegistry
 from waypoint.backends.account_profiles import (
     backend_hosts_account_profiles,
@@ -54,6 +52,7 @@ from waypoint.backends.tmux.renderer import (
     SyncFrameTracker,
     make_renderer,
 )
+from waypoint.cli_token import keep_cli_token
 from waypoint.compression import JsonGZipMiddleware
 from waypoint.context_watch.api_models import (
     WatchActionResult,
@@ -92,7 +91,6 @@ from waypoint.schemas import (
     BoardEntryUpdateRequest,
     BoardPostRequest,
     DirectorySuggestionsResponse,
-    EventRecord,
     HeldMessageOrigin,
     HeldMessageRecord,
     InboxBatchDeleteRequest,
@@ -159,9 +157,9 @@ from waypoint.schemas import (
 )
 from waypoint.served_files import (
     FileKeys,
-    KeyCheck,
     is_page,
     page_headers,
+    redirect_to_key,
     served_file_headers,
 )
 from waypoint.session_search import SearchBudgetExceeded
@@ -203,9 +201,6 @@ from waypoint.workspace_preview import (
 
 log = logging.getLogger("waypoint.api")
 
-# How often the server checks the token file the CLI signs in with.
-CLI_TOKEN_CHECK_SECONDS = 30.0
-
 # A picture at an attachment URL never changes: its id is new, or a digest of it.
 _IMMUTABLE = "private, max-age=31536000, immutable"
 # The most files one ``post-files`` command takes.
@@ -217,41 +212,11 @@ MAX_CAPTION_CHARS = 2000
 TEXT_VIEW_MAX_BYTES = 200 * 1024
 
 
-def _events_response(events: list[EventRecord]) -> JSONResponse:
-    return JSONResponse(
-        {
-            "events": [event.model_dump(mode="json") for event in events],
-            "has_more": False,
-        }
-    )
-
-
 def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
     headers = served_file_headers(spec.mime)
     if spec.kind == AttachmentKind.IMAGE:
         headers["Cache-Control"] = _IMMUTABLE
     return headers
-
-
-_KEY_REFUSALS = {
-    KeyCheck.EXPIRED: (
-        status.HTTP_410_GONE,
-        "This link to the file has expired. Open the file again from Waypoint.",
-    ),
-    KeyCheck.INVALID: (
-        status.HTTP_403_FORBIDDEN,
-        "This link to the file is not valid. Open the file again from Waypoint.",
-    ),
-}
-
-
-def _redirect_to_key(params: dict[str, str]) -> RedirectResponse:
-    """Send a page's reader on to its address that holds no token."""
-    return RedirectResponse(
-        f"?{urlencode(params)}",
-        status_code=status.HTTP_303_SEE_OTHER,
-        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
-    )
 
 
 def _file_matches(paths: list[str]) -> list[dict[str, str]]:
@@ -386,18 +351,12 @@ class AppContext:
 def create_app(settings: Settings | None = None) -> FastAPI:
     context = AppContext(settings)
 
-    async def keep_cli_token() -> None:
-        while True:
-            try:
-                ensure_cli_token(context.settings, context.tokens)
-            except Exception:
-                log.exception("could not keep the CLI token file")
-            await asyncio.sleep(CLI_TOKEN_CHECK_SECONDS)
-
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await context.runtime.start()
-        token_keeper = asyncio.create_task(keep_cli_token(), name="cli-token")
+        token_keeper = asyncio.create_task(
+            keep_cli_token(context.settings, context.tokens), name="cli-token"
+        )
         try:
             yield
         finally:
@@ -1020,16 +979,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def _admit_file(token: str, key: str, *file: str) -> Response | None:
         """Admit a request for ``file`` by the token or the file's own key,
         answering a refused key with why."""
-        if not key:
-            if not context.tokens.validate(token):
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token"
-                )
-            return None
-        if (check := context.file_keys.check(key, *file)) is KeyCheck.VALID:
-            return None
-        code, reason = _KEY_REFUSALS[check]
-        return PlainTextResponse(reason, status_code=code)
+        if key:
+            return context.file_keys.refusal(key, *file)
+        if not context.tokens.validate(token):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token"
+            )
+        return None
 
     @app.get("/api/sessions/{session_id}/attachments/{attachment_id}")
     async def serve_attachment(
@@ -1052,7 +1008,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         headers = _attachment_headers(spec)
         if is_page(spec.mime):
             if not key:
-                return _redirect_to_key({"key": context.file_keys.issue(*file)})
+                return redirect_to_key({"key": context.file_keys.issue(*file)})
             headers |= page_headers()
         return FileResponse(
             path,
@@ -1277,9 +1233,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token: Annotated[str, Query()] = "",
         key: Annotated[str, Query()] = "",
     ) -> Any:
+        file = ("workspace", session_id, path)
         if raw:
             # ``<img>`` tags cannot send an Authorization header.
-            if refusal := _admit_file(token, key, "workspace", session_id, path):
+            if refusal := _admit_file(token, key, *file):
                 return refusal
         else:
             require_token(authorization, context.tokens)
@@ -1293,8 +1250,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers = served_file_headers(media_type)
             if is_page(media_type):
                 if not key:
-                    file_key = context.file_keys.issue("workspace", session_id, path)
-                    return _redirect_to_key({"path": path, "raw": "1", "key": file_key})
+                    file_key = context.file_keys.issue(*file)
+                    return redirect_to_key({"path": path, "raw": "1", "key": file_key})
                 headers = page_headers()
             if isinstance(raw_file.content, Path):
                 return FileResponse(
@@ -2795,7 +2752,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             events = await context.runtime.served_events.serve(
                 session_id, await context.runtime.session_events(session_id, cursor)
             )
-            return await run_read(_events_response, events)
+            return await run_read(
+                lambda: JSONResponse(
+                    {
+                        "events": [event.model_dump(mode="json") for event in events],
+                        "has_more": False,
+                    }
+                )
+            )
         # Tail / before_sequence path: serve a single bounded window of
         # logical chat messages (deltas of one agent reply or one tool
         # pair count as one). Clamp the client-supplied count to the

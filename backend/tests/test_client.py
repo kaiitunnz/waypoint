@@ -8,10 +8,10 @@ from typing import Any
 import httpx
 import pytest
 
+from waypoint.cli_token import cli_token_path
 from waypoint.client import (
     WaypointClient,
     WaypointError,
-    cli_token_path,
     is_event_envelope,
     session_status_from_envelope,
     websocket_url,

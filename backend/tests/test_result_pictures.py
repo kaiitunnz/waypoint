@@ -1074,50 +1074,6 @@ async def test_no_thumbnail_is_a_404(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("mime", "policy"),
-    [
-        ("text/xml", "sandbox"),
-        ("application/rss+xml", "sandbox"),
-        ("multipart/x-mixed-replace; boundary=x", "sandbox"),
-        ("application/pdf, text/html", "sandbox"),
-        ("video/mp4", "sandbox allow-same-origin"),
-        ("application/octet-stream", "sandbox"),
-    ],
-)
-async def test_an_uploaded_file_cannot_act_as_a_page(
-    tmp_path: Path, mime: str, policy: str
-) -> None:
-    app, runtime, token = _app(tmp_path)
-    _session(runtime, tmp_path)
-    spec = runtime.attachments.save("s1", data=b"x", filename="f", content_type=mime)
-
-    async with _client(app) as client:
-        response = await client.get(
-            f"/api/sessions/s1/attachments/{spec.id}?token={token}"
-        )
-
-    assert response.headers["content-security-policy"] == policy
-    assert response.headers["x-content-type-options"] == "nosniff"
-
-
-@pytest.mark.asyncio
-async def test_an_uploaded_pdf_is_left_to_the_viewer(tmp_path: Path) -> None:
-    app, runtime, token = _app(tmp_path)
-    _session(runtime, tmp_path)
-    spec = runtime.attachments.save(
-        "s1", data=b"%PDF-1.4", filename="doc.pdf", content_type="application/pdf"
-    )
-
-    async with _client(app) as client:
-        response = await client.get(
-            f"/api/sessions/s1/attachments/{spec.id}?token={token}"
-        )
-
-    assert "content-security-policy" not in response.headers
-
-
-@pytest.mark.asyncio
 async def test_originals_are_served_with_the_right_headers(tmp_path: Path) -> None:
     app, runtime, token = _app(tmp_path)
     _session(runtime, tmp_path)

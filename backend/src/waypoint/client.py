@@ -10,16 +10,16 @@ import json
 import os
 from collections.abc import AsyncIterator, Mapping
 from contextlib import ExitStack
+from email.message import Message
 from pathlib import Path
 from typing import Any, Self
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 import httpx
 from websockets.asyncio.client import connect as ws_connect
 
+from waypoint.cli_token import cli_token_path, write_cli_token
 from waypoint.settings import Settings
-
-CLI_TOKEN_FILENAME = "cli-token"
 
 
 class _Unset:
@@ -90,39 +90,16 @@ def is_event_envelope(envelope: Mapping[str, Any]) -> bool:
 def _content_disposition_filename(response: httpx.Response, fallback: str) -> str:
     """The file name a response's Content-Disposition header gives, or
     ``fallback``. Only a bare name is returned, never a path."""
-    header = response.headers.get("content-disposition", "")
-    for part in header.split(";"):
-        key, _, value = part.strip().partition("=")
-        match key.lower():
-            case "filename":
-                name = value.strip().strip('"')
-            # The form a name outside ASCII, or with a space, arrives in.
-            case "filename*" if value.lower().startswith("utf-8''"):
-                name = unquote(value[len("utf-8''") :])
-            case _:
-                continue
-        name = Path(name).name
-        return fallback if name in ("", "..") else name
-    return fallback
+    message = Message()
+    message["content-disposition"] = response.headers.get("content-disposition", "")
+    name = Path(message.get_filename() or "").name
+    return fallback if name in ("", "..") else name
 
 
 def _upload_name(path: Path) -> str:
     """The name ``path`` is uploaded under. One that is not UTF-8 gets
     replacement characters, as a multipart header cannot carry its bytes."""
     return os.fsencode(path.name).decode("utf-8", "replace")
-
-
-def cli_token_path(settings: Settings) -> Path:
-    return settings.data_dir / CLI_TOKEN_FILENAME
-
-
-def write_cli_token(settings: Settings, token: str) -> Path:
-    """Persist ``token`` to the local token file with 0600 permissions."""
-    path = cli_token_path(settings)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(token, encoding="utf-8")
-    path.chmod(0o600)
-    return path
 
 
 def base_url(settings: Settings) -> str:
@@ -235,7 +212,6 @@ class WaypointClient:
                     self._token = cached
                     response = send()
             if response.status_code == httpx.codes.UNAUTHORIZED:
-                self._token = None
                 self._login()
                 response = send()
         except httpx.HTTPError as exc:

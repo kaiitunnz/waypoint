@@ -2,27 +2,28 @@
 reaching into Waypoint.
 
 A file's address can carry the token, so nothing in a served file may run or
-read that address. A page an agent made is the exception: its scripts run, at an
+read that address. An HTML or XHTML file is the exception: its scripts run, at an
 address that holds a key for that one file in place of the token.
 """
 
 import hashlib
 import hmac
 import json
-import logging
 import os
 import re
 import secrets
 import time
-from collections.abc import Callable
 from enum import Enum
 from pathlib import Path
-from typing import Any, Self
+from typing import Self
+from urllib.parse import urlencode
+
+from fastapi import status
+from fastapi.responses import PlainTextResponse, RedirectResponse
 
 PAGE_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 
-# What a page may do, in an origin of its own: run its scripts, handle its forms
-# and dialogs, open its links as normal tabs and save its files.
+# No ``allow-same-origin``: a page runs in an origin of its own.
 _PAGE_SANDBOX = (
     "sandbox allow-scripts allow-forms allow-modals allow-popups "
     "allow-popups-to-escape-sandbox allow-downloads"
@@ -34,8 +35,6 @@ _PLAYABLE = re.compile(r"(?:audio|video)/[a-z0-9._-]+(?:;[^,]*)?")
 KEY_LIFETIME_SECONDS = 24 * 60 * 60
 _SECRET_BYTES = 32
 
-_CREDENTIAL_PARAMS = re.compile(r"([?&](?:token|key)=)[^&\s\"']+")
-
 
 def is_page(media_type: str) -> bool:
     return media_type.partition(";")[0].strip().lower() in PAGE_TYPES
@@ -44,8 +43,8 @@ def is_page(media_type: str) -> bool:
 def served_file_headers(media_type: str) -> dict[str, str]:
     """Headers for a file at an address that can hold the token.
 
-    Every type is sandboxed but a PDF, whose viewer does not load in a sandbox: a
-    list of the types a browser runs scripts in would not hold.
+    Every type but PDF is sandboxed, as a list of script-capable types cannot be
+    complete. A PDF viewer does not load in a sandbox.
     """
     headers = {"X-Content-Type-Options": "nosniff"}
     # The whole value, as a browser takes the last of a comma-joined one.
@@ -75,6 +74,27 @@ class KeyCheck(Enum):
     INVALID = "invalid"
 
 
+_KEY_REFUSALS = {
+    KeyCheck.EXPIRED: (
+        status.HTTP_410_GONE,
+        "This link to the file has expired. Open the file again from Waypoint.",
+    ),
+    KeyCheck.INVALID: (
+        status.HTTP_403_FORBIDDEN,
+        "This link to the file is not valid. Open the file again from Waypoint.",
+    ),
+}
+
+
+def redirect_to_key(params: dict[str, str]) -> RedirectResponse:
+    """Send a page's reader on to its address that holds no token."""
+    return RedirectResponse(
+        f"?{urlencode(params)}",
+        status_code=status.HTTP_303_SEE_OTHER,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
 class FileKeys:
     """Keys that each open one file until they expire, and grant nothing else.
 
@@ -82,16 +102,8 @@ class FileKeys:
     stored per key.
     """
 
-    def __init__(
-        self,
-        secret: bytes,
-        *,
-        lifetime_seconds: int = KEY_LIFETIME_SECONDS,
-        clock: Callable[[], float] = time.time,
-    ) -> None:
+    def __init__(self, secret: bytes) -> None:
         self._secret = secret
-        self._lifetime = lifetime_seconds
-        self._clock = clock
 
     @classmethod
     def load(cls, path: Path) -> Self:
@@ -100,24 +112,29 @@ class FileKeys:
         return cls(_load_secret(path))
 
     def issue(self, *file: str) -> str:
-        expires = int(self._clock()) + self._lifetime
-        return f"{expires}.{self._sign(expires, file)}"
+        stamp = str(int(time.time()) + KEY_LIFETIME_SECONDS)
+        return f"{stamp}.{self._sign(stamp, file)}"
 
     def check(self, key: str, *file: str) -> KeyCheck:
         stamp, _, signature = key.partition(".")
-        # ``int`` refuses a string of thousands of digits.
-        if not (len(stamp) <= 12 and stamp.isascii() and stamp.isdigit()):
-            return KeyCheck.INVALID
-        expires = int(stamp)
         if not hmac.compare_digest(
-            signature.encode(), self._sign(expires, file).encode()
+            signature.encode(), self._sign(stamp, file).encode()
         ):
             return KeyCheck.INVALID
-        return KeyCheck.EXPIRED if expires < self._clock() else KeyCheck.VALID
+        # A signed stamp is one ``issue`` wrote.
+        return KeyCheck.EXPIRED if int(stamp) < time.time() else KeyCheck.VALID
 
-    def _sign(self, expires: int, file: tuple[str, ...]) -> str:
+    def refusal(self, key: str, *file: str) -> PlainTextResponse | None:
+        """The answer to a key that does not open ``file``, or ``None`` for one
+        that does."""
+        if (check := self.check(key, *file)) is KeyCheck.VALID:
+            return None
+        code, reason = _KEY_REFUSALS[check]
+        return PlainTextResponse(reason, status_code=code)
+
+    def _sign(self, stamp: str, file: tuple[str, ...]) -> str:
         # JSON keeps the parts apart, and escapes what a file name can hold.
-        message = json.dumps([expires, *file]).encode()
+        message = json.dumps([stamp, *file]).encode()
         return hmac.new(self._secret, message, hashlib.sha256).hexdigest()
 
 
@@ -134,19 +151,3 @@ def _load_secret(path: Path) -> bytes:
     with os.fdopen(descriptor, "wb") as handle:
         handle.write(secret)
     return secret
-
-
-class RedactCredentials(logging.Filter):
-    """Takes the token and file keys out of the request addresses that are
-    logged."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.args, tuple):
-            record.args = tuple(_redacted(arg) for arg in record.args)
-        return True
-
-
-def _redacted(value: Any) -> Any:
-    if not isinstance(value, str):
-        return value
-    return _CREDENTIAL_PARAMS.sub(r"\1...", value)

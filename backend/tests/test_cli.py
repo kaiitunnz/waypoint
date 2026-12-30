@@ -24,6 +24,7 @@ from waypoint.cli import (
     reached_wait_status,
 )
 from waypoint.client import WaypointClient
+from waypoint.log_redaction import RedactCredentials
 from waypoint.schemas import (
     EventKind,
     EventRecord,
@@ -31,7 +32,6 @@ from waypoint.schemas import (
     SessionSource,
     SessionStatus,
 )
-from waypoint.served_files import RedactCredentials
 from waypoint.settings import Settings
 from waypoint.storage import Storage
 from waypoint.telemetry.ingest import TelemetryIngester
@@ -562,7 +562,7 @@ def test_sessions_list_mine_errors_when_env_unset(
         ["--config", str(_config(tmp_path)), "sessions", "list", "--mine"],
     )
     assert result.exit_code != 0
-    assert "WAYPOINT_SESSION_ID" in result.output
+    assert "--spawned-by" in result.output
 
 
 def test_sessions_list_recursive_passes_param(

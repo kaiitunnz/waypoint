@@ -4,8 +4,8 @@ import { useRef, useState, type CSSProperties } from "react";
 
 import { attachmentThumbnailUrl, attachmentUrl } from "@waypoint/web-core/api";
 import { isPlainPrimaryClick } from "@waypoint/web-core/keyboard";
-import { attachmentPictures, pictureSize, type Size } from "@waypoint/web-core/pictures";
-import { boxLimit, gridLimit, PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PictureBox, type PicturePlace, type WidthLimit } from "@waypoint/web-core/session/pictureLayout";
+import { attachmentPictures, pictureSize, type PictureSpec, type Size } from "@waypoint/web-core/pictures";
+import { boxLimit, gridLimit, PICTURE_GAP, pictureBox, pictureGrid, pictureRoom, squareImageMax, thumbnailSize, type PictureBox, type PictureGrid, type PicturePlace, type WidthLimit } from "@waypoint/web-core/session/pictureLayout";
 import { previewRound, type PreviewRound } from "@waypoint/web-core/session/picturePreview";
 import type { AttachmentSpec } from "@waypoint/web-core/types";
 
@@ -55,7 +55,9 @@ function centred(max: Size): CSSProperties {
 }
 
 interface PictureLinkProps {
-  spec: AttachmentSpec;
+  spec: PictureSpec;
+  // The session that stores the picture.
+  sessionId: string;
   frame: Frame;
   className: string;
   style: CSSProperties;
@@ -66,8 +68,8 @@ interface PictureLinkProps {
 
 // One picture, a link to its original that a plain click opens in the viewer. It shows the thumbnail,
 // else the original, else the missing mark.
-function PictureLink({ spec, frame, className, style, onView, onShown }: PictureLinkProps) {
-  const { host, token, sessionId, socketOpens = 0 } = useSessionContext();
+export function PictureLink({ spec, sessionId, frame, className, style, onView, onShown }: PictureLinkProps) {
+  const { host, token, socketOpens = 0 } = useSessionContext();
   const [round, setRound] = useState<PreviewRound>({ since: socketOpens, failed: 0 });
   const [loaded, setLoaded] = useState<{ url: string; size: Size } | null>(null);
   const natural = pictureSize(spec);
@@ -142,6 +144,26 @@ function PictureLink({ spec, frame, className, style, onView, onShown }: Picture
   );
 }
 
+// A lone picture's frame: its box, no wider than its place allows.
+export function loneFrame(spec: PictureSpec, place: PicturePlace, phone: boolean) {
+  const box = pictureBox(pictureSize(spec), place, phone);
+  const { share } = pictureRoom(place, phone);
+  return {
+    frame: { box },
+    className: cx(styles.box, place === "tool" && styles.tool),
+    style: { width: `min(${limitedWidth(boxLimit(box))}, ${share * 100}%)`, aspectRatio: `${box.width} / ${box.height}` },
+  };
+}
+
+export function squareClassName(place: PicturePlace): string {
+  return cx(styles.square, place === "tool" && styles.tool);
+}
+
+// The largest side of one square of a grid, as a CSS length.
+export function squareSide(grid: PictureGrid): string {
+  return limitedWidth({ px: grid.side, windows: gridLimit(grid).windows / grid.columns, plus: 0 });
+}
+
 interface PicturesProps {
   // The images of one message or call.
   specs: AttachmentSpec[];
@@ -160,7 +182,6 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
   if (specs.length === 0) return null;
   const { share } = pictureRoom(place, phone);
   const widest = (limit: WidthLimit) => `min(${limitedWidth(limit)}, ${share * 100}%)`;
-  const tool = place === "tool" && styles.tool;
 
   const view = (index: number) => {
     const pictures = attachmentPictures(specs, host, token, sessionId).map((picture) => ({
@@ -177,14 +198,12 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
 
   if (specs.length === 1) {
     const [spec] = specs;
-    const box = pictureBox(pictureSize(spec), place, phone);
     return (
       <PictureLink
         key={spec.id}
         spec={spec}
-        frame={{ box }}
-        className={cx(styles.box, tool)}
-        style={{ width: widest(boxLimit(box)), aspectRatio: `${box.width} / ${box.height}` }}
+        sessionId={sessionId}
+        {...loneFrame(spec, place, phone)}
         onView={() => view(0)}
         onShown={(url) => show(spec.id, url)}
       />
@@ -201,8 +220,9 @@ export function Pictures({ specs, place, caption }: PicturesProps) {
         <PictureLink
           key={spec.id}
           spec={spec}
+          sessionId={sessionId}
           frame={{ side: grid.side, more: index === grid.shown - 1 ? grid.more : 0 }}
-          className={cx(styles.square, tool)}
+          className={squareClassName(place)}
           style={grid.lastRow?.index === index ? { gridColumnStart: grid.lastRow.column } : {}}
           onView={() => view(index)}
           onShown={(url) => show(spec.id, url)}

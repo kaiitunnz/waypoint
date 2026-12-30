@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
-from picture_files import SVG, picture, rotated
+from picture_files import SVG, drop_size, picture, rotated
 from waypoint.api import create_app
 from waypoint.attachments import PictureSize
 from waypoint.pictures import PictureInfo, read_picture_info, replacing
@@ -70,9 +70,7 @@ def _old_upload(
     """The spec of an upload as it was stored before pictures were sized."""
     spec = runtime.attachments.save("s1", data=data, filename=name, content_type=mime)
     path = _folder(runtime) / f"{spec.id}.json"
-    recorded = _sidecar(runtime, spec.id)
-    del recorded["width"], recorded["height"]
-    path.write_text(json.dumps(recorded))
+    drop_size(path)
     os.utime(path, (UPLOADED, UPLOADED))
     return {
         key: value

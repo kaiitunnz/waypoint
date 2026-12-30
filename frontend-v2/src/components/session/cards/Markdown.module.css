@@ -59,6 +59,11 @@
   line-height: inherit;
 }
 
+.md img {
+  max-width: 100%;
+  height: auto;
+}
+
 .md hr {
   margin: 8px 0;
   border: 0;

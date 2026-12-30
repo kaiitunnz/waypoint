@@ -196,6 +196,9 @@ MAX_POSTED_FILES = 20
 # The longest caption, in characters, one ``post-files`` command takes.
 MAX_CAPTION_CHARS = 2000
 
+# The most of a text attachment a client may ask the preview for.
+TEXT_VIEW_MAX_BYTES = 200 * 1024
+
 
 def _attachment_headers(spec: AttachmentSpec) -> dict[str, str]:
     headers = {"X-Content-Type-Options": "nosniff"}
@@ -1019,6 +1022,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session_id: str,
         attachment_id: str,
         _: Annotated[str, Depends(token_dependency())],
+        max_bytes: Annotated[int | None, Query(ge=1, le=TEXT_VIEW_MAX_BYTES)] = None,
     ) -> AttachmentPreviewResponse:
         context.runtime.get_session(session_id)
         resolved = context.runtime.attachments.resolve(session_id, attachment_id)
@@ -1029,7 +1033,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         spec, path = resolved
         try:
             content, truncated, binary = read_text_prefix(
-                path, context.settings.attachment_preview_max_bytes
+                path, max_bytes or context.settings.attachment_preview_max_bytes
             )
         except OSError as exc:
             raise HTTPException(
@@ -1934,7 +1938,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
         cursor: Annotated[str | None, Query()] = None,
     ) -> Any:
-        page = context.runtime.list_inbox_items(
+        page = await context.runtime.list_inbox_items(
             status=status_filter, query=q, limit=limit, cursor=cursor
         )
         return page.model_dump(mode="json")
@@ -1973,7 +1977,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         item_id: str,
         _: Annotated[str, Depends(token_dependency())],
     ) -> Any:
-        item = context.runtime.get_inbox_item(item_id)
+        item = await context.runtime.get_inbox_item(item_id)
         if item is None:
             raise HTTPException(status_code=404, detail="inbox item not found")
         return {"item": item.model_dump(mode="json")}
@@ -2831,7 +2835,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         queue = context.runtime.broadcast.subscribe_inbox(item_id)
         try:
-            item = context.runtime.get_inbox_item(item_id)
+            item = await context.runtime.get_inbox_item(item_id)
             if item is None:
                 # Already gone at connect: emit the terminal ``deleted`` frame
                 # so a ``wait`` resolves to ``gone`` instead of hanging.

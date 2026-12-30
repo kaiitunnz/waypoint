@@ -161,6 +161,40 @@ async def test_preview_404s_for_unknown_session(tmp_path: Path) -> None:
     assert resp.status_code == 404
 
 
+async def test_preview_may_be_asked_for_more_than_the_report_limit(
+    tmp_path: Path,
+) -> None:
+    app, token = _build(tmp_path, attachment_preview_max_bytes=32)
+    _session(app)
+    attachment_id = _seed(app, "s1", b"y" * 4096)
+    url = f"/api/sessions/s1/attachments/{attachment_id}/preview"
+    async with _client(app) as client:
+        asked = await client.get(url, params={"max_bytes": 1000}, headers=_auth(token))
+        whole = await client.get(
+            url, params={"max_bytes": 204_800}, headers=_auth(token)
+        )
+        unasked = await client.get(url, headers=_auth(token))
+    assert (len(asked.json()["content"]), asked.json()["truncated"]) == (1000, True)
+    assert (len(whole.json()["content"]), whole.json()["truncated"]) == (4096, False)
+    assert len(unasked.json()["content"]) == 32
+
+
+@pytest.mark.parametrize("max_bytes", [0, 204_801])
+async def test_preview_refuses_an_out_of_range_request(
+    tmp_path: Path, max_bytes: int
+) -> None:
+    app, token = _build(tmp_path)
+    _session(app)
+    attachment_id = _seed(app, "s1", b"hello")
+    async with _client(app) as client:
+        resp = await client.get(
+            f"/api/sessions/s1/attachments/{attachment_id}/preview",
+            params={"max_bytes": max_bytes},
+            headers=_auth(token),
+        )
+    assert resp.status_code == 422
+
+
 # ─── settings ───
 
 

@@ -1,9 +1,11 @@
 """Made-up picture files for the picture tests."""
 
 import base64
+import json
 import struct
 import zlib
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 from PIL import Image
@@ -24,6 +26,13 @@ def picture(
     buffer = BytesIO()
     Image.new(mode, (width, height), color).save(buffer, fmt, **save)
     return buffer.getvalue()
+
+
+def drop_size(sidecar: Path) -> None:
+    """Take the size out of an upload's sidecar."""
+    recorded = json.loads(sidecar.read_text())
+    del recorded["width"], recorded["height"]
+    sidecar.write_text(json.dumps(recorded))
 
 
 def halves(

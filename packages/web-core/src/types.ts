@@ -1164,10 +1164,13 @@ export type InboxBlockType = "markdown" | "attachment" | "question" | "approval"
 export interface InboxAttachmentRef {
   session_id: string;
   attachment_id: string;
-  // Denormalized by the backend at post/submit time so the name renders inline
-  // without a per-session lookup; null for an unresolvable ref (or legacy rows).
+  // Denormalized by the backend at post/submit time so the ref renders without
+  // a per-session lookup; null for an unresolvable ref (or legacy rows). A
+  // picture's size is its pixels as displayed, absent where unknown.
   filename?: string | null;
   kind?: AttachmentKind | null;
+  width?: number | null;
+  height?: number | null;
 }
 
 export interface InboxReply {

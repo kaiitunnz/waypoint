@@ -16,6 +16,12 @@ export async function copyText(text: string): Promise<boolean> {
   return copyTextSync(text);
 }
 
+// Copies `text` at a tap: inside the gesture where the browser allows it, since the async clipboard is
+// refused outside one on iOS.
+export async function copyAtTap(text: string): Promise<boolean> {
+  return copyTextSync(text) || (await copyText(text));
+}
+
 // Copies inside the current gesture. The text sits in a contenteditable element:
 // a range cannot select a textarea's value, and `white-space: pre` keeps newlines.
 export function copyTextSync(text: string): boolean {
@@ -57,4 +63,34 @@ export function copyTextSync(text: string): boolean {
     document.body.removeChild(host);
   }
   return ok;
+}
+
+export type CopyOutcome = "copied" | "tap-again" | "failed";
+
+// Copies text that must be read first. Call the returned function from the tap itself: where the browser
+// has the clipboard API, the clipboard takes the read's promise inside the tap. Over plain HTTP iOS
+// refuses a copy made after the read, so the text is kept and `tap-again` asks for a tap that copies it.
+// `failed` is a read that gave no text, or a refused copy of kept text.
+export function lateCopier(read: () => Promise<string>): () => Promise<CopyOutcome> {
+  let kept: string | null = null;
+  return async () => {
+    if (kept !== null) return (await copyAtTap(kept)) ? "copied" : "failed";
+    const text = read().then((value) => (kept = value));
+    if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+      try {
+        const blob = text.then((value) => new Blob([value], { type: "text/plain" }));
+        // A refused write leaves this unread.
+        blob.catch(() => {});
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+        return "copied";
+      } catch {
+        // The clipboard refused, or the read failed: the next line tells which.
+      }
+    }
+    try {
+      return copyTextSync(await text) ? "copied" : "tap-again";
+    } catch {
+      return "failed";
+    }
+  };
 }

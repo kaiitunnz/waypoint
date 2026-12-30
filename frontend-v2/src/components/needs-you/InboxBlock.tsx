@@ -9,7 +9,7 @@ import { blockAnswerEcho, blockEditLabel, isDecisionBlock, type InboxDecisionBlo
 import { isComposingKeyEvent, isModifiedEnterShortcut } from "@waypoint/web-core/keyboard";
 import { stripRecommendedSuffix } from "@waypoint/web-core/pendingAskActions";
 import { revealRegionProps } from "@waypoint/web-core/revealField";
-import type { InboxApprovalBlock, InboxBlock, InboxItem, InboxQuestionBlock } from "@waypoint/web-core/types";
+import type { InboxApprovalBlock, InboxBlock, InboxItem, InboxQuestionBlock, InboxReply } from "@waypoint/web-core/types";
 
 import { AttachmentTray } from "@/components/composer/AttachmentTray";
 import { CopyButton } from "@/components/session/cards/CopyButton";
@@ -22,7 +22,7 @@ import { StatusLamp } from "@/components/ui/StatusLamp";
 import { cx } from "@/lib/cx";
 import { useShellData } from "@/lib/shell-data";
 
-import { FileChips, FileTile } from "./InboxFiles";
+import { FileTile, ReplyFiles } from "./InboxFiles";
 import { OptionRows } from "./OptionRows";
 import styles from "./InboxBlock.module.css";
 
@@ -65,7 +65,7 @@ function ApprovalOptions({ block, controller }: { block: InboxApprovalBlock; con
   );
 }
 
-function ReplyEditor({ block, controller }: { block: InboxBlock; controller: InboxBlockController }) {
+export function ReplyEditor({ block, controller }: { block: InboxBlock; controller: InboxBlockController }) {
   const { attachments, submitting } = controller;
   const picker = useRef<HTMLInputElement>(null);
   const carried = block.reply?.attachments ?? [];
@@ -75,7 +75,7 @@ function ReplyEditor({ block, controller }: { block: InboxBlock; controller: Inb
       {carried.length > 0 ? (
         <div className={styles.echo}>
           <span className={styles.echoLabel}>Attached</span>
-          <FileChips refs={carried} />
+          <ReplyFiles refs={carried} />
         </div>
       ) : null}
       <TextArea
@@ -132,6 +132,34 @@ function ReplyEditor({ block, controller }: { block: InboxBlock; controller: Inb
   );
 }
 
+export function ReplyEcho({ reply, className }: { reply: InboxReply; className?: string }) {
+  return (
+    <div className={cx(styles.echo, className)}>
+      <span className={styles.echoLabel}>Reply</span>
+      <span className={styles.echoReply}>
+        {reply.notes ? <span>{reply.notes}</span> : null}
+        <ReplyFiles refs={reply.attachments} />
+      </span>
+    </div>
+  );
+}
+
+export function replyKeyDown(controller: InboxBlockController) {
+  return (event: KeyboardEvent<HTMLElement>) => {
+    if (!controller.editing || isComposingKeyEvent(event)) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      controller.cancel();
+      return;
+    }
+    if (!isModifiedEnterShortcut(event)) return;
+    // A focused option must not toggle.
+    event.preventDefault();
+    void controller.save();
+  };
+}
+
 function Committed({ block, controller }: { block: InboxBlock; controller: InboxBlockController }) {
   const { answered } = controller;
   return (
@@ -142,15 +170,7 @@ function Committed({ block, controller }: { block: InboxBlock; controller: Inbox
           <span className={styles.echoAnswer}>{blockAnswerEcho(block, stripRecommendedSuffix)}</span>
         </p>
       ) : null}
-      {block.reply ? (
-        <div className={styles.echo}>
-          <span className={styles.echoLabel}>Reply</span>
-          <span className={styles.echoReply}>
-            {block.reply.notes ? <span>{block.reply.notes}</span> : null}
-            <FileChips refs={block.reply.attachments} />
-          </span>
-        </div>
-      ) : null}
+      {block.reply ? <ReplyEcho reply={block.reply} /> : null}
       {answered ? null : (
         <Button variant="text" size="sm" className={styles.open} onClick={controller.startEdit}>
           {blockEditLabel(block)}
@@ -193,25 +213,11 @@ export function InboxBlockView({ item, block }: { item: InboxItem; block: InboxB
   const controller = useInboxBlock({ host, token, item, block });
   const { dragActive, dropProps } = useElementFileDrop(controller.editing, controller.attachments.addFiles);
 
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (!controller.editing || isComposingKeyEvent(event)) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      controller.cancel();
-      return;
-    }
-    if (!isModifiedEnterShortcut(event)) return;
-    // A focused option must not toggle.
-    event.preventDefault();
-    void controller.save();
-  };
-
   return (
     <section
       className={cx(styles.block, dragActive && styles.drop)}
       aria-label={block.type === "question" ? block.question : block.type === "approval" ? block.prompt : undefined}
-      onKeyDown={onKeyDown}
+      onKeyDown={replyKeyDown(controller)}
       {...dropProps}
     >
       {isDecisionBlock(block) ? <Head block={block} controller={controller} /> : null}

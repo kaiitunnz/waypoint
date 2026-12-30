@@ -44,8 +44,8 @@
 }
 
 /* On touch a chip that ends the body has a 44px target reaching 8px under it. The padding
-   holds it outside the height cap, so the body does not scroll; the margin keeps the card's
-   height. */
+   holds that room outside the height cap, so the target alone never makes the body scroll;
+   the margin keeps the card's height. */
 @media not all and (hover: hover) and (pointer: fine) {
   .body {
     box-sizing: content-box;

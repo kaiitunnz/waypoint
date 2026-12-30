@@ -81,6 +81,10 @@
     padding: 4px 12px 4px 24px;
   }
 
+  .main {
+    min-height: 0;
+  }
+
   .open {
     width: 36px;
     height: 36px;

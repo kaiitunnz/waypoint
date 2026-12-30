@@ -11,9 +11,11 @@ from restore_harness import (
     add_session,
     assert_refused,
     assistant_settings,
+    gated_restore,
     hang,
     make_runtime,
     noop,
+    started,
     stored,
     stub_launch,
     stub_restores,
@@ -289,3 +291,70 @@ async def test_a_terminate_that_hangs_gives_the_lock_back(
     await reset
     await until(lambda: stored(runtime, "assistant").status == SessionStatus.EXITED)
     assert_one_assistant(runtime, "fresh-1", stopped={"assistant"})
+
+
+def restoring_pane_assistant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[SessionRuntime, asyncio.Event]:
+    """A runtime whose assistant is a pane thread, restoring until the event is
+    set, so that the setup of a started runtime waits for it."""
+    runtime = make_runtime(tmp_path, **assistant_settings())
+    add_assistant(runtime, transport="tmux")
+    release = asyncio.Event()
+    stub_restores(monkeypatch, {"assistant": gated_restore(release, noop)})
+    monkeypatch.setattr(get_registry().for_transport("tmux"), "terminate_session", noop)
+    return runtime, release
+
+
+async def setup_over(runtime: SessionRuntime) -> None:
+    task = runtime.assistant_boot._task
+    assert task is not None
+    await until(task.done)
+
+
+async def test_a_terminate_stops_the_setup_a_failed_reset_restarted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, release = restoring_pane_assistant(tmp_path, monkeypatch)
+    launches = Launches(runtime, monkeypatch)
+
+    async with started(runtime):
+        reset = asyncio.create_task(runtime.reset_assistant())
+        await until(lambda: len(launches.gates) == 1)
+        terminate = asyncio.create_task(runtime.terminate_assistant())
+        await settle()
+        await launches.finish(1, succeeds=False)
+        with pytest.raises(RuntimeError):
+            await reset
+        await terminate
+        release.set()
+        await setup_over(runtime)
+
+        assert_one_assistant(runtime, "assistant", stopped=set())
+        assert stored(runtime, "assistant").status == SessionStatus.EXITED
+
+
+async def test_an_attach_stops_the_setup_a_failed_reset_restarted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, release = restoring_pane_assistant(tmp_path, monkeypatch)
+    launches = Launches(runtime, monkeypatch)
+    imported = asyncio.Event()
+    stub_import(runtime, monkeypatch, imported)
+
+    async with started(runtime):
+        reset = asyncio.create_task(runtime.reset_assistant())
+        await until(lambda: len(launches.gates) == 1)
+        attach = asyncio.create_task(
+            runtime.attach_assistant(backend="codex", thread_id="t")
+        )
+        await settle()
+        await launches.finish(1, succeeds=False)
+        with pytest.raises(RuntimeError):
+            await reset
+        imported.set()
+        await attach
+        release.set()
+        await setup_over(runtime)
+
+        assert_one_assistant(runtime, "adopted", stopped={"assistant"})

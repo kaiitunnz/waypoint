@@ -136,8 +136,11 @@ class _Unresolved:
             if kind == "assistant":
                 current = str(message.get("id") or "")
                 if current != self._message_id:
+                    # The first message read may be the rest of one begun in
+                    # another file, as after ``/clear``.
+                    if self._message_id is not None:
+                        self._move_on(record)
                     self._message_id = current
-                    self._move_on(record)
                 for block in blocks:
                     tool_use_id = str(block.get("id") or "")
                     if block.get("type") != "tool_use" or not tool_use_id:

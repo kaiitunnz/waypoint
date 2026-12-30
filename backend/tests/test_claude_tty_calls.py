@@ -2062,6 +2062,28 @@ async def test_an_earlier_conversations_subagent_request_is_asked_where_it_was_f
     assert filed.exists() is not answered
 
 
+async def test_the_rest_of_a_waiting_message_after_clear_does_not_move_it_on(
+    tmp_path: Path,
+) -> None:
+    pane = Pane(tmp_path, "ready.txt")
+    requests = _hooked(pane, tmp_path)
+    asked = time.time() - 30
+    cleared = pane.main.with_name("cleared.jsonl")
+    write_subagent(cleared, "a1", "general-purpose", _sub_bash("sub", asked - 0.1))
+    # The current conversation's file starts with a later block of that message.
+    rest = use(
+        "read", "Read", {"file_path": "/a"}, at=datetime.fromtimestamp(asked + 2, UTC)
+    )
+    write_subagent(pane.main, "a1", "general-purpose", jsonl(rest, result("read")))
+    filed = _sub_request(requests, asked, transcript_path=str(cleared))
+    await pane.poll(EMPTY_BOX_POLLS)
+
+    pane.screen = _screen("approval_bash_boxed.txt")
+    await pane.poll()
+
+    assert filed.exists()
+
+
 @pytest.mark.parametrize("request_file", ["an unlisted subagent's", "garbled"])
 async def test_an_empty_box_keeps_a_request_whose_thread_it_cannot_tell(
     tmp_path: Path, request_file: str
@@ -2777,31 +2799,32 @@ async def test_an_answered_request_goes_though_the_next_call_of_its_tool_is_open
     pane = Pane(tmp_path, "ready.txt")
     requests = _hooked(pane, tmp_path)
     asked = time.time() - 30
-    at = datetime.fromtimestamp(asked - 0.1, UTC)
     # Asked and answered unseen, as the person's own hook does.
     done = jsonl(
-        use("old", "Bash", SUB_BASH, at=at),
+        use("old", "Bash", SUB_BASH, at=datetime.fromtimestamp(asked - 0.1, UTC)),
         result("old", at=datetime.fromtimestamp(asked + 1, UTC)),
     )
-    later = jsonl(use("new", "Bash", BASH, msg="msg-2", at=datetime.now(UTC)))
+    next_input: dict[str, Any]
+    asker: dict[str, Any]
     if thread == "main":
         pane.main.write_bytes(done)
+        transcript, next_input, asker = pane.main, BASH, {}
+        dialog = "approval_bash_boxed.txt"
         filed = _file(requests, SUB_BASH, name="old")
         os.utime(filed, (asked, asked))
     else:
-        path = write_subagent(pane.main, "a1", "general-purpose", done)
+        transcript = write_subagent(pane.main, "a1", "general-purpose", done)
+        # Drawn like the old one, and not the same request.
+        next_input, asker = {**SUB_BASH, "timeout": 1000}, {"agent_id": "a1"}
+        dialog = "approval_subagent_bash_decoy.txt"
         filed = _sub_request(requests, asked, name="old")
     await pane.poll(EMPTY_BOX_POLLS)
 
     # The next call of the tool is recorded and filed, and its dialog drawn.
-    if thread == "main":
-        with pane.main.open("ab") as transcript:
-            transcript.write(later)
-    else:
-        with path.open("ab") as transcript:
-            transcript.write(later)
-    _file(requests, BASH, name="new")
-    pane.screen = _screen("approval_bash_boxed.txt")
+    later = datetime.now(UTC)
+    append(transcript, use("new", "Bash", next_input, msg="msg-2", at=later))
+    write_request(requests / "new.json", next_input, "Bash", CWD, **asker)
+    pane.screen = _screen(dialog)
     await pane.poll()
 
     assert not filed.exists()

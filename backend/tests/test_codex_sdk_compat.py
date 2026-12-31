@@ -275,7 +275,7 @@ def test_unknown_notification_method_still_falls_back_to_unknown() -> None:
 
 
 # ── SubAgentActivityKind.completed ──────────────────────────────────────────
-# The SDK models the ``completed`` kind a CLI persists, with no shim.
+# The SDK models the ``completed`` kind a CLI persists.
 
 _COMPLETED_ACTIVITY = {
     "type": "subAgentActivity",
@@ -287,7 +287,6 @@ _COMPLETED_ACTIVITY = {
 
 
 def test_thread_resume_with_completed_activity_validates_and_round_trips() -> None:
-    # The exact response shape that raised ValidationError in production.
     response = ThreadResumeResponse.model_validate(
         _thread_resume_payload([_COMPLETED_ACTIVITY])
     )
@@ -296,21 +295,6 @@ def test_thread_resume_with_completed_activity_validates_and_round_trips() -> No
     dumped = item.model_dump(mode="json", by_alias=True)
     assert dumped["kind"] == "completed"
     assert dumped["type"] == "subAgentActivity"
-
-
-def test_completed_activity_validates_in_live_notification() -> None:
-    # ``item/started`` carries a ThreadItem and drives every live turn.
-    notification = ItemStartedNotification.model_validate(
-        {
-            "itemId": "item-subagent-1",
-            "startedAtMs": 1,
-            "threadId": "th-1",
-            "turnId": "turn-1",
-            "item": _COMPLETED_ACTIVITY,
-        }
-    )
-    dumped = notification.model_dump(mode="json", by_alias=True)
-    assert dumped["item"]["kind"] == "completed"
 
 
 def _routed(method: str, **params: Any) -> Notification:

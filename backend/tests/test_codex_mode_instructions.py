@@ -1,23 +1,17 @@
-"""The collaboration-mode instructions Codex is sent are the vendored texts, whole."""
+"""Codex is sent the vendored collaboration-mode instructions."""
+
+from pathlib import Path
 
 import pytest
 
-from waypoint.backends.codex.permission_modes import (
-    codex_mode_developer_instructions,
-)
+from waypoint.backends.codex import permission_modes
+
+_TEMPLATES = Path(permission_modes.__file__).parent / "collaboration_mode_templates"
 
 
-@pytest.mark.parametrize(
-    "mode,heading",
-    [
-        ("default", "# Collaboration Mode: Default"),
-        ("plan", "# Plan Mode (Conversational)"),
-    ],
-)
-def test_mode_instructions_are_the_template_with_no_placeholder(
-    mode: str, heading: str
-) -> None:
-    instructions = codex_mode_developer_instructions(mode)
+@pytest.mark.parametrize("mode", ["default", "plan"])
+def test_mode_instructions_are_the_vendored_template(mode: str) -> None:
+    instructions = permission_modes.codex_mode_developer_instructions(mode)
 
-    assert instructions.startswith(heading)
+    assert instructions == (_TEMPLATES / f"{mode}.md").read_text(encoding="utf-8")
     assert "{{" not in instructions

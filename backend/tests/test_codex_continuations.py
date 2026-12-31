@@ -4,6 +4,7 @@ import json
 import os
 import uuid
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +195,29 @@ def _session(tmp_path: Path, thread_id: str) -> SessionRecord:
     )
 
 
+def _app(tmp_path: Path, **homes: Path) -> Any:
+    """An app with a Codex account profile for each of ``homes``, listing no
+    thread to import."""
+    profiles = {
+        name: {"label": name, "config_dir": str(home)} for name, home in homes.items()
+    }
+    return create_app(
+        Settings(
+            data_dir=tmp_path / "data",
+            plugin_configs={"codex": {"account_profiles": profiles}},
+        )
+    )
+
+
+async def _delete(app: Any, thread_id: str, where: str = "") -> httpx.Response:
+    headers = {"Authorization": f"Bearer {app.state.context.tokens.issue().token}"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        url = f"/api/backends/codex/threads/{thread_id}{where}"
+        return await client.delete(url, headers=headers)
+
+
 @pytest.mark.asyncio
 async def test_delete_is_refused_while_another_thread_continues_the_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -203,7 +227,7 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
     first, fork = _ids(2)
     parent = _rollout(home, first)
     child = _rollout(home, fork, continues=first)
-    app = create_app(Settings(data_dir=tmp_path / "data"))
+    app = _app(tmp_path)
     storage = app.state.context.storage
     storage.create_session(_session(tmp_path, fork))
     # What the list of threads to import holds, or the error reading it raises.
@@ -217,49 +241,41 @@ async def test_delete_is_refused_while_another_thread_continues_the_one(
 
     plugin = app.state.context.runtime.registry.get("codex")
     monkeypatch.setattr(plugin, "list_threads", list_threads)
-    headers = {"Authorization": f"Bearer {app.state.context.tokens.issue().token}"}
+    delete = partial(_delete, app)
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
-
-        async def delete(thread_id: str) -> httpx.Response:
-            url = f"/api/backends/codex/threads/{thread_id}"
-            return await client.delete(url, headers=headers)
-
-        named = await delete(first)
-        storage.delete_session_record("codex-fork")
-        unnamed = await delete(first)
-        now = datetime.now(UTC)
-        listed.append(
-            CodexThreadSummary(
-                id=fork,
-                title="Fix the login",
-                cwd=str(tmp_path),
-                created_at=now,
-                updated_at=now,
-            )
+    named = await delete(first)
+    storage.delete_session_record("codex-fork")
+    unnamed = await delete(first)
+    now = datetime.now(UTC)
+    listed.append(
+        CodexThreadSummary(
+            id=fork,
+            title="Fix the login",
+            cwd=str(tmp_path),
+            created_at=now,
+            updated_at=now,
         )
-        titled = await delete(first)
-        listed.append(listed[0].model_copy(update={"id": first}))
-        namesake = await delete(first)
-        listings.append(RuntimeError("no app-server"))
-        unlisted = await delete(first)
+    )
+    titled = await delete(first)
+    listed.append(listed[0].model_copy(update={"id": first}))
+    namesake = await delete(first)
+    listings.append(RuntimeError("no app-server"))
+    unlisted = await delete(first)
 
-        archive = home / "archived_sessions" / child.name
-        archive.parent.mkdir()
-        child.rename(archive)
-        archived = await delete(first)
-        archive.rename(child)
+    archive = home / "archived_sessions" / child.name
+    archive.parent.mkdir()
+    child.rename(archive)
+    archived = await delete(first)
+    archive.rename(child)
 
-        compressed = parent.with_name(parent.name + ".zst")
-        compressed.write_bytes(b"compressed")
-        unchecked = await delete(first)
-        compressed.unlink()
+    compressed = parent.with_name(parent.name + ".zst")
+    compressed.write_bytes(b"compressed")
+    unchecked = await delete(first)
+    compressed.unlink()
 
-        assert parent.exists()
-        assert (await delete(fork)).status_code == 200
-        assert (await delete(first)).status_code == 200
+    assert parent.exists()
+    assert (await delete(fork)).status_code == 200
+    assert (await delete(first)).status_code == 200
 
     refused = (named, unnamed, titled, namesake, unlisted, archived, unchecked)
     assert [response.status_code for response in refused] == [409] * 7
@@ -350,42 +366,14 @@ async def test_delete_is_checked_where_it_would_delete(
 
     plugin = app.state.context.runtime.registry.get("codex")
     monkeypatch.setattr(plugin, "list_threads", list_threads)
-    headers = {"Authorization": f"Bearer {app.state.context.tokens.issue().token}"}
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        url = f"/api/backends/codex/threads/{first}?{where}"
-        response = await client.delete(url, headers=headers)
+    response = await _delete(app, first, f"?{where}")
 
     assert response.status_code == 409
     assert response.json()["detail"] == (
         f"In use by thread {fork}; delete that thread first"
     )
     assert parent.exists()
-
-
-def _app(tmp_path: Path, **homes: Path) -> Any:
-    """An app with a Codex account profile for each of ``homes``, listing no
-    thread to import."""
-    profiles = {
-        name: {"label": name, "config_dir": str(home)} for name, home in homes.items()
-    }
-    return create_app(
-        Settings(
-            data_dir=tmp_path / "data",
-            plugin_configs={"codex": {"account_profiles": profiles}},
-        )
-    )
-
-
-async def _delete(app: Any, thread_id: str, where: str = "") -> httpx.Response:
-    headers = {"Authorization": f"Bearer {app.state.context.tokens.issue().token}"}
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        url = f"/api/backends/codex/threads/{thread_id}{where}"
-        return await client.delete(url, headers=headers)
 
 
 @pytest.mark.asyncio

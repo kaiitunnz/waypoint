@@ -126,8 +126,13 @@
   opacity: 1;
 }
 
+/* The lamp takes the icon's place, so the time beside it stays put. */
 .fork.forking {
+  align-items: center;
   align-self: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
 }
 
 @media (hover: hover) and (pointer: fine) {

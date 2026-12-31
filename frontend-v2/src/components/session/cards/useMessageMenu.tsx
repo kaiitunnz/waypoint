@@ -107,7 +107,7 @@ export function useMessageMenu({ sequence, own, text = "", pending }: MessageMen
         aria-expanded={menu}
         onClick={openMenu}
       >
-        {busy ? <StatusLamp state="working" size="sm" /> : <Icon name="branch" size={13} strokeWidth={1.9} />}
+        {busy ? <StatusLamp state="working" /> : <Icon name="branch" size={13} strokeWidth={1.9} />}
       </button>
     ) : null,
     menu: asked && forks ? <MessageMenu fork={fork} sequence={sequence} text={text} own={own} open={menu} onClose={() => setMenu(false)} triggerRef={trigger} /> : null,

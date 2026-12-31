@@ -551,6 +551,9 @@ export async function importBackendThread(
   return body.session as SessionRecord;
 }
 
+// What a failed thread delete says where the server gives no reason.
+export const THREAD_NOT_DELETED = "The server couldn't delete it. Try again.";
+
 export async function deleteThread(
   host: string,
   token: string,
@@ -574,7 +577,7 @@ export async function deleteThread(
       headers: { Authorization: `Bearer ${token}` },
     },
   );
-  await ensureOk(response, "The server couldn't delete it. Try again.");
+  await ensureOk(response, THREAD_NOT_DELETED);
 }
 
 // Child directories completing a typed absolute or `~`-relative path on the

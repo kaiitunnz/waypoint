@@ -71,6 +71,7 @@ export function ResumePane({ resume, catalog, targetLabel, busy, onOpenSession }
     // A dialog that is up by now may ask about another thread.
     return asking.current === thread;
   }
+
   const label = (agent: string) => humaniseBackend(agent, catalog);
   const filters = threadFilterOptions(resume.backends);
   const agent = resume.agent;

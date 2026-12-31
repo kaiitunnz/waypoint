@@ -1,4 +1,4 @@
-import { ApiError, requestErrorMessage } from "../api";
+import { ApiError, requestErrorMessage, THREAD_NOT_DELETED } from "../api";
 import { defaultTransportFor, humaniseBackend, type BackendCatalog } from "../backends";
 import { matchesQuery, parseQuery } from "../search";
 import { serverNow } from "../serverClock";
@@ -180,7 +180,7 @@ export interface KeptThread {
 
 export function keptThread(error: unknown): KeptThread {
   return {
-    detail: requestErrorMessage(error, "The server couldn't delete it. Try again."),
+    detail: requestErrorMessage(error, THREAD_NOT_DELETED),
     sessionId: error instanceof ApiError ? error.sessionId : null,
   };
 }

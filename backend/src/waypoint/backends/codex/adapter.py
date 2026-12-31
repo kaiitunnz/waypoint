@@ -470,9 +470,11 @@ class CodexAppServerAdapter:
 
     async def discard_session(self, session_id: str) -> None:
         """Archive the session's thread and end the session."""
-        state = self._require_session(session_id)
-        with suppress(Exception):
-            await self._call_client(state, state.client.thread_archive, state.thread_id)
+        if (state := self._sessions.get(session_id)) is not None:
+            with suppress(Exception):
+                await self._call_client(
+                    state, state.client.thread_archive, state.thread_id
+                )
         await self.terminate_session(session_id)
 
     async def register_rate_limit_probe(

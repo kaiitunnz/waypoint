@@ -3244,3 +3244,11 @@ async def test_a_thread_whose_items_are_refused_is_archived() -> None:
     assert ("thread_archive", ("thread-1",)) in client.calls
     assert client.closed
     assert "sess" not in adapter._sessions
+
+
+@pytest.mark.asyncio
+async def test_discarding_a_session_that_is_gone_does_nothing() -> None:
+    adapter = _adapter_for(_SeededClient())
+
+    # A delete can close it first, and the fork's own error is the one to raise.
+    await adapter.discard_session("sess")

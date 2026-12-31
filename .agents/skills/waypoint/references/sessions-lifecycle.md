@@ -4,10 +4,8 @@
 
 ```bash
 waypoint sessions fork <session-id> ["<first message>"] [--title <t>] [--tag k=v]
-waypoint sessions fork <session-id> [--from <sequence>|compaction|summary] [--through <sequence>|compaction]
+waypoint sessions fork <session-id> [--from <sequence>|compaction|summary] [--through <sequence>|compaction | --before <sequence>] [--focus "<what to keep>"]
 waypoint sessions fork <session-id> --from nothing
-waypoint sessions fork <session-id> --before <sequence>
-waypoint sessions fork <session-id> --from summary [--focus "<what to keep>"]
 waypoint sessions clone <session-id> ["<first message>"] [--title <t>] [--tag k=v]
 ```
 
@@ -15,21 +13,18 @@ waypoint sessions clone <session-id> ["<first message>"] [--title <t>] [--tag k=
   conversation (the web `/fork`); it needs `supports_fork` in
   `waypoint backends`. Forking a running session copies the conversation up to
   its in-flight message, without the unfinished reply.
-- A fork can keep less of the conversation: `--from` sets where it starts
-  (default the beginning), `--through` or `--before` where it ends (default now).
-  `--from <sequence>` starts with the turn that holds that event,
-  `--from compaction` at the last compaction's summary, `--from summary` at a
-  summary made for the fork, with a `--focus` where the agent takes one, and
-  `--from nothing` with none of the conversation: the source's launch settings,
-  as `clone` has them, under a fork's title with a note of where it came from.
-  `--through <sequence>` ends with the turn that holds that event (`sessions
-  events` shows sequences), `--before <sequence>` just before it, and `--through
-  compaction` with the last compaction. A start at a message leaves out the
-  model's earlier reasoning, and takes no compaction between it and the end. A
-  point the session cannot offer is an error and makes no session. A first message with `--from summary` is sent once
-  the summary is made, and not at all if it could not be.
-- A fork takes no files back: its folder stays as it is, with the changes of the
-  turns it left out.
+- `--from` sets where a fork starts (default the beginning) and `--through` or
+  `--before` where it ends (default now). A sequence (`sessions events` shows
+  them) means the turn that holds that event; `--before` stops short of it.
+  `compaction` is the last compaction, `--from summary` a summary made for the
+  fork (with `--focus` where the agent takes one), and `--from nothing` a
+  `clone` titled and noted as a fork. A start at a later message leaves out the
+  model's reasoning, takes no compaction between it and the end, and cannot end
+  `--through compaction`. A point the session cannot offer is an error and makes
+  no session. With `--from summary`, a first message follows the summary, and is
+  not sent if there is none.
+- A fork does not revert files: its folder keeps the changes of the turns it
+  leaves out.
 - `clone` starts a fresh session with the source's launch settings and no
   conversation (the web `/new`).
 - Both are owned by the calling session, so `sessions list --mine` and

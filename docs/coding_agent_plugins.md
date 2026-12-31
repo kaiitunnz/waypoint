@@ -185,7 +185,6 @@ Properties of the channel — how the agent is driven.
 | `is_fallback_for_managed_launch` | `bool` | Marks the transport the runtime falls back to when a structured agent's adapter isn't ready (or it isn't structured). Exactly one registered plugin sets this — today only `tmux`. |
 | `supports_shell_commands` | `bool` | The transport implements `ShellCommands`, so the composer offers shell mode and `POST /api/sessions/{id}/shell` runs a command. |
 | `supports_switch_back_in_place` | `bool` | The transport implements `InPlaceSwitchBack`, so it [switches back to the chosen model](#in-place-switch-back-optional) without restarting the agent. |
-| `fork_keeps` | `tuple[str, ...]` | The points a fork of part of a conversation can take: `through` (an end at a message), `from` (a start at one) and `compaction`. A transport that names any implements [`ForkPoints`](#forking-part-of-a-conversation-optional). |
 
 > Migrating plugins to declare the two halves directly (and a per-axis
 > registry) is a later phase. Today plugins declare one flat
@@ -814,14 +813,13 @@ never compacts it. Shared code reads both through
 
 ### Forking part of a conversation (optional)
 
-A fork copies the whole conversation. `POST /api/sessions/{id}/fork` also takes
-a `start` and an `end`, which make the fork hold less. Without them it starts at
-the beginning and ends now.
+`POST /api/sessions/{id}/fork` copies the whole conversation, or the part between
+an optional `start` and `end`.
 
 | `start` | The fork's agent starts with |
 |---------|------------------------------|
 | `{"kind": "compaction"}` | What the last compaction left: its summary, the messages it kept, and what followed. |
-| `{"kind": "message", "sequence": n}` | The turn that holds event `n` and what followed, without the model's earlier reasoning in them. |
+| `{"kind": "message", "sequence": n}` | The turn that holds event `n` and what followed. A start after the first turn leaves out the model's reasoning. |
 | `{"kind": "summary", "focus": "..."}` | A summary of everything up to the end, made for the fork by the agent's compaction command. |
 | `{"kind": "nothing"}` | None of the conversation. It takes no `end`. |
 
@@ -831,21 +829,18 @@ the beginning and ends now.
 | `{"kind": "before", "sequence": n}` | The turn before the one that holds event `n`. Before the first turn that is nothing, as with a `start` of `nothing`. |
 | `{"kind": "compaction"}` | The last compaction. |
 
-A start at the compaction takes an end at or after it. A start at a message
-takes an end at or after it, with no compaction between them, since that
-compaction's summary already covers what the fork would leave out. A fork of
-nothing is a new session with the source's launch settings, as `POST
-/api/sessions/{id}/clone` makes, with a fork's title and a note of where it came
-from; it needs no `ForkPoints`.
+A start at the compaction or a message takes an end at or after it. A start at a
+message also takes no compaction between them, and no `compaction` end. A fork of
+`nothing` is a clone with a fork's title and origin note; it needs no
+`ForkPoints`.
 
 `GET /api/sessions/{id}/fork-options` says what the session offers: `messages`
-(a message can end the fork, from `from_sequence` on, and start it where
-`start` is true), `compaction` (when the last one ran, and whether a fork can
-end there as well as start there) and `summary` (whether it takes a focus). A
-client asks before it sends a point.
+(a message can start and end the fork, from `from_sequence` on), `compaction`
+(when the last one ran, and whether a fork can end there as well as start there)
+and `summary` (whether it takes a focus). Ask before sending a point: a server
+without these fields forks everything.
 
-A transport opts in by naming `through` (ends at a message), `from` (starts at
-a message) and `compaction` in `fork_keeps` and implementing `ForkPoints` from
+A transport opts in by implementing `ForkPoints` from
 [`base.py`](../backend/src/waypoint/backends/base.py):
 
 - `fork_options(runtime, session)`: what can be chosen. It is cheap enough for a
@@ -855,26 +850,24 @@ a message) and `compaction` in `fork_keeps` and implementing `ForkPoints` from
   cannot honour is a 409 that names it, never a whole fork.
 - `compaction_summary(runtime, session)`: the last compaction's summary.
 
-`fork_session(..., plan)` then makes the agent's conversation end where `plan`
+`fork_session(..., plan)` then makes the agent's conversation hold what `plan`
 says, and removes what it made if it fails.
 
-The cut falls between whole turns.
+A cut falls between whole turns, or at a compaction.
 [`fork_points.py`](../backend/src/waypoint/fork_points.py) places the session's
 events on the agent's turns for every transport: by id, then the human's
 messages by their text in order, and the rest with their neighbours. The fork's
 events, attachments and structured log stop at the same place, and its raw log
-starts empty. Held and scheduled messages, context usage and launch folders are
-not copied, and the files in the folder stay as they are.
+starts empty. Held and scheduled messages and context usage are not copied, and
+the files in the folder stay as they are.
 
 A fork from the beginning shows the history to its end, then a note naming
 where it stops. A fork from a message shows a note, then the turns it starts
 with. A fork from the compaction shows a note, the summary, then the messages
 the compaction kept and what followed.
 
-A start at a message is made by copying the agent's own record, so it depends on
-the form of that record. A record that is not in the form Waypoint reads is
-refused, or the copy is removed, with an error that says a newer agent may have
-changed it.
+A start at a message copies the agent's own record. One not in the form Waypoint
+reads is refused, with an error that says a newer agent may have changed it.
 
 - Claude, on both interfaces, resumes a copy of the transcript under a new thread
   id: its first bytes for an end, from a later byte for a start, without the
@@ -888,7 +881,7 @@ changed it.
   rollout's items with `thread/inject_items`, without reasoning and Codex's own
   context. What was copied in belongs to no turn, so a fork of that fork cannot
   start or end at one of those messages. It keeps them unless it starts at a
-  later message, and an end before its first turn keeps them alone. From 0.177,
+  message, and an end before its first turn keeps them alone. From 0.177,
   the rollout of a thread's own fork holds only what follows and names the thread
   it continues, so a copy follows that chain.
 - OpenCode forks before the message that follows the end, and ends a fork at a
@@ -1332,7 +1325,7 @@ closes its open questions.
   its own id, end with the thread it came from and record a `branch` edge to it.
   The `compact` edge the CLI adds from a transcript to itself is ignored, so a
   copy that has compacted is still one. A fork records `fork` alone, a `/clear`
-  successor `clear`, and a Waypoint fork is a byte copy whose records carry the
+  successor `clear`, and a Waypoint fork's records carry the
   source's id, so none of them is a copy. A thread another Waypoint session runs
   on is never followed. The lineage is read from the last MiB of the transcript;
   when that holds copied records and no lineage, the copy has written none yet;

@@ -11,6 +11,7 @@ import { PathLabel } from "@/components/session/cards/PathLabel";
 import { Button } from "@/components/ui/Button";
 import { TextInput } from "@/components/ui/Field";
 import { TitleText } from "@/components/ui/SummaryText";
+import { cx } from "@/lib/cx";
 
 import { DecisionButtons, useApprovalReply } from "./ApprovalReply";
 import { AskCard } from "./AskCard";
@@ -64,7 +65,7 @@ export function DecisionAsk({ ask, agent, now, openHref }: DecisionAskProps) {
     return (
       <AskCard ask={ask} agent={agent} now={now} linked={openHref === undefined}>
         {headline}
-        <div className={styles.review}>
+        <div className={cx(styles.review, path && !command && !gist && styles.lone)}>
           <div>
             {command}
             {path}

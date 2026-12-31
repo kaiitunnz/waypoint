@@ -38,8 +38,8 @@ _RUNNING = frozenset(
 )
 # A compaction's note is its own when it was written this close to it.
 _COMPACTION_NOTE_SECONDS = 600.0
-# The notes older servers left on a message the agent did not take.
-_NOT_DELIVERED_TEXT = ("Message not delivered", "Command not run")
+# Starts the note older servers left on a message the agent did not take.
+_NOT_DELIVERED_TEXT = "Message not delivered"
 
 
 @dataclass(frozen=True)
@@ -541,7 +541,9 @@ def _place_compactions(
             continue
         index = placed[position]
         if index is None:
-            index = _nearest(turns, open_turns, event.ts)
+            # Not a compaction later than what follows the note.
+            latest = _turn_after(placed, position, len(turns) - 1)
+            index = _nearest(turns, [i for i in open_turns if i <= latest], event.ts)
         if index is None or not turns[index].compaction:
             continue
         placed[position] = index
@@ -576,6 +578,16 @@ def _nearest(
         return None
     apart, index = min(near)
     return index if apart <= _COMPACTION_NOTE_SECONDS else None
+
+
+def _turn_after(placed: Sequence[int | None], position: int, default: int) -> int:
+    """The turn of the next placed event, passing over a late one of a turn that
+    had ended."""
+    floor = max((turn for turn in placed[:position] if turn is not None), default=0)
+    return next(
+        (turn for turn in placed[position + 1 :] if turn is not None and turn >= floor),
+        default,
+    )
 
 
 def _claim_prompt(
@@ -613,7 +625,9 @@ def _place_messages(
     for position in range(len(events) - 1, -1, -1):
         turn = placed[position]
         if turn is not None:
-            ceiling = min(ceiling, turn)
+            # A late event of an ended turn says nothing of those before it.
+            if turn >= floors[position]:
+                ceiling = min(ceiling, turn)
             continue
         event = events[position]
         if event.kind != EventKind.USER_INPUT or position in never_taken:
@@ -648,7 +662,7 @@ def _fill(
             if event.kind == EventKind.USER_INPUT and position not in never_taken:
                 turn = _next_placed(events, placed, position, previous)
         if position not in queued and position not in never_taken:
-            previous = turn
+            previous = max(previous, turn)
         turns.append(turn)
     return turns
 
@@ -660,7 +674,7 @@ def _next_placed(
     previous: int,
 ) -> int:
     for later in range(position + 1, len(events)):
-        if (turn := placed[later]) is None:
+        if (turn := placed[later]) is None or turn < previous:
             continue
         if events[later].kind == EventKind.USER_INPUT:
             break

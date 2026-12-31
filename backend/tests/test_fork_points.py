@@ -548,3 +548,67 @@ def test_a_turn_waiting_on_an_approval_runs_and_one_that_asked_has_ended(
     session: Any = SimpleNamespace(status=status, awaiting_answer=awaiting_answer)
 
     assert turn_running(session) is running
+
+
+def test_an_automatic_compactions_note_is_not_given_to_a_later_compaction() -> None:
+    events = [
+        said(1, "first"),
+        reply(2, "m1"),
+        done(3),
+        said(4, "second"),
+        reply(5, "m2a"),
+        note(6, "Context compacted (auto)"),
+        reply(7, "m2b"),
+        done(8),
+        said(9, "/compact"),
+        note(10, "Context compacted (manual)", status="idle"),
+    ]
+    turns = [
+        turn("first", "m1"),
+        turn("second", "m2a", "m2b"),
+        AgentTurn(
+            prompts=("/compact",),
+            compaction=True,
+            at=_START + timedelta(seconds=10),
+        ),
+    ]
+
+    turn_map = map_events(events, turns, compaction=_COMPACTION)
+
+    assert placed(turn_map) == [0, 0, 0, 1, 1, 1, 1, 1, 2, 2]
+
+
+def test_a_late_event_of_an_ended_turn_moves_nothing_after_it() -> None:
+    events = [
+        said(1, "spawn a helper"),
+        reply(2, "a0"),
+        said(3, "continue"),
+        reply(4, "a1"),
+        said(5, "continue"),
+        reply(6, "a2"),
+        _event(7, EventKind.AGENT_OUTPUT, "helper report", turn_id="T0"),
+        note(8, "a note"),
+    ]
+    turns = [
+        turn("spawn a helper", "T0", "a0"),
+        turn("continue", "a1"),
+        turn("continue", "a2"),
+    ]
+
+    turn_map = map_events(events, turns)
+
+    assert placed(turn_map) == [0, 0, 1, 1, 2, 2, 0, 2]
+    assert turn_map.queued == frozenset()
+
+
+def test_a_refused_held_command_takes_back_no_message() -> None:
+    events = [
+        said(1, "first"),
+        reply(2, "m1"),
+        done(3),
+        note(4, "Command not run: this session has no shell commands (`ls`)"),
+    ]
+
+    turn_map = map_events(events, [turn("first", "m1")])
+
+    assert turn_map.never_taken == frozenset()

@@ -86,6 +86,11 @@ class TranscriptFilesystem(Protocol):
         """The lines of the file at ``path``, each with its newline."""
         ...
 
+    def size(self, path: str) -> int:
+        """The length in bytes of the file at ``path``. Raises when it cannot be
+        told."""
+        ...
+
     def glob_artifacts(
         self, session: SessionRecord, plugin: "BackendPlugin", config_dir: str
     ) -> list[str]:
@@ -149,6 +154,9 @@ class LocalTranscriptFilesystem:
     def lines(self, path: str) -> Iterator[bytes]:
         with Path(path).open("rb") as handle:
             yield from handle
+
+    def size(self, path: str) -> int:
+        return Path(path).stat().st_size
 
     def glob_artifacts(
         self, session: SessionRecord, plugin: "BackendPlugin", config_dir: str

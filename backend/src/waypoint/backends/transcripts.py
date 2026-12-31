@@ -381,16 +381,6 @@ def _earlier(
     ]
 
 
-def _reaches(fs: TranscriptFilesystem, path: str, end: int) -> bool:
-    """Whether the file at ``path`` holds ``end`` bytes."""
-    read = 0
-    for line in fs.lines(path):
-        read += len(line)
-        if read >= end:
-            break
-    return read >= end
-
-
 def _extends(fs: TranscriptFilesystem, path: str, shorter: str) -> bool:
     """Whether the file at ``path`` starts with all of the one at ``shorter``."""
     lines = fs.lines(path)
@@ -408,7 +398,7 @@ def _holds_thread(
         return False
     try:
         return all(
-            _reaches(fs, earlier.path, earlier.end)
+            fs.size(earlier.path) >= earlier.end
             for earlier in _earlier(plugin, session, artifacts, config_dir, fs)
         )
     except (OSError, TranscriptUnavailableError):
@@ -431,7 +421,7 @@ def _to_copy(
         held = str(PurePosixPath(target) / relative)
         if not fs.exists(held):
             wanted.append(earlier.path)
-        elif not _reaches(fs, held, earlier.end):
+        elif fs.size(held) < earlier.end:
             if not _extends(fs, earlier.path, held):
                 raise TranscriptUnavailableError(
                     f"the target account profile holds another copy of {relative}, "

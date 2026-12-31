@@ -328,7 +328,10 @@ def test_remote_copy_thread_on_switch_takes_the_thread_a_fork_continues(
     for source in (parent, fork):
         copy = target / source.relative_to(current)
         assert copy.read_bytes() == source.read_bytes()
-    assert "read_range" in [name for name, _ in fake_remote.calls]
+    op_names = [name for name, _ in fake_remote.calls]
+    assert "read_range" in op_names
+    # A file's length is asked for, not read.
+    assert "size" in op_names
 
 
 def test_remote_copy_thread_on_switch_reports_unpersisted_source(

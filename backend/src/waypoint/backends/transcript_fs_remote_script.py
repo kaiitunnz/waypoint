@@ -107,6 +107,13 @@ def op_readlink(path):
         emit({"error": str(exc)})
 
 
+def op_size(path):
+    try:
+        emit({"size": os.stat(_u(path)).st_size})
+    except OSError as exc:
+        emit({"error": str(exc)})
+
+
 def op_listdir(path):
     try:
         emit({"entries": os.listdir(_u(path))})
@@ -887,6 +894,7 @@ OPS: dict[str, Callable[..., None]] = {
     "is_symlink": op_is_symlink,
     "readlink": op_readlink,
     "listdir": op_listdir,
+    "size": op_size,
     "mkdir": op_mkdir,
     "chmod": op_chmod,
     "rmdir": op_rmdir,

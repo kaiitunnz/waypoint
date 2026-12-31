@@ -284,6 +284,16 @@ class RemoteTranscriptFilesystem:
 
     # -- mutating ops: raise on any failure, transport or remote
 
+    def size(self, path: str) -> int:
+        result = self._run("size", path)
+        size = result.get("size")
+        if not isinstance(size, int):
+            raise TranscriptUnavailableError(
+                f"remote size lookup failed for {path}: "
+                f"{result.get('error', 'unknown error')}"
+            )
+        return size
+
     def readlink(self, path: str) -> str:
         result = self._run("readlink", path)
         target = result.get("target")

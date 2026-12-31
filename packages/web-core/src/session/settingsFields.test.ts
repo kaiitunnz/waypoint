@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BackendCapabilities, BackendModelOption, SessionLaunchSettings, TransportSettingsOption, UsageProviderOption } from "../types";
 import { PLUGIN_SELECTION } from "../usageLimitSource";
-import { settingsErrorMessage, settingsFieldGates, shownApplyError, type SettingsFieldGateOptions, type SettingsFieldGateState } from "./settingsFields";
+import { settingsFieldGates, shownApplyError, type SettingsFieldGateOptions, type SettingsFieldGateState } from "./settingsFields";
 
 type SettingsFieldGateInput = SettingsFieldGateState & SettingsFieldGateOptions;
 
@@ -226,23 +226,6 @@ describe("advanced fields", () => {
       launchFieldsShown: false,
     });
     expect(gates({ isAssistant: true })).toMatchObject({ advancedVisible: false, usageSourceVisible: false, launchFieldsShown: false });
-  });
-});
-
-describe("settingsErrorMessage", () => {
-  it("words a request that never reached the server plainly, not as the browser does", () => {
-    for (const browserText of ["Load failed", "Failed to fetch", "NetworkError when attempting to fetch resource."]) {
-      expect(settingsErrorMessage(new TypeError(browserText), "failed to load settings")).toBe("Can't reach the server. Check the connection and try again.");
-    }
-  });
-
-  it("keeps the text of a failure the server answered", () => {
-    expect(settingsErrorMessage(new Error("session not found"), "failed to load settings")).toBe("session not found");
-  });
-
-  it("falls back for anything that is not an error with a message", () => {
-    expect(settingsErrorMessage("nope", "failed to load settings")).toBe("failed to load settings");
-    expect(settingsErrorMessage(new Error(""), "failed to apply settings")).toBe("failed to apply settings");
   });
 });
 

@@ -1,3 +1,4 @@
+import { ApiError, requestErrorMessage, THREAD_NOT_DELETED } from "../api";
 import { defaultTransportFor, humaniseBackend, type BackendCatalog } from "../backends";
 import { matchesQuery, parseQuery } from "../search";
 import { serverNow } from "../serverClock";
@@ -158,6 +159,32 @@ export function deleteThreadMessage(thread: ThreadSummary): string {
     `Delete "${thread.title}"?\n\nThis removes the on-disk transcript permanently, so the agent ` +
     "can no longer resume it. This cannot be undone."
   );
+}
+
+// The longest title a sentence quotes whole, as in the server's refusals.
+const QUOTED_TITLE_LIMIT = 60;
+
+export function deleteThreadDetail(thread: ThreadSummary): string {
+  const title = thread.title.replace(/\s+/g, " ").trim();
+  // By code point, so the cut never splits an emoji.
+  const points = Array.from(title);
+  const quoted =
+    points.length > QUOTED_TITLE_LIMIT ? `${points.slice(0, QUOTED_TITLE_LIMIT - 1).join("").trimEnd()}…` : title;
+  return `“${quoted}” and its transcript are removed for good.`;
+}
+
+export interface KeptThread {
+  // A whole sentence: why the thread was not deleted.
+  detail: string;
+  // The one session in the way.
+  sessionId: string | null;
+}
+
+export function keptThread(error: unknown): KeptThread {
+  return {
+    detail: requestErrorMessage(error, THREAD_NOT_DELETED),
+    sessionId: error instanceof ApiError ? error.sessionId : null,
+  };
 }
 
 // "just now" under a minute, else a relative day, hour or minute count.

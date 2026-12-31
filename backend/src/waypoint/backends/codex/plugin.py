@@ -25,9 +25,11 @@ from fastapi import HTTPException, status
 from openai_codex.client import CodexClient
 from pydantic import BaseModel, Field
 
+from waypoint.backends.account_profiles import resolve_account_profiles
 from waypoint.backends.base import (
     CompactionSummary,
     ConfigDirReadiness,
+    ContinuingThread,
     DefaultLaunchContract,
     ForkPlan,
     PendingPlanApproval,
@@ -46,6 +48,10 @@ from waypoint.backends.codex.adapter import (
     CodexItemsRefusedError,
     _apply_codex_args,
     default_client_factory,
+)
+from waypoint.backends.codex.continuations import (
+    local_continuations,
+    remote_continuations,
 )
 from waypoint.backends.codex.event_registry import stream_mark
 from waypoint.backends.codex.forking import (
@@ -94,7 +100,9 @@ from waypoint.backends.plugin_config import (
     PluginLaunchTargetConfig,
 )
 from waypoint.backends.tmux.plugin import TmuxPlugin
-from waypoint.backends.transcripts import TranscriptUnavailableError
+from waypoint.backends.transcript_fs import TranscriptFilesystem
+from waypoint.backends.transcript_fs_remote import transcript_lines
+from waypoint.backends.transcripts import EarlierTranscript, TranscriptUnavailableError
 from waypoint.fork_points import (
     BEFORE,
     CompactionCommand,
@@ -523,6 +531,35 @@ class CodexPlugin(DefaultLaunchContract):
         )
         return bool(stdout.strip())
 
+    async def _local_thread_home(
+        self, runtime: "SessionRuntime", account_profile_id: str | None
+    ) -> Path:
+        """The Codex home a local thread is deleted from."""
+        env = await runtime.discovery_env(self.id, None, account_profile_id)
+        return local_codex_home(config_dir_for(self.capabilities, env))
+
+    async def continuing_threads(
+        self,
+        runtime: "SessionRuntime",
+        thread_id: str,
+        launch_target_id: str | None = None,
+        account_profile_id: str | None = None,
+    ) -> list[ContinuingThread]:
+        """The threads whose rollout continues ``thread_id``'s: its own forks."""
+        if not _UUID_RE.match(thread_id):
+            return []
+        if launch_target_id is None:
+            home = await self._local_thread_home(runtime, account_profile_id)
+            # Profiles that share ``sessions`` each archive into their own folder.
+            profiles = resolve_account_profiles(runtime.settings, self.id).values()
+            others = [local_codex_home(profile.config_dir) for profile in profiles]
+            others.append(await self._local_thread_home(runtime, None))
+            return await run_read(local_continuations, home, thread_id, others)
+        target = runtime._resolve_launch_target(launch_target_id, self.id)
+        if target is None:
+            return []
+        return await remote_continuations(target, thread_id)
+
     async def delete_thread(
         self,
         runtime: "SessionRuntime",
@@ -536,12 +573,8 @@ class CodexPlugin(DefaultLaunchContract):
             return False
         needle = f"-{thread_id}.jsonl"
         if launch_target_id is None:
-            launch_target = runtime._resolve_launch_target(launch_target_id, self.id)
-            env = await runtime.discovery_env(
-                self.id, launch_target, account_profile_id
-            )
-            config_dir = config_dir_for(self.capabilities, env)
-            sessions_dir = local_codex_home(config_dir) / "sessions"
+            home = await self._local_thread_home(runtime, account_profile_id)
+            sessions_dir = home / "sessions"
             if not sessions_dir.is_dir():
                 return False
             for entry in sessions_dir.glob("*/*/*/rollout-*.jsonl"):
@@ -614,6 +647,41 @@ class CodexPlugin(DefaultLaunchContract):
         if thread_id is None or not _UUID_RE.match(thread_id):
             return None
         return f"sessions/*/*/*/rollout-*-{thread_id}.jsonl"
+
+    def earlier_transcripts(
+        self,
+        session: SessionRecord,
+        path: str,
+        config_dir: str,
+        fs: TranscriptFilesystem,
+    ) -> list[EarlierTranscript]:
+        """A thread's own fork writes a rollout that continues its source's."""
+        earlier: list[EarlierTranscript] = []
+        seen: set[str] = set()
+        while True:
+            try:
+                base = forking.history_base(fs.lines(path))
+            except (OSError, RolloutFormatError) as exc:
+                raise TranscriptUnavailableError(f"cannot read {path}: {exc}") from exc
+            if base is None:
+                return earlier
+            thread_id, end = base
+            if thread_id in seen or not _UUID_RE.match(thread_id):
+                raise TranscriptUnavailableError(
+                    f"cannot follow the threads that {path} continues"
+                )
+            seen.add(thread_id)
+            name = f"rollout-*-{thread_id}.jsonl"
+            found = fs.matches(config_dir, f"sessions/*/*/*/{name}") or fs.matches(
+                config_dir, f"archived_sessions/{name}"
+            )
+            if not found:
+                raise TranscriptUnavailableError(
+                    f"the rollout of thread {thread_id}, which this thread "
+                    f"continues, is not in {config_dir}"
+                )
+            path = found[0]
+            earlier.insert(0, EarlierTranscript(path, end))
 
     def on_session_deleted(
         self, runtime: "SessionRuntime", session: SessionRecord
@@ -1329,7 +1397,7 @@ class CodexPlugin(DefaultLaunchContract):
         parts = [forking.RolloutPart(str(thread.path))]
         seen: set[str] = set()
         while base := await asyncio.to_thread(
-            forking.history_base, parts[0].path, launch_target
+            forking.history_base, transcript_lines(parts[0].path, launch_target)
         ):
             thread_id, end = base
             if thread_id in seen:

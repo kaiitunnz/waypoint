@@ -29,6 +29,10 @@ import { handleAuthFailure } from "@/lib/auth";
 
 const THREAD_PAGE = 8;
 
+// The deletes in flight, by thread and where it is held. Outside the hook, so a form opened again
+// while one runs waits for it too.
+const removing = new Map<string, Promise<void>>();
+
 interface ResumeOptions {
   host: string;
   token: string;
@@ -150,14 +154,16 @@ export function useResume({
   const loading = filter === "all" ? backends.some((id) => loadingByBackend[id]) : Boolean(loadingByBackend[filter]);
 
   async function remove(thread: AgentThread) {
-    await deleteThread(
-      host,
-      token,
-      thread.backend,
-      thread.id,
-      launchTargetId || null,
-      threadProfileScope(thread.backend, formBackend, scopeProfile),
-    );
+    const profile = threadProfileScope(thread.backend, formBackend, scopeProfile);
+    const key = [host, launchTargetId, profile, thread.backend, thread.id].join("\n");
+    let running = removing.get(key);
+    if (!running) {
+      running = deleteThread(host, token, thread.backend, thread.id, launchTargetId || null, profile).finally(() =>
+        removing.delete(key),
+      );
+      removing.set(key, running);
+    }
+    await running;
     removeThread(thread.backend, thread.id);
   }
 

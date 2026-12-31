@@ -31,6 +31,8 @@ from waypoint.backends.completions import static_slash_completions
 from waypoint.backends.plugin_config import PluginConfig, PluginLaunchTargetConfig
 from waypoint.backends.registry import get_registry
 from waypoint.backends.tmux.adapter import TmuxError
+from waypoint.backends.transcript_fs import TranscriptFilesystem
+from waypoint.backends.transcripts import ContinuedTranscripts, EarlierTranscript
 from waypoint.git_meta import GitMeta, resolve_git_meta
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import (
@@ -228,6 +230,22 @@ class TmuxPlugin:
         if not registry.has_backend(session.backend):
             return None
         return registry.get(session.backend).native_thread_artifact_glob(session)
+
+    def earlier_transcripts(
+        self,
+        session: SessionRecord,
+        path: str,
+        config_dir: str,
+        fs: TranscriptFilesystem,
+    ) -> list[EarlierTranscript]:
+        # The wrapped agent knows what its files continue.
+        registry = get_registry()
+        if session.backend == self.id or not registry.has_backend(session.backend):
+            return []
+        agent = registry.get(session.backend)
+        if not isinstance(agent, ContinuedTranscripts):
+            return []
+        return agent.earlier_transcripts(session, path, config_dir, fs)
 
     def on_session_deleted(
         self, runtime: "SessionRuntime", session: SessionRecord

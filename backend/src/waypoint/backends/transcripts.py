@@ -6,16 +6,19 @@ profile's ``transcript_policy``:
 
 - ``require_existing`` — verify the target already has it; never mutate files.
 - ``symlink_shared`` — point the target's native store dir at a shared dir.
-- ``copy_thread_on_switch`` — copy only the current thread's artifact set.
+- ``copy_thread_on_switch`` — copy only the current thread's artifact set, and
+  the files of the threads its history continues (:class:`ContinuedTranscripts`).
 
 The runtime drives the locate → check → apply → re-check sequence via
 :func:`ensure_thread_available`; per-backend path knowledge stays in each
-plugin's ``native_thread_artifact_glob``. All IO goes through the
+plugin's ``native_thread_artifact_glob`` and :class:`ContinuedTranscripts`.
+All IO goes through the
 :class:`~waypoint.backends.transcript_fs.TranscriptFilesystem` seam
 (:mod:`waypoint.backends.transcript_fs`), defaulting to
 ``LocalTranscriptFilesystem`` — a remote implementation (over SSH) plugs into
 the same policy code unchanged. Raises :class:`TranscriptUnavailableError`,
-which the runtime maps to a 400 (nothing is terminated when it fires).
+which the runtime maps to a 400 before it stops the agent, and only logs on the
+second copy.
 """
 
 import filecmp
@@ -26,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple, Protocol, runtime_checkable
 
 from waypoint.backends.plugin_config import TranscriptPolicy
 from waypoint.backends.transcript_fs import (
@@ -339,24 +342,160 @@ def _merge_staged_into_shared(
         (staging / rel).rename(dest)
 
 
+class EarlierTranscript(NamedTuple):
+    """A file that a thread's history continues."""
+
+    # Where it is.
+    path: str
+    # How many of its bytes the history holds.
+    end: int
+
+
+@runtime_checkable
+class ContinuedTranscripts(Protocol):
+    """An agent whose thread's history can go on from other threads' files."""
+
+    def earlier_transcripts(
+        self,
+        session: SessionRecord,
+        path: str,
+        config_dir: str,
+        fs: TranscriptFilesystem,
+    ) -> list[EarlierTranscript]:
+        """The files under ``config_dir`` that the history in ``path`` continues,
+        the oldest first. Raises ``TranscriptUnavailableError`` when one is not
+        there or cannot be read."""
+        ...
+
+
+def _earlier(
+    plugin: "BackendPlugin",
+    session: SessionRecord,
+    artifacts: list[str],
+    config_dir: str,
+    fs: TranscriptFilesystem,
+) -> list[EarlierTranscript]:
+    if not isinstance(plugin, ContinuedTranscripts):
+        return []
+    return [
+        earlier
+        for artifact in artifacts
+        for earlier in plugin.earlier_transcripts(session, artifact, config_dir, fs)
+    ]
+
+
+# Enough of the history before the point a thread goes on from to tell two copies
+# of it apart.
+_ALIKE_BYTES = 4096
+
+
+def _reads_alike(fs: TranscriptFilesystem, one: str, other: str, end: int) -> bool:
+    """Whether the two files hold the same bytes just before ``end``."""
+    start = max(0, end - _ALIKE_BYTES)
+    length = end - start
+    return fs.read_bytes(one, start, length) == fs.read_bytes(other, start, length)
+
+
+def _holds_thread(
+    plugin: "BackendPlugin",
+    session: SessionRecord,
+    config_dir: str,
+    fs: TranscriptFilesystem,
+) -> bool:
+    """Whether ``config_dir`` holds the thread's files and all they continue.
+    Raises ``TranscriptUnavailableError`` when it holds the former and not all of
+    the latter."""
+    if not (artifacts := fs.glob_artifacts(session, plugin, config_dir)):
+        return False
+    try:
+        for earlier in _earlier(plugin, session, artifacts, config_dir, fs):
+            if (size := fs.size(earlier.path)) is None or size < earlier.end:
+                raise TranscriptUnavailableError(
+                    f"{earlier.path} is cut short of what this thread continues"
+                )
+    except OSError as exc:
+        raise TranscriptUnavailableError(
+            f"cannot read the thread's history: {exc}"
+        ) from exc
+    return True
+
+
+def _needs_copy(
+    fs: TranscriptFilesystem, source: str, held: str, size: int | None, end: int
+) -> bool:
+    """Whether the file at ``held``, ``size`` bytes long or ``None`` where there is
+    none, needs ``source``'s copy: there is none, or it is a shorter start of it.
+    ``end`` is how far into ``source`` the thread's history goes. Raises
+    ``TranscriptUnavailableError`` when the two went different ways."""
+    if size is None or (size < end and fs.starts_with(source, held)):
+        return True
+    if size >= end and _reads_alike(fs, held, source, end):
+        return False
+    raise TranscriptUnavailableError(
+        f"the target account profile's copy, {held}, went a different way "
+        "from this thread"
+    )
+
+
+def _to_copy(
+    plugin: "BackendPlugin",
+    session: SessionRecord,
+    source_artifacts: list[str],
+    current: str,
+    target: str,
+    fs: TranscriptFilesystem,
+) -> dict[str, int | None]:
+    """The source files the target needs: the thread's own, and those they
+    continue, each with the size of the target's file it replaces, ``None`` where
+    there is none. Every one is looked at before any is copied."""
+    histories: list[tuple[str, int]] = list(
+        _earlier(plugin, session, source_artifacts, current, fs)
+    )
+    for artifact in source_artifacts:
+        if (length := fs.size(artifact)) is None:
+            raise TranscriptUnavailableError(f"{artifact} is gone")
+        histories.append((artifact, length))
+    wanted: dict[str, int | None] = {}
+    for source, end in histories:
+        held = str(PurePosixPath(target) / PurePosixPath(source).relative_to(current))
+        size = fs.size(held)
+        if _needs_copy(fs, source, held, size, end):
+            wanted[source] = size
+    return wanted
+
+
+def _bring_up_to_date(
+    plugin: "BackendPlugin",
+    session: SessionRecord,
+    current: str,
+    target: str,
+    fs: TranscriptFilesystem,
+) -> None:
+    """Copy into ``target`` what it lacks of the thread's files under ``current``."""
+    if not (artifacts := fs.glob_artifacts(session, plugin, current)):
+        return
+    try:
+        wanted = _to_copy(plugin, session, artifacts, current, target, fs)
+        _copy_files(wanted, current, target, fs)
+    except OSError as exc:
+        raise TranscriptUnavailableError(f"cannot copy the thread: {exc}") from exc
+
+
 def _timestamp() -> str:
     return datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
 
 
-def copy_thread_artifacts(
-    artifacts: list[str],
+def _copy_files(
+    wanted: dict[str, int | None],
     src_root: str,
     dst_root: str,
-    *,
-    fs: TranscriptFilesystem = _LOCAL_FS,
+    fs: TranscriptFilesystem,
 ) -> None:
-    """Copy each artifact from under ``src_root`` to the same relative path
-    under ``dst_root``, preserving restrictive permissions.
-
-    Only the passed artifact set is copied — never whole history directories.
-    """
+    """Copy each of ``wanted``'s files from under ``src_root`` to the same
+    relative path under ``dst_root``, preserving restrictive permissions. Each
+    comes with the size of the file it replaces, ``None`` where there is none."""
     src, dst = PurePosixPath(src_root), PurePosixPath(dst_root)
-    for artifact in artifacts:
+    for artifact, replaces in wanted.items():
         rel = PurePosixPath(artifact).relative_to(src)
         dest = dst / rel
         # Lock only the dirs this copy creates to 0700; leave pre-existing ones
@@ -370,7 +509,7 @@ def copy_thread_artifacts(
         fs.mkdir(str(dest.parent), parents=True, exist_ok=True)
         for created in new_dirs:
             fs.chmod(str(created), 0o700)
-        fs.copy_file(artifact, str(dest), 0o600)
+        fs.copy_file(artifact, str(dest), 0o600, replaces)
 
 
 def ensure_thread_available(
@@ -386,19 +525,30 @@ def ensure_thread_available(
 ) -> ThreadAvailability:
     """Make the session's native thread visible under ``target_config_dir``.
 
-    No-op when it's already visible. Otherwise applies ``policy`` and re-checks;
-    raises :class:`TranscriptUnavailableError` (before any process is touched)
-    when the thread still isn't available. All filesystem access — local by
-    default via ``fs`` — goes through the ``TranscriptFilesystem`` seam.
+    ``copy_thread_on_switch`` brings the target's copy up to date even when it is
+    already visible. Otherwise a visible thread is left alone, and ``policy`` is
+    applied to one that is not. Raises :class:`TranscriptUnavailableError` when
+    the copy cannot be brought up to date or the thread still isn't available.
     """
     target = fs.expanduser(target_config_dir)
-    if fs.glob_artifacts(session, plugin, target):
-        return ThreadAvailability.PERSISTED
+    if policy == "copy_thread_on_switch" and current_config_dir:
+        # Before any return: a target that holds the thread may hold it as it was
+        # some turns ago.
+        current = fs.expanduser(current_config_dir)
+        _bring_up_to_date(plugin, session, current, target, fs)
+    failure: TranscriptUnavailableError | None = None
+    try:
+        if _holds_thread(plugin, session, target, fs):
+            return ThreadAvailability.PERSISTED
+    except TranscriptUnavailableError as exc:
+        failure = exc
 
     if policy == "require_existing":
+        lacking = failure or (
+            "the target account profile cannot see the native thread transcript"
+        )
         raise TranscriptUnavailableError(
-            "the target account profile cannot see the native thread transcript "
-            "and transcript_policy is 'require_existing'"
+            f"{lacking} and transcript_policy is 'require_existing'"
         )
     if not current_config_dir:
         if policy == "copy_thread_on_switch":
@@ -424,17 +574,10 @@ def ensure_thread_available(
             Path(fs.expanduser(shared_transcript_dir)),
             fs=fs,
         )
-    elif policy == "copy_thread_on_switch":
-        if source_artifacts:
-            copy_thread_artifacts(source_artifacts, current, target, fs=fs)
-    else:  # pragma: no cover - exhaustive over TranscriptPolicy
-        raise TranscriptUnavailableError(f"unknown transcript policy {policy!r}")
-
-    if fs.glob_artifacts(session, plugin, target):
-        return ThreadAvailability.PERSISTED
-    if source_artifacts == [] and policy in {
-        "symlink_shared",
-        "copy_thread_on_switch",
-    }:
+        if _holds_thread(plugin, session, target, fs):
+            return ThreadAvailability.PERSISTED
+    elif failure:
+        raise failure
+    if not source_artifacts:
         return ThreadAvailability.UNPERSISTED
     raise unpersisted_thread_error(policy)

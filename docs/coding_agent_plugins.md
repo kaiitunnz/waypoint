@@ -416,6 +416,19 @@ for a selected model whose `supported_efforts` is `null` (see below).
 `list_threads` returns plugin-specific summary objects; the API serialises via
 `model_dump`.
 
+A thread that a Waypoint session uses is not deleted. An agent whose threads
+can continue one another's history implements `ThreadContinuations`
+(`continuing_threads`), and a thread that another one continues is not deleted
+either. A `ThreadCheckError`, raised when not every record can be read, refuses
+the delete too. A refusal answers 409 with `detail`, a sentence that clients
+show as it is, and `session_id`, the one session in the way, else `null`. The
+sentence names a thread by its session's title, else by the title
+`list_threads` gives it, else by its id; an archived thread with no session is
+not named. `ContinuedTranscripts`
+(`earlier_transcripts`) names the files a thread's history continues: an
+account-profile switch requires them in the target, and `copy_thread_on_switch`
+copies them. Codex implements both.
+
 Each model entry (`BackendModelOption`) carries a three-state
 `supported_efforts`: `null` (the default) means efforts are unknown, so the
 picker offers `effort_levels` and forwards the chosen level to the CLI
@@ -907,15 +920,15 @@ reads is refused, with an error that says a newer agent may have changed it.
   thinking blocks, which the model ties to what came before them. A fork of
   everything resumes the whole transcript.
 - Codex ends a fork at a turn with `thread/fork` `lastTurnId`, or at a
-  compaction that ended its turn, from Codex 0.143.0. An older one, such as the
-  bundled one, forks only the whole thread, so it offers no end, and no start at
-  a message. A start at a later turn makes a new thread and gives it the
-  rollout's items with `thread/inject_items`, without reasoning and Codex's own
-  context. What was copied in belongs to no turn, so a fork of that fork cannot
-  start or end at one of those messages. It keeps them unless it starts at a
-  message, and an end before its first turn keeps them alone. From 0.177,
-  the rollout of a thread's own fork holds only what follows and names the thread
-  it continues, so a copy follows that chain.
+  compaction that ended its turn, from Codex 0.143.0. An older one, as
+  `local_bin` or an SSH host can run, forks only the whole thread, so it offers
+  no end, and no start at a message. A start at a later turn makes a new thread
+  and gives it the rollout's items with `thread/inject_items`, without reasoning
+  and Codex's own context. What was copied in belongs to no turn, so a fork of
+  that fork cannot start or end at one of those messages. It keeps them unless it
+  starts at a message, and an end before its first turn keeps them alone. From
+  0.177, the rollout of a thread's own fork holds only what follows and names the
+  thread it continues, so a copy follows that chain.
 - OpenCode forks before the message that follows the end, and ends a fork at a
   compaction that ended its turn. A start at a later turn imports the session's
   export (`/api/experimental/session`) from there, under new ids and without

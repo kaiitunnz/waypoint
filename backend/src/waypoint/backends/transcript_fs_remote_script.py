@@ -7,7 +7,8 @@ script's own source), since stdin is already spent on the script body. Prints
 one sentinel-framed JSON line to stdout describing the result.
 
 Stdlib-only; targets Python 3.8+ so it runs on most pre-installed remote
-interpreters without a virtualenv.
+interpreters without a virtualenv. The local filesystem calls ``file_size``,
+``starts_with`` and ``copy_file`` too.
 
 Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
 ``\\n``-terminated) — query ops:
@@ -18,6 +19,8 @@ Output schema (always one line, ``SENTINEL`` immediately followed by JSON,
     {"target": str} | {"error": str}            # readlink
     {"entries": [str, ...]} | {"error": str}    # listdir
     {"paths": [str, ...]}                       # glob
+    {"size": int | null} | {"error": str}       # size
+    {"starts": bool} | {"error": str}           # starts_with
     {"files": [[str, int, int], ...]}           # glob_stat: path, size, mtime_ns
       | {"error": str}
     {"ids": [str, ...]} | {"error": str}        # find_clear_successors
@@ -49,6 +52,7 @@ import re
 import shutil
 import stat as _stat
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 
@@ -88,6 +92,52 @@ def _u(path):
     return os.path.expanduser(path)
 
 
+def file_size(path: str) -> int | None:
+    """The length of the file at ``path``, ``None`` where there is none."""
+    try:
+        return os.stat(path).st_size
+    except FileNotFoundError:
+        return None
+
+
+def starts_with(path: str, start: str) -> bool:
+    """Whether the file at ``path`` starts with all of the one at ``start``."""
+    with open(start, "rb") as shorter, open(path, "rb") as longer:
+        while True:
+            chunk = shorter.read(1 << 20)
+            if not chunk:
+                return True
+            if longer.read(len(chunk)) != chunk:
+                return False
+
+
+def copy_file(
+    src: str, dst: str, mode: int, replaces: int | None, within: float | None = None
+) -> None:
+    """Put a copy of ``src`` at ``dst``, whole or not at all. Raises ``OSError``,
+    leaving ``dst``, unless it still holds ``replaces`` bytes (``None``: no file)
+    and, with ``within``, no more than that many seconds have passed."""
+    started = time.monotonic()
+    final = os.path.realpath(dst)
+    handle, staged = tempfile.mkstemp(
+        suffix=".waypoint-copy", dir=os.path.dirname(final)
+    )
+    os.close(handle)
+    try:
+        shutil.copy2(src, staged)
+        os.chmod(staged, mode)
+        # Another switch, or an agent, may have written since the choice.
+        if file_size(final) != replaces:
+            raise OSError(dst + " changed while it was being copied")
+        # The caller may have given up, and a session started on ``dst``.
+        if within is not None and time.monotonic() - started > within:
+            raise OSError(dst + " was not copied within the time limit")
+        os.replace(staged, final)
+    finally:
+        if os.path.exists(staged):
+            os.remove(staged)
+
+
 def op_exists(path):
     emit({"exists": os.path.exists(_u(path))})
 
@@ -103,6 +153,20 @@ def op_is_symlink(path):
 def op_readlink(path):
     try:
         emit({"target": os.readlink(_u(path))})
+    except OSError as exc:
+        emit({"error": str(exc)})
+
+
+def op_size(path):
+    try:
+        emit({"size": file_size(_u(path))})
+    except OSError as exc:
+        emit({"error": str(exc)})
+
+
+def op_starts_with(path, start):
+    try:
+        emit({"starts": starts_with(_u(path), _u(start))})
     except OSError as exc:
         emit({"error": str(exc)})
 
@@ -162,10 +226,10 @@ def op_symlink(path, target):
     emit({"ok": True})
 
 
-def op_copy_file(src, dst, mode):
+def op_copy_file(src, dst, mode, replaces, within):
+    held = None if replaces == "none" else int(replaces)
     try:
-        shutil.copy2(_u(src), _u(dst))
-        os.chmod(_u(dst), int(mode))
+        copy_file(_u(src), _u(dst), int(mode), held, float(within))
     except OSError as exc:
         emit({"error": str(exc)})
         return
@@ -887,6 +951,8 @@ OPS: dict[str, Callable[..., None]] = {
     "is_symlink": op_is_symlink,
     "readlink": op_readlink,
     "listdir": op_listdir,
+    "size": op_size,
+    "starts_with": op_starts_with,
     "mkdir": op_mkdir,
     "chmod": op_chmod,
     "rmdir": op_rmdir,

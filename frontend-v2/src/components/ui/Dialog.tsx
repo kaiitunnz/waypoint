@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 import { cx } from "@/lib/cx";
@@ -86,6 +86,12 @@ function Surface({
     if (drag > 90) onClose();
   }
 
+  function onScrimDown(event: MouseEvent) {
+    // A modal's press would otherwise take the focus that closing returns to the opener.
+    if (variant === "modal") event.preventDefault();
+    onClose();
+  }
+
   const close = (
     <IconButton label="Close" size="sm" onClick={onClose}>
       <Icon name="close" size={18} />
@@ -95,7 +101,7 @@ function Surface({
   const start = closeAlign === "start";
   return createPortal(
     <div className={cx(styles.root, isSheet ? styles.rootSheet : styles.rootModal)}>
-      <div className={styles.scrim} onMouseDown={onClose} aria-hidden="true" />
+      <div className={styles.scrim} onMouseDown={onScrimDown} aria-hidden="true" />
       <div
         ref={panel}
         role="dialog"

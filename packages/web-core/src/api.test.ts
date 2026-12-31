@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, fetchAttachmentPreview, forkSession, getForkOptions, isRestartRequired, setSessionModel } from "./api";
+import { ApiError, deleteThread, fetchAttachmentPreview, forkSession, getForkOptions, isRestartRequired, requestErrorMessage, setSessionModel } from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -73,5 +73,37 @@ describe("getForkOptions", () => {
   it("fails for a session the server does not have", async () => {
     respond(404, { detail: "session not found" });
     await expect(getForkOptions("h", "t", "s1")).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("deleteThread", () => {
+  it("carries the session in the way beside the server's sentence", async () => {
+    respond(409, { detail: "The session “X” still needs it.", session_id: "s1" });
+    const refused = await deleteThread("h", "t", "codex", "a").catch((error) => error);
+    expect(refused).toBeInstanceOf(ApiError);
+    expect([refused.message, refused.status, refused.sessionId]).toEqual(["The session “X” still needs it.", 409, "s1"]);
+  });
+
+  it("names no session where the server names none", async () => {
+    respond(500, "Internal Server Error");
+    const failed = await deleteThread("h", "t", "codex", "a").catch((error) => error);
+    expect([failed.message, failed.sessionId]).toEqual(["The server couldn't delete it. Try again.", null]);
+  });
+});
+
+describe("requestErrorMessage", () => {
+  it("words a request that never reached the server plainly, not as the browser does", () => {
+    for (const browserText of ["Load failed", "Failed to fetch", "NetworkError when attempting to fetch resource."]) {
+      expect(requestErrorMessage(new TypeError(browserText), "failed to load settings")).toBe("Can't reach the server. Check the connection and try again.");
+    }
+  });
+
+  it("keeps the text of a failure the server answered", () => {
+    expect(requestErrorMessage(new Error("session not found"), "failed to load settings")).toBe("session not found");
+  });
+
+  it("falls back for anything that is not an error with a message", () => {
+    expect(requestErrorMessage("nope", "failed to load settings")).toBe("failed to load settings");
+    expect(requestErrorMessage(new Error(""), "failed to apply settings")).toBe("failed to apply settings");
   });
 });

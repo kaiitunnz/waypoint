@@ -50,6 +50,8 @@ export function Gallery() {
   const [modal, setModal] = useState(false);
   const [popover, setPopover] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [refusing, setRefusing] = useState(false);
+  const [refused, setRefused] = useState(false);
   const [wide, setWide] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const [flyout, setFlyout] = useState(false);
@@ -364,6 +366,7 @@ export function Gallery() {
         <Button onClick={() => setModal(true)}>Modal</Button>
         <Button onClick={() => setWide(true)}>Wide modal</Button>
         <Button onClick={() => setConfirm(true)}>Confirm</Button>
+        <Button onClick={() => setRefusing(true)}>Refused confirm</Button>
         <Button ref={trigger} onClick={() => setPopover((open) => !open)}>
           Popover
         </Button>
@@ -377,6 +380,18 @@ export function Gallery() {
           }
         >
           Error toast
+        </Button>
+        <Button
+          onClick={() =>
+            toast({
+              message: "Can't delete this thread. The session “Fix the retry loop” still needs it.",
+              action: { label: "Open session", onSelect: () => {} },
+              duration: null,
+              stacked: true,
+            })
+          }
+        >
+          Stacked toast
         </Button>
       </div>
 
@@ -484,6 +499,29 @@ export function Gallery() {
         confirmLabel="Terminate"
         onConfirm={() => {}}
         onClose={() => setConfirm(false)}
+      />
+      <ConfirmDialog
+        open={refusing}
+        title="Delete this thread?"
+        detail="“Fix the retry loop” and its transcript are removed for good."
+        confirmLabel="Delete"
+        refusal={
+          refused
+            ? {
+                title: "Can't delete this thread",
+                detail: "The session “Fix the retry loop” still needs it. Delete that session and its thread first.",
+                action: { label: "Open session", onSelect: () => {} },
+              }
+            : undefined
+        }
+        onConfirm={() => {
+          setRefused(true);
+          return false;
+        }}
+        onClose={() => {
+          setRefusing(false);
+          setRefused(false);
+        }}
       />
       <Popover open={popover} onOpenChange={setPopover} triggerRef={trigger} label="Actions" width={240}>
         <Menu label="Actions">

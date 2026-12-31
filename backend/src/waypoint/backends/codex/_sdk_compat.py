@@ -14,21 +14,11 @@ return 400. We widen the union in place with an ``UnknownThreadItem`` fallback
 that preserves the whole item payload, so an unknown type degrades to a generic
 passthrough instead of failing the response. An after-validator rejects the
 *known* type literals so a genuinely malformed known item still fails loudly.
+Remove the widening once the pinned SDK's union catches up to the CLI.
 
 The ``ReasoningEffort`` enum grows in practice (codex 0.144.0 added ``max`` and
 ``ultra``), but the SDK's own ``ReasoningEffort`` is now an open ``str`` enum
 whose ``_missing_`` preserves any unknown string value, so no shim is needed.
-
-``SubAgentActivityKind`` -- the nested ``kind`` enum of the modeled
-``subAgentActivity`` item. A newer CLI persists ``kind: "completed"``, which the
-pinned enum (``started``/``interacted``/``interrupted``) lacks, so the resumed
-thread fails ``thread/resume`` validation and reattach returns 400. We tolerate
-the single value ``completed``; every other value stays rejected.
-
-The shim is scoped deliberately -- a genuinely malformed response still fails
-loudly. Remove the ``ThreadItem`` widening once the pinned SDK's union catches up
-to the CLI, and the ``SubAgentActivityKind`` fallback once the pinned SDK models
-``completed`` natively.
 
 ``install_ended_turn_rerouting`` -- a notification can name a turn that has
 already completed: a subagent that finishes after its parent's turn ended
@@ -55,12 +45,10 @@ from collections.abc import Callable
 import openai_codex.generated.v2_all as _v2
 from openai_codex._message_router import MessageRouter
 from openai_codex.client import CodexClient
-from openai_codex.generated.v2_all import SubAgentActivityKind, ThreadItem
+from openai_codex.generated.v2_all import ThreadItem
 from pydantic import BaseModel, ConfigDict, model_validator
 
 _THREAD_ITEM_SENTINEL = "_waypoint_thread_item_tolerant"
-_ACTIVITY_KIND_SENTINEL = "_waypoint_activity_kind_tolerant"
-_TOLERATED_ACTIVITY_KIND = "completed"
 _REROUTING_SENTINEL = "_waypoint_ended_turn_rerouting"
 _ENDED_TURNS_ATTR = "_waypoint_ended_turns"
 # Ended turns remembered per client; a late notification for an older one is
@@ -225,36 +213,6 @@ def install_thread_item_tolerance() -> None:
     setattr(ThreadItem, _THREAD_ITEM_SENTINEL, True)
 
 
-def install_activity_kind_tolerance() -> None:
-    """Tolerate ``SubAgentActivityKind.completed`` from a CLI ahead of the SDK.
-
-    Idempotent, and inert when the pinned SDK already models ``completed``. The
-    fallback mints a member only for the exact string ``"completed"`` and
-    delegates every other value to the SDK's original ``_missing_``, so unknown,
-    empty, and non-string kinds stay rejected. Enum membership is resolved at
-    validation time, so no generated-model rebuild is needed.
-    """
-    if any(member.value == _TOLERATED_ACTIVITY_KIND for member in SubAgentActivityKind):
-        return
-    if getattr(SubAgentActivityKind, _ACTIVITY_KIND_SENTINEL, False):
-        return
-
-    original_missing = SubAgentActivityKind._missing_.__func__  # type: ignore[attr-defined]
-
-    def _missing_(cls: type[SubAgentActivityKind], value: object) -> object:
-        if value == _TOLERATED_ACTIVITY_KIND:
-            # Plain (non-str) Enum, so the pseudo member uses object.__new__;
-            # _value_ carries the wire string so model_dump re-emits "completed".
-            member = object.__new__(cls)
-            member._name_ = _TOLERATED_ACTIVITY_KIND
-            member._value_ = _TOLERATED_ACTIVITY_KIND
-            return member
-        return original_missing(cls, value)
-
-    SubAgentActivityKind._missing_ = classmethod(_missing_)  # type: ignore[assignment]
-    setattr(SubAgentActivityKind, _ACTIVITY_KIND_SENTINEL, True)
-
-
 def install_ended_turn_rerouting() -> None:
     """Route notifications for an already-completed turn to the global queue.
 
@@ -378,5 +336,4 @@ KNOWN_THREAD_ITEM_TYPES = _known_thread_item_types(
 )
 
 install_thread_item_tolerance()
-install_activity_kind_tolerance()
 install_ended_turn_rerouting()

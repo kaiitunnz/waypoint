@@ -7,6 +7,7 @@ import {
   fetchLaunchSettings,
   fetchSession,
   fetchUsageProviderOptions,
+  requestErrorMessage,
   setSessionEffort,
   setSessionModel,
   setSessionPermissionMode,
@@ -53,7 +54,7 @@ import {
   type SettingsChanged,
   type AssistantReplacement,
 } from "../session/settingsChanged";
-import { settingsErrorMessage, shownApplyError } from "../session/settingsFields";
+import { shownApplyError } from "../session/settingsFields";
 import { isTurnInFlight } from "../session/tuning";
 import type { UsageLimitSourceValue } from "../usageLimitSource";
 
@@ -208,7 +209,7 @@ export interface SessionSettingsController {
 // A TypeError reads as a lost connection, so one raised by this code would hide behind it.
 function failureMessage(error: unknown, fallback: string): string {
   if (error instanceof TypeError) console.error(error);
-  return settingsErrorMessage(error, fallback);
+  return requestErrorMessage(error, fallback);
 }
 
 function argsToText(args: string[]): string {

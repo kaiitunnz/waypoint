@@ -9,10 +9,11 @@ policy branching.
 """
 
 import os
-import shutil
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from waypoint.backends import transcript_fs_remote_script as host_fs
 from waypoint.schemas import SessionRecord
 
 if TYPE_CHECKING:
@@ -60,8 +61,10 @@ class TranscriptFilesystem(Protocol):
         """Create a symlink at ``path`` pointing to ``target``."""
         ...
 
-    def copy_file(self, src: str, dst: str, mode: int) -> None:
-        """Copy the file ``src`` to ``dst`` and set ``dst``'s mode."""
+    def copy_file(self, src: str, dst: str, mode: int, replaces: int | None) -> None:
+        """Copy the file ``src`` to ``dst`` and set ``dst``'s mode. ``replaces``
+        is the size of the file ``dst`` had when the copy was chosen, ``None``
+        where there was none. Raises, leaving ``dst``, when that is no longer so."""
         ...
 
     def expanduser(self, path: str) -> str:
@@ -75,6 +78,30 @@ class TranscriptFilesystem(Protocol):
         symlink-target comparisons can't match against the absolute paths the
         other ops produce. An absolute path is returned unchanged.
         """
+        ...
+
+    def matches(self, root: str, pattern: str) -> list[str]:
+        """The full paths ``pattern`` matches under ``root``, ``[]`` for none.
+        Over SSH, raises when the host cannot be asked."""
+        ...
+
+    def lines(self, path: str) -> Iterator[bytes]:
+        """The lines of the file at ``path``, each with its newline."""
+        ...
+
+    def size(self, path: str) -> int | None:
+        """The length in bytes of the file at ``path``, or ``None`` where there is
+        none. Raises when that cannot be told."""
+        ...
+
+    def starts_with(self, path: str, start: str) -> bool:
+        """Whether the file at ``path`` starts with all of the one at ``start``.
+        Raises when that cannot be told."""
+        ...
+
+    def read_bytes(self, path: str, offset: int, limit: int) -> bytes:
+        """At most ``limit`` bytes of the file at ``path`` from ``offset``. Raises
+        when it cannot be read."""
         ...
 
     def glob_artifacts(
@@ -93,7 +120,7 @@ class TranscriptFilesystem(Protocol):
 
 
 class LocalTranscriptFilesystem:
-    """Today's pathlib/shutil behavior, exposed through the seam."""
+    """The seam over this machine's filesystem."""
 
     def exists(self, path: str) -> bool:
         return Path(path).exists()
@@ -124,12 +151,32 @@ class LocalTranscriptFilesystem:
     def symlink(self, path: str, target: str) -> None:
         Path(path).symlink_to(target, target_is_directory=True)
 
-    def copy_file(self, src: str, dst: str, mode: int) -> None:
-        shutil.copy2(src, dst)
-        Path(dst).chmod(mode)
+    def copy_file(self, src: str, dst: str, mode: int, replaces: int | None) -> None:
+        host_fs.copy_file(src, dst, mode, replaces)
 
     def expanduser(self, path: str) -> str:
         return os.path.expanduser(path)
+
+    def matches(self, root: str, pattern: str) -> list[str]:
+        base = Path(root).expanduser()
+        if not base.is_dir():
+            return []
+        return sorted(str(match) for match in base.glob(pattern))
+
+    def lines(self, path: str) -> Iterator[bytes]:
+        with Path(path).open("rb") as handle:
+            yield from handle
+
+    def size(self, path: str) -> int | None:
+        return host_fs.file_size(path)
+
+    def starts_with(self, path: str, start: str) -> bool:
+        return host_fs.starts_with(path, start)
+
+    def read_bytes(self, path: str, offset: int, limit: int) -> bytes:
+        with Path(path).open("rb") as handle:
+            handle.seek(offset)
+            return handle.read(limit)
 
     def glob_artifacts(
         self, session: SessionRecord, plugin: "BackendPlugin", config_dir: str
@@ -137,7 +184,4 @@ class LocalTranscriptFilesystem:
         pattern = plugin.native_thread_artifact_glob(session)
         if pattern is None:
             return []
-        root = Path(config_dir).expanduser()
-        if not root.is_dir():
-            return []
-        return sorted(str(match) for match in root.glob(pattern))
+        return self.matches(config_dir, pattern)

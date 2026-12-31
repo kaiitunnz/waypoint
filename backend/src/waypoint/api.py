@@ -44,6 +44,8 @@ from waypoint.backends.base import (
     ShellSessionLookup,
     TerminalAppearance,
     TerminalAppearanceResolving,
+    ThreadCheckError,
+    ThreadContinuations,
 )
 from waypoint.backends.capabilities import BackendCapabilities
 from waypoint.backends.tmux.adapter import TmuxError
@@ -182,6 +184,13 @@ from waypoint.telemetry.instance import insights as instance_insights
 from waypoint.telemetry.instance import service as instance_service
 from waypoint.telemetry.nl import NLInsight
 from waypoint.telemetry.query import parse_range_filter
+from waypoint.thread_refusals import (
+    NOT_REMOVED_DETAIL,
+    ThreadRefusal,
+    continued,
+    unchecked,
+    used_by_session,
+)
 from waypoint.usage_dashboard import add_provider_usage, build_dashboard
 from waypoint.workspace_fs import (
     LocalWorkspaceFilesystem,
@@ -687,27 +696,59 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"thread deletion is not supported for {backend}",
             )
+
+        def refusal(kept: ThreadRefusal) -> JSONResponse:
+            return JSONResponse(
+                {"detail": kept.detail, "session_id": kept.session_id},
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        def sessions_by_thread() -> dict[str | None, SessionRecord]:
+            return {
+                plugin.native_thread_id(session): session
+                for session in context.runtime.storage.list_sessions()
+                if session.backend == backend
+            }
+
         # Refuse to delete a transcript still backing a Waypoint session — its
         # adapter resumes from that file, so removing it would break the live
         # session. (Discovery already hides imported threads from the list.)
-        for session in context.runtime.storage.list_sessions():
-            if session.backend == backend and plugin.native_thread_id(session) == (
-                thread_id
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=(
-                        f"thread {thread_id} is in use by session {session.id}; "
-                        "delete that session first"
-                    ),
+        using = sessions_by_thread()
+        if session := using.get(thread_id):
+            return refusal(used_by_session(session))
+        # Nor one another thread's history continues: it could not resume.
+        if isinstance(plugin, ThreadContinuations):
+            try:
+                continuing = await plugin.continuing_threads(
+                    context.runtime, thread_id, launch_target_id, account_profile_id
                 )
+            except ThreadCheckError as exc:
+                return refusal(unchecked(exc))
+            if continuing:
+                titles: dict[str, str] = {}
+                # The list leaves archived threads out.
+                if any(
+                    other.thread_id not in using and not other.archived
+                    for other in continuing
+                ):
+                    try:
+                        listed = await plugin.list_threads(
+                            context.runtime, launch_target_id, account_profile_id
+                        )
+                        titles = {thread.id: thread.title for thread in listed}
+                    except Exception:  # the refusal stands without a title
+                        log.warning("could not name %s threads", backend, exc_info=True)
+                return refusal(continued(continuing, using, titles, plugin.label))
+        # A session can start on the thread while it is checked.
+        if session := sessions_by_thread().get(thread_id):
+            return refusal(used_by_session(session))
         deleted = await plugin.delete_thread(
             context.runtime, thread_id, launch_target_id, account_profile_id
         )
         if not deleted:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"no resumable thread {thread_id} for {backend}",
+                detail=NOT_REMOVED_DETAIL,
             )
         return {"deleted": thread_id}
 

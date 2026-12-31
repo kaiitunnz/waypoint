@@ -10,16 +10,18 @@ implements every operation, so there is one remote command surface to reason
 about instead of a bespoke ``ssh`` invocation per op.
 
 Fail-before-destroy: read-only queries (``exists``/``is_dir``/``is_symlink``/
-``listdir``/``glob``/``glob_artifacts``/``find_clear_successors``/
+``listdir``/``glob``/``find_clear_successors``/
 ``find_copy_successors``) degrade to a "not found" answer when the round-trip
 itself fails (timeout, dropped connection, bad output) rather than raising —
 the worst outcome is a wrong turn that itself degrades to a clean,
 non-destructive
 :class:`~waypoint.backends.transcripts.TranscriptUnavailableError` further down
-the policy (a stale symlink target compares unequal, a copy finds no source, a
-final re-check reports the thread still unavailable). ``copy_boundary`` raises
-that error instead: its caller waits for a copy that is not written yet, and
-must not wait for a host that could not be asked. Mutating ops
+the policy (a final re-check reports the thread still unavailable). ``matches``,
+``glob_artifacts``, ``size``, ``starts_with``, ``read_bytes`` and ``lines``
+raise that error instead: a switch that took "cannot tell" for "not there"
+would use or copy over an older thread. ``copy_boundary`` raises it too: its
+caller waits for a copy that is not written yet, and must not wait for a host
+that could not be asked. Mutating ops
 (``mkdir``/``chmod``/``rmdir``/``symlink``/``copy_file``/``readlink``/
 ``remove_files``/``replace_tree``/``remove_tree``) instead raise immediately on
 any failure — remote or transport — since there is no safe default for "did the
@@ -42,19 +44,23 @@ import logging
 import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, NamedTuple
 
+from waypoint.backends.transcript_fs import LocalTranscriptFilesystem
 from waypoint.backends.transcript_fs_remote_script import TranscriptFormatError
 from waypoint.backends.transcripts import TranscriptUnavailableError
 from waypoint.launch_targets import SshLaunchTargetConfig
 from waypoint.schemas import SessionRecord
 
+_LINES_FIRST_BYTES = 64 * 1024
 _LINES_CHUNK_BYTES = 4 * 1024 * 1024
 log = logging.getLogger("waypoint.backends.transcript_fs_remote")
 
 SENTINEL = "__WP_FS_BEGIN__"
 DEFAULT_TIMEOUT_SECONDS = 20.0
+# The share of a call's time limit in which the host may still replace a file. Its
+# clock starts after the call's, and it runs on once the call has given up.
+_REPLACE_WITHIN = 0.8
 
 
 @dataclass(frozen=True)
@@ -174,13 +180,21 @@ class RemoteTranscriptFilesystem:
                     return None
         return found
 
+    def matches(self, root: str, pattern: str) -> list[str]:
+        result = self._run("glob", root, pattern)
+        if not isinstance(paths := result.get("paths"), list):
+            raise TranscriptUnavailableError(
+                f"cannot look for the transcript: {result.get('error', 'no answer')}"
+            )
+        return paths
+
     def glob_artifacts(
         self, session: SessionRecord, plugin: Any, config_dir: str
     ) -> list[str]:
         pattern = plugin.native_thread_artifact_glob(session)
         if pattern is None:
             return []
-        return self.glob(config_dir, pattern)
+        return self.matches(config_dir, pattern)
 
     def find_clear_successors(
         self, root: str, pattern: str, parent_id: str, max_age_seconds: float
@@ -282,6 +296,28 @@ class RemoteTranscriptFilesystem:
             mtime_ns=mtime_ns,
         )
 
+    # -- queries that raise rather than answer "not found"
+
+    def starts_with(self, path: str, start: str) -> bool:
+        # Compared on the host: the files can be large.
+        result = self._run("starts_with", path, start)
+        if not isinstance(starts := result.get("starts"), bool):
+            raise TranscriptUnavailableError(
+                f"cannot compare {path} with {start}: "
+                f"{result.get('error', 'no answer')}"
+            )
+        return starts
+
+    def size(self, path: str) -> int | None:
+        result = self._run("size", path)
+        size = result.get("size")
+        if "size" not in result or not isinstance(size, int | None):
+            raise TranscriptUnavailableError(
+                f"remote size lookup failed for {path}: "
+                f"{result.get('error', 'unknown error')}"
+            )
+        return size
+
     # -- mutating ops: raise on any failure, transport or remote
 
     def readlink(self, path: str) -> str:
@@ -308,8 +344,10 @@ class RemoteTranscriptFilesystem:
     def symlink(self, path: str, target: str) -> None:
         self._mutate("symlink", path, target)
 
-    def copy_file(self, src: str, dst: str, mode: int) -> None:
-        self._mutate("copy_file", src, dst, str(mode))
+    def copy_file(self, src: str, dst: str, mode: int, replaces: int | None) -> None:
+        held = "none" if replaces is None else str(replaces)
+        within = str(self._timeout * _REPLACE_WITHIN)
+        self._mutate("copy_file", src, dst, str(mode), held, within)
 
     def copy_prefix(self, src: str, dst: str, length: int) -> None:
         self._mutate("copy_prefix", src, dst, str(length))
@@ -331,19 +369,24 @@ class RemoteTranscriptFilesystem:
         at a time. Raises ``TranscriptUnavailableError`` when it cannot be read."""
         rest = b""
         offset = 0
+        limit = _LINES_FIRST_BYTES
         while True:
-            read = self.read_range(path, offset, _LINES_CHUNK_BYTES)
-            if not isinstance(read, RemoteRead):
-                raise TranscriptUnavailableError("cannot read the remote transcript")
-            if not read.data:
+            if not (data := self.read_bytes(path, offset, limit)):
                 break
-            offset += len(read.data)
-            pieces = (rest + read.data).split(b"\n")
+            offset += len(data)
+            # A reader of only the first record pays for one small read.
+            limit = _LINES_CHUNK_BYTES
+            pieces = (rest + data).split(b"\n")
             rest = pieces.pop()
             for piece in pieces:
                 yield piece + b"\n"
         if rest:
             yield rest
+
+    def read_bytes(self, path: str, offset: int, limit: int) -> bytes:
+        if not isinstance(read := self.read_range(path, offset, limit), RemoteRead):
+            raise TranscriptUnavailableError("cannot read the remote transcript")
+        return read.data
 
     def remove(self, path: str) -> None:
         self._mutate("remove", path)
@@ -439,8 +482,9 @@ def transcript_lines(
 ) -> Iterator[bytes]:
     """The lines of a transcript here or on ``launch_target``, each with its
     newline. Blocking."""
-    if launch_target is None:
-        with Path(path).open("rb") as handle:
-            yield from handle
-    else:
-        yield from RemoteTranscriptFilesystem(launch_target).lines(path)
+    fs = (
+        LocalTranscriptFilesystem()
+        if launch_target is None
+        else RemoteTranscriptFilesystem(launch_target)
+    )
+    yield from fs.lines(path)

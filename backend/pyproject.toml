@@ -61,14 +61,6 @@ where = ["src"]
   "collaboration_mode_templates/default.md",
 ]
 
-[tool.uv]
-# openai-codex 0.1.0b3 hard-pins the pre-release CLI binary 0.137.0a4. Override
-# it to the latest stable cli-bin (0.136.0, which has a manylinux/glibc wheel).
-# Managed local sessions run this bundled binary; the PyPI cli-bin channel lags
-# the npm @openai/codex channel, so 0.136.0 is the closest stable to the tested
-# codex-cli 0.139.0.
-override-dependencies = ["openai-codex-cli-bin==0.136.0"]
-
 [tool.black]
 target-version = ["py312"]
 

@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 
+import { ApiError } from "../api";
 import { buildCatalog } from "../backends";
 import { launchCatalogDescriptors } from "../test-helpers";
 import {
   canDeleteThread,
   clampThreadFilter,
+  deleteThreadDetail,
   filterThreads,
   formatThreadTime,
   initialThreadFilter,
+  keptThread,
   mergeThreads,
   showsImportModel,
   threadCounts,
@@ -113,5 +116,22 @@ describe("threads", () => {
     const now = Date.parse("2026-01-10T12:00:00Z");
     expect(formatThreadTime("2026-01-10T11:59:30Z", now)).toBe("just now");
     expect(formatThreadTime("2026-01-10T10:00:00Z", now)).toMatch(/2 hours ago/);
+  });
+});
+
+describe("deleting a thread", () => {
+  it("asks with the thread's title, cut where it is long", () => {
+    const at = "2026-01-10T12:00:00Z";
+    expect(deleteThreadDetail(thread("a", at, { title: "Fix the total" }))).toBe("“Fix the total” and its transcript are removed for good.");
+    const long = deleteThreadDetail(thread("a", at, { title: "Add a checkout page to the shop,\n" + "and test it ".repeat(10) }));
+    expect(long).toBe("“Add a checkout page to the shop, and test it and test it an…” and its transcript are removed for good.");
+    const emoji = deleteThreadDetail(thread("a", at, { title: `${"a".repeat(58)}🛒 and more` }));
+    expect(emoji).toBe(`“${"a".repeat(58)}🛒…” and its transcript are removed for good.`);
+  });
+
+  it("offers the session the server names, and none for any other failure", () => {
+    expect(keptThread(new ApiError("Still needed.", 409, "s1"))).toEqual({ detail: "Still needed.", sessionId: "s1" });
+    expect(keptThread(new ApiError("Couldn't remove it.", 404))).toEqual({ detail: "Couldn't remove it.", sessionId: null });
+    expect(keptThread(new TypeError("Load failed")).detail).toBe("Can't reach the server. Check the connection and try again.");
   });
 });

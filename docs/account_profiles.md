@@ -97,8 +97,21 @@ policy decides how:
 - **`symlink_shared`** — make the target profile's native transcript store a
   symlink to a shared directory (requires `shared_transcript_dir`), so every
   profile pointed at that directory reads and writes the same threads. See below.
-- **`copy_thread_on_switch`** — copy just the current thread's artifacts into the
-  target config dir on the switch. Use for fully independent config dirs.
+- **`copy_thread_on_switch`** — copy the current thread's artifacts, and those
+  it continues, into the target config dir on the switch. Use for fully
+  independent config dirs.
+
+A forked Codex thread can continue its source's file (Codex 0.177 or newer), and
+then needs that file too, and so on back to the first. Every policy asks for the
+whole chain.
+
+A target of `copy_thread_on_switch` can already hold a copy of a file, from an
+earlier switch. A shorter one is brought up to date and a longer one is kept.
+The switch is refused, with nothing copied, where the two copies went different
+ways, or where a file the thread continues is missing from the current profile
+or cannot be read. Copies can also go different ways where a switch could not copy
+what the agent wrote as it stopped. A refusal over two copies names the
+target's file: move it away and switch again to take the current profile's.
 
 #### How `symlink_shared` resolves transcripts
 
@@ -129,7 +142,8 @@ restart-and-resume switch.
 
 The tradeoff versus `copy_thread_on_switch`: one shared tree means the accounts
 have **no transcript isolation** — every profile sees every thread — whereas
-copying keeps independent trees and duplicates only the switched thread.
+copying keeps independent trees and duplicates only the switched thread and the
+threads it continues.
 
 ## Using profiles from the CLI
 

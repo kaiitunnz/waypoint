@@ -14,6 +14,7 @@ import contextlib
 import io
 import json
 import subprocess
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +24,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from claude_tty_transcripts import pane_launch, tty_runtime
+from test_transcripts import _own_thread, _rollout, _switch
 from waypoint.backends import transcript_fs_remote as remote_mod
 from waypoint.backends import transcript_fs_remote_script as script_mod
 from waypoint.backends.base import BackendPlugin
@@ -43,6 +45,7 @@ from waypoint.backends.transcript_fs_remote import (
 )
 from waypoint.backends.transcript_fs_remote_script import TranscriptFormatError
 from waypoint.backends.transcripts import (
+    ContinuedTranscripts,
     ThreadAvailability,
     TranscriptUnavailableError,
     ensure_symlink_shared,
@@ -300,6 +303,252 @@ def test_remote_copy_thread_on_switch_copies_codex_rollout(
     assert "glob" in op_names
 
 
+def test_remote_copy_thread_on_switch_takes_the_thread_a_fork_continues(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    current = tmp_path / "current"
+    target = tmp_path / "target"
+    parent_id = "22222222-2222-2222-2222-222222222222"
+    day = current / "sessions" / "2026" / "07" / "08"
+    parent = _rollout(day / f"rollout-2026-07-08T00-00-00-{parent_id}.jsonl", None)
+    fork = _rollout(
+        day / f"rollout-2026-07-08T00-00-01-{TID}.jsonl", (parent_id, parent)
+    )
+
+    ensure_thread_available(
+        _plugin("codex"),
+        _session("codex"),
+        current_config_dir=str(current),
+        target_config_dir=str(target),
+        policy="copy_thread_on_switch",
+        shared_transcript_dir=None,
+        native_thread_store="sessions",
+        fs=RemoteTranscriptFilesystem(_launch_target()),
+    )
+
+    for source in (parent, fork):
+        copy = target / source.relative_to(current)
+        assert copy.read_bytes() == source.read_bytes()
+
+
+def test_remote_copy_that_fails_part_way_leaves_the_file_as_it_was(
+    tmp_path: Path, fake_remote: _FakeRemote, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, held = tmp_path / "source", tmp_path / "held"
+    source.write_bytes(b"new, longer")
+    held.write_bytes(b"old")
+
+    def half_a_copy(src: str, dst: str) -> None:
+        Path(dst).write_bytes(b"ne")
+        raise OSError("no space left")
+
+    monkeypatch.setattr(script_mod.shutil, "copy2", half_a_copy)
+
+    with pytest.raises(TranscriptUnavailableError, match="no space left"):
+        RemoteTranscriptFilesystem(_launch_target()).copy_file(
+            str(source), str(held), 0o600, len(b"old")
+        )
+
+    assert held.read_bytes() == b"old"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["held", "source"]
+
+
+@pytest.mark.parametrize("held", [None, "{"])
+def test_remote_copy_leaves_a_target_written_since_it_was_chosen(
+    tmp_path: Path,
+    fake_remote: _FakeRemote,
+    monkeypatch: pytest.MonkeyPatch,
+    held: str | None,
+) -> None:
+    current, target = tmp_path / "current", tmp_path / "target"
+    source = _write_codex_rollout(current)
+    dest = target / source.relative_to(current)
+    if held is not None:
+        dest.parent.mkdir(parents=True)
+        dest.write_text(held)
+    copy2 = script_mod.shutil.copy2
+
+    def another_writes_meanwhile(src: str, staged: str) -> None:
+        copy2(src, staged)
+        dest.write_text("written by another")
+
+    monkeypatch.setattr(script_mod.shutil, "copy2", another_writes_meanwhile)
+
+    with pytest.raises(TranscriptUnavailableError, match="changed while"):
+        ensure_thread_available(
+            _plugin("codex"),
+            _session("codex"),
+            current_config_dir=str(current),
+            target_config_dir=str(target),
+            policy="copy_thread_on_switch",
+            shared_transcript_dir=None,
+            native_thread_store="sessions",
+            fs=RemoteTranscriptFilesystem(_launch_target()),
+        )
+
+    assert dest.read_text() == "written by another"
+    assert [path.name for path in dest.parent.iterdir()] == [dest.name]
+
+
+def test_remote_copy_replaces_nothing_once_its_time_limit_has_passed(
+    tmp_path: Path, fake_remote: _FakeRemote, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, held = tmp_path / "source", tmp_path / "held"
+    source.write_bytes(b"new, longer")
+    held.write_bytes(b"old")
+    copy2 = script_mod.shutil.copy2
+
+    def slow_copy(src: str, staged: str) -> None:
+        copy2(src, staged)
+        time.sleep(0.1)
+
+    monkeypatch.setattr(script_mod.shutil, "copy2", slow_copy)
+
+    with pytest.raises(TranscriptUnavailableError, match="within the time limit"):
+        RemoteTranscriptFilesystem(_launch_target(), timeout_seconds=0.1).copy_file(
+            str(source), str(held), 0o600, len(b"old")
+        )
+
+    assert held.read_bytes() == b"old"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["held", "source"]
+
+
+def test_remote_size_tells_a_missing_file_from_a_host_that_does_not_answer(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    fs = RemoteTranscriptFilesystem(_launch_target())
+    held = tmp_path / "held"
+    held.write_bytes(b"1234")
+
+    assert fs.size(str(held)) == 4
+    assert fs.size(str(tmp_path / "absent")) is None
+    fake_remote.force_error("size", "ssh: connection reset")
+    with pytest.raises(TranscriptUnavailableError, match="connection reset"):
+        fs.size(str(held))
+
+
+def test_remote_first_line_is_read_without_the_rest_and_the_rest_in_one(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    path = tmp_path / "rollout"
+    path.write_bytes(b"first\n" + b"x" * (1024 * 1024))
+
+    fs = RemoteTranscriptFilesystem(_launch_target())
+
+    def reads() -> list[tuple[str, ...]]:
+        return [args for op, args in fake_remote.calls if op == "read_range"]
+
+    assert next(fs.lines(str(path))) == b"first\n"
+    [args] = reads()
+    assert int(args[-1]) <= 64 * 1024
+
+    fake_remote.calls.clear()
+    assert sum(map(len, fs.lines(str(path)))) == path.stat().st_size
+    # The start, what is left, and the empty read that ends it.
+    assert len(reads()) == 3
+
+
+def _remote_move(agent: str, current: Path, target: Path) -> ThreadAvailability:
+    return _switch(
+        current, target, agent=agent, fs=RemoteTranscriptFilesystem(_launch_target())
+    )
+
+
+@pytest.mark.parametrize("agent", ["claude_code", "codex"])
+def test_remote_switch_there_and_back_takes_what_was_said_meanwhile(
+    tmp_path: Path, fake_remote: _FakeRemote, agent: str
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    first = _own_thread(a, agent, "one", "x" * 20_000)
+    second = b / first.relative_to(a)
+    _remote_move(agent, a, b)
+
+    fake_remote.calls.clear()
+    assert _remote_move(agent, a, b) == ThreadAvailability.PERSISTED
+    # Copies of one length are told apart by their ends alone.
+    reads = [args for op, args in fake_remote.calls if op == "read_range"]
+    assert all(int(args[-1]) <= 64 * 1024 for args in reads)
+    assert "copy_file" not in [op for op, _ in fake_remote.calls]
+
+    with second.open("a") as handle:
+        handle.write('{"said": "said in b"}\n')
+    assert _remote_move(agent, b, a) == ThreadAvailability.PERSISTED
+    assert first.read_bytes() == second.read_bytes()
+
+
+@pytest.mark.parametrize("agent", ["claude_code", "codex"])
+def test_remote_switch_never_overwrites_after_a_call_that_failed(
+    tmp_path: Path,
+    fake_remote: _FakeRemote,
+    monkeypatch: pytest.MonkeyPatch,
+    agent: str,
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    _own_thread(a, agent, "one", "two")
+    other = _own_thread(b, agent, "elsewhere")
+    before = other.read_bytes()
+    run = RemoteTranscriptFilesystem._run
+    calls = failing = 0
+
+    def flaky(fs: RemoteTranscriptFilesystem, op: str, *args: str) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        return {"error": "gone"} if calls == failing else run(fs, op, *args)
+
+    monkeypatch.setattr(RemoteTranscriptFilesystem, "_run", flaky)
+    # Each call of the switch fails in turn, until none is left to fail.
+    while calls >= failing:
+        calls, failing = 0, failing + 1
+        with pytest.raises(TranscriptUnavailableError):
+            _remote_move(agent, a, b)
+        assert other.read_bytes() == before
+    assert failing > 2
+
+
+@pytest.mark.parametrize("agent", ["claude_code", "codex"])
+def test_remote_switch_refuses_when_no_read_answers(
+    tmp_path: Path,
+    fake_remote: _FakeRemote,
+    monkeypatch: pytest.MonkeyPatch,
+    agent: str,
+) -> None:
+    # A longer copy is told apart by reading: two failed reads are not alike.
+    a, b = tmp_path / "a", tmp_path / "b"
+    _own_thread(a, agent, "one", "two")
+    other = _own_thread(b, agent, "one", "owt", "three")
+    before = other.read_bytes()
+    monkeypatch.setattr(RemoteTranscriptFilesystem, "read_range", lambda *_: None)
+
+    with pytest.raises(TranscriptUnavailableError, match="cannot read"):
+        _remote_move(agent, a, b)
+
+    assert other.read_bytes() == before
+
+
+def test_an_earlier_thread_the_host_cannot_be_asked_for_is_not_reported_missing(
+    tmp_path: Path, fake_remote: _FakeRemote
+) -> None:
+    day = tmp_path / "sessions" / "2026" / "07" / "08"
+    day.mkdir(parents=True)
+    fork = day / f"rollout-2026-07-08T00-00-01-{TID}.jsonl"
+    base = {
+        "thread_id": "22222222-2222-2222-2222-222222222222",
+        "end_byte_offset": 1,
+    }
+    fork.write_text(json.dumps({"payload": {"history_base": base}}) + "\n")
+    plugin = _plugin("codex")
+    assert isinstance(plugin, ContinuedTranscripts)
+    fake_remote.force_error("glob", "ssh: connection reset")
+
+    with pytest.raises(TranscriptUnavailableError, match="connection reset"):
+        plugin.earlier_transcripts(
+            _session("codex"),
+            str(fork),
+            str(tmp_path),
+            RemoteTranscriptFilesystem(_launch_target()),
+        )
+
+
 def test_remote_copy_thread_on_switch_reports_unpersisted_source(
     tmp_path: Path, fake_remote: _FakeRemote
 ) -> None:
@@ -350,13 +599,9 @@ def test_remote_copy_thread_on_switch_stops_before_copy_when_mkdir_fails(
 # ── transport-failure degradation ───────────────────────────────────────────
 
 
-def test_remote_glob_artifacts_degrades_to_empty_on_transport_failure(
+def test_remote_transport_failure_refuses_with_a_transcript_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A read-only query op failing at the transport layer (not the remote
-    # logic) must degrade to "not found", not raise — fail-before-destroy
-    # relies on this feeding into the policy's own TranscriptUnavailableError
-    # rather than crashing with an unrelated exception.
     monkeypatch.setattr(
         SshLaunchTargetConfig,
         "build_remote_exec_args",
@@ -648,6 +893,7 @@ def test_remote_copy_range_rechains_on_the_host_and_names_a_new_format(
     tmp_path: Path, fake_remote: _FakeRemote, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Lines are longer than a read, so they are joined across them.
+    monkeypatch.setattr(remote_mod, "_LINES_FIRST_BYTES", 8)
     monkeypatch.setattr(remote_mod, "_LINES_CHUNK_BYTES", 8)
     source, copy = tmp_path / "source.jsonl", tmp_path / "copy.jsonl"
     before = b'{"type":"user","uuid":"a","parentUuid":null}\n'
@@ -661,7 +907,7 @@ def test_remote_copy_range_rechains_on_the_host_and_names_a_new_format(
         "uuid": "b",
         "parentUuid": None,
     }
-    assert b"".join(fs.lines(str(copy))) == copy.read_bytes()
+    assert list(fs.lines(str(copy))) == copy.read_bytes().splitlines(keepends=True)
 
     source.write_bytes(before + b'{"type":"user","uuid":"b"}\n')
     with pytest.raises(TranscriptFormatError):

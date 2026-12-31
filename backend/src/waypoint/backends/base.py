@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
@@ -154,6 +154,37 @@ class FreshThreadRestarting(Protocol):
         self, runtime: "SessionRuntime", session: SessionRecord
     ) -> None:
         """Start a fresh native thread for an already-persisted session row."""
+        ...
+
+
+class ThreadCheckError(RuntimeError):
+    """Whether another thread continues one cannot be told."""
+
+
+class ContinuingThread(NamedTuple):
+    """A thread that continues another's history."""
+
+    # The agent's native id for it.
+    thread_id: str
+    # Lists of threads to import leave an archived one out.
+    archived: bool
+
+
+@runtime_checkable
+class ThreadContinuations(Protocol):
+    """An agent whose threads can continue one another's history, so that
+    deleting one can leave another unable to resume."""
+
+    async def continuing_threads(
+        self,
+        runtime: "SessionRuntime",
+        thread_id: str,
+        launch_target_id: str | None,
+        account_profile_id: str | None,
+    ) -> list[ContinuingThread]:
+        """The threads that continue ``thread_id``, looked for where
+        ``delete_thread`` deletes it. Raises ``ThreadCheckError`` when that
+        cannot be told."""
         ...
 
 

@@ -1060,8 +1060,14 @@ def test_a_copy_under_other_ids_keeps_its_last_reply() -> None:
 
     assert kept(turn_map, 4) == kept(turn_map, 5) == [1, 2, 3, 4, 5, 6]
     assert kept(turn_map, 1) == [1, 2, 3]
-    # A reply that was cut off, and that the agent does not hold, stays out.
+    # A reply that was cut off, and that the agent does not hold, stays out, and
+    # so does what follows a message it does not hold.
     assert kept(map_events(events, turns()), 4) == [1, 2, 3, 4]
+    cleared = [*events[:5], said(6, "/clear"), done(7)]
+    assert kept(map_events(cleared, turns("new-2")), 4) == [1, 2, 3, 4]
+    # What followed a turn's end note is not the turn's.
+    posted = [*events[:3], reply(4, "posted"), said(5, "second"), done(6)]
+    assert kept(map_events(posted, turns("new-2")), 1) == [1, 2, 3]
 
 
 def test_a_fork_of_a_compaction_fork_cannot_end_before_the_compaction() -> None:
@@ -1073,21 +1079,29 @@ def test_a_fork_of_a_compaction_fork_cannot_end_before_the_compaction() -> None:
         reply(2, "m3"),
         said(3, "fourth"),
         reply(4, "m4"),
+        said(5, "fifth"),
+        reply(6, "m5"),
     ]
+    # One compaction before the one the page starts at, and one since.
     turns = [
-        turn("first", "m1"),
+        AgentTurn(frozenset({"m1"}), ("first",), at=ran - timedelta(seconds=20)),
         turn("second", "m2"),
         AgentTurn(frozenset({"m3", "m4"}), ("third", "fourth"), at=ran),
+        AgentTurn(frozenset({"m5"}), ("fifth",), at=ran + timedelta(seconds=20)),
     ]
+    turn_map = map_events(events, turns)
 
-    with pytest.raises(HTTPException) as excinfo:
-        plan_turns(
-            map_events(events, turns),
+    def ending_before(sequence: int) -> int | None:
+        return plan_turns(
+            turn_map,
             None,
-            before(3),
+            before(sequence),
             compaction=None,
-            compacted=[2],
+            compacted=[0, 2, 3],
             running=False,
-        )
+        ).last
 
+    assert ending_before(5) == 2
+    with pytest.raises(HTTPException) as excinfo:
+        ending_before(3)
     assert "before the compaction this session starts at" in excinfo.value.detail

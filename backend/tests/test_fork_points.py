@@ -1039,6 +1039,31 @@ def test_a_cut_keeps_what_a_turn_said_after_it_was_sent_on(order: str) -> None:
     assert [word for word in held if word != "done"] == ["first", "m1", "m1b"]
 
 
+def test_a_copy_under_other_ids_keeps_its_last_reply() -> None:
+    """Its events keep the ids they were made with, so only messages are placed."""
+    events = [
+        said(1, "first"),
+        reply(2, "old-1"),
+        done(3),
+        said(4, "second"),
+        reply(5, "old-2"),
+        done(6),
+    ]
+
+    def turns(*second: str) -> list[AgentTurn]:
+        return [
+            AgentTurn(prompts=("first",), replies=frozenset({"new-1"})),
+            AgentTurn(prompts=("second",), replies=frozenset(second)),
+        ]
+
+    turn_map = map_events(events, turns("new-2"))
+
+    assert kept(turn_map, 4) == kept(turn_map, 5) == [1, 2, 3, 4, 5, 6]
+    assert kept(turn_map, 1) == [1, 2, 3]
+    # A reply that was cut off, and that the agent does not hold, stays out.
+    assert kept(map_events(events, turns()), 4) == [1, 2, 3, 4]
+
+
 def test_a_fork_of_a_compaction_fork_cannot_end_before_the_compaction() -> None:
     """Where the compaction kept nothing on the page, the origin note says when it
     ran."""
@@ -1066,28 +1091,3 @@ def test_a_fork_of_a_compaction_fork_cannot_end_before_the_compaction() -> None:
         )
 
     assert "before the compaction this session starts at" in excinfo.value.detail
-
-
-def test_a_copy_under_other_ids_keeps_its_last_reply() -> None:
-    """Its events keep the ids they were made with, so only messages are placed."""
-    events = [
-        said(1, "first"),
-        reply(2, "old-1"),
-        done(3),
-        said(4, "second"),
-        reply(5, "old-2"),
-        done(6),
-    ]
-
-    def turns(*second: str) -> list[AgentTurn]:
-        return [
-            AgentTurn(prompts=("first",), replies=frozenset({"new-1"})),
-            AgentTurn(prompts=("second",), replies=frozenset(second)),
-        ]
-
-    turn_map = map_events(events, turns("new-2"))
-
-    assert kept(turn_map, 4) == kept(turn_map, 5) == [1, 2, 3, 4, 5, 6]
-    assert kept(turn_map, 1) == [1, 2, 3]
-    # A reply that was cut off, and that the agent does not hold, stays out.
-    assert kept(map_events(events, turns()), 4) == [1, 2, 3, 4]

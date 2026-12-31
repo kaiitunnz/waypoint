@@ -862,7 +862,9 @@ For `plan_fork`:
 
 1. Read the agent's record into `AgentTurn`s: the ids its events carry, the
    prompts, and which turns are compactions; and its last compaction into a
-   `CompactionPoint`.
+   `CompactionPoint`. Set `told_in` on a turn the agent hears of only in a later
+   one, or never, and `replies` where its copy of a conversation can carry other
+   ids than the events made of it.
 2. Place the session's events with `map_events`. Pass the agent's compaction
    command and note as `compaction=CompactionCommand(command, note)`, which
    places those two events in the compaction's turn;
@@ -917,7 +919,9 @@ reads is refused, with an error that says a newer agent may have changed it.
   compaction that ended its turn. A start at a later turn imports the session's
   export (`/api/experimental/session`) from there, under new ids and without
   reasoning parts, and reads it back before it is kept. Its copies have new
-  message ids, which the copied events take.
+  message ids, which the copied events take. OpenCode tells the model a `!`
+  command's result with the next message, so a fork cut before that leaves the
+  command off its page.
 
 A new summary is offered where the transport implements `ForkPoints`, the agent
 implements `ContextCompaction` and the transport's `compaction` is set, with a

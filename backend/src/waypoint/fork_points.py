@@ -6,8 +6,8 @@ module places the session's events among them and names the events a cut keeps.
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from fastapi import HTTPException, status
@@ -78,6 +78,9 @@ class AgentTurn:
     # The ids of its replies, named by an agent whose copy of a conversation can
     # carry other ids than the events made of it.
     replies: frozenset[str] = frozenset()
+    # For what the agent is told of after its turn: the turn that tells it, one
+    # past the last where none does.
+    told_in: int | None = None
 
 
 # Whether a message the human sent is the one an agent's record holds as a prompt.
@@ -149,6 +152,8 @@ class TurnMap:
     carries_over: bool = False
     # The events placed before any message was, so not by a message or a neighbour.
     keyed: frozenset[int] = frozenset()
+    # The ``told_in`` of each turn that has one.
+    told_in: Mapping[int, int] = field(default_factory=dict)
     # When each turn began, and when the compaction ran that the session's page
     # starts at, by the agent's clock.
     began: Sequence[datetime | None] = ()
@@ -252,7 +257,18 @@ class TurnMap:
         later = self._after(compaction)
         if end_turn is not None:
             later &= set(self._up_to(end_turn))
-        return self._without_exit(sorted(later.union(self.kept_tail(compaction))))
+        positions = sorted(later.union(self.kept_tail(compaction)))
+        return self._without_exit(
+            self.told_by(positions, self.last_turn if end_turn is None else end_turn)
+        )
+
+    def told_by(self, positions: Iterable[int], turn: int) -> list[int]:
+        """The ``positions`` the conversation has heard of by the end of ``turn``."""
+        return [position for position in positions if self._heard_in(position) <= turn]
+
+    def _heard_in(self, position: int) -> int:
+        turn = self.turns[position]
+        return self.told_in.get(turn, turn)
 
     def _without_exit(self, positions: list[int]) -> list[int]:
         """Drop the notes of the source's exit from the end: the fork's page is of
@@ -329,7 +345,7 @@ class TurnMap:
         kept = [
             position
             for position in range(cut)
-            if self._held(position) and self.turns[position] <= turn
+            if self._held(position) and self._heard_in(position) <= turn
         ]
         if cut < len(self.events):
             kept = self._until_turn_end(kept, turn)
@@ -493,7 +509,7 @@ def plan_turns(
         summary, compacted_at = compaction.summary, compaction.at
         tail = turn_map.kept_tail(compaction)
         positions = (
-            tail
+            turn_map.told_by(tail, compaction.turn)
             if isinstance(end, ForkAtCompaction)
             else turn_map.from_compaction(compaction, end_turn=last)
         )
@@ -661,6 +677,11 @@ def map_events(
         _kept_through(events),
         carried and conversation_from is not None,
         keyed,
+        {
+            index: turn.told_in
+            for index, turn in enumerate(turns)
+            if turn.told_in is not None
+        },
         tuple(turn.at for turn in turns),
         _compacted_at(events),
     )

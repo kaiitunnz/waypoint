@@ -551,3 +551,72 @@ async def test_a_compaction_says_whether_it_kept_messages(
     made = await OpenCodePlugin.compaction_summary(plugin, nothing, nothing)
 
     assert made == CompactionSummary("The summary.", keeps)
+
+
+def _shell(message_id: str, shell_id: str) -> dict[str, Any]:
+    return {"id": message_id, "type": "shell", "command": "ls", "shellID": shell_id}
+
+
+def _result_of(message_id: str, shell_id: str) -> dict[str, Any]:
+    metadata = {"source": "shell", "shellID": shell_id}
+    return {"id": message_id, "type": "synthetic", "metadata": metadata}
+
+
+# Two commands in a row, whose results OpenCode passes on with the next message.
+_COMMANDS = [
+    _user("m1", "first"),
+    _reply("m2", "p1"),
+    _shell("m3", "sh_1"),
+    _shell("m4", "sh_2"),
+    _result_of("m5", "sh_1"),
+    _result_of("m6", "sh_2"),
+    _user("m7", "after"),
+]
+
+
+def test_a_commands_result_is_copied_only_with_its_command() -> None:
+    export = {"info": _EXPORT["info"], "messages": _COMMANDS}
+
+    start = forking.started_export(export, "m4", None)
+
+    assert list(start.renamed) == ["m4", "m6", "m7"]
+
+
+def _command_events(*commands: str) -> list[EventRecord]:
+    called: list[tuple[EventKind, str, dict[str, Any]]] = []
+    for shell_id in commands:
+        called.append((EventKind.USER_INPUT, "!ls", {}))
+        called.append((EventKind.TOOL_CALL, "ls", {"tool_use_id": shell_id}))
+    return _events(
+        (EventKind.USER_INPUT, "first", {}),
+        (EventKind.AGENT_OUTPUT, "ok", {"item_id": "p1"}),
+        *called,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("messages", "commands", "start", "end", "kept"),
+    [
+        # The first command's result is passed on after the second.
+        (_COMMANDS, ("sh_1", "sh_2"), None, 3, [1, 2]),
+        (_COMMANDS, ("sh_1", "sh_2"), None, 5, [1, 2, 3, 4, 5, 6]),
+        # No message since, so the agent has not heard of the command.
+        (_COMMANDS[:3], ("sh_1",), _starting_at(1), None, [1, 2]),
+    ],
+)
+async def test_a_cut_leaves_out_a_command_the_agent_was_not_told_of(
+    messages: list[dict[str, Any]],
+    commands: tuple[str, ...],
+    start: Any,
+    end: int | None,
+    kept: list[int],
+) -> None:
+    plan = await _plan(
+        messages,
+        start,
+        None if end is None else ForkThrough(kind="through", sequence=end),
+        events=_command_events(*commands),
+    )
+
+    assert sorted(plan.sequences) == kept

@@ -83,6 +83,9 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
     marks: list[tuple[bool, datetime | None]] = []
     seen: list[_Seen] = []
     replies: list[set[str]] = []
+    # The turn of each command, and of the note that tells the model its result.
+    commands: dict[int, str] = {}
+    told: dict[str, int] = {}
     compaction: tuple[int, dict[str, Any]] | None = None
     first_said: int | None = None
     for message in messages:
@@ -97,13 +100,17 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
             prompt = str(message.get("text") or "") or None
         elif kind == "shell":
             prompt = f"!{message.get('command') or ''}"
-            ids.add(str(message.get("shellID") or message_id))
+            ids.add(_shell_id(message))
         if kind in {"user", "shell", "compaction"} or not openers:
             openers.append(message_id)
             keys.append(set())
             prompts.append([])
             replies.append(set())
             marks.append((kind == "compaction", item_timestamp(message, "created")))
+        if kind == "shell":
+            commands[len(openers) - 1] = _shell_id(message)
+        elif (command := _command_told_of(message)) is not None:
+            told[command] = len(openers) - 1
         keys[-1].update(ids)
         if prompt is not None:
             prompts[-1].append(prompt)
@@ -121,9 +128,12 @@ def read_turns(messages: Sequence[Any]) -> OpenCodeTurns:
             is_compaction,
             at,
             replies=frozenset(answered),
+            told_in=(
+                told.get(commands[index], len(openers)) if index in commands else None
+            ),
         )
-        for found, said, (is_compaction, at), answered in zip(
-            keys, prompts, marks, replies, strict=True
+        for index, (found, said, (is_compaction, at), answered) in enumerate(
+            zip(keys, prompts, marks, replies, strict=True)
         )
     )
     return OpenCodeTurns(
@@ -175,6 +185,18 @@ def _compaction(
         at=turns[turn].at,
         summary=summary if isinstance(summary, str) and summary else None,
     )
+
+
+def _shell_id(message: Mapping[str, Any]) -> str:
+    return str(message.get("shellID") or message.get("id"))
+
+
+def _command_told_of(message: Mapping[str, Any]) -> str | None:
+    """The command whose result ``message`` passes on to the model."""
+    metadata = message.get("metadata") or {}
+    if message.get("type") != "synthetic" or metadata.get("source") != "shell":
+        return None
+    return metadata.get("shellID")
 
 
 def _part_ids(message: dict[str, Any]) -> set[str]:
@@ -230,7 +252,12 @@ def started_export(
     token = secrets.token_hex(4)
     renamed: dict[str, str] = {}
     copied: list[dict[str, Any]] = []
-    for index, message in enumerate(_told_for(messages, first) + messages[first:end]):
+    held = _told_for(messages, first) + messages[first:end]
+    commands = {_shell_id(message) for message in held if message["type"] == "shell"}
+    for index, message in enumerate(held):
+        # A command's result goes only with its command.
+        if (command := _command_told_of(message)) and command not in commands:
+            continue
         if (kept := _without_reasoning(message)) is None:
             continue
         renamed[message["id"]] = f"{message['id'][:_ID_STEM]}{token}{index:06d}"

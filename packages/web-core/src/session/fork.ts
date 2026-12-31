@@ -42,7 +42,8 @@ function neverTaken(events: EventRecord[]): Set<number> {
 
 export type ForkableMessages = ReadonlySet<number>;
 
-// The sequences of the messages, the human's and the agent's, that a fork can be cut at.
+// The sequences of the messages, the human's and the agent's, that a fork can be cut at. A
+// compaction command is not one: the compaction stands for it.
 export function forkableMessages(events: EventRecord[], options: ForkOptions | null): ForkableMessages {
   const from = options?.messages?.from_sequence;
   if (from === undefined) return new Set();
@@ -51,7 +52,11 @@ export function forkableMessages(events: EventRecord[], options: ForkOptions | n
     events
       .filter((event) => {
         const kind = cardKindOf(event);
-        return (kind === "user_message" || kind === "agent_message") && event.sequence >= from && !skipped.has(event.sequence);
+        return (
+          (kind === "agent_message" || (kind === "user_message" && !isCompactCommand(event.text))) &&
+          event.sequence >= from &&
+          !skipped.has(event.sequence)
+        );
       })
       .map((event) => event.sequence),
   );
@@ -70,12 +75,11 @@ export interface ForkPoint {
   text: string;
 }
 
-// The human's messages a fork can be cut at, the newest first. A compaction command is not one:
-// the compaction stands for it.
+// The human's messages a fork can be cut at, the newest first.
 export function forkMessages(events: EventRecord[], options: ForkOptions | null): ForkPoint[] {
   const forkable = forkableMessages(events, options);
   return events
-    .filter((event) => forkable.has(event.sequence) && cardKindOf(event) === "user_message" && !isCompactCommand(event.text))
+    .filter((event) => forkable.has(event.sequence) && cardKindOf(event) === "user_message")
     .map(({ sequence, ts, text }) => ({ sequence, ts, text }))
     .reverse();
 }
